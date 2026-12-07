@@ -3677,6 +3677,7 @@ static func _get_or_build_livery_texture() -> ImageTexture:
 	_img_fill_rect(img, 844.0, 628.0, 884.0, 748.0, c_red)
 	_img_fill_rect(img, 804.0, 668.0, 924.0, 708.0, c_red)
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	_cached_livery_tex = ImageTexture.create_from_image(img)
 	return _cached_livery_tex
@@ -3982,6 +3983,7 @@ static func _get_or_build_screens_texture() -> ImageTexture:
 	_img_fill_rect(img, 916, 660, 1002, 680, c_amb)
 	_img_draw_text_bold(img, "PAD CLEAR", 804.0, 728.0, 10.0, 14.0, 3.0, 2.2, c_rad_g)
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	_cached_screens_tex = ImageTexture.create_from_image(img)
 	return _cached_screens_tex

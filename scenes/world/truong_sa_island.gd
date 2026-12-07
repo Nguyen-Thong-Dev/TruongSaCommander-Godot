@@ -44,6 +44,7 @@ var _last_papi09_whites: int = -1
 var _last_papi27_whites: int = -1
 var _stele_tex: ImageTexture = null
 var _hq_sign_tex: ImageTexture = null
+var _west_wing_plaque_tex: ImageTexture = null
 var _lighthouse_sign_tex: ImageTexture = null
 var _warehouse_sign_tex: ImageTexture = null
 var _anim_t: float = 0.0
@@ -88,6 +89,7 @@ func _exit_tree() -> void:
 	_windsock_anchors.clear()
 	_stele_tex = null
 	_hq_sign_tex = null
+	_west_wing_plaque_tex = null
 	_lighthouse_sign_tex = null
 	_warehouse_sign_tex = null
 	occluder_boxes.clear()
@@ -811,6 +813,25 @@ func _build_central_landmarks() -> void:
 	WorldBuilderUtils.add_framed_doorway(hq, Vector3(0.0, 5.00, 6.90), 0.0, 2.30, 2.42, true, "glass", false, false)
 	WorldBuilderUtils.add_framed_doorway(hq, Vector3(14.0, 0.0, 6.90), 0.0, 1.95, 2.60, true, "wood", true, true, 0.52)
 	WorldBuilderUtils.add_framed_doorway(hq, Vector3(-14.0, 0.0, 6.90), 0.0, 1.95, 2.60, true, "wood", true, true, 0.52)
+
+	# Crisp Official Crimson-Gold Exterior Plaque above West Wing South Doorway (-14.0, 0.0, +6.90):
+	# Y in [3.56..4.28] clears canopy peak (3.18m) by +0.38m and 2F balcony slab (4.76m) by +0.48m! Batched static.
+	_west_wing_plaque_tex = _generate_west_wing_plaque_tex()
+	var ww_plaque_mat := StandardMaterial3D.new()
+	ww_plaque_mat.albedo_color = Color(0.95, 0.94, 0.92)
+	ww_plaque_mat.albedo_texture = _west_wing_plaque_tex
+	ww_plaque_mat.roughness = 0.70
+	ww_plaque_mat.metallic_specular = 0.22
+	ww_plaque_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	WorldBuilderUtils.add_box(hq, Vector3(-14.0, 3.92, 6.94), Vector3(3.16, 0.72, 0.08), m_gold, false, false)
+	var ww_plaque_qm := QuadMesh.new()
+	ww_plaque_qm.size = Vector2(3.04, 0.60)
+	ww_plaque_qm.material = ww_plaque_mat
+	var ww_plaque_mi := MeshInstance3D.new()
+	ww_plaque_mi.mesh = ww_plaque_qm
+	ww_plaque_mi.position = Vector3(-14.0, 3.92, 6.992)
+	ww_plaque_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hq.add_child(ww_plaque_mi)
 
 	# Recessed Shuttered Windows on ALL 4 Facades across Stories 1, 2 & 3 (cast_shadow = OFF!)
 	for wx: float in [-9.6, 9.6]:
@@ -3265,6 +3286,36 @@ static func _generate_hq_signboard_tex() -> ImageTexture:
 	_lm_draw_text_centered(img, "SỞ CHỈ HUY QUẦN ĐẢO TRƯỜNG SA", 512.0, 68.0, 23.0, 56.0, 5.8, 5.6, c_gold)
 	_lm_draw_text_centered(img, "BỘ TƯ LỆNH VÙNG 4 HẢI QUÂN", 512.0, 168.0, 15.0, 30.0, 4.4, 3.2, c_cream)
 
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+static func _generate_west_wing_plaque_tex() -> ImageTexture:
+	const W := 1024
+	const H := 256
+	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+
+	var c_crimson := Color(0.62, 0.09, 0.10, 1.0)
+	var c_navy := Color(0.08, 0.16, 0.30, 1.0)
+	var c_gold := Color(0.98, 0.84, 0.24, 1.0)
+	var c_cream := Color(0.98, 0.94, 0.82, 1.0)
+
+	img.fill(c_crimson)
+	img.fill_rect(Rect2i(0, 0, W, 18), c_navy)
+	img.fill_rect(Rect2i(0, H - 18, W, 18), c_navy)
+	img.fill_rect(Rect2i(12, 22, W - 24, 5), c_gold)
+	img.fill_rect(Rect2i(12, H - 27, W - 24, 5), c_gold)
+	img.fill_rect(Rect2i(12, 22, 5, H - 44), c_gold)
+	img.fill_rect(Rect2i(W - 17, 22, 5, H - 44), c_gold)
+
+	_lm_fill_star5(img, 58.0, 128.0, 24.0, 10.5, c_gold)
+	_lm_fill_star5(img, 966.0, 128.0, 24.0, 10.5, c_gold)
+
+	_lm_draw_text_centered(img, "PHÒNG QUÂN LỰC · SỞ CHỈ HUY", 512.0, 66.0, 23.0, 56.0, 5.4, 5.4, c_gold)
+	_lm_draw_text_centered(img, "QUẢN LÝ QUÂN SỐ · PHONG THĂNG CẤP BẬC", 512.0, 168.0, 14.0, 28.0, 3.8, 3.0, c_cream)
+
+	# 2x supersampled Lanczos downsample -> 512x128 for crisp Vietnamese lettering & minimal Metal VRAM!
+	img.resize(512, 128, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

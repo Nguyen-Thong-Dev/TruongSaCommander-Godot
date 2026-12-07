@@ -1197,6 +1197,7 @@ static func _get_or_build_markings_mat() -> StandardMaterial3D:
 	_draw_ring(img, ecx, ecy - 30.0, 4.0, 9.0, c_gold)                                        # Anchor ring
 	_draw_5star(img, ecx, ecy - 43.0, 11.0, c_gold)                                           # Naval star crown
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)
 

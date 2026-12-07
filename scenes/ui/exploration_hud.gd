@@ -32,6 +32,9 @@ signal flycam_requested
 signal return_to_kilo_exterior_pressed
 signal sprint_toggled(active: bool)
 signal binoculars_requested
+signal family_affection_requested(npc: Node, action_id: String)
+signal pet_dog_action_requested(dog: Node, action_id: String)
+signal sleep_scene_requested(wake_hour: float, wake_msg: String)
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (Thể lực 100%)"},
@@ -634,7 +637,21 @@ var _lbl_dlg_speech: Label = null
 var _btn_dlg_encourage: Button = null
 var _btn_dlg_report: Button = null
 var _btn_dlg_close: Button = null
+var _family_btn_row: HBoxContainer = null
+var _btn_dlg_fam_1: Button = null
+var _btn_dlg_fam_2: Button = null
+var _fam_action_1: String = ""
+var _fam_action_2: String = ""
 var _active_dialogue_npc: Node = null
+
+# V8.2.0 Compact Bottom Pet Dog Interaction Card (Safe-Area Compliant!)
+var _pet_dog_panel: PanelContainer = null
+var _lbl_pet_dog_title: Label = null
+var _btn_pet_dog_pet: Button = null
+var _btn_pet_dog_feed: Button = null
+var _btn_pet_dog_follow: Button = null
+var _btn_pet_dog_close: Button = null
+var _active_pet_dog: Node = null
 
 var _style_pill: StyleBoxFlat = null
 var _style_toast: StyleBoxFlat = null
@@ -650,6 +667,7 @@ var _style_interact: StyleBoxFlat = null
 var _style_modal: StyleBoxFlat = null
 var _style_modal_btn: StyleBoxFlat = null
 var _style_modal_btn_hi: StyleBoxFlat = null
+var _style_family_btn: StyleBoxFlat = null
 
 
 func _ready() -> void:
@@ -715,6 +733,9 @@ func _exit_tree() -> void:
 	_clear_atc_modal_refs()
 	_clear_hq_c4isr_modal_refs()
 	_active_dialogue_npc = null
+	_active_pet_dog = null
+	_family_btn_row = null
+	_pet_dog_panel = null
 	_tablet_badge_panel = null
 	_lbl_tablet_badge = null
 	_tr_vbox = null
@@ -917,6 +938,12 @@ func _init_styles() -> void:
 	_style_modal_btn_hi = _style_modal_btn.duplicate() as StyleBoxFlat
 	_style_modal_btn_hi.bg_color = Color(0.10, 0.30, 0.22, 0.92)
 	_style_modal_btn_hi.border_color = Color(0.45, 0.96, 0.68, 0.95)
+
+	_style_family_btn = _style_modal_btn.duplicate() as StyleBoxFlat
+	_style_family_btn.bg_color = Color(0.30, 0.14, 0.20, 0.94)
+	_style_family_btn.border_color = Color(1.0, 0.66, 0.54, 0.95)
+	_style_family_btn.content_margin_top = 8.0
+	_style_family_btn.content_margin_bottom = 8.0
 
 	_style_btn_exit = _style_btn.duplicate() as StyleBoxFlat
 	_style_btn_exit.bg_color = Color(0.32, 0.10, 0.12, 0.90)
@@ -1302,6 +1329,7 @@ func _build_ui_tree() -> void:
 	_build_camera_photo_overlay()
 	_build_interior_modals()
 	_build_npc_dialogue_panel()
+	_build_pet_dog_panel()
 
 
 func _build_sit_chill_overlay() -> void:
@@ -1591,6 +1619,7 @@ func _build_npc_dialogue_panel() -> void:
 	_dialogue_panel.offset_top = -196.0
 	_dialogue_panel.offset_right = 350.0
 	_dialogue_panel.offset_bottom = -10.0
+	_dialogue_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_dialogue_panel.add_theme_stylebox_override("panel", _style_modal)
 	_safe_root.add_child(_dialogue_panel)
 
@@ -1673,6 +1702,174 @@ func _build_npc_dialogue_panel() -> void:
 	_btn_dlg_report.pressed.connect(_on_dlg_report_pressed)
 	btn_row.add_child(_btn_dlg_report)
 
+	# V8.2.0 Contextual Family Affection Row (visible ONLY for commander_family NPCs!)
+	_family_btn_row = HBoxContainer.new()
+	_family_btn_row.name = "FamilyAffectionRow"
+	_family_btn_row.visible = false
+	_family_btn_row.add_theme_constant_override("separation", 10)
+	vb.add_child(_family_btn_row)
+
+	_btn_dlg_fam_1 = _make_btn("Ôm Phương Anh", Vector2(0, 44), _style_family_btn, Color(1.0, 0.95, 0.90), "hug", Color(1.0, 0.76, 0.64))
+	_btn_dlg_fam_1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_dlg_fam_1.pressed.connect(_on_dlg_family_action_pressed.bind(1))
+	_family_btn_row.add_child(_btn_dlg_fam_1)
+
+	_btn_dlg_fam_2 = _make_btn("Hôn trán", Vector2(0, 44), _style_family_btn, Color(1.0, 0.95, 0.90), "heart", Color(1.0, 0.56, 0.60))
+	_btn_dlg_fam_2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_dlg_fam_2.pressed.connect(_on_dlg_family_action_pressed.bind(2))
+	_family_btn_row.add_child(_btn_dlg_fam_2)
+
+
+func _build_pet_dog_panel() -> void:
+	_pet_dog_panel = PanelContainer.new()
+	_pet_dog_panel.name = "PetDogPanel"
+	_pet_dog_panel.visible = false
+	_pet_dog_panel.anchor_left = 0.5
+	_pet_dog_panel.anchor_top = 1.0
+	_pet_dog_panel.anchor_right = 0.5
+	_pet_dog_panel.anchor_bottom = 1.0
+	_pet_dog_panel.offset_left = -280.0
+	_pet_dog_panel.offset_top = -132.0
+	_pet_dog_panel.offset_right = 280.0
+	_pet_dog_panel.offset_bottom = -10.0
+	_pet_dog_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_pet_dog_panel.add_theme_stylebox_override("panel", _style_modal)
+	_safe_root.add_child(_pet_dog_panel)
+
+	var marg := MarginContainer.new()
+	marg.add_theme_constant_override("margin_left", 14)
+	marg.add_theme_constant_override("margin_top", 10)
+	marg.add_theme_constant_override("margin_right", 14)
+	marg.add_theme_constant_override("margin_bottom", 10)
+	_pet_dog_panel.add_child(marg)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	marg.add_child(vb)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	hdr.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_child(hdr)
+
+	if UIIcons != null:
+		var dog_ico := UIIcons.make_icon_rect("dog", 20, Color(1.0, 0.84, 0.36))
+		dog_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hdr.add_child(dog_ico)
+
+	_lbl_pet_dog_title = Label.new()
+	_lbl_pet_dog_title.name = "LblPetDogTitle"
+	_lbl_pet_dog_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_pet_dog_title.clip_text = true
+	_lbl_pet_dog_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_pet_dog_title.add_theme_font_size_override("font_size", 15)
+	_lbl_pet_dog_title.add_theme_color_override("font_color", Color(0.99, 0.88, 0.42))
+	_lbl_pet_dog_title.text = "Chú Chó Phú Quốc: Vàng · Độ gắn kết 82%"
+	hdr.add_child(_lbl_pet_dog_title)
+
+	_btn_pet_dog_close = _make_btn("Đóng", Vector2(92, 46), _style_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
+	_btn_pet_dog_close.pressed.connect(close_pet_dog_menu)
+	hdr.add_child(_btn_pet_dog_close)
+
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	vb.add_child(act_row)
+
+	_btn_pet_dog_pet = _make_btn("Vuốt ve", Vector2(0, 46), _style_modal_btn_hi, Color(0.94, 1.0, 0.95), "heart", Color(0.62, 1.0, 0.80))
+	_btn_pet_dog_pet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_pet_dog_pet.pressed.connect(_on_pet_dog_action_pressed.bind("pet"))
+	act_row.add_child(_btn_pet_dog_pet)
+
+	_btn_pet_dog_feed = _make_btn("Cho ăn", Vector2(0, 46), _style_family_btn, Color(1.0, 0.96, 0.90), "cook", Color(1.0, 0.82, 0.46))
+	_btn_pet_dog_feed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_pet_dog_feed.pressed.connect(_on_pet_dog_action_pressed.bind("feed"))
+	act_row.add_child(_btn_pet_dog_feed)
+
+	_btn_pet_dog_follow = _make_btn("Gọi đi cùng", Vector2(0, 46), _style_modal_btn, Color(0.92, 0.97, 1.0), "walk", Color(0.56, 0.92, 1.0))
+	_btn_pet_dog_follow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_pet_dog_follow.pressed.connect(_on_pet_dog_action_pressed.bind("toggle_follow"))
+	act_row.add_child(_btn_pet_dog_follow)
+
+
+func _sync_dialogue_panel_height() -> void:
+	if _dialogue_panel == null:
+		return
+	var fam_vis := (_family_btn_row != null and _family_btn_row.visible)
+	var base_h := 240.0 if fam_vis else 196.0
+	var max_h := maxf(180.0, _last_safe_h - 14.0)
+	_dialogue_panel.offset_top = -minf(base_h, max_h)
+	_dialogue_panel.offset_bottom = -10.0
+
+
+func _on_dlg_family_action_pressed(slot: int) -> void:
+	var npc := _active_dialogue_npc
+	var action_id := _fam_action_1 if slot == 1 else _fam_action_2
+	close_npc_dialogue()
+	if npc != null and is_instance_valid(npc) and not action_id.is_empty():
+		family_affection_requested.emit(npc, action_id)
+
+
+func open_pet_dog_menu(dog: Node) -> void:
+	if _pet_dog_panel == null or dog == null or not is_instance_valid(dog):
+		return
+	close_modal()
+	close_npc_dialogue()
+	_cancel_active_touches()
+	_hide_toast_immediately()
+	GameState.release_mouse_capture()
+	_active_pet_dog = dog
+
+	var d_name := str(dog.get("dog_name")) if dog.get("dog_name") != null else "Vàng"
+	if d_name.is_empty():
+		d_name = "Vàng"
+	var bond_v: Variant = GameState.get("pet_dog_bond") if GameState != null else null
+	var bond_pct := clampi(int(round(float(bond_v))) if bond_v != null else 82, 0, 100)
+	if _lbl_pet_dog_title != null:
+		_lbl_pet_dog_title.text = "Chú Chó Phú Quốc: %s · Độ gắn kết %d%%" % [d_name, bond_pct]
+
+	var dog_mode := str(dog.get("_mode")) if dog.get("_mode") != null else ""
+	var is_outdoor_dog := (not _is_inside_interior) and (dog_mode != "indoor")
+	if _btn_pet_dog_follow != null:
+		_btn_pet_dog_follow.visible = is_outdoor_dog
+		if is_outdoor_dog:
+			var is_following := bool(dog.get("following_commander"))
+			_btn_pet_dog_follow.text = "Ở nhà" if is_following else "Gọi đi cùng"
+			if UIIcons != null:
+				UIIcons.apply_button_icon(
+					_btn_pet_dog_follow,
+					"home" if is_following else "walk",
+					18,
+					Color(1.0, 0.86, 0.44) if is_following else Color(0.56, 0.92, 1.0)
+				)
+
+	_pet_dog_panel.visible = true
+	GameState.modal_open = true
+	if _btn_interact != null:
+		_btn_interact.visible = false
+	_update_joystick_visibility()
+
+
+func close_pet_dog_menu() -> void:
+	if _pet_dog_panel == null or not _pet_dog_panel.visible:
+		_active_pet_dog = null
+		return
+	_pet_dog_panel.visible = false
+	_active_pet_dog = null
+	_sync_subtitle_bar_layout()
+	GameState.modal_open = is_modal_open()
+	_update_joystick_visibility()
+
+
+func is_pet_dog_menu_open() -> bool:
+	return _pet_dog_panel != null and _pet_dog_panel.visible
+
+
+func _on_pet_dog_action_pressed(action_id: String) -> void:
+	var dog := _active_pet_dog
+	close_pet_dog_menu()
+	if dog != null and is_instance_valid(dog) and not action_id.is_empty():
+		pet_dog_action_requested.emit(dog, action_id)
+
 
 func _show_dlg_reward_badge(badge_text: String, icon_id: String = "heart") -> void:
 	if _dlg_reward_badge == null or _lbl_dlg_reward == null:
@@ -1690,6 +1887,7 @@ func open_npc_dialogue(data: Dictionary) -> void:
 	if _dialogue_panel == null:
 		return
 	close_modal()
+	close_pet_dog_menu()
 	_cancel_active_touches()
 	_hide_toast_immediately()
 	GameState.release_mouse_capture()
@@ -1701,6 +1899,43 @@ func open_npc_dialogue(data: Dictionary) -> void:
 	_btn_dlg_encourage.text = "Thăm hỏi / Động viên (+Uy tín)" if can_boost else "Thăm hỏi / Động viên"
 	var init_badge := str(data.get("reward_badge", ""))
 	_show_dlg_reward_badge(init_badge, "star" if not init_badge.is_empty() else "heart")
+
+	# V8.2.0 Contextual Family Affection buttons ONLY for commander_family NPCs
+	var show_fam := false
+	_fam_action_1 = ""
+	_fam_action_2 = ""
+	if _active_dialogue_npc != null and is_instance_valid(_active_dialogue_npc):
+		var fg := str(_active_dialogue_npc.get("faction_group"))
+		if fg == "commander_family":
+			var nid := str(_active_dialogue_npc.get("npc_id"))
+			if nid == "fam_wife":
+				show_fam = true
+				_fam_action_1 = "hug_wife"
+				_fam_action_2 = "kiss_forehead_wife"
+				if _btn_dlg_fam_1 != null:
+					_btn_dlg_fam_1.text = "Ôm Phương Anh"
+					if UIIcons != null:
+						UIIcons.apply_button_icon(_btn_dlg_fam_1, "hug", 18, Color(1.0, 0.78, 0.64))
+				if _btn_dlg_fam_2 != null:
+					_btn_dlg_fam_2.text = "Hôn trán"
+					if UIIcons != null:
+						UIIcons.apply_button_icon(_btn_dlg_fam_2, "heart", 18, Color(1.0, 0.56, 0.62))
+			elif nid == "fam_son" or nid == "fam_daughter":
+				show_fam = true
+				_fam_action_1 = "pat_head_kid"
+				_fam_action_2 = "hug_kid"
+				if _btn_dlg_fam_1 != null:
+					_btn_dlg_fam_1.text = "Xoa đầu con"
+					if UIIcons != null:
+						UIIcons.apply_button_icon(_btn_dlg_fam_1, "heart", 18, Color(1.0, 0.72, 0.56))
+				if _btn_dlg_fam_2 != null:
+					_btn_dlg_fam_2.text = "Ôm con"
+					if UIIcons != null:
+						UIIcons.apply_button_icon(_btn_dlg_fam_2, "hug", 18, Color(1.0, 0.80, 0.64))
+	if _family_btn_row != null:
+		_family_btn_row.visible = show_fam
+	_sync_dialogue_panel_height()
+
 	_dialogue_panel.visible = true
 	GameState.modal_open = true
 	if _btn_interact != null:
@@ -1712,12 +1947,15 @@ func close_npc_dialogue() -> void:
 	if _dialogue_panel == null or not _dialogue_panel.visible:
 		return
 	_dialogue_panel.visible = false
+	if _family_btn_row != null:
+		_family_btn_row.visible = false
+	_fam_action_1 = ""
+	_fam_action_2 = ""
 	if _dlg_reward_badge != null:
 		_dlg_reward_badge.visible = false
 	_active_dialogue_npc = null
 	_sync_subtitle_bar_layout()
-	if _modal_panel == null or not _modal_panel.visible:
-		GameState.modal_open = false
+	GameState.modal_open = is_modal_open()
 	_update_joystick_visibility()
 
 
@@ -2292,7 +2530,8 @@ func _sync_subtitle_bar_layout() -> void:
 	var free_r := safe_w - 12.0
 	var want_w := minf(540.0, safe_w * 0.62)
 
-	if _tablet_open:
+	var tablet_active := _tablet_open or (GameState != null and GameState.tablet_open)
+	if tablet_active:
 		# Anchors Toast cleanly at the bottom edge of Tablet so it NEVER overlaps the 7-tab header or KPI strip
 		anchor_bottom = true
 		target_top = -10.0
@@ -2469,6 +2708,7 @@ func set_interior_mode(inside: bool) -> void:
 	_is_inside_interior = inside
 	_reset_sprint_state()
 	close_npc_dialogue()
+	close_pet_dog_menu()
 	close_modal()
 	_sync_flycam_button_visibility()
 	_sync_binoculars_button_visibility()
@@ -2477,7 +2717,7 @@ func set_interior_mode(inside: bool) -> void:
 
 
 func is_modal_open() -> bool:
-	return (_modal_panel != null and _modal_panel.visible) or is_npc_dialogue_open()
+	return (_modal_panel != null and _modal_panel.visible) or is_npc_dialogue_open() or is_pet_dog_menu_open()
 
 
 func is_ui_blocking_input() -> bool:
@@ -2501,7 +2741,7 @@ func close_modal() -> void:
 	_clear_atc_modal_refs()
 	_clear_hq_c4isr_modal_refs()
 	_modal_panel.visible = false
-	GameState.modal_open = is_npc_dialogue_open()
+	GameState.modal_open = is_modal_open()
 	if _modal_dimmer != null:
 		_modal_dimmer.visible = false
 	for c in _modal_body_vbox.get_children():
@@ -2514,6 +2754,7 @@ func close_modal() -> void:
 
 func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 	close_npc_dialogue()
+	close_pet_dog_menu()
 	if modal_id == "commander_ops":
 		# Opens CommanderTablet directly on Tab 2 (Chỉ Huy Đảo & Hạm Đội)!
 		tablet_requested.emit(1)
@@ -2536,8 +2777,16 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				var b := _make_btn(str(ch["label"]), Vector2(0, 46), _style_modal_btn, Color(0.94, 0.98, 1.0), "clock", Color(0.55, 0.92, 1.0))
 				b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				b.pressed.connect(func() -> void:
-					GameState.set_time_hours(hr)
-					GameState.set_stamina(100.0)
+					if InteriorManager != null and InteriorManager.current_building_id == "commander_home":
+						close_modal()
+						sleep_scene_requested.emit(hr, tmsg)
+						return
+					if GameState != null and GameState.has_method("advance_time_with_sleep"):
+						GameState.call("advance_time_with_sleep", hr)
+					elif GameState != null:
+						GameState.set_time_hours(hr)
+					if GameState != null:
+						GameState.set_stamina(100.0)
 					if SaveManager != null:
 						SaveManager.auto_save("sleep")
 					close_modal()
@@ -2965,6 +3214,9 @@ func _process(delta: float) -> void:
 			_minimap.queue_redraw()
 
 	if _subtitle_time_left > 0.0:
+		var want_bottom_toast := _tablet_open or (GameState != null and GameState.tablet_open)
+		if want_bottom_toast != _subtitle_anchor_bottom:
+			_sync_subtitle_bar_layout()
 		if _subtitle_enter_t < 1.0:
 			_subtitle_enter_t = minf(1.0, _subtitle_enter_t + delta / TOAST_ENTER_DUR)
 			var inv_t := 1.0 - _subtitle_enter_t
@@ -3467,6 +3719,14 @@ func _apply_safe_area() -> void:
 		var dlg_hw := minf(350.0, (safe_w - 20.0) * 0.5)
 		_dialogue_panel.offset_left = -dlg_hw
 		_dialogue_panel.offset_right = dlg_hw
+		_sync_dialogue_panel_height()
+	if _pet_dog_panel != null:
+		var dog_hw := minf(280.0, (safe_w - 20.0) * 0.5)
+		_pet_dog_panel.offset_left = -dog_hw
+		_pet_dog_panel.offset_right = dog_hw
+		var dog_h := minf(132.0, maxf(114.0, safe_h - 14.0))
+		_pet_dog_panel.offset_top = -dog_h
+		_pet_dog_panel.offset_bottom = -10.0
 	_sync_subtitle_bar_layout()
 	_recalc_joystick_default_center()
 
@@ -3623,6 +3883,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			elif is_npc_dialogue_open():
 				close_npc_dialogue()
+				get_viewport().set_input_as_handled()
+			elif is_pet_dog_menu_open():
+				close_pet_dog_menu()
 				get_viewport().set_input_as_handled()
 			elif is_modal_open():
 				close_modal()

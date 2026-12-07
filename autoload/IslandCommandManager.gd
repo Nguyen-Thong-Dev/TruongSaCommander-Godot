@@ -13,12 +13,73 @@ signal fleet_status_changed()
 signal civic_tasks_changed()
 signal logistics_mission_changed(state_dict: Dictionary)
 signal approvals_changed(pending_count: int, urgent_count: int)
+signal personnel_changed()
+signal personnel_updated()
 
 const WAREHOUSE_LOAD_POS := Vector3(44.8, 2.52, -124.0)
 const LOGISTICS_ZONE_RADIUS: float = 12.0
 const MAX_PENDING_ROUTINE_DOSSIERS: int = 4
+const MAX_PENDING_PERSONNEL_DOSSIERS: int = 4
+const MAX_PROMOTION_HISTORY: int = 40
 const ROUTINE_DOSSIER_INTERVAL_SEC: float = 95.0
 const URGENT_DEFER_COOLDOWN_SEC: float = 120.0
+
+## V8.2.0 Canonical 13-Rank VPA Ladder (0..12: Enlisted -> NCO -> Company Officer -> Field Officer)
+const VPA_RANKS: Array[Dictionary] = [
+	{"code": "binh_nhi", "label": "Binh nhì", "index": 0, "tier": "enlisted", "merit_req": 60},
+	{"code": "binh_nhat", "label": "Binh nhất", "index": 1, "tier": "enlisted", "merit_req": 60},
+	{"code": "ha_si", "label": "Hạ sĩ", "index": 2, "tier": "enlisted", "merit_req": 60},
+	{"code": "trung_si", "label": "Trung sĩ", "index": 3, "tier": "enlisted", "merit_req": 60},
+	{"code": "thuong_si", "label": "Thượng sĩ", "index": 4, "tier": "enlisted", "merit_req": 60},
+	{"code": "thieu_uy", "label": "Thiếu úy", "index": 5, "tier": "uy", "merit_req": 80},
+	{"code": "trung_uy", "label": "Trung úy", "index": 6, "tier": "uy", "merit_req": 80},
+	{"code": "thuong_uy", "label": "Thượng úy", "index": 7, "tier": "uy", "merit_req": 80},
+	{"code": "dai_uy", "label": "Đại úy", "index": 8, "tier": "uy", "merit_req": 80},
+	{"code": "thieu_ta", "label": "Thiếu tá", "index": 9, "tier": "ta", "merit_req": 110},
+	{"code": "trung_ta", "label": "Trung tá", "index": 10, "tier": "ta", "merit_req": 110},
+	{"code": "thuong_ta", "label": "Thượng tá", "index": 11, "tier": "ta", "merit_req": 110},
+	{"code": "dai_ta", "label": "Đại tá", "index": 12, "tier": "ta", "merit_req": 110},
+]
+
+## V8.2.0 10 Reassignable Island Duty Posts (shared contract with LivingIslandAI & CommanderTablet)
+const ASSIGNABLE_POSTS: Array[Dictionary] = [
+	{"id": "default", "label": "Đơn vị gốc", "pos": Vector3(0.0, 2.52, -138.0)},
+	{"id": "guard_monument", "label": "Chốt Cột Mốc Chủ Quyền", "pos": Vector3(6.8, 2.52, -138.0)},
+	{"id": "guard_b147", "label": "Cổng Doanh Trại Lữ 147", "pos": Vector3(151.05, 2.78, -198.35)},
+	{"id": "guard_s400_nw", "label": "Trận địa S-400 Tây Bắc", "pos": Vector3(-194.0, 2.48, -280.0)},
+	{"id": "guard_bastion", "label": "Trận địa Bastion-P", "pos": Vector3(143.0, 2.48, -138.0)},
+	{"id": "post_hq_command", "label": "Trực ban Sở Chỉ Huy", "pos": Vector3(0.0, 2.52, -204.5)},
+	{"id": "post_radar_ops", "label": "Trạm Radar", "pos": Vector3(-64.0, 2.52, -217.0)},
+	{"id": "post_aewc", "label": "Hầm AEW&C", "pos": Vector3(-20.0, 2.65, -361.0)},
+	{"id": "post_logistics", "label": "Kho Hậu Cần", "pos": Vector3(44.0, 2.52, -127.8)},
+	{"id": "post_clinic", "label": "Bệnh Xá Quân Y", "pos": Vector3(-134.8, 2.62, -168.0)},
+]
+
+## V8.2.0 Canonical Unit Filter Categories for Phòng Quân Lực (48 Military Personnel)
+const PERSONNEL_UNITS: Array[Dictionary] = [
+	{"id": "all", "label": "Tất Cả"},
+	{"id": "hq", "label": "Sở Chỉ Huy"},
+	{"id": "marine", "label": "Lữ 147 HQĐB"},
+	{"id": "radar", "label": "Radar"},
+	{"id": "uav", "label": "UAV"},
+	{"id": "sub_crew", "label": "Tàu Ngầm"},
+	{"id": "medical", "label": "Quân Y"},
+	{"id": "aviation", "label": "Không Quân"},
+	{"id": "guard", "label": "Vệ Binh"},
+]
+
+const PERSONNEL_TITLE_PREFIXES: PackedStringArray = [
+	"Bác sĩ ",
+	"Y tá ",
+	"Điều dưỡng ",
+	"Quân y sĩ ",
+]
+
+const DAY1_PROMOTION_SEED_IDS: PackedStringArray = [
+	"mar_7",
+	"radar_s1a",
+	"uav_tech_2",
+]
 
 ## 6 Paved-Road KamAZ-65224 Logistics Hauling Routes (100% unobstructed aprons & asphalt roads)
 const LOGISTICS_MISSIONS: Array[Dictionary] = [
@@ -369,6 +430,15 @@ var approvals_completed_count: int = 0
 var _deferred_urgent_until: Dictionary = {}
 var _deferred_urgent_tokens: Dictionary = {}
 
+# --- V8.2.0 Military Personnel, Rank & Promotion Engine (48 Live Military NPCs) ---
+var _personnel_baselines: Dictionary = {}
+var _personnel_records: Dictionary = {}
+var _personnel_order: Array[String] = []
+var _personnel_dossiers: Array[Dictionary] = []
+var _personnel_dossier_seq: int = 1
+var _promotion_history: Array[Dictionary] = []
+var _pending_personnel_save: Dictionary = {}
+
 
 func _ready() -> void:
 	_empty_fleet_waypoints = {
@@ -389,6 +459,9 @@ func _connect_life_event_signals() -> void:
 			IslandLifeEvents.connect("medevac_stage_changed", _on_life_events_stage_changed)
 		if IslandLifeEvents.has_signal("storm_stage_changed") and not IslandLifeEvents.is_connected("storm_stage_changed", _on_life_events_stage_changed):
 			IslandLifeEvents.connect("storm_stage_changed", _on_life_events_stage_changed)
+	if GameState != null and is_instance_valid(GameState):
+		if GameState.has_signal("day_changed") and not GameState.is_connected("day_changed", _on_day_changed):
+			GameState.connect("day_changed", _on_day_changed)
 	_sync_approval_counts_if_changed(true)
 
 
@@ -411,6 +484,9 @@ func _exit_tree() -> void:
 			IslandLifeEvents.disconnect("medevac_stage_changed", _on_life_events_stage_changed)
 		if IslandLifeEvents.has_signal("storm_stage_changed") and IslandLifeEvents.is_connected("storm_stage_changed", _on_life_events_stage_changed):
 			IslandLifeEvents.disconnect("storm_stage_changed", _on_life_events_stage_changed)
+	if GameState != null and is_instance_valid(GameState):
+		if GameState.has_signal("day_changed") and GameState.is_connected("day_changed", _on_day_changed):
+			GameState.disconnect("day_changed", _on_day_changed)
 	_fleet_cmd_mgr = null
 	_c4isr_ref = null
 	_empty_wp_hq179.clear()
@@ -424,6 +500,12 @@ func _exit_tree() -> void:
 	_routine_dossiers.clear()
 	_deferred_urgent_until.clear()
 	_deferred_urgent_tokens.clear()
+	_personnel_baselines.clear()
+	_personnel_records.clear()
+	_personnel_order.clear()
+	_personnel_dossiers.clear()
+	_promotion_history.clear()
+	_pending_personnel_save.clear()
 	_marine_base = null
 	_living_ai = null
 	_island_traffic = null
@@ -1655,7 +1737,7 @@ func _compute_urgent_count_zero_alloc() -> int:
 
 func _sync_approval_counts_if_changed(force_emit: bool = false) -> void:
 	var urgent := _compute_urgent_count_zero_alloc()
-	var pending := urgent + _routine_dossiers.size()
+	var pending := urgent + _routine_dossiers.size() + _personnel_dossiers.size()
 	if force_emit or pending != _last_emitted_pending or urgent != _last_emitted_urgent:
 		_last_emitted_pending = pending
 		_last_emitted_urgent = urgent
@@ -1665,10 +1747,12 @@ func _sync_approval_counts_if_changed(force_emit: bool = false) -> void:
 func get_approval_counts() -> Dictionary:
 	var urgent := _compute_urgent_count_zero_alloc()
 	var routine := _routine_dossiers.size()
+	var personnel := _personnel_dossiers.size()
 	return {
-		"pending": urgent + routine,
+		"pending": urgent + routine + personnel,
 		"urgent": urgent,
 		"routine": routine,
+		"personnel": personnel,
 	}
 
 
@@ -1842,7 +1926,18 @@ func get_pending_approvals() -> Array[Dictionary]:
 				"meta": {"token": "qng918", "pos": Vector3(-480.0, 0.0, 140.0)},
 			})
 
-	# ---- TIER 2: PERIODIC ROUTINE OFFICIAL DOSSIERS (CAPPED AT MAX 4) ----
+	# ---- TIER 2A: PERSONNEL PROMOTION DOSSIERS (CAPPED AT MAX 4, INDEPENDENT OF ROUTINE!) ----
+	for pd: Dictionary in _personnel_dossiers:
+		var pd_copy: Dictionary = pd.duplicate(true)
+		var pmeta_v: Variant = pd_copy.get("meta")
+		if pmeta_v is Dictionary:
+			var pmeta := pmeta_v as Dictionary
+			var pid := str(pmeta.get("npc_id", ""))
+			if _personnel_records.has(pid):
+				pmeta["pos"] = _resolve_soldier_world_pos(_personnel_records[pid] as Dictionary)
+		result.append(pd_copy)
+
+	# ---- TIER 2B: PERIODIC ROUTINE OFFICIAL DOSSIERS (CAPPED AT MAX 4) ----
 	for rd: Dictionary in _routine_dossiers:
 		result.append(rd.duplicate(true))
 
@@ -1927,7 +2022,16 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 		_sync_approval_counts_if_changed(true)
 		return _approval_result(true, clean_id, "fleet", 1, r_msg)
 
-	# ---- TIER 2 ROUTINE DOSSIER HANDLERS ----
+	# ---- TIER 2A PERSONNEL PROMOTION DOSSIER HANDLERS ----
+	var p_idx := -1
+	for i in range(_personnel_dossiers.size()):
+		if str(_personnel_dossiers[i].get("id", "")) == clean_id:
+			p_idx = i
+			break
+	if p_idx >= 0:
+		return _handle_personnel_dossier_action(p_idx, clean_id, clean_action)
+
+	# ---- TIER 2B ROUTINE DOSSIER HANDLERS ----
 	var found_idx := -1
 	for i in range(_routine_dossiers.size()):
 		if str(_routine_dossiers[i].get("id", "")) == clean_id:
@@ -2053,7 +2157,26 @@ func defer_dossier(id: String) -> Dictionary:
 		_sync_approval_counts_if_changed(true)
 		return _approval_result(true, clean_id, "defer", 1, u_msg)
 
-	# Tier 2 routine defer -> dismiss cleanly from active queue so fresh dossiers can arrive
+	# Tier 2A personnel promotion dossier defer -> cool down 1 day cleanly
+	for i in range(_personnel_dossiers.size()):
+		if str(_personnel_dossiers[i].get("id", "")) == clean_id:
+			var pd := _personnel_dossiers[i]
+			var p_title := str(pd.get("title", clean_id))
+			var pmeta_v: Variant = pd.get("meta")
+			if pmeta_v is Dictionary:
+				var p_npc_id := str((pmeta_v as Dictionary).get("npc_id", ""))
+				if _personnel_records.has(p_npc_id):
+					var rec := _personnel_records[p_npc_id] as Dictionary
+					var cur_day := GameState.day_count if GameState != null else 1
+					rec["rejected_until_day"] = cur_day + 1
+			_personnel_dossiers.remove_at(i)
+			var p_msg := "[PHÒNG QUÂN LỰC] Đã tạm hoãn tờ trình: %s." % p_title
+			command_announced.emit(p_msg)
+			_emit_personnel_changed()
+			_sync_approval_counts_if_changed(true)
+			return _approval_result(true, clean_id, "defer", 2, p_msg)
+
+	# Tier 2B routine defer -> dismiss cleanly from active queue so fresh dossiers can arrive
 	for i in range(_routine_dossiers.size()):
 		if str(_routine_dossiers[i].get("id", "")) == clean_id:
 			var d_title := str(_routine_dossiers[i].get("title", clean_id))
@@ -2077,6 +2200,7 @@ func _approval_result(ok: bool, id: String, action: String, tier: int, toast: St
 		"pending": int(counts["pending"]),
 		"urgent": int(counts["urgent"]),
 		"routine": int(counts["routine"]),
+		"personnel": int(counts.get("personnel", 0)),
 	}
 
 
@@ -2161,6 +2285,1046 @@ func _spawn_next_routine_dossier(emit_signal: bool = true) -> bool:
 
 
 # ==============================================================================
+# V8.2.0 MILITARY PERSONNEL, RANK & PROMOTION ENGINE (48 LIVE MILITARY NPCS)
+# ==============================================================================
+func _emit_personnel_changed() -> void:
+	personnel_changed.emit()
+	personnel_updated.emit()
+
+
+func get_assignable_posts() -> Array:
+	return ASSIGNABLE_POSTS.duplicate(true)
+
+
+func get_personnel_units() -> Array:
+	return PERSONNEL_UNITS.duplicate(true)
+
+
+func get_promotion_history() -> Array[Dictionary]:
+	return _promotion_history.duplicate(true)
+
+
+func _get_rank_def_by_code(rank_code: String) -> Dictionary:
+	var c := rank_code.strip_edges().to_lower()
+	for r: Dictionary in VPA_RANKS:
+		if str(r["code"]) == c:
+			return r
+	return VPA_RANKS[1]
+
+
+func _get_rank_def_by_index(rank_idx: int) -> Dictionary:
+	return VPA_RANKS[clampi(rank_idx, 0, VPA_RANKS.size() - 1)]
+
+
+func _get_rank_index(rank_code: String) -> int:
+	return int(_get_rank_def_by_code(rank_code)["index"])
+
+
+func _get_rank_label(rank_code: String) -> String:
+	return str(_get_rank_def_by_code(rank_code)["label"])
+
+
+func _get_merit_req_for_index(rank_idx: int) -> int:
+	return int(_get_rank_def_by_index(rank_idx)["merit_req"])
+
+
+static func _format_rank_with_qncn(rank_label: String, is_qncn: bool) -> String:
+	return "%s QNCN" % rank_label if is_qncn else rank_label
+
+
+static func _format_soldier_display_name(title_prefix: String, rank_label: String, is_qncn: bool, base_name: String) -> String:
+	var qncn_part := " QNCN" if is_qncn else ""
+	var clean_base := base_name.strip_edges()
+	if clean_base.is_empty():
+		return "%s%s%s" % [title_prefix, rank_label, qncn_part]
+	return "%s%s%s %s" % [title_prefix, rank_label, qncn_part, clean_base]
+
+
+func _is_valid_post_id(post_id: String) -> bool:
+	for p: Dictionary in ASSIGNABLE_POSTS:
+		if str(p["id"]) == post_id:
+			return true
+	return false
+
+
+func _get_post_label(post_id: String) -> String:
+	for p: Dictionary in ASSIGNABLE_POSTS:
+		if str(p["id"]) == post_id:
+			return str(p["label"])
+	return "Đơn vị gốc"
+
+
+func _get_post_pos(post_id: String) -> Vector3:
+	for p: Dictionary in ASSIGNABLE_POSTS:
+		if str(p["id"]) == post_id:
+			return p["pos"] as Vector3
+	return Vector3(0.0, 2.52, -204.5)
+
+
+func _resolve_unit_info(faction_group: String) -> Dictionary:
+	var grp := faction_group.strip_edges().to_lower()
+	match grp:
+		"military", "cultural", "hq":
+			return {"unit_id": "hq", "unit_label": "Sở Chỉ Huy"}
+		"marine":
+			return {"unit_id": "marine", "unit_label": "Lữ 147 HQĐB"}
+		"radar":
+			return {"unit_id": "radar", "unit_label": "Radar"}
+		"uav_battalion", "uav":
+			return {"unit_id": "uav", "unit_label": "UAV"}
+		"sub_crew":
+			return {"unit_id": "sub_crew", "unit_label": "Tàu Ngầm"}
+		"medical":
+			return {"unit_id": "medical", "unit_label": "Quân Y"}
+		"aviation":
+			return {"unit_id": "aviation", "unit_label": "Không Quân"}
+		"hq_guard", "airfield_guard", "guard":
+			return {"unit_id": "guard", "unit_label": "Vệ Binh"}
+		_:
+			return {"unit_id": "hq", "unit_label": "Sở Chỉ Huy"}
+
+
+func _normalize_unit_filter(unit_filter: String) -> String:
+	var f := unit_filter.strip_edges().to_lower()
+	if f.is_empty() or f == "all":
+		return "all"
+	match f:
+		"hq", "military", "hq_command", "cultural":
+			return "hq"
+		"marine", "b147", "brigade_147":
+			return "marine"
+		"radar":
+			return "radar"
+		"uav", "uav_battalion":
+			return "uav"
+		"sub_crew", "sub", "submarine":
+			return "sub_crew"
+		"medical", "clinic":
+			return "medical"
+		"aviation", "air":
+			return "aviation"
+		"guard", "guards", "hq_guard", "airfield_guard":
+			return "guard"
+		_:
+			return f
+
+
+func _parse_military_identity(raw_name: String) -> Dictionary:
+	var s := raw_name.strip_edges()
+	var title_prefix := ""
+	for pfx: String in PERSONNEL_TITLE_PREFIXES:
+		if s.begins_with(pfx):
+			title_prefix = pfx
+			s = s.substr(pfx.length()).strip_edges()
+			break
+
+	var rank_code := "binh_nhat"
+	var rank_idx := 1
+	var matched := false
+	var rank_prefixes: Array[Array] = [
+		["Binh nhì ", "binh_nhi", 0],
+		["Binh nhất ", "binh_nhat", 1],
+		["Chiến sĩ ", "binh_nhat", 1],
+		["Hạ sĩ ", "ha_si", 2],
+		["Trung sĩ ", "trung_si", 3],
+		["Thượng sĩ ", "thuong_si", 4],
+		["Thiếu úy ", "thieu_uy", 5],
+		["Thiếu uý ", "thieu_uy", 5],
+		["Trung úy ", "trung_uy", 6],
+		["Trung uý ", "trung_uy", 6],
+		["Thượng úy ", "thuong_uy", 7],
+		["Thượng uý ", "thuong_uy", 7],
+		["Đại úy ", "dai_uy", 8],
+		["Đại uý ", "dai_uy", 8],
+		["Thiếu tá ", "thieu_ta", 9],
+		["Trung tá ", "trung_ta", 10],
+		["Thượng tá ", "thuong_ta", 11],
+		["Đại tá ", "dai_ta", 12],
+	]
+	for entry: Array in rank_prefixes:
+		var lbl_pfx := str(entry[0])
+		if s.begins_with(lbl_pfx):
+			rank_code = str(entry[1])
+			rank_idx = int(entry[2])
+			s = s.substr(lbl_pfx.length()).strip_edges()
+			matched = true
+			break
+
+	var is_qncn := false
+	if s.begins_with("QNCN "):
+		is_qncn = true
+		s = s.substr(5).strip_edges()
+	elif s == "QNCN":
+		is_qncn = true
+		s = ""
+
+	if not matched and s.is_empty():
+		s = raw_name.strip_edges()
+
+	var rdef := _get_rank_def_by_index(rank_idx)
+	return {
+		"title_prefix": title_prefix,
+		"rank_code": rank_code,
+		"rank_label": str(rdef["label"]),
+		"rank_index": rank_idx,
+		"is_qncn": is_qncn,
+		"base_name": s,
+	}
+
+
+func _resolve_role_rank_cap(npc_id: String, init_rank_idx: int, role_title: String, is_qncn: bool) -> int:
+	# Island Chief of Staff & Political Commissar can rise up to Đại tá (12)
+	if npc_id == "cmd_cos" or npc_id == "cmd_pol":
+		return 12
+	# Battalion, Company, Airspace, Medical & HQ department commanders up to Trung tá (10)
+	if npc_id in ["hq_personnel", "cmd_ops", "cmd_log", "mar_1", "av_1", "uav_cmd_1", "med_doc", "med_doc_2", "sub_5"]:
+		return 10
+	if init_rank_idx >= 9:
+		return 10
+	# Company/platoon officers & QNCN specialists up to Thiếu tá (9)
+	if init_rank_idx >= 5 or is_qncn:
+		return 9
+	# Senior NCOs (Trung sĩ / Thượng sĩ) up to Trung úy (6)
+	if init_rank_idx >= 3 or role_title.contains("Tiểu đội trưởng") or role_title.contains("Quân y"):
+		return 6
+	# Junior enlisted (Binh nhì / Binh nhất / Hạ sĩ) up to Thiếu úy (5)
+	return 5
+
+
+func _upgrade_role_title_on_promotion(old_role: String, old_rank_code: String, new_rank_code: String) -> String:
+	if old_rank_code == "thuong_si" and new_rank_code == "thieu_uy":
+		if old_role.contains("Tiểu đội trưởng"):
+			return old_role.replace("Tiểu đội trưởng", "Trung đội phó")
+		if old_role.contains("Chiến sĩ Thông tin"):
+			return old_role.replace("Chiến sĩ Thông tin", "Sĩ quan Thông tin")
+		if old_role.contains("Chiến sĩ Văn thư"):
+			return "Trợ lý Văn thư · Sở Chỉ Huy"
+		if old_role.contains("Chiến sĩ"):
+			return old_role.replace("Chiến sĩ", "Sĩ quan")
+		if old_role.contains("Quân y Cấp cứu"):
+			return "Sĩ quan Quân y Cấp cứu MEDEVAC"
+		if old_role.contains("Trắc thủ Radar"):
+			return old_role.replace("Trắc thủ", "Sĩ quan Trắc thủ")
+		if old_role.contains("Xạ thủ S-400"):
+			return "Khẩu đội trưởng S-400 / HQĐB"
+		if old_role.contains("Vệ Binh"):
+			return "Đội phó " + old_role
+		if old_role.contains("Tuần Tra"):
+			return "Tổ trưởng " + old_role
+		if old_role.contains("Đầu bếp Tàu ngầm"):
+			return "Quản lý Hậu cần · Kilo 636 HQ-182"
+		if old_role.contains("Hậu cần & Nội vụ"):
+			return "Sĩ quan Hậu cần · Tiểu đoàn UAV"
+		if old_role.contains("Kỹ thuật xe tăng") or old_role.contains("Thợ máy"):
+			return "Sĩ quan Kỹ thuật · " + old_role
+	elif old_rank_code == "dai_uy" and new_rank_code == "thieu_ta":
+		if old_role.contains("Đại đội trưởng"):
+			return "Tiểu đoàn phó HQĐB 147"
+		if old_role.contains("Sĩ quan Trực Hạm đội"):
+			return "Phó Ban Tác chiến Hạm đội"
+		if old_role.contains("Chủ nhiệm Hậu cần"):
+			return "Phó Chỉ huy Hậu cần · Kho Tiếp Tế"
+		if old_role.contains("Kỹ sư Cơ Điện"):
+			return "Ngành trưởng Cơ Điện · Kilo 636 HQ-182"
+	return old_role
+
+
+func _build_fresh_personnel_record(base: Dictionary, npc_ref: Node) -> Dictionary:
+	var npc_id := str(base["npc_id"])
+	var init_idx := int(base["rank_index"])
+	var rdef := _get_rank_def_by_index(init_idx)
+	var rank_code := str(rdef["code"])
+	var rank_label := str(rdef["label"])
+	var merit_req := int(rdef["merit_req"])
+	var is_qncn := bool(base["is_qncn"])
+	var title_prefix := str(base["title_prefix"])
+	var base_name := str(base["base_name"])
+	var role_title := str(base["role_title"])
+	var unit_id := str(base["unit_id"])
+	var unit_label := str(base["unit_label"])
+	var cap_idx := int(base["max_rank_index"])
+
+	var h := absi(npc_id.hash())
+	var duty_days := 18
+	var merit := 20
+	if npc_id == "mar_7":
+		duty_days = 142
+		merit = 68
+	elif npc_id == "radar_s1a":
+		duty_days = 156
+		merit = 86
+	elif npc_id == "uav_tech_2":
+		duty_days = 134
+		merit = 84
+	else:
+		if init_idx >= 9:
+			duty_days = 125 + (h % 66)
+		elif init_idx >= 5:
+			duty_days = 64 + (h % 82)
+		else:
+			duty_days = 18 + (h % 78)
+		if npc_id == "cmd_ops":
+			merit = 74
+		elif npc_id == "med_medic":
+			merit = 54
+		elif npc_id == "hq_guard_3":
+			merit = 55
+		else:
+			var max_seed := maxi(16, int(floorf(float(merit_req) * 0.68)))
+			merit = 14 + (h % maxi(1, max_seed - 14))
+
+	return {
+		"npc_id": npc_id,
+		"display_name": _format_soldier_display_name(title_prefix, rank_label, is_qncn, base_name),
+		"base_name": base_name,
+		"title_prefix": title_prefix,
+		"rank_code": rank_code,
+		"rank_label": rank_label,
+		"rank_index": init_idx,
+		"max_rank_index": cap_idx,
+		"is_qncn": is_qncn,
+		"unit_id": unit_id,
+		"unit_label": unit_label,
+		"role_title": role_title,
+		"assigned_post_id": "default",
+		"assigned_post_label": _get_post_label("default"),
+		"duty_days": duty_days,
+		"merit": merit,
+		"promoted_count": 0,
+		"rejected_until_day": -1,
+		"last_merit_reason": "",
+		"npc_ref": npc_ref,
+	}
+
+
+func _sync_record_to_npc(rec: Dictionary, force_apply: bool = false) -> void:
+	var npc_v: Variant = rec.get("npc_ref", null)
+	if npc_v == null or not is_instance_valid(npc_v):
+		return
+	var npc: Node = npc_v as Node
+	var rcode := str(rec["rank_code"])
+	var rlabel := str(rec["rank_label"])
+	var rtitle := str(rec["role_title"])
+	var bname := str(rec["base_name"])
+	var tpfx := str(rec["title_prefix"])
+	var qncn := bool(rec["is_qncn"])
+	var post_id := str(rec["assigned_post_id"])
+	var promo_cnt := int(rec["promoted_count"])
+	var disp := str(rec["display_name"])
+
+	var needs_apply := force_apply
+	if not needs_apply:
+		var cur_rc := str(npc.get("rank_code")) if ("rank_code" in npc) else ""
+		var cur_q := bool(npc.get("is_qncn")) if ("is_qncn" in npc) else false
+		var cur_dn := str(npc.get("display_name")) if ("display_name" in npc) else ""
+		var cur_rt := str(npc.get("role_title")) if ("role_title" in npc) else ""
+		var cur_pc := int(npc.get("promoted_count")) if ("promoted_count" in npc) else -1
+		if cur_rc != rcode or cur_q != qncn or cur_dn != disp or cur_rt != rtitle or cur_pc != promo_cnt:
+			needs_apply = true
+
+	if "base_name" in npc:
+		npc.set("base_name", bname)
+	if "title_prefix" in npc:
+		npc.set("title_prefix", tpfx)
+	if "is_qncn" in npc:
+		npc.set("is_qncn", qncn)
+	if "assigned_post_id" in npc:
+		npc.set("assigned_post_id", post_id)
+	if "promoted_count" in npc:
+		npc.set("promoted_count", promo_cnt)
+
+	if not needs_apply:
+		return
+
+	if npc.has_method("apply_rank_update"):
+		npc.call("apply_rank_update", rcode, rlabel, rtitle)
+		if "rank_code" in npc and str(npc.get("rank_code")) != rcode:
+			npc.set("rank_code", rcode)
+	else:
+		if "rank_code" in npc:
+			npc.set("rank_code", rcode)
+		if "display_name" in npc:
+			npc.set("display_name", disp)
+		if "role_title" in npc and not rtitle.is_empty():
+			npc.set("role_title", rtitle)
+		var spec_v: Variant = npc.get("appearance_spec")
+		if spec_v is Dictionary:
+			var spec := spec_v as Dictionary
+			spec["rank_code"] = rcode
+			spec["is_qncn"] = qncn
+			if npc.has_method("swap_appearance"):
+				npc.call("swap_appearance", spec)
+
+
+func register_military_roster(npcs: Array) -> void:
+	var has_pending_save := not _pending_personnel_save.is_empty()
+	var saved_records: Dictionary = {}
+	if has_pending_save:
+		var sr_v: Variant = _pending_personnel_save.get("records")
+		if sr_v is Dictionary:
+			saved_records = sr_v as Dictionary
+	var created_any_record := false
+
+	for item: Variant in npcs:
+		if not (item is Node):
+			continue
+		var npc := item as Node
+		if not is_instance_valid(npc) or not bool(npc.get("is_military")):
+			continue
+		var npc_id := str(npc.get("npc_id")).strip_edges()
+		if npc_id.is_empty():
+			continue
+
+		if not _personnel_baselines.has(npc_id):
+			var raw_name := str(npc.get("display_name"))
+			var raw_role := str(npc.get("role_title"))
+			var raw_grp := str(npc.get("faction_group"))
+			var parsed := _parse_military_identity(raw_name)
+			var uinfo := _resolve_unit_info(raw_grp)
+			var init_idx := int(parsed["rank_index"])
+			var init_qncn := bool(parsed["is_qncn"])
+			_personnel_baselines[npc_id] = {
+				"npc_id": npc_id,
+				"title_prefix": str(parsed["title_prefix"]),
+				"rank_code": str(parsed["rank_code"]),
+				"rank_label": str(parsed["rank_label"]),
+				"rank_index": init_idx,
+				"is_qncn": init_qncn,
+				"base_name": str(parsed["base_name"]),
+				"role_title": raw_role,
+				"unit_id": str(uinfo["unit_id"]),
+				"unit_label": str(uinfo["unit_label"]),
+				"max_rank_index": _resolve_role_rank_cap(npc_id, init_idx, raw_role, init_qncn),
+			}
+
+		if not _personnel_order.has(npc_id):
+			_personnel_order.append(npc_id)
+
+		var base := _personnel_baselines[npc_id] as Dictionary
+		var rec: Dictionary
+		var force_sync := false
+
+		if has_pending_save or not _personnel_records.has(npc_id):
+			rec = _build_fresh_personnel_record(base, npc)
+			if has_pending_save and saved_records.has(npc_id) and saved_records[npc_id] is Dictionary:
+				var sd := saved_records[npc_id] as Dictionary
+				var saved_rc := str(sd.get("rank_code", rec["rank_code"]))
+				var rdef := _get_rank_def_by_code(saved_rc)
+				var cap_i := int(rec["max_rank_index"])
+				var r_idx := clampi(int(rdef["index"]), 0, cap_i)
+				rdef = _get_rank_def_by_index(r_idx)
+				rec["rank_code"] = str(rdef["code"])
+				rec["rank_label"] = str(rdef["label"])
+				rec["rank_index"] = r_idx
+				rec["is_qncn"] = bool(sd.get("is_qncn", rec["is_qncn"]))
+				var saved_role := str(sd.get("role_title", rec["role_title"])).strip_edges()
+				if not saved_role.is_empty():
+					rec["role_title"] = saved_role
+				var saved_post := str(sd.get("assigned_post_id", "default")).strip_edges()
+				if not _is_valid_post_id(saved_post):
+					saved_post = "default"
+				rec["assigned_post_id"] = saved_post
+				rec["assigned_post_label"] = _get_post_label(saved_post)
+				rec["duty_days"] = maxi(1, int(sd.get("duty_days", rec["duty_days"])))
+				rec["merit"] = clampi(int(sd.get("merit", rec["merit"])), 0, 999)
+				rec["promoted_count"] = maxi(0, int(sd.get("promoted_count", 0)))
+				rec["rejected_until_day"] = int(sd.get("rejected_until_day", -1))
+				rec["display_name"] = _format_soldier_display_name(
+					str(rec["title_prefix"]),
+					str(rec["rank_label"]),
+					bool(rec["is_qncn"]),
+					str(rec["base_name"])
+				)
+			_personnel_records[npc_id] = rec
+			force_sync = true
+			created_any_record = true
+		else:
+			rec = _personnel_records[npc_id] as Dictionary
+			rec["npc_ref"] = npc
+
+		_sync_record_to_npc(rec, force_sync)
+
+	if has_pending_save:
+		_restore_personnel_dossiers_from_save(_pending_personnel_save)
+		_pending_personnel_save.clear()
+	elif created_any_record:
+		_check_auto_promotion_proposals(false)
+
+	_emit_personnel_changed()
+	_sync_approval_counts_if_changed(true)
+
+
+func _resolve_soldier_world_pos(rec: Dictionary) -> Vector3:
+	var npc_v: Variant = rec.get("npc_ref", null)
+	if npc_v != null and is_instance_valid(npc_v) and npc_v is Node3D:
+		var npc := npc_v as Node3D
+		var is_in := bool(npc.get("_staged_indoors")) or (str(npc.get("goal_mode")) == "indoor" and int(npc.get("_indoor_state")) == 2)
+		if is_in:
+			var bldg := str(npc.get("goal_building_id"))
+			if not bldg.is_empty() and InteriorManager != null and InteriorManager.has_method("get_door_by_id"):
+				var door: Dictionary = InteriorManager.get_door_by_id(bldg)
+				if door.has("return_pos") and door["return_pos"] is Vector3:
+					return door["return_pos"] as Vector3
+		var gp := npc.global_position
+		if gp.is_finite() and gp.y > -50.0:
+			return gp
+	return _get_post_pos(str(rec.get("assigned_post_id", "default")))
+
+
+func _get_personnel_sender_label() -> String:
+	if _personnel_records.has("hq_personnel"):
+		var chief := _personnel_records["hq_personnel"] as Dictionary
+		return "%s · Trợ lý Quân lực" % str(chief.get("display_name", "Thiếu tá Hoàng Minh Đức"))
+	return "Thiếu tá Hoàng Minh Đức · Trợ lý Quân lực"
+
+
+func _has_pending_personnel_dossier(npc_id: String) -> bool:
+	for pd: Dictionary in _personnel_dossiers:
+		var meta_v: Variant = pd.get("meta")
+		if meta_v is Dictionary and str((meta_v as Dictionary).get("npc_id", "")) == npc_id:
+			return true
+	return false
+
+
+func _is_record_eligible_for_promotion(rec: Dictionary) -> bool:
+	var rank_idx := int(rec.get("rank_index", 0))
+	var cap_idx := int(rec.get("max_rank_index", 5))
+	if rank_idx >= cap_idx or rank_idx >= VPA_RANKS.size() - 1:
+		return false
+	var merit_req := _get_merit_req_for_index(rank_idx)
+	return int(rec.get("merit", 0)) >= merit_req
+
+
+func _build_personnel_dossier_dict(rec: Dictionary, forced_id: String = "") -> Dictionary:
+	var npc_id := str(rec["npc_id"])
+	var cur_idx := int(rec["rank_index"])
+	var next_idx := mini(cur_idx + 1, VPA_RANKS.size() - 1)
+	var cur_def := _get_rank_def_by_index(cur_idx)
+	var next_def := _get_rank_def_by_index(next_idx)
+	var is_qncn := bool(rec["is_qncn"])
+	var cur_lbl := _format_rank_with_qncn(str(cur_def["label"]), is_qncn)
+	var next_lbl := _format_rank_with_qncn(str(next_def["label"]), is_qncn)
+	var disp_name := str(rec["display_name"])
+	var unit_id := str(rec["unit_id"])
+	var unit_lbl := str(rec["unit_label"])
+	var role_t := str(rec["role_title"])
+	var duty_days := int(rec["duty_days"])
+	var merit := int(rec["merit"])
+	var merit_req := int(cur_def["merit_req"])
+
+	var did := forced_id
+	if did.is_empty():
+		did = "personnel_promo_%s_%03d" % [npc_id, _personnel_dossier_seq]
+		_personnel_dossier_seq += 1
+
+	return {
+		"id": did,
+		"tier": 2,
+		"urgent": false,
+		"category": "personnel",
+		"icon": "promotion",
+		"badge": "PHÒNG QUÂN LỰC · ĐỀ NGHỊ THĂNG HÀM",
+		"title": "Đề Nghị Thăng Hàm: %s (%s -> %s)" % [disp_name, cur_lbl, next_lbl],
+		"sender": _get_personnel_sender_label(),
+		"summary": "Quân nhân: %s (%s · %s). Công tác %d ngày · Điểm thi đua %d/%d. Đề nghị Thủ Trưởng Quốc Thông phê duyệt thăng quân hàm %s -> %s!" % [
+			disp_name, unit_lbl, role_t, duty_days, merit, merit_req, cur_lbl, next_lbl
+		],
+		"approve_label": "Ký Thăng Hàm",
+		"defer_label": "Để Sau",
+		"actions": [
+			{"id": "approve", "label": "Ký Thăng Hàm"},
+			{"id": "reject", "label": "Chưa Xét"},
+		],
+		"meta": {
+			"kind": "personnel_promotion",
+			"npc_id": npc_id,
+			"from_rank_code": str(cur_def["code"]),
+			"to_rank_code": str(next_def["code"]),
+			"from_rank_label": cur_lbl,
+			"to_rank_label": next_lbl,
+			"unit_id": unit_id,
+			"unit_label": unit_lbl,
+			"duty_days": duty_days,
+			"merit": merit,
+			"merit_req": merit_req,
+			"pos": _resolve_soldier_world_pos(rec),
+		},
+	}
+
+
+func _check_auto_promotion_proposals(emit_signals: bool = true) -> int:
+	if _personnel_dossiers.size() >= MAX_PENDING_PERSONNEL_DOSSIERS:
+		return 0
+	var cur_day := GameState.day_count if GameState != null else 1
+	var candidates: Array[Dictionary] = []
+	for npc_id: String in _personnel_order:
+		if not _personnel_records.has(npc_id):
+			continue
+		var rec := _personnel_records[npc_id] as Dictionary
+		if not _is_record_eligible_for_promotion(rec):
+			continue
+		if _has_pending_personnel_dossier(npc_id):
+			continue
+		if int(rec.get("rejected_until_day", -1)) > cur_day:
+			continue
+		candidates.append(rec)
+
+	if candidates.is_empty():
+		return 0
+
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var a_seed := 1 if DAY1_PROMOTION_SEED_IDS.has(str(a["npc_id"])) else 0
+		var b_seed := 1 if DAY1_PROMOTION_SEED_IDS.has(str(b["npc_id"])) else 0
+		if a_seed != b_seed:
+			return a_seed > b_seed
+		var a_surplus := int(a["merit"]) - _get_merit_req_for_index(int(a["rank_index"]))
+		var b_surplus := int(b["merit"]) - _get_merit_req_for_index(int(b["rank_index"]))
+		if a_surplus != b_surplus:
+			return a_surplus > b_surplus
+		return int(a["duty_days"]) > int(b["duty_days"])
+	)
+
+	var added := 0
+	for rec: Dictionary in candidates:
+		if _personnel_dossiers.size() >= MAX_PENDING_PERSONNEL_DOSSIERS:
+			break
+		_personnel_dossiers.append(_build_personnel_dossier_dict(rec))
+		added += 1
+
+	if added > 0 and emit_signals:
+		_emit_personnel_changed()
+		_sync_approval_counts_if_changed(true)
+	return added
+
+
+func _on_day_changed(new_day: int) -> void:
+	if _personnel_records.is_empty():
+		return
+	for npc_id: String in _personnel_order:
+		if not _personnel_records.has(npc_id):
+			continue
+		var rec := _personnel_records[npc_id] as Dictionary
+		rec["duty_days"] = int(rec["duty_days"]) + 1
+		var daily_gain := 12 + (absi(("%s_%d" % [npc_id, new_day]).hash()) % 7)
+		rec["merit"] = clampi(int(rec["merit"]) + daily_gain, 0, 999)
+	_check_auto_promotion_proposals(false)
+	_emit_personnel_changed()
+	_sync_approval_counts_if_changed(true)
+
+
+func record_soldier_merit(npc_id: String, delta: int, reason: String = "") -> void:
+	var cid := npc_id.strip_edges()
+	if cid.is_empty() or not _personnel_records.has(cid):
+		return
+	var rec := _personnel_records[cid] as Dictionary
+	rec["merit"] = clampi(int(rec["merit"]) + delta, 0, 999)
+	if delta > 0 and not reason.is_empty():
+		rec["last_merit_reason"] = reason
+	var added := _check_auto_promotion_proposals(false)
+	_emit_personnel_changed()
+	if added > 0:
+		_sync_approval_counts_if_changed(true)
+
+
+func request_manual_promotion_dossier(npc_id: String) -> Dictionary:
+	var cid := npc_id.strip_edges()
+	if cid.is_empty() or not _personnel_records.has(cid):
+		return {
+			"ok": false,
+			"toast": "[PHÒNG QUÂN LỰC] Không tìm thấy hồ sơ quân nhân cần đề xuất.",
+		}
+	var rec := _personnel_records[cid] as Dictionary
+	var disp := str(rec["display_name"])
+	var cur_idx := int(rec["rank_index"])
+	var cap_idx := int(rec["max_rank_index"])
+	if cur_idx >= cap_idx or cur_idx >= VPA_RANKS.size() - 1:
+		return {
+			"ok": false,
+			"toast": "[PHÒNG QUÂN LỰC] Đồng chí %s đã đạt cấp bậc trần theo biên chế hiện tại." % disp,
+		}
+	for pd: Dictionary in _personnel_dossiers:
+		var pm_v: Variant = pd.get("meta")
+		if pm_v is Dictionary and str((pm_v as Dictionary).get("npc_id", "")) == cid:
+			return {
+				"ok": false,
+				"already_pending": true,
+				"dossier_id": str(pd.get("id", "")),
+				"toast": "[PHÒNG QUÂN LỰC] Tờ trình thăng hàm cho %s đã có sẵn tại Tab Phê Duyệt!" % disp,
+			}
+	var merit := int(rec["merit"])
+	var merit_req := _get_merit_req_for_index(cur_idx)
+	if merit < merit_req:
+		return {
+			"ok": false,
+			"toast": "[PHÒNG QUÂN LỰC] Đồng chí %s chưa đủ điểm thi đua (%d/%d) để đề xuất thăng hàm." % [disp, merit, merit_req],
+		}
+	if _personnel_dossiers.size() >= MAX_PENDING_PERSONNEL_DOSSIERS:
+		return {
+			"ok": false,
+			"toast": "[PHÒNG QUÂN LỰC] Hàng chờ Phê Duyệt đã đủ %d hồ sơ thăng hàm. Hãy xử lý bớt tại Tab Phê Duyệt!" % MAX_PENDING_PERSONNEL_DOSSIERS,
+		}
+
+	rec["rejected_until_day"] = -1
+	var dossier := _build_personnel_dossier_dict(rec)
+	_personnel_dossiers.append(dossier)
+	var pmeta := dossier["meta"] as Dictionary
+	var toast := "[PHÒNG QUÂN LỰC] Đã lập tờ trình thăng hàm %s -> %s cho %s. Mời Thủ Trưởng mở Tab Phê Duyệt để ký!" % [
+		str(pmeta["from_rank_label"]),
+		str(pmeta["to_rank_label"]),
+		str(rec["base_name"]),
+	]
+	command_announced.emit(toast)
+	_emit_personnel_changed()
+	_sync_approval_counts_if_changed(true)
+	return {
+		"ok": true,
+		"dossier_id": str(dossier["id"]),
+		"dossier": dossier.duplicate(true),
+		"toast": toast,
+	}
+
+
+func _handle_personnel_dossier_action(p_idx: int, clean_id: String, clean_action: String) -> Dictionary:
+	var dossier: Dictionary = _personnel_dossiers[p_idx]
+	var meta: Dictionary = dossier.get("meta", {}) as Dictionary if dossier.get("meta") is Dictionary else {}
+	var npc_id := str(meta.get("npc_id", ""))
+	if not _personnel_records.has(npc_id):
+		_personnel_dossiers.remove_at(p_idx)
+		_emit_personnel_changed()
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(false, clean_id, clean_action, 2, "[PHÒNG QUÂN LỰC] Hồ sơ quân nhân không còn hiệu lực.")
+
+	var rec := _personnel_records[npc_id] as Dictionary
+	var cur_day := GameState.day_count if GameState != null else 1
+	var old_disp := str(rec["display_name"])
+
+	if clean_action == "reject":
+		rec["rejected_until_day"] = cur_day + 3
+		_personnel_dossiers.remove_at(p_idx)
+		var rej_msg := "[PHÒNG QUÂN LỰC] Chưa xét thăng hàm đợt này cho %s (sẽ rà soát lại sau 3 ngày)." % old_disp
+		command_announced.emit(rej_msg)
+		_emit_personnel_changed()
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(true, clean_id, "reject", 2, rej_msg)
+
+	var cur_idx := int(rec["rank_index"])
+	var cap_idx := int(rec["max_rank_index"])
+	if cur_idx >= cap_idx or cur_idx >= VPA_RANKS.size() - 1:
+		_personnel_dossiers.remove_at(p_idx)
+		_emit_personnel_changed()
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(false, clean_id, clean_action, 2, "[PHÒNG QUÂN LỰC] Đồng chí %s đã đạt cấp bậc trần." % old_disp)
+
+	_personnel_dossiers.remove_at(p_idx)
+
+	var old_def := _get_rank_def_by_index(cur_idx)
+	var new_idx := cur_idx + 1
+	var new_def := _get_rank_def_by_index(new_idx)
+	var old_code := str(old_def["code"])
+	var new_code := str(new_def["code"])
+	var new_label := str(new_def["label"])
+	var is_qncn := bool(rec["is_qncn"])
+	var old_lbl_full := _format_rank_with_qncn(str(old_def["label"]), is_qncn)
+	var new_lbl_full := _format_rank_with_qncn(new_label, is_qncn)
+	var merit_req := int(old_def["merit_req"])
+
+	rec["rank_index"] = new_idx
+	rec["rank_code"] = new_code
+	rec["rank_label"] = new_label
+	rec["merit"] = maxi(0, int(rec["merit"]) - merit_req)
+	rec["promoted_count"] = int(rec["promoted_count"]) + 1
+	rec["rejected_until_day"] = -1
+	rec["role_title"] = _upgrade_role_title_on_promotion(str(rec["role_title"]), old_code, new_code)
+	rec["display_name"] = _format_soldier_display_name(
+		str(rec["title_prefix"]),
+		new_label,
+		is_qncn,
+		str(rec["base_name"])
+	)
+
+	_sync_record_to_npc(rec, true)
+
+	if AudioManager != null and AudioManager.has_method("play_promotion_fanfare"):
+		AudioManager.call("play_promotion_fanfare")
+
+	if GameState != null:
+		GameState.add_prestige(2.0)
+		GameState.add_morale(3.0)
+
+	approvals_completed_count += 1
+	_promotion_history.insert(0, {
+		"npc_id": npc_id,
+		"name": str(rec["display_name"]),
+		"base_name": str(rec["base_name"]),
+		"from_rank": old_lbl_full,
+		"to_rank": new_lbl_full,
+		"unit_id": str(rec["unit_id"]),
+		"unit_label": str(rec["unit_label"]),
+		"day": cur_day,
+	})
+	if _promotion_history.size() > MAX_PROMOTION_HISTORY:
+		_promotion_history.resize(MAX_PROMOTION_HISTORY)
+
+	var promo_msg := "[QUYẾT ĐỊNH THĂNG QUÂN HÀM] Thủ Trưởng Quốc Thông ký thăng quân hàm %s -> %s cho đồng chí %s (%s)! (+2 Uy tín · +3 Quân Dân)" % [
+		old_lbl_full,
+		new_lbl_full,
+		str(rec["base_name"]),
+		str(rec["unit_label"]),
+	]
+	command_announced.emit(promo_msg)
+	_emit_personnel_changed()
+	_sync_approval_counts_if_changed(true)
+	return _approval_result(true, clean_id, "approve", 2, promo_msg)
+
+
+func reassign_soldier_post(npc_id: String, post_id: String) -> bool:
+	var cid := npc_id.strip_edges()
+	if cid.is_empty() or not _personnel_records.has(cid):
+		return false
+	var target_post := post_id.strip_edges()
+	if target_post.is_empty():
+		target_post = "default"
+	if not _is_valid_post_id(target_post):
+		return false
+
+	var rec := _personnel_records[cid] as Dictionary
+	var post_lbl := _get_post_label(target_post)
+	rec["assigned_post_id"] = target_post
+	rec["assigned_post_label"] = post_lbl
+
+	var npc_v: Variant = rec.get("npc_ref", null)
+	if npc_v != null and is_instance_valid(npc_v):
+		var npc := npc_v as Node
+		if "assigned_post_id" in npc:
+			npc.set("assigned_post_id", target_post)
+
+	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("apply_schedule_for_hour"):
+		var cur_hr := GameState.time_of_day if GameState != null else 8.0
+		_living_ai.call("apply_schedule_for_hour", cur_hr, true)
+
+	command_announced.emit("[PHÒNG QUÂN LỰC] Đã điều chuyển %s nhận nhiệm vụ tại: %s." % [
+		str(rec["display_name"]),
+		post_lbl,
+	])
+	_emit_personnel_changed()
+	return true
+
+
+func get_personnel_roster(unit_filter: String = "all") -> Array[Dictionary]:
+	var norm_filter := _normalize_unit_filter(unit_filter)
+	var out: Array[Dictionary] = []
+	for npc_id: String in _personnel_order:
+		if not _personnel_records.has(npc_id):
+			continue
+		var rec := _personnel_records[npc_id] as Dictionary
+		if norm_filter != "all" and str(rec["unit_id"]) != norm_filter:
+			continue
+		var r_idx := int(rec["rank_index"])
+		var cap_idx := int(rec["max_rank_index"])
+		var has_next := (r_idx < cap_idx and r_idx < VPA_RANKS.size() - 1)
+		var next_def := _get_rank_def_by_index(r_idx + 1) if has_next else {}
+		var cap_def := _get_rank_def_by_index(cap_idx)
+		var merit_req := _get_merit_req_for_index(r_idx)
+		var merit := int(rec["merit"])
+		out.append({
+			"npc_id": npc_id,
+			"display_name": str(rec["display_name"]),
+			"base_name": str(rec["base_name"]),
+			"title_prefix": str(rec["title_prefix"]),
+			"rank_code": str(rec["rank_code"]),
+			"rank_label": str(rec["rank_label"]),
+			"rank_index": r_idx,
+			"next_rank_code": str(next_def.get("code", "")) if has_next else "",
+			"next_rank_label": str(next_def.get("label", "")) if has_next else "",
+			"max_rank_code": str(cap_def["code"]),
+			"max_rank_label": str(cap_def["label"]),
+			"at_max_rank": not has_next,
+			"is_qncn": bool(rec["is_qncn"]),
+			"unit_id": str(rec["unit_id"]),
+			"unit_label": str(rec["unit_label"]),
+			"role_title": str(rec["role_title"]),
+			"assigned_post_id": str(rec["assigned_post_id"]),
+			"assigned_post_label": str(rec["assigned_post_label"]),
+			"duty_days": int(rec["duty_days"]),
+			"merit": merit,
+			"merit_req": merit_req,
+			"eligible": has_next and merit >= merit_req,
+			"has_pending_dossier": _has_pending_personnel_dossier(npc_id),
+			"promoted_count": int(rec["promoted_count"]),
+			"world_pos": _resolve_soldier_world_pos(rec),
+		})
+
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ra := int(a["rank_index"])
+		var rb := int(b["rank_index"])
+		if ra != rb:
+			return ra > rb
+		var ma := int(a["merit"])
+		var mb := int(b["merit"])
+		if ma != mb:
+			return ma > mb
+		return str(a["npc_id"]) < str(b["npc_id"])
+	)
+	return out
+
+
+func get_personnel_summary() -> Dictionary:
+	var total := 0
+	var officers := 0
+	var qncn := 0
+	var enlisted := 0
+	var field_officers := 0
+	var company_officers := 0
+	var ncos := 0
+	var soldiers := 0
+	var eligible_count := 0
+	var unit_breakdown: Dictionary = {
+		"hq": 0,
+		"marine": 0,
+		"radar": 0,
+		"uav": 0,
+		"sub_crew": 0,
+		"medical": 0,
+		"aviation": 0,
+		"guard": 0,
+	}
+
+	for npc_id: String in _personnel_order:
+		if not _personnel_records.has(npc_id):
+			continue
+		var rec := _personnel_records[npc_id] as Dictionary
+		total += 1
+		var r_idx := int(rec["rank_index"])
+		var is_q := bool(rec["is_qncn"])
+		if is_q:
+			qncn += 1
+		elif r_idx >= 5:
+			officers += 1
+		else:
+			enlisted += 1
+
+		if r_idx >= 9:
+			field_officers += 1
+		elif r_idx >= 5:
+			company_officers += 1
+		elif r_idx >= 2:
+			ncos += 1
+		else:
+			soldiers += 1
+
+		if _is_record_eligible_for_promotion(rec):
+			eligible_count += 1
+
+		var uid := str(rec["unit_id"])
+		unit_breakdown[uid] = int(unit_breakdown.get(uid, 0)) + 1
+
+	return {
+		"total": total,
+		"officers": officers,
+		"qncn": qncn,
+		"enlisted": enlisted,
+		"field_officers": field_officers,
+		"company_officers": company_officers,
+		"ncos": ncos,
+		"soldiers": soldiers,
+		"eligible_count": eligible_count,
+		"pending_dossiers": _personnel_dossiers.size(),
+		"promoted_total": _promotion_history.size(),
+		"unit_breakdown": unit_breakdown,
+	}
+
+
+func _serialize_personnel_state() -> Dictionary:
+	var recs_out: Dictionary = {}
+	for npc_id: String in _personnel_order:
+		if not _personnel_records.has(npc_id):
+			continue
+		var rec := _personnel_records[npc_id] as Dictionary
+		recs_out[npc_id] = {
+			"rank_code": str(rec["rank_code"]),
+			"is_qncn": bool(rec["is_qncn"]),
+			"role_title": str(rec["role_title"]),
+			"assigned_post_id": str(rec["assigned_post_id"]),
+			"duty_days": int(rec["duty_days"]),
+			"merit": int(rec["merit"]),
+			"promoted_count": int(rec["promoted_count"]),
+			"rejected_until_day": int(rec.get("rejected_until_day", -1)),
+		}
+
+	var dossiers_out: Array[Dictionary] = []
+	for pd: Dictionary in _personnel_dossiers:
+		var pm_v: Variant = pd.get("meta")
+		var pm: Dictionary = pm_v as Dictionary if pm_v is Dictionary else {}
+		dossiers_out.append({
+			"id": str(pd.get("id", "")),
+			"npc_id": str(pm.get("npc_id", "")),
+		})
+
+	return {
+		"records": recs_out,
+		"personnel_dossiers": dossiers_out,
+		"promotion_history": _promotion_history.duplicate(true),
+		"dossier_seq": _personnel_dossier_seq,
+	}
+
+
+func _restore_personnel_dossiers_from_save(pdict: Dictionary) -> void:
+	_personnel_dossiers.clear()
+	_personnel_dossier_seq = maxi(1, int(pdict.get("dossier_seq", 1)))
+	var pd_v: Variant = pdict.get("personnel_dossiers")
+	if pd_v is Array:
+		for item: Variant in (pd_v as Array):
+			if _personnel_dossiers.size() >= MAX_PENDING_PERSONNEL_DOSSIERS:
+				break
+			if not (item is Dictionary):
+				continue
+			var idict := item as Dictionary
+			var pid := str(idict.get("npc_id", "")).strip_edges()
+			if pid.is_empty():
+				var mv: Variant = idict.get("meta")
+				if mv is Dictionary:
+					pid = str((mv as Dictionary).get("npc_id", "")).strip_edges()
+			if pid.is_empty() or not _personnel_records.has(pid) or _has_pending_personnel_dossier(pid):
+				continue
+			var rec := _personnel_records[pid] as Dictionary
+			if not _is_record_eligible_for_promotion(rec):
+				continue
+			var saved_did := str(idict.get("id", "")).strip_edges()
+			_personnel_dossiers.append(_build_personnel_dossier_dict(rec, saved_did))
+
+
+func _reset_personnel_state_for_session(resync_live: bool = true) -> void:
+	_personnel_records.clear()
+	_personnel_dossiers.clear()
+	_promotion_history.clear()
+	_pending_personnel_save.clear()
+	_personnel_dossier_seq = 1
+	if resync_live and _living_ai != null and is_instance_valid(_living_ai):
+		var npcs_v: Variant = _living_ai.get("npcs")
+		if npcs_v is Array and not (npcs_v as Array).is_empty():
+			register_military_roster(npcs_v as Array)
+
+
+func _deserialize_personnel_state(pdict: Dictionary) -> void:
+	_personnel_records.clear()
+	_personnel_dossiers.clear()
+	_promotion_history.clear()
+	_personnel_dossier_seq = maxi(1, int(pdict.get("dossier_seq", 1)))
+	var hist_v: Variant = pdict.get("promotion_history")
+	if hist_v is Array:
+		for h_item: Variant in (hist_v as Array):
+			if _promotion_history.size() >= MAX_PROMOTION_HISTORY:
+				break
+			if h_item is Dictionary:
+				_promotion_history.append((h_item as Dictionary).duplicate(true))
+	_pending_personnel_save = pdict.duplicate(true)
+	if _living_ai != null and is_instance_valid(_living_ai):
+		var npcs_v: Variant = _living_ai.get("npcs")
+		if npcs_v is Array and not (npcs_v as Array).is_empty():
+			register_military_roster(npcs_v as Array)
+
+
+# ==============================================================================
 # SERIALIZATION & NEW-GAME RESET (100% BACKWARD COMPATIBLE WITH OLDER SAVES)
 # ==============================================================================
 func reset_session_for_new_game() -> void:
@@ -2184,9 +3348,11 @@ func reset_session_for_new_game() -> void:
 	_approval_elapsed = 0.0
 	_approval_poll_accum = 0.0
 	_seed_initial_routine_dossiers()
+	_reset_personnel_state_for_session(true)
 
 	civic_tasks_changed.emit()
 	logistics_mission_changed.emit({})
+	_emit_personnel_changed()
 	_sync_approval_counts_if_changed(true)
 
 
@@ -2221,6 +3387,7 @@ func serialize_state() -> Dictionary:
 			"routine_seq": _routine_seq,
 			"template_cursor": _routine_template_cursor,
 		},
+		"personnel": _serialize_personnel_state(),
 	}
 
 
@@ -2245,8 +3412,10 @@ func deserialize_state(data: Dictionary) -> void:
 		_rebuild_cached_active_mission()
 		approvals_completed_count = 0
 		_seed_initial_routine_dossiers()
+		_reset_personnel_state_for_session(true)
 		civic_tasks_changed.emit()
 		logistics_mission_changed.emit({})
+		_emit_personnel_changed()
 		_sync_approval_counts_if_changed(true)
 		return
 
@@ -2322,6 +3491,14 @@ func deserialize_state(data: Dictionary) -> void:
 		approvals_completed_count = 0
 		_seed_initial_routine_dossiers()
 
+	# 4. V8.2.0 Military Personnel, Rank & Promotion State (100% backward-compatible with v6 saves!)
+	var pers_v: Variant = data.get("personnel")
+	if pers_v is Dictionary and not (pers_v as Dictionary).is_empty():
+		_deserialize_personnel_state(pers_v as Dictionary)
+	else:
+		_reset_personnel_state_for_session(true)
+
 	civic_tasks_changed.emit()
 	logistics_mission_changed.emit(get_active_logistics_mission())
+	_emit_personnel_changed()
 	_sync_approval_counts_if_changed(true)

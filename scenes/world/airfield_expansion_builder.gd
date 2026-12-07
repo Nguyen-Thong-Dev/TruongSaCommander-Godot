@@ -2611,6 +2611,7 @@ static func _generate_signage_atlas_texture() -> ImageTexture:
 	_px_draw_text_fit(img, "SẢNH ĐÓN KHÁCH · GSE", 904.0, 388.0, 218.0, 11.5, 26.0, 2.6, 2.8, c_white)
 	_px_draw_text_fit(img, "KHU THIẾT BỊ MẶT ĐẤT", 904.0, 444.0, 218.0, 10.5, 22.0, 2.4, 2.4, c_yellow)
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

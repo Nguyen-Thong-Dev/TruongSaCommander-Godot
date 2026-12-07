@@ -946,6 +946,10 @@ func _build_compartment_2_cic_and_exit() -> void:
 	vp.size = Vector2i(512, 256)
 	vp.disable_3d = true
 	vp.transparent_bg = false
+	vp.positional_shadow_atlas_size = 0
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.msaa_2d = Viewport.MSAA_DISABLED
+	vp.use_occlusion_culling = false
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	add_child(vp)

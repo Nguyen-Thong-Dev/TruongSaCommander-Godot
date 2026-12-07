@@ -103,7 +103,7 @@ static func setup_interior_environment(
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.05
 	env.tonemap_white = 6.0
-	env.glow_enabled = true
+	env.glow_enabled = false
 	env.glow_normalized = true
 	env.glow_intensity = glow_intensity
 	env.glow_bloom = glow_bloom

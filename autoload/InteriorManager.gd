@@ -3,9 +3,9 @@ extends Node
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
 ## Manages all 35 walkable building & vessel interiors on Dao Truong Sa Lon, SSN-189 & HQ-179:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
-## - Standard isolation for rooms #2..20, #22 (`uav_barracks`), #26 (`air_terminal`), #27 (`aewc_bunker`), #28 (`lighthouse_tower`), #30 (`logistics_warehouse`) & #31..35 (`civilian_house_7..11`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
-## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), `bastion_ops`, `s400_ops_nw`, `s400_ops_ne` & #29 (`hq179_interior`):
-##   keeps real island, ocean, sky, moving HQ-179, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
+## - Standard isolation for rooms #2, #4..20, #22 (`uav_barracks`), #26 (`air_terminal`), #27 (`aewc_bunker`), #28 (`lighthouse_tower`), #30 (`logistics_warehouse`) & #31..35 (`civilian_house_7..11`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
+## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), #3 (`hq_command`), `bastion_ops`, `s400_ops_nw`, `s400_ops_ne` & #29 (`hq179_interior`):
+##   keeps real island, ocean, sky, moving HQ-179, traffic, boats, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
 ##   while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
 ## - Instant non-tweened mode (`immediate = true`) for automated headless verification
 ## - Clean Wave 4 NPC activity-slot hook (`sync_npcs_for_building`)
@@ -66,7 +66,7 @@ const LEGACY_DOOR_FALLBACKS: Dictionary = {
 	},
 }
 
-## Verified 33 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
+## Verified 34 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
 const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
@@ -92,6 +92,17 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"prompt": "[E] Vào Sảnh Đài Chỉ Huy Trường Sa",
 		"door_pos": Vector3(0.0, 2.52, -207.2),
 		"return_pos": Vector3(0.0, 2.65, -204.5),
+		"return_yaw": PI,
+		"radius": 3.4,
+	},
+	{
+		"id": "hq_personnel_west",
+		"target_building": "hq_command",
+		"spawn_tag": "west_wing",
+		"name": "Phòng Quân Lực · Sở Chỉ Huy",
+		"prompt": "[E] Vào Phòng Quân Lực (Cánh Tây Sở Chỉ Huy)",
+		"door_pos": Vector3(-14.0, 2.52, -209.0),
+		"return_pos": Vector3(-14.0, 2.65, -206.6),
 		"return_yaw": PI,
 		"radius": 3.4,
 	},
@@ -378,6 +389,8 @@ var current_room: Node3D = null
 var saved_exterior_pos: Vector3 = Vector3.ZERO
 var saved_exterior_yaw: float = 0.0
 var suppress_next_exit_autosave: bool = false
+var pending_spawn_tag: String = ""
+var _wbu_evict_checked: int = -1
 
 var _main_root: Node3D = null
 var _player: CharacterBody3D = null
@@ -433,6 +446,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_external_uav_pilot_view = false
 	_ext_view_used_standard_restore = false
+	pending_spawn_tag = ""
 	_saved_room_world_env = null
 	_saved_room_environment = null
 	_saved_door_markers_node = null
@@ -466,6 +480,18 @@ func is_external_uav_pilot_view_active() -> bool:
 	return _external_uav_pilot_view
 
 
+func is_cctv_outdoor_view_active() -> bool:
+	return is_inside_interior and current_building_id == "hq_command" and not _external_uav_pilot_view
+
+
+func get_cctv_camera_world_pos() -> Vector3:
+	if current_room != null and is_instance_valid(current_room) and current_room.has_method("get_active_cctv_world_pos"):
+		var cam_pos: Variant = current_room.call("get_active_cctv_world_pos")
+		if cam_pos is Vector3:
+			return cam_pos as Vector3
+	return Vector3(0.0, 12.0, -150.0)
+
+
 func set_external_uav_pilot_view(active: bool) -> void:
 	if active:
 		if not is_inside_interior:
@@ -491,7 +517,7 @@ func set_external_uav_pilot_view(active: bool) -> void:
 					current_room.call("set_live_feed_paused", true)
 				current_room.visible = false
 		else:
-			# Standard isolated interior (e.g. air_terminal, aewc_bunker, hq_command, commander_office, submarine_interior):
+			# Standard isolated interior (e.g. air_terminal, aewc_bunker, commander_office, submarine_interior):
 			# Temporarily mute interior WorldEnvironment & room, restore exterior world/sky/sun for aerial camera!
 			_ext_view_used_standard_restore = true
 			_saved_room_world_env = null
@@ -615,7 +641,10 @@ func find_nearest_door(world_pos: Vector3, max_radius: float = DOOR_INTERACT_RAD
 func enter_building(building_id: String, immediate: bool = false) -> bool:
 	if is_transitioning:
 		return false
-	if not BUILDING_SCENES.has(building_id):
+	var door := get_door_by_id(building_id)
+	var resolved_building_id: String = str(door.get("target_building", building_id)) if not door.is_empty() else building_id
+	var spawn_tag: String = str(door.get("spawn_tag", "")) if not door.is_empty() else ""
+	if not BUILDING_SCENES.has(resolved_building_id):
 		push_error("[InteriorManager] Unknown building_id: %s" % building_id)
 		return false
 	if _stage_node == null or _player == null:
@@ -623,16 +652,17 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 		return false
 
 	if is_inside_interior:
+		pending_spawn_tag = spawn_tag
 		return await transfer_to_interior(building_id, immediate)
 
 	is_transitioning = true
+	pending_spawn_tag = spawn_tag
 
-	var door := get_door_by_id(building_id)
 	if not door.is_empty():
 		saved_exterior_pos = door["return_pos"]
 		saved_exterior_yaw = float(door["return_yaw"])
-	elif LEGACY_DOOR_FALLBACKS.has(building_id):
-		var legacy: Dictionary = LEGACY_DOOR_FALLBACKS[building_id]
+	elif LEGACY_DOOR_FALLBACKS.has(resolved_building_id):
+		var legacy: Dictionary = LEGACY_DOOR_FALLBACKS[resolved_building_id]
 		saved_exterior_pos = legacy["return_pos"]
 		saved_exterior_yaw = float(legacy["return_yaw"])
 	else:
@@ -644,12 +674,13 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 			AudioManager.call("play_door_sound", true)
 		await _fade_to(1.0, FADE_DURATION)
 
-	var use_live_layers := _uses_live_layer_isolation(building_id)
+	var use_live_layers := _uses_live_layer_isolation(resolved_building_id)
 	_set_land_vehicles_interior_freeze(true)
 	if not use_live_layers:
 		_set_exterior_isolated(true)
-	var ok := _mount_room(building_id)
+	var ok := _mount_room(resolved_building_id)
 	if not ok:
+		pending_spawn_tag = ""
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
 		_ensure_commander_jeep_visible()
@@ -669,7 +700,10 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 func transfer_to_interior(target_building_id: String, immediate: bool = false) -> bool:
 	if is_transitioning:
 		return false
-	if not BUILDING_SCENES.has(target_building_id):
+	var target_door := get_door_by_id(target_building_id)
+	var resolved_target_id: String = str(target_door.get("target_building", target_building_id)) if not target_door.is_empty() else target_building_id
+	var target_spawn_tag: String = str(target_door.get("spawn_tag", "")) if not target_door.is_empty() else ""
+	if not BUILDING_SCENES.has(resolved_target_id):
 		push_error("[InteriorManager] Unknown target_building_id: %s" % target_building_id)
 		return false
 	if not is_inside_interior:
@@ -677,6 +711,8 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 
 	is_transitioning = true
 	var previous_id := current_building_id
+	if not target_spawn_tag.is_empty():
+		pending_spawn_tag = target_spawn_tag
 
 	if not immediate:
 		if AudioManager != null and AudioManager.has_method("play_door_sound"):
@@ -700,21 +736,21 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 	_unmount_current_room()
 
 	# Update saved exterior return door to match the new room's exterior exit (e.g., HQ -> Commander Office)
-	var target_door := get_door_by_id(target_building_id)
 	if not target_door.is_empty():
 		saved_exterior_pos = target_door["return_pos"]
 		saved_exterior_yaw = float(target_door["return_yaw"])
-	elif LEGACY_DOOR_FALLBACKS.has(target_building_id):
-		var target_legacy: Dictionary = LEGACY_DOOR_FALLBACKS[target_building_id]
+	elif LEGACY_DOOR_FALLBACKS.has(resolved_target_id):
+		var target_legacy: Dictionary = LEGACY_DOOR_FALLBACKS[resolved_target_id]
 		saved_exterior_pos = target_legacy["return_pos"]
 		saved_exterior_yaw = float(target_legacy["return_yaw"])
 
-	var target_live_layers := _uses_live_layer_isolation(target_building_id)
+	var target_live_layers := _uses_live_layer_isolation(resolved_target_id)
 	_set_land_vehicles_interior_freeze(true)
 	_set_exterior_isolated(not target_live_layers)
 
-	var ok := _mount_room(target_building_id)
+	var ok := _mount_room(resolved_target_id)
 	if not ok:
+		pending_spawn_tag = ""
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
 		_ensure_commander_jeep_visible()
@@ -780,6 +816,7 @@ func exit_to_island(immediate: bool = false, custom_pos: Vector3 = Vector3.INF, 
 	is_inside_interior = false
 	current_building_id = ""
 	current_building_name = ""
+	pending_spawn_tag = ""
 	interior_exited.emit(exiting_id)
 
 	if not immediate:
@@ -876,6 +913,7 @@ func exit_to_vehicle_with_swap(on_black: Callable, immediate: bool = false) -> b
 	is_inside_interior = false
 	current_building_id = ""
 	current_building_name = ""
+	pending_spawn_tag = ""
 	if on_black.is_valid():
 		on_black.call()
 	if _player != null and is_instance_valid(_player):
@@ -936,6 +974,7 @@ func _mount_room(building_id: String) -> bool:
 	var spawn_local := Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, 0.0))
 	if room.has_method("get_spawn_transform"):
 		spawn_local = room.call("get_spawn_transform")
+	pending_spawn_tag = ""
 	var spawn_world: Transform3D = room.global_transform * spawn_local
 	var spawn_yaw := spawn_world.basis.get_euler().y
 
@@ -975,6 +1014,23 @@ func _unmount_current_room() -> void:
 			parent.remove_child(current_room)
 		current_room.queue_free()
 	current_room = null
+	_evict_interior_texture_cache()
+
+
+func _evict_interior_texture_cache() -> void:
+	var wbu: Script = WorldBuilderUtils
+	if wbu == null:
+		return
+	if _wbu_evict_checked == -1:
+		var has_evict := wbu.has_method("evict_interior_textures")
+		if not has_evict:
+			for m: Dictionary in wbu.get_script_method_list():
+				if str(m.get("name", "")) == "evict_interior_textures":
+					has_evict = true
+					break
+		_wbu_evict_checked = 1 if has_evict else 0
+	if _wbu_evict_checked == 1:
+		wbu.call("evict_interior_textures")
 
 
 func _is_live_ops_room(building_id: String) -> bool:
@@ -988,7 +1044,7 @@ func _is_live_ops_room(building_id: String) -> bool:
 
 
 func _uses_live_layer_isolation(building_id: String) -> bool:
-	return building_id == "commander_home" or _is_live_ops_room(building_id)
+	return building_id == "commander_home" or building_id == "hq_command" or _is_live_ops_room(building_id)
 
 
 func _ensure_commander_jeep_visible() -> void:
@@ -1055,7 +1111,10 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 		if not _uav_live_muted_nodes.is_empty():
 			return
 		var is_ops_feed := _is_live_ops_room(current_building_id)
+		var is_hq_cctv := (current_building_id == "hq_command")
 		var is_hq179_cic := (current_building_id == "hq179_interior")
+		# For hq_command 8-channel CCTV wall: KEEP CommanderJeep, KamAZ65224, IslandTraffic, CQBoat & IslandStreetLife visible!
+		# Only mute OpenOceanWorld, DK1Platform & DoorThresholdMarkers to save DC/VRAM.
 		# For shore live ops rooms (uav_ops / bastion_ops / s400_ops_nw / s400_ops_ne): mute subpixel/far-off exterior subtrees invisible on 384x240 wall feed.
 		# For hq179_interior: HQ-179 operates across open ocean & Da Lon range, so KEEP OpenOceanWorld (all 6 offshore islands) & DK1Platform visible!
 		# For commander_home: keep CQBoat, OpenOceanWorld, DK1Platform & IslandStreetLife visible through port windows; only hide DoorThresholdMarkers!
@@ -1063,7 +1122,10 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 		for node in _exterior_nodes:
 			if node == null or not is_instance_valid(node):
 				continue
-			if is_hq179_cic:
+			if is_hq_cctv:
+				if node.name in ["OpenOceanWorld", "DK1Platform", "DoorThresholdMarkers"]:
+					targets.append(node)
+			elif is_hq179_cic:
 				if node.name in ["CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":
@@ -1199,7 +1261,7 @@ func _sync_live_layer_npcs(enable_layer2: bool) -> void:
 	if tree == null:
 		return
 	var next_layer2: Array[Node] = []
-	var outdoor_npc_layer: int = 1 if _external_uav_pilot_view else 4
+	var outdoor_npc_layer: int = 1 if (_external_uav_pilot_view or is_cctv_outdoor_view_active()) else 4
 	for npc in tree.get_nodes_in_group("island_npcs"):
 		if npc == null or not is_instance_valid(npc):
 			continue
@@ -1208,7 +1270,7 @@ func _sync_live_layer_npcs(enable_layer2: bool) -> void:
 			_set_visual_layers_recursive(npc, 2)
 			next_layer2.append(npc)
 		else:
-			# Park subpixel outdoor NPCs on Layer 4 during uav_ops wall feed; restore Layer 1 during fullscreen UAV pilot view!
+			# Park subpixel outdoor NPCs on Layer 4 during uav_ops wall feed; keep Layer 1 during HQ CCTV or fullscreen UAV pilot view!
 			_set_visual_layers_recursive(npc, outdoor_npc_layer)
 	_live_layer_npcs = next_layer2
 
@@ -1220,9 +1282,16 @@ func _refresh_live_layer_dynamic_meshes() -> void:
 		var avatar_root := _player.get_node_or_null("AvatarRoot")
 		if avatar_root != null:
 			_set_visual_layers_recursive(avatar_root, 2)
-	for npc in _live_layer_npcs:
-		if npc != null and is_instance_valid(npc):
-			_set_visual_layers_recursive(npc, 2)
+	for i in range(_live_layer_npcs.size() - 1, -1, -1):
+		var npc := _live_layer_npcs[i]
+		if npc == null or not is_instance_valid(npc):
+			_live_layer_npcs.remove_at(i)
+			continue
+		if not bool(npc.get("_staged_indoors")):
+			_set_visual_layers_recursive(npc, 1)
+			_live_layer_npcs.remove_at(i)
+			continue
+		_set_visual_layers_recursive(npc, 2)
 
 
 func _find_player_camera() -> Camera3D:

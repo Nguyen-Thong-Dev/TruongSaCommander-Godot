@@ -3652,6 +3652,7 @@ func _build_brigade_signboard_atlas_texture() -> ImageTexture:
 	# Slot 6 (y: 740..1024, 1024 x 284): Emulation Bulletin Board ("BANG TIN THI DUA QUYET THANG")
 	_draw_brigade_emulation_board(img, 740, 284)
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -3793,6 +3794,7 @@ func _build_signboard_atlas_texture() -> ImageTexture:
 		"TRẬN ĐỊA TÊN LỬA BỜ BASTION-P",
 		"KHU VỰC QUÂN SỰ - CẤM VÀO"
 	)
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

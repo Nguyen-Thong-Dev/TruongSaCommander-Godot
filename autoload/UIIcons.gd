@@ -1,7 +1,7 @@
 extends Node
 
-## V5.0 Wave 1 — Zero-Emoji Procedural Vector Tactical Navy Icon Atlas (Autoload: UIIcons)
-## Generates & caches ~85 crisp 48x48 anti-aliased RGBA8 maritime/military vector ImageTextures
+## V8.2.0 — Zero-Emoji Procedural Vector Tactical Navy Icon Atlas (Autoload: UIIcons)
+## Generates & caches ~99 crisp 48x48 anti-aliased RGBA8 maritime/military vector ImageTextures
 ## so iPhone Metal builds NEVER render missing-glyph tofu boxes. Zero external assets, zero leaks.
 
 const ICON_RES: int = 48
@@ -115,7 +115,7 @@ func resolve_icon_id(raw_id: String) -> String:
 			return "island"
 		"eye", "view", "tpp", "fpp":
 			return "eye"
-		"salute", "medal", "rank", "command":
+		"salute", "medal", "command":
 			return "hq"
 		"chat", "talk", "dialogue":
 			return "chat"
@@ -167,6 +167,16 @@ func resolve_icon_id(raw_id: String) -> String:
 			return "shield"
 		"reef", "coral", "wave", "ocean":
 			return "swim"
+		"dog", "pet", "puppy", "vang":
+			return "dog"
+		"cctv", "surveillance", "security_cam":
+			return "cctv"
+		"rank_star", "rank", "insignia", "epaulette":
+			return "rank_star"
+		"promotion", "promote", "rank_up":
+			return "promotion"
+		"hug", "affection", "embrace", "family_hug":
+			return "hug"
 		"":
 			return "gps"
 	# Fallback if non-ASCII legacy emoji came from an old save file
@@ -283,6 +293,16 @@ func infer_icon_from_text(msg: String) -> String:
 		return "compass"
 	if lo.contains("ống nhòm"):
 		return "binoculars"
+	if lo.contains("cctv") or lo.contains("camera an ninh"):
+		return "cctv"
+	if lo.contains("thăng hàm") or lo.contains("thăng cấp"):
+		return "promotion"
+	if lo.contains("quân hàm") or lo.contains("cấp bậc") or lo.contains("quân lực"):
+		return "rank_star"
+	if lo.contains("chú chó") or lo.contains("cậu vàng") or lo.contains("con chó") or lo.contains("vuốt ve"):
+		return "dog"
+	if lo.contains("ôm ") or lo.contains("hôn ") or lo.contains("tình cảm"):
+		return "hug"
 	if lo.contains("nhà kho") or lo.contains("kho hàng") or lo.contains("kho hậu cần"):
 		return "warehouse"
 	if lo.contains("chạy nhanh") or lo.contains("nước rút"):
@@ -1129,6 +1149,88 @@ func _draw_icon_geometry(img: Image, id: String) -> void:
 			_aa_line(img, Vector2(19.0, 33.8), Vector2(19.0, 38.6), 0.9, 0.45)
 			_aa_line(img, Vector2(29.0, 33.8), Vector2(29.0, 38.6), 0.9, 0.45)
 			_aa_line(img, Vector2(6, 40.5), Vector2(42, 40.5), 1.5, 0.92)
+		"dog":
+			# Phu Quoc island dog silhouette: alert pointed ears, snout, collar, seated body & curled tail
+			_aa_poly(img, PackedVector2Array([
+				Vector2(15.0, 13.5), Vector2(12.5, 6.5), Vector2(19.0, 11.0),
+			]), 1.0)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(21.0, 12.0), Vector2(23.5, 6.5), Vector2(26.0, 13.5),
+			]), 0.94)
+			_aa_disk(img, 18.0, 16.5, 5.6, 1.0)
+			_aa_rrect(img, 11.8, 17.8, 4.5, 2.8, 1.8, 0.98)
+			_aa_disk(img, 8.2, 16.6, 1.4, 0.42)
+			_erase_disk(img, 16.2, 15.2, 1.25)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(16.0, 21.5), Vector2(24.5, 21.5), Vector2(33.5, 29.5),
+				Vector2(34.5, 39.5), Vector2(16.5, 39.5), Vector2(15.0, 30.0),
+			]), 0.96)
+			_aa_line(img, Vector2(16.0, 22.8), Vector2(24.2, 22.8), 1.35, 0.45)
+			_aa_line(img, Vector2(18.5, 31.0), Vector2(18.5, 40.0), 2.1, 1.0)
+			_aa_line(img, Vector2(24.0, 32.0), Vector2(24.0, 40.0), 1.9, 0.92)
+			_aa_rrect(img, 17.5, 40.2, 3.0, 1.5, 1.0, 1.0)
+			_aa_rrect(img, 32.0, 40.2, 3.8, 1.6, 1.0, 0.96)
+			_aa_arc(img, 35.5, 25.5, 6.0, -1.85, 0.65, 1.85, 1.0, 1.0, 14)
+		"cctv":
+			# Wall-mounted security CCTV camera: bracket plate, swivel arm, hooded body, lens & LED
+			_aa_rrect(img, 7.5, 25.0, 2.4, 8.5, 1.2, 0.96)
+			_aa_line(img, Vector2(9.5, 25.0), Vector2(15.5, 25.0), 1.7, 0.92)
+			_aa_line(img, Vector2(15.5, 25.0), Vector2(19.5, 21.0), 1.7, 0.94)
+			_aa_disk(img, 15.5, 25.0, 2.2, 1.0)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(13.5, 12.0), Vector2(40.5, 18.5), Vector2(38.0, 27.5), Vector2(11.5, 21.2),
+			]), 1.0)
+			_aa_line(img, Vector2(14.5, 11.2), Vector2(42.5, 17.8), 1.35, 0.96)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(37.5, 19.8), Vector2(42.5, 21.2), Vector2(40.8, 27.5), Vector2(36.0, 26.2),
+			]), 0.88)
+			_erase_disk(img, 39.2, 23.6, 2.0)
+			_aa_ring(img, 39.2, 23.6, 2.3, 0.85, 0.98)
+			_aa_disk(img, 20.5, 16.4, 1.35, 0.35)
+			_aa_line(img, Vector2(15.5, 36.5), Vector2(39.5, 36.5), 1.0, 0.45)
+			_aa_arc(img, 39.2, 23.6, 6.2, 0.15, 1.25, 1.1, 0.78, 0.9, 10)
+		"rank_star":
+			# VPA military shoulder board (epaulette) with 5-point star & rank stripe
+			_aa_poly(img, PackedVector2Array([
+				Vector2(24.0, 6.5), Vector2(35.0, 12.5), Vector2(35.0, 41.5),
+				Vector2(13.0, 41.5), Vector2(13.0, 12.5),
+			]), 0.96)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(24.0, 9.2), Vector2(32.5, 14.0), Vector2(32.5, 39.0),
+				Vector2(15.5, 39.0), Vector2(15.5, 14.0),
+			]), 0.28)
+			_aa_disk(img, 24.0, 12.8, 1.7, 1.0)
+			_aa_star(img, 24.0, 23.5, 6.8, 2.9, 5, 1.0)
+			_aa_rrect(img, 24.0, 34.5, 7.6, 1.9, 0.8, 1.0)
+		"promotion":
+			# Ascending rank promotion emblem: radiant 5-point star above double upward chevrons
+			_aa_star(img, 24.0, 15.5, 7.6, 3.2, 5, 1.0)
+			_aa_line(img, Vector2(11.0, 10.5), Vector2(14.5, 12.2), 1.2, 0.85)
+			_aa_line(img, Vector2(37.0, 10.5), Vector2(33.5, 12.2), 1.2, 0.85)
+			_aa_line(img, Vector2(9.5, 18.0), Vector2(13.2, 17.5), 1.1, 0.78)
+			_aa_line(img, Vector2(38.5, 18.0), Vector2(34.8, 17.5), 1.1, 0.78)
+			_aa_line(img, Vector2(12.0, 31.5), Vector2(24.0, 23.8), 2.3, 1.0)
+			_aa_line(img, Vector2(24.0, 23.8), Vector2(36.0, 31.5), 2.3, 1.0)
+			_aa_line(img, Vector2(12.0, 39.5), Vector2(24.0, 31.8), 2.3, 0.92)
+			_aa_line(img, Vector2(24.0, 31.8), Vector2(36.0, 39.5), 2.3, 0.92)
+		"hug":
+			# Warm family embrace: two leaning figures + small heart accent above
+			_aa_disk(img, 21.5, 10.5, 3.1, 1.0)
+			_aa_disk(img, 26.5, 10.5, 3.1, 1.0)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(18.6, 11.8), Vector2(29.4, 11.8), Vector2(24.0, 17.6),
+			]), 1.0)
+			_aa_disk(img, 16.5, 22.0, 4.1, 0.98)
+			_aa_disk(img, 31.5, 22.0, 4.1, 0.98)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(9.0, 39.5), Vector2(10.5, 28.5), Vector2(17.5, 26.5),
+				Vector2(24.0, 29.0), Vector2(23.2, 39.5),
+			]), 0.94)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(39.0, 39.5), Vector2(37.5, 28.5), Vector2(30.5, 26.5),
+				Vector2(24.0, 29.0), Vector2(24.8, 39.5),
+			]), 0.94)
+			_aa_arc(img, 24.0, 31.5, 8.2, 0.15, PI - 0.15, 2.0, 1.0, 1.0, 14)
 		_:
 			# Fallback tactical diamond reticle
 			_aa_ring(img, 24, 24, 12.0, 1.8, 0.92)

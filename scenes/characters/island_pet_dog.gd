@@ -1,0 +1,1077 @@
+extends Node3D
+class_name IslandPetDog
+
+## Authentic Vietnamese Phu Quoc Ridgeback ("Cho Phu Quoc long vang ven - Vang")
+## - Single 7-bone procedural Skeleton3D + shared cached 2-surface ArrayMesh (2 Draw Calls, 0 extra textures,
+##   cast_shadow = OFF, set_meta("no_batch", true)).
+## - Signature golden-amber coat (#C2833A), brindle dorsal hair ridge ("xoay lung" #75471C), cream belly/paws
+##   (#E6C896), dark tapered muzzle (#2B1F16), red collar (#B82222) with gleaming gold ID tag, alert pricked ears,
+##   and curled sickle tail.
+## - Standing/sitting skull crown top calibrated to Y = 0.552-0.556m (matches pet_dog_crouch palm FK 0.555m < 1cm!).
+## - Dual-mode AI ("outdoor" Layer 1 yard patrol/follow & "indoor" Layer 2 daily schedule inside commander_home).
+## - Zero per-frame heap allocations & clean _exit_tree() teardown.
+
+enum DogBone {
+	BODY = 0,
+	HEAD = 1,
+	TAIL = 2,
+	LEG_FL = 3,
+	LEG_FR = 4,
+	LEG_BL = 5,
+	LEG_BR = 6,
+	COUNT = 7,
+}
+
+const BONE_NAMES: PackedStringArray = [
+	"Body", "Head", "Tail", "LegFL", "LegFR", "LegBL", "LegBR",
+]
+
+const BODY_REST_POS := Vector3(0.0, 0.355, 0.0)
+const BONE_REST_OFFSETS: Array[Vector3] = [
+	Vector3(0.0, 0.355, 0.0),      # 0: Body (root)
+	Vector3(0.0, 0.075, -0.215),   # 1: Head (pivot Y = 0.430, skull top Y = 0.552!)
+	Vector3(0.0, 0.050, 0.220),    # 2: Tail (curled sickle base)
+	Vector3(-0.072, -0.045, -0.155), # 3: LegFL (pivot Y = 0.310, sole Y = 0.000)
+	Vector3( 0.072, -0.045, -0.155), # 4: LegFR
+	Vector3(-0.074, -0.045,  0.165), # 5: LegBL
+	Vector3( 0.074, -0.045,  0.165), # 6: LegBR
+]
+
+# Shared Phu Quoc Ridgeback PBR palette (0 textures!)
+const COL_COAT := Color(0.761, 0.514, 0.227)      # #C2833A golden-amber coat
+const COL_COAT_DARK := Color(0.640, 0.412, 0.168) # subtle shaded amber
+const COL_BRINDLE := Color(0.459, 0.278, 0.110)   # #75471C brindle dorsal ridge & stripes
+const COL_CREAM := Color(0.902, 0.784, 0.588)     # #E6C896 warm cream belly/chest/paws
+const COL_MUZZLE := Color(0.169, 0.122, 0.086)    # #2B1F16 dark Phu Quoc mask & muzzle
+const COL_COLLAR := Color(0.722, 0.133, 0.133)    # #B82222 red collar
+const COL_GOLD := Color(0.950, 0.780, 0.220)      # gold ID tag
+const COL_NOSE := Color(0.050, 0.045, 0.048)      # glossy wet black nose
+const COL_EYE := Color(0.065, 0.042, 0.028)       # expressive dark amber-brown eyes
+const COL_EYE_SPEC := Color(0.96, 0.96, 0.95)     # tiny catchlight sparkle
+const COL_EAR_IN := Color(0.78, 0.56, 0.44)       # warm inner ear
+
+# Indoor commander_home room-local routine spots
+const INDOOR_DINING_POS := Vector3(-6.80, 0.0, 4.45)
+const INDOOR_DINING_YAW: float = PI * 0.5
+const INDOOR_TV_RUG_POS := Vector3(-0.20, 0.015, 1.85)
+const INDOOR_TV_RUG_YAW: float = PI
+const INDOOR_CUSHION_POS := Vector3(3.80, 0.02, 6.20)
+const INDOOR_CUSHION_YAW: float = 0.65
+const INDOOR_FOOD_BOWL_POS := Vector3(4.52, 0.0, 6.05)
+const INDOOR_FEED_STAND_POS := Vector3(4.52, 0.0, 5.58)
+
+const TROT_SPEED: float = 2.45
+const RUN_SPEED: float = 4.95
+const TURN_RATE: float = 7.5
+const GREET_COOLDOWN_SEC: float = 26.0
+const DOG_VISIBILITY_END: float = 95.0
+
+static var _dog_mesh_cache: ArrayMesh = null
+static var _fur_mat_cache: StandardMaterial3D = null
+static var _gloss_mat_cache: StandardMaterial3D = null
+
+var dog_name: String = "Vàng"
+var following_commander: bool = false
+
+var _mode: String = "outdoor"
+var _home_anchor: Vector3 = Vector3.ZERO
+var _bounds_min: Vector3 = Vector3(-12.0, 0.0, -12.0)
+var _bounds_max: Vector3 = Vector3(12.0, 0.0, 12.0)
+var _visual_layer: int = 1
+var _has_setup: bool = false
+
+var _skel: Skeleton3D = null
+var _body_mi: MeshInstance3D = null
+
+var _game_state: Node = null
+var _player_ref: Node3D = null
+var _ray_query: PhysicsRayQueryParameters3D = null
+
+# State machine & movement (zero per-frame heap allocations!)
+var _in_scene_pose: bool = false
+var _scene_anim: String = "pet_happy"
+var _cur_anim: String = "idle"
+var _anim_t: float = 0.0
+var _gait_phase: float = 0.0
+var _move_speed_smooth: float = 0.0
+var _feed_timer: float = 0.0
+var _greet_cooldown: float = 0.0
+var _patrol_wait_timer: float = 0.0
+var _patrol_idx: int = 0
+var _patrol_points: PackedVector3Array = PackedVector3Array()
+var _target_yaw: float = 0.0
+var _ground_sample_accum: float = 0.0
+var _cached_ground_y: float = 0.0
+var _has_ground_y: bool = false
+var _body_cur_pos: Vector3 = BODY_REST_POS
+var _bone_cur_rots: Array[Quaternion] = []
+
+
+func _ready() -> void:
+	set_meta("no_batch", true)
+	add_to_group("island_pet_dogs")
+	_game_state = get_node_or_null("/root/GameState")
+	_ray_query = PhysicsRayQueryParameters3D.new()
+	_ray_query.collision_mask = 1
+
+	_build_dog_rig()
+	set_visual_layer_recursive(_visual_layer)
+
+	if _has_setup:
+		_apply_initial_placement()
+	else:
+		_home_anchor = position
+		_build_patrol_waypoints()
+
+
+func _exit_tree() -> void:
+	_in_scene_pose = false
+	following_commander = false
+	_player_ref = null
+	_game_state = null
+	_ray_query = null
+	if _body_mi != null and is_instance_valid(_body_mi):
+		_body_mi.mesh = null
+		_body_mi.skin = null
+	_body_mi = null
+	_skel = null
+	_patrol_points = PackedVector3Array()
+	_bone_cur_rots.clear()
+
+
+func setup(
+	mode: String,
+	home_anchor: Vector3,
+	bounds_min: Vector3,
+	bounds_max: Vector3,
+	visual_layer: int = 1
+) -> void:
+	_mode = "indoor" if mode == "indoor" else "outdoor"
+	_home_anchor = home_anchor
+	_bounds_min = Vector3(minf(bounds_min.x, bounds_max.x), minf(bounds_min.y, bounds_max.y), minf(bounds_min.z, bounds_max.z))
+	_bounds_max = Vector3(maxf(bounds_min.x, bounds_max.x), maxf(bounds_min.y, bounds_max.y), maxf(bounds_min.z, bounds_max.z))
+	_visual_layer = visual_layer
+	_has_setup = true
+	following_commander = false
+	if is_inside_tree():
+		_apply_initial_placement()
+		set_visual_layer_recursive(_visual_layer)
+
+
+func get_interact_prompt() -> String:
+	return "[E] Chơi với chú chó Vàng (Chó Phú Quốc)"
+
+
+func set_visual_layer_recursive(layer: int) -> void:
+	_visual_layer = layer
+	_apply_layer_recursive(self, layer)
+
+
+func enter_scene_pose(world_pos: Vector3, yaw: float, anim_name: String) -> void:
+	_in_scene_pose = true
+	_scene_anim = anim_name if not anim_name.is_empty() else "pet_happy"
+	_cur_anim = _scene_anim
+	_move_speed_smooth = 0.0
+	var target_world := world_pos
+	if _mode == "indoor" and get_parent() is Node3D:
+		var p3 := get_parent() as Node3D
+		if absf(world_pos.y - p3.global_position.y) > 50.0:
+			target_world = p3.to_global(world_pos)
+	if is_inside_tree():
+		global_position = target_world
+		global_rotation = Vector3(0.0, yaw, 0.0)
+	else:
+		position = target_world
+		rotation = Vector3(0.0, yaw, 0.0)
+	_apply_dog_pose(_scene_anim, _anim_t, 1.0)
+
+
+func exit_scene_pose() -> void:
+	_in_scene_pose = false
+	_cur_anim = "idle"
+	_patrol_wait_timer = 0.8
+	_has_ground_y = false
+
+
+func trigger_feed_reaction() -> void:
+	_feed_timer = 5.5
+	_greet_cooldown = maxf(_greet_cooldown, 6.0)
+	if AudioManager != null and AudioManager.has_method("play_dog_bark"):
+		AudioManager.call("play_dog_bark", global_position)
+	if _game_state != null and is_instance_valid(_game_state):
+		if _game_state.has_method("add_morale"):
+			_game_state.call("add_morale", 1.0)
+
+
+func toggle_follow_commander() -> bool:
+	if _mode != "outdoor":
+		following_commander = false
+		return false
+	following_commander = not following_commander
+	if following_commander:
+		if AudioManager != null and AudioManager.has_method("play_dog_bark"):
+			AudioManager.call("play_dog_bark", global_position)
+	else:
+		if AudioManager != null and AudioManager.has_method("play_dog_whimper"):
+			AudioManager.call("play_dog_whimper", global_position)
+		_patrol_wait_timer = 1.2
+	return following_commander
+
+
+func _apply_layer_recursive(node: Node, layer: int) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).layers = layer
+	for c in node.get_children():
+		_apply_layer_recursive(c, layer)
+
+
+func _apply_initial_placement() -> void:
+	if _mode == "indoor":
+		var init_pos := _get_indoor_schedule_target(_get_hour())
+		position = init_pos
+		rotation = Vector3(0.0, _target_yaw, 0.0)
+		_cached_ground_y = init_pos.y
+		_has_ground_y = true
+	else:
+		global_position = _home_anchor
+		global_rotation = Vector3(0.0, PI - 0.35, 0.0)
+		_cached_ground_y = _home_anchor.y
+		_has_ground_y = true
+	_build_patrol_waypoints()
+
+
+func _build_patrol_waypoints() -> void:
+	_patrol_points = PackedVector3Array()
+	if _mode == "indoor":
+		# Clear open floor waypoints inside commander_home (zero coffee-table / sofa overlap!)
+		_patrol_points.append(INDOOR_CUSHION_POS)
+		_patrol_points.append(Vector3(2.35, 0.0, 1.95))
+		_patrol_points.append(Vector3(-0.20, 0.0, 0.55))
+		_patrol_points.append(Vector3(2.40, 0.0, 5.45))
+		_patrol_points.append(Vector3(-4.15, 0.0, 1.40))
+	else:
+		# Curated open lawn & stone-walkway loop strictly inside residence bounds, tracing around veranda/swing/doghouse!
+		var b_min := _bounds_min
+		var b_max := _bounds_max
+		var base_y := _home_anchor.y
+		var raw_pts: Array[Vector3] = [
+			_home_anchor,
+			Vector3(_home_anchor.x + 2.8, base_y, _home_anchor.z + 2.4),
+			Vector3(_home_anchor.x + 9.2, base_y, _home_anchor.z + 2.3),
+			Vector3(_home_anchor.x + 13.8, base_y, _home_anchor.z + 2.0),
+			Vector3(_home_anchor.x + 9.2, base_y, _home_anchor.z + 2.3),
+			Vector3(_home_anchor.x + 2.8, base_y, _home_anchor.z + 2.4),
+			Vector3(_home_anchor.x - 3.6, base_y, _home_anchor.z + 1.8),
+			Vector3(_home_anchor.x - 4.8, base_y, _home_anchor.z - 3.2),
+			Vector3(_home_anchor.x - 7.4, base_y, _home_anchor.z - 7.2),
+			Vector3(_home_anchor.x - 4.8, base_y, _home_anchor.z - 3.2),
+			Vector3(_home_anchor.x - 3.4, base_y, _home_anchor.z + 1.4),
+		]
+		for pt in raw_pts:
+			var cp := Vector3(
+				clampf(pt.x, b_min.x + 0.6, b_max.x - 0.6),
+				base_y,
+				clampf(pt.z, b_min.z + 0.6, b_max.z - 0.6)
+			)
+			_patrol_points.append(cp)
+
+
+# ==============================================================================
+# PROCEDURAL 7-BONE SKINNED PHU QUOC DOG RIG (2 DRAW CALLS, 0 TEXTURES!)
+# ==============================================================================
+func _build_dog_rig() -> void:
+	_skel = Skeleton3D.new()
+	_skel.name = "PhuQuocSkeleton"
+	_skel.set_meta("no_batch", true)
+	add_child(_skel)
+
+	_bone_cur_rots.resize(DogBone.COUNT)
+	for bi in range(DogBone.COUNT):
+		_skel.add_bone(BONE_NAMES[bi])
+		if bi > 0:
+			_skel.set_bone_parent(bi, DogBone.BODY)
+		var rpos: Vector3 = BONE_REST_OFFSETS[bi]
+		_skel.set_bone_rest(bi, Transform3D(Basis.IDENTITY, rpos))
+		_bone_cur_rots[bi] = Quaternion.IDENTITY
+	_skel.reset_bone_poses()
+
+	var skin := Skin.new()
+	for bi in range(DogBone.COUNT):
+		var g_rest: Transform3D = _skel.get_bone_global_rest(bi)
+		skin.add_bind(bi, g_rest.affine_inverse())
+
+	_body_mi = MeshInstance3D.new()
+	_body_mi.name = "PhuQuocMesh"
+	_body_mi.mesh = _get_or_build_dog_mesh()
+	_body_mi.skin = skin
+	_body_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_body_mi.visibility_range_end = DOG_VISIBILITY_END
+	_body_mi.extra_cull_margin = 0.65
+	_body_mi.set_meta("no_batch", true)
+	_skel.add_child(_body_mi)
+	_body_mi.skeleton = NodePath("..")
+
+
+static func _get_or_build_dog_mesh() -> ArrayMesh:
+	if _dog_mesh_cache != null:
+		return _dog_mesh_cache
+
+	if _fur_mat_cache == null:
+		var mf := StandardMaterial3D.new()
+		mf.albedo_color = Color.WHITE
+		mf.roughness = 0.86
+		mf.metallic = 0.0
+		mf.vertex_color_use_as_albedo = true
+		_fur_mat_cache = mf
+
+	if _gloss_mat_cache == null:
+		var mg := StandardMaterial3D.new()
+		mg.albedo_color = Color.WHITE
+		mg.roughness = 0.18
+		mg.metallic = 0.34
+		mg.vertex_color_use_as_albedo = true
+		_gloss_mat_cache = mg
+
+	var mesh := ArrayMesh.new()
+	var st_fur := SurfaceTool.new()
+	st_fur.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_fur.set_material(_fur_mat_cache)
+
+	var st_gloss := SurfaceTool.new()
+	st_gloss.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st_gloss.set_material(_gloss_mat_cache)
+
+	# Compute exact skeleton-space bind origins for each bone
+	var o_body: Vector3 = BONE_REST_OFFSETS[DogBone.BODY]
+	var o_head: Vector3 = o_body + BONE_REST_OFFSETS[DogBone.HEAD]
+	var o_tail: Vector3 = o_body + BONE_REST_OFFSETS[DogBone.TAIL]
+	var o_fl: Vector3 = o_body + BONE_REST_OFFSETS[DogBone.LEG_FL]
+	var o_fr: Vector3 = o_body + BONE_REST_OFFSETS[DogBone.LEG_FR]
+	var o_bl: Vector3 = o_body + BONE_REST_OFFSETS[DogBone.LEG_BL]
+	var o_br: Vector3 = o_body + BONE_REST_OFFSETS[DogBone.LEG_BR]
+
+	# --- BONE 0: ATHLETIC PHU QUOC BODY TORSO + XOAY LUNG RIDGE + BRINDLE STRIPES + RED COLLAR ---
+	# Deep barrel chest & athletic tucked loin
+	_add_ellipsoid(st_fur, o_body + Vector3(0.0, 0.005, -0.095), Vector3(0.102, 0.092, 0.145), COL_COAT, DogBone.BODY, 14, 8)
+	_add_ellipsoid(st_fur, o_body + Vector3(0.0, 0.014, 0.055), Vector3(0.088, 0.076, 0.135), COL_COAT, DogBone.BODY, 12, 8)
+	_add_ellipsoid(st_fur, o_body + Vector3(0.0, 0.004, 0.165), Vector3(0.086, 0.078, 0.092), COL_COAT_DARK, DogBone.BODY, 12, 7)
+	# Warm cream chest bib & soft underside belly
+	_add_ellipsoid(st_fur, o_body + Vector3(0.0, -0.022, -0.172), Vector3(0.068, 0.068, 0.072), COL_CREAM, DogBone.BODY, 10, 6)
+	_add_ellipsoid(st_fur, o_body + Vector3(0.0, -0.048, -0.035), Vector3(0.070, 0.044, 0.145), COL_CREAM, DogBone.BODY, 10, 6)
+
+	# Signature Phu Quoc Dorsal Hair Ridge ("Xoay Lung") running cleanly along spine (z = -0.12..+0.15)
+	_add_box_skinned(st_fur, o_body + Vector3(0.0, 0.088, -0.065), Vector3(0.036, 0.024, 0.115), COL_BRINDLE, DogBone.BODY, Vector3(-0.08, 0.0, 0.0))
+	_add_box_skinned(st_fur, o_body + Vector3(0.0, 0.093,  0.035), Vector3(0.030, 0.026, 0.115), COL_BRINDLE, DogBone.BODY, Vector3(0.02, 0.0, 0.0))
+	_add_box_skinned(st_fur, o_body + Vector3(0.0, 0.084,  0.125), Vector3(0.022, 0.020, 0.078), COL_BRINDLE, DogBone.BODY, Vector3(0.14, 0.0, 0.0))
+	# Characteristic Phu Quoc brindle flank stripes ("long vang ven")
+	for side_s: float in [-1.0, 1.0]:
+		for sz_s: float in [-0.115, -0.040, 0.035, 0.110]:
+			var rx_s: float = 0.096 if sz_s < 0.0 else 0.084
+			_add_box_skinned(
+				st_fur,
+				o_body + Vector3(side_s * rx_s, 0.022, sz_s),
+				Vector3(0.012, 0.076, 0.022),
+				COL_BRINDLE,
+				DogBone.BODY,
+				Vector3(0.16, 0.0, side_s * 0.14)
+			)
+
+	# Red collar + gleaming gold ID tag around neck base
+	_add_cyl_skinned(st_fur, o_body + Vector3(0.0, 0.056, -0.205), 0.062, 0.070, 0.034, COL_COLLAR, DogBone.BODY, 14, Vector3(0.68, 0.0, 0.0))
+	_add_cyl_skinned(st_gloss, o_body + Vector3(0.0, 0.012, -0.252), 0.015, 0.015, 0.006, COL_GOLD, DogBone.BODY, 10, Vector3(0.25, 0.0, 0.0))
+
+	# --- BONE 1: SCULPTED HEAD, PRICKED EARS, DARK MUZZLE, BLACK NOSE & EXPRESSIVE EYES ---
+	# Muscular arched neck rising forward-up
+	_add_cyl_skinned(st_fur, o_head + Vector3(0.0, 0.026, -0.022), 0.050, 0.062, 0.118, COL_COAT, DogBone.HEAD, 12, Vector3(0.56, 0.0, 0.0))
+	# Sculpted cranium (center Y = 0.430 + 0.062 = 0.492, radius_y = 0.060 -> crown top = 0.552 m!)
+	_add_ellipsoid(st_fur, o_head + Vector3(0.0, 0.062, -0.056), Vector3(0.060, 0.060, 0.072), COL_COAT, DogBone.HEAD, 14, 9)
+	# Subtle dark brindle forehead/crown accent
+	_add_ellipsoid(st_fur, o_head + Vector3(0.0, 0.098, -0.054), Vector3(0.036, 0.022, 0.050), COL_COAT_DARK, DogBone.HEAD, 10, 6)
+	# Cream cheeks & lower jaw fur
+	_add_ellipsoid(st_fur, o_head + Vector3(0.0, 0.034, -0.076), Vector3(0.054, 0.030, 0.048), COL_CREAM, DogBone.HEAD, 10, 6)
+	# Tapered dark Phu Quoc muzzle & lower jaw
+	_add_box_skinned(st_fur, o_head + Vector3(0.0, 0.044, -0.130), Vector3(0.046, 0.036, 0.078), COL_MUZZLE, DogBone.HEAD, Vector3(0.08, 0.0, 0.0))
+	_add_box_skinned(st_fur, o_head + Vector3(0.0, 0.024, -0.122), Vector3(0.038, 0.018, 0.066), COL_MUZZLE.lightened(0.08), DogBone.HEAD, Vector3(0.04, 0.0, 0.0))
+	# Glossy wet black nose tip
+	_add_ellipsoid(st_gloss, o_head + Vector3(0.0, 0.052, -0.172), Vector3(0.017, 0.014, 0.014), COL_NOSE, DogBone.HEAD, 10, 6)
+	# Expressive dark eyes + tiny warm catchlight dots
+	for sx_e: float in [-1.0, 1.0]:
+		_add_ellipsoid(st_gloss, o_head + Vector3(sx_e * 0.036, 0.070, -0.106), Vector3(0.011, 0.012, 0.010), COL_EYE, DogBone.HEAD, 10, 6)
+		_add_ellipsoid(st_gloss, o_head + Vector3(sx_e * 0.038, 0.074, -0.114), Vector3(0.0038, 0.0040, 0.0032), COL_EYE_SPEC, DogBone.HEAD, 6, 4)
+		# Pricked alert triangular Phu Quoc ears angled gently outward (crown center clear for palm pat!)
+		var ear_rot := Vector3(0.14, sx_e * -0.22, -sx_e * 0.24)
+		_add_cyl_skinned(st_fur, o_head + Vector3(sx_e * 0.046, 0.128, -0.040), 0.005, 0.026, 0.074, COL_COAT_DARK, DogBone.HEAD, 6, ear_rot)
+		_add_cyl_skinned(st_fur, o_head + Vector3(sx_e * 0.045, 0.122, -0.047), 0.003, 0.015, 0.052, COL_EAR_IN, DogBone.HEAD, 5, ear_rot)
+
+	# --- BONE 2: CURLED PHU QUOC SICKLE TAIL ---
+	var t_pts: Array[Vector3] = [
+		Vector3(0.0, 0.0, 0.0),
+		Vector3(0.0, 0.045, 0.078),
+		Vector3(0.0, 0.128, 0.102),
+		Vector3(0.0, 0.192, 0.055),
+		Vector3(0.0, 0.212, -0.018),
+	]
+	var t_rads: Array[float] = [0.025, 0.022, 0.018, 0.014, 0.008]
+	for ti in range(4):
+		var tc: Color = COL_BRINDLE if ti >= 2 else COL_COAT
+		_add_tapered_seg(st_fur, o_tail + t_pts[ti], o_tail + t_pts[ti + 1], t_rads[ti], t_rads[ti + 1], tc, DogBone.TAIL, 8)
+	_add_ellipsoid(st_fur, o_tail + t_pts[4], Vector3(0.010, 0.010, 0.012), COL_CREAM, DogBone.TAIL, 6, 5)
+
+	# --- BONES 3..6: 4 ARTICULATED LEGS WITH CREAM PAWS (SOLES STRICTLY AT Y = 0.000m!) ---
+	# Front legs (pivots at Y = 0.310m -> upper 0.155m + lower 0.130m + paw pad 0.025m -> Y = 0.000m!)
+	for fi in range(2):
+		var fb: int = DogBone.LEG_FL if fi == 0 else DogBone.LEG_FR
+		var fo: Vector3 = o_fl if fi == 0 else o_fr
+		_add_cyl_skinned(st_fur, fo + Vector3(0.0, -0.068, 0.004), 0.032, 0.024, 0.155, COL_COAT, fb, 8, Vector3(0.05, 0.0, 0.0))
+		_add_cyl_skinned(st_fur, fo + Vector3(0.0, -0.210, 0.002), 0.022, 0.017, 0.140, COL_COAT.lerp(COL_CREAM, 0.35), fb, 8, Vector3(-0.04, 0.0, 0.0))
+		_add_ellipsoid(st_fur, fo + Vector3(0.0, -0.292, -0.014), Vector3(0.024, 0.018, 0.032), COL_CREAM, fb, 8, 6)
+
+	# Hind legs (muscular thigh + angled hock + cream paw -> Y = 0.000m!)
+	for hi in range(2):
+		var hb: int = DogBone.LEG_BL if hi == 0 else DogBone.LEG_BR
+		var ho: Vector3 = o_bl if hi == 0 else o_br
+		_add_ellipsoid(st_fur, ho + Vector3(0.0, -0.052, 0.008), Vector3(0.038, 0.072, 0.048), COL_COAT, hb, 9, 6)
+		_add_cyl_skinned(st_fur, ho + Vector3(0.0, -0.148, 0.024), 0.025, 0.019, 0.110, COL_COAT_DARK, hb, 8, Vector3(-0.24, 0.0, 0.0))
+		_add_cyl_skinned(st_fur, ho + Vector3(0.0, -0.238, 0.018), 0.019, 0.016, 0.108, COL_COAT.lerp(COL_CREAM, 0.40), hb, 8, Vector3(0.18, 0.0, 0.0))
+		_add_ellipsoid(st_fur, ho + Vector3(0.0, -0.292, -0.008), Vector3(0.025, 0.018, 0.033), COL_CREAM, hb, 8, 6)
+
+	st_fur.commit(mesh)
+	st_gloss.commit(mesh)
+	_dog_mesh_cache = mesh
+	return mesh
+
+
+static func _add_box_skinned(
+	st: SurfaceTool,
+	pos: Vector3,
+	sz: Vector3,
+	col: Color,
+	bone_idx: int,
+	rot_euler: Vector3 = Vector3.ZERO
+) -> void:
+	var bm := BoxMesh.new()
+	bm.size = sz
+	_append_prim_skinned(st, bm, Transform3D(Basis.from_euler(rot_euler), pos), col, bone_idx)
+
+
+static func _add_cyl_skinned(
+	st: SurfaceTool,
+	pos: Vector3,
+	top_r: float,
+	bot_r: float,
+	h: float,
+	col: Color,
+	bone_idx: int,
+	segs: int = 10,
+	rot_euler: Vector3 = Vector3.ZERO
+) -> void:
+	var cm := CylinderMesh.new()
+	cm.top_radius = top_r
+	cm.bottom_radius = bot_r
+	cm.height = h
+	cm.radial_segments = segs
+	cm.rings = 1
+	_append_prim_skinned(st, cm, Transform3D(Basis.from_euler(rot_euler), pos), col, bone_idx)
+
+
+static func _add_ellipsoid(
+	st: SurfaceTool,
+	pos: Vector3,
+	radii: Vector3,
+	col: Color,
+	bone_idx: int,
+	segs: int = 12,
+	rings: int = 8
+) -> void:
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = segs
+	sm.rings = rings
+	var b := Basis.from_scale(radii)
+	_append_prim_skinned(st, sm, Transform3D(b, pos), col, bone_idx)
+
+
+static func _add_tapered_seg(
+	st: SurfaceTool,
+	p0: Vector3,
+	p1: Vector3,
+	r0: float,
+	r1: float,
+	col: Color,
+	bone_idx: int,
+	segs: int = 8
+) -> void:
+	var d := p1 - p0
+	var ln := d.length()
+	if ln < 0.001:
+		return
+	var y_ax := d / ln
+	var ref := Vector3.RIGHT if absf(y_ax.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
+	var x_ax := y_ax.cross(ref).normalized()
+	var z_ax := x_ax.cross(y_ax).normalized()
+	var cm := CylinderMesh.new()
+	cm.bottom_radius = r0
+	cm.top_radius = r1
+	cm.height = ln
+	cm.radial_segments = segs
+	cm.rings = 1
+	_append_prim_skinned(st, cm, Transform3D(Basis(x_ax, y_ax, z_ax), (p0 + p1) * 0.5), col, bone_idx)
+
+
+static func _append_prim_skinned(
+	st: SurfaceTool,
+	prim: PrimitiveMesh,
+	xform: Transform3D,
+	col: Color,
+	bone_idx: int
+) -> void:
+	var arrs := prim.get_mesh_arrays()
+	if arrs.size() < Mesh.ARRAY_MAX:
+		return
+	var verts_v: Variant = arrs[Mesh.ARRAY_VERTEX]
+	if not (verts_v is PackedVector3Array):
+		return
+	var verts := verts_v as PackedVector3Array
+	var nrms_v: Variant = arrs[Mesh.ARRAY_NORMAL]
+	var has_nrm := (nrms_v is PackedVector3Array) and (nrms_v as PackedVector3Array).size() == verts.size()
+	var nrms: PackedVector3Array = (nrms_v as PackedVector3Array) if has_nrm else PackedVector3Array()
+	var idxs_v: Variant = arrs[Mesh.ARRAY_INDEX]
+	var has_idx := (idxs_v is PackedInt32Array) and not (idxs_v as PackedInt32Array).is_empty()
+	var idxs: PackedInt32Array = (idxs_v as PackedInt32Array) if has_idx else PackedInt32Array()
+	var norm_basis := xform.basis.inverse().transposed()
+	var bones := PackedInt32Array([bone_idx, 0, 0, 0])
+	var weights := PackedFloat32Array([1.0, 0.0, 0.0, 0.0])
+	if has_idx:
+		for k in range(idxs.size()):
+			var vi := idxs[k]
+			st.set_color(col)
+			if has_nrm:
+				st.set_normal((norm_basis * nrms[vi]).normalized())
+			st.set_bones(bones)
+			st.set_weights(weights)
+			st.add_vertex(xform * verts[vi])
+	else:
+		for vi in range(verts.size()):
+			st.set_color(col)
+			if has_nrm:
+				st.set_normal((norm_basis * nrms[vi]).normalized())
+			st.set_bones(bones)
+			st.set_weights(weights)
+			st.add_vertex(xform * verts[vi])
+
+
+# ==============================================================================
+# DUAL-MODE AI & ZERO-ALLOC PROCEDURAL ANIMATION LOOP
+# ==============================================================================
+func _process(delta: float) -> void:
+	var dt := minf(delta, 0.06)
+	_anim_t = fmod(_anim_t + dt, 10000.0)
+	if _greet_cooldown > 0.0:
+		_greet_cooldown = maxf(0.0, _greet_cooldown - dt)
+	if _feed_timer > 0.0:
+		_feed_timer = maxf(0.0, _feed_timer - dt)
+
+	if _in_scene_pose:
+		_apply_dog_pose(_scene_anim, _anim_t, clampf(1.0 - exp(-10.0 * dt), 0.05, 1.0))
+		return
+
+	if _mode == "indoor":
+		_update_indoor_ai(dt)
+	else:
+		_update_outdoor_ai(dt)
+
+	if _move_speed_smooth > 0.15:
+		_gait_phase = fmod(_gait_phase + dt * (5.5 + _move_speed_smooth * 2.2), TAU)
+	_apply_dog_pose(_cur_anim, _anim_t, clampf(1.0 - exp(-9.5 * dt), 0.04, 1.0))
+
+
+func _get_hour() -> float:
+	if _game_state != null and is_instance_valid(_game_state):
+		return float(_game_state.get("time_of_day"))
+	return 9.0
+
+
+func _get_player() -> Node3D:
+	if _player_ref != null and is_instance_valid(_player_ref):
+		return _player_ref
+	var tree := get_tree()
+	if tree != null:
+		var p := tree.get_first_node_in_group("player")
+		if p is Node3D:
+			_player_ref = p as Node3D
+	return _player_ref
+
+
+func _get_indoor_schedule_slot(hour: float) -> int:
+	# 0: Meal time (dining), 1: Evening TV (living room rug), 2: Night (pet cushion), 3: Daytime free/greet
+	if (hour >= 6.25 and hour < 7.0) or (hour >= 11.75 and hour < 13.25) or (hour >= 18.5 and hour < 19.5):
+		return 0
+	if hour >= 19.5 and hour < 21.75:
+		return 1
+	if hour >= 21.75 or hour < 5.5:
+		return 2
+	return 3
+
+
+func _get_indoor_schedule_target(hour: float) -> Vector3:
+	var slot := _get_indoor_schedule_slot(hour)
+	match slot:
+		0:
+			_target_yaw = INDOOR_DINING_YAW
+			return INDOOR_DINING_POS
+		1:
+			_target_yaw = INDOOR_TV_RUG_YAW
+			return INDOOR_TV_RUG_POS
+		2:
+			_target_yaw = INDOOR_CUSHION_YAW
+			return INDOOR_CUSHION_POS
+		_:
+			_target_yaw = 0.35
+			return INDOOR_CUSHION_POS
+
+
+func _steer_indoor_waypoint(cur_p: Vector3, final_goal: Vector3) -> Vector3:
+	# Route cleanly around central coffee table (-0.20, 2.85) & sofa (-0.20, 4.35) without furniture clipping!
+	var crossing_living := (cur_p.x > 1.2 and final_goal.x < -3.5) or (cur_p.x < -3.5 and final_goal.x > 1.2)
+	if crossing_living and cur_p.z > 2.2 and final_goal.z > 2.2:
+		if cur_p.x > 1.2:
+			return Vector3(1.85, 0.0, 1.55)
+		return Vector3(-3.80, 0.0, 1.55)
+	if absf(cur_p.x - (-0.20)) < 1.35 and ((cur_p.z < 2.2 and final_goal.z > 4.6) or (cur_p.z > 4.6 and final_goal.z < 2.2)):
+		return Vector3(2.10, 0.0, cur_p.z)
+	return final_goal
+
+
+func _update_indoor_ai(dt: float) -> void:
+	var cur_p := position
+	var hour := _get_hour()
+	var slot := _get_indoor_schedule_slot(hour)
+
+	if _feed_timer > 0.0:
+		var d_bowl := Vector2(INDOOR_FEED_STAND_POS.x - cur_p.x, INDOOR_FEED_STAND_POS.z - cur_p.z).length()
+		if d_bowl > 0.24:
+			_move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_FEED_STAND_POS), TROT_SPEED * 1.15, dt)
+			_cur_anim = "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			position.y = lerpf(position.y, 0.0, clampf(dt * 8.0, 0.0, 1.0))
+			rotation.y = lerp_angle(rotation.y, atan2(-(INDOOR_FOOD_BOWL_POS.x - cur_p.x), -(INDOOR_FOOD_BOWL_POS.z - cur_p.z)), clampf(dt * TURN_RATE, 0.0, 1.0))
+			_cur_anim = "feed_happy"
+		return
+
+	if slot == 0:
+		# Meal times: sit attentively beside dining table wagging tail!
+		var d := Vector2(INDOOR_DINING_POS.x - cur_p.x, INDOOR_DINING_POS.z - cur_p.z).length()
+		if d > 0.30:
+			_move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_DINING_POS), TROT_SPEED, dt)
+			_cur_anim = "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			position.y = lerpf(position.y, INDOOR_DINING_POS.y, clampf(dt * 8.0, 0.0, 1.0))
+			rotation.y = lerp_angle(rotation.y, INDOOR_DINING_YAW, clampf(dt * TURN_RATE, 0.0, 1.0))
+			_cur_anim = "sit_wait"
+		return
+
+	if slot == 1:
+		# Evening TV: curl up happily on living room rug facing family!
+		var d := Vector2(INDOOR_TV_RUG_POS.x - cur_p.x, INDOOR_TV_RUG_POS.z - cur_p.z).length()
+		if d > 0.30:
+			_move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_TV_RUG_POS), TROT_SPEED * 0.9, dt)
+			_cur_anim = "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			position.y = lerpf(position.y, INDOOR_TV_RUG_POS.y, clampf(dt * 8.0, 0.0, 1.0))
+			rotation.y = lerp_angle(rotation.y, INDOOR_TV_RUG_YAW, clampf(dt * TURN_RATE, 0.0, 1.0))
+			_cur_anim = "curl_rug"
+		return
+
+	if slot == 2:
+		# Night: sleep curled on pet cushion!
+		var d := Vector2(INDOOR_CUSHION_POS.x - cur_p.x, INDOOR_CUSHION_POS.z - cur_p.z).length()
+		if d > 0.30:
+			_move_indoor_toward(_steer_indoor_waypoint(cur_p, INDOOR_CUSHION_POS), TROT_SPEED * 0.85, dt)
+			_cur_anim = "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			position.y = lerpf(position.y, INDOOR_CUSHION_POS.y, clampf(dt * 8.0, 0.0, 1.0))
+			rotation.y = lerp_angle(rotation.y, INDOOR_CUSHION_YAW, clampf(dt * TURN_RATE, 0.0, 1.0))
+			_cur_anim = "sleep"
+		return
+
+	# Slot 3 (daytime): warmly greet commander in living room/hallway or stroll gently
+	var player := _get_player()
+	var parent_n3 := get_parent() as Node3D
+	if player != null and parent_n3 != null and player.visible:
+		var p_local := parent_n3.to_local(player.global_position)
+		if p_local.x >= -5.6 and p_local.x <= 5.2 and p_local.z >= -2.2 and p_local.z <= 7.2:
+			var dx := p_local.x - cur_p.x
+			var dz := p_local.z - cur_p.z
+			var dist := sqrt(dx * dx + dz * dz)
+			if dist < 5.5:
+				if _greet_cooldown <= 0.0:
+					_greet_cooldown = GREET_COOLDOWN_SEC
+					if AudioManager != null and AudioManager.has_method("play_dog_bark"):
+						AudioManager.call("play_dog_bark", global_position)
+				if dist > 1.55:
+					_move_indoor_toward(_steer_indoor_waypoint(cur_p, p_local), TROT_SPEED, dt)
+					_cur_anim = "trot"
+				else:
+					_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+					rotation.y = lerp_angle(rotation.y, atan2(-dx, -dz), clampf(dt * TURN_RATE, 0.0, 1.0))
+					_cur_anim = "sit_wait"
+				return
+
+	# Gentle indoor patrol between living room, hallway & cushion
+	if _patrol_points.is_empty():
+		_build_patrol_waypoints()
+	if _patrol_wait_timer > 0.0:
+		_patrol_wait_timer -= dt
+		_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 7.0)
+		_cur_anim = "sit_wait" if (_patrol_idx % 2 == 0) else "idle"
+		return
+	var wp: Vector3 = _patrol_points[_patrol_idx % _patrol_points.size()]
+	var d_wp := Vector2(wp.x - cur_p.x, wp.z - cur_p.z).length()
+	if d_wp < 0.35:
+		_patrol_idx = (_patrol_idx + 1) % _patrol_points.size()
+		_patrol_wait_timer = 4.5 + float(_patrol_idx % 3) * 1.8
+		_cur_anim = "sit_wait"
+	else:
+		_move_indoor_toward(_steer_indoor_waypoint(cur_p, wp), TROT_SPEED * 0.78, dt)
+		_cur_anim = "trot"
+
+
+func _move_indoor_toward(target_local: Vector3, max_spd: float, dt: float) -> void:
+	var dx := target_local.x - position.x
+	var dz := target_local.z - position.z
+	var dist := sqrt(dx * dx + dz * dz)
+	if dist < 0.04:
+		_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+		return
+	var dir_x := dx / dist
+	var dir_z := dz / dist
+	var steer := _avoid_obstacles_xz(global_position, Vector3(dir_x, 0.0, dir_z), 0.72)
+	var step := minf(max_spd * dt, dist)
+	var next_x := clampf(position.x + steer.x * step, _bounds_min.x, _bounds_max.x)
+	var next_z := clampf(position.z + steer.z * step, _bounds_min.z, _bounds_max.z)
+	position.x = next_x
+	position.z = next_z
+	position.y = lerpf(position.y, target_local.y, clampf(dt * 8.0, 0.0, 1.0))
+	_move_speed_smooth = lerpf(_move_speed_smooth, max_spd, clampf(dt * 8.0, 0.0, 1.0))
+	rotation.y = lerp_angle(rotation.y, atan2(-steer.x, -steer.z), clampf(dt * TURN_RATE, 0.0, 1.0))
+
+
+func _update_outdoor_ai(dt: float) -> void:
+	var gpos := global_position
+	var hour := _get_hour()
+	var player := _get_player()
+	var player_on_foot := (
+		player != null
+		and is_instance_valid(player)
+		and player.visible
+		and (InteriorManager == null or not InteriorManager.is_inside_interior)
+	)
+	if player_on_foot and player.has_method("is_swimming") and bool(player.call("is_swimming")):
+		player_on_foot = false
+
+	# 1. Feed reaction priority
+	if _feed_timer > 0.0:
+		var d_home := Vector2(_home_anchor.x - gpos.x, _home_anchor.z - gpos.z).length()
+		if d_home > 0.55:
+			_move_outdoor_toward(_home_anchor, TROT_SPEED * 1.2, dt, true)
+			_cur_anim = "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			# Face NE toward outdoor food/water bowls beside rotated doghouse entrance
+			var bowl_world := _home_anchor + Vector3(0.68, 0.0, -0.74)
+			global_rotation.y = lerp_angle(global_rotation.y, atan2(-(bowl_world.x - gpos.x), -(bowl_world.z - gpos.z)), clampf(dt * TURN_RATE, 0.0, 1.0))
+			_cur_anim = "feed_happy"
+		return
+
+	# 2. Optional follow commander mode (outdoors around compound / island neighborhood!)
+	if following_commander:
+		if not player_on_foot:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			_cur_anim = "sit_wait"
+			return
+		var ppos := player.global_position
+		var dx := ppos.x - gpos.x
+		var dz := ppos.z - gpos.z
+		var dist := sqrt(dx * dx + dz * dz)
+		if dist > 48.0:
+			# Safety teleport gently behind commander if commander fast-traveled across island
+			var behind := ppos + player.global_transform.basis.z * 2.2
+			if behind.y >= 1.8:
+				global_position = behind
+				_has_ground_y = false
+			_cur_anim = "idle"
+			return
+		if dist > 2.15:
+			var spd := RUN_SPEED if dist > 5.5 else TROT_SPEED * 1.18
+			_move_outdoor_toward(ppos, spd, dt, false)
+			_cur_anim = "run" if dist > 5.5 else "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			global_rotation.y = lerp_angle(global_rotation.y, atan2(-dx, -dz), clampf(dt * TURN_RATE, 0.0, 1.0))
+			_cur_anim = "sit_wait"
+		return
+
+	# 3. Nighttime rest near doghouse (22:00 - 05:30) unless player approaches closely
+	var is_night := (hour >= 22.0 or hour < 5.5)
+	if player_on_foot:
+		var ppos := player.global_position
+		var in_yard := (
+			ppos.x >= _bounds_min.x - 1.5 and ppos.x <= _bounds_max.x + 1.5
+			and ppos.z >= _bounds_min.z - 1.5 and ppos.z <= _bounds_max.z + 1.5
+		)
+		var dx := ppos.x - gpos.x
+		var dz := ppos.z - gpos.z
+		var dist := sqrt(dx * dx + dz * dz)
+		if in_yard and dist < 11.5:
+			if _greet_cooldown <= 0.0:
+				_greet_cooldown = GREET_COOLDOWN_SEC
+				if AudioManager != null and AudioManager.has_method("play_dog_bark"):
+					AudioManager.call("play_dog_bark", global_position)
+			if dist > 1.75:
+				var clamped_p := Vector3(
+					clampf(ppos.x, _bounds_min.x, _bounds_max.x),
+					gpos.y,
+					clampf(ppos.z, _bounds_min.z, _bounds_max.z)
+				)
+				_move_outdoor_toward(clamped_p, TROT_SPEED * 1.25, dt, true)
+				_cur_anim = "trot"
+			else:
+				_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+				global_rotation.y = lerp_angle(global_rotation.y, atan2(-dx, -dz), clampf(dt * TURN_RATE, 0.0, 1.0))
+				_cur_anim = "sit_wait"
+			return
+
+	if is_night:
+		var d_rest := Vector2(_home_anchor.x - gpos.x, _home_anchor.z - gpos.z).length()
+		if d_rest > 0.65:
+			_move_outdoor_toward(_home_anchor, TROT_SPEED * 0.85, dt, true)
+			_cur_anim = "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			_cur_anim = "sleep"
+		return
+
+	# 4. Daytime sunny lawn patrol within compound bounds
+	if _patrol_points.is_empty():
+		_build_patrol_waypoints()
+	if _patrol_wait_timer > 0.0:
+		_patrol_wait_timer -= dt
+		_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 7.0)
+		_cur_anim = "sit_wait" if (_patrol_idx % 3 == 0) else "idle"
+		return
+
+	var wp: Vector3 = _patrol_points[_patrol_idx % _patrol_points.size()]
+	var d_wp := Vector2(wp.x - gpos.x, wp.z - gpos.z).length()
+	if d_wp < 0.65:
+		_patrol_idx = (_patrol_idx + 1) % _patrol_points.size()
+		_patrol_wait_timer = 3.2 + float(_patrol_idx % 4) * 1.5
+		_cur_anim = "idle"
+	else:
+		_move_outdoor_toward(wp, TROT_SPEED, dt, true)
+		_cur_anim = "trot"
+
+
+func _move_outdoor_toward(target_world: Vector3, max_spd: float, dt: float, clamp_to_bounds: bool) -> void:
+	var gpos := global_position
+	var dx := target_world.x - gpos.x
+	var dz := target_world.z - gpos.z
+	var dist := sqrt(dx * dx + dz * dz)
+	if dist < 0.05:
+		_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+		return
+	var dir := Vector3(dx / dist, 0.0, dz / dist)
+	var steer := _avoid_obstacles_xz(gpos, dir, 0.92)
+	var step := minf(max_spd * dt, dist)
+	var next_x := gpos.x + steer.x * step
+	var next_z := gpos.z + steer.z * step
+	if clamp_to_bounds:
+		next_x = clampf(next_x, _bounds_min.x, _bounds_max.x)
+		next_z = clampf(next_z, _bounds_min.z, _bounds_max.z)
+
+	# Keep dog strictly on dry land / deck via throttled ground raycast
+	_ground_sample_accum += dt
+	var target_y := _cached_ground_y if _has_ground_y else _home_anchor.y
+	if not _has_ground_y or _ground_sample_accum >= 0.14:
+		_ground_sample_accum = 0.0
+		var sampled_y := _sample_ground_y(next_x, gpos.y, next_z)
+		if sampled_y > 1.35:
+			_cached_ground_y = sampled_y
+			_has_ground_y = true
+			target_y = sampled_y
+		elif not clamp_to_bounds:
+			# Prevent running off piers into deep ocean when following commander!
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			_cur_anim = "sit_wait"
+			return
+
+	global_position = Vector3(next_x, lerpf(gpos.y, target_y, clampf(dt * 12.0, 0.0, 1.0)), next_z)
+	_move_speed_smooth = lerpf(_move_speed_smooth, max_spd, clampf(dt * 8.0, 0.0, 1.0))
+	global_rotation.y = lerp_angle(global_rotation.y, atan2(-steer.x, -steer.z), clampf(dt * TURN_RATE, 0.0, 1.0))
+
+
+func _sample_ground_y(wx: float, cur_y: float, wz: float) -> float:
+	if _ray_query == null:
+		return cur_y
+	var world := get_world_3d()
+	if world == null:
+		return cur_y
+	var space := world.direct_space_state
+	if space == null:
+		return cur_y
+	_ray_query.from = Vector3(wx, cur_y + 1.15, wz)
+	_ray_query.to = Vector3(wx, cur_y - 1.35, wz)
+	var hit := space.intersect_ray(_ray_query)
+	if hit.is_empty():
+		return -999.0
+	return (hit["position"] as Vector3).y
+
+
+func _avoid_obstacles_xz(origin_w: Vector3, desired_dir: Vector3, probe_len: float) -> Vector3:
+	if _ray_query == null:
+		return desired_dir
+	var world := get_world_3d()
+	if world == null:
+		return desired_dir
+	var space := world.direct_space_state
+	if space == null:
+		return desired_dir
+
+	var start := Vector3(origin_w.x, origin_w.y + 0.30, origin_w.z)
+	_ray_query.from = start
+	_ray_query.to = start + desired_dir * probe_len
+	if space.intersect_ray(_ray_query).is_empty():
+		return desired_dir
+
+	# Try left (+40 deg) and right (-40 deg) whisker probes to glide cleanly around obstacles
+	var left_dir := desired_dir.rotated(Vector3.UP, 0.72)
+	_ray_query.from = start
+	_ray_query.to = start + left_dir * probe_len
+	var hit_l := space.intersect_ray(_ray_query)
+	if hit_l.is_empty():
+		return left_dir
+
+	var right_dir := desired_dir.rotated(Vector3.UP, -0.72)
+	_ray_query.from = start
+	_ray_query.to = start + right_dir * probe_len
+	var hit_r := space.intersect_ray(_ray_query)
+	if hit_r.is_empty():
+		return right_dir
+
+	# Both front whiskers blocked -> steer tangentially along perpendicular
+	return desired_dir.rotated(Vector3.UP, 1.48)
+
+
+func _apply_dog_pose(anim_name: String, t: float, blend: float) -> void:
+	if _skel == null:
+		return
+	var breath := sin(t * 2.2)
+	var body_off := Vector3.ZERO
+	var body_e := Vector3.ZERO
+	var head_e := Vector3.ZERO
+	var tail_e := Vector3.ZERO
+	var fl_e := Vector3.ZERO
+	var fr_e := Vector3.ZERO
+	var bl_e := Vector3.ZERO
+	var br_e := Vector3.ZERO
+
+	match anim_name:
+		"trot", "walk", "run":
+			var is_run := (anim_name == "run")
+			var g := sin(_gait_phase)
+			var c := cos(_gait_phase)
+			var leg_amp := 0.56 if is_run else 0.40
+			body_off = Vector3(0.0, absf(g) * (0.030 if is_run else 0.018), 0.0)
+			body_e = Vector3(c * (0.07 if is_run else 0.04), 0.0, g * 0.032)
+			head_e = Vector3(-0.07 - absf(g) * 0.04, 0.0, -g * 0.035)
+			var tw := sin(t * 8.5)
+			tail_e = Vector3(-0.10, tw * 0.28, tw * 0.18)
+			fl_e = Vector3( g * leg_amp, 0.0, 0.0)
+			br_e = Vector3( g * leg_amp * 0.92, 0.0, 0.0)
+			fr_e = Vector3(-g * leg_amp, 0.0, 0.0)
+			bl_e = Vector3(-g * leg_amp * 0.92, 0.0, 0.0)
+
+		"pet_happy":
+			# Exact grounded sit (front/hind paws Y=0.003m, skull top Y=0.555m) + joyful tail wag overdrive!
+			var wag := sin(t * 15.0)
+			var nuzzle := sin(t * 6.0)
+			body_off = Vector3(0.0, -0.052 + breath * 0.004, 0.014)
+			body_e = Vector3(0.34, 0.0, nuzzle * 0.042)
+			head_e = Vector3(-0.28 + nuzzle * 0.05, sin(t * 3.2) * 0.14, nuzzle * 0.085)
+			tail_e = Vector3(0.06, wag * 0.68, wag * 0.44)
+			fl_e = Vector3(-0.34, 0.0, 0.03)
+			fr_e = Vector3(-0.34, 0.0, -0.03)
+			bl_e = Vector3(0.52, 0.0, 0.08)
+			br_e = Vector3(0.52, 0.0, -0.08)
+
+		"sit_wait", "sit":
+			# Attentive Phu Quoc sit (skull top Y=0.555m, paws planted flush on floor, friendly wag)
+			var wag_s := sin(t * 6.8)
+			body_off = Vector3(0.0, -0.052 + breath * 0.004, 0.014)
+			body_e = Vector3(0.34, 0.0, 0.0)
+			head_e = Vector3(-0.30 + breath * 0.02, sin(t * 1.1) * 0.15, sin(t * 0.85) * 0.05)
+			tail_e = Vector3(0.04, wag_s * 0.36, wag_s * 0.24)
+			fl_e = Vector3(-0.34, 0.0, 0.03)
+			fr_e = Vector3(-0.34, 0.0, -0.03)
+			bl_e = Vector3(0.52, 0.0, 0.07)
+			br_e = Vector3(0.52, 0.0, -0.07)
+
+		"feed_happy", "bounce":
+			# Excited joyful bounce & vigorous tail wag when fed!
+			var hop := absf(sin(t * 8.5))
+			var wag_f := sin(t * 14.0)
+			body_off = Vector3(0.0, hop * 0.052, 0.0)
+			body_e = Vector3(-0.10 + hop * 0.14, 0.0, sin(t * 4.2) * 0.04)
+			head_e = Vector3(0.10 - hop * 0.12, sin(t * 4.2) * 0.12, sin(t * 4.2) * 0.06)
+			tail_e = Vector3(-0.08, wag_f * 0.62, wag_f * 0.42)
+			fl_e = Vector3(0.18 - hop * 0.38, 0.0, 0.0)
+			fr_e = Vector3(0.18 - hop * 0.38, 0.0, 0.0)
+			bl_e = Vector3(-0.14 + hop * 0.28, 0.0, 0.0)
+			br_e = Vector3(-0.14 + hop * 0.28, 0.0, 0.0)
+
+		"sleep", "curl_rug":
+			# Cozy curled-up rest on living room rug, pet cushion, or beside doghouse
+			var sb := sin(t * 1.4)
+			var is_rug := (anim_name == "curl_rug")
+			body_off = Vector3(0.0, -0.228 + sb * 0.005, 0.0)
+			body_e = Vector3(-0.03, 0.0, 0.20 if is_rug else 0.26)
+			head_e = Vector3(0.04 if is_rug else -0.22, 0.32 if is_rug else 0.62, -0.14 if is_rug else -0.20)
+			tail_e = Vector3(-0.34, (-0.52 + sin(t * 2.4) * 0.12) if is_rug else -0.78, 0.24)
+			fl_e = Vector3(1.18, 0.0, 0.12)
+			fr_e = Vector3(1.18, 0.0, -0.06)
+			bl_e = Vector3(1.16, 0.0, -0.08)
+			br_e = Vector3(1.16, 0.0, 0.08)
+
+		_:
+			# Alert standing idle with friendly wag & curious head glance (skull top Y = 0.552m!)
+			var wag_i := sin(t * 5.2)
+			body_off = Vector3(0.0, breath * 0.005, 0.0)
+			body_e = Vector3(breath * 0.012, 0.0, 0.0)
+			head_e = Vector3(-0.03 + breath * 0.018, sin(t * 0.9) * 0.18, sin(t * 0.7) * 0.05)
+			tail_e = Vector3(0.0, wag_i * 0.26, wag_i * 0.18)
+
+	# Smoothly apply all 7 bones (zero Dictionary lookups, zero allocations!)
+	var target_body_pos := BODY_REST_POS + body_off
+	_body_cur_pos = target_body_pos if blend >= 0.99 else _body_cur_pos.lerp(target_body_pos, blend)
+	_skel.set_bone_pose_position(DogBone.BODY, _body_cur_pos)
+
+	_apply_dog_bone_rot(DogBone.BODY, body_e, blend)
+	_apply_dog_bone_rot(DogBone.HEAD, head_e, blend)
+	_apply_dog_bone_rot(DogBone.TAIL, tail_e, blend)
+	_apply_dog_bone_rot(DogBone.LEG_FL, fl_e, blend)
+	_apply_dog_bone_rot(DogBone.LEG_FR, fr_e, blend)
+	_apply_dog_bone_rot(DogBone.LEG_BL, bl_e, blend)
+	_apply_dog_bone_rot(DogBone.LEG_BR, br_e, blend)
+
+
+func _apply_dog_bone_rot(slot: int, euler: Vector3, blend: float) -> void:
+	var target_q := Quaternion.from_euler(euler)
+	var next_q: Quaternion = target_q if blend >= 0.99 else _bone_cur_rots[slot].slerp(target_q, blend)
+	_bone_cur_rots[slot] = next_q
+	_skel.set_bone_pose_rotation(slot, next_q)

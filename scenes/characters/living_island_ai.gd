@@ -207,6 +207,8 @@ func _initialize_population() -> void:
 		_player_ref = players[0] as Node3D
 
 	_spawn_all_56_npcs()
+	if IslandCommandManager != null and IslandCommandManager.has_method("register_military_roster"):
+		IslandCommandManager.call("register_military_roster", npcs)
 	_brain_director = NPCBrainDirector.new()
 	_brain_director.name = "NPCBrainDirector"
 	add_child(_brain_director)
@@ -215,7 +217,7 @@ func _initialize_population() -> void:
 		npcs[i].set_brain_director(_brain_director)
 	if not _pending_brain_ctx.is_empty():
 		_brain_director.bind_world_refs(_pending_brain_ctx)
-	_last_hide_for_interior = InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	_last_hide_for_interior = InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not InteriorManager.is_cctv_outdoor_view_active()
 	_last_time_hours = GameState.time_of_day
 
 	# Wait for the baked NavigationRegion3D map to complete its initial synchronization cleanly
@@ -259,6 +261,15 @@ func reset_for_session() -> void:
 	var hr := GameState.time_of_day if GameState != null else 6.75
 	_last_time_hours = hr
 	if not npcs.is_empty():
+		for i in range(npcs.size()):
+			var npc_rst := npcs[i]
+			if npc_rst != null and is_instance_valid(npc_rst):
+				if npc_rst._in_family_scene:
+					npc_rst.exit_family_scene_pose()
+				if npc_rst.is_military:
+					npc_rst.reset_personnel_runtime_state()
+		if IslandCommandManager != null and IslandCommandManager.has_method("register_military_roster"):
+			IslandCommandManager.call("register_military_roster", npcs)
 		apply_schedule_for_hour(hr, true)
 		var cur_w := GameState.weather if GameState != null else "calm"
 		for i in range(npcs.size()):
@@ -291,7 +302,7 @@ func _refresh_all_npc_context_visibility() -> void:
 
 
 func _on_interior_exited(_building_id: String) -> void:
-	_last_hide_for_interior = InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	_last_hide_for_interior = InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not InteriorManager.is_cctv_outdoor_view_active()
 	_refresh_all_npc_context_visibility()
 
 
@@ -379,8 +390,8 @@ func _process(delta: float) -> void:
 	if npcs.is_empty():
 		return
 
-	# V6.7.0 Net-Positive CPU: wake/sleep NPCs immediately when Interior / External UAV/Missile/Aircraft live view toggles!
-	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	# V6.7.0 + V8.2.0 Net-Positive CPU: wake/sleep NPCs immediately when Interior / External UAV/Missile/Aircraft or HQ CCTV live view toggles!
+	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not InteriorManager.is_cctv_outdoor_view_active()
 	if hide_for_interior != _last_hide_for_interior:
 		_last_hide_for_interior = hide_for_interior
 		_refresh_all_npc_context_visibility()
@@ -487,11 +498,11 @@ func _get_market_shop_session(hr: float) -> int:
 
 func _get_family_slot_key(hr: float) -> int:
 	if hr >= 5.5 and hr < 6.25:
-		return 1 # 05:30-06:15 morning cook / family breakfast
-	if hr >= 6.25 and hr < 6.5:
-		return 2 # 06:15-06:30 kids flag ceremony, mom finishing breakfast
-	if hr >= 6.5 and hr < 7.0:
-		return 3 # 06:30-07:00 flag ceremony / mom prepping market walk
+		return 1 # 05:30-06:15 mom cooks breakfast, kids ready at dining table
+	if hr >= 6.25 and hr < 6.8333:
+		return 2 # 06:15-06:50 family breakfast together at commander_home
+	if hr >= 6.8333 and hr < 7.0:
+		return 3 # 06:50-07:00 kids head to flag/school, mom preps market
 	if hr >= 7.0 and hr < 8.0:
 		return 4 # 07:00-08:00 school start & mom at Market
 	if hr >= 8.0 and hr < 9.0:
@@ -500,30 +511,32 @@ func _get_family_slot_key(hr: float) -> int:
 		return 6 # 09:00-10:15 mom visiting civilian houses
 	if hr >= 10.25 and hr < 11.25:
 		return 7 # 10:15-11:15 mom visiting Medical Clinic & soldiers
-	if hr >= 11.25 and hr < 11.75:
-		return 8 # 11:15-11:45 mom cooking lunch, kids walking home from school
-	if hr >= 11.75 and hr < 13.5:
-		return 9 # 11:45-13:30 family lunch together at commander_home
-	if hr >= 13.5 and hr < 14.75:
-		return 10 # 13:30-14:45 afternoon study / rest
-	if hr >= 14.75 and hr < 16.25:
-		return 11 # 14:45-16:15 afternoon play & town visit
+	if hr >= 11.25 and hr < 11.5:
+		return 8 # 11:15-11:30 mom starts cooking lunch, kids finish class
+	if hr >= 11.5 and hr < 11.75:
+		return 9 # 11:30-11:45 kids walk home from school while mom finishes lunch
+	if hr >= 11.75 and hr < 13.25:
+		return 10 # 11:45-13:15 family lunch together at commander_home
+	if hr >= 13.25 and hr < 14.5:
+		return 11 # 13:15-14:30 kids study at desks, mom tea/read on sofa
+	if hr >= 14.5 and hr < 15.3333:
+		return 12 # 14:30-15:20 residence yard stroll & play near Vang!
+	if hr >= 15.3333 and hr < 16.25:
+		return 13 # 15:20-16:15 afternoon outdoor town & coastal promenade
 	if hr >= 16.25 and hr < 16.5:
-		return 12 # 16:15-16:30 coastal promenade stroll to West Town Hub
-	if hr >= 16.5 and hr < 18.5:
-		return 13 # 16:30-18:30 Volleyball match + cheering!
-	if hr >= 18.5 and hr < 19.25:
-		return 14 # 18:30-19:15 Open-Air Canteen iced tea & floodlit volleyball
-	if hr >= 19.25 and hr < 19.5:
-		return 15 # 19:15-19:30 Cultural Hall guitar night + last volleyball set
-	if hr >= 19.5 and hr < 19.75:
-		return 16 # 19:30-19:45 Cultural Hall (volleyball ended, crowd flows to Canteen & Hall!)
-	if hr >= 19.75 and hr < 20.0:
-		return 17 # 19:45-20:00 kids head home, mom finishes Cultural Hall chat
-	if hr >= 20.0 and hr < 21.0:
-		return 18 # 20:00-21:00 mom tea/TV, kids homework at double study desk
-	if hr >= 21.0 and hr < 21.75:
-		return 19 # 21:00-21:45 family living-room TV / tea together before bed
+		return 14 # 16:15-16:30 coastal promenade stroll to West Town Hub
+	if hr >= 16.5 and hr < 17.75:
+		return 15 # 16:30-17:45 Volleyball match + Cultural Plaza social time
+	if hr >= 17.75 and hr < 18.25:
+		return 16 # 17:45-18:15 mom returns home to cook dinner; kids wrap up volleyball
+	if hr >= 18.25 and hr < 18.4167:
+		return 17 # 18:15-18:25 kids walk home to dining table; mom finishes dinner
+	if hr >= 18.4167 and hr < 18.5:
+		return 18 # 18:25-18:30 mom joins dining table for dinner
+	if hr >= 18.5 and hr < 19.5:
+		return 19 # 18:30-19:30 FAMILY DINNER TOGETHER at commander_home!
+	if hr >= 19.5 and hr < 21.75:
+		return 20 # 19:30-21:45 FAMILY TV TOGETHER (VTV1) with Vang on rug!
 	return 0 # 21:45-05:30 sleeping peacefully at commander_home
 
 
@@ -573,7 +586,7 @@ func _compute_schedule_int_key(hr: float) -> int:
 	var guard_shift := int(floor(hr / 4.0)) % 2      # 0..1 (1 bit)
 	var mkt_v := _get_market_vendor_window(hr)       # 0..2 (2 bits)
 	var mkt_s := _get_market_shop_session(hr)        # 0..3 (2 bits)
-	var fam_k := _get_family_slot_key(hr)            # 0..19 (5 bits)
+	var fam_k := _get_family_slot_key(hr)            # 0..20 (5 bits)
 	var alert_bit := 1 if _combat_alert_active else 0
 	var c295_bit := 1 if _is_c295m_terminal_rush() else 0
 	return (
@@ -731,6 +744,8 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 						return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
 					"hq_aide":
 						return _indoor("hq_command", "hq_aide_slot", "patrol_talk", "idle", "clipboard", "tea_cup", Vector3(0.0, 2.52, -204.5))
+					"hq_personnel":
+						return _indoor("hq_command", "hq_personnel_slot", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(-14.0, 2.65, -206.6))
 					_:
 						return _indoor("hq_command", "briefing_west", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
 			elif id == "av_1":
@@ -1073,7 +1088,9 @@ func _resolve_family_activity_label(npc: IslandNPC, is_in: bool, room_id: String
 				if cur_act == "eat_meal" or cur_slot.begins_with("dining_"):
 					return "Dùng bữa cơm gia đình"
 				if cur_act == "study_class" or cur_act == "study_write" or cur_slot.begins_with("study_"):
-					return "Đang học bài buổi tối"
+					return "Đang học bài tại nhà"
+				if cur_act == "sit_watch_tv":
+					return "Xem thời sự VTV1 cùng gia đình"
 				return "Uống trà & xem VTV1 cùng gia đình"
 			"school":
 				return "Đang học trên lớp"
@@ -1096,9 +1113,97 @@ func _resolve_family_activity_label(npc: IslandNPC, is_in: bool, room_id: String
 		return "Uống trà đá & trò chuyện quân dân"
 	if Vector2(wpos.x + 83.0, wpos.z + 179.0).length_squared() < 20.0 * 20.0:
 		return "Đi chợ mua hải sản & rau tươi"
+	if Vector2(wpos.x - 110.0, wpos.z + 121.0).length_squared() < 22.0 * 22.0:
+		return "Dạo sân vườn & chơi cùng cún Vàng"
 	if npc.npc_id == "fam_wife":
 		return "Đi dạo & thăm hỏi quân dân đảo"
 	return "Dạo chơi hóng gió biển cùng gia đình"
+
+
+# ==============================================================================
+# V8.2.0 FAMILY LIFE DIRECTOR HELPERS
+# ==============================================================================
+func get_family_npc(npc_id: String) -> Node:
+	if npc_id.is_empty():
+		return null
+	for i in range(_family_npcs.size()):
+		var fnpc := _family_npcs[i]
+		if fnpc != null and is_instance_valid(fnpc) and fnpc.npc_id == npc_id:
+			return fnpc
+	for i in range(npcs.size()):
+		var anpc := npcs[i]
+		if anpc != null and is_instance_valid(anpc) and anpc.npc_id == npc_id:
+			return anpc
+	return null
+
+
+func stage_family_for_home_activity(mode: String) -> Array:
+	var staged: Array = []
+	if InteriorManager == null or not InteriorManager.is_inside_interior or InteriorManager.current_building_id != "commander_home":
+		return staged
+	var room := InteriorManager.current_room as Node3D
+	if room == null or not is_instance_valid(room):
+		return staged
+	var slots: Array = []
+	if room.has_method("get_activity_slots"):
+		slots = room.call("get_activity_slots")
+
+	var slot_cfg: Dictionary = {}
+	match mode:
+		"dinner":
+			slot_cfg = {
+				"fam_wife": ["dining_wife", "eat_meal", "sit_talk", "none"],
+				"fam_son": ["dining_son", "eat_meal", "sit_talk", "none"],
+				"fam_daughter": ["dining_daughter", "eat_meal", "sit_talk", "none"],
+			}
+		"tv":
+			slot_cfg = {
+				"fam_wife": ["sofa_wife", "sit_watch_tv", "sit_talk", "tea_cup"],
+				"fam_son": ["sofa_kid", "sit_watch_tv", "sit_talk", "none"],
+				"fam_daughter": ["armchair", "sit_watch_tv", "sit_talk", "none"],
+			}
+		"sleep":
+			slot_cfg = {
+				"fam_wife": ["sleep_wife", "sleep_lie", "sleep_lie", "none"],
+				"fam_son": ["sleep_son", "sleep_lie", "sleep_lie", "none"],
+				"fam_daughter": ["sleep_daughter", "sleep_lie", "sleep_lie", "none"],
+			}
+		_:
+			return staged
+
+	for i in range(_family_npcs.size()):
+		var fnpc := _family_npcs[i]
+		if fnpc == null or not is_instance_valid(fnpc):
+			continue
+		if not slot_cfg.has(fnpc.npc_id):
+			continue
+		var cfg: Array = slot_cfg[fnpc.npc_id]
+		if fnpc.force_stage_indoors_for_activity("commander_home", room, slots, str(cfg[0]), str(cfg[1]), str(cfg[2]), str(cfg[3])):
+			staged.append(fnpc)
+	return staged
+
+
+func restore_family_after_home_activity() -> void:
+	var hr := GameState.time_of_day if GameState != null else 8.0
+	var lib_door := _get_door_return_pos("library_hall")
+	var sch_door := _get_door_return_pos("school")
+	var cli_door := _get_door_return_pos("medical_clinic")
+	for i in range(_family_npcs.size()):
+		var fnpc := _family_npcs[i]
+		if fnpc == null or not is_instance_valid(fnpc):
+			continue
+		var goal := _resolve_commander_family_goal(fnpc.npc_id, hr, lib_door, sch_door, cli_door)
+		fnpc.set_schedule_goal(goal, true)
+		fnpc.compute_duty_lock()
+		if fnpc.is_student:
+			fnpc.sync_student_outfit_and_backpack(hr)
+	_last_time_hours = hr
+	_last_sched_int_key = _compute_schedule_int_key(hr)
+	if InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_room != null:
+		var slots: Array = []
+		if InteriorManager.current_room.has_method("get_activity_slots"):
+			slots = InteriorManager.current_room.call("get_activity_slots")
+		InteriorManager.sync_npcs_for_building(InteriorManager.current_building_id, slots)
 
 
 # ==============================================================================
@@ -1127,6 +1232,12 @@ func _resolve_goal_for_npc(
 	# 0a. COMMANDER FAMILY (Phuong Anh, Quoc Minh, Minh Anh — realistic home <-> island routine!)
 	if grp == "commander_family":
 		return _resolve_commander_family_goal(id, eff_hr, lib_door, sch_door, cli_door)
+
+	# 0a2. V8.2.0 REASSIGNED MILITARY POST OVERRIDE (Personnel Office post reassignment during duty/guard hours!)
+	if npc.is_military and not npc.assigned_post_id.is_empty() and npc.assigned_post_id != "default":
+		var post_goal := _resolve_assigned_post_goal(npc, idx, eff_hr, guard_shift, log_door, cli_door)
+		if not post_goal.is_empty():
+			return post_goal
 
 	# 0d. 3 DEDICATED TRUONG SA TOWN MARKET VENDORS (Extended 06:00-11:30 & 15:00-21:00; Home rest noon & night!)
 	if grp == "market_vendor":
@@ -1412,6 +1523,17 @@ func _resolve_goal_for_npc(
 				if phase == "night_watch":
 					return _indoor("aewc_bunker", "aewc_hq_relay_6", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 				return _indoor("hq_command", "hq_aide_slot", "patrol_talk", "idle", "tea_cup", "clipboard", hq_door)
+			"hq_personnel":
+				var hq_west_door := Vector3(-14.0, 2.65, -206.6)
+				match phase:
+					"dawn_jog":
+						return _loop_jog(3.5)
+					"noon_lunch":
+						return _indoor("hq_command", "briefing_west", "eat_meal", "sit_talk", "none", "tea_cup", hq_west_door)
+					"night_watch":
+						return _indoor("marine_barracks", "bunk_7", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
+					_:
+						return _indoor("hq_command", "hq_personnel_slot", "type_console", "sit_talk", "clipboard", "clipboard", hq_west_door)
 			_: # cmd_log — Works daytime inside #30 logistics_warehouse (logistics_desk + crate inspections)!
 				match phase:
 					"dawn_jog":
@@ -2030,19 +2152,84 @@ func _canteen_seat(seat_idx: int) -> Dictionary:
 	return _outdoor_seat(s["pos"] as Vector3, float(s["yaw"]), "drink_tea", "sit_talk", "tea_cup", 0.45)
 
 
+func _resolve_assigned_post_goal(
+	npc: IslandNPC,
+	idx: int,
+	eff_hr: float,
+	guard_shift: int,
+	log_door: Vector3,
+	cli_door: Vector3
+) -> Dictionary:
+	var post_id := npc.assigned_post_id
+	var is_duty_hours := (eff_hr >= 6.5 and eff_hr < 11.5) or (eff_hr >= 13.5 and eff_hr < 17.5)
+	var is_guard_post := post_id.begins_with("guard_")
+	var is_guard_shift_active := is_guard_post and (is_duty_hours or ((idx % 2) == guard_shift))
+	if not is_duty_hours and not is_guard_shift_active:
+		return {}
+
+	match post_id:
+		"guard_monument":
+			var mon_pts: Array[Vector3] = [
+				Vector3(6.8, 2.52, -138.0),
+				Vector3(-6.8, 2.52, -138.0),
+				Vector3(8.6, 2.52, -134.5),
+				Vector3(-8.6, 2.52, -134.5),
+			]
+			return _outdoor(mon_pts[idx % mon_pts.size()], 0.0, "salute", "idle", "rifle", 2.0, "march")
+		"guard_b147":
+			var b147_pts: Array[Vector3] = [
+				Vector3(151.05, 2.52, -195.4),
+				Vector3(151.05, 2.52, -201.2),
+				Vector3(148.2, 2.52, -198.35),
+			]
+			return _outdoor(b147_pts[idx % b147_pts.size()], PI * 0.5, "salute", "idle", "rifle", 1.8, "march")
+		"guard_s400_nw":
+			var s400_pts: Array[Vector3] = [
+				Vector3(-194.0, 2.48, -280.0),
+				Vector3(-198.5, 2.48, -283.5),
+				Vector3(-191.5, 2.48, -284.5),
+			]
+			return _outdoor(s400_pts[idx % s400_pts.size()], -PI * 0.5, "salute", "idle", "rifle", 2.4, "march")
+		"guard_bastion":
+			var bast_pts: Array[Vector3] = [
+				Vector3(143.0, 2.48, -138.0),
+				Vector3(147.0, 2.48, -136.0),
+				Vector3(140.5, 2.48, -141.0),
+			]
+			return _outdoor(bast_pts[idx % bast_pts.size()], -0.45, "salute", "idle", "rifle", 2.4, "march")
+		"post_hq_command":
+			var hq_slots: Array[String] = ["briefing_west", "briefing_south_l", "briefing_south_r"]
+			return _indoor("hq_command", hq_slots[idx % hq_slots.size()], "sit_talk", "read_book_2hand", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+		"post_radar_ops":
+			var rad_slots: Array[String] = ["plotting_west", "plotting_east", "status_board"]
+			return _indoor("radar_ops", rad_slots[idx % rad_slots.size()], "inspect_sandtable", "patrol_talk", "clipboard", "clipboard", Vector3(-64.0, 2.52, -217.0))
+		"post_aewc":
+			var aewc_slots: Array[String] = ["aewc_iff_3", "aewc_hq_relay_6", "aewc_link_1", "aewc_radar_2"]
+			return _indoor("aewc_bunker", aewc_slots[idx % aewc_slots.size()], "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
+		"post_logistics":
+			var log_slots: Array[String] = ["crate_check_1", "crate_check_2", "forklift_bay", "logistics_desk"]
+			return _indoor("logistics_warehouse", log_slots[idx % log_slots.size()], "inspect_cargo", "patrol_talk", "clipboard", "clipboard", log_door)
+		"post_clinic":
+			var cli_slots: Array[String] = ["stretcher_prep", "cabinet_check", "ward_check_1", "ward_check_2"]
+			return _indoor("medical_clinic", cli_slots[idx % cli_slots.size()], "inspect_cargo", "patrol_talk", "clipboard", "clipboard", cli_door)
+	return {}
+
+
 func _resolve_commander_family_goal(
 	id: String,
 	hr: float,
-	lib_door: Vector3,
+	_lib_door: Vector3,
 	sch_door: Vector3,
 	cli_door: Vector3
 ) -> Dictionary:
 	var home_door := _get_door_return_pos("commander_home")
 	if id == "fam_wife":
-		if hr >= 5.5 and hr < 6.5:
+		if hr >= 5.5 and hr < 6.25:
 			return _indoor("commander_home", "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", home_door)
-		if hr >= 6.5 and hr < 7.0:
-			return _indoor("commander_home", "dining_wife", "eat_meal", "sit_talk", "tea_cup", "none", home_door)
+		if hr >= 6.25 and hr < 6.8333:
+			return _indoor("commander_home", "dining_wife", "eat_meal", "sit_talk", "none", "tea_cup", home_door)
+		if hr >= 6.8333 and hr < 7.0:
+			return _indoor("commander_home", "sofa_wife", "drink_tea", "sit_talk", "tea_cup", "none", home_door)
 		if hr >= 7.0 and hr < 8.0:
 			return _outdoor(Vector3(-83.0, 2.48, -179.0), -PI * 0.5, "talk_pair", "inspect_cargo", "none", 1.4)
 		if hr >= 8.0 and hr < 9.0:
@@ -2053,76 +2240,92 @@ func _resolve_commander_family_goal(
 			return _indoor("medical_clinic", "wait_chair_3", "sit_talk", "sit_chair", "none", "none", cli_door)
 		if hr >= 11.25 and hr < 11.75:
 			return _indoor("commander_home", "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", home_door)
-		if hr >= 11.75 and hr < 13.5:
+		if hr >= 11.75 and hr < 13.25:
 			return _indoor("commander_home", "dining_wife", "eat_meal", "sit_talk", "none", "tea_cup", home_door)
-		if hr >= 13.5 and hr < 14.75:
+		if hr >= 13.25 and hr < 14.5:
 			return _indoor("commander_home", "sofa_wife", "drink_tea", "read_book_2hand", "tea_cup", "open_book", home_door)
-		if hr >= 14.75 and hr < 16.25:
+		if hr >= 14.5 and hr < 15.3333:
+			# Afternoon residence yard stroll near outdoor dog Vang!
+			return _outdoor(Vector3(107.6, 2.48, -121.4), -0.65, "wave", "talk_pair", "none", 2.2)
+		if hr >= 15.3333 and hr < 16.25:
 			return _outdoor(Vector3(-120.0, 2.48, -142.0), 0.3, "talk_pair", "wave", "none", 3.2)
 		if hr >= 16.25 and hr < 16.5:
 			return _outdoor(Vector3(-175.0, 2.52, -162.0), -0.4, "talk_pair", "wave", "none", 2.2)
-		if hr >= 16.5 and hr < 18.5:
+		if hr >= 16.5 and hr < 17.75:
 			return _outdoor(VBALL_EAST_PROMENADE_SPOTS[0], PI * 0.5, "wave", "talk_pair", "none", 1.0)
-		if hr >= 18.5 and hr < 19.25:
-			return _canteen_seat(0)
-		if hr >= 19.25 and hr < 20.0:
-			return _indoor("library_hall", "audience_4", "sit_chair", "sit_talk", "none", "none", lib_door)
-		if hr >= 20.0 and hr < 21.75:
-			return _indoor("commander_home", "sofa_wife", "drink_tea", "sit_talk", "tea_cup", "open_book", home_door)
+		if hr >= 17.75 and hr < 18.4167:
+			# 17:45-18:25 Phuong Anh returns home early to cook warm family dinner!
+			return _indoor("commander_home", "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", home_door)
+		if hr >= 18.4167 and hr < 19.5:
+			# 18:30-19:30 FAMILY DINNER TOGETHER at commander_home!
+			return _indoor("commander_home", "dining_wife", "eat_meal", "sit_talk", "none", "none", home_door)
+		if hr >= 19.5 and hr < 21.75:
+			# 19:30-21:45 FAMILY TV TOGETHER (VTV1) with Vang curled on rug!
+			return _indoor("commander_home", "sofa_wife", "sit_watch_tv", "sit_talk", "tea_cup", "tea_cup", home_door)
 		return _indoor("commander_home", "sleep_wife", "sleep_lie", "sleep_lie", "none", "none", home_door)
 
 	if id == "fam_son":
 		if hr >= 5.5 and hr < 6.25:
-			return _indoor("commander_home", "dining_son", "eat_meal", "sit_chair", "none", "none", home_door)
-		if hr >= 6.25 and hr < 7.0:
+			return _indoor("commander_home", "dining_son", "sit_talk", "sit_chair", "none", "none", home_door)
+		if hr >= 6.25 and hr < 6.8333:
+			return _indoor("commander_home", "dining_son", "eat_meal", "sit_talk", "none", "none", home_door)
+		if hr >= 6.8333 and hr < 7.0:
 			return _plaza_ceremony(-20.0, -133.2)
 		if hr >= 7.0 and hr < 11.5:
 			return _indoor("school", "ms_desk_1", "study_write", "read_book_2hand", "pen", "open_book", sch_door)
-		if hr >= 11.5 and hr < 13.5:
+		if hr >= 11.5 and hr < 13.25:
 			return _indoor("commander_home", "dining_son", "eat_meal", "sit_talk", "none", "none", home_door)
-		if hr >= 13.5 and hr < 14.75:
+		if hr >= 13.25 and hr < 14.5:
 			return _indoor("commander_home", "study_son", "study_write", "read_book_2hand", "pen", "open_book", home_door)
-		if hr >= 14.75 and hr < 16.25:
+		if hr >= 14.5 and hr < 15.3333:
+			# Afternoon residence yard play near outdoor dog Vang!
+			return _outdoor(Vector3(110.2, 2.48, -118.2), -0.4, "kid_play_bounce", "wave", "volleyball", 2.4, "run")
+		if hr >= 15.3333 and hr < 16.25:
 			return _outdoor(Vector3(-156.0, 2.52, -214.0), 0.0, "kid_play_bounce", "talk_pair", "volleyball", 3.0, "run")
 		if hr >= 16.25 and hr < 16.5:
 			return _outdoor(Vector3(-177.2, 2.52, -162.4), -0.4, "kid_play_bounce", "talk_pair", "volleyball", 2.0, "run")
-		if hr >= 16.5 and hr < 18.5:
+		if hr >= 16.5 and hr < 18.25:
 			return _vball(0, 2)
-		if hr >= 18.5 and hr < 19.25:
-			return _canteen_seat(1)
-		if hr >= 19.25 and hr < 19.75:
-			return _indoor("library_hall", "bookshelf_browse", "patrol_talk", "idle", "open_book", "book", lib_door)
-		if hr >= 19.75 and hr < 21.0:
-			return _indoor("commander_home", "study_son", "study_write", "read_book_2hand", "pen", "open_book", home_door)
-		if hr >= 21.0 and hr < 21.75:
-			return _indoor("commander_home", "sofa_kid", "sit_chair", "sit_talk", "none", "none", home_door)
+		if hr >= 18.25 and hr < 18.5:
+			return _indoor("commander_home", "dining_son", "sit_talk", "sit_chair", "none", "none", home_door)
+		if hr >= 18.5 and hr < 19.5:
+			# 18:30-19:30 FAMILY DINNER TOGETHER at commander_home!
+			return _indoor("commander_home", "dining_son", "eat_meal", "sit_talk", "none", "none", home_door)
+		if hr >= 19.5 and hr < 21.75:
+			# 19:30-21:45 FAMILY TV TOGETHER (VTV1) with Vang curled on rug!
+			return _indoor("commander_home", "sofa_kid", "sit_watch_tv", "sit_talk", "none", "none", home_door)
 		return _indoor("commander_home", "sleep_son", "sleep_lie", "sleep_lie", "none", "none", home_door)
 
 	# fam_daughter (Minh Anh — Primary School Class 3, pri_desk_7)
 	if hr >= 5.5 and hr < 6.25:
-		return _indoor("commander_home", "dining_daughter", "eat_meal", "sit_chair", "none", "none", home_door)
-	if hr >= 6.25 and hr < 7.0:
+		return _indoor("commander_home", "dining_daughter", "sit_talk", "sit_chair", "none", "none", home_door)
+	if hr >= 6.25 and hr < 6.8333:
+		return _indoor("commander_home", "dining_daughter", "eat_meal", "sit_talk", "none", "none", home_door)
+	if hr >= 6.8333 and hr < 7.0:
 		return _plaza_ceremony(-21.6, -131.0)
 	if hr >= 7.0 and hr < 11.5:
 		return _indoor("school", "pri_desk_7", "study_write", "read_book_2hand", "pen", "open_book", sch_door)
-	if hr >= 11.5 and hr < 13.5:
+	if hr >= 11.5 and hr < 13.25:
 		return _indoor("commander_home", "dining_daughter", "eat_meal", "sit_talk", "none", "none", home_door)
-	if hr >= 13.5 and hr < 14.75:
+	if hr >= 13.25 and hr < 14.5:
 		return _indoor("commander_home", "study_daughter", "study_write", "read_book_2hand", "pen", "open_book", home_door)
-	if hr >= 14.75 and hr < 16.25:
+	if hr >= 14.5 and hr < 15.3333:
+		# Afternoon residence yard stroll & play near outdoor dog Vang!
+		return _outdoor(Vector3(108.4, 2.48, -119.2), -0.55, "wave", "talk_pair", "none", 2.0, "run")
+	if hr >= 15.3333 and hr < 16.25:
 		return _outdoor(Vector3(-148.0, 2.52, -214.0), 0.0, "wave", "talk_pair", "book", 2.6, "run")
 	if hr >= 16.25 and hr < 16.5:
 		return _outdoor(Vector3(-173.4, 2.52, -162.8), -0.4, "wave", "talk_pair", "none", 2.0, "run")
-	if hr >= 16.5 and hr < 18.5:
+	if hr >= 16.5 and hr < 18.25:
 		return _outdoor(VBALL_EAST_PROMENADE_SPOTS[1], PI * 0.5, "wave", "talk_pair", "none", 1.0, "run")
-	if hr >= 18.5 and hr < 19.25:
-		return _canteen_seat(2)
-	if hr >= 19.25 and hr < 19.75:
-		return _indoor("library_hall", "audience_2", "sit_chair", "sit_talk", "none", "none", lib_door)
-	if hr >= 19.75 and hr < 21.0:
-		return _indoor("commander_home", "study_daughter", "study_write", "read_book_2hand", "pen", "open_book", home_door)
-	if hr >= 21.0 and hr < 21.75:
-		return _indoor("commander_home", "armchair", "read_book_2hand", "sit_talk", "open_book", "none", home_door)
+	if hr >= 18.25 and hr < 18.5:
+		return _indoor("commander_home", "dining_daughter", "sit_talk", "sit_chair", "none", "none", home_door)
+	if hr >= 18.5 and hr < 19.5:
+		# 18:30-19:30 FAMILY DINNER TOGETHER at commander_home!
+		return _indoor("commander_home", "dining_daughter", "eat_meal", "sit_talk", "none", "none", home_door)
+	if hr >= 19.5 and hr < 21.75:
+		# 19:30-21:45 FAMILY TV TOGETHER (VTV1) with Vang curled on rug!
+		return _indoor("commander_home", "armchair", "sit_watch_tv", "sit_talk", "none", "none", home_door)
 	return _indoor("commander_home", "sleep_daughter", "sleep_lie", "sleep_lie", "none", "none", home_door)
 
 
@@ -2550,13 +2753,14 @@ func _spawn_all_56_npcs() -> void:
 	var pal_canteen_owner := _make_palette("casual_polo", Color(0.90, 0.52, 0.44), Color(0.20, 0.26, 0.36), Color(0.94, 0.82, 0.38), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "ponytail", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.18, 0.46, 0.38))
 
 	var roster: Array[Dictionary] = [
-		# --- 1. Command & Staff (6 Continuous 24/7 HQ Staff + Logistics Officer) ---
+		# --- 1. Command & Staff (7 Continuous 24/7 HQ Staff + Logistics + Personnel Officer) ---
 		{"id": "cmd_cos", "name": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham mưu trưởng Đảo", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_1", "appearance": pal_officer_white, "area_report": "Sở Chỉ Huy Liên Hợp vận hành 100%, 3 màn hình tác chiến cập nhật trực tiếp CSB 8002, Kilo 636 HQ-182, HQ-571, UAV-01 và trực thăng tiếp tế VN-8618!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ban Tham mưu trực 24/24 bên Sa bàn 3D, toàn đảo duy trì SSCĐ cấp 1!", "Các trận địa S-400 Tây Bắc, Đông Bắc và Bastion-P Đông Nam đều đồng bộ tọa độ với Sở Chỉ Huy!", "Mời Thủ Trưởng kiểm tra 3 màn hình tác chiến lớn hoặc bấm [E] nghe báo cáo tổng hợp!"])},
 		{"id": "cmd_pol", "name": "Trung tá Trần Văn Bình", "role": "Chính ủy / Chính trị viên Đảo", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "briefing_2", "appearance": pal_officer_white, "area_report": "Tinh thần cán bộ chiến sĩ trên Đảo Trường Sa Lớn, Nhà Giàn DK1/15 và 11 hộ dân Thị trấn đạt mức rất cao!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tinh thần quân dân toàn đảo và 5 chiến sĩ Nhà Giàn DK1/15 rất vững vàng!", "Chợ Thị Trấn Trường Sa sáng chiều nhộn nhịp, bà con phấn khởi đón tàu đất liền HQ-571 cập bến!", "Tối nay 18h30 mời Thủ Trưởng dự Đêm Văn Nghệ giao lưu quân dân tại Nhà Văn Hóa!"])},
 		{"id": "cmd_ops", "name": "Đại úy Lê Minh Tuấn", "role": "Sĩ quan Trực Hạm đội", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_3", "appearance": pal_navy_officer, "area_report": "Hải đồ biên đội thực theo dõi chặt chẽ CSB 8002, Kilo 636 HQ-182, biên đội Molniya 377-378-375 và tàu vận tải HQ-571!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hải đồ biên đội cập nhật liên tục vị trí CSB 8002, Kilo 636 HQ-182 và HQ-571!", "Biên đội tên lửa Molniya 377-378-375 cùng tàu cá ngư dân ngoài khơi đều nằm trong vùng bảo vệ an toàn!", "Mọi lệnh điều động hạm đội từ Bảng Chỉ Huy Chiến Thuật đều truyền thẳng tới đài chỉ huy tàu tức thì!"])},
 		{"id": "hq_comms", "name": "Thượng sĩ Vũ Đức Mạnh", "role": "Chiến sĩ Thông tin Điện đài · Sở Chỉ Huy", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "hq_radio_slot", "appearance": pal_sailor, "area_report": "Đài vô tuyến HF/VHF kết nối thông suốt 24/24 với Nhà Giàn DK1/15, Song Tử Tây, Sinh Tồn và Bộ Tư lệnh Vùng 4 Hải quân!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kênh vô tuyến HF/VHF với Nhà Giàn DK1/15 và Vùng 4 Hải quân rõ nét 100%!", "Tín hiệu liên lạc trực thăng tiếp tế VN-8618 và đài canh cứu hộ biển luôn giữ thông suốt từng giây!", "Thủ Trưởng có thể bấm [E] ngay tại Đài Radio để trao đổi trực tiếp với Đại úy Lê Văn Hùng ngoài DK1/15!"])},
 		{"id": "hq_aide", "name": "Binh nhất Nguyễn Hữu Tài", "role": "Chiến sĩ Văn thư · Phục vụ Sở Chỉ Huy", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "hq_aide_slot", "appearance": pal_sailor, "area_report": "Sổ trực ban, điện mật từ Bộ Tư lệnh Vùng 4 và ấm trà nóng luôn sẵn sàng phục vụ Thủ Trưởng cùng kíp trực Sở Chỉ Huy!", "dialogues": PackedStringArray(["Em báo cáo Thủ Trưởng! Sổ trực ban tổng hợp và công điện mới từ Vùng 4 đã xếp gọn trên bàn Văn thư!", "Mời Thủ Trưởng dùng chén trà nóng Trường Sa, các đồng chí sĩ quan trực ban đang bám sát 3 màn hình tác chiến!", "Đường dây nóng màu đỏ Vùng 4 và máy in lệnh chiến thuật hoạt động ổn định 100% ạ!"])},
 		{"id": "cmd_log", "name": "Đại úy Phạm Quốc Khánh", "role": "Chủ nhiệm Hậu cần · Kho Tiếp Tế", "group": "military", "military": true, "home": "hq_command", "work": "logistics_warehouse", "slot": "logistics_desk", "appearance": pal_navy_officer, "area_report": "Kho Hậu Cần & Tiếp Tế dự trữ lương thực, nước ngọt RO, nhiên liệu DO & hàng DK1/15 đủ 90 ngày, xe tải KamAZ-65224 sẵn sàng chuyển hàng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kho Hậu Cần đã kiểm kê đủ 6 nhóm vật tư, xe tải KamAZ-65224 sẵn sàng lệnh điều vận!", "Rau xanh vườn đảo, hải sản Âu Tàu và hàng tàu HQ-571 vừa nhập kho bảo quản đạt chuẩn 100%!"])},
+		{"id": "hq_personnel", "name": "Thiếu tá Hoàng Minh Đức", "role": "Trợ lý Quân lực · Sở Chỉ Huy", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "hq_personnel_slot", "appearance": pal_officer_white, "area_report": "Phòng Quân Lực quản lý chặt chẽ hồ sơ 48 cán bộ chiến sĩ toàn đảo, theo dõi điểm thành tích rèn luyện và trình Thủ trưởng Quốc Thông ký quyết định thăng quân hàm, điều động vị trí công tác!", "dialogues": PackedStringArray(["Báo cáo Thủ trưởng Quốc Thông! Phòng Quân Lực quản lý đủ hồ sơ 48 cán bộ chiến sĩ toàn đảo Trường Sa, luôn cập nhật từng ngày trực và điểm thành tích!", "Tôi vừa rà soát danh sách thành tích thi đua của 48 quân nhân và lập sẵn hồ sơ đề nghị thăng quân hàm chờ Thủ trưởng Quốc Thông phê duyệt!", "Mời Thủ trưởng xem Bảng Quân số trên tường hoặc bấm [E] tại Bàn Hồ sơ Quân lực để kiểm tra quân hàm, đề nghị thăng hàm và điều động chốt trực!"])},
 
 		# --- 2. Radar Ops 3 Shifts × 2 (6 — Air Defense-Air Force Steel Blue + Comms Headset!) ---
 		{"id": "radar_s1a", "name": "Thượng úy Đỗ Hoàng Nam", "role": "Trực Radar Ca 1 (00–08h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_airforce_officer_headset, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca trực đêm Radar quét 360° sạch mục tiêu lạ!", "Vòng quét PPI hiển thị rõ đường bay CASA-212 và tàu cá ngư dân ta!"])},

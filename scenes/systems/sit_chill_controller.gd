@@ -32,11 +32,30 @@ const OUTDOOR_STATUS_TEXT := "Đang ngồi hóng gió ngắm biển Trường Sa
 const INDOOR_SEAT_CATALOG: Dictionary = {
 	"commander_home": {
 		"sit_tea": {
-			"seat_name": "Sofa Trà Sen Nhà Thủ Trưởng",
+			"seat_name": "Ngồi sofa xem TV VTV1 cùng gia đình",
+			"prompt": "[E] Ngồi sofa xem TV VTV1 cùng gia đình",
 			"seat_height": 0.535,
-			"activity": "drink_tea",
-			"prop": "tea_cup",
-			"status": "Đang nhâm nhi trà sen ngắm biển Trường Sa · Hồi Thể Lực...",
+			"activity": "sit_watch_tv",
+			"prop": "none",
+			"status": "Đang ngồi sofa xem Thời sự VTV1 cùng gia đình · Hồi Thể Lực...",
+			"cam_yaw": -0.26,
+			"cam_pitch": -0.07,
+			"cam_arm": 2.65,
+			"cam_pivot_offset": Vector3(0.35, 1.18, -0.53),
+		},
+		"dining_commander": {
+			"seat_name": "Ngồi bàn ăn cùng gia đình",
+			"prompt": "[E] Ngồi bàn ăn cùng gia đình",
+			"pos": Vector3(-8.85, 0.0, 5.30),
+			"rot_y": 0.0,
+			"seat_height": 0.47,
+			"activity": "eat_meal",
+			"prop": "none",
+			"status": "Đang ngồi bàn ăn quây quần cùng gia đình · Hồi Thể Lực...",
+			"cam_yaw": 0.72,
+			"cam_pitch": -0.22,
+			"cam_arm": 2.15,
+			"cam_pivot_offset": Vector3(0.45, 1.05, -0.45),
 		},
 	},
 	"commander_office": {
@@ -116,6 +135,10 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_is_sitting = false
 	_mouse_dragging = false
+	if _chill_cam != null and is_instance_valid(_chill_cam):
+		_chill_cam.current = false
+		_chill_cam.cull_mask = 1
+		_chill_cam.environment = null
 	_prev_camera = null
 	_player = null
 	_hud = null
@@ -253,11 +276,13 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 	var best_occ_d2 := INF
 	var max_r2 := DETECT_HORIZ_RADIUS * DETECT_HORIZ_RADIUS
 
+	var seen_slots: Dictionary = {}
 	for i in range(slots.size()):
 		var entry: Dictionary = slots[i]
 		var sname: String = str(entry.get("name", ""))
 		if not allowed_slots.has(sname):
 			continue
+		seen_slots[sname] = true
 		var spec: Dictionary = allowed_slots[sname]
 		var seat_pos := room.global_position
 		var seat_yaw := 0.0
@@ -282,6 +307,7 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 			if slot_h <= 0.05:
 				slot_h = float(spec["seat_height"])
 			var seat_name := str(spec["seat_name"])
+			var prompt_txt := str(spec.get("prompt", "[E] Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name))
 			var occ_npc := _find_npc_occupying_seat(seat_pos, 0.75) if bid == "town_cafe" else null
 			var cand := {
 				"node": marker,
@@ -295,10 +321,18 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 				"activity": str(spec["activity"]),
 				"prop": str(spec["prop"]),
 				"status": str(spec["status"]),
-				"prompt": "[E] Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name,
+				"prompt": prompt_txt,
 				"is_indoor": true,
 				"dist_sq": d2,
 			}
+			if spec.has("cam_yaw"):
+				cand["cam_yaw"] = float(spec["cam_yaw"])
+			if spec.has("cam_pitch"):
+				cand["cam_pitch"] = float(spec["cam_pitch"])
+			if spec.has("cam_arm"):
+				cand["cam_arm"] = float(spec["cam_arm"])
+			if spec.has("cam_pivot_offset"):
+				cand["cam_pivot_offset"] = spec["cam_pivot_offset"]
 			if occ_npc == null:
 				if d2 < best_free_d2:
 					best_free_d2 = d2
@@ -307,6 +341,50 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 				if d2 < best_occ_d2:
 					best_occ_d2 = d2
 					best_occ_seat = cand
+
+	# Fallback for catalog indoor seats that define room-local pos/rot_y directly
+	for sname_k in allowed_slots.keys():
+		var sname_fb: String = str(sname_k)
+		if seen_slots.has(sname_fb):
+			continue
+		var spec_fb: Dictionary = allowed_slots[sname_fb]
+		if not spec_fb.has("pos"):
+			continue
+		var seat_pos_fb: Vector3 = room.to_global(spec_fb["pos"] as Vector3)
+		var seat_yaw_fb: float = room.global_rotation.y + float(spec_fb.get("rot_y", 0.0))
+		if absf(player_pos.y - seat_pos_fb.y) > DETECT_VERT_TOLERANCE:
+			continue
+		var dx_f := player_pos.x - seat_pos_fb.x
+		var dz_f := player_pos.z - seat_pos_fb.z
+		var d2_f := dx_f * dx_f + dz_f * dz_f
+		if d2_f <= max_r2 and d2_f < best_free_d2:
+			var seat_name_fb := str(spec_fb["seat_name"])
+			var cand_fb := {
+				"node": null,
+				"building_id": bid,
+				"slot_name": sname_fb,
+				"seat_pos": seat_pos_fb,
+				"yaw": seat_yaw_fb,
+				"seat_height": float(spec_fb.get("seat_height", 0.47)),
+				"seat_type": "%s/%s" % [bid, sname_fb],
+				"seat_name": seat_name_fb,
+				"activity": str(spec_fb["activity"]),
+				"prop": str(spec_fb["prop"]),
+				"status": str(spec_fb["status"]),
+				"prompt": str(spec_fb.get("prompt", "[E] Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name_fb)),
+				"is_indoor": true,
+				"dist_sq": d2_f,
+			}
+			if spec_fb.has("cam_yaw"):
+				cand_fb["cam_yaw"] = float(spec_fb["cam_yaw"])
+			if spec_fb.has("cam_pitch"):
+				cand_fb["cam_pitch"] = float(spec_fb["cam_pitch"])
+			if spec_fb.has("cam_arm"):
+				cand_fb["cam_arm"] = float(spec_fb["cam_arm"])
+			if spec_fb.has("cam_pivot_offset"):
+				cand_fb["cam_pivot_offset"] = spec_fb["cam_pivot_offset"]
+			best_free_d2 = d2_f
+			best_free_seat = cand_fb
 	return best_free_seat if not best_free_seat.is_empty() else best_occ_seat
 
 
@@ -350,17 +428,31 @@ func sit_on_anchor(seat_data: Dictionary) -> bool:
 	if _player.has_method("enter_sit_chill"):
 		_player.call("enter_sit_chill", seat_pos, seat_yaw, seat_height, activity, prop_id)
 
-	# Position scenic orbit camera at flattering 3/4 front-side vista framing Thủ Trưởng + horizon/room
-	_target_arm_length = INDOOR_ARM_LENGTH if is_indoor else OUTDOOR_ARM_LENGTH
-	_orbit_yaw = wrapf(seat_yaw + PI + 0.65, -PI, PI)
-	_orbit_pitch = -0.15 if is_indoor else -0.18
+	# Position scenic orbit camera at flattering 3/4 front-side vista framing Thu Truong + horizon/room
+	_target_arm_length = float(seat_data.get("cam_arm", INDOOR_ARM_LENGTH if is_indoor else OUTDOOR_ARM_LENGTH))
+	if seat_data.has("cam_yaw"):
+		_orbit_yaw = wrapf(seat_yaw + float(seat_data["cam_yaw"]), -PI, PI)
+	else:
+		_orbit_yaw = wrapf(seat_yaw + PI + 0.65, -PI, PI)
+	_orbit_pitch = float(seat_data.get("cam_pitch", -0.15 if is_indoor else -0.18))
+	var pivot_ofs: Vector3 = seat_data.get("cam_pivot_offset", Vector3(0.0, 1.08, 0.0)) as Vector3
 	if _cam_pivot != null:
-		_cam_pivot.global_position = seat_pos + Vector3(0.0, 1.08, 0.0)
+		_cam_pivot.global_position = seat_pos + pivot_ofs
 		_cam_pivot.rotation = Vector3(_orbit_pitch, _orbit_yaw, 0.0)
 	if _spring_arm != null:
 		_spring_arm.spring_length = _target_arm_length
 	_cam_blend_t = 0.0
 	if _chill_cam != null:
+		if InteriorManager != null and InteriorManager.is_live_layer_isolation_active():
+			_chill_cam.cull_mask = 2
+			var room: Node3D = InteriorManager.current_room
+			if room != null and is_instance_valid(room) and room.has_method("get_camera_environment"):
+				_chill_cam.environment = room.call("get_camera_environment") as Environment
+			else:
+				_chill_cam.environment = null
+		else:
+			_chill_cam.cull_mask = 1
+			_chill_cam.environment = null
 		_chill_cam.fov = 54.0 if is_indoor else 58.0
 		_chill_cam.top_level = true
 		_chill_cam.global_transform = _blend_start_xform
@@ -383,6 +475,8 @@ func stand_up(immediate: bool = false) -> Vector3:
 
 	if _chill_cam != null:
 		_chill_cam.current = false
+		_chill_cam.cull_mask = 1
+		_chill_cam.environment = null
 		_chill_cam.top_level = false
 		_chill_cam.position = Vector3.ZERO
 		_chill_cam.rotation = Vector3.ZERO
@@ -519,7 +613,8 @@ func _process(delta: float) -> void:
 
 	if _cam_pivot != null and _spring_arm != null and _chill_cam != null:
 		var seat_pos: Vector3 = _current_seat.get("seat_pos", _pre_sit_pos)
-		_cam_pivot.global_position = seat_pos + Vector3(0.0, 1.08, 0.0)
+		var pivot_ofs: Vector3 = _current_seat.get("cam_pivot_offset", Vector3(0.0, 1.08, 0.0)) as Vector3
+		_cam_pivot.global_position = seat_pos + pivot_ofs
 		_cam_pivot.rotation = Vector3(_orbit_pitch, _orbit_yaw, 0.0)
 		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, _target_arm_length, clampf(delta * 8.0, 0.0, 1.0))
 

@@ -2082,6 +2082,7 @@ static func _generate_school_sign_atlas() -> ImageTexture:
 	img.fill_rect(Rect2i(520, 500, 496, 4), c_gold)
 	TruongSaIsland._lm_draw_text_centered(img, "KHỐI TRUNG HỌC CƠ SỞ", 768.0, 424.0, 17.0, 46.0, 4.2, 4.0, c_gold)
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
@@ -2923,6 +2924,7 @@ static func _generate_west_complex_sign_atlas() -> ImageTexture:
 	TruongSaIsland._lm_draw_text_centered(img, "CẤP CỨU · BỆNH XÁ", 832.0, 324.0, 14.8, 48.0, 3.5, 4.2, c_red)
 	TruongSaIsland._lm_draw_text_centered(img, "TRƯỜNG SA LỚN", 832.0, 412.0, 14.5, 32.0, 3.6, 3.2, c_teal_dk)
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

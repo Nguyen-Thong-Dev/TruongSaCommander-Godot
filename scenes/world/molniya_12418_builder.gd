@@ -989,6 +989,7 @@ static func _get_or_build_number_mesh(hull_number: String) -> ArrayMesh:
 	var c_outline := Color(0.14, 0.17, 0.21, 0.92)
 	_draw_stencil_text(img, hull_number, 88, 16, 18, 14, 24, c_white, c_outline)
 	_draw_stencil_text(img, "HQ-%s" % hull_number, 52, 152, 11, 11, 13, c_white, c_outline)
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)
 

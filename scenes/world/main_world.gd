@@ -193,11 +193,14 @@ var _uav_seat_stand_local: Vector3 = Vector3(3.15, 0.08, -1.00)
 var _uav_seat_stand_yaw: float = -0.48
 var _silent_drone_recall: bool = false
 var _sit_chill: SitChillController = null
+var _family_director: FamilyLifeDirector = null
+var _hq_cctv_overlay: HQCCTVOverlay = null
 var _fishing_minigame: Node3D = null
 var _volleyball_minigame: Node3D = null
 var _guitar_minigame: Node3D = null
 var _nearby_target: Node = null
 var _nearby_npc: Node = null
+var _nearby_pet_dog: Node = null
 var _nearby_door: Dictionary = {}
 var _nearby_life_spot: Dictionary = {}
 var _canteen_story_idx: int = 0
@@ -301,6 +304,7 @@ func _ready() -> void:
 	_register_command_manager()
 	_register_wave6_systems()
 	_setup_sit_chill_controller()
+	_setup_family_life_and_cctv()
 	_setup_commander_drone()
 	_setup_minigames()
 	_setup_rain_particles()
@@ -469,6 +473,21 @@ func _exit_tree() -> void:
 			_hud.disconnect("binoculars_requested", _toggle_binoculars)
 		if _hud.has_signal("sprint_toggled") and _hud.is_connected("sprint_toggled", _on_hud_sprint_toggled):
 			_hud.disconnect("sprint_toggled", _on_hud_sprint_toggled)
+		if _hud.has_signal("family_affection_requested") and _hud.is_connected("family_affection_requested", _on_family_affection_requested):
+			_hud.disconnect("family_affection_requested", _on_family_affection_requested)
+		if _hud.has_signal("pet_dog_action_requested") and _hud.is_connected("pet_dog_action_requested", _on_pet_dog_action_requested):
+			_hud.disconnect("pet_dog_action_requested", _on_pet_dog_action_requested)
+		if _hud.has_signal("sleep_scene_requested") and _hud.is_connected("sleep_scene_requested", _on_sleep_scene_requested):
+			_hud.disconnect("sleep_scene_requested", _on_sleep_scene_requested)
+	if _hq_cctv_overlay != null and is_instance_valid(_hq_cctv_overlay):
+		if _hq_cctv_overlay.is_open:
+			_hq_cctv_overlay.close_cctv()
+	_hq_cctv_overlay = null
+	if _family_director != null and is_instance_valid(_family_director):
+		if _family_director.is_playing:
+			_family_director.cancel_or_skip()
+	_family_director = null
+	_nearby_pet_dog = null
 	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
 		if _csb8002_hud.has_signal("binoculars_requested") and _csb8002_hud.is_connected("binoculars_requested", _toggle_binoculars):
 			_csb8002_hud.disconnect("binoculars_requested", _toggle_binoculars)
@@ -555,6 +574,8 @@ func _exit_tree() -> void:
 	if InteriorManager != null:
 		if InteriorManager.interior_entered.is_connected(_on_interior_entered):
 			InteriorManager.interior_entered.disconnect(_on_interior_entered)
+		if InteriorManager.has_signal("interior_exiting") and InteriorManager.is_connected("interior_exiting", _on_interior_exiting):
+			InteriorManager.disconnect("interior_exiting", _on_interior_exiting)
 		if InteriorManager.interior_exited.is_connected(_on_interior_exited):
 			InteriorManager.interior_exited.disconnect(_on_interior_exited)
 	if IslandCommandManager != null and IslandCommandManager.command_announced.is_connected(_on_command_announced):
@@ -616,6 +637,8 @@ func _register_interior_context() -> void:
 	)
 	if not InteriorManager.interior_entered.is_connected(_on_interior_entered):
 		InteriorManager.interior_entered.connect(_on_interior_entered)
+	if InteriorManager.has_signal("interior_exiting") and not InteriorManager.is_connected("interior_exiting", _on_interior_exiting):
+		InteriorManager.connect("interior_exiting", _on_interior_exiting)
 	if not InteriorManager.interior_exited.is_connected(_on_interior_exited):
 		InteriorManager.interior_exited.connect(_on_interior_exited)
 
@@ -703,6 +726,65 @@ func _setup_sit_chill_controller() -> void:
 	_sit_chill.sit_started.connect(_on_sit_chill_started)
 	_sit_chill.sit_ended.connect(_on_sit_chill_ended)
 	_sit_chill.quick_photo_requested.connect(_on_sit_chill_photo_requested)
+
+
+func _setup_family_life_and_cctv() -> void:
+	_family_director = FamilyLifeDirector.new()
+	_family_director.name = "FamilyLifeDirector"
+	add_child(_family_director)
+	_family_director.setup(_player, _living_ai, _hud, _sit_chill)
+
+	_hq_cctv_overlay = HQCCTVOverlay.new()
+	_hq_cctv_overlay.name = "HQCCTVOverlay"
+	add_child(_hq_cctv_overlay)
+
+
+func _is_hq_cctv_open() -> bool:
+	return _hq_cctv_overlay != null and is_instance_valid(_hq_cctv_overlay) and _hq_cctv_overlay.is_open
+
+
+func _is_family_scene_playing() -> bool:
+	return _family_director != null and is_instance_valid(_family_director) and _family_director.is_playing
+
+
+func _on_interior_exiting(_building_id: String) -> void:
+	if _is_hq_cctv_open():
+		_hq_cctv_overlay.close_cctv()
+	if _is_family_scene_playing():
+		_family_director.cancel_or_skip()
+
+
+func _on_family_affection_requested(npc: Node, action_id: String) -> void:
+	if _family_director == null or not is_instance_valid(_family_director):
+		return
+	if _is_hq_cctv_open() or _is_family_scene_playing():
+		return
+	_family_director.play_affection_scene(npc, action_id)
+
+
+func _on_pet_dog_action_requested(dog: Node, action_id: String) -> void:
+	if _family_director == null or not is_instance_valid(_family_director):
+		return
+	if _is_hq_cctv_open() or _is_family_scene_playing():
+		return
+	_family_director.play_pet_dog_scene(dog, action_id)
+
+
+func _on_sleep_scene_requested(wake_hour: float, wake_msg: String) -> void:
+	if _family_director == null or not is_instance_valid(_family_director):
+		return
+	if _is_hq_cctv_open() or _is_family_scene_playing():
+		return
+	var room := InteriorManager.current_room if InteriorManager != null else null
+	_family_director.play_sleep_scene(wake_hour, wake_msg, room)
+
+
+func _open_personnel_tablet() -> void:
+	if _tablet == null or not is_instance_valid(_tablet):
+		return
+	_open_tablet_tab(1)
+	if _tablet.is_tablet_open() and _tablet.has_method("open_personnel_tab"):
+		_tablet.open_personnel_tab()
 
 
 func _setup_commander_drone() -> void:
@@ -1414,6 +1496,8 @@ func _return_to_main_menu() -> void:
 	if _hq179_hud != null and is_instance_valid(_hq179_hud):
 		_hq179_hud.hide_hud()
 	_hud.close_npc_dialogue()
+	if _hud.has_method("close_pet_dog_menu"):
+		_hud.close_pet_dog_menu()
 	_hud.close_modal()
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
@@ -1755,6 +1839,7 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 		_sit_chill.stand_up(true)
 	_nearby_target = null
 	_nearby_npc = null
+	_nearby_pet_dog = null
 	_nearby_door = {}
 	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
@@ -1819,6 +1904,7 @@ func _on_interior_exited(_building_id: String) -> void:
 		_ssn189.clear_interior_walk_and_throttle()
 	_nearby_target = null
 	_nearby_npc = null
+	_nearby_pet_dog = null
 	_nearby_door = {}
 	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
@@ -1924,7 +2010,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_exit_aircraft_observer_mode()
 				get_viewport().set_input_as_handled()
 		return
-	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active():
+	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active() or _is_hq_cctv_open() or _is_family_scene_playing():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if not _active_aerial_mode.is_empty():
@@ -2132,6 +2218,12 @@ func _connect_ui_and_player() -> void:
 		_hud.connect("sprint_toggled", _on_hud_sprint_toggled)
 	if _hud.has_signal("return_to_kilo_exterior_pressed"):
 		_hud.return_to_kilo_exterior_pressed.connect(_return_to_kilo636_exterior)
+	if _hud.has_signal("family_affection_requested") and not _hud.is_connected("family_affection_requested", _on_family_affection_requested):
+		_hud.connect("family_affection_requested", _on_family_affection_requested)
+	if _hud.has_signal("pet_dog_action_requested") and not _hud.is_connected("pet_dog_action_requested", _on_pet_dog_action_requested):
+		_hud.connect("pet_dog_action_requested", _on_pet_dog_action_requested)
+	if _hud.has_signal("sleep_scene_requested") and not _hud.is_connected("sleep_scene_requested", _on_sleep_scene_requested):
+		_hud.connect("sleep_scene_requested", _on_sleep_scene_requested)
 	if not GameState.gps_changed.is_connected(_on_gps_changed):
 		GameState.gps_changed.connect(_on_gps_changed)
 
@@ -2293,6 +2385,8 @@ func _connect_ui_and_player() -> void:
 		_hud.register_sibling_hud(_perf_analog_hud)
 		if _joystick_customizer != null:
 			_hud.register_sibling_hud(_joystick_customizer)
+		if _hq_cctv_overlay != null:
+			_hud.register_sibling_hud(_hq_cctv_overlay)
 
 	# CommanderTablet signals
 	_tablet.tablet_closed.connect(_on_tablet_closed)
@@ -2505,7 +2599,7 @@ func _on_atc_clearance_issued(msg: String) -> void:
 
 
 func _open_tablet_tab(tab_idx: int) -> void:
-	if GameState.title_screen_open or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active:
+	if GameState.title_screen_open or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _is_hq_cctv_open() or _is_family_scene_playing():
 		return
 	if _defense_hud != null and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open()):
 		return
@@ -2518,6 +2612,8 @@ func _open_tablet_tab(tab_idx: int) -> void:
 	if _hud.is_photo_mode_open():
 		_hud.close_photo_mode()
 	_hud.close_npc_dialogue()
+	if _hud.has_method("close_pet_dog_menu"):
+		_hud.call("close_pet_dog_menu")
 	_hud.close_modal()
 	var was_already_open: bool = (_tablet != null and _tablet.is_tablet_open())
 	if not was_already_open:
@@ -2898,7 +2994,7 @@ func _on_legacy_order_pressed(order_id: String) -> void:
 func _scan_nearby_interactables() -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
-	if is_any_minigame_active():
+	if is_any_minigame_active() or _is_hq_cctv_open() or _is_family_scene_playing():
 		return
 	if _is_binoculars_open():
 		if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
@@ -2907,6 +3003,7 @@ func _scan_nearby_interactables() -> void:
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_nearby_target = null
 		_nearby_npc = null
+		_nearby_pet_dog = null
 		_nearby_door = {}
 		_nearby_life_spot = {}
 		_nearby_room_interactable = {}
@@ -2927,6 +3024,7 @@ func _scan_nearby_interactables() -> void:
 	var player_pos := _player.global_position
 	_nearby_target = null
 	_nearby_npc = null
+	_nearby_pet_dog = null
 	_nearby_door = {}
 	_nearby_life_spot = {}
 	_nearby_room_interactable = {}
@@ -2990,10 +3088,37 @@ func _scan_nearby_interactables() -> void:
 					_nearby_npc = null
 					_nearby_seat = near_seat
 
+		# V8.2.0 Indoor Pet Dog ("Vàng" inside CommanderHomeInterior Layer 2 — strictly matching current interior!)
+		if room != null and is_instance_valid(room):
+			for dog_n in get_tree().get_nodes_in_group("island_pet_dogs"):
+				if not (dog_n is Node3D) or not is_instance_valid(dog_n):
+					continue
+				var dog3 := dog_n as Node3D
+				if not dog3.is_visible_in_tree():
+					continue
+				if str(dog3.get("_mode")) != "indoor":
+					continue
+				if dog3.get_parent() != room and not room.is_ancestor_of(dog3):
+					continue
+				var dpos := dog3.global_position
+				if absf(player_pos.y - dpos.y) > 2.2:
+					continue
+				var ddx := player_pos.x - dpos.x
+				var ddz := player_pos.z - dpos.z
+				var dd2 := ddx * ddx + ddz * ddz
+				if dd2 <= 2.8 * 2.8 and dd2 < best_d2:
+					best_d2 = dd2
+					best_item = {}
+					_nearby_npc = null
+					_nearby_seat = {}
+					_nearby_pet_dog = dog3
+
 		_nearby_room_interactable = best_item
-		var show_room_btn := (_nearby_npc != null) or (not _nearby_seat.is_empty()) or (not _nearby_room_interactable.is_empty())
+		var show_room_btn := (_nearby_pet_dog != null) or (_nearby_npc != null) or (not _nearby_seat.is_empty()) or (not _nearby_room_interactable.is_empty())
 		var room_prompt := ""
-		if _nearby_npc != null:
+		if _nearby_pet_dog != null:
+			room_prompt = str(_nearby_pet_dog.call("get_interact_prompt")) if _nearby_pet_dog.has_method("get_interact_prompt") else "[E] Chơi với chú chó Vàng"
+		elif _nearby_npc != null:
 			room_prompt = str(_nearby_npc.call("get_interact_prompt"))
 		elif not _nearby_seat.is_empty():
 			room_prompt = str(_nearby_seat.get("prompt", ""))
@@ -3205,6 +3330,30 @@ func _scan_nearby_interactables() -> void:
 				_nearby_life_spot = {}
 				_nearby_seat = near_bench
 
+	# Check V8.2.0 Outdoor Phu Quoc Pet Dog "Vàng" (Layer 1 outdoors ONLY, radius 2.8m)
+	for dog_n in get_tree().get_nodes_in_group("island_pet_dogs"):
+		if not (dog_n is Node3D) or not is_instance_valid(dog_n):
+			continue
+		var dog3 := dog_n as Node3D
+		if not dog3.is_visible_in_tree():
+			continue
+		if str(dog3.get("_mode")) == "indoor":
+			continue
+		var dpos := dog3.global_position
+		if absf(player_pos.y - dpos.y) > 2.4:
+			continue
+		var ddx := player_pos.x - dpos.x
+		var ddz := player_pos.z - dpos.z
+		var dd2 := ddx * ddx + ddz * ddz
+		if dd2 <= 2.8 * 2.8 and dd2 < best_dist_sq:
+			best_dist_sq = dd2
+			best_node = null
+			_nearby_door = {}
+			_nearby_npc = null
+			_nearby_life_spot = {}
+			_nearby_seat = {}
+			_nearby_pet_dog = dog3
+
 	_nearby_target = best_node
 
 	# V6.0.4 / V7.0.0: Port Rope Ladder climb-up while swimming near CSB 8002 (R <= 6.5m horizontal, |speed| < 2.5 m/s)
@@ -3227,13 +3376,16 @@ func _scan_nearby_interactables() -> void:
 					_nearby_target = _csb8002
 					_nearby_door = {}
 					_nearby_npc = null
+					_nearby_pet_dog = null
 					_nearby_life_spot = {}
 					_nearby_seat = {}
 
-	var show_btn := (_nearby_npc != null) or (_nearby_target != null) or (not _nearby_door.is_empty()) or (not _nearby_life_spot.is_empty()) or (not _nearby_seat.is_empty())
+	var show_btn := (_nearby_pet_dog != null) or (_nearby_npc != null) or (_nearby_target != null) or (not _nearby_door.is_empty()) or (not _nearby_life_spot.is_empty()) or (not _nearby_seat.is_empty())
 	var prompt := ""
 	if _nearby_rope_ladder_csb:
 		prompt = "[E] Leo Thang Dây Lên Tàu CSB 8002"
+	elif _nearby_pet_dog != null:
+		prompt = str(_nearby_pet_dog.call("get_interact_prompt")) if _nearby_pet_dog.has_method("get_interact_prompt") else "[E] Chơi với chú chó Vàng"
 	elif _nearby_npc != null:
 		prompt = str(_nearby_npc.call("get_interact_prompt"))
 	elif not _nearby_seat.is_empty():
@@ -3300,7 +3452,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active() or _is_hq_cctv_open() or _is_family_scene_playing() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -3332,6 +3484,11 @@ func _handle_interact() -> void:
 
 	if not _nearby_seat.is_empty() and _sit_chill != null:
 		_sit_chill.sit_on_anchor(_nearby_seat)
+		return
+
+	if _nearby_pet_dog != null and is_instance_valid(_nearby_pet_dog):
+		if _hud != null and _hud.has_method("open_pet_dog_menu"):
+			_hud.open_pet_dog_menu(_nearby_pet_dog)
 		return
 
 	if _nearby_npc != null and is_instance_valid(_nearby_npc):
@@ -3494,6 +3651,17 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		return
 	if room_action == "pilot_uav_01":
 		_enter_uav01_pilot_mode(res)
+		return
+	if room_action == "family_dinner_scene":
+		if _family_director != null and is_instance_valid(_family_director):
+			_family_director.play_family_dinner_scene(InteriorManager.current_room)
+		return
+	if room_action == "open_hq_cctv":
+		if _hq_cctv_overlay != null and is_instance_valid(_hq_cctv_overlay):
+			_hq_cctv_overlay.open_cctv(InteriorManager.current_room)
+		return
+	if room_action == "open_personnel_panel":
+		_open_personnel_tablet()
 		return
 	if room_action == "exit_hq179_interior":
 		var exit_toast: String = str(res.get("toast", ""))
@@ -6152,6 +6320,10 @@ func _on_defense_toast_requested(msg: String) -> void:
 
 
 func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
+	if _is_hq_cctv_open():
+		_hq_cctv_overlay.close_cctv()
+	if _is_family_scene_playing():
+		_family_director.cancel_or_skip()
 	_close_hq179_cic_live_cam_if_active()
 	_hq179_interior_return_to_vehicle = false
 	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
@@ -6862,7 +7034,7 @@ func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -
 		_binoculars_overlay.close_binoculars()
 		return true
 
-	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active():
+	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active() or _is_hq_cctv_open() or _is_family_scene_playing():
 		return false
 	if InteriorManager != null and (InteriorManager.is_inside_interior or InteriorManager.is_transitioning):
 		if _hud != null:

@@ -1080,6 +1080,7 @@ static func _generate_market_sign_atlas() -> ImageTexture:
 	_img_draw_text_centered(img, "NƯỚC MÍA - TRÀ ĐÁ", 768.0, 410.0, 17.5, 30.0, 4.5, 3.5, c_gold)
 	_img_draw_text_centered(img, "GIẢI KHÁT MÁT LẠNH TRƯỜNG SA", 768.0, 460.0, 11.5, 22.0, 3.0, 2.4, c_chalk_w)
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 

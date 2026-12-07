@@ -57,6 +57,16 @@ static func load_tex(filename: String) -> Texture2D:
 	return tex
 
 
+static func evict_interior_textures() -> void:
+	var to_erase: Array[String] = []
+	for key_var in _tex_cache.keys():
+		var k: String = str(key_var)
+		if k.begins_with("interiors/") and k != "interiors/military/art_tactical_east_sea_map.png":
+			to_erase.append(k)
+	for k in to_erase:
+		_tex_cache.erase(k)
+
+
 static func apply_pbr_set(
 	mat: StandardMaterial3D,
 	prefix: String,

@@ -14,7 +14,7 @@ signal save_completed(ok: bool, reason: String)
 signal load_completed(ok: bool)
 
 const SAVE_PATH: String = "user://truongsa_save.json"
-const SAVE_SCHEMA_VERSION: int = 6
+const SAVE_SCHEMA_VERSION: int = 7
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -423,6 +423,8 @@ func save_game(reason: String = "manual") -> bool:
 		"stamina": GameState.stamina,
 		"prestige": GameState.prestige,
 		"morale": GameState.morale,
+		"family_bond": GameState.family_bond,
+		"pet_dog_bond": GameState.pet_dog_bond,
 		"current_outfit": GameState.current_outfit,
 		"inventory": GameState.inventory,
 		"warehouse_stock": GameState.get_warehouse_stock_snapshot(),
@@ -511,6 +513,10 @@ func load_game() -> bool:
 	GameState.set_stamina(float(d.get("stamina", 95.0)))
 	GameState.prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
 	GameState.morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
+	GameState.family_bond = clampf(float(d.get("family_bond", 82.0)), 0.0, 100.0)
+	GameState.pet_dog_bond = clampf(float(d.get("pet_dog_bond", 82.0)), 0.0, 100.0)
+	if GameState.has_signal("family_bond_changed"):
+		GameState.family_bond_changed.emit(GameState.family_bond)
 	GameState.set_outfit(int(d.get("current_outfit", 0)))
 	if d.get("inventory") is Dictionary:
 		GameState.inventory = (d["inventory"] as Dictionary).duplicate()
@@ -857,6 +863,15 @@ func load_game() -> bool:
 				var act_m := act_m_v as Dictionary
 				if str(act_m.get("stage", "")) == "TO_DROPOFF":
 					kmz_load.call("set_cargo_visual_loaded", true, str(act_m.get("cargo_label", "")))
+
+		# V8.2.0: Sync deserialized military ranks, 3D shoulder boards & reassigned duty posts onto live NPCs!
+		if is_instance_valid(_living_ai):
+			var live_npcs_v: Variant = _living_ai.get("npcs")
+			if live_npcs_v is Array and not (live_npcs_v as Array).is_empty():
+				if IslandCommandManager.has_method("register_military_roster"):
+					IslandCommandManager.call("register_military_roster", live_npcs_v as Array)
+			if _living_ai.has_method("apply_schedule_for_hour"):
+				_living_ai.call("apply_schedule_for_hour", GameState.time_of_day, true)
 
 	# 6. IslandLifeEvents (always invoke import_save_dict so active storm/rainbow clears cleanly!)
 	var le_v: Variant = d.get("life_events")

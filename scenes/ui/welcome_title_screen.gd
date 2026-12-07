@@ -165,9 +165,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v8.1.0)
+	# Subtitle + Release Version Badge (v8.2.0)
 	var sub := Label.new()
-	sub.text = "v8.1.0 - Đại Tu Nhân Vật 3D & 7 Quân Chủng · Súng STV-380 Hai Tay · 16 Hoạt Ảnh Mượt & 28 Đạo Cụ · Vật Lý Xe Jolt UAZ-469 / KamAZ-65224 & Hoàn Thiện Cảnh Quan Toàn Đảo"
+	sub.text = "v8.2.0 - Tối Ưu Metal VRAM (-30 MB) · Đời Sống Gia Đình & Cậu Vàng Phú Quốc · Quân Hàm & Phòng Quân Lực · Hệ Thống CCTV Toàn Đảo & 6 Âm Thanh Mới"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -226,9 +226,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v8.1.0)
+	# Footer badge (v8.2.0)
 	var footer := Label.new()
-	footer.text = "v8.1.0 · Metal Native 30/60 FPS · 7 Quân Chủng & STV-380 · KamAZ-65224 · Tablet 7 Tab · HQ-179 & Ka-27PL · 6 Đảo · 34 Nội Thất · 119 NPC"
+	footer.text = "v8.2.0 · Metal Native 30/60 FPS · VRAM < 220 MB · Gia Đình & Cậu Vàng · Quân Hàm & CCTV · 7 Quân Chủng · KamAZ-65224 · HQ-179 & Ka-27PL · 6 Đảo"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -295,7 +295,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.1.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.2.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 

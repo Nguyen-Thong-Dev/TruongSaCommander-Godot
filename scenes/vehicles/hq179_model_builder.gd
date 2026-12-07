@@ -1770,6 +1770,7 @@ static func _get_or_build_livery_texture() -> ImageTexture:
 	# Crisp "179" white helideck deck-number stencil at aft edge
 	_img_draw_text_bold(img, "179", hcx - 46.0, 444.0, 22.0, 34.0, 10.0, 5.5, c_white)
 
+	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	_cached_livery_tex = ImageTexture.create_from_image(img)
 	return _cached_livery_tex

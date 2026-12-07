@@ -20,6 +20,7 @@ var _porch_bulb_mat: StandardMaterial3D = null
 var _foliage_mats: Array[ShaderMaterial] = []
 var _bang_vuong_flower_mat: ShaderMaterial = null
 var _bang_vuong_flowers_mm: MultiMeshInstance3D = null
+var _outdoor_pet_dog: Node3D = null
 
 var _m_wood_deck: Material = null
 var _m_wood_dark: Material = null
@@ -51,13 +52,16 @@ func _ready() -> void:
 	_build_two_wing_family_villa()
 	_build_porch_veranda_and_rattan_tea_set()
 	_build_garden_swing()
+	_build_phu_quoc_doghouse()
 	_build_porch_volumetric_lanterns()
 	_build_se_corner_bang_vuong_tree()
 	WorldBuilderUtils.batch_static_meshes(self, 95.0)
+	_spawn_outdoor_pet_dog()
 	_sync_night_and_wind()
 
 
 func _exit_tree() -> void:
+	_outdoor_pet_dog = null
 	_game_state = null
 	_ocean_physics = null
 	_porch_beam_mat = null
@@ -94,6 +98,10 @@ func get_door_world_pos() -> Vector3:
 	if is_inside_tree():
 		return to_global(DOOR_LOCAL_POS)
 	return position + DOOR_LOCAL_POS
+
+
+func get_outdoor_pet_dog() -> Node:
+	return _outdoor_pet_dog
 
 
 func _init_villa_materials() -> void:
@@ -181,8 +189,8 @@ func _build_courtyard_and_walkways() -> void:
 	var paver_xf: Array[Transform3D] = []
 	var paver_pts: Array[Vector2] = [
 		Vector2(-12.6, 2.1), Vector2(-12.6, 3.2), Vector2(-12.6, 4.3), Vector2(-12.6, 5.35),
-		Vector2(-10.1, 7.9), Vector2(-8.9, 8.7), Vector2(-7.7, 9.0), Vector2(-6.0, 9.3),
-		Vector2(-4.3, 9.4), Vector2(-2.6, 9.5), Vector2(-0.8, 9.5), Vector2(1.0, 9.6),
+		Vector2(-10.1, 7.9), Vector2(-8.9, 8.7), Vector2(-7.7, 9.0),
+		Vector2(-3.55, 9.5), Vector2(-2.6, 9.5), Vector2(-0.8, 9.5), Vector2(1.0, 9.6),
 		Vector2(2.8, 9.6), Vector2(4.6, 9.6), Vector2(6.4, 9.6), Vector2(8.2, 9.6),
 		Vector2(9.7, 9.5),
 	]
@@ -855,6 +863,153 @@ func _build_garden_swing() -> void:
 	for ax_s: float in [-0.80, 0.80]:
 		WorldBuilderUtils.add_box(sw, Vector3(ax_s, 0.76, 0.04), Vector3(0.08, 0.08, 0.58), _m_wood_dark, false, false)
 		WorldBuilderUtils.add_box(sw, Vector3(ax_s, 0.66, 0.24), Vector3(0.07, 0.22, 0.07), _m_wood_dark, false, false)
+
+
+func _build_phu_quoc_doghouse() -> void:
+	# Charming Vietnamese wooden Phu Quoc Doghouse ("Chuong Cho Phu Quoc - Vang") on SW lawn
+	# Local (-5.20, 0.0, 8.85), rot_y = PI - 0.35 -> arched entrance, "VANG" nameplate & bowls face OUT toward green lawn!
+	# ZERO dynamic lights; all static parts use shared palette materials -> auto-batched cleanly!
+	var dh := Node3D.new()
+	dh.name = "PhuQuocDoghouse"
+	dh.position = Vector3(-5.20, 0.0, 8.85)
+	dh.rotation.y = PI - 0.35
+	add_child(dh)
+
+	# Compact stone base pad flush with lawn (lawn top Y=0.02 -> pad top Y=0.06)
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, 0.04, 0.04), Vector3(1.34, 0.04, 1.48), _m_stone_path, false, false)
+
+	# 4 moisture-guard timber feet + raised wooden floor deck with front porch stoop (top Y=0.20)
+	for fx: float in [-0.46, 0.46]:
+		for fz: float in [-0.46, 0.52]:
+			WorldBuilderUtils.add_box(dh, Vector3(fx, 0.10, fz), Vector3(0.09, 0.08, 0.09), _m_wood_dark, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, 0.17, 0.04), Vector3(1.12, 0.06, 1.24), _m_wood_deck, false, true)
+
+	# Single clean physics collider around doghouse cabin body (Layer 1)
+	var dh_body := StaticBody3D.new()
+	dh_body.name = "PhuQuocDoghouseCollider"
+	dh_body.collision_layer = 1
+	dh_body.collision_mask = 0
+	dh_body.position = Vector3(0.0, 0.72, 0.10)
+	var dh_col := CollisionShape3D.new()
+	var dh_shape := BoxShape3D.new()
+	dh_shape.size = Vector3(1.10, 1.16, 1.04)
+	dh_col.shape = dh_shape
+	dh_body.add_child(dh_col)
+	dh.add_child(dh_body)
+
+	# Timber cabin walls (Y in [0.20..0.94], entrance cutout width 0.44m x height 0.54m facing local -Z toward yard/veranda)
+	var eave_y := 0.94
+	var wall_h := 0.74
+	var wall_cy := 0.20 + wall_h * 0.5 # 0.57
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, wall_cy, 0.56), Vector3(1.04, wall_h, 0.08), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_box(dh, Vector3(-0.48, wall_cy, 0.10), Vector3(0.08, wall_h, 0.96), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_box(dh, Vector3( 0.48, wall_cy, 0.10), Vector3(0.08, wall_h, 0.96), _m_wood_trim, false, true)
+	# Front wall cheeks + upper doorway header
+	WorldBuilderUtils.add_box(dh, Vector3(-0.37, wall_cy, -0.36), Vector3(0.30, wall_h, 0.08), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_box(dh, Vector3( 0.37, wall_cy, -0.36), Vector3(0.30, wall_h, 0.08), _m_wood_trim, false, true)
+	WorldBuilderUtils.add_box(dh, Vector3( 0.00, 0.84,    -0.36), Vector3(0.46, 0.20,   0.08), _m_wood_trim, false, true)
+
+	# Shaded dark interior recess (cozy warm depth visible through entrance)
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, 0.215, 0.10), Vector3(0.86, 0.03, 0.84), _m_rubber, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, 0.56,  0.50), Vector3(0.86, 0.68, 0.03), _m_rubber, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3(-0.42, 0.56, 0.10), Vector3(0.03, 0.68, 0.82), _m_rubber, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3( 0.42, 0.56, 0.10), Vector3(0.03, 0.68, 0.82), _m_rubber, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, 0.91, 0.10), Vector3(0.86, 0.03, 0.82), _m_rubber, false, false)
+
+	# White coastal corner trim posts, front porch awning posts & dark-wood entrance frame
+	for cx: float in [-0.50, 0.50]:
+		for cz: float in [-0.36, 0.56]:
+			WorldBuilderUtils.add_box(dh, Vector3(cx, 0.58, cz), Vector3(0.09, 0.76, 0.09), _m_white, false, false)
+	for px: float in [-0.48, 0.48]:
+		WorldBuilderUtils.add_box(dh, Vector3(px, 0.55, -0.54), Vector3(0.06, 0.70, 0.06), _m_white, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3(-0.23, 0.48, -0.37), Vector3(0.05, 0.56, 0.11), _m_wood_dark, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3( 0.23, 0.48, -0.37), Vector3(0.05, 0.56, 0.11), _m_wood_dark, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3( 0.00, 0.76, -0.37), Vector3(0.52, 0.05, 0.11), _m_wood_dark, false, false)
+
+	# Front & back triangular gables matching villa cream stucco
+	var peak_h := 0.40
+	var gable_dh := _build_gable_prism_mesh(1.04, peak_h, 0.09, _m_cream)
+	for gz: float in [-0.36, 0.56]:
+		var gmi := MeshInstance3D.new()
+		gmi.mesh = gable_dh
+		gmi.position = Vector3(0.0, eave_y, gz)
+		gmi.rotation.y = PI * 0.5
+		gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		dh.add_child(gmi)
+
+	# Pitched terracotta red clay tile gable roof matching the main Naval Villa
+	var hw := 0.52
+	var run_x := hw + 0.20
+	var drop_y := run_x * (peak_h / hw)
+	var slope_len := sqrt(run_x * run_x + drop_y * drop_y) + 0.06
+	var slope_ang := atan2(peak_h, hw)
+	var roof_y := eave_y + peak_h - drop_y * 0.5 + 0.03
+	for side_s: float in [-1.0, 1.0]:
+		var rmesh := BoxMesh.new()
+		rmesh.size = Vector3(slope_len, 0.07, 1.44)
+		rmesh.material = _m_roof
+		var rmi := MeshInstance3D.new()
+		rmi.mesh = rmesh
+		rmi.position = Vector3(side_s * run_x * 0.5, roof_y, 0.02)
+		rmi.rotation.z = -side_s * slope_ang
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		dh.add_child(rmi)
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, eave_y + peak_h + 0.055, 0.02), Vector3(0.14, 0.08, 1.48), _m_roof, false, true)
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, eave_y + peak_h + 0.105, 0.02), Vector3(0.07, 0.03, 1.50), _m_white, false, false)
+
+	# Wooden bone-shaped nameplate "VANG" above front entrance facing local -Z
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, 0.86, -0.408), Vector3(0.38, 0.14, 0.018), _m_wood_dark, false, false)
+	WorldBuilderUtils.add_box(dh, Vector3(0.0, 0.86, -0.420), Vector3(0.34, 0.11, 0.024), _m_cream, false, false)
+	for bx_n: float in [-0.165, 0.165]:
+		for by_n: float in [-0.036, 0.036]:
+			var knob := WorldBuilderUtils.add_cylinder(dh, Vector3(bx_n, 0.86 + by_n, -0.420), 0.044, 0.044, 0.024, _m_cream, false, false, 10)
+			knob.rotation.x = PI * 0.5
+	_add_sign_label(
+		dh,
+		"DoghouseNameplateLabel",
+		"VÀNG",
+		Vector3(0.0, 0.86, -0.438),
+		PI,
+		26,
+		0.0022,
+		Color(0.98, 0.86, 0.30),
+		4,
+		48.0
+	)
+
+	# Stainless steel food & water bowls on wooden mat beside front-west corner of doghouse
+	var m_water_bowl := WorldBuilderUtils.get_mat("glass_navy")
+	WorldBuilderUtils.add_box(dh, Vector3(-0.82, 0.045, -0.22), Vector3(0.36, 0.03, 0.74), _m_wood_deck, false, false)
+	# Food bowl (front)
+	WorldBuilderUtils.add_cylinder(dh, Vector3(-0.82, 0.10, -0.40), 0.125, 0.148, 0.085, _m_steel, false, false, 12)
+	WorldBuilderUtils.add_cylinder(dh, Vector3(-0.82, 0.132, -0.40), 0.095, 0.110, 0.034, _m_wood_dark, false, false, 10)
+	# Water bowl (rear)
+	WorldBuilderUtils.add_cylinder(dh, Vector3(-0.82, 0.10, -0.04), 0.125, 0.148, 0.085, _m_steel, false, false, 12)
+	WorldBuilderUtils.add_cylinder(dh, Vector3(-0.82, 0.130, -0.04), 0.108, 0.108, 0.014, m_water_bowl, false, false, 10)
+
+
+func _spawn_outdoor_pet_dog() -> void:
+	if not ResourceLoader.exists("res://scenes/characters/island_pet_dog.gd"):
+		return
+	var dog_script := load("res://scenes/characters/island_pet_dog.gd") as Script
+	if dog_script == null:
+		return
+	var dog_node: Node = dog_script.new()
+	if dog_node == null or not (dog_node is Node3D):
+		return
+	dog_node.name = "PhuQuocDogOutdoor"
+	dog_node.set_meta("no_batch", true)
+	add_child(dog_node)
+	_outdoor_pet_dog = dog_node as Node3D
+	if dog_node.has_method("setup"):
+		dog_node.call(
+			"setup",
+			"outdoor",
+			global_position + Vector3(-5.25, 0.02, 10.25),
+			global_position + Vector3(-15.5, 0.0, -4.0),
+			global_position + Vector3(10.0, 0.0, 11.0),
+			1
+		)
 
 
 func _add_deck_railing(parent: Node3D, base_center: Vector3, dims: Vector3, mat: Material) -> void:

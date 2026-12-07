@@ -15,6 +15,7 @@ signal wonder_discovered(wonder_id: String, title: String)
 signal photo_saved(entry: Dictionary)
 signal settings_changed()
 signal warehouse_stock_changed(stock_key: String, new_value: int)
+signal family_bond_changed(new_bond: float)
 
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SETTINGS_PATH: String = "user://truongsa_settings.json"
@@ -175,6 +176,8 @@ var commander_name: String = COMMANDER_NAME
 var stamina: float = 95.0
 var prestige: float = 85.0
 var morale: float = 80.0
+var family_bond: float = 82.0
+var pet_dog_bond: float = 82.0
 var current_outfit: int = 0
 var active_buff: String = ""
 var buff_timer: float = 0.0
@@ -339,6 +342,8 @@ func reset_session_for_new_game() -> void:
 	stamina = 100.0
 	prestige = 85.0
 	morale = 80.0
+	family_bond = 82.0
+	pet_dog_bond = 82.0
 	active_buff = ""
 	buff_timer = 0.0
 	radar_long_scan_timer = 0.0
@@ -358,6 +363,7 @@ func reset_session_for_new_game() -> void:
 	trophies_log = _build_default_trophies_log()
 	set_outfit(0)
 	stamina_changed.emit(stamina)
+	family_bond_changed.emit(family_bond)
 	buff_changed.emit("", 0.0)
 	commander_stats_changed.emit()
 	settings_changed.emit()
@@ -454,6 +460,16 @@ func set_time_hours(hours: float) -> void:
 
 func advance_time_hours(delta_hours: float) -> void:
 	set_time_hours(time_of_day + delta_hours)
+
+
+func advance_time_with_sleep(target_hour: float) -> bool:
+	var norm_target := fposmod(target_hour, 24.0)
+	var new_day := (norm_target <= time_of_day)
+	if new_day:
+		day_count += 1
+		day_changed.emit(day_count)
+	set_time_hours(norm_target)
+	return new_day
 
 
 func set_time_speed_multiplier(mult: float) -> void:
@@ -564,6 +580,17 @@ func add_morale(delta_value: float) -> float:
 	morale = clampf(morale + delta_value, 0.0, 100.0)
 	commander_stats_changed.emit()
 	return morale
+
+
+func add_family_bond(delta: float) -> void:
+	family_bond = clampf(family_bond + delta, 0.0, 100.0)
+	family_bond_changed.emit(family_bond)
+	commander_stats_changed.emit()
+
+
+func add_pet_dog_bond(delta: float) -> void:
+	pet_dog_bond = clampf(pet_dog_bond + delta, 0.0, 100.0)
+	commander_stats_changed.emit()
 
 
 func add_inventory(item_key: String, delta_amount: int) -> int:
@@ -1037,7 +1064,7 @@ func load_settings() -> bool:
 
 func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 	var data := {
-		"version": 6,
+		"version": 7,
 		"commander_name": get_commander_display_name(),
 		"time_of_day": time_of_day,
 		"day_count": day_count,
@@ -1046,6 +1073,8 @@ func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
 		"stamina": stamina,
 		"prestige": prestige,
 		"morale": morale,
+		"family_bond": family_bond,
+		"pet_dog_bond": pet_dog_bond,
 		"current_outfit": current_outfit,
 		"inventory": inventory,
 		"warehouse_stock": get_warehouse_stock_snapshot(),
@@ -1097,6 +1126,9 @@ func load_game_state() -> Dictionary:
 	set_stamina(float(d.get("stamina", 95.0)))
 	prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
 	morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
+	family_bond = clampf(float(d.get("family_bond", 82.0)), 0.0, 100.0)
+	pet_dog_bond = clampf(float(d.get("pet_dog_bond", 82.0)), 0.0, 100.0)
+	family_bond_changed.emit(family_bond)
 	set_outfit(int(d.get("current_outfit", 0)))
 	if d.get("inventory") is Dictionary:
 		inventory = (d["inventory"] as Dictionary).duplicate()

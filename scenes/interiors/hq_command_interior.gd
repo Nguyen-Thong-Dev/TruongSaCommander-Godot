@@ -1,26 +1,95 @@
 extends Node3D
 class_name HQCommandInterior
 
-## Joint Command HQ Hall ("Sảnh Đài Chỉ Huy Trường Sa" — building_id: "hq_command")
-## V5.0 Wave 6 Overhaul (24.0m x 16.0m x 5.2m, Metal iOS 60 FPS, ZERO LightmapGI, ZERO Emojis):
-## - Coffered ceiling with recessed warm LED strips, polished marble floor & ceremonial crimson runner
-## - Max 3 lights (1 soft-shadow SpotLight3D over enlarged 3D Sandtable + 2 unshadowed warm fill OmniLight3D)
-## - Zone 1 (North Wall & NW Ceremonial Wing): Giant 3-Screen Live Tactical Video Wall (dynamic Image +
-##   ImageTexture updated every 0.5s with 0 per-frame GC churn pulling real GameState, IslandCommandManager,
-##   AirfieldSecurityAndUAV & SurfaceFleet data) + Dignified Ho Chi Minh Bust & Flags Ceremonial Niche
-## - Zone 2 (Center): Enlarged 6.2m x 3.7m 3D Truong Sa Archipelago Sandtable + Senior Briefing Armchairs
-## - Zone 3 (East & West Wings): 4 Dedicated Tactical & Comms Workstations (Fleet & DK1 HF/VHF Radio Station,
-##   Airspace/UAV Recon Station, Cipher & Blinking Server Rack Station, Logistics & Civil Affairs Desk)
-## - 6 Interactables (inspect_sandtable, portal:commander_office, exit_to_island, hq_staff_briefing,
-##   hq_dk1_radio, hq_tactical_board -> commander_ops modal) & 6 Primary Staff Activity Slots!
+## Joint Command HQ Hall ("Sảnh Đài Chỉ Huy Trường Sa" - building_id: "hq_command")
+## V8.2.0 Upgrade (Main Hall 24.0m x 16.0m x 5.2m + West Wing Annex 10.0m x 9.5m x 4.2m, Metal iOS):
+## - Visual Layer 1/2 Live-Feed Isolation: ZERO WorldEnvironment (exposes get_camera_environment() with glow_enabled=false),
+##   all HQ lights strictly light_cull_mask=2, all interior meshes strictly Layer 2, 0 LightmapGI, 0 Emojis
+## - Zone 1 (North Wall & NW Ceremonial Wing): Giant 3-Screen Live Tactical Video Wall + Ho Chi Minh Bust Niche
+## - Zone 2 (Center): Enlarged 6.2m x 3.7m 3D Truong Sa Archipelago Sandtable + Live MultiMesh LED Pool
+## - Zone 3 (South-East): 8-Channel Real-Time Military Security CCTV Wall (VP_Hero 384x216 @ 8/15 Hz +
+##   VP_Thumb 160x90 round-robin 0.45s, < 3 MB VRAM) + Slanted Security Operator Console Desk
+## - Zone 4 (West Wing Annex): Seamless Walkable "Phòng Quân Lực" through 2.70m mahogany archway (Z[+4.35..+7.05]),
+##   Live CPU-rasterized Organizational & Rank Board, 4 File Cabinets, Personnel Desk & West Wing South Exterior Door
 
 const ROOM_W: float = 24.0
 const ROOM_D: float = 16.0
 const ROOM_H: float = 5.20
 
+const WW_MIN_X: float = -22.40
+const WW_MAX_X: float = -12.40
+const WW_MIN_Z: float = -1.50
+const WW_MAX_Z: float = 8.00
+const WW_H: float = 4.20
+const ARCH_Z_MIN: float = 4.35
+const ARCH_Z_MAX: float = 7.05
+const ARCH_H: float = 2.95
+
 const SCREEN_W: int = 512
 const SCREEN_H: int = 288
 const SCREEN_UPDATE_INTERVAL: float = 0.50
+
+const CCTV_HERO_SIZE := Vector2i(384, 216)
+const CCTV_THUMB_SIZE := Vector2i(160, 90)
+const CCTV_HERO_WALL_INTERVAL: float = 0.125 # 8 Hz on wall
+const CCTV_HERO_FULLSCREEN_INTERVAL: float = 1.0 / 15.0 # 15 Hz when fullscreen console open
+const CCTV_THUMB_WARMUP_INTERVAL: float = 0.14 # Fast initial 8-channel warm-up (< 1.3s)
+const CCTV_THUMB_INTERVAL: float = 0.45 # Battery-saving steady cadence after all 8 tiles populated
+
+const PERSONNEL_BOARD_W: int = 512
+const PERSONNEL_BOARD_H: int = 256
+const PERSONNEL_BOARD_INTERVAL: float = 5.0
+
+const CCTV_CHANNELS: Array[Dictionary] = [
+	{
+		"id": "CAM-01",
+		"name": "Cảng Đón Khách & Phà Express",
+		"pos": Vector3(-16.0, 12.5, -52.0),
+		"target": Vector3(-56.0, 3.2, -30.0),
+	},
+	{
+		"id": "CAM-02",
+		"name": "Cầu Cảng Kỳ Hạm HQ-179",
+		"pos": Vector3(398.0, 18.0, 14.0),
+		"target": Vector3(430.0, 6.0, 65.0),
+	},
+	{
+		"id": "CAM-03",
+		"name": "Doanh Trại Lữ 147 & Nhà Xe KamAZ",
+		"pos": Vector3(154.5, 12.5, -180.0),
+		"target": Vector3(206.0, 4.0, -212.0),
+	},
+	{
+		"id": "CAM-04",
+		"name": "Đường Băng 09/27 & Hầm AEW&C",
+		"pos": Vector3(38.0, 18.5, -280.0),
+		"target": Vector3(-18.0, 4.0, -332.0),
+	},
+	{
+		"id": "CAM-05",
+		"name": "Cột Mốc Chủ Quyền & Quảng Trường",
+		"pos": Vector3(26.0, 12.5, -118.0),
+		"target": Vector3(0.0, 6.2, -146.0),
+	},
+	{
+		"id": "CAM-06",
+		"name": "Nhà Văn Hóa, Trường Học & Dân Cư",
+		"pos": Vector3(-134.0, 13.0, -184.0),
+		"target": Vector3(-168.0, 3.8, -224.0),
+	},
+	{
+		"id": "CAM-07",
+		"name": "Cổng Chính Sở Chỉ Huy",
+		"pos": Vector3(-18.0, 10.5, -186.0),
+		"target": Vector3(0.0, 5.2, -207.0),
+	},
+	{
+		"id": "CAM-08",
+		"name": "Bãi Đáp Trực Thăng & Sân Đỗ C-295",
+		"pos": Vector3(110.0, 14.5, -248.0),
+		"target": Vector3(142.0, 3.8, -278.0),
+	},
+]
 
 const VN_LOWER_TO_UPPER: Dictionary = {
 	"a": "A", "b": "B", "c": "C", "d": "D", "e": "E", "f": "F", "g": "G", "h": "H",
@@ -164,6 +233,48 @@ var _radar_sweep_rad: float = 0.0
 var _led_blink_t: float = 0.0
 var _pulse_tick: int = 0
 
+## V8.2.0 Visual Layer 1/2 Live Isolation Environment (0 WorldEnvironment, glow_enabled = false!)
+var _camera_env: Environment = null
+var _is_headless: bool = false
+var _live_feed_paused: bool = false
+var _tactical_screen_meshes: Array[MeshInstance3D] = []
+
+## V8.2.0 South-East 8-Channel Real-Time Military Security CCTV Wall (< 3.0 MB VRAM!)
+var _vp_hero: SubViewport = null
+var _cam_hero: Camera3D = null
+var _mat_cctv_hero: StandardMaterial3D = null
+var _mesh_cctv_hero: MeshInstance3D = null
+var _vp_thumb: SubViewport = null
+var _cam_thumb: Camera3D = null
+var _cctv_thumb_imgs: Array[Image] = []
+var _cctv_thumb_texs: Array[ImageTexture] = []
+var _cctv_thumb_mats: Array[StandardMaterial3D] = []
+var _cctv_thumb_meshes: Array[MeshInstance3D] = []
+var _cctv_tile_border_mats: Array[StandardMaterial3D] = []
+var _cctv_hero_label: Label3D = null
+var _m_cctv_status_led: StandardMaterial3D = null
+var _active_cctv_idx: int = 0
+var _cctv_yaw_deg: float = 0.0
+var _cctv_pitch_deg: float = 0.0
+var _cctv_zoom: float = 1.0
+var _cctv_fullscreen_active: bool = false
+var _cctv_hero_accum: float = 0.0
+var _cctv_hero_init_frames: int = 0
+var _cctv_thumb_accum: float = 0.0
+var _thumb_scan_idx: int = 0
+var _thumb_pending_idx: int = -1
+var _thumb_capture_wait_frames: int = 0
+var _thumb_warmup_done_count: int = 0
+
+## V8.2.0 West Wing "Phòng Quân Lực" Live Organizational & Rank Distribution Board (512x256 CPU ImageTexture)
+var _bg_personnel: Image = null
+var _img_personnel: Image = null
+var _tex_personnel: ImageTexture = null
+var _mat_personnel: StandardMaterial3D = null
+var _mesh_personnel: MeshInstance3D = null
+var _personnel_accum: float = 0.0
+var _personnel_sig_connected: bool = false
+
 ## V6.3.1 Live 3D Sandtable LED Marker Pool (6 reusable emissive dots, 1 MultiMesh DC, 0 dynamic lights, 0 alloc!)
 var _sandtable_led_inst: MultiMeshInstance3D = null
 var _sandtable_led_mm: MultiMesh = null
@@ -175,6 +286,7 @@ var _led_freq_pool: PackedFloat32Array = PackedFloat32Array()
 
 
 func _ready() -> void:
+	_is_headless = (DisplayServer.get_name() == "headless")
 	_game_state = get_node_or_null("/root/GameState")
 	_cmd_mgr = get_node_or_null("/root/IslandCommandManager")
 	_resolve_world_live_refs()
@@ -187,13 +299,89 @@ func _ready() -> void:
 	_build_ceremonial_niche_and_bust()
 	_build_3d_archipelago_sandtable()
 	_build_wing_workstations_and_seating()
+	_build_southeast_cctv_wall_and_console()
+	_build_west_wing_personnel_annex()
 	_register_hq_activity_slots_and_interactables()
 
+	if _cmd_mgr != null and is_instance_valid(_cmd_mgr) and _cmd_mgr.has_signal("personnel_changed"):
+		if not _cmd_mgr.is_connected("personnel_changed", Callable(self, "refresh_personnel_org_board")):
+			_cmd_mgr.connect("personnel_changed", Callable(self, "refresh_personnel_org_board"))
+			_personnel_sig_connected = true
+
 	_refresh_live_tactical_screens()
+	refresh_personnel_org_board()
+	_update_cctv_hero_camera()
+	if _vp_hero != null and is_instance_valid(_vp_hero):
+		_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_thumb_warmup_done_count = 0
+	_cctv_thumb_accum = CCTV_THUMB_WARMUP_INTERVAL
+
 	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	_enforce_layer2_recursive(self)
 
 
 func _exit_tree() -> void:
+	_live_feed_paused = true
+	_cctv_fullscreen_active = false
+	_thumb_pending_idx = -1
+	_thumb_warmup_done_count = 0
+
+	if _personnel_sig_connected and _cmd_mgr != null and is_instance_valid(_cmd_mgr):
+		if _cmd_mgr.has_signal("personnel_changed") and _cmd_mgr.is_connected("personnel_changed", Callable(self, "refresh_personnel_org_board")):
+			_cmd_mgr.disconnect("personnel_changed", Callable(self, "refresh_personnel_org_board"))
+	_personnel_sig_connected = false
+
+	# Full SubViewport & ViewportTexture teardown -> 0 VRAM retention, 0 ObjectDB leaks!
+	if _vp_hero != null and is_instance_valid(_vp_hero):
+		_vp_hero.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _vp_thumb != null and is_instance_valid(_vp_thumb):
+		_vp_thumb.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _mat_cctv_hero != null:
+		_mat_cctv_hero.albedo_texture = null
+		_mat_cctv_hero.emission_texture = null
+	if _mesh_cctv_hero != null and is_instance_valid(_mesh_cctv_hero):
+		_mesh_cctv_hero.material_override = null
+		if _mesh_cctv_hero.mesh is PrimitiveMesh:
+			(_mesh_cctv_hero.mesh as PrimitiveMesh).material = null
+		_mesh_cctv_hero.mesh = null
+	for tmat in _cctv_thumb_mats:
+		if tmat != null:
+			tmat.albedo_texture = null
+			tmat.emission_texture = null
+	for tmi in _cctv_thumb_meshes:
+		if tmi != null and is_instance_valid(tmi):
+			tmi.material_override = null
+			if tmi.mesh is PrimitiveMesh:
+				(tmi.mesh as PrimitiveMesh).material = null
+			tmi.mesh = null
+	_cctv_thumb_mats.clear()
+	_cctv_thumb_meshes.clear()
+	_cctv_thumb_texs.clear()
+	_cctv_thumb_imgs.clear()
+	_cctv_tile_border_mats.clear()
+	_vp_hero = null
+	_cam_hero = null
+	_mat_cctv_hero = null
+	_mesh_cctv_hero = null
+	_vp_thumb = null
+	_cam_thumb = null
+	_cctv_hero_label = null
+	_m_cctv_status_led = null
+
+	if _mat_personnel != null:
+		_mat_personnel.albedo_texture = null
+		_mat_personnel.emission_texture = null
+	if _mesh_personnel != null and is_instance_valid(_mesh_personnel):
+		_mesh_personnel.material_override = null
+		if _mesh_personnel.mesh is PrimitiveMesh:
+			(_mesh_personnel.mesh as PrimitiveMesh).material = null
+		_mesh_personnel.mesh = null
+	_mesh_personnel = null
+	_mat_personnel = null
+	_tex_personnel = null
+	_img_personnel = null
+	_bg_personnel = null
+
 	if _mat_left != null:
 		_mat_left.albedo_texture = null
 		_mat_left.emission_texture = null
@@ -203,6 +391,14 @@ func _exit_tree() -> void:
 	if _mat_right != null:
 		_mat_right.albedo_texture = null
 		_mat_right.emission_texture = null
+	for smi in _tactical_screen_meshes:
+		if smi != null and is_instance_valid(smi):
+			smi.material_override = null
+			if smi.mesh is PrimitiveMesh:
+				(smi.mesh as PrimitiveMesh).material = null
+			smi.mesh = null
+	_tactical_screen_meshes.clear()
+
 	if _sandtable_led_inst != null and is_instance_valid(_sandtable_led_inst):
 		_sandtable_led_inst.multimesh = null
 	_sandtable_led_inst = null
@@ -212,6 +408,7 @@ func _exit_tree() -> void:
 	_led_col_pool.clear()
 	_led_active_pool.clear()
 	_led_freq_pool.clear()
+	_camera_env = null
 	_game_state = null
 	_cmd_mgr = null
 	_uav_sys = null
@@ -232,6 +429,7 @@ func _exit_tree() -> void:
 	_mat_right = null
 	_m_server_led_a = null
 	_m_server_led_b = null
+	_spawn_point = null
 	_activity_slots.clear()
 	_interactables.clear()
 
@@ -241,21 +439,128 @@ func _process(delta: float) -> void:
 	_radar_sweep_rad = fposmod(_radar_sweep_rad + dt * 1.15, TAU)
 	_led_blink_t += dt
 
-	# Subtle server rack LED blink (0 dynamic lights, 0 allocations!)
+	# Subtle server rack & CCTV live status LED blink (0 dynamic lights, 0 allocations!)
 	if _m_server_led_a != null and _m_server_led_b != null:
 		var phase_a := (int(_led_blink_t * 3.0) % 2) == 0
 		var phase_b := (int(_led_blink_t * 4.5 + 1.0) % 2) == 0
 		_m_server_led_a.emission_energy_multiplier = 2.6 if phase_a else 0.55
 		_m_server_led_b.emission_energy_multiplier = 2.4 if phase_b else 0.45
+	if _m_cctv_status_led != null:
+		_m_cctv_status_led.emission_energy_multiplier = 1.45 + 1.15 * absf(sin(_led_blink_t * 3.6))
 
 	# Zero-alloc live pulse for 6 reusable 3D Sandtable LED target dots (1 DC, 0 dynamic lights!)
 	_tick_sandtable_leds()
+
+	# Dual Ultra-Lean 3D SubViewport CCTV scheduler (VP_Hero 8/15 Hz + VP_Thumb 0.45s round-robin)
+	_tick_cctv_viewports(dt)
 
 	_screen_accum += dt
 	if _screen_accum >= SCREEN_UPDATE_INTERVAL:
 		_screen_accum = 0.0
 		_pulse_tick += 1
 		_refresh_live_tactical_screens()
+
+	_personnel_accum += dt
+	if _personnel_accum >= PERSONNEL_BOARD_INTERVAL:
+		_personnel_accum = 0.0
+		refresh_personnel_org_board()
+
+
+func _enforce_layer2_recursive(node: Node) -> void:
+	if node == null or not is_instance_valid(node) or node is SubViewport:
+		return
+	if node is VisualInstance3D:
+		(node as VisualInstance3D).layers = 2
+	if node is Light3D:
+		(node as Light3D).light_cull_mask = 2
+	for c: Node in node.get_children():
+		_enforce_layer2_recursive(c)
+
+
+func get_camera_environment() -> Environment:
+	return _camera_env
+
+
+func set_live_feed_paused(paused: bool) -> void:
+	_live_feed_paused = paused
+	if paused:
+		_thumb_pending_idx = -1
+		if _vp_hero != null and is_instance_valid(_vp_hero):
+			_vp_hero.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if _vp_thumb != null and is_instance_valid(_vp_thumb):
+			_vp_thumb.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	else:
+		_cctv_hero_accum = CCTV_HERO_WALL_INTERVAL
+		_cctv_thumb_accum = 0.0
+		if is_inside_tree() and _vp_hero != null and is_instance_valid(_vp_hero):
+			_update_cctv_hero_camera()
+			_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+# ==============================================================================
+# PUBLIC CCTV API (for Wave 2 hq_cctv_overlay.gd & InteriorManager)
+# ==============================================================================
+
+func get_cctv_channels() -> Array[Dictionary]:
+	return CCTV_CHANNELS
+
+
+func get_cctv_hero_texture() -> Texture2D:
+	if _vp_hero != null and is_instance_valid(_vp_hero):
+		return _vp_hero.get_texture()
+	return null
+
+
+func get_active_cctv_index() -> int:
+	return _active_cctv_idx
+
+
+func get_active_cctv_world_pos() -> Vector3:
+	if _active_cctv_idx >= 0 and _active_cctv_idx < CCTV_CHANNELS.size():
+		return CCTV_CHANNELS[_active_cctv_idx]["pos"] as Vector3
+	return Vector3(0.0, 12.0, -150.0)
+
+
+func select_cctv_channel(idx: int) -> void:
+	var n := CCTV_CHANNELS.size()
+	if n <= 0:
+		return
+	var next_idx := posmod(idx, n)
+	var changed := (next_idx != _active_cctv_idx)
+	_active_cctv_idx = next_idx
+	_cctv_yaw_deg = 0.0
+	_cctv_pitch_deg = 0.0
+	_cctv_zoom = 1.0
+	_sync_cctv_wall_selection_visuals()
+	_update_cctv_hero_camera()
+	if not _live_feed_paused and _vp_hero != null and is_instance_valid(_vp_hero):
+		_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if changed and AudioManager != null and AudioManager.has_method("play_cctv_switch"):
+		AudioManager.call("play_cctv_switch")
+
+
+func set_cctv_ptz(yaw_deg: float, pitch_deg: float, zoom_mult: float) -> void:
+	_cctv_yaw_deg = clampf(yaw_deg, -45.0, 45.0)
+	_cctv_pitch_deg = clampf(pitch_deg, -25.0, 20.0)
+	_cctv_zoom = clampf(zoom_mult, 1.0, 4.0)
+	_update_cctv_hero_camera()
+	if not _live_feed_paused and _vp_hero != null and is_instance_valid(_vp_hero):
+		_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func set_cctv_fullscreen_active(active: bool) -> void:
+	_cctv_fullscreen_active = active
+	if active:
+		_thumb_pending_idx = -1
+		if _vp_thumb != null and is_instance_valid(_vp_thumb):
+			_vp_thumb.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_cctv_hero_accum = CCTV_HERO_FULLSCREEN_INTERVAL
+		if not _live_feed_paused and _vp_hero != null and is_instance_valid(_vp_hero):
+			_update_cctv_hero_camera()
+			_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+	else:
+		_cctv_thumb_accum = 0.0
+		_cctv_hero_accum = 0.0
 
 
 func _resolve_world_live_refs() -> void:
@@ -288,6 +593,9 @@ func configure_variant(building_id: String) -> void:
 
 
 func get_spawn_transform() -> Transform3D:
+	if InteriorManager != null and InteriorManager.pending_spawn_tag == "west_wing":
+		InteriorManager.pending_spawn_tag = ""
+		return Transform3D(Basis.IDENTITY, Vector3(-14.60, 0.08, 6.40))
 	if _spawn_point != null:
 		return _spawn_point.transform
 	return Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, 6.20))
@@ -329,13 +637,45 @@ func _get_live_uav_telemetry() -> Dictionary:
 
 func trigger_room_interact(action_id: String) -> Dictionary:
 	match action_id:
-		"exit_to_island":
+		"exit_to_island_west":
+			if InteriorManager != null:
+				InteriorManager.saved_exterior_pos = Vector3(-14.0, 2.65, -206.6)
+				InteriorManager.saved_exterior_yaw = PI
 			return {
 				"toast": "",
 				"modal": "",
 				"stamina_delta": 0.0,
 				"buff_name": "",
 				"portal_target": "exit_to_island",
+			}
+		"exit_to_island":
+			if InteriorManager != null:
+				InteriorManager.saved_exterior_pos = Vector3(0.0, 2.65, -204.5)
+				InteriorManager.saved_exterior_yaw = PI
+			return {
+				"toast": "",
+				"modal": "",
+				"stamina_delta": 0.0,
+				"buff_name": "",
+				"portal_target": "exit_to_island",
+			}
+		"hq_cctv_console":
+			return {
+				"action": "open_hq_cctv",
+				"toast": "",
+				"modal": "",
+				"stamina_delta": 0.0,
+				"buff_name": "",
+				"portal_target": "",
+			}
+		"hq_personnel_desk":
+			return {
+				"action": "open_personnel_panel",
+				"toast": "",
+				"modal": "",
+				"stamina_delta": 0.0,
+				"buff_name": "",
+				"portal_target": "",
 			}
 		"portal:commander_office":
 			return {
@@ -517,21 +857,22 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Bright dignified Joint Command HQ lighting (ZERO LightmapGI, max 3 lights, Metal 60 FPS!)
-	var hq_env := InteriorVisualUtils.setup_interior_environment(
-		self,
-		Color(0.14, 0.18, 0.22),
-		Color(0.95, 0.95, 0.93),
-		0.46,
-		0.28,
-		0.05
-	)
-	if hq_env != null and hq_env.environment != null:
-		hq_env.environment.ambient_light_energy = 0.56
-		hq_env.environment.ambient_light_color = Color(0.95, 0.95, 0.93)
+	# Clean Layer 2 Camera3D Environment (ZERO WorldEnvironment node so Layer 1 island/ocean/sky stay live for CCTV!
+	# glow_enabled = false avoids 5-mip RGBA16F blur allocation on iOS Metal!)
+	var cam_env := Environment.new()
+	cam_env.background_mode = Environment.BG_COLOR
+	cam_env.background_color = Color(0.14, 0.18, 0.22)
+	cam_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	cam_env.ambient_light_color = Color(0.95, 0.95, 0.93)
+	cam_env.ambient_light_energy = 0.56
+	cam_env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	cam_env.tonemap_exposure = 1.05
+	cam_env.tonemap_white = 6.0
+	cam_env.glow_enabled = false
+	_camera_env = cam_env
 
-	# Light 1: Soft-shadow Overhead SpotLight3D illuminating the enlarged 3D Truong Sa Sandtable
-	InteriorVisualUtils.add_shadow_spot_light(
+	# Light 1: Soft-shadow Overhead SpotLight3D illuminating the enlarged 3D Truong Sa Sandtable (strictly Layer 2!)
+	var l_spot := InteriorVisualUtils.add_shadow_spot_light(
 		self,
 		Vector3(0.0, 4.92, -0.35),
 		Vector3(0.0, 0.94, -0.35),
@@ -541,8 +882,9 @@ func _setup_lighting_and_environment() -> void:
 		62.0,
 		2.0
 	)
-	# Light 2: Unshadowed fill illuminating North Video Wall & NW Ceremonial Niche
-	InteriorVisualUtils.add_fill_omni_light(
+	l_spot.light_cull_mask = 2
+	# Light 2: Unshadowed fill illuminating North Video Wall & NW Ceremonial Niche (strictly Layer 2!)
+	var l_north := InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(-1.2, 4.40, -4.40),
 		Color(0.99, 0.97, 0.92),
@@ -550,8 +892,9 @@ func _setup_lighting_and_environment() -> void:
 		22.5,
 		1.02
 	)
-	# Light 3: Unshadowed fill illuminating South Entry & East/West Tactical Workstations
-	InteriorVisualUtils.add_fill_omni_light(
+	l_north.light_cull_mask = 2
+	# Light 3: Unshadowed fill illuminating South Entry, CCTV Wall & East/West Tactical Workstations (strictly Layer 2!)
+	var l_south := InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(1.2, 4.35, 3.80),
 		Color(0.98, 0.97, 0.94),
@@ -559,6 +902,18 @@ func _setup_lighting_and_environment() -> void:
 		22.5,
 		1.02
 	)
+	l_south.light_cull_mask = 2
+	# Light 4: Unshadowed Layer-2 fill OmniLight3D illuminating West Wing "Phòng Quân Lực"
+	var l_west_wing := InteriorVisualUtils.add_fill_omni_light(
+		self,
+		Vector3(-17.40, 3.65, 3.20),
+		Color(0.99, 0.97, 0.92),
+		1.38,
+		16.0,
+		1.04
+	)
+	l_west_wing.shadow_enabled = false
+	l_west_wing.light_cull_mask = 2
 
 	# Coffered Architectural Ceiling Beams & Recessed Warm LED Strips (0 extra lights!)
 	for bx: float in [-8.0, -4.0, 4.0, 8.0]:
@@ -604,16 +959,67 @@ func _build_room_shell() -> void:
 	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.07, ROOM_H - 0.10, 0.0), Vector3(0.14, 0.20, ROOM_D), _m_mahogany, false, false)
 	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.07, ROOM_H - 0.10, 0.0), Vector3(0.14, 0.20, ROOM_D), _m_mahogany, false, false)
 
-	# 4 Sealed Perimeter Walls
+	# 4 Sealed Perimeter Walls (WallWest split cleanly around 2.70m mahogany archway Z[+4.35..+7.05], Y[0..2.95]!)
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5, -hd - wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_cream, true, true, "WallNorth")
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, ROOM_H * 0.5,  hd + wt * 0.5), Vector3(ROOM_W + wt * 2.0, ROOM_H, wt), _m_wall_cream, true, true, "WallSouth")
-	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_cream, true, true, "WallWest")
+	# WallWest North Segment: Z in [-8.40 .. +4.35] (length 12.75m, center -2.025)
+	var ww_n_len := ARCH_Z_MIN - (-hd - wt)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ROOM_H * 0.5, (-hd - wt + ARCH_Z_MIN) * 0.5), Vector3(wt, ROOM_H, ww_n_len), _m_wall_cream, true, true, "WallWest_North")
+	# WallWest South Segment: Z in [+7.05 .. +8.40] (length 1.35m, center +7.725)
+	var ww_s_len := (hd + wt) - ARCH_Z_MAX
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ROOM_H * 0.5, (ARCH_Z_MAX + hd + wt) * 0.5), Vector3(wt, ROOM_H, ww_s_len), _m_wall_cream, true, true, "WallWest_South")
+	# WallWest Archway Header Transom: Z in [+4.35 .. +7.05], Y in [2.95 .. 5.20]
+	var arch_w := ARCH_Z_MAX - ARCH_Z_MIN
+	var arch_zc := (ARCH_Z_MIN + ARCH_Z_MAX) * 0.5
+	var arch_top_h := ROOM_H - ARCH_H
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ARCH_H + arch_top_h * 0.5, arch_zc), Vector3(wt, arch_top_h, arch_w), _m_wall_cream, true, true, "WallWest_ArchHeader")
 	InteriorVisualUtils.add_box(shell, Vector3( hw + wt * 0.5, ROOM_H * 0.5, 0.0), Vector3(wt, ROOM_H, ROOM_D + wt * 2.0), _m_wall_cream, true, true, "WallEast")
 
-	# Warm Mahogany Wainscoting + Architectural Marble Pilasters with Gold Capitals
+	# Mahogany Double Archway Casing, Floor Brass Threshold & Overhead Sign "PHÒNG QUÂN LỰC"
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ARCH_H * 0.5, ARCH_Z_MIN + 0.05), Vector3(wt + 0.10, ARCH_H, 0.12), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ARCH_H * 0.5, ARCH_Z_MAX - 0.05), Vector3(wt + 0.10, ARCH_H, 0.12), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, ARCH_H + 0.08, arch_zc), Vector3(wt + 0.12, 0.16, arch_w + 0.24), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt * 0.5, 0.006, arch_zc), Vector3(wt + 0.06, 0.012, arch_w - 0.10), m_gold, false, false)
+	# Overhead crimson-gold plaque facing Main Hall (+X)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.04, 3.36, arch_zc), Vector3(0.05, 0.44, 2.38), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.02, 3.36, arch_zc), Vector3(0.04, 0.50, 2.46), m_gold, false, false)
+	var arch_lbl_east := Label3D.new()
+	arch_lbl_east.name = "WestWingArchSignMainHall"
+	arch_lbl_east.position = Vector3(-hw + 0.085, 3.36, arch_zc)
+	arch_lbl_east.rotation.y = PI * 0.5
+	arch_lbl_east.text = "PHÒNG QUÂN LỰC"
+	arch_lbl_east.font_size = 28
+	arch_lbl_east.pixel_size = 0.0030
+	arch_lbl_east.outline_size = 6
+	arch_lbl_east.modulate = Color(1.0, 0.88, 0.32)
+	arch_lbl_east.outline_modulate = Color(0.24, 0.04, 0.04)
+	arch_lbl_east.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arch_lbl_east.set_meta("no_batch", true)
+	shell.add_child(arch_lbl_east)
+	# Overhead crimson-gold plaque facing West Wing (-X)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt - 0.04, 3.36, arch_zc), Vector3(0.05, 0.40, 2.26), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw - wt - 0.02, 3.36, arch_zc), Vector3(0.04, 0.46, 2.34), m_gold, false, false)
+	var arch_lbl_west := Label3D.new()
+	arch_lbl_west.name = "WestWingArchSignAnnex"
+	arch_lbl_west.position = Vector3(-hw - wt - 0.085, 3.36, arch_zc)
+	arch_lbl_west.rotation.y = -PI * 0.5
+	arch_lbl_west.text = "SẢNH ĐÀI CHỈ HUY"
+	arch_lbl_west.font_size = 24
+	arch_lbl_west.pixel_size = 0.0028
+	arch_lbl_west.outline_size = 5
+	arch_lbl_west.modulate = Color(1.0, 0.88, 0.32)
+	arch_lbl_west.outline_modulate = Color(0.24, 0.04, 0.04)
+	arch_lbl_west.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arch_lbl_west.set_meta("no_batch", true)
+	shell.add_child(arch_lbl_west)
+
+	# Warm Mahogany Wainscoting (split around West Wall archway!) + Architectural Marble Pilasters with Gold Capitals
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.72, -hd + 0.035), Vector3(ROOM_W, 1.44, 0.07), _m_wainscot, false, false)
 	InteriorVisualUtils.add_box(shell, Vector3(0.0, 0.72,  hd - 0.035), Vector3(ROOM_W, 1.44, 0.07), _m_wainscot, false, false)
-	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.035, 0.72, 0.0), Vector3(0.07, 1.44, ROOM_D), _m_wainscot, false, false)
+	var w_wain_n := ARCH_Z_MIN - (-hd)
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.035, 0.72, (-hd + ARCH_Z_MIN) * 0.5), Vector3(0.07, 1.44, w_wain_n), _m_wainscot, false, false)
+	var w_wain_s := hd - ARCH_Z_MAX
+	InteriorVisualUtils.add_box(shell, Vector3(-hw + 0.035, 0.72, (ARCH_Z_MAX + hd) * 0.5), Vector3(0.07, 1.44, w_wain_s), _m_wainscot, false, false)
 	InteriorVisualUtils.add_box(shell, Vector3( hw - 0.035, 0.72, 0.0), Vector3(0.07, 1.44, ROOM_D), _m_wainscot, false, false)
 	for px: float in [-hw + 0.24, hw - 0.24]:
 		# Shift East wall middle pilaster to z=+1.32 so it sits cleanly between East Sea Map (z<=+1.015) and Commander Office doorway (z>=+1.61)!
@@ -732,6 +1138,7 @@ func _mount_video_screen(parent: Node3D, node_name: String, pos: Vector3, sz: Ve
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.set_meta("no_batch", true)
 	parent.add_child(mi)
+	_tactical_screen_meshes.append(mi)
 
 
 # ==============================================================================
@@ -1126,27 +1533,7 @@ func _build_wing_workstations_and_seating() -> void:
 	InteriorVisualUtils.add_box(ws_radio, Vector3(-0.06, 1.44, -0.40), Vector3(0.03, 0.07, 0.10), m_beacon_r, false, false)
 	_add_leather_chair(Vector3(-9.25, 0.0, 3.10), PI * 0.5)
 
-	# ------------------------------------------------------------------
-	# WEST WING WORKSTATION 2: Airspace & UAV Recon Station (x = -10.55, z = +5.65)
-	# ------------------------------------------------------------------
-	var ws_air := Node3D.new()
-	ws_air.name = "AirspaceUAVWorkstation"
-	ws_air.position = Vector3(-10.55, 0.0, 5.65)
-	add_child(ws_air)
-	InteriorVisualUtils.add_box(ws_air, Vector3(0.0, 0.40, 0.0), Vector3(1.12, 0.80, 2.25), _m_console_dark, true, false)
-	InteriorVisualUtils.add_box(ws_air, Vector3(0.0, 0.82, 0.0), Vector3(1.18, 0.05, 2.32), _m_mahogany, false, false)
-	# Dual angled airspace & EO/IR monitors
-	for az: float in [-0.46, 0.46]:
-		InteriorVisualUtils.add_box(ws_air, Vector3(-0.22, 1.14, az), Vector3(0.07, 0.46, 0.74), _m_console_dark, false, false)
-		InteriorVisualUtils.add_box(ws_air, Vector3(-0.18, 1.14, az), Vector3(0.02, 0.40, 0.68), _m_screen_emerald if az < 0.0 else _m_screen_cyan, false, false)
-		InteriorVisualUtils.add_box(ws_air, Vector3(-0.22, 0.88, az), Vector3(0.14, 0.08, 0.16), m_steel, false, false)
-	# Flight control joystick & dual throttle quadrant
-	InteriorVisualUtils.add_box(ws_air, Vector3(0.24, 0.87, 0.34), Vector3(0.20, 0.06, 0.20), m_steel, false, false)
-	InteriorVisualUtils.add_cyl(ws_air, Vector3(0.24, 1.00, 0.34), 0.024, 0.032, 0.22, _m_console_dark, false, false, 8)
-	InteriorVisualUtils.add_box(ws_air, Vector3(0.24, 0.87, -0.34), Vector3(0.22, 0.06, 0.22), m_steel, false, false)
-	InteriorVisualUtils.add_box(ws_air, Vector3(0.22, 0.96, -0.34), Vector3(0.06, 0.14, 0.16), _m_console_dark, false, false)
-	InteriorVisualUtils.add_box(ws_air, Vector3(0.26, 0.86, 0.0), Vector3(0.22, 0.03, 0.42), m_steel, false, false)
-	_add_leather_chair(Vector3(-9.25, 0.0, 5.65), PI * 0.5)
+	# (AirspaceUAVWorkstation at Z=+5.65 retired in v8.2.0 to open the 2.70m mahogany archway into West Wing Phòng Quân Lực!)
 
 	# ------------------------------------------------------------------
 	# EAST WING WORKSTATION 3: Cipher & Server Rack Station (x = +10.75, z = -4.45)
@@ -1168,6 +1555,7 @@ func _build_wing_workstations_and_seating() -> void:
 			led_mi.mesh = lbm
 			led_mi.position = Vector3(-0.33, ly, rz)
 			led_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			led_mi.set_meta("no_batch", true)
 			ws_cipher.add_child(led_mi)
 	# Tactical Order Printer Desk beside the server racks
 	InteriorVisualUtils.add_box(ws_cipher, Vector3(0.05, 0.40, 1.66), Vector3(0.96, 0.80, 1.12), _m_mahogany, true, false)
@@ -1208,9 +1596,10 @@ func _build_wing_workstations_and_seating() -> void:
 		m_gold,
 		0.14
 	)
+	# Framed Truong Sa Sunrise Artwork centered cleanly at Z=+2.15 (Z[+0.55..+3.75] clears archway at Z=+4.35!)
 	InteriorVisualUtils.add_framed_artwork(
 		self,
-		Vector3(-ROOM_W * 0.5 + 0.06, 2.85, 3.10),
+		Vector3(-ROOM_W * 0.5 + 0.06, 2.85, 2.15),
 		PI * 0.5,
 		Vector2(3.20, 1.60),
 		"interiors/military/art_truong_sa_sunrise.png",
@@ -1218,21 +1607,21 @@ func _build_wing_workstations_and_seating() -> void:
 		0.08
 	)
 
-	# Grand Live Scenic Coastal Windows on South Wall flanking Main Doors & East-South Bay!
-	for wx: float in [-6.40, 6.40]:
-		InteriorVisualUtils.add_scenic_window(
-			self,
-			Vector3(wx, 2.60, ROOM_D * 0.5),
-			PI,
-			3.20,
-			1.95,
-			Color(0.68, 0.14, 0.14),
-			0,
-			true,
-			true,
-			true,
-			_m_mahogany
-		)
+	# Grand Live Scenic Coastal Windows on South-West Bay & East-South Bay!
+	# (South-East Scenic Window at (+6.40, 2.60, +8.0) removed to mount the 8-Channel Military Security CCTV Wall!)
+	InteriorVisualUtils.add_scenic_window(
+		self,
+		Vector3(-6.40, 2.60, ROOM_D * 0.5),
+		PI,
+		3.20,
+		1.95,
+		Color(0.68, 0.14, 0.14),
+		0,
+		true,
+		true,
+		true,
+		_m_mahogany
+	)
 	InteriorVisualUtils.add_scenic_window(
 		self,
 		Vector3(ROOM_W * 0.5, 2.60, 5.75),
@@ -1253,16 +1642,717 @@ func _build_wing_workstations_and_seating() -> void:
 	InteriorVisualUtils.add_potted_plant(self, Vector3( 9.45, 0.0, -7.05), 1.05)
 
 
+# ==============================================================================
+# ZONE 3B: SOUTH-EAST 8-CHANNEL REAL-TIME MILITARY SECURITY CCTV WALL & CONSOLE
+# ==============================================================================
+
+func _build_southeast_cctv_wall_and_console() -> void:
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_inox := WorldBuilderUtils.get_mat("stainless")
+	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
+	var m_beacon_r := WorldBuilderUtils.get_mat("beacon_red")
+	var m_beacon_g := WorldBuilderUtils.get_mat("beacon_green")
+	var m_beacon_w := WorldBuilderUtils.get_mat("beacon_white")
+
+	# 1. Dual Ultra-Lean 3D SubViewports (< 3.0 MB total VRAM, strictly Visual Layer 1, 0 shadows/MSAA/occlusion!)
+	var vp_h := SubViewport.new()
+	vp_h.name = "CCTVHeroViewport"
+	vp_h.size = CCTV_HERO_SIZE
+	vp_h.own_world_3d = false
+	vp_h.transparent_bg = false
+	vp_h.msaa_3d = Viewport.MSAA_DISABLED
+	vp_h.msaa_2d = Viewport.MSAA_DISABLED
+	vp_h.positional_shadow_atlas_size = 0
+	vp_h.use_occlusion_culling = false
+	vp_h.mesh_lod_threshold = 4.0
+	vp_h.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	vp_h.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(vp_h)
+	_vp_hero = vp_h
+
+	var cam_h := Camera3D.new()
+	cam_h.name = "CCTVHeroCamera"
+	cam_h.cull_mask = 1
+	cam_h.fov = 60.0
+	cam_h.near = 0.5
+	cam_h.far = 480.0
+	cam_h.current = true
+	vp_h.add_child(cam_h)
+	_cam_hero = cam_h
+
+	var vp_t := SubViewport.new()
+	vp_t.name = "CCTVThumbViewport"
+	vp_t.size = CCTV_THUMB_SIZE
+	vp_t.own_world_3d = false
+	vp_t.transparent_bg = false
+	vp_t.msaa_3d = Viewport.MSAA_DISABLED
+	vp_t.msaa_2d = Viewport.MSAA_DISABLED
+	vp_t.positional_shadow_atlas_size = 0
+	vp_t.use_occlusion_culling = false
+	vp_t.mesh_lod_threshold = 4.0
+	vp_t.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	vp_t.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(vp_t)
+	_vp_thumb = vp_t
+
+	var cam_t := Camera3D.new()
+	cam_t.name = "CCTVThumbCamera"
+	cam_t.cull_mask = 1
+	cam_t.fov = 60.0
+	cam_t.near = 0.5
+	cam_t.far = 480.0
+	cam_t.current = true
+	vp_t.add_child(cam_t)
+	_cam_thumb = cam_t
+
+	# 2. Matte Dark-Gunmetal Video Wall Chassis flush against South Wall: X[+3.80..+10.20], Y[1.05..4.35], Z=+7.82
+	# Rotated PI around Y so local +Z faces Room -Z (into Main Hall) and UVs/Labels read left-to-right!
+	var wall := Node3D.new()
+	wall.name = "SouthEastCCTVVideoWall"
+	wall.position = Vector3(7.00, 0.0, 7.82)
+	wall.rotation.y = PI
+	add_child(wall)
+
+	# Main gunmetal chassis (6.40m wide x 3.30m tall x 0.24m deep -> Z in [7.70..7.94]) + steel trim + lower cable plinth
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 2.70, 0.0), Vector3(6.40, 3.30, 0.24), _m_console_dark, true, false, "CCTVChassis")
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 0.52, -0.02), Vector3(6.24, 1.04, 0.22), m_steel, true, false, "CCTVWallPlinth")
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 4.38, 0.04), Vector3(6.48, 0.08, 0.28), m_gold, false, false)
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 1.02, 0.04), Vector3(6.48, 0.08, 0.28), m_gold, false, false)
+	InteriorVisualUtils.add_box(wall, Vector3(-3.21, 2.70, 0.03), Vector3(0.06, 3.36, 0.26), m_steel, false, false)
+	InteriorVisualUtils.add_box(wall, Vector3( 3.21, 2.70, 0.03), Vector3(0.06, 3.36, 0.26), m_steel, false, false)
+
+	# Header Banner: "HỆ THỐNG GIÁM SÁT AN NINH QUÂN SỰ · TRƯỜNG SA CCTV 24/7"
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 4.08, 0.130), Vector3(6.22, 0.34, 0.03), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 3.90, 0.135), Vector3(6.22, 0.03, 0.02), m_gold, false, false)
+	var hdr := Label3D.new()
+	hdr.name = "CCTVWallHeaderLabel"
+	hdr.position = Vector3(0.08, 4.08, 0.155)
+	hdr.text = "HỆ THỐNG GIÁM SÁT AN NINH QUÂN SỰ · TRƯỜNG SA CCTV 24/7"
+	hdr.font_size = 24
+	hdr.pixel_size = 0.0028
+	hdr.outline_size = 5
+	hdr.modulate = Color(1.0, 0.90, 0.36)
+	hdr.outline_modulate = Color(0.16, 0.03, 0.03)
+	hdr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hdr.set_meta("no_batch", true)
+	wall.add_child(hdr)
+
+	_m_cctv_status_led = InteriorVisualUtils.make_emissive_mat(Color(0.20, 1.0, 0.46), Color(0.16, 1.0, 0.42), 2.2)
+	var led_bm := BoxMesh.new()
+	led_bm.size = Vector3(0.11, 0.07, 0.025)
+	led_bm.material = _m_cctv_status_led
+	var led_mi := MeshInstance3D.new()
+	led_mi.name = "CCTVLiveStatusLED"
+	led_mi.mesh = led_bm
+	led_mi.position = Vector3(-2.96, 4.08, 0.148)
+	led_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	led_mi.set_meta("no_batch", true)
+	wall.add_child(led_mi)
+
+	# 3. Center Hero Live Screen (2.60m x 1.46m at world (7.00, 2.75, +7.68) = local (0.0, 2.75, +0.14))
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 2.75, 0.124), Vector3(2.70, 1.56, 0.014), _m_screen_cyan, false, false)
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 2.75, 0.132), Vector3(2.64, 1.50, 0.010), m_dark, false, false)
+
+	_mat_cctv_hero = StandardMaterial3D.new()
+	_mat_cctv_hero.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_cctv_hero.albedo_color = Color(1.0, 1.0, 1.0)
+	_mat_cctv_hero.albedo_texture = _vp_hero.get_texture()
+	_mat_cctv_hero.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+
+	var hero_qm := QuadMesh.new()
+	hero_qm.size = Vector2(2.60, 1.46)
+	hero_qm.material = _mat_cctv_hero
+	var hero_mi := MeshInstance3D.new()
+	hero_mi.name = "CCTVHeroLiveScreen"
+	hero_mi.mesh = hero_qm
+	hero_mi.position = Vector3(0.0, 2.75, 0.140)
+	hero_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	hero_mi.set_meta("no_batch", true)
+	wall.add_child(hero_mi)
+	_mesh_cctv_hero = hero_mi
+
+	# Active Hero Channel Caption & Operator Prompt Bar below Hero screen
+	InteriorVisualUtils.add_box(wall, Vector3(0.0, 1.66, 0.128), Vector3(2.70, 0.34, 0.022), m_dark, false, false)
+	var h_lbl := Label3D.new()
+	h_lbl.name = "CCTVHeroChannelLabel"
+	h_lbl.position = Vector3(0.0, 1.72, 0.146)
+	h_lbl.font_size = 20
+	h_lbl.pixel_size = 0.0023
+	h_lbl.outline_size = 4
+	h_lbl.modulate = Color(0.42, 0.96, 1.0)
+	h_lbl.outline_modulate = Color(0.02, 0.06, 0.10)
+	h_lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	h_lbl.set_meta("no_batch", true)
+	wall.add_child(h_lbl)
+	_cctv_hero_label = h_lbl
+
+	var sub_lbl := Label3D.new()
+	sub_lbl.name = "CCTVHeroSubLabel"
+	sub_lbl.position = Vector3(0.0, 1.54, 0.146)
+	sub_lbl.text = "[E] MỞ BẢNG ĐIỀU KHIỂN CAMERA · PTZ · ZOOM 4X"
+	sub_lbl.font_size = 16
+	sub_lbl.pixel_size = 0.0020
+	sub_lbl.outline_size = 3
+	sub_lbl.modulate = Color(0.86, 0.94, 0.88)
+	sub_lbl.outline_modulate = Color(0.02, 0.05, 0.08)
+	sub_lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sub_lbl.set_meta("no_batch", true)
+	wall.add_child(sub_lbl)
+
+	# 4. 8 Surrounding Live Channel Tiles (4 Left 2x2 + 4 Right 2x2 around Hero, pre-allocated 160x90 ImageTextures!)
+	# Strict non-overlapping layout flush inside 6.40m chassis X[-3.20..+3.20]:
+	# Left 2x2: cols -2.68, -1.80 | Right 2x2: cols +1.80, +2.68 | Rows: Y=3.24 (top), Y=2.34 (bottom)
+	var tile_coords: Array[Vector2] = [
+		Vector2(-2.68, 3.24), # CAM-01
+		Vector2(-1.80, 3.24), # CAM-02
+		Vector2(-2.68, 2.34), # CAM-03
+		Vector2(-1.80, 2.34), # CAM-04
+		Vector2( 1.80, 3.24), # CAM-05
+		Vector2( 2.68, 3.24), # CAM-06
+		Vector2( 1.80, 2.34), # CAM-07
+		Vector2( 2.68, 2.34), # CAM-08
+	]
+	var tile_sz := Vector2(0.82, 0.46)
+
+	for ci: int in range(CCTV_CHANNELS.size()):
+		var ch: Dictionary = CCTV_CHANNELS[ci]
+		var tc: Vector2 = tile_coords[ci]
+
+		var ph_img := Image.create(CCTV_THUMB_SIZE.x, CCTV_THUMB_SIZE.y, false, Image.FORMAT_RGBA8)
+		ph_img.fill(Color(0.03, 0.08, 0.12, 1.0))
+		_draw_rect_outline(ph_img, 2, 2, CCTV_THUMB_SIZE.x - 4, CCTV_THUMB_SIZE.y - 4, Color(0.14, 0.56, 0.70, 1.0))
+		_draw_text(ph_img, str(ch["id"]), 44, 34, 2, Color(0.42, 0.94, 1.0, 1.0))
+		_draw_text(ph_img, "ĐANG KẾT NỐI...", 34, 58, 1, Color(0.68, 0.86, 0.92, 1.0))
+		var ph_tex := ImageTexture.create_from_image(ph_img)
+		_cctv_thumb_imgs.append(ph_img)
+		_cctv_thumb_texs.append(ph_tex)
+
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = Color(0.16, 0.22, 0.28)
+		bmat.roughness = 0.45
+		bmat.emission_enabled = true
+		bmat.emission = Color(0.16, 0.88, 1.0)
+		bmat.emission_energy_multiplier = 0.0
+		_cctv_tile_border_mats.append(bmat)
+
+		var border_bm := BoxMesh.new()
+		border_bm.size = Vector3(tile_sz.x + 0.05, tile_sz.y + 0.05, 0.016)
+		border_bm.material = bmat
+		var border_mi := MeshInstance3D.new()
+		border_mi.name = "CCTVTileBorder_%d" % (ci + 1)
+		border_mi.mesh = border_bm
+		border_mi.position = Vector3(tc.x, tc.y, 0.130)
+		border_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		border_mi.set_meta("no_batch", true)
+		wall.add_child(border_mi)
+
+		var tmat := StandardMaterial3D.new()
+		tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		tmat.albedo_color = Color(1.0, 1.0, 1.0)
+		tmat.albedo_texture = ph_tex
+		tmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		_cctv_thumb_mats.append(tmat)
+
+		var tqm := QuadMesh.new()
+		tqm.size = tile_sz
+		tqm.material = tmat
+		var tmi := MeshInstance3D.new()
+		tmi.name = "CCTVTileScreen_%d" % (ci + 1)
+		tmi.mesh = tqm
+		tmi.position = Vector3(tc.x, tc.y, 0.142)
+		tmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tmi.set_meta("no_batch", true)
+		wall.add_child(tmi)
+		_cctv_thumb_meshes.append(tmi)
+
+		var tlbl := Label3D.new()
+		tlbl.name = "CCTVTileTag_%d" % (ci + 1)
+		tlbl.position = Vector3(tc.x, tc.y - 0.30, 0.146)
+		tlbl.text = str(ch["id"])
+		tlbl.font_size = 16
+		tlbl.pixel_size = 0.0020
+		tlbl.outline_size = 3
+		tlbl.modulate = Color(0.84, 0.96, 1.0)
+		tlbl.outline_modulate = Color(0.02, 0.05, 0.08)
+		tlbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tlbl.set_meta("no_batch", true)
+		wall.add_child(tlbl)
+
+	_sync_cctv_wall_selection_visuals()
+
+	# 5. Slanted Security Operator Console Desk centered at (7.00, 0.0, +5.80) (3.60m x 0.85m, facing CCTV wall!)
+	var desk := Node3D.new()
+	desk.name = "CCTVSecurityConsoleDesk"
+	desk.position = Vector3(7.00, 0.0, 5.80)
+	desk.rotation.y = PI # Local -Z faces South CCTV Wall; local +Z faces North operator standing at Z=+5.15!
+	add_child(desk)
+
+	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.40, 0.0), Vector3(3.60, 0.80, 0.85), _m_console_dark, true, false, "CCTVConsoleBase")
+	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.82, 0.04), Vector3(3.68, 0.06, 0.92), _m_mahogany, false, false)
+	# Slanted operator instrument bridge angled toward operator (+Z)
+	var slant := InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.94, -0.14), Vector3(3.48, 0.07, 0.44), m_steel, false, false)
+	slant.rotation.x = 0.26
+	# Dual keyboards, PTZ camera joystick, alarm switch & status LED strips
+	for kx: float in [-0.88, 0.88]:
+		var kb := InteriorVisualUtils.add_box(desk, Vector3(kx, 0.875, 0.22), Vector3(0.86, 0.032, 0.26), m_dark, false, false)
+		kb.rotation.x = 0.08
+		var mscr := InteriorVisualUtils.add_box(desk, Vector3(kx, 0.985, -0.15), Vector3(0.76, 0.024, 0.20), _m_screen_cyan if kx < 0.0 else _m_screen_emerald, false, false)
+		mscr.rotation.x = 0.26
+	# Center PTZ camera controller joystick & channel selector bank
+	InteriorVisualUtils.add_box(desk, Vector3(0.0, 0.875, 0.16), Vector3(0.46, 0.045, 0.30), m_dark, false, false)
+	InteriorVisualUtils.add_cyl(desk, Vector3(0.10, 0.98, 0.16), 0.022, 0.030, 0.18, m_inox, false, false, 8)
+	InteriorVisualUtils.add_cyl(desk, Vector3(0.10, 1.08, 0.16), 0.036, 0.030, 0.055, m_dark, false, false, 8)
+	InteriorVisualUtils.add_box(desk, Vector3(-0.12, 0.905, 0.16), Vector3(0.14, 0.02, 0.18), m_beacon_g, false, false)
+	# Status LED array along upper slanted console ridge
+	for li: int in range(6):
+		var lx := -1.35 + float(li) * 0.54
+		var lmat: Material = m_beacon_g if (li % 3 == 0) else (m_beacon_w if (li % 3 == 1) else m_beacon_r)
+		InteriorVisualUtils.add_box(desk, Vector3(lx, 1.02, -0.28), Vector3(0.14, 0.035, 0.04), lmat, false, false)
+
+
+func _position_cctv_camera(cam: Camera3D, ch_idx: int, yaw_deg: float, pitch_deg: float, zoom_mult: float) -> void:
+	if cam == null or not is_instance_valid(cam):
+		return
+	var n := CCTV_CHANNELS.size()
+	if n <= 0:
+		return
+	var ci := posmod(ch_idx, n)
+	var ch: Dictionary = CCTV_CHANNELS[ci]
+	var pos: Vector3 = ch["pos"] as Vector3
+	var target: Vector3 = ch["target"] as Vector3
+	var base_basis := Transform3D(Basis.IDENTITY, pos).looking_at(target, Vector3.UP).basis
+	var yaw_rad := deg_to_rad(clampf(yaw_deg, -45.0, 45.0))
+	var pitch_rad := deg_to_rad(clampf(pitch_deg, -25.0, 20.0))
+	var final_basis := (Basis(Vector3.UP, -yaw_rad) * base_basis * Basis(Vector3.RIGHT, pitch_rad)).orthonormalized()
+	cam.cull_mask = 1
+	cam.global_transform = Transform3D(final_basis, pos)
+	cam.fov = 60.0 / clampf(zoom_mult, 1.0, 4.0)
+
+
+func _update_cctv_hero_camera() -> void:
+	_position_cctv_camera(_cam_hero, _active_cctv_idx, _cctv_yaw_deg, _cctv_pitch_deg, _cctv_zoom)
+
+
+func _sync_cctv_wall_selection_visuals() -> void:
+	for i: int in range(_cctv_tile_border_mats.size()):
+		var bmat := _cctv_tile_border_mats[i]
+		if bmat == null:
+			continue
+		if i == _active_cctv_idx:
+			bmat.albedo_color = Color(0.28, 0.94, 1.0)
+			bmat.emission = Color(0.20, 0.92, 1.0)
+			bmat.emission_energy_multiplier = 2.0
+		else:
+			bmat.albedo_color = Color(0.16, 0.22, 0.28)
+			bmat.emission_energy_multiplier = 0.0
+	if _cctv_hero_label != null and is_instance_valid(_cctv_hero_label) and _active_cctv_idx < CCTV_CHANNELS.size():
+		var ch: Dictionary = CCTV_CHANNELS[_active_cctv_idx]
+		_cctv_hero_label.text = "%s · %s · LIVE 24/7" % [str(ch["id"]), _vn_to_upper(str(ch["name"]))]
+
+
+func _tick_cctv_viewports(dt: float) -> void:
+	if _live_feed_paused or not is_inside_tree():
+		return
+	if _vp_hero != null and is_instance_valid(_vp_hero):
+		var hero_interval := CCTV_HERO_FULLSCREEN_INTERVAL if _cctv_fullscreen_active else CCTV_HERO_WALL_INTERVAL
+		_cctv_hero_accum += dt
+		if _cctv_hero_init_frames < 2 or _cctv_hero_accum >= hero_interval:
+			_cctv_hero_accum = 0.0
+			if _cctv_hero_init_frames < 2:
+				_cctv_hero_init_frames += 1
+			_update_cctv_hero_camera()
+			_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+	if _cctv_fullscreen_active or _vp_thumb == null or not is_instance_valid(_vp_thumb):
+		return
+
+	_cctv_thumb_accum += dt
+
+	if _thumb_pending_idx >= 0:
+		if _thumb_capture_wait_frames > 0:
+			_thumb_capture_wait_frames -= 1
+		else:
+			var idx := _thumb_pending_idx
+			_thumb_pending_idx = -1
+			if _thumb_warmup_done_count < CCTV_CHANNELS.size():
+				_thumb_warmup_done_count += 1
+			if not _is_headless and idx >= 0 and idx < _cctv_thumb_texs.size():
+				var vtex := _vp_thumb.get_texture()
+				if vtex != null:
+					var cap_img: Image = vtex.get_image()
+					if cap_img != null and not cap_img.is_empty():
+						if cap_img.get_width() == CCTV_THUMB_SIZE.x and cap_img.get_height() == CCTV_THUMB_SIZE.y:
+							var dst_tex := _cctv_thumb_texs[idx]
+							if dst_tex != null:
+								if cap_img.get_format() != dst_tex.get_format():
+									cap_img.convert(dst_tex.get_format())
+								dst_tex.update(cap_img)
+		return
+
+	var thumb_interval := CCTV_THUMB_WARMUP_INTERVAL if _thumb_warmup_done_count < CCTV_CHANNELS.size() else CCTV_THUMB_INTERVAL
+	if _cctv_thumb_accum >= thumb_interval:
+		_cctv_thumb_accum = 0.0
+		var next_ch := _thumb_scan_idx
+		_thumb_scan_idx = (_thumb_scan_idx + 1) % CCTV_CHANNELS.size()
+		_position_cctv_camera(_cam_thumb, next_ch, 0.0, 0.0, 1.0)
+		_vp_thumb.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_thumb_pending_idx = next_ch
+		_thumb_capture_wait_frames = 1
+
+
+# ==============================================================================
+# ZONE 4: SEAMLESS WALKABLE WEST WING ANNEX - "PHÒNG QUÂN LỰC"
+# ==============================================================================
+
+func _build_west_wing_personnel_annex() -> void:
+	var annex := Node3D.new()
+	annex.name = "WestWingPersonnelRoom"
+	add_child(annex)
+
+	var m_gold := WorldBuilderUtils.get_mat("gold")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_inox := WorldBuilderUtils.get_mat("stainless")
+	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
+
+	var ww_w := WW_MAX_X - WW_MIN_X # 10.0m (X in [-22.40 .. -12.40])
+	var ww_d := WW_MAX_Z - WW_MIN_Z # 9.5m  (Z in [-1.50 .. +8.00])
+	var ww_xc := (WW_MIN_X + WW_MAX_X) * 0.5 # -17.40
+	var ww_zc := (WW_MIN_Z + WW_MAX_Z) * 0.5 # +3.25
+	var wt := 0.40
+
+	# 1. Sealed Marble Floor, Ceiling & Walls: +X edge strictly ends at X_max = WW_MAX_X (-12.40) so NEVER coplanar with Main Hall WallWest (-12.00) or Floor/WallSouth!
+	var ww_shell_w := ww_w + wt # 10.40m spanning X in [-22.80 .. -12.40]
+	var ww_shell_xc := (WW_MIN_X - wt + WW_MAX_X) * 0.5 # -17.60
+	InteriorVisualUtils.add_box(annex, Vector3(ww_shell_xc, -0.20, ww_zc), Vector3(ww_shell_w, 0.40, ww_d + wt * 2.0), _m_floor_marble, true, false, "WW_Floor")
+	InteriorVisualUtils.add_box(annex, Vector3(ww_shell_xc, WW_H + 0.18, ww_zc), Vector3(ww_shell_w, 0.36, ww_d + wt * 2.0), _m_ceiling, true, false, "WW_Ceiling")
+
+	# Perimeter dark-slate floor border inlay + non-overlapping ceremonial runner from South West-Wing door (-14.60, +7.60) to archway threshold (-12.43)
+	InteriorVisualUtils.add_box(annex, Vector3(ww_xc, 0.006, WW_MIN_Z + 0.55), Vector3(ww_w - 0.5, 0.012, 0.42), _m_floor_border, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(ww_xc, 0.006, WW_MAX_Z - 0.55), Vector3(ww_w - 0.5, 0.012, 0.42), _m_floor_border, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(WW_MIN_X + 0.55, 0.006, ww_zc), Vector3(0.42, 0.012, ww_d - 1.2), _m_floor_border, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(-14.60, 0.008, 5.70), Vector3(2.20, 0.014, 4.10), _m_carpet, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(-12.965, 0.008, 5.70), Vector3(1.07, 0.014, 2.20), _m_carpet, false, false)
+
+	# 3 Exterior Perimeter Walls (East boundary X = -12.40 butts flush against shared WallWest with 2.70m archway!)
+	InteriorVisualUtils.add_box(annex, Vector3(ww_shell_xc, WW_H * 0.5, WW_MIN_Z - wt * 0.5), Vector3(ww_shell_w, WW_H, wt), _m_wall_cream, true, false, "WW_WallNorth")
+	InteriorVisualUtils.add_box(annex, Vector3(ww_shell_xc, WW_H * 0.5, WW_MAX_Z + wt * 0.5), Vector3(ww_shell_w, WW_H, wt), _m_wall_cream, true, false, "WW_WallSouth")
+	InteriorVisualUtils.add_box(annex, Vector3(WW_MIN_X - wt * 0.5, WW_H * 0.5, ww_zc), Vector3(wt, WW_H, ww_d + wt * 2.0), _m_wall_cream, true, false, "WW_WallWest")
+
+	# Mahogany Crown Molding, Recessed Ceiling LED Strips (0 extra lights!) & Wainscoting
+	InteriorVisualUtils.add_box(annex, Vector3(ww_xc, WW_H - 0.08, WW_MIN_Z + 0.06), Vector3(ww_w, 0.16, 0.12), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(ww_xc, WW_H - 0.08, WW_MAX_Z - 0.06), Vector3(ww_w, 0.16, 0.12), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(WW_MIN_X + 0.06, WW_H - 0.08, ww_zc), Vector3(0.12, 0.16, ww_d), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(WW_MAX_X - 0.06, WW_H - 0.08, ww_zc), Vector3(0.12, 0.16, ww_d), _m_mahogany, false, false)
+	for lx: float in [-19.60, -15.20]:
+		for lz: float in [0.85, 5.45]:
+			InteriorVisualUtils.add_box(annex, Vector3(lx, WW_H - 0.04, lz), Vector3(2.20, 0.05, 0.72), _m_mahogany, false, false)
+			InteriorVisualUtils.add_box(annex, Vector3(lx, WW_H - 0.06, lz), Vector3(2.00, 0.035, 0.56), _m_led_white, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(ww_xc, 0.68, WW_MIN_Z + 0.035), Vector3(ww_w, 1.36, 0.07), _m_wainscot, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(ww_xc, 0.68, WW_MAX_Z - 0.035), Vector3(ww_w, 1.36, 0.07), _m_wainscot, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(WW_MIN_X + 0.035, 0.68, ww_zc), Vector3(0.07, 1.36, ww_d), _m_wainscot, false, false)
+	# East wall wainscoting inside West Wing (split cleanly around archway Z[+4.35..+7.05]!)
+	var east_wain_n := ARCH_Z_MIN - WW_MIN_Z
+	InteriorVisualUtils.add_box(annex, Vector3(WW_MAX_X - 0.035, 0.68, (WW_MIN_Z + ARCH_Z_MIN) * 0.5), Vector3(0.07, 1.36, east_wain_n), _m_wainscot, false, false)
+	var east_wain_s := WW_MAX_Z - ARCH_Z_MAX
+	InteriorVisualUtils.add_box(annex, Vector3(WW_MAX_X - 0.035, 0.68, (ARCH_Z_MAX + WW_MAX_Z) * 0.5), Vector3(0.07, 1.36, east_wain_s), _m_wainscot, false, false)
+
+	# 2. South Scenic Window (-19.50, 2.25, +8.0) & West Wing South Exterior Door (-14.60, 0.0, +7.92)
+	InteriorVisualUtils.add_scenic_window(
+		annex,
+		Vector3(-19.50, 2.25, WW_MAX_Z),
+		PI,
+		2.60,
+		1.65,
+		Color(0.68, 0.14, 0.14),
+		1,
+		true,
+		true,
+		true,
+		_m_mahogany
+	)
+
+	var ww_exit := Node3D.new()
+	ww_exit.name = "WestWingSouthExitDoor"
+	ww_exit.position = Vector3(-14.60, 0.0, WW_MAX_Z - 0.08)
+	annex.add_child(ww_exit)
+	InteriorVisualUtils.add_box(ww_exit, Vector3(0.0, 1.40, 0.0), Vector3(2.20, 2.80, 0.16), _m_mahogany, false, false)
+	InteriorVisualUtils.add_box(ww_exit, Vector3(-0.48, 1.30, -0.05), Vector3(0.92, 2.56, 0.08), _m_wainscot, false, false)
+	InteriorVisualUtils.add_box(ww_exit, Vector3( 0.48, 1.30, -0.05), Vector3(0.92, 2.56, 0.08), _m_wainscot, false, false)
+	InteriorVisualUtils.add_box(ww_exit, Vector3(-0.10, 1.14, -0.11), Vector3(0.05, 0.24, 0.05), m_gold, false, false)
+	InteriorVisualUtils.add_box(ww_exit, Vector3( 0.10, 1.14, -0.11), Vector3(0.05, 0.24, 0.05), m_gold, false, false)
+	InteriorVisualUtils.add_box(ww_exit, Vector3(0.0, 2.98, -0.06), Vector3(1.68, 0.24, 0.05), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(ww_exit, Vector3(0.0, 2.98, -0.04), Vector3(1.74, 0.28, 0.04), m_gold, false, false)
+	var exit_lbl := Label3D.new()
+	exit_lbl.name = "WestWingExitDoorSign"
+	exit_lbl.position = Vector3(0.0, 2.98, -0.105)
+	exit_lbl.rotation.y = PI
+	exit_lbl.text = "LỐI RA CÁNH TÂY"
+	exit_lbl.font_size = 18
+	exit_lbl.pixel_size = 0.0024
+	exit_lbl.outline_size = 4
+	exit_lbl.modulate = Color(1.0, 0.90, 0.34)
+	exit_lbl.outline_modulate = Color(0.24, 0.04, 0.04)
+	exit_lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	exit_lbl.set_meta("no_batch", true)
+	ww_exit.add_child(exit_lbl)
+
+	# 3. North Wall Illuminated "Bảng Sơ Đồ Tổ Chức & Biên Chế Quân Số Đảo Trường Sa" (5.4m x 2.1m at (-17.40, 2.45, -1.34))
+	InteriorVisualUtils.add_box(annex, Vector3(-17.40, 2.45, -1.43), Vector3(5.64, 2.32, 0.10), _m_console_dark, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(-17.40, 3.63, -1.38), Vector3(5.72, 0.09, 0.14), m_gold, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(-17.40, 1.27, -1.38), Vector3(5.72, 0.09, 0.14), m_gold, false, false)
+	InteriorVisualUtils.add_box(annex, Vector3(-17.40, 3.54, -1.33), Vector3(5.34, 0.03, 0.04), _m_led_white, false, false)
+
+	_bg_personnel = _build_personnel_board_template()
+	_img_personnel = Image.create(PERSONNEL_BOARD_W, PERSONNEL_BOARD_H, false, Image.FORMAT_RGBA8)
+	_img_personnel.blit_rect(_bg_personnel, Rect2i(0, 0, PERSONNEL_BOARD_W, PERSONNEL_BOARD_H), Vector2i.ZERO)
+	_tex_personnel = ImageTexture.create_from_image(_img_personnel)
+	_mat_personnel = _make_live_screen_mat(_tex_personnel)
+
+	var p_qm := QuadMesh.new()
+	p_qm.size = Vector2(5.40, 2.10)
+	p_qm.material = _mat_personnel
+	var p_mi := MeshInstance3D.new()
+	p_mi.name = "PersonnelOrgChartBoard"
+	p_mi.mesh = p_qm
+	p_mi.position = Vector3(-17.40, 2.45, -1.34)
+	p_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p_mi.set_meta("no_batch", true)
+	annex.add_child(p_mi)
+	_mesh_personnel = p_mi
+
+	# 4. West Wall (X = -22.05): 4 Steel/Mahogany "Tủ Hồ Sơ Cán Bộ - Chiến Sĩ" with Brass Label Plates
+	var cab_zs: Array[float] = [-0.20, 1.50, 3.20, 4.90]
+	var cab_tags: Array[String] = ["HỒ SƠ SĨ QUAN", "HỒ SƠ QNCN", "HỒ SƠ HSQ - CS", "QUYẾT ĐỊNH THĂNG HÀM"]
+	for ci: int in range(cab_zs.size()):
+		var cz: float = cab_zs[ci]
+		var cab := Node3D.new()
+		cab.name = "PersonnelFileCabinet_%d" % (ci + 1)
+		cab.position = Vector3(-22.05, 0.0, cz)
+		annex.add_child(cab)
+		InteriorVisualUtils.add_box(cab, Vector3(0.0, 1.10, 0.0), Vector3(0.64, 2.20, 1.32), m_steel, true, false)
+		InteriorVisualUtils.add_box(cab, Vector3(0.02, 2.22, 0.0), Vector3(0.68, 0.06, 1.38), _m_mahogany, false, false)
+		# 4 recessed drawer panels + stainless pull handles
+		for dr: int in range(4):
+			var dy := 0.30 + float(dr) * 0.46
+			InteriorVisualUtils.add_box(cab, Vector3(0.325, dy, 0.0), Vector3(0.03, 0.40, 1.18), _m_wainscot if (ci % 2 == 0) else _m_console_dark, false, false)
+			InteriorVisualUtils.add_box(cab, Vector3(0.355, dy + 0.02, 0.0), Vector3(0.03, 0.035, 0.24), m_inox, false, false)
+			InteriorVisualUtils.add_box(cab, Vector3(0.348, dy + 0.11, 0.0), Vector3(0.015, 0.06, 0.18), m_gold, false, false)
+		# Top brass category label plate
+		InteriorVisualUtils.add_box(cab, Vector3(0.335, 2.04, 0.0), Vector3(0.025, 0.14, 0.88), m_gold, false, false)
+		var clbl := Label3D.new()
+		clbl.position = Vector3(0.358, 2.04, 0.0)
+		clbl.rotation.y = PI * 0.5
+		clbl.text = cab_tags[ci]
+		clbl.font_size = 14
+		clbl.pixel_size = 0.0019
+		clbl.outline_size = 2
+		clbl.modulate = Color(0.14, 0.06, 0.04)
+		clbl.outline_modulate = Color(0.98, 0.86, 0.36)
+		clbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		clbl.set_meta("no_batch", true)
+		cab.add_child(clbl)
+
+	# 5. Center-North "Bàn Làm Việc Phòng Quân Lực" (-17.40, 0.0, +1.85) (2.60m x 1.10m) + Executive & 2 Visitor Chairs
+	var pdesk := Node3D.new()
+	pdesk.name = "PersonnelAdminDesk"
+	pdesk.position = Vector3(-17.40, 0.0, 1.85)
+	annex.add_child(pdesk)
+	InteriorVisualUtils.add_box(pdesk, Vector3(-0.96, 0.39, 0.0), Vector3(0.62, 0.78, 1.02), _m_mahogany, true, false)
+	InteriorVisualUtils.add_box(pdesk, Vector3( 0.96, 0.39, 0.0), Vector3(0.62, 0.78, 1.02), _m_mahogany, true, false)
+	InteriorVisualUtils.add_box(pdesk, Vector3(0.0, 0.42, 0.44), Vector3(1.36, 0.72, 0.08), _m_wainscot, true, false)
+	InteriorVisualUtils.add_box(pdesk, Vector3(0.0, 0.81, 0.0), Vector3(2.60, 0.06, 1.10), _m_mahogany, true, false, "PersonnelDeskTop")
+	# Dual monitors angled toward officer seated on North side (Z = +0.75 facing South +Z)
+	for mx: float in [-0.46, 0.38]:
+		var mon := Node3D.new()
+		mon.position = Vector3(mx, 1.10, 0.22)
+		mon.rotation.y = PI + (0.14 if mx < 0.0 else -0.14)
+		pdesk.add_child(mon)
+		InteriorVisualUtils.add_box(mon, Vector3(0.0, -0.22, -0.02), Vector3(0.10, 0.14, 0.10), m_steel, false, false)
+		InteriorVisualUtils.add_box(mon, Vector3(0.0, 0.0, 0.0), Vector3(0.68, 0.42, 0.05), _m_console_dark, false, false)
+		InteriorVisualUtils.add_box(mon, Vector3(0.0, 0.0, 0.030), Vector3(0.62, 0.36, 0.015), _m_screen_cyan if mx < 0.0 else _m_screen_emerald, false, false)
+	# Keyboard facing North toward officer
+	InteriorVisualUtils.add_box(pdesk, Vector3(-0.04, 0.855, -0.24), Vector3(0.56, 0.025, 0.20), m_dark, false, false)
+	# Red-bound Personnel Roster Ledger (Sổ Quân Số) + Brass Official Stamp Box + Secure Desk Telephone
+	InteriorVisualUtils.add_box(pdesk, Vector3(-0.96, 0.86, -0.14), Vector3(0.36, 0.042, 0.46), _m_velvet_red, false, false)
+	InteriorVisualUtils.add_box(pdesk, Vector3(-0.96, 0.885, -0.14), Vector3(0.30, 0.012, 0.40), m_white, false, false)
+	InteriorVisualUtils.add_box(pdesk, Vector3(0.92, 0.875, -0.22), Vector3(0.18, 0.07, 0.14), m_gold, false, false)
+	InteriorVisualUtils.add_cyl(pdesk, Vector3(0.76, 0.89, -0.20), 0.026, 0.032, 0.09, _m_velvet_red, false, false, 8)
+	InteriorVisualUtils.add_box(pdesk, Vector3(1.02, 0.89, 0.24), Vector3(0.22, 0.09, 0.22), m_dark, false, false)
+	InteriorVisualUtils.add_box(pdesk, Vector3(1.02, 0.95, 0.24), Vector3(0.07, 0.045, 0.24), _m_hotline_red, false, false)
+	# Brass desk nameplate facing visitors (+Z)
+	InteriorVisualUtils.add_box(pdesk, Vector3(0.0, 0.885, 0.46), Vector3(0.72, 0.11, 0.06), m_gold, false, false)
+
+	# Officer chair (North of desk at (-17.40, 0.0, +0.75) facing South +Z -> rot_y = PI) + 2 Visitor chairs (facing North -Z -> rot_y = 0.0)
+	_add_leather_chair(Vector3(-17.40, 0.0, 0.75), PI)
+	_add_leather_chair(Vector3(-18.30, 0.0, 3.10), 0.0)
+	_add_leather_chair(Vector3(-16.50, 0.0, 3.10), 0.0)
+
+	# Framed National Flag accent on East wall of West Wing + Potted Greenery
+	InteriorVisualUtils.add_framed_artwork(annex, Vector3(WW_MAX_X - 0.06, 2.55, 1.40), -PI * 0.5, Vector2(2.40, 1.50), "vn_flag.png", m_gold, 0.08)
+	InteriorVisualUtils.add_potted_plant(annex, Vector3(-16.25, 0.0, 7.20), 0.96)
+	InteriorVisualUtils.add_potted_plant(annex, Vector3(-21.25, 0.0, -0.75), 0.96)
+
+
+func _build_personnel_board_template() -> Image:
+	var img := Image.create(PERSONNEL_BOARD_W, PERSONNEL_BOARD_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.04, 0.09, 0.15, 1.0))
+	img.fill_rect(Rect2i(0, 0, PERSONNEL_BOARD_W, 34), Color(0.58, 0.09, 0.10, 1.0))
+	img.fill_rect(Rect2i(0, 34, PERSONNEL_BOARD_W, 3), Color(0.96, 0.80, 0.24, 1.0))
+	_draw_text(img, "SƠ ĐỒ TỔ CHỨC & BIÊN CHẾ QUÂN SỐ TRƯỜNG SA", 16, 12, 2, Color(1.0, 0.92, 0.54, 1.0))
+	# Column split: Left = Unit Headcounts (X[12..282]), Right = Rank Distribution (X[294..500])
+	img.fill_rect(Rect2i(286, 44, 2, PERSONNEL_BOARD_H - 76), Color(0.22, 0.54, 0.72, 1.0))
+	img.fill_rect(Rect2i(10, PERSONNEL_BOARD_H - 28, PERSONNEL_BOARD_W - 20, 1), Color(0.86, 0.70, 0.24, 1.0))
+	_draw_rect_outline(img, 2, 2, PERSONNEL_BOARD_W - 4, PERSONNEL_BOARD_H - 4, Color(0.92, 0.76, 0.24, 1.0))
+	return img
+
+
+func refresh_personnel_org_board() -> void:
+	if _img_personnel == null or _bg_personnel == null or _tex_personnel == null:
+		return
+	_img_personnel.blit_rect(_bg_personnel, Rect2i(0, 0, PERSONNEL_BOARD_W, PERSONNEL_BOARD_H), Vector2i.ZERO)
+
+	var total_mil := 0
+	var total_civ := 0
+	var cnt_hq := 0
+	var cnt_marine := 0
+	var cnt_air_rad := 0
+	var cnt_navy := 0
+	var cnt_med_log := 0
+
+	var r_field := 0  # Tá (Thiếu tá -> Đại tá)
+	var r_comp := 0   # Úy (Thiếu úy -> Đại úy)
+	var r_nco := 0    # Hạ sĩ quan (Hạ sĩ -> Thượng sĩ)
+	var r_sold := 0   # Chiến sĩ (Binh nhì / Binh nhất)
+
+	var tree := get_tree()
+	if tree != null:
+		for npc in tree.get_nodes_in_group("island_npcs"):
+			if npc != null and is_instance_valid(npc) and not bool(npc.get("is_military")):
+				total_civ += 1
+
+	# Primary canonical source: IslandCommandManager.get_personnel_summary() (exact 48 managed island troops matching Tablet!)
+	var used_mgr_summary := false
+	if _cmd_mgr != null and is_instance_valid(_cmd_mgr) and _cmd_mgr.has_method("get_personnel_summary"):
+		var raw_sum: Variant = _cmd_mgr.call("get_personnel_summary")
+		if raw_sum is Dictionary:
+			var sm := raw_sum as Dictionary
+			var sm_total := int(sm.get("total", 0))
+			if sm_total > 0:
+				used_mgr_summary = true
+				total_mil = sm_total
+				r_field = int(sm.get("field_officers", 0))
+				r_comp = int(sm.get("company_officers", 0))
+				r_nco = int(sm.get("ncos", 0))
+				r_sold = int(sm.get("soldiers", 0))
+				var ub_v: Variant = sm.get("unit_breakdown", {})
+				if ub_v is Dictionary:
+					var ub := ub_v as Dictionary
+					cnt_hq = int(ub.get("hq", 0)) + int(ub.get("guard", 0))
+					cnt_marine = int(ub.get("marine", 0))
+					cnt_air_rad = int(ub.get("radar", 0)) + int(ub.get("uav", 0)) + int(ub.get("aviation", 0))
+					cnt_med_log = int(ub.get("medical", 0))
+					cnt_navy = maxi(0, total_mil - (cnt_hq + cnt_marine + cnt_air_rad + cnt_med_log))
+
+	if not used_mgr_summary and tree != null:
+		var npcs := tree.get_nodes_in_group("island_npcs")
+		for npc in npcs:
+			if npc == null or not is_instance_valid(npc) or not bool(npc.get("is_military")):
+				continue
+			var grp := str(npc.get("faction_group"))
+			var nname := str(npc.get("display_name"))
+			var nrole := str(npc.get("role_title"))
+			var rcode := str(npc.get("rank_code")) if npc.get("rank_code") != null else ""
+			total_mil += 1
+			if grp in ["hq_guard", "military"] or nrole.contains("Sở Chỉ Huy") or nrole.contains("Tham mưu") or nrole.contains("Chính"):
+				cnt_hq += 1
+			elif grp == "marine" or nrole.contains("HQĐB") or nrole.contains("147"):
+				cnt_marine += 1
+			elif grp in ["radar", "aviation", "uav"] or nrole.contains("Radar") or nrole.contains("UAV") or nrole.contains("Không"):
+				cnt_air_rad += 1
+			elif grp in ["medical"] or nrole.contains("Quân y") or nrole.contains("Hậu cần") or nrole.contains("Bác sĩ"):
+				cnt_med_log += 1
+			else:
+				cnt_navy += 1
+
+			if rcode in ["thieu_ta", "trung_ta", "thuong_ta", "dai_ta"] or nname.contains("tá") or nname.contains("Tá") or nname.contains("tướng") or nname.contains("Tướng"):
+				r_field += 1
+			elif rcode in ["thieu_uy", "trung_uy", "thuong_uy", "dai_uy"] or nname.contains("úy") or nname.contains("Úy") or nname.contains("uý") or nname.contains("Uý"):
+				r_comp += 1
+			elif rcode in ["ha_si", "trung_si", "thuong_si"] or nname.contains("sĩ") or nname.contains("Sĩ"):
+				r_nco += 1
+			else:
+				r_sold += 1
+
+	if total_mil <= 0:
+		# Verified 48-troop managed island garrison baseline before world NPCs register
+		cnt_hq = 10
+		cnt_marine = 14
+		cnt_air_rad = 10
+		cnt_navy = 6
+		cnt_med_log = 8
+		total_mil = 48
+		r_field = 6
+		r_comp = 16
+		r_nco = 16
+		r_sold = 10
+	if total_civ <= 0:
+		total_civ = 47
+
+	# Left Column: Unit Headcounts
+	_draw_text(_img_personnel, "BIÊN CHẾ CÁC ĐƠN VỊ", 14, 46, 2, Color(0.46, 0.96, 1.0, 1.0))
+	var units: Array[Array] = [
+		["SỞ CHỈ HUY & VỆ BINH", cnt_hq, Color(1.0, 0.88, 0.36, 1.0)],
+		["LỮ ĐOÀN HQĐB 147", cnt_marine, Color(0.40, 0.96, 0.56, 1.0)],
+		["PK-KQ · RADAR · UAV", cnt_air_rad, Color(0.42, 0.92, 1.0, 1.0)],
+		["HẢI QUÂN · TÀU NGẦM", cnt_navy, Color(0.56, 0.84, 1.0, 1.0)],
+		["QUÂN Y · HẬU CẦN", cnt_med_log, Color(0.86, 0.94, 0.78, 1.0)],
+	]
+	for ui: int in range(units.size()):
+		var uy := 72 + ui * 29
+		var u_lbl := str(units[ui][0])
+		var u_cnt := int(units[ui][1])
+		var u_col: Color = units[ui][2] as Color
+		_draw_text(_img_personnel, u_lbl, 14, uy, 1, Color(0.90, 0.96, 1.0, 1.0))
+		_draw_text(_img_personnel, "%02d" % u_cnt, 250, uy, 1, u_col)
+		var bar_w := clampi(u_cnt * 11, 12, 224)
+		_img_personnel.fill_rect(Rect2i(14, uy + 11, 226, 7), Color(0.08, 0.16, 0.24, 1.0))
+		_img_personnel.fill_rect(Rect2i(14, uy + 11, bar_w, 7), u_col)
+
+	# Right Column: Rank Distribution
+	_draw_text(_img_personnel, "CƠ CẤU CẤP BẬC", 298, 46, 2, Color(1.0, 0.86, 0.36, 1.0))
+	var ranks: Array[Array] = [
+		["CẤP TÁ", r_field, Color(1.0, 0.84, 0.24, 1.0)],
+		["CẤP ÚY", r_comp, Color(0.42, 0.94, 1.0, 1.0)],
+		["HẠ SĨ QUAN", r_nco, Color(0.38, 0.96, 0.56, 1.0)],
+		["CHIẾN SĨ", r_sold, Color(0.82, 0.90, 1.0, 1.0)],
+	]
+	for ri: int in range(ranks.size()):
+		var ry := 76 + ri * 34
+		var r_lbl := str(ranks[ri][0])
+		var r_cnt := int(ranks[ri][1])
+		var r_col: Color = ranks[ri][2] as Color
+		_draw_text(_img_personnel, "%s: %02d" % [r_lbl, r_cnt], 298, ry, 1, r_col)
+		var rbar := clampi(r_cnt * 8, 10, 192)
+		_img_personnel.fill_rect(Rect2i(298, ry + 12, 194, 9), Color(0.08, 0.16, 0.24, 1.0))
+		_img_personnel.fill_rect(Rect2i(298, ry + 12, rbar, 9), r_col)
+
+	var footer := "QUÂN SỐ: %d QUÂN NHÂN (+24 KÍP TÀU/ĐÀI) | %d DÂN CƯ · SSCĐ 100%%" % [total_mil, total_civ]
+	_draw_text(_img_personnel, footer, 14, PERSONNEL_BOARD_H - 19, 1, Color(1.0, 0.92, 0.54, 1.0))
+	_tex_personnel.update(_img_personnel)
+
+
 func _register_hq_activity_slots_and_interactables() -> void:
-	# 6 Primary Named ActivitySlots matching living_island_ai.gd 1:1 (exact seat_height = 0.50 or 0.0!)
+	# Primary Named ActivitySlots matching living_island_ai.gd 1:1 (exact seat_height = 0.50 or 0.0!)
 	# 1. Tham Mưu Trưởng (cmd_cos) standing/briefing at the North rim of the 3D Sandtable
 	_register_slot("briefing_1", "examine_med", Vector3(0.0, 0.0, -2.78), PI, 0.0)
 	# 2. Chính Trị Viên (cmd_pol) seated at East Command Briefing chair facing Sandtable
 	_register_slot("briefing_2", "sit_talk", Vector3(4.22, 0.0, -0.35), PI * 0.5, 0.50)
 	# 3. Sĩ Quan Trực Hạm Đội (cmd_ops) seated typing at Fleet Ops Console
 	_register_slot("briefing_3", "type_console", Vector3(-9.25, 0.0, 0.55), PI * 0.5, 0.50)
-	# 4. Sĩ Quan Không Phận & UAV (av_1) seated typing at Airspace/UAV Recon Console
-	_register_slot("briefing_4", "type_console", Vector3(-9.25, 0.0, 5.65), PI * 0.5, 0.50)
+	# 4. Sĩ Quan Phòng Quân Lực (West Wing Annex) seated at Personnel Admin Desk facing South (+Z -> rot_y = PI!)
+	_register_slot("hq_personnel_slot", "type_console", Vector3(-17.40, 0.0, 0.75), PI, 0.50)
 	# 5. Chiến Sĩ Thông Tin Điện Đài (hq_comms) seated operating HF/VHF DK1 Radio Station
 	_register_slot("hq_radio_slot", "type_console", Vector3(-9.25, 0.0, 3.10), PI * 0.5, 0.50)
 	# 6. Chiến Sĩ Văn Thư / Phục Vụ (hq_aide) standing at Logistics Desk & Tea Service
@@ -1273,11 +2363,14 @@ func _register_hq_activity_slots_and_interactables() -> void:
 	_register_slot("briefing_south_l", "sit_talk", Vector3(-1.70, 0.0, 2.38), 0.0, 0.50)
 	_register_slot("briefing_south_r", "sit_talk", Vector3( 1.70, 0.0, 2.38), 0.0, 0.50)
 
-	# 4 Room Activity Interactables (in addition to exit_to_island & portal:commander_office!)
+	# Room Activity Interactables (in addition to Main Hall exit_to_island & portal:commander_office!)
 	_register_interactable("inspect_sandtable", "[E] Quan sát Sa bàn 3D Quần đảo Trường Sa", Vector3(0.0, 1.05, -0.35), 4.4)
 	_register_interactable("hq_staff_briefing", "[E] Nghe Báo Cáo Tổng Hợp Từ Ban Tham Mưu", Vector3(0.0, 1.15, -2.75), 3.0)
 	_register_interactable("hq_dk1_radio", "[E] Liên Lạc Radio Nhà Giàn DK1/15", Vector3(-8.65, 1.15, 3.10), 3.2)
 	_register_interactable("hq_tactical_board", "[E] Bàn Tác Chiến C4ISR (Gói Tin Hầm P5 & Phát Lệnh)", Vector3(0.0, 1.35, -5.85), 3.6)
+	_register_interactable("hq_cctv_console", "[E] Mở Bảng Điều Khiển Camera An Ninh 24/7", Vector3(7.00, 1.15, 5.15), 3.0)
+	_register_interactable("hq_personnel_desk", "[E] Bàn Phòng Quân Lực - Quản Lý Quân Số & Thăng Hàm", Vector3(-17.40, 1.15, 2.65), 3.0)
+	_register_interactable("exit_to_island_west", "[E] Ra Ngoài Đảo (Cánh Tây Sở Chỉ Huy)", Vector3(-14.60, 1.20, 7.20), 3.0)
 
 
 # ==============================================================================

@@ -2154,6 +2154,10 @@ func _attach_subviewport_screen(
 	vp.disable_3d = true
 	vp.transparent_bg = false
 	vp.gui_disable_input = true
+	vp.positional_shadow_atlas_size = 0
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.msaa_2d = Viewport.MSAA_DISABLED
+	vp.use_occlusion_culling = false
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_room_root.add_child(vp)
 

@@ -100,6 +100,12 @@ var _wav_attitude_thruster: AudioStreamWAV = null
 var _wav_ramjet_ignition: AudioStreamWAV = null
 var _wav_radar_lock: AudioStreamWAV = null
 var _wav_missile_explosion: AudioStreamWAV = null
+var _wav_dog_bark: AudioStreamWAV = null
+var _wav_dog_whimper: AudioStreamWAV = null
+var _wav_family_affection_chime: AudioStreamWAV = null
+var _wav_promotion_fanfare: AudioStreamWAV = null
+var _wav_cctv_switch: AudioStreamWAV = null
+var _wav_sleep_night_crickets: AudioStreamWAV = null
 
 # Lazy 5-Movement Heroic Symphonic Soundtrack & Cinematic Stingers (0 MB at startup, 0 MB after stop!)
 var _cinematic_wavs: Array[AudioStreamWAV] = [null, null, null, null, null]
@@ -271,6 +277,12 @@ func _exit_tree() -> void:
 	_wav_ramjet_ignition = null
 	_wav_radar_lock = null
 	_wav_missile_explosion = null
+	_wav_dog_bark = null
+	_wav_dog_whimper = null
+	_wav_family_affection_chime = null
+	_wav_promotion_fanfare = null
+	_wav_cctv_switch = null
+	_wav_sleep_night_crickets = null
 
 
 func _build_audio_players() -> void:
@@ -413,6 +425,12 @@ func _synthesize_all_streams() -> void:
 	_wav_ramjet_ignition = _gen_ramjet_ignition_wav(2.40)
 	_wav_radar_lock = _gen_radar_lock_tone_wav(0.38)
 	_wav_missile_explosion = _gen_missile_explosion_wav(2.10)
+	_wav_dog_bark = _gen_dog_bark_wav()
+	_wav_dog_whimper = _gen_dog_whimper_wav()
+	_wav_family_affection_chime = _gen_family_affection_chime_wav()
+	_wav_promotion_fanfare = _gen_promotion_fanfare_wav()
+	_wav_cctv_switch = _gen_cctv_switch_wav()
+	_wav_sleep_night_crickets = _gen_sleep_night_crickets_wav()
 
 
 func _start_ambient_loops() -> void:
@@ -1071,6 +1089,57 @@ func play_volleyball_hit(world_pos: Vector3 = Vector3.ZERO) -> void:
 				return
 			gain_db = lerpf(-8.5, -28.0, clampf((dist - 5.0) / 43.0, 0.0, 1.0))
 	_play_cue(_wav_volleyball_hit, gain_db, true, _step_rng.randf_range(0.94, 1.07))
+
+
+func play_dog_bark(world_pos: Vector3 = Vector3.INF) -> void:
+	if _wav_dog_bark == null or _is_headless:
+		return
+	var gain_db := -8.0
+	if world_pos != Vector3.INF and world_pos.is_finite():
+		var dist := _get_listener_pos().distance_to(world_pos)
+		if dist > 45.0:
+			return
+		gain_db = lerpf(-6.5, -28.0, clampf((dist - 4.0) / 41.0, 0.0, 1.0))
+	_play_cue(_wav_dog_bark, gain_db, true, _step_rng.randf_range(0.94, 1.08))
+
+
+func play_dog_whimper(world_pos: Vector3 = Vector3.INF) -> void:
+	if _wav_dog_whimper == null or _is_headless:
+		return
+	var gain_db := -10.0
+	if world_pos != Vector3.INF and world_pos.is_finite():
+		var dist := _get_listener_pos().distance_to(world_pos)
+		if dist > 45.0:
+			return
+		gain_db = lerpf(-8.5, -30.0, clampf((dist - 4.0) / 41.0, 0.0, 1.0))
+	_play_cue(_wav_dog_whimper, gain_db, true, _step_rng.randf_range(0.96, 1.06))
+
+
+func play_family_affection_chime() -> void:
+	if _wav_family_affection_chime == null or _is_headless:
+		return
+	_play_cue(_wav_family_affection_chime, -9.5, true, 1.0)
+
+
+func play_promotion_fanfare() -> void:
+	if _wav_promotion_fanfare == null or _is_headless:
+		return
+	_play_cue(_wav_promotion_fanfare, -4.5, false, 1.0)
+
+
+func play_cctv_switch() -> void:
+	if _wav_cctv_switch == null or _ui_sfx_player == null or _is_headless:
+		return
+	_ui_sfx_player.stream = _wav_cctv_switch
+	_ui_sfx_player.pitch_scale = _step_rng.randf_range(0.97, 1.03)
+	_ui_sfx_player.volume_db = -11.0
+	_ui_sfx_player.play()
+
+
+func play_sleep_night_crickets() -> void:
+	if _wav_sleep_night_crickets == null or _is_headless:
+		return
+	_play_cue(_wav_sleep_night_crickets, -12.0, true, 1.0)
 
 
 # ==============================================================================
@@ -4214,3 +4283,338 @@ func _gen_cine_finale_hit() -> AudioStreamWAV:
 		buf[i] = clampf(tanh(acc * 1.18) * 0.84, -0.88, 0.88)
 
 	return _pack_cine_stinger_2x(buf)
+
+
+# ==============================================================================
+# V8.2.0 PROCEDURAL CUES (DOG BARK/WHIMPER, FAMILY CHIME, PROMOTION, CCTV, LULLABY)
+# ==============================================================================
+func _gen_dog_bark_wav() -> AudioStreamWAV:
+	# Crisp 2-burst Vietnamese island dog bark (420->210 Hz glottal pulse + 650/1350 Hz formants)
+	var dur := 0.56
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 82001
+
+	# 2-pole vocal tract formant resonators: F1 = 650 Hz (BW 190 Hz), F2 = 1350 Hz (BW 280 Hz)
+	var r1 := exp(-PI * 190.0 * dt)
+	var w1 := TAU * 650.0 * dt
+	var a11 := -2.0 * r1 * cos(w1)
+	var a12 := r1 * r1
+	var g1 := (1.0 - r1) * sin(w1) * 1.9
+
+	var r2 := exp(-PI * 280.0 * dt)
+	var w2 := TAU * 1350.0 * dt
+	var a21 := -2.0 * r2 * cos(w2)
+	var a22 := r2 * r2
+	var g2 := (1.0 - r2) * sin(w2) * 1.4
+
+	var f1_y1 := 0.0
+	var f1_y2 := 0.0
+	var f2_y1 := 0.0
+	var f2_y2 := 0.0
+	var ph := 0.0
+	var breath_lp := 0.0
+
+	var bursts: Array[Vector3] = [
+		Vector3(0.012, 0.165, 1.00), # start_sec, length_sec, amp
+		Vector3(0.245, 0.210, 0.94),
+	]
+
+	for i in range(n):
+		var t := float(i) * dt
+		var exc := 0.0
+		for bi in range(bursts.size()):
+			var b := bursts[bi]
+			var lt := t - b.x
+			if lt >= 0.0 and lt < b.y:
+				var u := lt / b.y
+				# Sharp glottal rise then crisp chesty release
+				var env := minf(lt / 0.011, 1.0) * pow(maxf(0.0, 1.0 - u), 1.35) * b.z
+				var f_start := 420.0 if bi == 0 else 438.0
+				var f_end := 210.0 if bi == 0 else 204.0
+				var f0 := lerpf(f_start, f_end, pow(u, 0.68))
+				ph = fmod(ph + f0 * dt, 1.0)
+				# Asymmetric glottal pulse with subtle chesty subharmonic rasp
+				var glottal := sin(TAU * ph) * 0.56 + sin(TAU * 2.0 * ph) * 0.34 + sin(TAU * 3.0 * ph) * 0.22 + sin(TAU * 4.0 * ph) * 0.12
+				if ph < 0.28:
+					glottal += (0.28 - ph) * 1.45
+				var noise_w := rng.randf_range(-1.0, 1.0)
+				breath_lp += (noise_w - breath_lp) * 0.32
+				var attack_chuff := exp(-lt * 42.0) * breath_lp * 0.65
+				exc += (glottal * 0.85 + attack_chuff + breath_lp * 0.16) * env
+
+		var y1 := g1 * exc - a11 * f1_y1 - a12 * f1_y2
+		f1_y2 = f1_y1
+		f1_y1 = y1
+		var y2 := g2 * exc - a21 * f2_y1 - a22 * f2_y2
+		f2_y2 = f2_y1
+		f2_y1 = y2
+
+		var tail_fade := minf((dur - t) / 0.035, 1.0)
+		var mix := (y1 * 0.88 + y2 * 0.62 + exc * 0.14) * tail_fade
+		out[i] = clampf(tanh(mix * 1.28) * 0.86, -0.90, 0.90)
+
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_dog_whimper_wav() -> AudioStreamWAV:
+	# Gentle affectionate happy whimper/pant glide (580->880->620 Hz soft vibrato)
+	var dur := 0.72
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 82002
+	var ph := 0.0
+	var lp_hi := 0.0
+	var lp_lo := 0.0
+
+	for i in range(n):
+		var t := float(i) * dt
+		var acc := 0.0
+
+		# Soft rising-then-falling affectionate whimper contour (0.02..0.46s)
+		if t >= 0.02 and t < 0.46:
+			var u := (t - 0.02) / 0.44
+			var freq: float
+			if u < 0.48:
+				var u1 := u / 0.48
+				freq = lerpf(580.0, 880.0, 0.5 - 0.5 * cos(PI * u1))
+			else:
+				var u2 := (u - 0.48) / 0.52
+				freq = lerpf(880.0, 620.0, 0.5 - 0.5 * cos(PI * u2))
+			# Soft affectionate vibrato
+			freq += sin(TAU * 6.8 * t) * 14.0 * sin(PI * u)
+			ph += TAU * freq * dt
+			var env := minf((t - 0.02) / 0.055, 1.0) * minf((0.46 - t) / 0.095, 1.0)
+			var voice := sin(ph) * 0.66 + sin(ph * 2.0) * 0.22 + sin(ph * 3.0) * 0.07
+			acc += voice * env * 0.62
+
+		# Gentle happy breathy pant puff (0.48..0.68s)
+		if t >= 0.48 and t < 0.68:
+			var pu := (t - 0.48) / 0.20
+			var p_env := sin(PI * pu) * 0.26
+			var w := rng.randf_range(-1.0, 1.0)
+			lp_hi += (w - lp_hi) * 0.38
+			lp_lo += (w - lp_lo) * 0.11
+			acc += (lp_hi - lp_lo) * p_env
+
+		var fade_out := minf((dur - t) / 0.04, 1.0)
+		out[i] = clampf(acc * fade_out, -0.82, 0.82)
+
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_family_affection_chime_wav() -> AudioStreamWAV:
+	# Warm 4-note harp/celesta major arpeggio (C5 -> E5 -> G5 -> B5)
+	var dur := 1.48
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var freqs: PackedFloat32Array = PackedFloat32Array([523.25, 659.25, 783.99, 987.77])
+	var starts: PackedFloat32Array = PackedFloat32Array([0.00, 0.125, 0.250, 0.375])
+
+	for ni in range(freqs.size()):
+		var f := freqs[ni]
+		var s_idx := int(starts[ni] * float(SAMPLE_RATE))
+		var note_dur := minf(1.05, dur - starts[ni])
+		var note_n := mini(int(note_dur * float(SAMPLE_RATE)), n - s_idx)
+		var decay_rate := 3.1 if ni < 3 else 2.35
+		for k in range(note_n):
+			var lt := float(k) * dt
+			var att := minf(lt / 0.008, 1.0)
+			var env := att * exp(-lt * decay_rate)
+			# Celesta bell sparkle + warm harp fundamental
+			var celesta_ping := sin(TAU * f * 4.0 * lt) * exp(-lt * 16.0) * 0.10
+			var body := (
+				sin(TAU * f * lt) * 0.64
+				+ sin(TAU * f * 2.0 * lt) * 0.22 * exp(-lt * 2.2)
+				+ sin(TAU * f * 3.0 * lt) * 0.08 * exp(-lt * 4.5)
+				+ celesta_ping
+			)
+			var idx := s_idx + k
+			out[idx] = out[idx] + body * env * 0.34
+
+	var fade_n := int(0.12 * float(SAMPLE_RATE))
+	for i in range(n):
+		var tail := 1.0
+		if i > n - fade_n:
+			tail = float(n - i) / float(fade_n)
+		out[i] = clampf(tanh(out[i] * 1.08) * 0.85 * tail, -0.86, 0.86)
+
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_promotion_fanfare_wav() -> AudioStreamWAV:
+	# Formal VPA military bugle cadence + crescendo snare roll + timpani finale (~2.45s)
+	var dur := 2.45
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 82004
+
+	# Bugle phrase timings & frequencies (G4, C5, E5, G5, E5, G5, C6)
+	var note_starts: PackedFloat32Array = PackedFloat32Array([0.52, 0.70, 0.88, 1.08, 1.32, 1.48, 1.64])
+	var note_durs: PackedFloat32Array = PackedFloat32Array([0.16, 0.16, 0.18, 0.22, 0.14, 0.14, 0.72])
+	var note_freqs: PackedFloat32Array = PackedFloat32Array([392.00, 523.25, 659.25, 783.99, 659.25, 783.99, 1046.50])
+
+	var snare_hi := 0.0
+	var snare_lo := 0.0
+	var bugle_ph := 0.0
+	var bugle_lp := 0.0
+	var timp_ph := 0.0
+	var cym_hi := 0.0
+	var cym_lo := 0.0
+	var cur_note := -1
+
+	for i in range(n):
+		var t := float(i) * dt
+		var acc := 0.0
+
+		# 1. Crescendo snare roll (0.00..0.64s) + crisp ceremonial accent at 1.64s
+		if t < 0.64:
+			var ru := t / 0.64
+			var roll_gain := lerpf(0.08, 0.44, ru * ru) * minf(t / 0.03, 1.0) * minf((0.64 - t) / 0.05, 1.0)
+			var stroke_t := fmod(t * 17.5, 1.0)
+			var stick := exp(-stroke_t * 11.0)
+			var w := rng.randf_range(-1.0, 1.0)
+			snare_hi += (w - snare_hi) * 0.62
+			snare_lo += (w - snare_lo) * 0.16
+			var wire := (snare_hi - snare_lo) * (0.45 + 0.55 * stick)
+			var shell := sin(TAU * 195.0 * t) * stick * 0.28
+			acc += (wire + shell) * roll_gain
+
+		# 2. VPA military bugle cadence (0.52..2.36s)
+		var active_idx := -1
+		for ni in range(note_starts.size()):
+			if t >= note_starts[ni] and t < note_starts[ni] + note_durs[ni]:
+				active_idx = ni
+				break
+		if active_idx >= 0:
+			if active_idx != cur_note:
+				cur_note = active_idx
+				bugle_ph = 0.0
+			var lt := t - note_starts[active_idx]
+			var nd := note_durs[active_idx]
+			var f := note_freqs[active_idx]
+			var vib_depth := 5.5 if active_idx == 6 else 2.2
+			var vib := sin(TAU * 5.6 * lt) * vib_depth * clampf((lt - 0.08) * 4.5, 0.0, 1.0)
+			bugle_ph += TAU * (f + vib) * dt
+			var att := minf(lt / 0.018, 1.0)
+			var rel := minf((nd - lt) / (0.14 if active_idx == 6 else 0.035), 1.0)
+			var raw_brass := (
+				sin(bugle_ph) * 0.52
+				+ sin(bugle_ph * 2.0) * 0.32
+				+ sin(bugle_ph * 3.0) * 0.18
+				+ sin(bugle_ph * 4.0) * 0.09
+				+ sin(bugle_ph * 5.0) * 0.04
+			)
+			bugle_lp += (raw_brass - bugle_lp) * 0.42
+			acc += bugle_lp * att * rel * 0.56
+
+		# 3. Ceremonial timpani boom & bright cymbal swell on finale (1.62..2.45s)
+		if t >= 1.62:
+			var ft := t - 1.62
+			var timp_att := minf(ft / 0.008, 1.0)
+			var timp_env := timp_att * exp(-ft * 3.6)
+			var timp_f := lerpf(118.0, 65.41, clampf(ft * 6.5, 0.0, 1.0))
+			timp_ph += TAU * timp_f * dt
+			var timp := (sin(timp_ph) * 0.68 + sin(timp_ph * 1.5) * 0.24) * timp_env * 0.54
+
+			var cym_env := minf(ft / 0.025, 1.0) * exp(-ft * 2.4)
+			var cw := rng.randf_range(-1.0, 1.0)
+			cym_hi += (cw - cym_hi) * 0.78
+			cym_lo += (cw - cym_lo) * 0.30
+			var cym := (cym_hi - cym_lo) * cym_env * 0.20
+			acc += timp + cym
+
+		var master_fade := minf((dur - t) / 0.09, 1.0)
+		out[i] = clampf(tanh(acc * 1.15) * 0.86 * master_fade, -0.90, 0.90)
+
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_cctv_switch_wav() -> AudioStreamWAV:
+	# Crisp 8ms mechanical relay click + 120ms band-limited white-noise static burst
+	var dur := 0.145
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 82005
+	var lp_hi := 0.0
+	var lp_lo := 0.0
+
+	for i in range(n):
+		var t := float(i) * dt
+		var acc := 0.0
+
+		# 0..8ms crisp mechanical relay solenoid click
+		if t < 0.008:
+			var cu := t / 0.008
+			var c_env := minf(t / 0.0006, 1.0) * exp(-cu * 5.2)
+			var click := sin(TAU * 1850.0 * t) * 0.50 + sin(TAU * 3420.0 * t) * 0.34 + sin(TAU * 420.0 * t) * 0.38
+			acc += click * c_env * 0.88
+
+		# 8..128ms band-limited video-switch white-noise static burst
+		if t >= 0.008 and t < 0.128:
+			var st := t - 0.008
+			var s_env := minf(st / 0.004, 1.0) * exp(-st * 22.0) * minf((0.128 - t) / 0.015, 1.0)
+			var w := rng.randf_range(-1.0, 1.0)
+			lp_hi += (w - lp_hi) * 0.68
+			lp_lo += (w - lp_lo) * 0.18
+			var scan_mod := 0.85 + 0.15 * sin(TAU * 60.0 * st)
+			acc += (lp_hi - lp_lo) * s_env * scan_mod * 0.68
+
+		out[i] = clampf(acc, -0.88, 0.88)
+
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_sleep_night_crickets_wav() -> AudioStreamWAV:
+	# Warm 2.2s fading night-cricket lullaby cue
+	var dur := 2.20
+	var n := int(dur * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 82006
+	var breeze_lp := 0.0
+
+	for i in range(n):
+		var t := float(i) * dt
+		var fade_in := minf(t / 0.22, 1.0)
+		var fade_out := clampf((dur - t) / 0.90, 0.0, 1.0)
+		var macro_env := fade_in * (fade_out * fade_out)
+
+		# Cricket voice A (~4180 Hz gentle chirps)
+		var cyc_a := fmod(t, 0.56)
+		var env_a := 0.0
+		if cyc_a < 0.24:
+			env_a = sin(PI * (cyc_a / 0.24)) * (0.5 + 0.5 * sin(TAU * 28.0 * cyc_a))
+		var cr_a := (sin(TAU * 4180.0 * t) * 0.72 + sin(TAU * 8360.0 * t) * 0.14) * env_a * 0.18
+
+		# Cricket voice B (~4620 Hz staggered counterpoint)
+		var cyc_b := fmod(t + 0.27, 0.68)
+		var env_b := 0.0
+		if cyc_b < 0.21:
+			env_b = sin(PI * (cyc_b / 0.21)) * (0.5 + 0.5 * sin(TAU * 32.0 * cyc_b))
+		var cr_b := sin(TAU * 4620.0 * t) * env_b * 0.13
+
+		# Soft night ocean breeze whisper + warm faint C4/G4 lullaby pad
+		var w := rng.randf_range(-1.0, 1.0)
+		breeze_lp += (w - breeze_lp) * 0.032
+		var lullaby := (sin(TAU * 261.63 * t) * 0.12 + sin(TAU * 392.00 * t) * 0.09) * exp(-t * 0.75)
+
+		out[i] = clampf((cr_a + cr_b + breeze_lp * 0.36 + lullaby) * macro_env, -0.78, 0.78)
+
+	return _pack_pcm_wav(out, false)

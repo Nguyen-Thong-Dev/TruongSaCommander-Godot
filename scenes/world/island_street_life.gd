@@ -1196,9 +1196,9 @@ func _build_flower_pots() -> void:
 		Vector3(-196.2, GY, -199.8), Vector3(-196.2, GY, -192.2), # House 6
 		# Capital Guest House (door -34.2, -172)
 		Vector3(-34.4, PY, -176.0), Vector3(-34.4, PY, -168.0),
-		# Command HQ Portico (doors 0,-207.2 & 14,-209 -> >= 4.0m clear!)
+		# Command HQ Portico (doors 0,-207.2, +14,-209 & West Wing -14,-211.1 -> >= 4.0m clear!)
 		Vector3( -6.5, PY, -208.2), Vector3(  6.5, PY, -208.2),
-		Vector3(-14.5, PY, -209.5), Vector3( 18.0, PY, -209.5),
+		Vector3(-18.0, PY, -209.5), Vector3( 18.0, PY, -209.5),
 		# Cultural Hall South entrance (door -219, -215.2)
 		Vector3(-222.2, PY, -215.2), Vector3(-215.8, PY, -215.2),
 		# Primary & Middle School (door -142, -233.2)

@@ -59,6 +59,8 @@ const INDOOR_WORK_CHAT_LINES: PackedStringArray = [
 	"Mọi trang thiết bị trong phòng đều hoạt động trơn tru, yên tâm nhé!",
 ]
 
+const PROMO_THANK_YOU_PREFIX := "Báo cáo Thủ trưởng! Tôi vô cùng vinh dự được Thủ trưởng ký quyết định thăng quân hàm "
+
 # Identity & profile (configured by LivingIslandAI before/at spawn)
 var npc_id: String = ""
 var display_name: String = "Chiến sĩ Hải quân"
@@ -78,6 +80,14 @@ var casual_appearance_spec: Dictionary = {}
 var _active_outfit_mode: String = "default"
 var dialogue_pool: PackedStringArray = PackedStringArray()
 var area_report: String = ""
+
+# V8.2.0 Structured Military Personnel & Promotion State (synced with IslandCommandManager)
+var base_name: String = ""
+var title_prefix: String = ""
+var rank_code: String = ""
+var is_qncn: bool = false
+var assigned_post_id: String = ""
+var promoted_count: int = 0
 
 # Live schedule goal state (updated by LivingIslandAI when time phase / shift changes)
 var goal_mode: String = "outdoor_spot" # outdoor_spot | outdoor_loop | indoor | offshore | volleyball
@@ -158,6 +168,18 @@ var _peer_npcs: Array[IslandNPC] = []
 var _rng_seed: int = 1
 var _current_seat_height: float = 0.46
 var _current_slot_is_seated: bool = false
+
+# V8.2.0 Family Cutscene Pose Override State (for FamilyLifeDirector)
+var _in_family_scene: bool = false
+var _family_scene_pose: String = ""
+var _family_scene_saved_pos: Vector3 = Vector3.ZERO
+var _family_scene_saved_yaw: float = 0.0
+var _family_scene_saved_anim: String = "idle"
+var _family_scene_saved_prop: String = "none"
+var _family_scene_saved_seated: bool = false
+var _family_scene_saved_seat_h: float = 0.46
+var _family_scene_saved_staged: bool = false
+var _family_scene_saved_vis: bool = true
 
 # V3.0 Wave 2 — Room-Local Indoor Walking & Living AI State (zero per-frame heap allocations!)
 var _indoor_room_ref: Node3D = null
@@ -427,6 +449,18 @@ func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
 			gi.visibility_range_end = max_dist
 			gi.visibility_range_end_margin = 18.0
 			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		for ch in cur.get_children():
+			stack.push_back(ch)
+
+
+func _set_visual_layer_recursive(node: Node, layer_mask: int) -> void:
+	if node == null:
+		return
+	var stack: Array[Node] = [node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is VisualInstance3D:
+			(cur as VisualInstance3D).layers = layer_mask
 		for ch in cur.get_children():
 			stack.push_back(ch)
 
@@ -946,10 +980,218 @@ func clear_brain_reflex(mode: String = "") -> void:
 func swap_appearance(new_spec: Dictionary) -> void:
 	if new_spec.is_empty():
 		return
-	appearance_spec = new_spec
+	appearance_spec = new_spec.duplicate(true)
 	if not _rig.is_empty():
-		HumanoidRigHelper.apply_appearance(_rig, new_spec)
+		HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
 		_apply_npc_visibility_range(_visual_root, NPC_VISIBILITY_RANGE_END)
+		if _staged_indoors and InteriorManager != null and InteriorManager.has_method("is_live_layer_isolation_active") and bool(InteriorManager.call("is_live_layer_isolation_active")):
+			_set_visual_layer_recursive(_visual_root, 2)
+
+
+func reset_personnel_runtime_state() -> void:
+	rank_code = ""
+	assigned_post_id = ""
+	promoted_count = 0
+	var cleaned := PackedStringArray()
+	for existing_ln in dialogue_pool:
+		if existing_ln.begins_with(PROMO_THANK_YOU_PREFIX):
+			continue
+		cleaned.append(existing_ln)
+	dialogue_pool = cleaned
+	_dialogue_cursor = _rng_seed % maxi(1, dialogue_pool.size())
+
+
+func apply_rank_update(new_rank_code: String, new_rank_label: String, new_role_title: String = "") -> void:
+	if new_rank_code.is_empty():
+		return
+	var should_add_promo_line := (promoted_count > 0)
+
+	rank_code = new_rank_code
+
+	var clean_prefix := title_prefix.strip_edges()
+	var clean_rank := new_rank_label.strip_edges()
+	var clean_base := base_name.strip_edges()
+	if not clean_base.is_empty() and not clean_rank.is_empty():
+		if not clean_prefix.is_empty():
+			if clean_rank.begins_with(clean_prefix):
+				clean_prefix = ""
+			elif clean_base.begins_with(clean_prefix):
+				clean_base = clean_base.trim_prefix(clean_prefix).strip_edges()
+		if clean_base.begins_with(clean_rank + " "):
+			clean_base = clean_base.trim_prefix(clean_rank + " ").strip_edges()
+		var qncn_tag := ""
+		if is_qncn and not clean_rank.contains("QNCN") and not clean_base.begins_with("QNCN "):
+			qncn_tag = "QNCN"
+		var parts := PackedStringArray()
+		if not clean_prefix.is_empty():
+			parts.append(clean_prefix)
+		parts.append(clean_rank)
+		if not qncn_tag.is_empty():
+			parts.append(qncn_tag)
+		parts.append(clean_base)
+		display_name = " ".join(parts)
+
+	if not new_role_title.is_empty():
+		role_title = new_role_title
+
+	var updated_spec: Dictionary = appearance_spec.duplicate(true)
+	updated_spec["rank_code"] = new_rank_code
+	updated_spec["is_qncn"] = is_qncn
+	swap_appearance(updated_spec)
+
+	if should_add_promo_line and not clean_rank.is_empty():
+		var promo_rank_str := ("%s QNCN" % clean_rank) if (is_qncn and not clean_rank.contains("QNCN")) else clean_rank
+		var promo_line := "%s%s — xin hứa quyết tâm hoàn thành xuất sắc mọi nhiệm vụ bảo vệ Trường Sa!" % [PROMO_THANK_YOU_PREFIX, promo_rank_str]
+		var rebuilt := PackedStringArray()
+		rebuilt.append(promo_line)
+		for existing_ln in dialogue_pool:
+			if existing_ln.begins_with(PROMO_THANK_YOU_PREFIX):
+				continue
+			rebuilt.append(existing_ln)
+		dialogue_pool = rebuilt
+		_dialogue_cursor = 0
+	else:
+		var cleaned := PackedStringArray()
+		var removed_any := false
+		for existing_ln in dialogue_pool:
+			if existing_ln.begins_with(PROMO_THANK_YOU_PREFIX):
+				removed_any = true
+				continue
+			cleaned.append(existing_ln)
+		if removed_any:
+			dialogue_pool = cleaned
+			_dialogue_cursor = _rng_seed % maxi(1, dialogue_pool.size())
+
+
+func _get_family_scene_local_seat_height(pose_name: String) -> float:
+	var scale_y := _visual_root.scale.y if _visual_root != null else 1.0
+	if pose_name == "eat_meal":
+		return 0.47 / maxf(scale_y, 0.5)
+	if pose_name == "sit_watch_tv" or pose_name == "sit_talk" or pose_name == "sit_chair" or pose_name == "drink_tea":
+		var seat_h := 0.535 if goal_building_id == "commander_home" else _current_seat_height
+		return seat_h / maxf(scale_y, 0.5)
+	return _get_local_seat_height()
+
+
+func enter_family_scene_pose(world_pos: Vector3, yaw: float, pose_name: String) -> void:
+	if not _in_family_scene:
+		_family_scene_saved_pos = global_position
+		_family_scene_saved_yaw = rotation.y
+		_family_scene_saved_anim = _current_anim
+		_family_scene_saved_prop = _current_prop
+		_family_scene_saved_seated = _current_slot_is_seated
+		_family_scene_saved_seat_h = _current_seat_height
+		_family_scene_saved_staged = _staged_indoors
+		_family_scene_saved_vis = _visual_root.visible if _visual_root != null else visible
+	_in_family_scene = true
+	_family_scene_pose = pose_name if not pose_name.is_empty() else "idle"
+
+	clear_brain_reflex()
+	clear_speech_bubble()
+	_reaction_timer = 0.0
+	_pair_timer = 0.0
+	_gaze_override_timer = 0.0
+	_gaze_override_priority = 0
+	_indoor_departing = false
+	_indoor_move_state = 0
+	_moving_speed = 0.0
+	velocity = Vector3.ZERO
+	_cached_horiz_vel = Vector2.ZERO
+	_is_phys_stationary = true
+
+	if _nav_agent != null:
+		_nav_agent.avoidance_enabled = false
+		_has_safe_vel = false
+	if _body_collider != null:
+		_body_collider.disabled = true
+
+	global_position = world_pos
+	rotation.y = yaw
+	visible = true
+	if _visual_root != null:
+		_visual_root.visible = true
+		if InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.has_method("is_live_layer_isolation_active") and bool(InteriorManager.call("is_live_layer_isolation_active")):
+			_set_visual_layer_recursive(_visual_root, 2)
+	_set_active_weather_gear("none")
+	_set_prop_safe("none")
+	_current_anim = _family_scene_pose
+	if not _rig.is_empty():
+		var f_seat_h := _get_family_scene_local_seat_height(_family_scene_pose)
+		HumanoidRigHelper.apply_pose(_rig, _family_scene_pose, _anim_phase, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, f_seat_h, 0.016)
+	set_physics_process(true)
+
+
+func exit_family_scene_pose() -> void:
+	if not _in_family_scene:
+		return
+	_in_family_scene = false
+	_family_scene_pose = ""
+	_current_slot_is_seated = _family_scene_saved_seated
+	_current_seat_height = _family_scene_saved_seat_h
+	_current_anim = _family_scene_saved_anim
+	_set_prop_safe(_family_scene_saved_prop)
+	if _staged_indoors:
+		global_position = _family_scene_saved_pos
+		rotation.y = _family_scene_saved_yaw
+	_apply_context_visibility(_staged_indoors)
+	_sync_collider_enabled()
+	if _nav_agent != null:
+		_nav_agent.avoidance_enabled = (not _staged_indoors and _lod_tier == 0)
+
+
+func force_stage_indoors_for_activity(
+	building_id: String,
+	room_node: Node3D,
+	activity_slots: Array,
+	slot_name: String,
+	act: String,
+	alt_act: String,
+	prop: String
+) -> bool:
+	if building_id.is_empty() or room_node == null or not is_instance_valid(room_node):
+		return false
+	clear_brain_reflex()
+	clear_speech_bubble()
+	_indoor_departing = false
+	_indoor_depart_timer = 0.0
+	_indoor_depart_building_id = ""
+	if not _staged_indoors:
+		var door_fb := _get_building_return_pos(building_id, global_position)
+		_saved_outdoor_pos = _snap_to_navmesh(door_fb) if _indoor_state == 2 else global_position
+		_saved_outdoor_yaw = rotation.y
+		_last_door_pos = door_fb
+	goal_mode = "indoor"
+	goal_building_id = building_id
+	goal_slot_name = slot_name
+	goal_activity = act
+	goal_alt_activity = alt_act
+	goal_prop = prop
+	goal_alt_prop = prop
+	_staged_indoors = true
+	_indoor_state = 2
+	velocity = Vector3.ZERO
+	_cached_horiz_vel = Vector2.ZERO
+	_is_phys_stationary = true
+	_reset_indoor_walk_state()
+	_indoor_room_ref = room_node
+	if activity_slots.is_empty() and room_node.has_method("get_activity_slots"):
+		_indoor_slots_cache = room_node.call("get_activity_slots")
+	else:
+		_indoor_slots_cache = activity_slots
+	_place_at_interior_slot(_indoor_slots_cache, room_node)
+	_apply_context_visibility(true)
+	if InteriorManager != null and InteriorManager.has_method("is_live_layer_isolation_active") and bool(InteriorManager.call("is_live_layer_isolation_active")):
+		_set_visual_layer_recursive(_visual_root, 2)
+	_set_active_weather_gear("none")
+	_current_anim = _sanitize_seated_anim(_indoor_slot_activity)
+	_set_prop_safe(_indoor_slot_prop)
+	if is_student:
+		sync_student_outfit_and_backpack(GameState.time_of_day)
+	if not _rig.is_empty():
+		var eff_seat_h := _get_local_seat_height()
+		HumanoidRigHelper.apply_pose(_rig, _current_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_seat_h)
+	_sync_collider_enabled()
+	return true
 
 
 func sync_student_outfit_and_backpack(hour: float) -> void:
@@ -983,9 +1225,21 @@ func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -
 	home_building = str(profile.get("home", "marine_barracks"))
 	work_building = str(profile.get("work", "hq_command"))
 	preferred_slot = str(profile.get("slot", ""))
-	appearance_spec = profile.get("appearance", {})
-	school_appearance_spec = profile.get("school_appearance", appearance_spec if is_student else {})
-	casual_appearance_spec = profile.get("casual_appearance", {})
+	base_name = str(profile.get("base_name", ""))
+	title_prefix = str(profile.get("title_prefix", ""))
+	rank_code = str(profile.get("rank_code", ""))
+	is_qncn = bool(profile.get("is_qncn", false))
+	assigned_post_id = str(profile.get("assigned_post_id", ""))
+	promoted_count = int(profile.get("promoted_count", 0))
+	var raw_app: Dictionary = profile.get("appearance", {})
+	appearance_spec = raw_app.duplicate(true)
+	if not rank_code.is_empty():
+		appearance_spec["rank_code"] = rank_code
+		appearance_spec["is_qncn"] = is_qncn
+	var raw_sch: Dictionary = profile.get("school_appearance", raw_app if is_student else {})
+	school_appearance_spec = raw_sch.duplicate(true) if not raw_sch.is_empty() else {}
+	var raw_cas: Dictionary = profile.get("casual_appearance", {})
+	casual_appearance_spec = raw_cas.duplicate(true) if not raw_cas.is_empty() else {}
 	_active_outfit_mode = "default"
 	body_type = str(profile.get("body_type", appearance_spec.get("body_type", "child" if is_child else "male_adult")))
 	dialogue_pool = profile.get("dialogues", PackedStringArray())
@@ -1043,6 +1297,11 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 	# Clear any low-priority Utility AI reflex (priority <= 50) on schedule change so NPC obeys 24h phase immediately!
 	if get_reflex_priority() > 0 and get_reflex_priority() <= 50:
 		clear_brain_reflex()
+
+	# Keep active family cutscene pose undisturbed until FamilyLifeDirector finishes!
+	if _in_family_scene:
+		duty_lock = compute_duty_lock()
+		return
 
 	if _staged_indoors:
 		var cur_bldg := InteriorManager.current_building_id if (InteriorManager != null and InteriorManager.is_inside_interior) else prev_building_id
@@ -1248,6 +1507,7 @@ func _finish_indoor_departure() -> void:
 		if _nav_agent != null and goal_mode != "offshore" and (goal_mode != "indoor" or _indoor_state == 1):
 			_nav_agent.max_speed = maxf(goal_move_speed, 2.0)
 			_nav_agent.target_position = goal_pos
+	_set_visual_layer_recursive(self, 1)
 	_apply_context_visibility(false)
 	duty_lock = compute_duty_lock()
 	if is_student:
@@ -1274,6 +1534,12 @@ func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
 
 ## Called automatically by InteriorManager.sync_npcs_for_building() whenever player enters/transfers/exits!
 func on_interior_context_changed(building_id: String, activity_slots: Array, room_node: Node3D) -> void:
+	if _in_family_scene:
+		if building_id.is_empty() or room_node == null:
+			_in_family_scene = false
+			_family_scene_pose = ""
+		else:
+			return
 	# Preserve active natural indoor departure farewell + walk toward room exit door while player stays inside the same room!
 	if _staged_indoors and _indoor_departing and not building_id.is_empty() and _indoor_depart_building_id == building_id:
 		return
@@ -1539,7 +1805,7 @@ func _sync_collider_enabled() -> void:
 		return
 	var vis := (_visual_root != null and _visual_root.visible)
 	var indoor_moving := _staged_indoors and (_indoor_move_state != 0 or _indoor_departing)
-	var disable_col := (not vis) or (_current_anim == "sleep_lie") or _is_bar_exercise_anim(_current_anim) or (goal_mode == "volleyball") or indoor_moving or _reflex_seated
+	var disable_col := (not vis) or _in_family_scene or (_current_anim == "sleep_lie") or _is_bar_exercise_anim(_current_anim) or (goal_mode == "volleyball") or indoor_moving or _reflex_seated
 	if _body_collider.disabled != disable_col:
 		_body_collider.disabled = disable_col
 
@@ -1556,7 +1822,8 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 		set_physics_process(true)
 		return
 
-	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	var is_cctv_view := InteriorManager != null and InteriorManager.is_cctv_outdoor_view_active()
+	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not is_cctv_view
 	if hide_for_interior:
 		if get_reflex_priority() > 0 and get_reflex_priority() <= 50:
 			clear_brain_reflex()
@@ -1598,6 +1865,29 @@ func _on_velocity_computed(safe_vel: Vector3) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _in_family_scene:
+		_moving_speed = 0.0
+		velocity = Vector3.ZERO
+		_cached_horiz_vel = Vector2.ZERO
+		_is_phys_stationary = true
+		_anim_phase += delta * 1.35
+		if not _rig.is_empty():
+			var f_seat_h := _get_family_scene_local_seat_height(_family_scene_pose)
+			HumanoidRigHelper.apply_pose(
+				_rig,
+				_family_scene_pose,
+				_anim_phase,
+				0.0,
+				clampf(delta * 10.0, 0.0, 1.0),
+				0.0,
+				0.0,
+				0.0,
+				0.0,
+				f_seat_h,
+				delta
+			)
+		return
+
 	if _bubble_timer > 0.0:
 		_bubble_timer -= delta
 		if _bubble_timer <= 0.0 and _bubble_label != null:
@@ -1637,8 +1927,9 @@ func _physics_process(delta: float) -> void:
 		_update_staged_indoor(delta)
 		return
 
-	# Case 2: Player is indoors (and NOT in external UAV/Drone view) OR NPC is inside building / offshore -> sleep physics!
-	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active()
+	# Case 2: Player is indoors (and NOT in external UAV/Drone or HQ CCTV live view) OR NPC is inside building / offshore -> sleep physics!
+	var is_cctv_view := InteriorManager != null and InteriorManager.is_cctv_outdoor_view_active()
+	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not is_cctv_view
 	if hide_for_interior or goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
 		if get_reflex_priority() > 0 and get_reflex_priority() <= 50:
 			clear_brain_reflex()
@@ -1657,11 +1948,19 @@ func _physics_process(delta: float) -> void:
 		set_physics_process(false)
 		return
 
-	# Case 3: Active camera & NPC are outdoors -> Camera3D-relative 3-Tier Metal 60 FPS LOD (185m / 240m aerial!)
+	# Case 3: Active camera (or Live CCTV outdoor camera) & NPC are outdoors -> Camera3D-relative 3-Tier Metal LOD (185m / 240m aerial!)
 	_is_visible_context = true
 	var cam := get_viewport().get_camera_3d()
 	var has_player := _player_ref != null and is_instance_valid(_player_ref)
-	var ref_pos := cam.global_position if (cam != null and is_instance_valid(cam)) else (_player_ref.global_position if has_player else global_position)
+	var ref_pos: Vector3
+	if is_cctv_view:
+		ref_pos = InteriorManager.get_cctv_camera_world_pos()
+	elif cam != null and is_instance_valid(cam):
+		ref_pos = cam.global_position
+	elif has_player:
+		ref_pos = _player_ref.global_position
+	else:
+		ref_pos = global_position
 	var dist_sq := global_position.distance_squared_to(ref_pos)
 	var player_dist_sq := global_position.distance_squared_to(_player_ref.global_position) if has_player else dist_sq
 
@@ -1969,10 +2268,14 @@ func _is_indoor_role_pinned() -> bool:
 		return true
 	if goal_building_id == "school" and is_student and (goal_activity == "study_class" or goal_activity == "study_write"):
 		return true
+	if goal_building_id == "hq_command" and (npc_id == "hq_personnel" or goal_slot_name == "hq_personnel_slot"):
+		return true
 	if goal_building_id == "commander_home":
 		if goal_slot_name == "study_son" or goal_slot_name == "study_daughter":
 			return true
 		if goal_activity == "eat_meal" and goal_slot_name.begins_with("dining_"):
+			return true
+		if goal_activity == "sit_watch_tv":
 			return true
 	if goal_building_id == "library_hall" and (goal_slot_name == "stage_guitar" or goal_slot_name == "stage_singer"):
 		return true
@@ -2005,9 +2308,13 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 			return false
 
 	match goal_building_id:
+		"hq_command":
+			if sname == "hq_personnel_slot":
+				return npc_id == "hq_personnel"
+			return true
 		"commander_home":
 			# Keep Living Room + Kitchen/Dining open zone roaming partition-safe (never cross Kids/Master walls or take Commander's seat!)
-			if sname == "sit_tea" or sname == "read_diary" or sname == "study_son" or sname == "study_daughter":
+			if sname == "sit_tea" or sname == "dining_commander" or sname == "read_diary" or sname == "study_son" or sname == "study_daughter":
 				return false
 			if npc_id == "fam_wife":
 				return sname == "cook" or sname == "sofa_wife" or sname == "armchair" or sname == "dining_wife"
@@ -2029,6 +2336,8 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 				if npc_id == "med_medic":
 					return sname == "stretcher_prep" or sname == "triage_desk" or sname == "iv_check" or sname == "ward_check_2" or sname == "pharmacy"
 				return sname == "doctor_desk" or sname == "ultrasound_op" or sname == "triage_desk" or sname == "pharmacy" or sname == "cabinet_check" or sname == "ward_check_1" or sname == "ward_check_2" or sname == "iv_check" or sname == "stretcher_prep"
+			if is_military and assigned_post_id == "post_clinic":
+				return sname == "stretcher_prep" or sname == "cabinet_check" or sname == "iv_check" or sname == "ward_check_1" or sname == "ward_check_2"
 			return sname.begins_with("wait_chair_")
 		"school":
 			if npc_id == "sch_teacher":
@@ -2109,7 +2418,7 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		alt_act = "sit_talk"
 		prop = "clipboard"
 		alt_prop = "clipboard"
-	elif slot_name == "logistics_desk":
+	elif slot_name == "logistics_desk" or slot_name == "hq_personnel_slot":
 		act = "type_console"
 		alt_act = "sit_talk"
 		prop = "clipboard"
@@ -2216,6 +2525,11 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 				alt_act = "sit_talk"
 				prop = "none"
 				alt_prop = "clipboard"
+			"sit_watch_tv":
+				act = "sit_watch_tv"
+				alt_act = "sit_talk"
+				prop = "tea_cup" if npc_id == "fam_wife" else "none"
+				alt_prop = prop
 			"sit_chair", "sit_talk":
 				act = raw_act
 				alt_act = "sit_talk" if raw_act == "sit_chair" else "sit_chair"
@@ -2453,6 +2767,24 @@ func _build_indoor_slot_waypoints(
 			_push_indoor_wp_local(room_node, Vector3(-6.60, 0.0, 5.85), floor_y)
 		return _indoor_wp_count > 0
 
+	if bldg_id == "hq_command":
+		# Route cleanly through West Wing archway Vector3(-12.0, 0.0, 5.70) between Main Hall (X > -12.0) and Phong Quan Luc (X < -12.2)!
+		var from_west := (cur_local.x < -12.2) or (from_slot == "hq_personnel_slot")
+		var to_west := (tgt_local.x < -12.2) or (to_slot == "hq_personnel_slot")
+		if from_west and not to_west:
+			if from_slot == "hq_personnel_slot" or cur_local.z < 2.2:
+				_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 0.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 5.70), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-12.0, 0.0, 5.70), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
+		elif (not from_west) and to_west:
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-12.0, 0.0, 5.70), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 5.70), floor_y)
+			if to_slot == "hq_personnel_slot" or tgt_local.z < 2.2:
+				_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 0.75), floor_y)
+		return _indoor_wp_count > 0
+
 	return false
 
 
@@ -2561,6 +2893,13 @@ func _build_indoor_departure_waypoints(bldg_id: String, room_node: Node3D, exit_
 		elif absf(cur_local.x) > 1.2:
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, clampf(cur_local.z, -2.05, 4.0)), floor_y)
 		_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 4.20), floor_y)
+	elif bldg_id == "hq_command":
+		if cur_local.x < -12.2 or _indoor_current_slot_name == "hq_personnel_slot":
+			if cur_local.z < 2.2 or _indoor_current_slot_name == "hq_personnel_slot":
+				_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 0.75), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 5.70), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-12.0, 0.0, 5.70), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
 
 	var total_len := 0.0
 	var prev_pt := global_position
@@ -3409,6 +3748,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			"chalk_teach": phase_speed = 2.2
 			"doctor_exam", "inspect_cargo", "inspect_sandtable", "binoculars_look", "fish_cast_reel": phase_speed = 1.65
 			"sit_talk", "listen_nod", "sit_phone", "read_book_2hand": phase_speed = 1.8
+			"sit_watch_tv": phase_speed = 1.25
 			"cheer_clap": phase_speed = 3.4
 			"dodge_sidestep": phase_speed = 3.2
 			"photo_pose", "check_phone", "stretch_relax", "shelter_huddle": phase_speed = 1.8
@@ -3648,11 +3988,15 @@ func respond_encourage() -> Dictionary:
 	_reaction_anim = "salute" if is_military else "wave"
 	_reaction_timer = 3.6
 	var awarded := false
+	var merit_awarded := false
 	if _encouraged_day != GameState.day_count:
 		_encouraged_day = GameState.day_count
 		GameState.add_prestige(1.0)
 		GameState.add_morale(2.0)
 		awarded = true
+		if is_military and IslandCommandManager != null and IslandCommandManager.has_method("record_soldier_merit"):
+			IslandCommandManager.call("record_soldier_merit", npc_id, 12, "Thủ trưởng thăm hỏi động viên")
+			merit_awarded = true
 
 	var reply := ""
 	if npc_id == "fam_wife":
@@ -3673,10 +4017,16 @@ func respond_encourage() -> Dictionary:
 		reply = "Cảm ơn Thủ Trưởng luôn quan tâm bà con! Quân dân Trường Sa một lòng gắn bó!"
 
 	show_speech_bubble(reply, 4.8)
+	var toast_txt := "[QUÂN DÂN] %s mỉm cười chào Thủ Trưởng!" % display_name
+	if awarded:
+		if merit_awarded:
+			toast_txt = "[QUÂN DÂN] +1 Uy tín · +2 Tinh thần · +12 Thành tích — %s phấn khởi cảm ơn Thủ Trưởng!" % display_name
+		else:
+			toast_txt = "[QUÂN DÂN] +1 Uy tín · +2 Tinh thần — %s phấn khởi cảm ơn Thủ Trưởng!" % display_name
 	return {
 		"reply": reply,
 		"awarded": awarded,
-		"toast": "[QUÂN DÂN] +1 Uy tín · +2 Tinh thần — %s phấn khởi cảm ơn Thủ Trưởng!" % display_name if awarded else "[QUÂN DÂN] %s mỉm cười chào Thủ Trưởng!" % display_name,
+		"toast": toast_txt,
 	}
 
 
@@ -3795,10 +4145,10 @@ func _pick_commander_family_dialogue(hr: float, weather: String) -> String:
 		if weather == "storm" or weather == "rain":
 			return "Anh ơi ngoài trời mưa gió rồi, anh Quốc Thông mặc áo mưa cẩn thận giữ gìn sức khỏe nhé!"
 		if _staged_indoors and goal_building_id == "commander_home":
-			if _indoor_current_slot_name == "cook" or (hr >= 5.5 and hr < 6.5) or (hr >= 11.25 and hr < 13.5):
+			if _indoor_current_slot_name == "cook" or (hr >= 5.5 and hr < 6.85) or (hr >= 11.25 and hr < 13.25) or (hr >= 17.75 and hr < 19.5):
 				return "Anh Quốc Thông về đúng lúc lắm! Em nấu xong canh chua cá mú với rau vườn đảo nóng hổi rồi, cả nhà mình ăn cơm nhé!"
-			if hr >= 20.0 and hr < 21.75:
-				return "Anh Quốc Thông ngồi uống chén trà sen với em nhé, Quốc Minh và Minh Anh đang chăm chỉ học bài trong phòng rồi!"
+			if hr >= 19.5 and hr < 21.75:
+				return "Anh Quốc Thông ngồi cạnh em và hai con xem thời sự VTV1 nhé, cún Vàng cũng cuộn tròn dưới thảm rồi!"
 			if hr >= 21.75 or hr < 5.5:
 				return "Khuya rồi anh ơi, anh Quốc Thông đi nghỉ sớm mai còn ra kiểm tra các đơn vị nhé!"
 			return "Anh Quốc Thông ơi, nhà mình lúc nào cũng gọn gàng ấm cúng chờ anh đi công tác về!"
@@ -3822,10 +4172,12 @@ func _pick_commander_family_dialogue(hr: float, weather: String) -> String:
 		if _staged_indoors and goal_building_id == "school":
 			return "Bố ơi! Con đang học lớp 7 môn Địa lý Biển Đảo của thầy Quân, thầy vừa khen con vẽ sơ đồ quần đảo Trường Sa đẹp lắm ạ!"
 		if _staged_indoors and goal_building_id == "commander_home":
-			if _indoor_current_slot_name == "study_son" or (hr >= 20.0 and hr < 21.75):
+			if _indoor_current_slot_name == "study_son" or (hr >= 13.25 and hr < 14.5):
 				return "Bố ơi, con đang làm bài tập Toán với ngắm mô hình tàu hộ vệ HQ-179 trên bàn học đây ạ!"
-			if hr >= 11.5 and hr < 13.5:
-				return "Bố ơi về ăn cơm trưa với mẹ và hai con đi ạ, hôm nay mẹ Phương Anh kho cá biển thơm lắm!"
+			if (hr >= 6.25 and hr < 6.85) or (hr >= 11.75 and hr < 13.25) or (hr >= 18.5 and hr < 19.5):
+				return "Bố ơi vào bàn ăn cơm cùng mẹ Phương Anh và hai con đi ạ, hôm nay mẹ kho cá biển thơm lắm!"
+			if hr >= 19.5 and hr < 21.75:
+				return "Bố ơi ngồi xem Thời sự VTV1 cùng mẹ và hai con đi ạ, cún Vàng đang nằm ngoan dưới thảm kia kìa!"
 			if hr >= 21.75 or hr < 5.5:
 				return "Con chúc bố Quốc Thông ngủ ngon ạ, mai con dậy sớm chào cờ cùng bố nhé!"
 			return "Bố ơi! Hôm nay bố có cho con ra xem các chú luyện tập trên tàu HQ-179 không bố?"
@@ -3845,10 +4197,12 @@ func _pick_commander_family_dialogue(hr: float, weather: String) -> String:
 	if _staged_indoors and goal_building_id == "school":
 		return "Bố ơi! Hôm nay ở lớp Tiểu học con được điểm 10 môn Tập đọc đấy, lát về con khoe vở với bố Quốc Thông nhé!"
 	if _staged_indoors and goal_building_id == "commander_home":
-		if _indoor_current_slot_name == "study_daughter" or (hr >= 20.0 and hr < 21.75):
+		if _indoor_current_slot_name == "study_daughter" or (hr >= 13.25 and hr < 14.5):
 			return "Bố ơi con đang tập viết bài thơ tặng bố bên bàn học chung với anh Quốc Minh đây ạ!"
-		if hr >= 11.5 and hr < 13.5:
-			return "Bố ơi con đói bụng rồi, bố vào ăn cơm mẹ Phương Anh nấu cùng con đi bố!"
+		if (hr >= 6.25 and hr < 6.85) or (hr >= 11.75 and hr < 13.25) or (hr >= 18.5 and hr < 19.5):
+			return "Bố ơi con đói bụng rồi, bố ngồi vào bàn ăn cơm mẹ Phương Anh nấu cùng con đi bố!"
+		if hr >= 19.5 and hr < 21.75:
+			return "Bố ơi ngồi phòng khách xem TV cùng mẹ với anh Quốc Minh và cún Vàng đi bố!"
 		if hr >= 21.75 or hr < 5.5:
 			return "Con chúc bố ngủ ngon ạ!"
 		return "Bố ơi! Nhà mình nhìn ra Quân Cảng thấy cả tàu chiến to đẹp quá bố ạ!"

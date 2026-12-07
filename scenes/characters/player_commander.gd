@@ -127,6 +127,7 @@ const SWIM_PARAM_STORM_FACTOR: StringName = &"u_storm_factor"
 
 var is_third_person: bool = false
 var is_sitting_chill: bool = false
+var is_in_family_scene: bool = false
 var is_chauffeur_passenger: bool = false
 var suppress_weather_hotkey_g: bool = false
 var _is_active: bool = true
@@ -152,6 +153,12 @@ var _sit_anim: String = "sit_chair"
 var _sit_prop: String = "none"
 var _sit_seat_height: float = 0.49
 var _saved_tpp_before_sit: bool = false
+var _family_scene_anim: String = "idle"
+var _family_scene_prop: String = "none"
+var _family_scene_seat_h: float = 0.47
+var _pre_scene_tpp: bool = false
+var _pre_scene_pos: Vector3 = Vector3.ZERO
+var _pre_scene_yaw: float = 0.0
 var _rig: Dictionary = {}
 var _rmb_looking: bool = false
 var _step_dist_accum: float = 0.0
@@ -531,7 +538,7 @@ func apply_outfit_by_id(outfit_id: String) -> void:
 
 
 func trigger_salute() -> void:
-	if not _is_active or is_sitting_chill or _binoculars_active:
+	if not _is_active or is_sitting_chill or is_in_family_scene or _binoculars_active:
 		return
 	_emote_anim = "salute"
 	_emote_timer = 1.9
@@ -627,6 +634,95 @@ func get_sit_chill_state() -> Dictionary:
 	}
 
 
+func enter_family_scene(
+	world_pos: Vector3,
+	yaw: float,
+	pose_name: String,
+	prop_name: String = "",
+	seat_h: float = 0.47
+) -> void:
+	if _binoculars_active:
+		set_binoculars_view(false)
+	if is_sitting_chill:
+		is_sitting_chill = false
+	if not is_in_family_scene:
+		_pre_scene_tpp = is_third_person
+		_pre_scene_pos = global_position
+		_pre_scene_yaw = rotation.y
+	is_in_family_scene = true
+	_family_scene_anim = pose_name if not pose_name.is_empty() else "idle"
+	_family_scene_prop = prop_name if not prop_name.is_empty() else "none"
+	_family_scene_seat_h = seat_h if seat_h > 0.05 else 0.47
+
+	_virtual_move = Vector2.ZERO
+	_touch_sprint_active = false
+	_is_sprinting_now = false
+	_jump_requested = false
+	_rmb_looking = false
+	_emote_anim = ""
+	_emote_timer = 0.0
+	velocity = Vector3.ZERO
+	GameState.release_mouse_capture()
+
+	global_position = world_pos
+	rotation = Vector3(0.0, yaw, 0.0)
+	visible = true
+	if _collision_shape != null:
+		_collision_shape.disabled = true
+	if _nav_obstacle != null:
+		_nav_obstacle.avoidance_enabled = false
+		_nav_obstacle.velocity = Vector3.ZERO
+	if _avatar_root != null:
+		_avatar_root.visible = true
+		_avatar_root.rotation = Vector3.ZERO
+	if _camera != null:
+		_camera.current = false
+
+	_apply_handheld_prop(_family_scene_prop)
+	if not _rig.is_empty():
+		var eff_scene_h := _get_scale_compensated_seat_height(_family_scene_seat_h)
+		HumanoidRigHelper.apply_pose(_rig, _family_scene_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_scene_h)
+
+
+func update_family_scene_pose(pose_name: String, prop_name: String = "") -> void:
+	_family_scene_anim = pose_name if not pose_name.is_empty() else "idle"
+	_family_scene_prop = prop_name if not prop_name.is_empty() else "none"
+	_apply_handheld_prop(_family_scene_prop)
+
+
+func exit_family_scene(return_pos: Vector3 = Vector3.INF, return_yaw: float = NAN) -> void:
+	if not is_in_family_scene:
+		return
+	is_in_family_scene = false
+	_family_scene_anim = "idle"
+	_family_scene_prop = "none"
+	_apply_handheld_prop("none")
+
+	if return_pos.is_finite():
+		global_position = return_pos
+	else:
+		global_position = _pre_scene_pos
+	velocity = Vector3.ZERO
+	if not is_nan(return_yaw):
+		rotation.y = return_yaw
+	else:
+		rotation.y = _pre_scene_yaw
+
+	if _collision_shape != null:
+		_collision_shape.disabled = not _is_active
+	if _nav_obstacle != null:
+		_nav_obstacle.avoidance_enabled = _is_active and not InteriorManager.is_inside_interior
+		_nav_obstacle.velocity = Vector3.ZERO
+	if not _rig.is_empty():
+		HumanoidRigHelper.apply_pose(_rig, "idle", _anim_phase, 1.0, 1.0)
+
+	is_third_person = _pre_scene_tpp
+	_apply_camera_mode(true)
+	if _is_active and _camera != null:
+		_camera.current = true
+		_camera.make_current()
+
+
 func set_chauffeur_passenger_state(active: bool) -> void:
 	is_chauffeur_passenger = active
 	if active:
@@ -657,6 +753,11 @@ func set_player_active(active: bool) -> void:
 		is_chauffeur_passenger = false
 	if is_sitting_chill and not active:
 		is_sitting_chill = false
+		_apply_handheld_prop("none")
+	if is_in_family_scene and not active:
+		is_in_family_scene = false
+		_family_scene_anim = "idle"
+		_family_scene_prop = "none"
 		_apply_handheld_prop("none")
 	_virtual_move = Vector2.ZERO
 	_touch_sprint_active = false
@@ -702,14 +803,14 @@ func is_player_active() -> bool:
 
 
 func set_virtual_move(move_vec: Vector2) -> void:
-	if not _is_active or is_sitting_chill or _binoculars_active:
+	if not _is_active or is_sitting_chill or is_in_family_scene or _binoculars_active:
 		_virtual_move = Vector2.ZERO
 		return
 	_virtual_move = move_vec.limit_length(1.0)
 
 
 func set_touch_sprint(active: bool) -> void:
-	_touch_sprint_active = active and _is_active and not is_sitting_chill and not _binoculars_active
+	_touch_sprint_active = active and _is_active and not is_sitting_chill and not is_in_family_scene and not _binoculars_active
 
 
 func is_sprinting() -> bool:
@@ -766,7 +867,7 @@ func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 		_look_sens_mult = 1.0
 		is_third_person = _bino_saved_tpp
 		if _avatar_root != null:
-			_avatar_root.visible = _bino_saved_avatar_visible or is_third_person or is_sitting_chill
+			_avatar_root.visible = _bino_saved_avatar_visible or is_third_person or is_sitting_chill or is_in_family_scene
 		if _spring_arm != null:
 			_spring_arm.spring_length = _desired_spring_length()
 		if _camera != null:
@@ -774,7 +875,7 @@ func set_binoculars_view(active: bool, target_fov: float = 0.0) -> void:
 
 
 func apply_look_delta(delta_px: Vector2) -> void:
-	if not _is_active or is_sitting_chill:
+	if not _is_active or is_sitting_chill or is_in_family_scene:
 		return
 	var eff_sens: float = touch_look_sensitivity * _look_sens_mult
 	rotate_y(-delta_px.x * eff_sens)
@@ -789,7 +890,7 @@ func apply_look_delta(delta_px: Vector2) -> void:
 
 
 func apply_binoculars_look_delta(delta_px: Vector2, sens_mult: float = 1.0) -> void:
-	if not _is_active or is_sitting_chill:
+	if not _is_active or is_sitting_chill or is_in_family_scene:
 		return
 	var eff_sens: float = touch_look_sensitivity * clampf(sens_mult, 0.05, 2.0)
 	rotate_y(-delta_px.x * eff_sens)
@@ -805,7 +906,7 @@ func apply_binoculars_look_delta(delta_px: Vector2, sens_mult: float = 1.0) -> v
 
 
 func request_jump() -> void:
-	if _is_active and not is_sitting_chill and not _binoculars_active:
+	if _is_active and not is_sitting_chill and not is_in_family_scene and not _binoculars_active:
 		_jump_requested = true
 
 
@@ -847,7 +948,7 @@ func reset_to_pier() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _is_active or is_sitting_chill or _binoculars_active or GameState.is_gameplay_input_blocked():
+	if not _is_active or is_sitting_chill or is_in_family_scene or _binoculars_active or GameState.is_gameplay_input_blocked():
 		if _rmb_looking:
 			_rmb_looking = false
 			GameState.release_mouse_capture()
@@ -875,9 +976,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_Y:
 			GameState.cycle_time_speed()
 		elif event.keycode == KEY_G:
-			if not suppress_weather_hotkey_g and not is_sitting_chill and not is_chauffeur_passenger:
+			if not suppress_weather_hotkey_g and not is_sitting_chill and not is_in_family_scene and not is_chauffeur_passenger:
 				GameState.cycle_weather()
-		elif _is_active and not is_sitting_chill and not _binoculars_active:
+		elif _is_active and not is_sitting_chill and not is_in_family_scene and not _binoculars_active:
 			if event.keycode == KEY_V:
 				toggle_camera_mode()
 			elif event.keycode == KEY_F:
@@ -899,7 +1000,7 @@ func _apply_camera_mode(immediate: bool) -> void:
 			_spring_arm.spring_length = 0.0
 		return
 	if _avatar_root != null:
-		_avatar_root.visible = is_third_person or is_sitting_chill
+		_avatar_root.visible = is_third_person or is_sitting_chill or is_in_family_scene
 	if _spring_arm != null and immediate:
 		var target_arm := _desired_spring_length()
 		_spring_arm.spring_length = target_arm
@@ -916,6 +1017,32 @@ func _desired_spring_length() -> float:
 
 
 func _physics_process(delta: float) -> void:
+	if is_in_family_scene:
+		velocity = Vector3.ZERO
+		if _nav_obstacle != null:
+			_nav_obstacle.velocity = Vector3.ZERO
+		if _avatar_root != null:
+			if not _avatar_root.visible:
+				_avatar_root.visible = true
+			_avatar_root.rotation.y = 0.0
+		if not _rig.is_empty():
+			_anim_phase += delta
+			var eff_scene_h := _get_scale_compensated_seat_height(_family_scene_seat_h)
+			HumanoidRigHelper.apply_pose(
+				_rig,
+				_family_scene_anim,
+				_anim_phase,
+				1.0,
+				0.24,
+				0.0,
+				0.0,
+				0.0,
+				0.0,
+				eff_scene_h,
+				delta
+			)
+		return
+
 	if is_sitting_chill:
 		velocity = Vector3.ZERO
 		if _nav_obstacle != null:

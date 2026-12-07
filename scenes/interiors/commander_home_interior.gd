@@ -4,7 +4,7 @@ class_name CommanderHomeInterior
 ## Walkable Sunlit 4-Person Naval Commander Family Home Interior
 ## ("Nha Cong Vu Chi Huy Truong Quoc Thong" - building_id: "commander_home")
 ## V7.9.2 Overhaul (22.0m x 16.0m x 3.80m, Metal iOS 30/60 FPS, ~20-24 DC):
-## - Preserves Layer 1/2 Live Port View (512x288 @ 15 Hz SubViewport, 0 WorldEnvironment, 0 LightmapGI)
+## - Preserves Layer 1/2 Live Port View (384x216 @ 15 Hz SubViewport, 0 WorldEnvironment, 0 LightmapGI)
 ## - Max 2 soft-shadow OmniLight3D + 2 shadowless bounce fill lights strictly on light_cull_mask = 2
 ## - 6 Complete Family Zones with >= 2.2m Central Hallway & 1.8m open doorways:
 ##     1. Living Room & Sea Veranda (X[-5.5..+5.5], Z[+0.5..+7.8]): sofa + tea table, live VTV1 TV,
@@ -26,7 +26,7 @@ const ROOM_D: float = 16.0
 const ROOM_H: float = 3.80
 const DEFAULT_KITCHEN_PROMPT: String = "[E] Nấu cá tươi & rau đảo (Buff)"
 
-const PORT_VIEW_SIZE := Vector2i(512, 288)
+const PORT_VIEW_SIZE := Vector2i(384, 216)
 const PORT_VIEW_REFRESH_INTERVAL: float = 1.0 / 15.0 # 15 Hz Metal mobile throttle
 const PORT_CAM_BASE_POS := Vector3(123.0, 4.85, -116.2)
 const PORT_CAM_BASE_TARGET := Vector3(105.0, 1.5, 40.0)
@@ -142,7 +142,7 @@ var _animated_doors: Array[Node3D] = []
 var _camera_env: Environment = null
 var _family_letter_idx: int = 0
 
-# Live Naval Port-View SubViewport & Layer 1 Camera3D (512x288 @ 15 Hz, smooth parallax)
+# Live Naval Port-View SubViewport & Layer 1 Camera3D (384x216 @ 15 Hz, smooth parallax)
 var _port_vp: SubViewport = null
 var _port_cam: Camera3D = null
 var _port_window_mat: StandardMaterial3D = null
@@ -151,6 +151,14 @@ var _port_vp_accum: float = 0.0
 var _port_vp_init_frames: int = 0
 var _player_ref: Node3D = null
 var _parallax_cur: Vector2 = Vector2.ZERO
+var _indoor_pet_dog: Node3D = null
+
+# Bedroom sleep lighting dimmer refs (Layer 2 interior lights + bedside lamp emissive)
+var _l_living: OmniLight3D = null
+var _l_master: OmniLight3D = null
+var _l_west: OmniLight3D = null
+var _l_bath_study: OmniLight3D = null
+var _m_bedroom_lamp_glow: StandardMaterial3D = null
 
 # Pure CPU 256x160 ImageTexture for Living Room VTV1 Smart TV (1 Hz, 0 SubViewport, reuses Image buffer!)
 var _tv_bg: Image = null
@@ -201,14 +209,17 @@ func _ready() -> void:
 	_build_zone4_kids_bedroom_and_study()
 	_build_zone5_home_study_office()
 	_build_zone6_bathroom_and_laundry()
+	_build_indoor_pet_corner()
 	_build_panoramic_windows_and_decor()
 	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	_spawn_indoor_pet_dog()
 	_enforce_layer2_recursive(self)
 	_trigger_port_view_refresh(true)
 	_trigger_tv_refresh(true)
 
 
 func _exit_tree() -> void:
+	set_bedroom_sleep_lighting(0.0)
 	if _port_vp != null and is_instance_valid(_port_vp):
 		_port_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if _port_window_mat != null:
@@ -252,6 +263,12 @@ func _exit_tree() -> void:
 
 	_camera_env = null
 	_player_ref = null
+	_indoor_pet_dog = null
+	_l_living = null
+	_l_master = null
+	_l_west = null
+	_l_bath_study = null
+	_m_bedroom_lamp_glow = null
 	_ceiling_fan_rotors.clear()
 	_animated_doors.clear()
 	_spawn_point = null
@@ -328,6 +345,29 @@ func get_port_view_camera() -> Camera3D:
 
 func get_south_window_meshes() -> Array[MeshInstance3D]:
 	return _south_window_meshes
+
+
+func get_indoor_pet_dog() -> Node:
+	return _indoor_pet_dog
+
+
+func set_bedroom_sleep_lighting(dim_ratio: float) -> void:
+	var d := clampf(dim_ratio, 0.0, 1.0)
+	if _l_master != null and is_instance_valid(_l_master):
+		_l_master.light_energy = lerpf(1.80, 0.42, d)
+		_l_master.light_color = Color(1.0, 0.89, 0.72).lerp(Color(0.68, 0.78, 0.96), d * 0.65)
+	if _l_living != null and is_instance_valid(_l_living):
+		_l_living.light_energy = lerpf(2.15, 0.52, d)
+	if _l_west != null and is_instance_valid(_l_west):
+		_l_west.light_energy = lerpf(1.25, 0.30, d)
+	if _l_bath_study != null and is_instance_valid(_l_bath_study):
+		_l_bath_study.light_energy = lerpf(1.00, 0.24, d)
+	if _m_bedroom_lamp_glow != null:
+		_m_bedroom_lamp_glow.emission_energy_multiplier = lerpf(2.40, 0.42, d)
+		_m_bedroom_lamp_glow.emission = Color(1.0, 0.84, 0.54).lerp(Color(1.0, 0.68, 0.34), d)
+	if _camera_env != null:
+		_camera_env.ambient_light_color = Color(0.88, 0.83, 0.74).lerp(Color(0.32, 0.42, 0.64), d)
+		_camera_env.ambient_light_energy = lerpf(0.38, 0.22, d)
 
 
 func _get_commander_room_local_pos() -> Vector3:
@@ -500,11 +540,11 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"commander_family_meal":
 			return {
-				"toast": "[BỮA CƠM GIA ĐÌNH] Cả nhà Quốc Thông · Phương Anh · Quốc Minh · Minh Anh quây quần bên mâm cơm cá biển Trường Sa nóng hổi! (+45 Thể lực, +3 Quân Dân)",
+				"action": "family_dinner_scene",
+				"toast": "",
 				"modal": "",
-				"stamina_delta": 45.0,
-				"morale_delta": 3.0,
-				"buff_name": "Cơm Nhà Đầm Ấm (+15% Thể lực)",
+				"stamina_delta": 0.0,
+				"buff_name": "",
 				"portal_target": "",
 			}
 		"home_study_brief", "read_diary":
@@ -611,6 +651,7 @@ func _init_materials() -> void:
 	_m_glass_clear.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
 	_m_lamp_glow = InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.96, 0.86), Color(1.0, 0.84, 0.54), 2.4)
+	_m_bedroom_lamp_glow = InteriorVisualUtils.make_emissive_mat(Color(1.0, 0.96, 0.86), Color(1.0, 0.84, 0.54), 2.4)
 
 	_m_chart_map = StandardMaterial3D.new()
 	_m_chart_map.albedo_color = Color(0.95, 0.96, 0.96)
@@ -752,12 +793,7 @@ func _setup_lighting_and_environment() -> void:
 	cam_env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	cam_env.tonemap_exposure = 1.06
 	cam_env.tonemap_white = 6.0
-	cam_env.glow_enabled = true
-	cam_env.glow_normalized = true
-	cam_env.glow_intensity = 0.40
-	cam_env.glow_bloom = 0.08
-	cam_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-	cam_env.glow_hdr_threshold = 1.05
+	cam_env.glow_enabled = false
 	if RenderingServer.get_current_rendering_method() != "mobile":
 		cam_env.ssao_enabled = true
 		cam_env.ssao_radius = 0.85
@@ -765,19 +801,19 @@ func _setup_lighting_and_environment() -> void:
 	_camera_env = cam_env
 
 	# Strictly MAX 2 Soft-Shadow OmniLight3D + 2 Shadowless Fill Bounce Lights — ALL on light_cull_mask = 2!
-	var l_living := InteriorVisualUtils.add_shadow_omni_light(
+	_l_living = InteriorVisualUtils.add_shadow_omni_light(
 		self, Vector3(-0.20, 3.25, 3.10), Color(1.0, 0.93, 0.79), 2.15, 19.0, 2.2, 1.06
 	)
-	var l_master := InteriorVisualUtils.add_shadow_omni_light(
+	_l_master = InteriorVisualUtils.add_shadow_omni_light(
 		self, Vector3(6.80, 3.25, -4.10), Color(1.0, 0.89, 0.72), 1.80, 16.5, 2.2, 1.08
 	)
-	var l_west := InteriorVisualUtils.add_fill_omni_light(
+	_l_west = InteriorVisualUtils.add_fill_omni_light(
 		self, Vector3(-7.60, 3.20, -4.20), Color(0.98, 0.96, 0.90), 1.25, 16.0, 1.04
 	)
-	var l_bath_study := InteriorVisualUtils.add_fill_omni_light(
+	_l_bath_study = InteriorVisualUtils.add_fill_omni_light(
 		self, Vector3(3.20, 3.20, 3.20), Color(0.97, 0.96, 0.92), 1.00, 14.5, 1.05
 	)
-	for fl: OmniLight3D in [l_living, l_master, l_west, l_bath_study]:
+	for fl: OmniLight3D in [_l_living, _l_master, _l_west, _l_bath_study]:
 		fl.light_cull_mask = 2
 
 	# Warm Flush Ceiling Fixtures across all 6 zones + 2 Pre-Batched Spinning Ceiling Fans
@@ -792,16 +828,17 @@ func _setup_lighting_and_environment() -> void:
 
 
 func _build_port_view_subviewport() -> void:
-	# Lightweight 512x288 SubViewport sharing main World3D (own_world_3d = false) capturing REAL Naval Port on Layer 1!
+	# Lightweight 384x216 SubViewport sharing main World3D (own_world_3d = false) capturing REAL Naval Port on Layer 1!
 	var vp := SubViewport.new()
 	vp.name = "CommanderHomePortViewport"
 	vp.size = PORT_VIEW_SIZE
 	vp.own_world_3d = false
 	vp.transparent_bg = false
 	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.msaa_2d = Viewport.MSAA_DISABLED
 	vp.positional_shadow_atlas_size = 0
 	vp.mesh_lod_threshold = 3.0
-	vp.use_occlusion_culling = true
+	vp.use_occlusion_culling = false
 	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
 	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(vp)
@@ -1426,16 +1463,51 @@ func _build_zone2_kitchen_and_family_dining() -> void:
 		for tlz: float in [-0.46, 0.46]:
 			InteriorVisualUtils.add_box(kit, Vector3(dx + tlx, 0.37, dz + tlz), Vector3(0.085, 0.74, 0.085), _m_wood_mahogany, false, true)
 
-	# Appetizing Island Family Meal Spread (soup pot, fish platter, greens dish, 4 rice bowls & tea pitcher!)
-	InteriorVisualUtils.add_cyl(kit, Vector3(dx, 0.86, dz), 0.18, 0.15, 0.13, _m_white, false, false, 12)
-	InteriorVisualUtils.add_cyl(kit, Vector3(dx, 0.93, dz), 0.15, 0.15, 0.02, _m_cushion_gold, false, false, 10)
-	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.38, 0.82, dz - 0.06), 0.17, 0.14, 0.035, _m_white, false, false, 10)
-	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.38, 0.86, dz - 0.06), 0.12, 0.12, 0.05, _m_green, false, false, 8)
-	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.38, 0.82, dz + 0.06), 0.17, 0.14, 0.035, _m_white, false, false, 10)
-	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.38, 0.85, dz + 0.06), 0.09, 0.11, 0.06, _m_red, false, false, 8)
-	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.68, 0.90, dz - 0.24), 0.065, 0.08, 0.20, _m_glass_clear, false, false, 10)
+	# Rich Vietnamese Family Meal Spread resting flush on table top Y = 0.795 (all shared materials -> +0 DC, +0 MB!):
+	# 1. Steaming Sour Fish Soup Bowl ("Canh chua ca bien") at table center
+	var ty := 0.795
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx, ty + 0.068, dz), 0.19, 0.14, 0.135, _m_white, false, false, 12)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx, ty + 0.122, dz), 0.165, 0.165, 0.018, _m_cushion_gold, false, false, 10)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.045, ty + 0.134, dz + 0.025), 0.036, 0.036, 0.014, _m_red, false, false, 8)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.045, ty + 0.134, dz - 0.030), 0.032, 0.032, 0.014, _m_green, false, false, 8)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.010, ty + 0.134, dz + 0.045), 0.028, 0.028, 0.014, _m_green, false, false, 8)
+	var soup_ladle := InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.11, ty + 0.175, dz - 0.06), 0.009, 0.010, 0.22, _m_steel, false, false, 6)
+	soup_ladle.rotation = Vector3(-0.35, 0.20, -0.58)
+
+	# 2. Ceramic Clay-Pot Braised Fish ("Ca kho to") on East center
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.37, ty + 0.056, dz + 0.05), 0.150, 0.128, 0.112, _m_wood_mahogany, false, false, 12)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.37, ty + 0.110, dz + 0.05), 0.158, 0.150, 0.018, _m_granite, false, false, 12)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.37, ty + 0.105, dz + 0.05), 0.132, 0.132, 0.020, _m_cushion_gold, false, false, 10)
+	InteriorVisualUtils.add_box(kit, Vector3(dx + 0.34, ty + 0.120, dz + 0.03), Vector3(0.085, 0.022, 0.052), _m_wood_mahogany, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(dx + 0.41, ty + 0.120, dz + 0.07), Vector3(0.078, 0.022, 0.048), _m_wood_mahogany, false, false)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.38, ty + 0.132, dz + 0.04), 0.018, 0.018, 0.010, _m_red, false, false, 6)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.35, ty + 0.132, dz + 0.07), 0.022, 0.022, 0.010, _m_green, false, false, 6)
+
+	# 3. Stir-Fried Morning Glory ("Rau muong xao toi") on West center
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.38, ty + 0.018, dz - 0.04), 0.185, 0.140, 0.036, _m_white, false, false, 12)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.38, ty + 0.052, dz - 0.04), 0.135, 0.148, 0.045, _m_green, false, false, 10)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.39, ty + 0.076, dz - 0.03), 0.085, 0.105, 0.026, _m_green, false, false, 8)
+	InteriorVisualUtils.add_box(kit, Vector3(dx - 0.35, ty + 0.088, dz - 0.05), Vector3(0.028, 0.012, 0.022), _m_cushion_cream, false, false)
+	InteriorVisualUtils.add_box(kit, Vector3(dx - 0.41, ty + 0.086, dz - 0.02), Vector3(0.024, 0.012, 0.020), _m_cushion_cream, false, false)
+
+	# 4. Small Fish Sauce Dipping Bowl ("Nuoc mam ot") & Iced Tea Pitcher
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.02, ty + 0.017, dz + 0.25), 0.056, 0.040, 0.034, _m_white, false, false, 10)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.02, ty + 0.030, dz + 0.25), 0.044, 0.044, 0.008, _m_cushion_gold, false, false, 8)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.02, ty + 0.035, dz + 0.25), 0.012, 0.012, 0.006, _m_red, false, false, 6)
+	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.72, ty + 0.102, dz - 0.24), 0.065, 0.080, 0.20, _m_glass_clear, false, false, 10)
+
+	# 5. 4 Neat Rice Bowls + Fluffed White Rice + Chopsticks ("Dua") for the 4-person family
 	for b_pt: Vector2 in [Vector2(-0.50, -0.36), Vector2(0.50, -0.36), Vector2(-0.50, 0.36), Vector2(0.50, 0.36)]:
-		InteriorVisualUtils.add_cyl(kit, Vector3(dx + b_pt.x, 0.83, dz + b_pt.y), 0.075, 0.048, 0.065, _m_white, false, false, 10)
+		var bx_r := dx + b_pt.x
+		var bz_r := dz + b_pt.y
+		InteriorVisualUtils.add_cyl(kit, Vector3(bx_r, ty + 0.033, bz_r), 0.075, 0.048, 0.066, _m_white, false, false, 10)
+		InteriorVisualUtils.add_cyl(kit, Vector3(bx_r, ty + 0.062, bz_r), 0.056, 0.068, 0.026, _m_cushion_cream, false, false, 8)
+		# Porcelain chopstick rest + twin mahogany chopsticks beside each bowl
+		var cs_side := 1.0 if b_pt.y > 0.0 else -1.0
+		var cx_st := bx_r + cs_side * 0.125
+		InteriorVisualUtils.add_box(kit, Vector3(cx_st, ty + 0.008, bz_r), Vector3(0.042, 0.014, 0.018), _m_white, false, false)
+		InteriorVisualUtils.add_box(kit, Vector3(cx_st - 0.008, ty + 0.018, bz_r), Vector3(0.008, 0.008, 0.21), _m_wood_mahogany, false, false)
+		InteriorVisualUtils.add_box(kit, Vector3(cx_st + 0.008, ty + 0.018, bz_r), Vector3(0.008, 0.008, 0.21), _m_wood_mahogany, false, false)
 
 	# 4 Matching Teak Dining Chairs (North pair facing South, South pair facing North)
 	var chair_specs: Array[Array] = [
@@ -1447,11 +1519,12 @@ func _build_zone2_kitchen_and_family_dining() -> void:
 	for cs in chair_specs:
 		_add_teak_chair(kit, cs[0] as Vector3, float(cs[1]), 0.47)
 
-	# 3 Family Dining NPC Slots + Family Meal Interactable (4th chair open for Commander Quoc Thong!)
+	# 3 Family Dining NPC Slots + 4th Commander Chair Slot + Family Dinner Scene Interactable
 	_register_slot("dining_wife", "eat_meal", Vector3(dx - 0.50, 0.0, dz - 0.85), PI, 0.47)
 	_register_slot("dining_son", "eat_meal", Vector3(dx + 0.50, 0.0, dz - 0.85), PI, 0.47)
 	_register_slot("dining_daughter", "eat_meal", Vector3(dx + 0.50, 0.0, dz + 0.85), 0.0, 0.47)
-	_register_interactable("commander_family_meal", "[E] Dùng Bữa Cơm Gia Đình (+45 Thể Lực)", Vector3(dx, 0.85, dz), 2.7)
+	_register_slot("dining_commander", "eat_meal", Vector3(-8.85, 0.0, 5.30), 0.0, 0.47)
+	_register_interactable("commander_family_meal", "[E] Ăn cơm cùng gia đình", Vector3(dx, 0.85, dz), 2.7)
 
 
 func _add_teak_chair(parent: Node3D, pos: Vector3, rot_y: float, seat_h: float = 0.47) -> void:
@@ -1490,12 +1563,12 @@ func _build_zone3_master_bedroom() -> void:
 	InteriorVisualUtils.add_box(master, Vector3(bx + 0.78, 0.75, bz + 0.52), Vector3(0.46, 0.16, 0.74), _m_white, false, false)
 	InteriorVisualUtils.add_box(master, Vector3(bx + 0.54, 0.74, bz), Vector3(0.22, 0.14, 0.78), _m_cushion_gold, false, false)
 
-	# Twin Nightstands & Warm Emissive Bedside Reading Lamps
+	# Twin Nightstands & Warm Emissive Bedside Reading Lamps (dimmable via set_bedroom_sleep_lighting!)
 	for nz: float in [bz - 1.50, bz + 1.50]:
 		InteriorVisualUtils.add_box(master, Vector3(10.48, 0.30, nz), Vector3(0.56, 0.60, 0.56), _m_wood_mahogany, true, true)
 		InteriorVisualUtils.add_box(master, Vector3(10.19, 0.38, nz), Vector3(0.03, 0.03, 0.12), _m_gold, false, false)
 		InteriorVisualUtils.add_cyl(master, Vector3(10.48, 0.72, nz), 0.055, 0.085, 0.24, _m_gold, false, false, 10)
-		InteriorVisualUtils.add_cyl(master, Vector3(10.48, 0.93, nz), 0.13, 0.20, 0.24, _m_lamp_glow, false, false, 12)
+		InteriorVisualUtils.add_cyl(master, Vector3(10.48, 0.93, nz), 0.13, 0.20, 0.24, _m_bedroom_lamp_glow, false, false, 12)
 
 	# Phuong Anh's Vanity Dresser, Backlit Mirror & Upholstered Stool against North Wall (+6.20, 0.0, -7.45)
 	InteriorVisualUtils.add_box(master, Vector3(6.20, 0.38, -7.45), Vector3(1.50, 0.76, 0.54), _m_wood_mahogany, true, true, "VanityDresser")
@@ -1504,7 +1577,7 @@ func _build_zone3_master_bedroom() -> void:
 	# Framed vanity mirror + jewelry box + lamp
 	InteriorVisualUtils.add_box(master, Vector3(6.20, 1.48, -7.70), Vector3(1.16, 1.06, 0.05), _m_gold, false, false)
 	InteriorVisualUtils.add_box(master, Vector3(6.20, 1.48, -7.67), Vector3(1.04, 0.94, 0.03), _m_glass_clear, false, false)
-	InteriorVisualUtils.add_box(master, Vector3(6.20, 2.04, -7.68), Vector3(0.92, 0.03, 0.06), _m_lamp_glow, false, false)
+	InteriorVisualUtils.add_box(master, Vector3(6.20, 2.04, -7.68), Vector3(0.92, 0.03, 0.06), _m_bedroom_lamp_glow, false, false)
 	InteriorVisualUtils.add_box(master, Vector3(5.68, 0.82, -7.42), Vector3(0.24, 0.10, 0.18), _m_red, false, false)
 	InteriorVisualUtils.add_cyl(master, Vector3(6.68, 0.85, -7.42), 0.035, 0.045, 0.14, _m_gold, false, false, 8)
 	# Padded vanity stool
@@ -1755,6 +1828,60 @@ func _build_zone6_bathroom_and_laundry() -> void:
 	# Porcelain Toilet tucked in NW Bathroom corner (-0.65, 0.0, -7.25)
 	InteriorVisualUtils.add_box(bath, Vector3(-0.65, 0.56, -7.62), Vector3(0.44, 0.62, 0.22), _m_white, true, false, "BathToilet")
 	InteriorVisualUtils.add_cyl(bath, Vector3(-0.65, 0.24, -7.28), 0.22, 0.17, 0.42, _m_white, false, false, 12)
+
+
+func _build_indoor_pet_corner() -> void:
+	# Cozy woven pet cushion & stainless food/water bowls for Phu Quoc Dog "Vang" at (3.80, 0.0, 6.20)
+	# Clear of Exit Door (0.0, 7.94), Living Sofa (-0.20, 4.35), Potted Plant (4.95, 7.15) & Study Glass (X=5.60)!
+	# All static parts use shared palette materials -> auto-batched (+0 extra DC)!
+	var pet := Node3D.new()
+	pet.name = "IndoorPetCorner"
+	pet.position = Vector3(3.80, 0.0, 6.20)
+	add_child(pet)
+
+	# Woven rattan-mahogany pet basket base & soft raised bolster rim (low front step facing -Z living room)
+	InteriorVisualUtils.add_box(pet, Vector3(0.0, 0.012, 0.0), Vector3(0.94, 0.024, 0.74), _m_wood_mahogany, false, false)
+	InteriorVisualUtils.add_box(pet, Vector3(0.0, 0.024, 0.0), Vector3(0.80, 0.030, 0.60), _m_cushion_cream, false, false)
+	# Soft padded gold-fabric bolsters along South, West & East edges + low stepped North entrance lip
+	InteriorVisualUtils.add_box(pet, Vector3( 0.00, 0.072,  0.32), Vector3(0.92, 0.12, 0.11), _m_cushion_gold, false, false)
+	InteriorVisualUtils.add_box(pet, Vector3(-0.42, 0.072,  0.00), Vector3(0.11, 0.12, 0.72), _m_cushion_gold, false, false)
+	InteriorVisualUtils.add_box(pet, Vector3( 0.42, 0.072,  0.00), Vector3(0.11, 0.12, 0.72), _m_cushion_gold, false, false)
+	InteriorVisualUtils.add_box(pet, Vector3( 0.00, 0.044, -0.32), Vector3(0.76, 0.065, 0.09), _m_cushion_gold, false, false)
+
+	# Compact wooden feeding mat + stainless food & water bowls beside cushion at local (+0.72, 0.0, 0.0)
+	InteriorVisualUtils.add_box(pet, Vector3(0.72, 0.011, 0.0), Vector3(0.26, 0.022, 0.54), _m_floor_wood, false, false)
+	InteriorVisualUtils.add_cyl(pet, Vector3(0.72, 0.056, -0.15), 0.095, 0.112, 0.068, _m_steel, false, false, 12)
+	InteriorVisualUtils.add_cyl(pet, Vector3(0.72, 0.080, -0.15), 0.076, 0.084, 0.024, _m_wood_mahogany, false, false, 10)
+	InteriorVisualUtils.add_cyl(pet, Vector3(0.72, 0.056,  0.15), 0.095, 0.112, 0.068, _m_steel, false, false, 12)
+	InteriorVisualUtils.add_cyl(pet, Vector3(0.72, 0.078,  0.15), 0.084, 0.084, 0.012, _m_sofa_fabric, false, false, 10)
+
+
+func _spawn_indoor_pet_dog() -> void:
+	if not ResourceLoader.exists("res://scenes/characters/island_pet_dog.gd"):
+		return
+	var dog_script := load("res://scenes/characters/island_pet_dog.gd") as Script
+	if dog_script == null:
+		return
+	var dog_node: Node = dog_script.new()
+	if dog_node == null or not (dog_node is Node3D):
+		return
+	dog_node.name = "PhuQuocDogIndoor"
+	dog_node.set_meta("no_batch", true)
+	add_child(dog_node)
+	_indoor_pet_dog = dog_node as Node3D
+	if dog_node.has_method("setup"):
+		dog_node.call(
+			"setup",
+			"indoor",
+			Vector3(3.80, 0.0, 6.20),
+			Vector3(-6.8, 0.0, -2.0),
+			Vector3(4.8, 0.0, 6.8),
+			2
+		)
+	if dog_node.has_method("set_visual_layer_recursive"):
+		dog_node.call("set_visual_layer_recursive", 2)
+	else:
+		_enforce_layer2_recursive(dog_node)
 
 
 func _build_panoramic_windows_and_decor() -> void:

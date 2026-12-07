@@ -47,10 +47,19 @@ func set_speed_multiplier(mult: float) -> void:
 	_speed_multiplier = clampf(mult, 0.5, 2.0)
 
 
+func _is_cctv_outdoor_live() -> bool:
+	var im: Node = _interior_mgr if _interior_mgr != null else InteriorManager
+	return (
+		im != null
+		and im.has_method("is_cctv_outdoor_view_active")
+		and bool(im.call("is_cctv_outdoor_view_active"))
+	)
+
+
 func get_active_vehicles_kinematics(out_arr: Array) -> int:
 	if not visible:
 		return 0
-	if InteriorManager != null and InteriorManager.is_inside_interior:
+	if InteriorManager != null and InteriorManager.is_inside_interior and not _is_cctv_outdoor_live():
 		return 0
 	if GameState != null and GameState.cinematic_playing:
 		return 0
@@ -792,6 +801,7 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 func _play_subtle_traffic_horn(world_pos: Vector3) -> void:
 	if _game_state != null and (bool(_game_state.get("cinematic_playing")) or bool(_game_state.get("title_screen_open"))):
 		return
+	# Keep road vehicle horns muted indoors (including during HQ CCTV live monitoring!)
 	if _interior_mgr != null and bool(_interior_mgr.get("is_inside_interior")):
 		if not (_interior_mgr.has_method("is_external_uav_pilot_view_active") and bool(_interior_mgr.call("is_external_uav_pilot_view_active"))):
 			return
@@ -833,9 +843,10 @@ func _zero_traffic_obstacle_velocities() -> void:
 func _process(delta: float) -> void:
 	if delta <= 0.00001:
 		return
+	var cctv_live := _is_cctv_outdoor_live()
 	var paused := (
 		not visible
-		or (InteriorManager != null and InteriorManager.is_inside_interior)
+		or (InteriorManager != null and InteriorManager.is_inside_interior and not cctv_live)
 		or (GameState != null and GameState.cinematic_playing)
 	)
 	if paused:

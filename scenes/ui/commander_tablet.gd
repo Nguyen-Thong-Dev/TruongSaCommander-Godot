@@ -40,9 +40,22 @@ const TAB_DEFS: Array[Dictionary] = [
 const APPROVAL_FILTER_DEFS: Array[Dictionary] = [
 	{"id": "all", "label": "Tất Cả", "icon": "clipboard", "tint": Color(0.74, 0.94, 1.0)},
 	{"id": "urgent", "label": "Khẩn Cấp", "icon": "warning", "tint": Color(1.0, 0.46, 0.36)},
+	{"id": "personnel", "label": "Quân Lực", "icon": "promotion", "tint": Color(0.98, 0.84, 0.36)},
 	{"id": "logistics", "label": "Hậu Cần", "icon": "truck", "tint": Color(1.0, 0.82, 0.34)},
 	{"id": "military", "label": "Quân Sự", "icon": "radar", "tint": Color(0.36, 0.94, 1.0)},
 	{"id": "civic", "label": "Dân Vận", "icon": "heart", "tint": Color(0.52, 0.98, 0.74)},
+]
+
+const PERSONNEL_UNIT_FILTER_DEFS: Array[Dictionary] = [
+	{"id": "all", "label": "Tất Cả", "icon": "soldier", "tint": Color(0.78, 0.96, 1.0)},
+	{"id": "hq", "label": "Sở Chỉ Huy", "icon": "hq", "tint": Color(1.0, 0.88, 0.38)},
+	{"id": "marine", "label": "Lữ 147 HQĐB", "icon": "shield", "tint": Color(0.48, 0.96, 0.58)},
+	{"id": "radar", "label": "Radar", "icon": "radar", "tint": Color(0.38, 0.92, 1.0)},
+	{"id": "uav", "label": "UAV", "icon": "uav", "tint": Color(0.34, 0.98, 0.72)},
+	{"id": "sub_crew", "label": "Tàu Ngầm", "icon": "submarine", "tint": Color(0.32, 0.90, 0.98)},
+	{"id": "medical", "label": "Quân Y", "icon": "clinic", "tint": Color(0.56, 1.0, 0.82)},
+	{"id": "aviation", "label": "Không Quân", "icon": "plane", "tint": Color(0.64, 0.92, 1.0)},
+	{"id": "guard", "label": "Vệ Binh", "icon": "star", "tint": Color(1.0, 0.82, 0.44)},
 ]
 
 const WAREHOUSE_STOCK_KEYS: PackedStringArray = [
@@ -1057,6 +1070,25 @@ var _approval_urgent_count: int = 0
 var _urgent_pulse_phase: float = 0.0
 var _suppress_approvals_signal_refresh: bool = false
 
+# Tab 1 Sub-Mode: Quản Lý Quân Lực (48) refs (keeps _top_bar strictly at 7 tabs!)
+var _cmd_mode: String = "fleet" # "fleet" | "personnel"
+var _cmd_mode_bar: HBoxContainer = null
+var _btn_cmd_mode_fleet: Button = null
+var _btn_cmd_mode_personnel: Button = null
+var _cmd_fleet_container: Control = null
+var _personnel_panel: Control = null
+var _personnel_sc: ScrollContainer = null
+var _personnel_vb: VBoxContainer = null
+var _personnel_list_vb: VBoxContainer = null
+var _personnel_unit_filter: String = "all"
+var _personnel_unit_btns: Dictionary = {} # unit_id -> Button
+var _personnel_kpi_lbls: Dictionary = {} # kpi_key -> Label
+var _pers_feedback_box: PanelContainer = null
+var _lbl_pers_feedback: Label = null
+var _btn_pers_jump_approvals: Button = null
+var _expanded_post_npc_id: String = ""
+var _suppress_personnel_signal_refresh: bool = false
+
 var _style_panel: StyleBoxFlat = null
 var _style_card: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
@@ -1117,6 +1149,8 @@ func _ready() -> void:
 			IslandCommandManager.approvals_changed.connect(_on_approvals_changed)
 		if IslandCommandManager.has_signal("logistics_mission_changed") and not IslandCommandManager.logistics_mission_changed.is_connected(_on_logistics_mission_changed):
 			IslandCommandManager.logistics_mission_changed.connect(_on_logistics_mission_changed)
+		if IslandCommandManager.has_signal("personnel_changed") and not IslandCommandManager.is_connected("personnel_changed", _on_personnel_changed):
+			IslandCommandManager.connect("personnel_changed", _on_personnel_changed)
 	if IslandLifeEvents != null:
 		if not IslandLifeEvents.life_data_changed.is_connected(_on_life_data_changed):
 			IslandLifeEvents.life_data_changed.connect(_on_life_data_changed)
@@ -1148,6 +1182,8 @@ func _exit_tree() -> void:
 			IslandCommandManager.approvals_changed.disconnect(_on_approvals_changed)
 		if IslandCommandManager.has_signal("logistics_mission_changed") and IslandCommandManager.logistics_mission_changed.is_connected(_on_logistics_mission_changed):
 			IslandCommandManager.logistics_mission_changed.disconnect(_on_logistics_mission_changed)
+		if IslandCommandManager.has_signal("personnel_changed") and IslandCommandManager.is_connected("personnel_changed", _on_personnel_changed):
+			IslandCommandManager.disconnect("personnel_changed", _on_personnel_changed)
 	if IslandLifeEvents != null:
 		if IslandLifeEvents.life_data_changed.is_connected(_on_life_data_changed):
 			IslandLifeEvents.life_data_changed.disconnect(_on_life_data_changed)
@@ -1166,6 +1202,8 @@ func _exit_tree() -> void:
 	_ex_scenario_btns.clear()
 	_ex_force_btns.clear()
 	_approval_filter_btns.clear()
+	_personnel_unit_btns.clear()
+	_personnel_kpi_lbls.clear()
 	_log_stock_bars.clear()
 	_log_stock_pct_lbls.clear()
 	_pending_thumb_loads.clear()
@@ -1222,6 +1260,16 @@ func _on_approvals_changed(pending_count: int, urgent_count: int) -> void:
 	_approval_urgent_count = maxi(0, urgent_count)
 	_update_approval_tab_badge()
 	if not _suppress_approvals_signal_refresh and visible and _active_tab == TAB_APPROVALS:
+		_refresh_approvals_tab()
+
+
+func _on_personnel_changed() -> void:
+	_sync_personnel_mode_button_count()
+	if not visible:
+		return
+	if _active_tab == 1 and _cmd_mode == "personnel" and not _suppress_personnel_signal_refresh:
+		_refresh_personnel_tab()
+	elif _active_tab == TAB_APPROVALS and not _suppress_approvals_signal_refresh:
 		_refresh_approvals_tab()
 
 
@@ -1805,7 +1853,7 @@ func _on_fast_travel_selected_poi() -> void:
 
 
 # ==============================================================================
-# TAB 1 — CHỈ HUY ĐẢO & HẠM ĐỘI
+# TAB 1 — CHỈ HUY ĐẢO & HẠM ĐỘI (+ SUB-MODE: QUẢN LÝ QUÂN LỰC 48 QUÂN NHÂN)
 # ==============================================================================
 func _build_tab_command(parent: Control) -> Control:
 	_tab_cmd_root = Control.new()
@@ -1813,10 +1861,47 @@ func _build_tab_command(parent: Control) -> Control:
 	_tab_cmd_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	parent.add_child(_tab_cmd_root)
 
+	var cmd_outer_vb := VBoxContainer.new()
+	cmd_outer_vb.name = "TabCommandOuterVBox"
+	cmd_outer_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cmd_outer_vb.add_theme_constant_override("separation", 6)
+	_tab_cmd_root.add_child(cmd_outer_vb)
+
+	# Sleek 2-button Segmented Mode Bar (keeps top bar strictly at 7 tabs!)
+	_cmd_mode_bar = HBoxContainer.new()
+	_cmd_mode_bar.name = "CommandModeBar"
+	_cmd_mode_bar.add_theme_constant_override("separation", 6)
+	cmd_outer_vb.add_child(_cmd_mode_bar)
+
+	_btn_cmd_mode_fleet = _make_btn("Chỉ Huy Đảo & Hạm Đội", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "hq", Color(1.0, 0.88, 0.40))
+	_btn_cmd_mode_fleet.name = "BtnCmdModeFleet"
+	_btn_cmd_mode_fleet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_cmd_mode_fleet.add_theme_font_size_override("font_size", 13)
+	_btn_cmd_mode_fleet.pressed.connect(func() -> void: set_command_mode("fleet"))
+	_cmd_mode_bar.add_child(_btn_cmd_mode_fleet)
+
+	_btn_cmd_mode_personnel = _make_btn("Quản Lý Quân Lực (48)", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "rank_star", Color(0.98, 0.84, 0.36))
+	_btn_cmd_mode_personnel.name = "BtnCmdModePersonnel"
+	_btn_cmd_mode_personnel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_cmd_mode_personnel.add_theme_font_size_override("font_size", 13)
+	_btn_cmd_mode_personnel.pressed.connect(func() -> void: set_command_mode("personnel"))
+	_cmd_mode_bar.add_child(_btn_cmd_mode_personnel)
+
+	var cmd_content_stack := Control.new()
+	cmd_content_stack.name = "CommandContentStack"
+	cmd_content_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cmd_content_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	cmd_outer_vb.add_child(cmd_content_stack)
+
+	_cmd_fleet_container = Control.new()
+	_cmd_fleet_container.name = "CommandFleetContainer"
+	_cmd_fleet_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cmd_content_stack.add_child(_cmd_fleet_container)
+
 	_tab_cmd_hb = HBoxContainer.new()
 	_tab_cmd_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_tab_cmd_hb.add_theme_constant_override("separation", 12)
-	_tab_cmd_root.add_child(_tab_cmd_hb)
+	_cmd_fleet_container.add_child(_tab_cmd_hb)
 
 	# Unified 1-column ScrollContainer used automatically on narrow/ultra_compact screens (safe_w < 740px)
 	_cmd_single_sc = ScrollContainer.new()
@@ -1825,7 +1910,7 @@ func _build_tab_command(parent: Control) -> Control:
 	_cmd_single_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_cmd_single_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_cmd_single_sc.visible = false
-	_tab_cmd_root.add_child(_cmd_single_sc)
+	_cmd_fleet_container.add_child(_cmd_single_sc)
 
 	_cmd_single_vb = VBoxContainer.new()
 	_cmd_single_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1925,7 +2010,521 @@ func _build_tab_command(parent: Control) -> Control:
 	TouchScrollGuard.refresh_children(_cmd_left_sc)
 	TouchScrollGuard.install(_cmd_right_sc)
 	TouchScrollGuard.refresh_children(_cmd_right_sc)
+
+	# Build sibling Personnel Management sub-panel inside Tab 1 (hidden until toggled)
+	_personnel_panel = Control.new()
+	_personnel_panel.name = "PersonnelManagementPanel"
+	_personnel_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_personnel_panel.visible = false
+	cmd_content_stack.add_child(_personnel_panel)
+	_build_personnel_subpanel(_personnel_panel)
+	_sync_cmd_mode_visuals()
 	return _tab_cmd_root
+
+
+func _build_personnel_subpanel(parent: Control) -> void:
+	_personnel_sc = ScrollContainer.new()
+	_personnel_sc.name = "PersonnelScroll"
+	_personnel_sc.scroll_deadzone = 18
+	_personnel_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_personnel_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(_personnel_sc)
+
+	_personnel_vb = VBoxContainer.new()
+	_personnel_vb.name = "PersonnelRootVBox"
+	_personnel_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_personnel_vb.add_theme_constant_override("separation", 8)
+	_personnel_sc.add_child(_personnel_vb)
+
+	# 1. KPI Strip Card (Tổng Quân Số · Sĩ Quan · QNCN · HSQ - Chiến Sĩ · Đủ ĐK Thăng Hàm)
+	var kpi_card := PanelContainer.new()
+	kpi_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kpi_card.add_theme_stylebox_override("panel", _style_card)
+	_personnel_vb.add_child(kpi_card)
+
+	var kpi_grid := HBoxContainer.new()
+	kpi_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kpi_grid.add_theme_constant_override("separation", 6)
+	kpi_card.add_child(kpi_grid)
+
+	_personnel_kpi_lbls.clear()
+	var kpi_defs: Array[Dictionary] = [
+		{"key": "total", "title": "Tổng Quân Số", "col": Color(0.46, 0.94, 1.0)},
+		{"key": "officers", "title": "Sĩ Quan", "col": Color(1.0, 0.88, 0.36)},
+		{"key": "qncn", "title": "QNCN", "col": Color(0.46, 0.98, 0.78)},
+		{"key": "enlisted", "title": "HSQ - Chiến Sĩ", "col": Color(0.76, 0.92, 1.0)},
+		{"key": "eligible", "title": "Đủ ĐK Thăng Hàm", "col": Color(0.54, 1.0, 0.62)},
+	]
+	for kd in kpi_defs:
+		var cell := PanelContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_theme_stylebox_override("panel", _style_bda_cell)
+		kpi_grid.add_child(cell)
+
+		var cv := VBoxContainer.new()
+		cv.alignment = BoxContainer.ALIGNMENT_CENTER
+		cv.add_theme_constant_override("separation", 1)
+		cell.add_child(cv)
+
+		var lv := Label.new()
+		lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lv.text = "0"
+		lv.add_theme_font_size_override("font_size", 16)
+		lv.add_theme_color_override("font_color", kd["col"] as Color)
+		cv.add_child(lv)
+
+		var lt := Label.new()
+		lt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lt.clip_text = true
+		lt.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		lt.text = str(kd["title"])
+		lt.add_theme_font_size_override("font_size", 10)
+		lt.add_theme_color_override("font_color", Color(0.78, 0.88, 0.96))
+		cv.add_child(lt)
+
+		_personnel_kpi_lbls[str(kd["key"])] = lv
+
+	# 2. Unit Filter Pills in HFlowContainer (matches exact IslandCommandManager unit_id codes)
+	var unit_flow := HFlowContainer.new()
+	unit_flow.name = "PersonnelUnitFilterFlow"
+	unit_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	unit_flow.add_theme_constant_override("h_separation", 5)
+	unit_flow.add_theme_constant_override("v_separation", 5)
+	_personnel_vb.add_child(unit_flow)
+
+	_personnel_unit_btns.clear()
+	for udef in PERSONNEL_UNIT_FILTER_DEFS:
+		var uid := str(udef["id"])
+		var utint := udef["tint"] as Color
+		var ub := _make_btn(str(udef["label"]), Vector2(0, 38), _style_btn_compact, Color(0.94, 0.98, 1.0), str(udef["icon"]), utint)
+		ub.add_theme_font_size_override("font_size", 12)
+		UIIcons.apply_button_icon(ub, str(udef["icon"]), 14, utint)
+		ub.add_theme_constant_override("h_separation", 4)
+		ub.pressed.connect(func() -> void:
+			_personnel_unit_filter = uid
+			_expanded_post_npc_id = ""
+			_refresh_personnel_tab()
+		)
+		unit_flow.add_child(ub)
+		_personnel_unit_btns[uid] = ub
+
+	# 3. Inline Feedback Banner (with optional quick jump to Tab 6 Phê Duyệt)
+	_pers_feedback_box = PanelContainer.new()
+	_pers_feedback_box.name = "PersonnelFeedbackBanner"
+	_pers_feedback_box.visible = false
+	_pers_feedback_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_pers_feedback_box.add_theme_stylebox_override("panel", _style_approval_routine_card)
+	_personnel_vb.add_child(_pers_feedback_box)
+
+	var fb_hb := HBoxContainer.new()
+	fb_hb.add_theme_constant_override("separation", 8)
+	fb_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	_pers_feedback_box.add_child(fb_hb)
+
+	_lbl_pers_feedback = Label.new()
+	_lbl_pers_feedback.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_pers_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_pers_feedback.add_theme_font_size_override("font_size", 12)
+	_lbl_pers_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+	fb_hb.add_child(_lbl_pers_feedback)
+
+	_btn_pers_jump_approvals = _make_btn("Mở Tab Phê Duyệt", Vector2(142, 38), _style_btn_compact_gold, Color(1.0, 0.96, 0.72), "promotion", Color(1.0, 0.88, 0.40))
+	_btn_pers_jump_approvals.visible = false
+	_btn_pers_jump_approvals.add_theme_font_size_override("font_size", 12)
+	_btn_pers_jump_approvals.pressed.connect(func() -> void:
+		_approval_filter = "personnel"
+		_sync_approval_filter_buttons()
+		select_tab(TAB_APPROVALS)
+	)
+	fb_hb.add_child(_btn_pers_jump_approvals)
+
+	# 4. Scrollable Soldier Card List
+	_personnel_list_vb = VBoxContainer.new()
+	_personnel_list_vb.name = "PersonnelCardList"
+	_personnel_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_personnel_list_vb.add_theme_constant_override("separation", 7)
+	_personnel_vb.add_child(_personnel_list_vb)
+
+	_apply_scroll_pass_filters(_personnel_vb)
+	TouchScrollGuard.install(_personnel_sc)
+	TouchScrollGuard.refresh_children(_personnel_sc)
+
+
+func set_command_mode(mode: String) -> void:
+	var norm := "personnel" if mode == "personnel" else "fleet"
+	if _cmd_mode == norm:
+		if norm == "personnel" and visible and _active_tab == 1:
+			_refresh_personnel_tab()
+		return
+	_cmd_mode = norm
+	_expanded_post_npc_id = ""
+	_sync_cmd_mode_visuals()
+	if _cmd_mode == "personnel":
+		_refresh_personnel_tab()
+	else:
+		_refresh_command_tab()
+
+
+func open_personnel_tab() -> void:
+	_cmd_mode = "personnel"
+	_expanded_post_npc_id = ""
+	_sync_cmd_mode_visuals()
+	open_tablet(1)
+
+
+func _sync_cmd_mode_visuals() -> void:
+	var is_pers := (_cmd_mode == "personnel")
+	if _cmd_fleet_container != null:
+		_cmd_fleet_container.visible = not is_pers
+	if _personnel_panel != null:
+		_personnel_panel.visible = is_pers
+	if _btn_cmd_mode_fleet != null:
+		var st_f := _style_btn_compact_active if not is_pers else _style_btn_compact
+		_btn_cmd_mode_fleet.add_theme_stylebox_override("normal", st_f)
+		_btn_cmd_mode_fleet.add_theme_stylebox_override("hover", st_f)
+		_btn_cmd_mode_fleet.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if not is_pers else Color(0.86, 0.94, 1.0))
+	if _btn_cmd_mode_personnel != null:
+		var st_p := _style_btn_compact_gold if is_pers else _style_btn_compact
+		_btn_cmd_mode_personnel.add_theme_stylebox_override("normal", st_p)
+		_btn_cmd_mode_personnel.add_theme_stylebox_override("hover", st_p)
+		_btn_cmd_mode_personnel.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_pers else Color(0.86, 0.94, 1.0))
+	_sync_personnel_mode_button_count()
+
+
+func _sync_personnel_mode_button_count() -> void:
+	if _btn_cmd_mode_personnel == null:
+		return
+	var total_n := 48
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_summary"):
+		var sum_v: Variant = IslandCommandManager.call("get_personnel_summary")
+		if sum_v is Dictionary:
+			var t := int((sum_v as Dictionary).get("total", 0))
+			if t > 0:
+				total_n = t
+	_btn_cmd_mode_personnel.text = "Quản Lý Quân Lực (%d)" % total_n
+
+
+func _sync_personnel_unit_buttons(unit_breakdown: Dictionary, total_cnt: int) -> void:
+	for udef in PERSONNEL_UNIT_FILTER_DEFS:
+		var uid := str(udef["id"])
+		var ub := _personnel_unit_btns.get(uid, null) as Button
+		if ub == null:
+			continue
+		var cnt := total_cnt if uid == "all" else int(unit_breakdown.get(uid, 0))
+		ub.text = "%s (%d)" % [str(udef["label"]), cnt]
+		var is_sel := (uid == _personnel_unit_filter)
+		var st := _style_btn_compact_gold if is_sel else _style_btn_compact
+		ub.add_theme_stylebox_override("normal", st)
+		ub.add_theme_stylebox_override("hover", st)
+		ub.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_sel else Color(0.90, 0.96, 1.0))
+
+
+func _show_personnel_feedback(msg: String, ok: bool = true, show_approvals_jump: bool = false) -> void:
+	if _pers_feedback_box == null or _lbl_pers_feedback == null:
+		return
+	if msg.is_empty():
+		_pers_feedback_box.visible = false
+		return
+	_lbl_pers_feedback.text = msg
+	_lbl_pers_feedback.add_theme_color_override("font_color", Color(0.58, 1.0, 0.78) if ok else Color(1.0, 0.72, 0.48))
+	if _btn_pers_jump_approvals != null:
+		_btn_pers_jump_approvals.visible = show_approvals_jump
+	_pers_feedback_box.visible = true
+
+
+func _refresh_personnel_tab() -> void:
+	if _personnel_list_vb == null or _personnel_sc == null:
+		return
+	var summary: Dictionary = {}
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_summary"):
+		var sv: Variant = IslandCommandManager.call("get_personnel_summary")
+		if sv is Dictionary:
+			summary = sv as Dictionary
+
+	var total_n := int(summary.get("total", 0))
+	var officers_n := int(summary.get("officers", 0))
+	var qncn_n := int(summary.get("qncn", 0))
+	var enlisted_n := int(summary.get("enlisted", 0))
+	var eligible_n := int(summary.get("eligible_count", 0))
+	var breakdown: Dictionary = summary.get("unit_breakdown", {}) as Dictionary if summary.get("unit_breakdown") is Dictionary else {}
+
+	if _btn_cmd_mode_personnel != null:
+		_btn_cmd_mode_personnel.text = "Quản Lý Quân Lực (%d)" % (total_n if total_n > 0 else 48)
+	if _personnel_kpi_lbls.has("total"):
+		(_personnel_kpi_lbls["total"] as Label).text = str(total_n)
+	if _personnel_kpi_lbls.has("officers"):
+		(_personnel_kpi_lbls["officers"] as Label).text = str(officers_n)
+	if _personnel_kpi_lbls.has("qncn"):
+		(_personnel_kpi_lbls["qncn"] as Label).text = str(qncn_n)
+	if _personnel_kpi_lbls.has("enlisted"):
+		(_personnel_kpi_lbls["enlisted"] as Label).text = str(enlisted_n)
+	if _personnel_kpi_lbls.has("eligible"):
+		var el_lbl := _personnel_kpi_lbls["eligible"] as Label
+		el_lbl.text = str(eligible_n)
+		el_lbl.add_theme_color_override("font_color", Color(0.54, 1.0, 0.62) if eligible_n > 0 else Color(0.76, 0.88, 0.96))
+
+	_sync_personnel_unit_buttons(breakdown, total_n)
+
+	for c in _personnel_list_vb.get_children():
+		_personnel_list_vb.remove_child(c)
+		c.queue_free()
+
+	var roster: Array = []
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_roster"):
+		var rv: Variant = IslandCommandManager.call("get_personnel_roster", _personnel_unit_filter)
+		if rv is Array:
+			roster = rv as Array
+
+	var assignable_posts: Array = []
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_assignable_posts"):
+		var pv: Variant = IslandCommandManager.call("get_assignable_posts")
+		if pv is Array:
+			assignable_posts = pv as Array
+
+	if roster.is_empty():
+		var emp_card := PanelContainer.new()
+		emp_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		emp_card.add_theme_stylebox_override("panel", _style_card)
+		_personnel_list_vb.add_child(emp_card)
+		emp_card.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+			"soldier",
+			"Chưa có quân nhân trong phân khu này hoặc danh sách quân lực đang đồng bộ...",
+			13,
+			Color(0.80, 0.92, 0.98),
+			Color(0.56, 0.90, 1.0),
+			17
+		)))
+	else:
+		for entry_v in roster:
+			if not (entry_v is Dictionary):
+				continue
+			var s := entry_v as Dictionary
+			var npc_id := str(s.get("npc_id", ""))
+			var disp_name := str(s.get("display_name", "Chiến sĩ Trường Sa"))
+			var rank_lbl := str(s.get("rank_label", ""))
+			var next_rank_lbl := str(s.get("next_rank_label", ""))
+			var at_max := bool(s.get("at_max_rank", next_rank_lbl.is_empty()))
+			var is_qncn := bool(s.get("is_qncn", false))
+			var unit_lbl := str(s.get("unit_label", ""))
+			var role_title := str(s.get("role_title", ""))
+			var post_id := str(s.get("assigned_post_id", "default"))
+			var post_lbl := str(s.get("assigned_post_label", "Đơn vị gốc"))
+			var duty_days := int(s.get("duty_days", 1))
+			var merit := int(s.get("merit", 0))
+			var merit_req := maxi(1, int(s.get("merit_req", 60)))
+			var eligible := bool(s.get("eligible", false))
+			var has_pending := bool(s.get("has_pending_dossier", false))
+			var promo_cnt := int(s.get("promoted_count", 0))
+			var wpos: Vector3 = s.get("world_pos", Vector3(0.0, 2.52, -138.0)) as Vector3
+
+			var card := PanelContainer.new()
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_theme_stylebox_override("panel", _style_approval_routine_card if (eligible or has_pending) else _style_card)
+			_personnel_list_vb.add_child(card)
+
+			var cvb := VBoxContainer.new()
+			cvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cvb.add_theme_constant_override("separation", 5)
+			card.add_child(cvb)
+
+			# Header: Rank Star Icon + Display Name + Rank Progression Badge
+			var top_row := HBoxContainer.new()
+			top_row.add_theme_constant_override("separation", 6)
+			cvb.add_child(top_row)
+
+			var star_tint := Color(1.0, 0.86, 0.34) if (int(s.get("rank_index", 0)) >= 5 or is_qncn) else Color(0.54, 0.92, 1.0)
+			var title_col := Color(1.0, 0.95, 0.72) if eligible else Color(0.95, 0.99, 1.0)
+			var hdr_box := _wrap_icon_label(UIIcons.make_icon_label("rank_star", disp_name, 13, title_col, star_tint, 17))
+			top_row.add_child(hdr_box)
+
+			var badge_txt := ""
+			if has_pending:
+				badge_txt = "CHỜ KÝ THĂNG HÀM"
+			elif eligible and not next_rank_lbl.is_empty():
+				badge_txt = "ĐỦ ĐK: %s -> %s" % [rank_lbl, next_rank_lbl]
+			elif not at_max and not next_rank_lbl.is_empty():
+				badge_txt = "%s -> %s" % [rank_lbl, next_rank_lbl]
+			else:
+				badge_txt = "%s (TRẦN)" % rank_lbl
+
+			var badge_p := PanelContainer.new()
+			badge_p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			badge_p.add_theme_stylebox_override("panel", _style_approval_badge_routine)
+			top_row.add_child(badge_p)
+
+			var badge_l := Label.new()
+			badge_l.text = badge_txt
+			badge_l.add_theme_font_size_override("font_size", 10)
+			badge_l.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44) if (eligible or has_pending) else Color(0.80, 0.94, 1.0))
+			badge_p.add_child(badge_l)
+
+			# Info line: Role · Unit · Live Post · Duty Days
+			var promo_tag := (" · Đã thăng %d lần" % promo_cnt) if promo_cnt > 0 else ""
+			var qncn_tag := " [QNCN]" if is_qncn else ""
+			var meta_lbl := Label.new()
+			meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			meta_lbl.add_theme_font_size_override("font_size", 11)
+			meta_lbl.add_theme_color_override("font_color", Color(0.72, 0.90, 0.98))
+			meta_lbl.text = "%s%s · %s · Trực tại: %s · %d ngày công tác%s" % [role_title, qncn_tag, unit_lbl, post_lbl, duty_days, promo_tag]
+			cvb.add_child(meta_lbl)
+
+			# Merit Progress Bar
+			var prog_hb := HBoxContainer.new()
+			prog_hb.add_theme_constant_override("separation", 8)
+			prog_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+			cvb.add_child(prog_hb)
+
+			var l_merit := Label.new()
+			l_merit.add_theme_font_size_override("font_size", 11)
+			l_merit.add_theme_color_override("font_color", Color(0.56, 1.0, 0.72) if eligible else Color(0.86, 0.94, 1.0))
+			l_merit.text = "Thi đua: %d / %d" % [merit, merit_req]
+			prog_hb.add_child(l_merit)
+
+			var pb := ProgressBar.new()
+			pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pb.custom_minimum_size = Vector2(80.0, 10.0)
+			pb.show_percentage = false
+			pb.min_value = 0.0
+			pb.max_value = float(merit_req)
+			pb.value = float(mini(merit, merit_req))
+			pb.add_theme_stylebox_override("background", _style_stock_bar_bg)
+			pb.add_theme_stylebox_override("fill", _style_stock_bar_fill_ok if eligible else _style_stock_bar_fill_warn)
+			prog_hb.add_child(pb)
+
+			# Action Row: [Đề Xuất Thăng Hàm] · [Điều Chuyển] · [Ghim GPS]
+			var act_flow := HFlowContainer.new()
+			act_flow.add_theme_constant_override("h_separation", 6)
+			act_flow.add_theme_constant_override("v_separation", 5)
+			cvb.add_child(act_flow)
+
+			var cap_id := npc_id
+			var cap_name := disp_name
+			var cap_post := post_lbl
+			var cap_pos := wpos
+
+			var b_promo: Button
+			if has_pending:
+				b_promo = _make_btn("Chờ Ký -> Tab Phê Duyệt", Vector2(158, 38), _style_btn_compact_active, Color(1.0, 0.95, 0.66), "promotion", Color(1.0, 0.88, 0.36))
+				b_promo.add_theme_font_size_override("font_size", 11)
+				b_promo.pressed.connect(func() -> void:
+					_approval_filter = "personnel"
+					_sync_approval_filter_buttons()
+					select_tab(TAB_APPROVALS)
+				)
+			elif at_max:
+				b_promo = _make_btn("Đạt Cấp Bậc Trần", Vector2(138, 38), _style_chip_off, Color(0.68, 0.78, 0.86), "rank_star", Color(0.62, 0.72, 0.80))
+				b_promo.add_theme_font_size_override("font_size", 11)
+				b_promo.add_theme_stylebox_override("disabled", _style_chip_off)
+				b_promo.add_theme_color_override("font_disabled_color", Color(0.66, 0.76, 0.84))
+				b_promo.disabled = true
+			elif eligible:
+				b_promo = _make_btn("Đề Xuất Thăng Hàm", Vector2(152, 38), _style_btn_compact_gold, Color(1.0, 0.96, 0.72), "promotion", Color(1.0, 0.88, 0.36))
+				b_promo.add_theme_font_size_override("font_size", 11)
+				b_promo.pressed.connect(func() -> void:
+					if IslandCommandManager == null or not IslandCommandManager.has_method("request_manual_promotion_dossier"):
+						return
+					_suppress_personnel_signal_refresh = true
+					var res: Dictionary = IslandCommandManager.call("request_manual_promotion_dossier", cap_id)
+					_suppress_personnel_signal_refresh = false
+					var ok_r := bool(res.get("ok", false))
+					var already_p := bool(res.get("already_pending", false))
+					_show_personnel_feedback(str(res.get("toast", "")), ok_r or already_p, ok_r or already_p)
+					_sync_approval_counts_from_manager()
+					_refresh_personnel_tab()
+				)
+			else:
+				b_promo = _make_btn("Đề Xuất Thăng Hàm", Vector2(146, 38), _style_chip_off, Color(0.66, 0.76, 0.84), "promotion", Color(0.58, 0.68, 0.76))
+				b_promo.add_theme_font_size_override("font_size", 11)
+				b_promo.add_theme_stylebox_override("disabled", _style_chip_off)
+				b_promo.add_theme_color_override("font_disabled_color", Color(0.62, 0.72, 0.80))
+				b_promo.disabled = true
+			act_flow.add_child(b_promo)
+
+			var is_post_open := (_expanded_post_npc_id == npc_id)
+			var b_move := _make_btn(
+				"Đóng Chọn Vị Trí" if is_post_open else "Điều Chuyển",
+				Vector2(118, 38),
+				_style_btn_compact_cyan if is_post_open else _style_btn_compact,
+				Color(0.94, 0.99, 1.0),
+				"compass",
+				Color(0.46, 0.94, 1.0)
+			)
+			b_move.add_theme_font_size_override("font_size", 11)
+			b_move.pressed.connect(func() -> void:
+				_expanded_post_npc_id = "" if (_expanded_post_npc_id == cap_id) else cap_id
+				_refresh_personnel_tab()
+			)
+			act_flow.add_child(b_move)
+
+			var b_gps := _make_btn("Ghim GPS", Vector2(96, 38), _style_btn_compact, Color(1.0, 0.94, 0.60), "gps", Color(1.0, 0.86, 0.36))
+			b_gps.add_theme_font_size_override("font_size", 11)
+			b_gps.pressed.connect(func() -> void:
+				if GameState != null:
+					GameState.set_gps_pin("%s (%s)" % [cap_name, cap_post], cap_pos, "soldier")
+				if _map_canvas != null:
+					_map_canvas.queue_redraw()
+				_show_personnel_feedback("[GPS] Đã ghim tọa độ trực tiếp của %s (%s)." % [cap_name, cap_post], true, false)
+			)
+			act_flow.add_child(b_gps)
+
+			# Inline Compact Duty Post Selector (expanded on [Điều Chuyển] tap)
+			if is_post_open and not assignable_posts.is_empty():
+				var post_box := PanelContainer.new()
+				post_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				post_box.add_theme_stylebox_override("panel", _style_bda_cell)
+				cvb.add_child(post_box)
+
+				var pvb := VBoxContainer.new()
+				pvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				pvb.add_theme_constant_override("separation", 4)
+				post_box.add_child(pvb)
+
+				var ph := Label.new()
+				ph.text = "Chọn vị trí điều chuyển cho %s:" % disp_name
+				ph.add_theme_font_size_override("font_size", 11)
+				ph.add_theme_color_override("font_color", Color(0.56, 0.94, 1.0))
+				pvb.add_child(ph)
+
+				var pflow := HFlowContainer.new()
+				pflow.add_theme_constant_override("h_separation", 5)
+				pflow.add_theme_constant_override("v_separation", 5)
+				pvb.add_child(pflow)
+
+				for post_v in assignable_posts:
+					if not (post_v is Dictionary):
+						continue
+					var pd := post_v as Dictionary
+					var pid := str(pd.get("id", ""))
+					var plbl := str(pd.get("label", pid))
+					var is_cur_p := (pid == post_id)
+					var bp := _make_btn(
+						plbl,
+						Vector2(0, 34),
+						_style_btn_compact_emerald if is_cur_p else _style_btn_compact,
+						Color(0.92, 1.0, 0.95) if is_cur_p else Color(0.90, 0.96, 1.0),
+						"check" if is_cur_p else "gps",
+						Color(0.50, 1.0, 0.72) if is_cur_p else Color(0.56, 0.90, 1.0)
+					)
+					bp.add_theme_font_size_override("font_size", 11)
+					var cap_pid := pid
+					var cap_plbl := plbl
+					bp.pressed.connect(func() -> void:
+						if IslandCommandManager == null or not IslandCommandManager.has_method("reassign_soldier_post"):
+							return
+						_suppress_personnel_signal_refresh = true
+						var moved := bool(IslandCommandManager.call("reassign_soldier_post", cap_id, cap_pid))
+						_suppress_personnel_signal_refresh = false
+						_expanded_post_npc_id = ""
+						if moved:
+							_show_personnel_feedback("[PHÒNG QUÂN LỰC] Đã điều chuyển %s tới: %s." % [cap_name, cap_plbl], true, false)
+						else:
+							_show_personnel_feedback("[PHÒNG QUÂN LỰC] Không thể điều chuyển %s lúc này." % cap_name, false, false)
+						_refresh_personnel_tab()
+					)
+					pflow.add_child(bp)
+
+	_apply_scroll_pass_filters(_personnel_vb)
+	TouchScrollGuard.refresh_children(_personnel_sc)
 
 
 func _set_cmd_tab_single_column(single_col: bool) -> void:
@@ -2642,6 +3241,9 @@ func _refresh_logistics_card() -> void:
 
 
 func _refresh_command_tab() -> void:
+	_sync_personnel_mode_button_count()
+	if _cmd_mode == "personnel":
+		return
 	if _lbl_garrison_status != null:
 		var t_left := int(ceil(IslandCommandManager.active_garrison_timer))
 		var t_tag := (" (còn %ds)" % t_left) if t_left > 0 else ""
@@ -3936,7 +4538,7 @@ func _sync_approval_filter_buttons() -> void:
 		if is_sel:
 			if str(fid) == "urgent":
 				st = _style_btn_compact_danger
-			elif str(fid) == "logistics":
+			elif str(fid) == "personnel" or str(fid) == "logistics":
 				st = _style_btn_compact_gold
 			elif str(fid) == "military":
 				st = _style_btn_compact_cyan
@@ -3957,6 +4559,8 @@ func _dossier_matches_filter(d: Dictionary, filter_id: String) -> bool:
 	var cat := str(d.get("category", "")).to_lower()
 	var did := str(d.get("id", "")).to_lower()
 	match filter_id:
+		"personnel":
+			return cat == "personnel"
 		"logistics":
 			return cat in ["logistics", "fishing_lock", "infra"]
 		"military":
@@ -4225,16 +4829,22 @@ func _refresh_approvals_tab() -> void:
 					if extra_id.is_empty():
 						continue
 					var is_self_act := (extra_id == "self")
+					var is_reject_act := (extra_id == "reject")
 					if is_self_act:
 						has_self_gps_action = true
 					var extra_lbl := str(a_extra.get("label", extra_id))
+					var ex_min_sz := Vector2(142, 42) if is_self_act else (Vector2(118, 42) if is_reject_act else Vector2(130, 42))
+					var ex_style := _style_btn_gold if is_self_act else (_style_btn_compact_danger if is_reject_act else _style_btn)
+					var ex_col := Color(1.0, 0.94, 0.56) if is_self_act else (Color(1.0, 0.90, 0.88) if is_reject_act else Color(0.94, 0.98, 1.0))
+					var ex_ico := "gps" if is_self_act else ("close" if is_reject_act else "radar")
+					var ex_ico_col := Color(1.0, 0.88, 0.40) if is_self_act else (Color(1.0, 0.72, 0.66) if is_reject_act else Color(0.46, 0.94, 1.0))
 					var b_ex := _make_btn(
 						extra_lbl,
-						Vector2(142, 42) if is_self_act else Vector2(130, 42),
-						_style_btn_gold if is_self_act else _style_btn,
-						Color(1.0, 0.94, 0.56) if is_self_act else Color(0.94, 0.98, 1.0),
-						"gps" if is_self_act else "radar",
-						Color(1.0, 0.88, 0.40) if is_self_act else Color(0.46, 0.94, 1.0)
+						ex_min_sz,
+						ex_style,
+						ex_col,
+						ex_ico,
+						ex_ico_col
 					)
 					b_ex.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 					var cap_extra := extra_id
@@ -4247,7 +4857,7 @@ func _refresh_approvals_tab() -> void:
 						var t_e := str(res_e.get("toast", ""))
 						if _lbl_approvals_feedback != null and not t_e.is_empty():
 							_lbl_approvals_feedback.text = t_e
-							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48) if is_self_act else Color(0.56, 0.98, 0.78))
+							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.74, 0.54) if is_reject_act else (Color(1.0, 0.92, 0.48) if is_self_act else Color(0.56, 0.98, 0.78)))
 							_lbl_approvals_feedback.visible = true
 						_refresh_approvals_tab()
 					)
@@ -4440,7 +5050,11 @@ func select_tab(idx: int) -> void:
 				_map_canvas.queue_redraw()
 		1:
 			_cmd_refresh_accum = 0.0
-			_refresh_command_tab()
+			_sync_cmd_mode_visuals()
+			if _cmd_mode == "personnel":
+				_refresh_personnel_tab()
+			else:
+				_refresh_command_tab()
 		2: _refresh_civic_tab()
 		3: _refresh_profile_tab()
 		4: _refresh_settings_tab()
@@ -4678,3 +5292,14 @@ func _apply_safe_area() -> void:
 		if afb != null:
 			afb.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
 			afb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
+	if _btn_cmd_mode_fleet != null:
+		_btn_cmd_mode_fleet.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+		_btn_cmd_mode_fleet.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+	if _btn_cmd_mode_personnel != null:
+		_btn_cmd_mode_personnel.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+		_btn_cmd_mode_personnel.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+	for puid in _personnel_unit_btns.keys():
+		var pub := _personnel_unit_btns[puid] as Button
+		if pub != null:
+			pub.custom_minimum_size = Vector2(0, 34 if ultra_compact else 38)
+			pub.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
