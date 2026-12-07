@@ -939,20 +939,38 @@ static func _classify_hit_node(node: Node) -> String:
 func _push_canvas_state() -> void:
 	if _optic_canvas == null:
 		return
+	var cur_zoom_mult: float = get_zoom_mult()
+	var gps_on: bool = false
+	var gps_brg: float = 0.0
+	if GameState != null and GameState.gps_active and _target_cam != null and is_instance_valid(_target_cam):
+		gps_on = true
+		gps_brg = TacticalHUDWidgets.compute_gps_bearing_deg(_target_cam.global_position)
+	var changed: bool = (
+		absf(_optic_canvas.hdg_deg - _hdg_deg) >= 0.04
+		or absf(_optic_canvas.elv_deg - _elv_deg) >= 0.04
+		or absf(_optic_canvas.current_fov - _current_fov) >= 0.02
+		or absf(_optic_canvas.rng_m - _rng_m) >= 0.25
+		or _optic_canvas.rng_is_sea != _rng_is_sea
+		or _optic_canvas.target_name != _target_name
+		or absf(_optic_canvas.target_dist_m - _target_dist_m) >= 0.5
+		or absf(_optic_canvas.zoom_mult - cur_zoom_mult) >= 0.01
+		or _optic_canvas.context_label != _context_label
+		or _optic_canvas.gps_active != gps_on
+		or (gps_on and absf(_optic_canvas.gps_bearing_deg - gps_brg) >= 0.1)
+	)
+	if not changed:
+		return
 	_optic_canvas.hdg_deg = _hdg_deg
 	_optic_canvas.elv_deg = _elv_deg
 	_optic_canvas.rng_m = _rng_m
 	_optic_canvas.rng_is_sea = _rng_is_sea
 	_optic_canvas.target_name = _target_name
 	_optic_canvas.target_dist_m = _target_dist_m
-	_optic_canvas.zoom_mult = get_zoom_mult()
+	_optic_canvas.zoom_mult = cur_zoom_mult
 	_optic_canvas.current_fov = _current_fov
 	_optic_canvas.context_label = _context_label
-	if GameState != null and GameState.gps_active and _target_cam != null and is_instance_valid(_target_cam):
-		_optic_canvas.gps_active = true
-		_optic_canvas.gps_bearing_deg = TacticalHUDWidgets.compute_gps_bearing_deg(_target_cam.global_position)
-	else:
-		_optic_canvas.gps_active = false
+	_optic_canvas.gps_active = gps_on
+	_optic_canvas.gps_bearing_deg = gps_brg
 	_optic_canvas.queue_redraw()
 
 

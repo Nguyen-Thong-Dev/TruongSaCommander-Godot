@@ -139,6 +139,8 @@ var suppress_weather_hotkey_g: bool = false
 var _is_active: bool = true
 var _is_swimming: bool = false
 var _pending_overboard_swim: bool = false
+var _last_wave_y: float = 0.0
+var _has_last_wave_y: bool = false
 var _floor_coyote_timer: float = 0.0
 var _deck_ray_query: PhysicsRayQueryParameters3D = null
 var _swim_ripple_mesh: MeshInstance3D = null
@@ -513,7 +515,11 @@ func _set_swimming(active: bool) -> void:
 	if _swim_ripple_mesh != null:
 		_swim_ripple_mesh.visible = active
 		if active and OceanPhysics != null:
-			_update_swim_ripple_ring(0.0, OceanPhysics.sample_wave_height(global_position.x, global_position.z), 0.0)
+			_last_wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+			_has_last_wave_y = true
+			_update_swim_ripple_ring(0.0, _last_wave_y, 0.0)
+	if not active:
+		_has_last_wave_y = false
 	if active:
 		_floor_coyote_timer = 0.0
 		if _binoculars_active:
@@ -808,6 +814,8 @@ func set_player_active(active: bool) -> void:
 	velocity = Vector3.ZERO
 	visible = active
 	set_physics_process(active)
+	set_process(active)
+	_has_last_wave_y = false
 	if not active:
 		_pending_overboard_swim = false
 		_set_swimming(false)
@@ -831,6 +839,8 @@ func set_player_active(active: bool) -> void:
 				velocity = Vector3(0.0, -1.2, 0.0)
 				if OceanPhysics != null:
 					var wy := OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+					_last_wave_y = wy
+					_has_last_wave_y = true
 					if _camera_pivot != null:
 						_camera_pivot.position.y = maxf(_base_cam_pivot_y, (wy + 0.34) - global_position.y)
 					_clamp_swim_tpp_camera(wy)
@@ -926,8 +936,11 @@ func apply_look_delta(delta_px: Vector2) -> void:
 		deg_to_rad(max_pitch_deg)
 	)
 	_camera_pivot.rotation.x = _pitch_rad
-	if _is_swimming and OceanPhysics != null:
-		_clamp_swim_tpp_camera(OceanPhysics.sample_wave_height(global_position.x, global_position.z))
+	if _is_swimming:
+		if not _has_last_wave_y and OceanPhysics != null:
+			_last_wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+			_has_last_wave_y = true
+		_clamp_swim_tpp_camera(_last_wave_y)
 
 
 func apply_binoculars_look_delta(delta_px: Vector2, sens_mult: float = 1.0) -> void:
@@ -942,8 +955,11 @@ func apply_binoculars_look_delta(delta_px: Vector2, sens_mult: float = 1.0) -> v
 	)
 	if _camera_pivot != null:
 		_camera_pivot.rotation.x = _pitch_rad
-	if _is_swimming and OceanPhysics != null:
-		_clamp_swim_tpp_camera(OceanPhysics.sample_wave_height(global_position.x, global_position.z))
+	if _is_swimming:
+		if not _has_last_wave_y and OceanPhysics != null:
+			_last_wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+			_has_last_wave_y = true
+		_clamp_swim_tpp_camera(_last_wave_y)
 
 
 func request_jump() -> void:
@@ -1132,6 +1148,8 @@ func _physics_process(delta: float) -> void:
 		_jump_requested = false
 		if not in_interior and not is_inside_ship_hull and OceanPhysics != null:
 			var b_wave_y := OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+			_last_wave_y = b_wave_y
+			_has_last_wave_y = true
 			var b_submerge := b_wave_y - global_position.y
 			var b_on_solid_deck := _has_solid_deck_below()
 			if not _is_swimming and not b_on_solid_deck and not is_on_floor():
@@ -1170,6 +1188,8 @@ func _physics_process(delta: float) -> void:
 	var submerge_depth := -10.0
 	if not in_interior and not is_inside_ship_hull and OceanPhysics != null:
 		wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+		_last_wave_y = wave_y
+		_has_last_wave_y = true
 		submerge_depth = wave_y - global_position.y
 		var on_solid_pier := is_on_floor() and global_position.y >= 2.50
 		var on_solid_deck := _has_solid_deck_below()
@@ -1389,8 +1409,11 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
-	if _is_swimming and is_third_person and OceanPhysics != null:
-		_clamp_swim_tpp_camera(OceanPhysics.sample_wave_height(global_position.x, global_position.z))
+	if _is_swimming and is_third_person:
+		if not _has_last_wave_y and OceanPhysics != null:
+			_last_wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
+			_has_last_wave_y = true
+		_clamp_swim_tpp_camera(_last_wave_y)
 
 
 func _clamp_swim_tpp_camera(wave_y: float) -> void:

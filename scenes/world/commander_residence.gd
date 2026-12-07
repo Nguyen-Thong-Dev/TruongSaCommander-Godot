@@ -17,6 +17,10 @@ var _game_state: Node = null
 var _ocean_physics: Node = null
 var _porch_beam_mat: ShaderMaterial = null
 var _porch_bulb_mat: StandardMaterial3D = null
+var _porch_lantern_cones: Array[MeshInstance3D] = []
+var _last_glow_val: float = -1.0
+var _last_wind_val: float = -1.0
+var _last_bloom_val: float = -1.0
 var _foliage_mats: Array[ShaderMaterial] = []
 var _bang_vuong_flower_mat: ShaderMaterial = null
 var _bang_vuong_flowers_mm: MultiMeshInstance3D = null
@@ -55,9 +59,9 @@ func _ready() -> void:
 	_build_phu_quoc_doghouse()
 	_build_porch_volumetric_lanterns()
 	_build_se_corner_bang_vuong_tree()
-	WorldBuilderUtils.batch_static_meshes(self, 95.0)
+	WorldBuilderUtils.batch_static_meshes(self, 95.0, true)
 	_spawn_outdoor_pet_dog()
-	_sync_night_and_wind()
+	_sync_night_and_wind(true)
 
 
 func _exit_tree() -> void:
@@ -66,6 +70,7 @@ func _exit_tree() -> void:
 	_ocean_physics = null
 	_porch_beam_mat = null
 	_porch_bulb_mat = null
+	_porch_lantern_cones.clear()
 	_foliage_mats.clear()
 	_bang_vuong_flower_mat = null
 	_bang_vuong_flowers_mm = null
@@ -91,7 +96,9 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
-	_sync_night_and_wind()
+	if not is_visible_in_tree():
+		return
+	_sync_night_and_wind(false)
 
 
 func get_door_world_pos() -> Vector3:
@@ -161,7 +168,7 @@ func _add_sign_label(
 	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lbl.visibility_range_end = vis_end
 	lbl.visibility_range_end_margin = 14.0
-	lbl.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	lbl.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	parent.add_child(lbl)
 	return lbl
 
@@ -1103,7 +1110,12 @@ void fragment() {
 		cmi.mesh = cone
 		cmi.position = sp - Vector3(0.0, 1.52, 0.0)
 		cmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cmi.visibility_range_end = 110.0
+		cmi.visibility_range_end_margin = 14.0
+		cmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		cmi.visible = false
 		lanterns.add_child(cmi)
+		_porch_lantern_cones.append(cmi)
 
 
 func _build_se_corner_bang_vuong_tree() -> void:
@@ -1145,7 +1157,7 @@ func _build_se_corner_bang_vuong_tree() -> void:
 	var canopy_mesh := FloraMultiMesh.build_bang_vuong_canopy_mesh(0.76, 4.18)
 	canopy_mesh.surface_set_material(0, leaf_mat)
 	var canopy_xf: Array[Transform3D] = [Transform3D.IDENTITY]
-	WorldBuilderUtils.create_multimesh(tree, "BangVuongCanopy", canopy_mesh, canopy_xf, true, 260.0)
+	WorldBuilderUtils.create_multimesh(tree, "BangVuongCanopy", canopy_mesh, canopy_xf, false, 260.0)
 
 	# Hanging 4-sided lantern square Qua Bang Vuong fruits
 	var fruit_mat := _make_foliage_wind_mat(Color(0.42, 0.58, 0.24), Color(0.50, 0.64, 0.28), 0.12, 1.7, 0.74, 0.16)
@@ -1208,23 +1220,31 @@ func _make_foliage_wind_mat(
 	return mat
 
 
-func _sync_night_and_wind() -> void:
+func _sync_night_and_wind(force: bool = false) -> void:
 	var night_f: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
 	var storm_f: float = float(_game_state.get("storm_factor")) if _game_state != null else 0.0
 	var wind_f: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
 	var bloom_f: float = float(_game_state.get("bang_vuong_bloom")) if _game_state != null else 0.0
-	var o_time: float = float(_ocean_physics.get("ocean_time")) if _ocean_physics != null else 0.0
 
 	var glow := clampf(night_f * 1.15 + storm_f * 0.35, 0.0, 1.0)
-	if _porch_bulb_mat != null:
-		_porch_bulb_mat.emission_energy_multiplier = lerpf(0.18, 3.40, glow)
-	if _porch_beam_mat != null:
-		_porch_beam_mat.set_shader_parameter("u_intensity", smoothstep(0.15, 0.85, glow))
+	if force or absf(glow - _last_glow_val) > 0.005:
+		_last_glow_val = glow
+		if _porch_bulb_mat != null:
+			_porch_bulb_mat.emission_energy_multiplier = lerpf(0.18, 3.40, glow)
+		var show_cones := (glow > 0.15)
+		for cone_mi in _porch_lantern_cones:
+			if cone_mi != null and cone_mi.visible != show_cones:
+				cone_mi.visible = show_cones
+		if _porch_beam_mat != null and show_cones:
+			_porch_beam_mat.set_shader_parameter("u_intensity", smoothstep(0.15, 0.85, glow))
 
-	for fm in _foliage_mats:
-		fm.set_shader_parameter("u_time", o_time)
-		fm.set_shader_parameter("u_wind_strength", wind_f)
-	if _bang_vuong_flower_mat != null:
-		_bang_vuong_flower_mat.set_shader_parameter("u_night_bloom", bloom_f)
-	if _bang_vuong_flowers_mm != null:
-		_bang_vuong_flowers_mm.visible = (bloom_f > 0.01)
+	if force or absf(wind_f - _last_wind_val) > 0.004:
+		_last_wind_val = wind_f
+		for fm in _foliage_mats:
+			fm.set_shader_parameter("u_wind_strength", wind_f)
+	if force or absf(bloom_f - _last_bloom_val) > 0.004:
+		_last_bloom_val = bloom_f
+		if _bang_vuong_flower_mat != null:
+			_bang_vuong_flower_mat.set_shader_parameter("u_night_bloom", bloom_f)
+		if _bang_vuong_flowers_mm != null:
+			_bang_vuong_flowers_mm.visible = (bloom_f > 0.01)

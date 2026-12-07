@@ -17,6 +17,7 @@ var _crane_pivot: Node3D = null
 var _pennant_shader_mat: ShaderMaterial = null
 var _warm_led_mat: StandardMaterial3D = null
 var _last_night_glow: float = -1.0
+var _last_pennant_wind: float = -1.0
 var _custom_mats: Dictionary = {}
 var _anim_t: float = 0.0
 
@@ -34,7 +35,7 @@ func _ready() -> void:
 		WorldBuilderUtils.batch_static_meshes(_crane_pivot, 0.0)
 		_crane_pivot.set_meta("no_batch", true)
 	# Fold ALL static architecture into IslandMergedMajorBatches in main_world.gd (0 extra Draw Calls!)
-	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	WorldBuilderUtils.batch_static_meshes(self, 0.0, true)
 	_sync_night_emissives(true)
 
 
@@ -43,15 +44,26 @@ func _exit_tree() -> void:
 	_pennant_shader_mat = null
 	_warm_led_mat = null
 	_custom_mats.clear()
+	occluder_boxes.clear()
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		var dx := cam.global_position.x + 40.0
+		var dz := cam.global_position.z + 60.0
+		if dx * dx + dz * dz > 1650.0 * 1650.0:
+			return
 	_anim_t += delta
 	if _crane_pivot != null:
 		_crane_pivot.rotation.y = sin(_anim_t * 0.22 + 1.1) * 0.45
 	if _pennant_shader_mat != null:
-		var wind := 0.45 + GameState.wind_strength * 1.15
-		_pennant_shader_mat.set_shader_parameter("u_wind_strength", clampf(wind, 0.0, 3.0))
+		var wind := clampf(0.45 + GameState.wind_strength * 1.15, 0.0, 3.0)
+		if absf(wind - _last_pennant_wind) > 0.005:
+			_last_pennant_wind = wind
+			_pennant_shader_mat.set_shader_parameter("u_wind_strength", wind)
 	_sync_night_emissives(false)
 
 
@@ -808,7 +820,7 @@ func _build_arrival_plaza_amenities() -> void:
 	lug_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lug_mi.visibility_range_end = 105.0
 	lug_mi.visibility_range_end_margin = 12.0
-	lug_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	lug_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	lug_mi.set_meta("no_batch", true)
 	bay.add_child(lug_mi)
 

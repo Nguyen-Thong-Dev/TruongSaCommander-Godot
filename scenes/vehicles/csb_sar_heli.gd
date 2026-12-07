@@ -271,6 +271,8 @@ func restore_save_state(data: Dictionary) -> void:
 			_searchlight_cone.visible = false
 		if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
 			_rotor_audio_3d.volume_db = -68.0
+			if _rotor_audio_3d.playing:
+				_rotor_audio_3d.stop()
 		_set_state("parked")
 		_snap_to_ship_pad()
 		return
@@ -291,6 +293,8 @@ func restore_save_state(data: Dictionary) -> void:
 			_searchlight_cone.visible = false
 		if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
 			_rotor_audio_3d.volume_db = -68.0
+			if _rotor_audio_3d.playing:
+				_rotor_audio_3d.stop()
 		_set_state("parked")
 		_snap_to_ship_pad()
 	else:
@@ -720,14 +724,21 @@ func _update_rotors_lights_and_audio(dt: float) -> void:
 			var a := clampf(0.14 + nf * 0.18 + rescue_boost, 0.12, 0.38)
 			_searchlight_mat.set_shader_parameter("beam_color", Color(0.95, 0.98, 1.0, a))
 
-	# 3D Spatial Rotor Audio smoothly modulated by RPM
+	# 3D Spatial Rotor Audio smoothly modulated by RPM (stopped when parked/silent!)
 	if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d) and not _is_headless:
 		var cam := get_viewport().get_camera_3d()
 		var underwater := (cam != null and cam.global_position.y < -1.2)
 		var in_other_interior := (_interior_mgr != null and _interior_mgr.has_method("is_in_interior") and bool(_interior_mgr.call("is_in_interior")))
 		if underwater or in_other_interior or _rotor_rpm < 0.04:
-			_rotor_audio_3d.volume_db = lerpf(_rotor_audio_3d.volume_db, -68.0, clampf(dt * 6.0, 0.0, 1.0))
+			if _rotor_audio_3d.playing:
+				_rotor_audio_3d.volume_db = lerpf(_rotor_audio_3d.volume_db, -68.0, clampf(dt * 6.0, 0.0, 1.0))
+				if _rotor_audio_3d.volume_db <= -55.0 or (_state == "parked" and _rotor_rpm < 0.01):
+					_rotor_audio_3d.volume_db = -68.0
+					_rotor_audio_3d.stop()
 		else:
+			if not _rotor_audio_3d.playing:
+				_rotor_audio_3d.volume_db = -52.0
+				_rotor_audio_3d.play()
 			var target_db := clampf(-24.0 + _rotor_rpm * 15.5, -45.0, -7.5)
 			_rotor_audio_3d.volume_db = lerpf(_rotor_audio_3d.volume_db, target_db, clampf(dt * 4.5, 0.0, 1.0))
 			_rotor_audio_3d.pitch_scale = clampf(0.56 + _rotor_rpm * 0.68, 0.50, 1.32)
@@ -778,7 +789,7 @@ func _build_visuals() -> void:
 		lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		lbl.visibility_range_end = 50.0
 		lbl.visibility_range_end_margin = 6.0
-		lbl.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		lbl.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		_hull_root.add_child(lbl)
 
 	# Translucent main rotor blur disc (hidden whenever RPM < 0.45 -> 0 DC parked; render_priority=2 above ocean!)
@@ -905,7 +916,7 @@ func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> v
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 90.0
 	mi.visibility_range_end_margin = 12.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	parent.add_child(mi)
 
 
@@ -929,8 +940,7 @@ func _setup_rotor_audio() -> void:
 	_rotor_audio_3d.max_distance = 320.0
 	_rotor_audio_3d.volume_db = -68.0
 	add_child(_rotor_audio_3d)
-	if not _is_headless:
-		_rotor_audio_3d.play()
+	# Idle voice stays stopped until spin-up/flight (zero idle mixer voices on Metal iOS)
 
 
 func _gen_lightweight_rotor_loop(duration: float) -> AudioStreamWAV:

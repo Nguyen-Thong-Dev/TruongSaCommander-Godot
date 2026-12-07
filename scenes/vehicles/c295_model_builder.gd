@@ -75,7 +75,7 @@ static func build_c295(
 	airframe_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	airframe_mi.visibility_range_end = 3600.0
 	airframe_mi.visibility_range_end_margin = 220.0
-	airframe_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	airframe_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	airframe_mi.set_meta("no_batch", true)
 	root.add_child(airframe_mi)
 
@@ -92,7 +92,7 @@ static func build_c295(
 	prop_left_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	prop_left_mi.visibility_range_end = 3200.0
 	prop_left_mi.visibility_range_end_margin = 180.0
-	prop_left_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	prop_left_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	prop_left.add_child(prop_left_mi)
 
 	# 3. Starboard 6-Blade Scimitar Propeller (1 DC)
@@ -108,7 +108,7 @@ static func build_c295(
 	prop_right_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	prop_right_mi.visibility_range_end = 3200.0
 	prop_right_mi.visibility_range_end_margin = 180.0
-	prop_right_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	prop_right_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	prop_right.add_child(prop_right_mi)
 
 	# 4. Retractable Landing Gear (1 DC on ground, hidden in flight -> 0 DC airborne)
@@ -123,7 +123,7 @@ static func build_c295(
 	gear_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gear_mi.visibility_range_end = 520.0
 	gear_mi.visibility_range_end_margin = 45.0
-	gear_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	gear_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	gear_root.add_child(gear_mi)
 
 	# 5. Variant-Specific Animated Assembly (1 DC)
@@ -142,7 +142,7 @@ static func build_c295(
 		ramp_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ramp_mi.visibility_range_end = 3600.0
 		ramp_mi.visibility_range_end_margin = 220.0
-		ramp_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		ramp_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		rear_ramp_pivot.add_child(ramp_mi)
 	else:
 		rotodome_pivot = Node3D.new()
@@ -157,7 +157,7 @@ static func build_c295(
 		dome_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		dome_mi.visibility_range_end = 3600.0
 		dome_mi.visibility_range_end_margin = 220.0
-		dome_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		dome_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		rotodome_pivot.add_child(dome_mi)
 
 	# 6. Consolidated Aviation Nav Lights, Strobes & Anti-Collision Beacons (1 DC)
@@ -170,7 +170,7 @@ static func build_c295(
 	lights_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lights_mi.visibility_range_end = 960.0
 	lights_mi.visibility_range_end_margin = 80.0
-	lights_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	lights_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(lights_mi)
 
 	# Additive Volumetric Landing/Taxi Beam Cone (hidden daytime = 0 DC daytime, +1 DC night/storm; 0 SpotLight!)

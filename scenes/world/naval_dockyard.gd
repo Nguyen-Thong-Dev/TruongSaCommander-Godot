@@ -54,6 +54,12 @@ var _is_storm_weather: bool = false
 
 static var _cached_hardhat_yellow: ArrayMesh = null
 static var _cached_hardhat_white: ArrayMesh = null
+var _last_pier_lamp_e: float = -1.0
+
+
+static func clear_caches() -> void:
+	_cached_hardhat_yellow = null
+	_cached_hardhat_white = null
 
 
 func _ready() -> void:
@@ -73,7 +79,7 @@ func _ready() -> void:
 	# Batch all static piers, gates, hangar, drydock hull, scaffolding, staging yards, mooring ropes & gangways
 	# with detail_vis_end = 0.0 so main_world.gd merges ALL of NavalDockyard into IslandMergedMajorBatches (0 extra DC)!
 	# Animated crane pivots, particles, arc-flashes & HumanoidRigHelper crew carry no_batch = true!
-	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	WorldBuilderUtils.batch_static_meshes(self, 0.0, true)
 	_sync_night_and_working_hours(0.016)
 
 
@@ -107,6 +113,8 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	var dt := minf(delta, 0.05)
 	_anim_t += dt
 	_sync_night_and_working_hours(dt)
@@ -150,7 +158,10 @@ func _sync_night_and_working_hours(delta: float) -> void:
 	# 4. Night-synced Pier Light Bulbs + Rotating/Pulsing Amber Drydock Hazard Beacons (0 Dynamic Lights!)
 	if _pier_lamp_bulb_mat != null:
 		var glow := clampf(nf * 1.15 + sf * 0.25, 0.0, 1.0)
-		_pier_lamp_bulb_mat.emission_energy_multiplier = lerpf(0.10, 4.0, glow)
+		var target_lamp := lerpf(0.10, 4.0, glow)
+		if absf(target_lamp - _last_pier_lamp_e) > 0.008:
+			_last_pier_lamp_e = target_lamp
+			_pier_lamp_bulb_mat.emission_energy_multiplier = target_lamp
 	if _amber_beacon_mat != null:
 		var pulse := 0.5 + 0.5 * sin(_anim_t * 4.4)
 		_amber_beacon_mat.emission_energy_multiplier = lerpf(0.8, 3.8, pulse) * (1.2 if nf > 0.3 else 0.85)
@@ -1536,7 +1547,9 @@ func _set_crew_vis_and_shadow(node: Node, vis_end: float) -> void:
 	if node is GeometryInstance3D:
 		var gi := node as GeometryInstance3D
 		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		gi.visibility_range_end = vis_end
+		if gi.visibility_range_end <= 0.0 or gi.visibility_range_end > vis_end:
+			gi.visibility_range_end = vis_end
+		gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	for c: Node in node.get_children():
 		_set_crew_vis_and_shadow(c, vis_end)
 

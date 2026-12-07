@@ -5,62 +5,97 @@ extends Node
 ## so iPhone Metal builds NEVER render missing-glyph tofu boxes. Zero external assets, zero leaks.
 
 const ICON_RES: int = 48
+const MAX_TINT_CACHE_SIZE: int = 96
 
-var _base_cache: Dictionary = {} # icon_id -> Image (48x48 white/alpha AA mask)
-var _tex_cache: Dictionary = {}  # "icon_id_rrggbbaa" -> ImageTexture
+var _white_tex_cache: Dictionary = {} # icon_id -> white-alpha GPU ImageTexture (CPU Image freed immediately)
+var _tex_cache: Dictionary = {}       # "icon_id_rrggbbaa" -> ImageTexture (bounded fallback tint cache)
+var _tex_cache_order: Array[String] = []
 
 
 func _exit_tree() -> void:
+	_white_tex_cache.clear()
 	_tex_cache.clear()
-	_base_cache.clear()
+	_tex_cache_order.clear()
+
+
+## Contract #4 (v8.5.0): Returns a single shared white-alpha 48x48 GPU ImageTexture per `icon_id`.
+## CPU Image is freed immediately after GPU upload; UI callers tint on GPU via modulate / draw_texture_rect(..., color).
+func get_white_icon(icon_id: String) -> Texture2D:
+	var key_id := resolve_icon_id(icon_id)
+	if _white_tex_cache.has(key_id):
+		return _white_tex_cache[key_id] as Texture2D
+	var img := _build_base_image(key_id)
+	var tex := ImageTexture.create_from_image(img)
+	_white_tex_cache[key_id] = tex
+	return tex
 
 
 ## Returns a cached 48x48 anti-aliased ImageTexture for `id`, tinted by `tint`.
+## Preserved for backwards compatibility; Color.WHITE delegates to get_white_icon() and tinted variants are capped.
 func get_icon(id: String, tint: Color = Color.WHITE) -> Texture2D:
 	var key_id := resolve_icon_id(id)
+	if tint.is_equal_approx(Color.WHITE):
+		return get_white_icon(key_id)
 	var cache_key := "%s_%08x" % [key_id, tint.to_rgba32()]
 	if _tex_cache.has(cache_key):
 		return _tex_cache[cache_key] as Texture2D
 
-	var base_img := _get_or_build_base_image(key_id)
-	var out_img: Image
-	if tint.is_equal_approx(Color.WHITE):
-		out_img = base_img
-	else:
-		out_img = base_img.duplicate() as Image
-		for y in range(ICON_RES):
-			for x in range(ICON_RES):
-				var p := out_img.get_pixel(x, y)
-				if p.a > 0.001:
-					out_img.set_pixel(x, y, Color(p.r * tint.r, p.g * tint.g, p.b * tint.b, p.a * tint.a))
+	var out_img := _build_base_image(key_id)
+	for y in range(ICON_RES):
+		for x in range(ICON_RES):
+			var p := out_img.get_pixel(x, y)
+			if p.a > 0.001:
+				out_img.set_pixel(x, y, Color(p.r * tint.r, p.g * tint.g, p.b * tint.b, p.a * tint.a))
 	var tex := ImageTexture.create_from_image(out_img)
+	if _tex_cache.size() >= MAX_TINT_CACHE_SIZE and not _tex_cache_order.is_empty():
+		var oldest_key: String = _tex_cache_order.pop_front()
+		_tex_cache.erase(oldest_key)
 	_tex_cache[cache_key] = tex
+	_tex_cache_order.append(cache_key)
 	return tex
 
 
-## Applies a crisp vector icon to any Godot Button with consistent sizing & clean spacing.
+## Applies a crisp vector icon to any Godot Button with GPU tinting (single white-alpha texture + icon_*_color overrides).
 func apply_button_icon(btn: Button, icon_id: String, icon_size: int = 18, tint: Color = Color.WHITE) -> void:
 	if btn == null:
 		return
 	if icon_id.is_empty():
 		btn.icon = null
 		return
-	btn.icon = get_icon(icon_id, tint)
+	btn.icon = get_white_icon(icon_id)
+	btn.add_theme_color_override("icon_normal_color", tint)
+	btn.add_theme_color_override("icon_hover_color", tint)
+	btn.add_theme_color_override("icon_pressed_color", tint)
+	btn.add_theme_color_override("icon_focus_color", tint)
+	btn.add_theme_color_override("icon_hover_pressed_color", tint)
+	btn.add_theme_color_override("icon_disabled_color", Color(tint.r, tint.g, tint.b, tint.a * 0.45))
 	btn.expand_icon = true
 	btn.add_theme_constant_override("icon_max_width", icon_size)
 	btn.add_theme_constant_override("h_separation", 6)
 	btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if btn.text.is_empty() else HORIZONTAL_ALIGNMENT_LEFT
 
 
-## Creates a standalone TextureRect displaying a cached vector icon.
+## Creates a standalone TextureRect displaying a cached white-alpha vector icon tinted on GPU via self_modulate.
 func make_icon_rect(icon_id: String, icon_size: int = 16, tint: Color = Color.WHITE) -> TextureRect:
 	var tr := TextureRect.new()
-	tr.texture = get_icon(icon_id, tint)
+	tr.texture = get_white_icon(icon_id)
+	tr.self_modulate = tint
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	tr.custom_minimum_size = Vector2(float(icon_size), float(icon_size))
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return tr
+
+
+## Updates an existing TextureRect icon cleanly via GPU self_modulate (zero double-modulation, zero tinted texture alloc).
+func set_icon_rect(tr: TextureRect, icon_id: String, tint: Color = Color.WHITE) -> void:
+	if tr == null:
+		return
+	var tex := get_white_icon(icon_id)
+	if tr.texture != tex:
+		tr.texture = tex
+	if tr.self_modulate != tint:
+		tr.self_modulate = tint
 
 
 ## Builds an HBoxContainer containing a vector icon TextureRect + styled Label.
@@ -321,13 +356,10 @@ func infer_icon_from_text(msg: String) -> String:
 # ==============================================================================
 # ANTI-ALIASED 48x48 GEOMETRIC VECTOR RASTERIZER
 # ==============================================================================
-func _get_or_build_base_image(id: String) -> Image:
-	if _base_cache.has(id):
-		return _base_cache[id] as Image
+func _build_base_image(id: String) -> Image:
 	var img := Image.create(ICON_RES, ICON_RES, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.0, 0.0, 0.0, 0.0))
 	_draw_icon_geometry(img, id)
-	_base_cache[id] = img
 	return img
 
 

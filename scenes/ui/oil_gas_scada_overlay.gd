@@ -183,8 +183,11 @@ class _WellTelemetryBars extends Control:
 
 var _is_open: bool = false
 var _source_label: String = "TRUNG TÂM SCADA"
+var _oil_mgr_ref: Node = null
+var _psv_ref: Node = null
 var _oil_sig_connected: bool = false
 var _pulse_t: float = 0.0
+var _led_pulse_accum: float = 0.0
 var _refresh_accum: float = 0.0
 var _narrow_w: bool = false
 var _compact_w: bool = false
@@ -271,6 +274,7 @@ func _ready() -> void:
 	name = "OilGasSCADAOverlay"
 	layer = 34
 	visible = false
+	_oil_mgr_ref = get_node_or_null("/root/OilGasManager")
 
 	_init_styles()
 	_build_ui()
@@ -313,6 +317,8 @@ func _exit_tree() -> void:
 			(row_arr as Array).clear()
 	_well_choke_btns.clear()
 	_fso_gauge = null
+	_oil_mgr_ref = null
+	_psv_ref = null
 
 
 # ==============================================================================
@@ -339,7 +345,9 @@ func open_scada(source_label: String = "TRUNG TÂM SCADA") -> void:
 
 	_is_open = true
 	visible = true
+	_oil_mgr_ref = get_node_or_null("/root/OilGasManager")
 	_pulse_t = 0.0
+	_led_pulse_accum = 0.0
 	_refresh_accum = 0.0
 	if _lbl_feedback != null:
 		_lbl_feedback.visible = false
@@ -381,10 +389,16 @@ func _register_with_exploration_hud() -> void:
 		hud.call("register_sibling_hud", self)
 
 
+func _get_oil_mgr() -> Node:
+	if _oil_mgr_ref == null or not is_instance_valid(_oil_mgr_ref):
+		_oil_mgr_ref = get_node_or_null("/root/OilGasManager")
+	return _oil_mgr_ref
+
+
 func _connect_oil_signal() -> void:
 	if _oil_sig_connected:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr != null and is_instance_valid(oil_mgr) and oil_mgr.has_signal("oil_state_changed"):
 		if not oil_mgr.is_connected("oil_state_changed", _on_oil_state_changed):
 			oil_mgr.connect("oil_state_changed", _on_oil_state_changed)
@@ -394,7 +408,7 @@ func _connect_oil_signal() -> void:
 func _disconnect_oil_signal() -> void:
 	if not _oil_sig_connected:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr != null and is_instance_valid(oil_mgr) and oil_mgr.has_signal("oil_state_changed"):
 		if oil_mgr.is_connected("oil_state_changed", _on_oil_state_changed):
 			oil_mgr.disconnect("oil_state_changed", _on_oil_state_changed)
@@ -425,23 +439,26 @@ func _process(delta: float) -> void:
 	if not _is_open:
 		return
 	_pulse_t = fmod(_pulse_t + delta, TAU * 4.0)
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
-	var is_esd := oil_mgr != null and (bool(oil_mgr.get("esd_active")) or bool(oil_mgr.get("rig_evacuated")))
-	var is_bo := oil_mgr != null and bool(oil_mgr.get("blowout_alert_active"))
-	var is_offload := oil_mgr != null and bool(oil_mgr.get("fso_offloading"))
+	_led_pulse_accum += delta
+	if _led_pulse_accum >= 0.071:
+		_led_pulse_accum = 0.0
+		var oil_mgr := _get_oil_mgr()
+		var is_esd := oil_mgr != null and (bool(oil_mgr.get("esd_active")) or bool(oil_mgr.get("rig_evacuated")))
+		var is_bo := oil_mgr != null and bool(oil_mgr.get("blowout_alert_active"))
+		var is_offload := oil_mgr != null and bool(oil_mgr.get("fso_offloading"))
 
-	if _status_led != null:
-		var p := 0.55 + 0.45 * sin(_pulse_t * (6.0 if is_bo else 2.6))
-		if is_esd:
-			_status_led.color = Color(1.0, 0.28, 0.24, p)
-		elif is_bo:
-			_status_led.color = Color(1.0, 0.34, 0.16, p)
-		else:
-			_status_led.color = Color(0.28, 0.96, 0.62, 0.72 + 0.28 * sin(_pulse_t * 2.0))
+		if _status_led != null:
+			var p := 0.55 + 0.45 * sin(_pulse_t * (6.0 if is_bo else 2.6))
+			if is_esd:
+				_status_led.color = Color(1.0, 0.28, 0.24, p)
+			elif is_bo:
+				_status_led.color = Color(1.0, 0.34, 0.16, p)
+			else:
+				_status_led.color = Color(0.28, 0.96, 0.62, 0.72 + 0.28 * sin(_pulse_t * 2.0))
 
-	if is_offload and _fso_gauge != null:
-		_fso_gauge.pulse_phase = _pulse_t
-		_fso_gauge.queue_redraw()
+		if is_offload and _fso_gauge != null:
+			_fso_gauge.pulse_phase = _pulse_t
+			_fso_gauge.queue_redraw()
 
 	_refresh_accum += delta
 	if _refresh_accum >= 0.50:
@@ -928,7 +945,7 @@ func _show_feedback(msg: String, col: Color = Color(0.56, 0.98, 0.78)) -> void:
 func _on_choke_pressed(well_idx: int, choke_pct: int) -> void:
 	if not _is_open:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr == null:
 		_play_valve_sfx_safe()
 		return
@@ -948,7 +965,7 @@ func _on_choke_pressed(well_idx: int, choke_pct: int) -> void:
 func _on_fso_export_pressed() -> void:
 	if not _is_open:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr == null or not oil_mgr.has_method("start_fso_export"):
 		return
 	var ok := bool(oil_mgr.call("start_fso_export"))
@@ -963,7 +980,7 @@ func _on_fso_export_pressed() -> void:
 func _on_psv_dispatch_pressed() -> void:
 	if not _is_open:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr != null and oil_mgr.has_method("request_psv_dispatch"):
 		oil_mgr.call("request_psv_dispatch")
 	_play_valve_sfx_safe()
@@ -974,7 +991,7 @@ func _on_psv_dispatch_pressed() -> void:
 func _on_heli_crew_pressed() -> void:
 	if not _is_open:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	var dispatched := false
 	if oil_mgr != null and oil_mgr.has_method("request_crew_heli_sortie"):
 		dispatched = bool(oil_mgr.call("request_crew_heli_sortie", "crew_change"))
@@ -988,7 +1005,7 @@ func _on_heli_crew_pressed() -> void:
 func _on_flare_toggle_pressed() -> void:
 	if not _is_open:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr == null or not oil_mgr.has_method("set_flare_lit"):
 		return
 	var cur_lit := bool(oil_mgr.get("flare_lit"))
@@ -1005,7 +1022,7 @@ func _on_flare_toggle_pressed() -> void:
 func _on_bop_maint_pressed() -> void:
 	if not _is_open:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr != null and oil_mgr.has_method("perform_bop_maintenance"):
 		var awarded := bool(oil_mgr.call("perform_bop_maintenance"))
 		if awarded:
@@ -1018,7 +1035,7 @@ func _on_bop_maint_pressed() -> void:
 func _on_esd_pressed() -> void:
 	if not _is_open:
 		return
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr == null:
 		return
 	var is_esd := bool(oil_mgr.get("esd_active")) or bool(oil_mgr.get("rig_evacuated"))
@@ -1059,20 +1076,21 @@ func _refresh_psv_live_label() -> void:
 	if _lbl_psv_status == null:
 		return
 	var psv_txt := "Neo Bến Dầu Khí"
-	var tree := get_tree()
-	if tree != null:
-		var psv := tree.get_first_node_in_group("psv_supply_vessel")
-		if psv != null and is_instance_valid(psv) and psv.has_method("get_status_label"):
-			psv_txt = str(psv.call("get_status_label"))
-		else:
-			var oil_mgr := get_node_or_null("/root/OilGasManager")
-			if oil_mgr != null:
-				psv_txt = str(oil_mgr.get("psv_status"))
+	if _psv_ref == null or not is_instance_valid(_psv_ref):
+		var tree := get_tree()
+		if tree != null:
+			_psv_ref = tree.get_first_node_in_group("psv_supply_vessel")
+	if _psv_ref != null and is_instance_valid(_psv_ref) and _psv_ref.has_method("get_status_label"):
+		psv_txt = str(_psv_ref.call("get_status_label"))
+	else:
+		var oil_mgr := _get_oil_mgr()
+		if oil_mgr != null:
+			psv_txt = str(oil_mgr.get("psv_status"))
 	_lbl_psv_status.text = "PSV-09: %s" % psv_txt
 
 
 func _refresh_from_manager(_force: bool) -> void:
-	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	var oil_mgr := _get_oil_mgr()
 	if oil_mgr == null or not oil_mgr.has_method("get_snapshot"):
 		return
 	var snap_v: Variant = oil_mgr.call("get_snapshot")

@@ -116,6 +116,15 @@ var _port_engine: Node3D = null
 var _stbd_engine: Node3D = null
 var _port_prop: Node3D = null
 var _stbd_prop: Node3D = null
+var _outboards_mm: MultiMeshInstance3D = null
+var _outboard_props_mm: MultiMeshInstance3D = null
+var _last_outboard_yaw: float = 999.0
+var _last_outboard_trim: float = 999.0
+var _idle_phys_accum: float = 0.0
+static var _cached_outboard_mesh: ArrayMesh = null
+static var _cached_outboard_mat: StandardMaterial3D = null
+static var _cached_outboard_prop_mesh: ArrayMesh = null
+static var _cached_outboard_prop_mat: StandardMaterial3D = null
 var _curved_wake: CurvedWakeTrail = null
 var _bow_wave_vfx: ShipBowWaveVFX = null
 var _roostertail_mi: MeshInstance3D = null
@@ -303,56 +312,157 @@ func _build_hull_and_parts() -> void:
 	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.98, 2.10, -0.55), Vector3(0.10, 0.10, 0.16), WorldBuilderUtils.get_mat("beacon_green"), false, false)
 	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.00, 2.98,  1.32), Vector3(0.09, 0.12, 0.09), WorldBuilderUtils.get_mat("beacon_white"), false, false)
 
-	# 5. Articulated Twin Outboard Engines with Steering Pivot & Spinning 3-Blade Propellers
-	var port_pair := _build_outboard_engine("OutboardPort", Vector3(-0.54, 0.56, 4.46))
-	_port_engine = port_pair[0]
-	_port_prop = port_pair[1]
-	var stbd_pair := _build_outboard_engine("OutboardStbd", Vector3( 0.54, 0.56, 4.46))
-	_stbd_engine = stbd_pair[0]
-	_stbd_prop = stbd_pair[1]
+	# 5. Articulated Twin Outboard Engines via 2-instance MultiMeshInstance3D (16+ DCs -> 1-2 DCs!)
+	_build_twin_outboards_multimesh()
 
 	# 6. Dynamic Speed-Scaled Surface Foam Wake & Bow Spray Ribbons (zero dynamic alloc!)
 	_build_dynamic_wake_meshes()
 
+	# 7. Enforce <= 340m visibility_range_end + VISIBILITY_RANGE_FADE_DISABLED across entire _hull_root (-28 DCs!)
+	_configure_metal_meshes(_hull_root)
 
-func _build_outboard_engine(node_name: String, mount_pos: Vector3) -> Array[Node3D]:
-	var pivot := Node3D.new()
-	pivot.name = node_name
-	pivot.position = mount_pos
-	_hull_root.add_child(pivot)
 
-	var m_dark := WorldBuilderUtils.get_mat("rubber_black")
-	var m_steel := WorldBuilderUtils.get_mat("stainless")
-	var m_red := WorldBuilderUtils.get_mat("red_crimson")
+static func _append_st_box(st: SurfaceTool, pos: Vector3, sz: Vector3, col: Color, rot_euler: Vector3 = Vector3.ZERO) -> void:
+	var bm := BoxMesh.new()
+	bm.size = sz
+	var arrs := bm.get_mesh_arrays()
+	var verts := arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var nrms := arrs[Mesh.ARRAY_NORMAL] as PackedVector3Array
+	var idxs := arrs[Mesh.ARRAY_INDEX] as PackedInt32Array
+	var b := Basis.from_euler(rot_euler)
+	var xf := Transform3D(b, pos)
+	for k in range(idxs.size()):
+		var vi := idxs[k]
+		st.set_color(col)
+		st.set_normal((b * nrms[vi]).normalized())
+		st.add_vertex(xf * verts[vi])
 
-	# Transom clamp bracket
-	WorldBuilderUtils.add_box(pivot, Vector3(0.0, 0.12, -0.06), Vector3(0.24, 0.34, 0.18), m_steel, false, false)
-	# Sleek contoured powerhead cowling (250HP naval outboard style)
-	WorldBuilderUtils.add_box(pivot, Vector3(0.0, 0.34, 0.22), Vector3(0.42, 0.56, 0.68), m_dark, false, false)
-	WorldBuilderUtils.add_box(pivot, Vector3(0.0, 0.42, 0.24), Vector3(0.44, 0.09, 0.58), m_red, false, false)
-	# Mid-leg shaft housing + anti-ventilation cavitation plate + lower torpedo gearcase + skeg
-	WorldBuilderUtils.add_box(pivot, Vector3(0.0, -0.26, 0.14), Vector3(0.18, 0.72, 0.30), m_dark, false, false)
-	WorldBuilderUtils.add_box(pivot, Vector3(0.0, -0.58, 0.18), Vector3(0.36, 0.05, 0.46), m_dark, false, false)
-	var gear := WorldBuilderUtils.add_cylinder(pivot, Vector3(0.0, -0.78, 0.16), 0.085, 0.075, 0.52, m_dark, false, false, 10)
-	gear.rotation.x = PI * 0.5
-	WorldBuilderUtils.add_box(pivot, Vector3(0.0, -0.94, 0.18), Vector3(0.04, 0.24, 0.26), m_dark, false, false)
 
-	# 3-Blade Stainless Spinning Propeller at aft end of gearcase
-	var prop := Node3D.new()
-	prop.name = node_name + "_Propeller"
-	prop.position = Vector3(0.0, -0.78, 0.44)
-	pivot.add_child(prop)
-	var hub := WorldBuilderUtils.add_cylinder(prop, Vector3.ZERO, 0.045, 0.055, 0.14, m_steel, false, false, 8)
-	hub.rotation.x = PI * 0.5
+static func _append_st_cyl(st: SurfaceTool, pos: Vector3, r_top: float, r_bot: float, h: float, segs: int, col: Color, rot_euler: Vector3 = Vector3.ZERO) -> void:
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = h
+	cm.radial_segments = segs
+	cm.rings = 1
+	var arrs := cm.get_mesh_arrays()
+	var verts := arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+	var nrms := arrs[Mesh.ARRAY_NORMAL] as PackedVector3Array
+	var idxs := arrs[Mesh.ARRAY_INDEX] as PackedInt32Array
+	var b := Basis.from_euler(rot_euler)
+	var xf := Transform3D(b, pos)
+	for k in range(idxs.size()):
+		var vi := idxs[k]
+		st.set_color(col)
+		st.set_normal((b * nrms[vi]).normalized())
+		st.add_vertex(xf * verts[vi])
+
+
+static func _get_or_build_outboard_mesh() -> ArrayMesh:
+	if _cached_outboard_mesh != null:
+		return _cached_outboard_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_dark := Color(0.11, 0.12, 0.14)
+	var c_steel := Color(0.72, 0.75, 0.79)
+	var c_red := Color(0.76, 0.12, 0.12)
+	# Transom clamp bracket + contoured 250HP powerhead cowling + red accent + leg + cavitation plate + torpedo + skeg
+	_append_st_box(st, Vector3(0.0, 0.12, -0.06), Vector3(0.24, 0.34, 0.18), c_steel)
+	_append_st_box(st, Vector3(0.0, 0.34, 0.22), Vector3(0.42, 0.56, 0.68), c_dark)
+	_append_st_box(st, Vector3(0.0, 0.42, 0.24), Vector3(0.44, 0.09, 0.58), c_red)
+	_append_st_box(st, Vector3(0.0, -0.26, 0.14), Vector3(0.18, 0.72, 0.30), c_dark)
+	_append_st_box(st, Vector3(0.0, -0.58, 0.18), Vector3(0.36, 0.05, 0.46), c_dark)
+	_append_st_cyl(st, Vector3(0.0, -0.78, 0.16), 0.085, 0.075, 0.52, 10, c_dark, Vector3(PI * 0.5, 0.0, 0.0))
+	_append_st_box(st, Vector3(0.0, -0.94, 0.18), Vector3(0.04, 0.24, 0.26), c_dark)
+	_cached_outboard_mat = StandardMaterial3D.new()
+	_cached_outboard_mat.vertex_color_use_as_albedo = true
+	_cached_outboard_mat.roughness = 0.56
+	_cached_outboard_mat.metallic = 0.24
+	_cached_outboard_mat.metallic_specular = 0.28
+	_cached_outboard_mesh = st.commit()
+	if _cached_outboard_mesh != null and _cached_outboard_mesh.get_surface_count() > 0:
+		_cached_outboard_mesh.surface_set_material(0, _cached_outboard_mat)
+	return _cached_outboard_mesh
+
+
+static func _get_or_build_outboard_prop_mesh() -> ArrayMesh:
+	if _cached_outboard_prop_mesh != null:
+		return _cached_outboard_prop_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_steel := Color(0.76, 0.79, 0.84)
+	_append_st_cyl(st, Vector3.ZERO, 0.045, 0.055, 0.14, 8, c_steel, Vector3(PI * 0.5, 0.0, 0.0))
 	for bi in range(3):
 		var a := (float(bi) / 3.0) * TAU
-		var blade_holder := Node3D.new()
-		blade_holder.rotation.z = a
-		prop.add_child(blade_holder)
-		var blade := WorldBuilderUtils.add_box(blade_holder, Vector3(0.0, 0.14, 0.0), Vector3(0.09, 0.22, 0.02), m_steel, false, false)
-		blade.rotation.y = 0.42
+		var holder_b := Basis(Vector3.BACK, a)
+		var blade_b := holder_b * Basis(Vector3.UP, 0.42)
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.09, 0.22, 0.02)
+		var arrs := bm.get_mesh_arrays()
+		var verts := arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+		var nrms := arrs[Mesh.ARRAY_NORMAL] as PackedVector3Array
+		var idxs := arrs[Mesh.ARRAY_INDEX] as PackedInt32Array
+		var xf := Transform3D(blade_b, holder_b * Vector3(0.0, 0.14, 0.0))
+		for k in range(idxs.size()):
+			var vi := idxs[k]
+			st.set_color(c_steel)
+			st.set_normal((blade_b * nrms[vi]).normalized())
+			st.add_vertex(xf * verts[vi])
+	_cached_outboard_prop_mat = StandardMaterial3D.new()
+	_cached_outboard_prop_mat.vertex_color_use_as_albedo = true
+	_cached_outboard_prop_mat.roughness = 0.34
+	_cached_outboard_prop_mat.metallic = 0.68
+	_cached_outboard_prop_mesh = st.commit()
+	if _cached_outboard_prop_mesh != null and _cached_outboard_prop_mesh.get_surface_count() > 0:
+		_cached_outboard_prop_mesh.surface_set_material(0, _cached_outboard_prop_mat)
+	return _cached_outboard_prop_mesh
 
-	return [pivot, prop]
+
+func _build_twin_outboards_multimesh() -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _get_or_build_outboard_mesh()
+	mm.instance_count = 2
+	_outboards_mm = MultiMeshInstance3D.new()
+	_outboards_mm.name = "CQ01TwinOutboardsMM"
+	_outboards_mm.multimesh = mm
+	_outboards_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_outboards_mm.visibility_range_end = 340.0
+	_outboards_mm.visibility_range_end_margin = 35.0
+	_outboards_mm.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	_hull_root.add_child(_outboards_mm)
+
+	var pmm := MultiMesh.new()
+	pmm.transform_format = MultiMesh.TRANSFORM_3D
+	pmm.mesh = _get_or_build_outboard_prop_mesh()
+	pmm.instance_count = 2
+	_outboard_props_mm = MultiMeshInstance3D.new()
+	_outboard_props_mm.name = "CQ01TwinOutboardPropsMM"
+	_outboard_props_mm.multimesh = pmm
+	_outboard_props_mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_outboard_props_mm.visibility_range_end = 120.0
+	_outboard_props_mm.visibility_range_end_margin = 16.0
+	_outboard_props_mm.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	_hull_root.add_child(_outboard_props_mm)
+
+	_last_outboard_yaw = 999.0
+	_last_outboard_trim = 999.0
+	_sync_twin_outboards_mm(0.0, 0.0, true)
+
+
+func _sync_twin_outboards_mm(engine_yaw: float, engine_trim: float, force_props: bool) -> void:
+	var eng_b := Basis.from_euler(Vector3(-engine_trim, engine_yaw, 0.0))
+	var port_xf := Transform3D(eng_b, Vector3(-0.54, 0.56, 4.46))
+	var stbd_xf := Transform3D(eng_b, Vector3( 0.54, 0.56, 4.46))
+	var eng_dirty := absf(engine_yaw - _last_outboard_yaw) > 0.0005 or absf(engine_trim - _last_outboard_trim) > 0.0005
+	if eng_dirty and _outboards_mm != null and _outboards_mm.multimesh != null:
+		_last_outboard_yaw = engine_yaw
+		_last_outboard_trim = engine_trim
+		_outboards_mm.multimesh.set_instance_transform(0, port_xf)
+		_outboards_mm.multimesh.set_instance_transform(1, stbd_xf)
+	if (force_props or eng_dirty or not _moored_idle) and _outboard_props_mm != null and _outboard_props_mm.multimesh != null:
+		_outboard_props_mm.multimesh.set_instance_transform(0, port_xf * Transform3D(Basis(Vector3.BACK, _prop_spin_rad), Vector3(0.0, -0.78, 0.44)))
+		_outboard_props_mm.multimesh.set_instance_transform(1, stbd_xf * Transform3D(Basis(Vector3.BACK, -_prop_spin_rad), Vector3(0.0, -0.78, 0.44)))
 
 
 func _build_dynamic_wake_meshes() -> void:
@@ -546,6 +656,12 @@ func _exit_tree() -> void:
 	_stbd_engine = null
 	_port_prop = null
 	_stbd_prop = null
+	if _outboards_mm != null and is_instance_valid(_outboards_mm):
+		_outboards_mm.multimesh = null
+	if _outboard_props_mm != null and is_instance_valid(_outboard_props_mm):
+		_outboard_props_mm.multimesh = null
+	_outboards_mm = null
+	_outboard_props_mm = null
 	_radar_bar = null
 	_hull_root = null
 	_hull_collider = null
@@ -575,12 +691,16 @@ func _configure_metal_meshes(root: Node) -> void:
 	var stack: Array[Node] = [root]
 	while not stack.is_empty():
 		var node: Node = stack.pop_back()
-		if node is MeshInstance3D:
-			var mi := node as MeshInstance3D
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.visibility_range_end = 340.0
-			mi.visibility_range_end_margin = 35.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		if node == _bow_wave_vfx:
+			continue
+		if node is GeometryInstance3D:
+			var gi := node as GeometryInstance3D
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if gi.visibility_range_end <= 0.0 or gi.visibility_range_end > 340.0:
+				gi.visibility_range_end = 340.0
+			if gi.visibility_range_end_margin <= 0.0 or gi.visibility_range_end_margin > 35.0:
+				gi.visibility_range_end_margin = 35.0
+			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		for child in node.get_children():
 			stack.push_back(child)
 
@@ -647,7 +767,31 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_anim_t += delta
+	if not _is_controlling and not _auto_docking and not _gps_autopilot and absf(_speed_mps) < 0.05:
+		var in_other_interior := (
+			InteriorManager != null
+			and InteriorManager.is_in_interior()
+			and InteriorManager.current_building_id != "commander_home"
+			and not InteriorManager.is_external_uav_pilot_view_active()
+		)
+		var is_far := false
+		if not in_other_interior:
+			var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+			if cam != null and is_instance_valid(cam):
+				is_far = cam.global_position.distance_squared_to(global_position) > 400.0 * 400.0
+		if in_other_interior or is_far:
+			_idle_phys_accum += delta
+			if _idle_phys_accum < 0.33:
+				return
+			_anim_t += _idle_phys_accum
+			_idle_phys_accum = 0.0
+			delta = minf(delta, 0.05)
+		else:
+			_idle_phys_accum = 0.0
+			_anim_t += delta
+	else:
+		_idle_phys_accum = 0.0
+		_anim_t += delta
 	var cur_xz := Vector2(global_position.x, global_position.z)
 
 	# Save/Restore external position/speed mutation guard (keeps _hydro & _curved_wake synced!)
@@ -1232,24 +1376,15 @@ func _update_animated_parts(delta: float) -> void:
 		var nf: float = _game_state.night_factor if _game_state != null else 0.0
 		_dash_gauge_mat.emission_energy_multiplier = lerpf(2.2, 4.2, nf)
 
-	# 4. Twin outboard engines pivot physically with steering (Newton's 3rd law: +steer -> +rotation.y -> lower unit swings Starboard!)
+	# 4. Twin outboard engines pivot physically with steering (2-instance MultiMeshInstance3D!)
 	var rud_norm: float = _hydro.get_rudder_norm() if _hydro != null else _steer_angle
 	var engine_yaw := rud_norm * 0.48  # ~27.5 deg realistic outboard deflection
 	var engine_trim := clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0) * 0.08
-	if _port_engine != null:
-		_port_engine.rotation.y = engine_yaw
-		_port_engine.rotation.x = -engine_trim
-	if _stbd_engine != null:
-		_stbd_engine.rotation.y = engine_yaw
-		_stbd_engine.rotation.x = -engine_trim
-
 	var rpm_rate := 4.0 + absf(_speed_mps) * 2.8
 	var spin_dir := -1.0 if _speed_mps < -0.1 else 1.0
-	_prop_spin_rad = wrapf(_prop_spin_rad + delta * rpm_rate * spin_dir, -PI, PI)
-	if _port_prop != null:
-		_port_prop.rotation.z = _prop_spin_rad
-	if _stbd_prop != null:
-		_stbd_prop.rotation.z = -_prop_spin_rad  # counter-rotating twin outboards!
+	if not _moored_idle:
+		_prop_spin_rad = wrapf(_prop_spin_rad + delta * rpm_rate * spin_dir, -PI, PI)
+	_sync_twin_outboards_mm(engine_yaw, engine_trim, false)
 
 	# 5. Compact high-speed roostertail plume behind twin outboards (1 DC active, 0 DC when idle/moored/reversing)
 	var fwd_ratio := clampf(_speed_mps / MAX_FORWARD_MPS, 0.0, 1.0)

@@ -32,6 +32,16 @@ static var _cached_rope_mat: StandardMaterial3D = null
 static var _cached_num_meshes: Dictionary = {}  # hull_number: String -> ArrayMesh (1 DC per ship!)
 
 
+static func clear_caches() -> void:
+	_cached_hull_mesh = null
+	_cached_radar_mesh = null
+	_cached_nav_mesh = null
+	_cached_hull_mat = null
+	_cached_nav_mat = null
+	_cached_rope_mat = null
+	_cached_num_meshes.clear()
+
+
 static func _get_hull_mat() -> StandardMaterial3D:
 	if _cached_hull_mat != null:
 		return _cached_hull_mat
@@ -100,7 +110,7 @@ static func spawn_corvette(
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hull_mi.visibility_range_end = 1800.0
 	hull_mi.visibility_range_end_margin = 140.0
-	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(hull_mi)
 
 	# 2. Rotating 3D Pozitiv-ME1 Search Radar atop Raked Lattice Mast (1 DC!)
@@ -123,7 +133,7 @@ static func spawn_corvette(
 	num_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	num_mi.visibility_range_end = 180.0 if in_drydock else 420.0
 	num_mi.visibility_range_end_margin = 40.0
-	num_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	num_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(num_mi)
 
 	# 4. Stern Waving Vietnam National Flag + Emissive Nav Lights on active moored ships (0 dynamic lights!)

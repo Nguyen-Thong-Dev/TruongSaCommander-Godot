@@ -107,6 +107,9 @@ var _style_gold: StyleBoxFlat = null
 var _style_danger: StyleBoxFlat = null
 var _style_disabled: StyleBoxFlat = null
 var _style_pressed: StyleBoxFlat = null
+var _last_onboard_prompt: String = ""
+var _last_davit_key: String = ""
+var _last_bot_bar_key: String = ""
 
 
 func _ready() -> void:
@@ -662,7 +665,7 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 
 
 func _set_btn_style(btn: Button, style: StyleBox) -> void:
-	if btn == null:
+	if btn == null or btn.get_theme_stylebox("normal") == style:
 		return
 	btn.add_theme_stylebox_override("normal", style)
 	btn.add_theme_stylebox_override("hover", style)
@@ -673,6 +676,7 @@ func _set_btn_style(btn: Button, style: StyleBox) -> void:
 # ==============================================================================
 func set_exploration_hud(hud: Node) -> void:
 	_exploration_hud_ref = hud
+	_last_bot_bar_key = ""
 	_sync_bottom_bar_layout(_is_walking_state)
 
 
@@ -685,6 +689,10 @@ func set_rhib_state(deployed: bool, can_hoist: bool) -> void:
 func _refresh_davit_button() -> void:
 	if _btn_davit == null:
 		return
+	var d_key := "%d_%d_%d_%d" % [1 if _rhib_deployed else 0, 1 if _rhib_can_hoist else 0, 1 if _is_compact_w else 0, 1 if _is_ultra_narrow else 0]
+	if d_key == _last_davit_key:
+		return
+	_last_davit_key = d_key
 	if _rhib_deployed:
 		_btn_davit.text = "Thu" if _is_ultra_narrow else "Thu Canô"
 		_btn_davit.disabled = not _rhib_can_hoist
@@ -700,6 +708,9 @@ func _refresh_davit_button() -> void:
 func show_for_vessel(vessel: Node) -> void:
 	_vessel_ref = vessel
 	_last_btn_visual_key = ""
+	_last_onboard_prompt = ""
+	_last_davit_key = ""
+	_last_bot_bar_key = ""
 	_last_ukc_tier = -1
 	if _rudder_helm != null:
 		_rudder_helm.reset_rudder(true)
@@ -812,10 +823,14 @@ func update_telemetry(tel: Dictionary) -> void:
 
 	if _btn_onboard_interact != null:
 		var show_ob := walking and (not in_cic) and (not onboard_prompt.is_empty())
-		_btn_onboard_interact.visible = show_ob
-		if show_ob:
+		if _btn_onboard_interact.visible != show_ob:
+			_btn_onboard_interact.visible = show_ob
+		if show_ob and onboard_prompt != _last_onboard_prompt:
+			_last_onboard_prompt = onboard_prompt
 			_btn_onboard_interact.text = onboard_prompt
 			UIIcons.apply_button_icon(_btn_onboard_interact, UIIcons.infer_icon_from_text(onboard_prompt), 18, Color(1.0, 0.92, 0.50))
+		elif not show_ob:
+			_last_onboard_prompt = ""
 
 	var vis_key := "%d_%d_%d_%d" % [1 if walking else 0, cam_mode, 1 if _is_compact_w else 0, 1 if _is_ultra_narrow else 0]
 	var ico_sz := 15 if _is_compact_w else 17
@@ -965,7 +980,7 @@ func _process(delta: float) -> void:
 		return
 	if GameState != null and GameState.is_gameplay_input_blocked() and (_fire23_touch_idx != -1 or _fire23_mouse_held):
 		_release_fire_23mm_hold()
-	if _surface_radar != null and _surface_radar.visible:
+	if _surface_radar != null and _surface_radar.is_visible_in_tree():
 		_radar_redraw_accum += delta
 		if _radar_redraw_accum >= (1.0 / 15.0):
 			_surface_radar.sweep_ang = fposmod(_surface_radar.sweep_ang + _radar_redraw_accum * 1.8, TAU)
@@ -1276,23 +1291,29 @@ func _apply_responsive_layout() -> void:
 		_cic_reticle.bottom_reserved_h = (cic_h * 2.0 + 14.0 if _is_compact_w else cic_h + 14.0) + bot_inset
 
 	_last_btn_visual_key = ""
+	_last_davit_key = ""
+	_last_bot_bar_key = ""
 	_sync_bottom_bar_layout(_is_walking_state)
 
 
 func _sync_bottom_bar_layout(walking: bool) -> void:
 	var vp_sz := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1280.0, 720.0)
 	var safe_w := maxf(vp_sz.x - _safe_root.offset_left + _safe_root.offset_right, 320.0) if _safe_root != null else vp_sz.x
+	var walk_joy_left := 168.0
+	if walking and _exploration_hud_ref != null and is_instance_valid(_exploration_hud_ref) and _exploration_hud_ref.has_method("get_joystick_right_edge_px"):
+		var joy_right_global := float(_exploration_hud_ref.call("get_joystick_right_edge_px"))
+		var safe_l := _safe_root.offset_left if _safe_root != null else 12.0
+		walk_joy_left = maxf(12.0, joy_right_global - safe_l + 14.0)
+	var bot_key := "%d_%d_%d_%d_%d_%d" % [1 if walking else 0, int(round(safe_w)), 1 if _is_compact_w else 0, 1 if _is_compact_h else 0, 1 if _is_ultra_narrow else 0, int(round(walk_joy_left))]
+	if bot_key == _last_bot_bar_key:
+		return
+	_last_bot_bar_key = bot_key
 	var is_super_compact := safe_w < 620.0
 	var eot_r := 78.0 if is_super_compact else (84.0 if _is_ultra_narrow else (94.0 if _is_compact_w else 104.0))
 	var helm_l := -188.0 if is_super_compact else (-202.0 if _is_ultra_narrow else (-226.0 if _is_compact_w else -248.0))
 	var sep := 3 if _is_ultra_narrow else (4 if _is_compact_w else 6)
-	var walk_joy_left := 168.0
 	if _bot_bar != null:
 		if walking:
-			if _exploration_hud_ref != null and is_instance_valid(_exploration_hud_ref) and _exploration_hud_ref.has_method("get_joystick_right_edge_px"):
-				var joy_right_global := float(_exploration_hud_ref.call("get_joystick_right_edge_px"))
-				var safe_l := _safe_root.offset_left if _safe_root != null else 12.0
-				walk_joy_left = maxf(12.0, joy_right_global - safe_l + 14.0)
 			_bot_bar.offset_left = walk_joy_left
 			_bot_bar.offset_right = -72.0
 		else:

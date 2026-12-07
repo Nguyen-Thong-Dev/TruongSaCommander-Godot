@@ -118,7 +118,7 @@ func _ready() -> void:
 	_populate_hardware_occluders()
 
 	# Batch all static shared-material PBR geometry via pure-CPU WorldBuilderUtils (merges into island batches!)
-	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_static_root, 0.0)
+	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_static_root, 0.0, true)
 	_static_batched_dc = int(b_stats.get("after", 0))
 
 	# Commit consolidated Matte PBR vertex-color details (1 DC, cast_shadow = OFF)
@@ -146,7 +146,7 @@ func _ready() -> void:
 	mi_sign.set_meta("no_batch", true)
 	mi_sign.visibility_range_end = 220.0
 	mi_sign.visibility_range_end_margin = 20.0
-	mi_sign.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi_sign.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(mi_sign)
 
 	# Sync initial beacon/LED brightness & SATCOM dish poses
@@ -174,6 +174,8 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	var dt := minf(delta, 0.05)
 	_anim_t += dt
 	_update_satcom_tracking(dt, false)

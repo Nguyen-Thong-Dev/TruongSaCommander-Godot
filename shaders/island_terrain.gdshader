@@ -1,21 +1,18 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
-// V2.0 Phase 2 — Truong Sa Island Terrain PBR Texture Splatting Shader (Metal iOS 60 FPS)
+// V8.5.0 -- Truong Sa Island Terrain PBR Texture Splatting Shader (Metal iOS 30/60 FPS, explicit textureGrad)
 // Blends tileable tropical_grass, seawall_stone, coral_sand, and glossy wet shoreline sand
-// with dual-scale anti-tiling macro variation and real tangent-space Normal + Roughness maps.
+// with dual-scale anti-tiling macro variation and real tangent-space Normal maps.
 
 uniform sampler2D u_grass_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D u_grass_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D u_grass_rough  : filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform sampler2D u_stone_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D u_stone_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D u_stone_rough  : filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform sampler2D u_sand_albedo  : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D u_sand_normal  : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D u_sand_rough   : filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform float u_uv_scale = 1.0;
 
@@ -65,37 +62,56 @@ void fragment() {
 	float wet_band = 1.0 - smoothstep(-0.20, 0.72, v_world_pos.y + (macro_var - 0.5) * 0.28);
 	float underwater_sand = 1.0 - smoothstep(-2.4, -0.15, v_world_pos.y);
 
-	// Branch-guarded PBR texture sampling (skips unused biome textures per pixel on Apple Metal!)
+	// Uniform-control-flow UV gradients computed BEFORE biome branches (eliminates Metal quad-derivative artifacts!)
+	vec2 uv_dx = dFdx(uv);
+	vec2 uv_dy = dFdy(uv);
+	vec2 uvm_dx = dFdx(uv_macro);
+	vec2 uvm_dy = dFdy(uv_macro);
+
+	// Branch-guarded PBR texture sampling using explicit textureGrad (skips unused biomes with zero quad-derivative seams!)
 	vec3 col = vec3(0.0);
 	vec3 nrm = vec3(0.0);
-	float rgh = 0.0;
 
 	if (w_grass > 0.005) {
-		vec3 g_alb = mix(texture(u_grass_albedo, uv * 1.15).rgb, texture(u_grass_albedo, uv_macro).rgb, 0.30);
+		vec2 uv_g = uv * 1.15;
+		vec2 uv_g_dx = uv_dx * 1.15;
+		vec2 uv_g_dy = uv_dy * 1.15;
+		vec3 g_alb = mix(
+			textureGrad(u_grass_albedo, uv_g, uv_g_dx, uv_g_dy).rgb,
+			textureGrad(u_grass_albedo, uv_macro, uvm_dx, uvm_dy).rgb,
+			0.30
+		);
 		// V4.0 Wave 1: Desaturate neon turf ~22% into natural coastal sea-moss green
 		float g_luma = dot(g_alb, vec3(0.299, 0.587, 0.114));
 		g_alb = mix(g_alb, vec3(g_luma), 0.22) * vec3(0.95, 0.91, 0.87);
 		// Organic turf sunlight & moisture tinting (zero repetitive grid!)
 		g_alb *= mix(vec3(0.85, 0.89, 0.83), vec3(1.03, 1.00, 0.88), macro_var);
 		col += g_alb * w_grass;
-		nrm += texture(u_grass_normal, uv * 1.15).rgb * w_grass;
-		rgh += texture(u_grass_rough, uv * 1.15).r * w_grass;
+		nrm += textureGrad(u_grass_normal, uv_g, uv_g_dx, uv_g_dy).rgb * w_grass;
 	}
 
 	if (w_stone > 0.005) {
-		vec3 st_alb = texture(u_stone_albedo, uv * 1.45).rgb * mix(0.84, 1.00, macro_var);
+		vec2 uv_st = uv * 1.45;
+		vec2 uv_st_dx = uv_dx * 1.45;
+		vec2 uv_st_dy = uv_dy * 1.45;
+		vec3 st_alb = textureGrad(u_stone_albedo, uv_st, uv_st_dx, uv_st_dy).rgb * mix(0.84, 1.00, macro_var);
 		col += st_alb * w_stone;
-		nrm += texture(u_stone_normal, uv * 1.45).rgb * w_stone;
-		rgh += texture(u_stone_rough, uv * 1.45).r * w_stone;
+		nrm += textureGrad(u_stone_normal, uv_st, uv_st_dx, uv_st_dy).rgb * w_stone;
 	}
 
 	vec3 sa_alb = vec3(0.70, 0.67, 0.58);
 	if (w_sand > 0.005 || underwater_sand > 0.005) {
-		sa_alb = mix(texture(u_sand_albedo, uv * 0.95).rgb, texture(u_sand_albedo, uv_macro * 1.2).rgb, 0.28) * 0.86;
+		vec2 uv_sa = uv * 0.95;
+		vec2 uv_sa_dx = uv_dx * 0.95;
+		vec2 uv_sa_dy = uv_dy * 0.95;
+		sa_alb = mix(
+			textureGrad(u_sand_albedo, uv_sa, uv_sa_dx, uv_sa_dy).rgb,
+			textureGrad(u_sand_albedo, uv_macro * 1.2, uvm_dx * 1.2, uvm_dy * 1.2).rgb,
+			0.28
+		) * 0.86;
 		if (w_sand > 0.005) {
 			col += sa_alb * w_sand;
-			nrm += texture(u_sand_normal, uv * 0.95).rgb * w_sand;
-			rgh += texture(u_sand_rough, uv * 0.95).r * w_sand;
+			nrm += textureGrad(u_sand_normal, uv_sa, uv_sa_dx, uv_sa_dy).rgb * w_sand;
 		}
 	}
 

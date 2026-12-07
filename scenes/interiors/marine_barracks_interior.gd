@@ -49,6 +49,39 @@ func _ready() -> void:
 	_build_red_locked_rifle_rack()
 	_build_schedule_board_and_duty_desk()
 	_build_coastal_windows()
+	WorldBuilderUtils.batch_static_meshes(self)
+
+
+func _exit_tree() -> void:
+	for sm in [
+		_m_floor, _m_wall_upper, _m_wall_dado, _m_ceiling, _m_olive_steel,
+		_m_olive_locker, _m_blanket_green, _m_backpack_olive, _m_sheet_white,
+		_m_gun_wood, _m_gun_metal, _m_lock_red, _m_board_green, _m_led_white, _m_boot_black
+	]:
+		if sm != null:
+			sm.albedo_texture = null
+			sm.normal_texture = null
+			sm.roughness_texture = null
+			sm.emission_texture = null
+	_m_floor = null
+	_m_wall_upper = null
+	_m_wall_dado = null
+	_m_ceiling = null
+	_m_olive_steel = null
+	_m_olive_locker = null
+	_m_blanket_green = null
+	_m_backpack_olive = null
+	_m_sheet_white = null
+	_m_gun_wood = null
+	_m_gun_metal = null
+	_m_lock_red = null
+	_m_board_green = null
+	_m_led_white = null
+	_m_boot_black = null
+	_fan_rotors.clear()
+	_activity_slots.clear()
+	_interactables.clear()
+	_spawn_point = null
 
 
 func _process(delta: float) -> void:
@@ -175,6 +208,7 @@ func _setup_lighting_and_environment() -> void:
 	if mb_env != null and mb_env.environment != null:
 		mb_env.environment.ambient_light_energy = 0.60
 		mb_env.environment.ambient_light_color = Color(0.95, 0.97, 0.93)
+		mb_env.environment.glow_enabled = false
 
 	# Bright Unshadowed Fluorescent Fill Lights evenly illuminating all 18m (zero shadow bloat!)
 	InteriorVisualUtils.add_fill_omni_light(

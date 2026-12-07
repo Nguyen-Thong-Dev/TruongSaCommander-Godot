@@ -330,9 +330,10 @@ class DK1LivingSoldier extends Node3D:
 			if cur is GeometryInstance3D:
 				var gi := cur as GeometryInstance3D
 				gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				gi.visibility_range_end = max_dist
-				gi.visibility_range_end_margin = 18.0
-				gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				if gi.visibility_range_end <= 0.0 or gi.visibility_range_end > max_dist:
+					gi.visibility_range_end = max_dist
+					gi.visibility_range_end_margin = 18.0
+				gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			for ch in cur.get_children():
 				stack.push_back(ch)
 
@@ -774,6 +775,14 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam != null and cam.global_position.distance_squared_to(global_position) > 1800.0 * 1800.0:
+		for lgt in _cabin_lights:
+			if lgt != null and lgt.visible:
+				lgt.visible = false
+		return
 	var dt := minf(delta, 0.05)
 	_anim_t += dt
 	var cur_wind: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
@@ -1196,7 +1205,7 @@ func _build_decks_bridge_and_boat_stairs(st_arch: SurfaceTool) -> void:
 	var c_cable := Color(0.68, 0.72, 0.76)
 
 	# --- Block A Working Deck (28.0m x 28.0m, top strictly Y = 12.0m, Layer 1 collider) ---
-	WorldBuilderUtils.add_box(deck, Vector3(0.0, WORKING_DECK_Y - 0.30, 0.0), Vector3(28.0, 0.60, 28.0), m_dark, true, true, "DK1WorkingDeckFloor")
+	WorldBuilderUtils.add_box(deck, Vector3(0.0, WORKING_DECK_Y - 0.30, 0.0), Vector3(28.0, 0.60, 28.0), m_dark, true, false, "DK1WorkingDeckFloor")
 	# Yellow perimeter safety edge strips
 	_st_add_box(st_arch, Vector3(0.0, WORKING_DECK_Y + 0.014, -13.80), Vector3(27.8, 0.028, 0.34), c_yellow)
 	_st_add_box(st_arch, Vector3(0.0, WORKING_DECK_Y + 0.014,  13.80), Vector3(27.8, 0.028, 0.34), c_yellow)
@@ -1212,7 +1221,7 @@ func _build_decks_bridge_and_boat_stairs(st_arch: SurfaceTool) -> void:
 	_add_railing_span(deck, st_arch, Vector3(-13.78, WORKING_DECK_Y,  -1.92), Vector3(-13.78, WORKING_DECK_Y,  13.78), 7, c_white, c_yellow)
 
 	# --- Block B Technical / Hydroponic Deck (16.0m x 16.0m at (0, 12.0, -30.0), Layer 1 collider) ---
-	WorldBuilderUtils.add_box(deck, Vector3(0.0, WORKING_DECK_Y - 0.30, -30.0), Vector3(16.0, 0.60, 16.0), m_dark, true, true, "DK1BlockBDeckFloor")
+	WorldBuilderUtils.add_box(deck, Vector3(0.0, WORKING_DECK_Y - 0.30, -30.0), Vector3(16.0, 0.60, 16.0), m_dark, true, false, "DK1BlockBDeckFloor")
 	_st_add_box(st_arch, Vector3(0.0, WORKING_DECK_Y + 0.014, -37.80), Vector3(15.8, 0.028, 0.30), c_yellow)
 	_st_add_box(st_arch, Vector3(0.0, WORKING_DECK_Y + 0.014, -22.20), Vector3(15.8, 0.028, 0.30), c_yellow)
 	_st_add_box(st_arch, Vector3(-7.80, WORKING_DECK_Y + 0.014, -30.0), Vector3(0.30, 0.028, 15.8), c_yellow)
@@ -1226,7 +1235,7 @@ func _build_decks_bridge_and_boat_stairs(st_arch: SurfaceTool) -> void:
 	_add_railing_span(deck, st_arch, Vector3( 1.68, WORKING_DECK_Y, -22.22), Vector3( 7.78, WORKING_DECK_Y, -22.22), 3, c_white, c_yellow)
 
 	# --- Cable-Stayed Steel Walkway Bridge (Y = 12.0m, z = -14.0 -> -22.0, width = 3.2m) ---
-	WorldBuilderUtils.add_box(deck, Vector3(0.0, WORKING_DECK_Y - 0.18, -18.0), Vector3(3.2, 0.36, 8.2), m_dark, true, true, "DK1CableBridgeDeck")
+	WorldBuilderUtils.add_box(deck, Vector3(0.0, WORKING_DECK_Y - 0.18, -18.0), Vector3(3.2, 0.36, 8.2), m_dark, true, false, "DK1CableBridgeDeck")
 	# Side stringer girders & anti-slip grated cross-ribs
 	_st_add_box(st_arch, Vector3(-1.58, WORKING_DECK_Y - 0.14, -18.0), Vector3(0.14, 0.42, 8.2), c_navy)
 	_st_add_box(st_arch, Vector3( 1.58, WORKING_DECK_Y - 0.14, -18.0), Vector3(0.14, 0.42, 8.2), c_navy)
@@ -1252,7 +1261,7 @@ func _build_decks_bridge_and_boat_stairs(st_arch: SurfaceTool) -> void:
 
 	# --- Real Walkable West Sea-Level Boat Landing & 2-Flight Switchback Stairs (Y = 1.6m -> 3.2m -> 12.0m) ---
 	# Main West Boat-Landing Pier covering (-14.2, 3.2, 0.0): x in [-16.5, -13.1], z in [-5.0, +5.0], top Y = 3.20m
-	WorldBuilderUtils.add_box(deck, Vector3(-14.8, 3.20 - 0.18, 0.0), Vector3(3.4, 0.36, 10.0), m_dark, true, true, "DK1BoatLandingPier")
+	WorldBuilderUtils.add_box(deck, Vector3(-14.8, 3.20 - 0.18, 0.0), Vector3(3.4, 0.36, 10.0), m_dark, true, false, "DK1BoatLandingPier")
 	# Support bracing struts under Boat Landing tied back into West jacket pilings
 	_add_strut(deck, Vector3(-13.8, -1.8, -4.4), Vector3(-16.2, 3.05, -4.4), 0.22, m_steel, 8)
 	_add_strut(deck, Vector3(-13.8, -1.8,  4.4), Vector3(-16.2, 3.05,  4.4), 0.22, m_steel, 8)
@@ -1285,8 +1294,8 @@ func _build_decks_bridge_and_boat_stairs(st_arch: SurfaceTool) -> void:
 		var tu := float(ti + 1) / 12.0
 		_st_add_box(st_arch, Vector3(-15.2, lerpf(3.22, mid_stair_y - 0.02, tu), lerpf(-5.1, -13.1, tu)), Vector3(2.08, 0.035, 0.08), c_yellow)
 
-	# Mid-Landing Platform at Y = 7.60m (x in [-18.8, -14.1], z in [-15.80, -13.20] — South face strictly at z = -13.20!)
-	WorldBuilderUtils.add_box(deck, Vector3(-16.45, mid_stair_y - 0.16, -14.50), Vector3(4.7, 0.32, 2.60), m_dark, true, true, "DK1WestMidLanding")
+	# Mid-Landing Platform at Y = 7.60m (x in [-18.8, -14.1], z in [-15.80, -13.20] -- South face strictly at z = -13.20!)
+	WorldBuilderUtils.add_box(deck, Vector3(-16.45, mid_stair_y - 0.16, -14.50), Vector3(4.7, 0.32, 2.60), m_dark, true, false, "DK1WestMidLanding")
 	_add_strut(deck, Vector3(-13.4, 3.2, -13.4), Vector3(-18.2, mid_stair_y - 0.2, -15.2), 0.22, m_steel, 8)
 	_add_railing_span(deck, st_arch, Vector3(-18.75, mid_stair_y, -15.75), Vector3(-14.15, mid_stair_y, -15.75), 3, c_white, c_yellow)
 	_add_railing_span(deck, st_arch, Vector3(-18.75, mid_stair_y, -15.75), Vector3(-18.75, mid_stair_y, -13.22), 2, c_white, c_yellow)
@@ -1300,8 +1309,8 @@ func _build_decks_bridge_and_boat_stairs(st_arch: SurfaceTool) -> void:
 		var tu := float(ti + 1) / 12.0
 		_st_add_box(st_arch, Vector3(-17.6, lerpf(mid_stair_y + 0.02, WORKING_DECK_Y - 0.02, tu), lerpf(-13.1, -4.9, tu)), Vector3(2.08, 0.035, 0.08), c_yellow)
 
-	# Upper Entry Gangway at Y = 12.0m (x in [-18.8, -13.8], z in [-4.80, -2.00] — North face strictly at z = -4.80!)
-	WorldBuilderUtils.add_box(deck, Vector3(-16.3, WORKING_DECK_Y - 0.16, -3.40), Vector3(5.0, 0.32, 2.80), m_dark, true, true, "DK1WestTopLanding")
+	# Upper Entry Gangway at Y = 12.0m (x in [-18.8, -13.8], z in [-4.80, -2.00] -- North face strictly at z = -4.80!)
+	WorldBuilderUtils.add_box(deck, Vector3(-16.3, WORKING_DECK_Y - 0.16, -3.40), Vector3(5.0, 0.32, 2.80), m_dark, true, false, "DK1WestTopLanding")
 	_add_strut(deck, Vector3(-14.0, 7.6, -3.40), Vector3(-18.2, WORKING_DECK_Y - 0.2, -3.40), 0.22, m_steel, 8)
 	_add_railing_span(deck, st_arch, Vector3(-18.75, WORKING_DECK_Y, -4.80), Vector3(-18.75, WORKING_DECK_Y, -2.02), 2, c_white, c_yellow)
 	_add_railing_span(deck, st_arch, Vector3(-18.75, WORKING_DECK_Y, -2.02), Vector3(-13.82, WORKING_DECK_Y, -2.02), 3, c_white, c_yellow)
@@ -1410,7 +1419,7 @@ func _build_walkable_two_room_cabin(
 	var sign_mi := WorldBuilderUtils.add_sign_panel(sign_node, Vector3(0.0, 0.0, 0.05), Vector2(6.16, 1.32), "sign_dk1_15.png", 0.0, false)
 	sign_mi.visibility_range_end = 280.0
 	sign_mi.visibility_range_end_margin = 24.0
-	sign_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	sign_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 	# --- 2 PROXIMITY-GATED CABIN OMNILIGHTS (Unshadowed, range 11m, OFF when > 22m!) ---
 	var l_ops := OmniLight3D.new()
@@ -1490,7 +1499,7 @@ func _build_walkable_two_room_cabin(
 	)
 	chart_mi.visibility_range_end = 42.0
 	chart_mi.visibility_range_end_margin = 6.0
-	chart_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	chart_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 	# 1D. Dignified Small Bronze Ho Chi Minh Bust Shrine on Partition Wall East Face (0.04, fy, -2.05)
 	_st_add_box(st_int, Vector3(-0.34, fy + 1.80, -2.05), Vector3(0.05, 1.65, 1.24), c_crimson)
@@ -1715,7 +1724,7 @@ func _build_helipad_and_south_stairs(st_arch: SurfaceTool, st_green: SurfaceTool
 		WorldBuilderUtils.add_box(hpad, Vector3(0.0, HELIPAD_DECK_Y - 0.65, bz), Vector3(21.0, 0.55, 0.45), m_steel, false, false)
 
 	# Main Walkable Helipad Deck (22.0m x 22.0m, top strictly at Y = 17.50m, Layer 1 collider!)
-	WorldBuilderUtils.add_box(hpad, Vector3(0.0, HELIPAD_DECK_Y - 0.22, 0.0), Vector3(22.0, 0.44, 22.0), m_rwy, true, true, "DK1HelipadFloor")
+	WorldBuilderUtils.add_box(hpad, Vector3(0.0, HELIPAD_DECK_Y - 0.22, 0.0), Vector3(22.0, 0.44, 22.0), m_rwy, true, false, "DK1HelipadFloor")
 
 	# Bold Yellow Helipad Circle + Crisp Yellow 'H' centered at (0, 17.5, 0)
 	_st_add_cyl(st_arch, Vector3(0.0, HELIPAD_DECK_Y + 0.012, 0.0), 8.6, 8.6, 0.02, c_yellow, 28)
@@ -1759,11 +1768,11 @@ func _build_helipad_and_south_stairs(st_arch: SurfaceTool, st_green: SurfaceTool
 	# Flight 1: (-8.20, 12.0, 12.2) -> (-0.40, 14.75, 12.2) meeting Mid-Landing West face strictly at x = -0.40!
 	_add_flush_stair_ramp(hpad, Vector3(-8.20, WORKING_DECK_Y, 12.2), Vector3(-0.40, mid_y, 12.2), 2.2, m_dark, 0.24)
 	# Mid-Landing: x in [-0.40, +2.00] (width = 2.40, depth = 2.50 -> stays in major batch, center = +0.80)
-	WorldBuilderUtils.add_box(hpad, Vector3(0.80, mid_y - 0.16, 12.2), Vector3(2.40, 0.32, 2.50), m_dark, true, true, "DK1SouthMidLanding")
+	WorldBuilderUtils.add_box(hpad, Vector3(0.80, mid_y - 0.16, 12.2), Vector3(2.40, 0.32, 2.50), m_dark, true, false, "DK1SouthMidLanding")
 	# Flight 2: (+2.00, 14.75, 12.2) -> (+7.60, 17.50, 12.2) (26.15 deg slope!) meeting Upper Entry Landing West face strictly at x = +7.60!
 	_add_flush_stair_ramp(hpad, Vector3(2.00, mid_y, 12.2), Vector3(7.60, HELIPAD_DECK_Y, 12.2), 2.2, m_dark, 0.24)
 	# Upper Entry Bridge: x in [+7.60, +10.50] (width = 2.90, center = +9.05), seamlessly connects stair top onto Helipad SE opening!
-	WorldBuilderUtils.add_box(hpad, Vector3(9.05, HELIPAD_DECK_Y - 0.16, 11.80), Vector3(2.90, 0.32, 3.00), m_dark, true, true, "DK1HelipadEntryLanding")
+	WorldBuilderUtils.add_box(hpad, Vector3(9.05, HELIPAD_DECK_Y - 0.16, 11.80), Vector3(2.90, 0.32, 3.00), m_dark, true, false, "DK1HelipadEntryLanding")
 	WorldBuilderUtils.add_cylinder(hpad, Vector3(0.80, WORKING_DECK_Y + 1.35, 12.2), 0.18, 0.22, 2.7, m_steel, true, false, 8)
 	WorldBuilderUtils.add_cylinder(hpad, Vector3(9.05, WORKING_DECK_Y + 2.75, 12.2), 0.18, 0.22, 5.5, m_steel, true, false, 8)
 
@@ -1865,7 +1874,7 @@ func _build_animated_pivots() -> void:
 	smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smi.visibility_range_end = 28.0
 	smi.visibility_range_end_margin = 4.0
-	smi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	smi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	sweep_pivot.add_child(smi)
 	_radar_ppi_sweep = sweep_pivot
 
@@ -1951,7 +1960,7 @@ func _commit_consolidated_meshes(
 	int_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	int_mi.visibility_range_end = 75.0
 	int_mi.visibility_range_end_margin = 10.0
-	int_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	int_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(int_mi)
 
 	# 3. Translucent Panoramic Cabin Glass & Shade-Net Canopy (1 DC!)

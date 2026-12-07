@@ -154,6 +154,7 @@ var _uav01_speed_kmh: float = 0.0
 var _uav01_battery_pct: float = 96.0
 var _uav01_live_cam_xform: Transform3D = Transform3D.IDENTITY
 var _anim_t: float = 0.0
+var _idle_throttle_accum: float = 0.0
 
 ## Smooth 6-DOF flight & camera rig state (zero allocations in _process)
 var _pilot_pos: Vector3 = UAV01_HANGAR_POS
@@ -216,7 +217,7 @@ func _ready() -> void:
 	_build_uav_barracks_exterior(st_details)
 	_build_uav_apron_markings(st_details)
 
-	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_buildings_root, 0.0)
+	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_buildings_root, 0.0, true)
 	_buildings_dc_count = int(b_stats.get("after", 0))
 
 	st_details.generate_normals()
@@ -625,6 +626,28 @@ func _input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
+	if not _pilot_session_active:
+		var in_interior := (InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active())
+		var in_uav_ops := in_interior and InteriorManager.current_building_id == "uav_ops"
+		var throttle_interval := 0.0
+		if in_interior and not in_uav_ops:
+			throttle_interval = 0.35 if _uav01_state == UAVState.STANDBY else 0.20
+		elif not in_interior:
+			var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+			if cam != null and is_instance_valid(cam):
+				var air_dist_sq := cam.global_position.distance_squared_to(Vector3(0.0, GROUND_Y, -280.0))
+				if air_dist_sq > 1400.0 * 1400.0:
+					throttle_interval = 0.40 if _uav01_state == UAVState.STANDBY else 0.20
+		if throttle_interval > 0.0:
+			_idle_throttle_accum += dt
+			if _idle_throttle_accum < throttle_interval:
+				return
+			dt = minf(_idle_throttle_accum, 0.25)
+			_idle_throttle_accum = 0.0
+		else:
+			_idle_throttle_accum = 0.0
+	else:
+		_idle_throttle_accum = 0.0
 	_anim_t += dt
 	if _last_tag_timer > 0.0:
 		_last_tag_timer = maxf(0.0, _last_tag_timer - dt)
@@ -1323,11 +1346,18 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 		if _uav01_camera != null and _uav01_camera.is_inside_tree():
 			_uav01_camera.global_transform = _uav01_live_cam_xform
 
-		# Soft 3D pusher-propeller buzz (skipped when headless!)
+		# Soft 3D pusher-propeller buzz (skipped headless; stopped indoors or > 450m!)
 		if _uav01_audio != null and not _is_headless:
-			_uav01_audio.pitch_scale = lerpf(0.86, 1.24, clampf((_pilot_speed_mps - UAV01_MIN_SPEED_MPS) / (UAV01_MAX_SPEED_MPS - UAV01_MIN_SPEED_MPS), 0.0, 1.0))
-			if not _uav01_audio.playing:
-				_uav01_audio.play()
+			var listener_indoors := (InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active())
+			var uav_cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+			var uav_dist_sq := uav_cam.global_position.distance_squared_to(_uav01_root.global_position) if (uav_cam != null and is_instance_valid(uav_cam)) else 9999999.0
+			if listener_indoors or uav_dist_sq > 450.0 * 450.0:
+				if _uav01_audio.playing:
+					_uav01_audio.stop()
+			else:
+				_uav01_audio.pitch_scale = lerpf(0.86, 1.24, clampf((_pilot_speed_mps - UAV01_MIN_SPEED_MPS) / (UAV01_MAX_SPEED_MPS - UAV01_MIN_SPEED_MPS), 0.0, 1.0))
+				if not _uav01_audio.playing:
+					_uav01_audio.play()
 	else:
 		# Standby: parked neatly inside the UAV Maintenance Hangar portal facing North (yaw = PI)
 		_pilot_pos = UAV01_HANGAR_POS
@@ -1510,8 +1540,17 @@ func _build_security_perimeter_fence() -> void:
 		_add_fence_segment(a2, b2, is_low, out2, m_conc)
 
 	# Batch ALL perimeter fence meshes by material -> strictly 4 DC (< 5 DC)!
-	var f_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_fence_root, 0.0)
+	var f_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_fence_root, 0.0, true)
 	_fence_dc_count = int(f_stats.get("after", 0))
+	for fc: Node in _fence_root.get_children():
+		if fc is MeshInstance3D:
+			var fmi := fc as MeshInstance3D
+			var fmat: Material = fmi.material_override
+			if fmat == null and fmi.mesh != null and fmi.mesh.get_surface_count() > 0:
+				fmat = fmi.mesh.surface_get_material(0)
+			if fmat == _m_fence_mesh:
+				fmi.visibility_range_end = 260.0
+				fmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 
 func _add_fence_segment(
@@ -1712,6 +1751,8 @@ func _build_main_gate_and_guardhouse(st_details: SurfaceTool) -> void:
 	gate_label.shaded = false
 	gate_label.double_sided = false
 	gate_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gate_label.visibility_range_end = 180.0
+	gate_label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(gate_label)
 
 	# ---- B. 4 Automated Red-White Barrier Arms (Main Gate 0..1 + Passenger Gate 2..3 in 1 MultiMesh = 1 DC!) ----
@@ -1839,7 +1880,7 @@ func _build_terminal_passenger_gate(st_details: SurfaceTool) -> void:
 	term_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	term_label.visibility_range_end = 220.0
 	term_label.visibility_range_end_margin = 20.0
-	term_label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	term_label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(term_label)
 
 	# Emissive Gate Status Signal Dome on East control box (0 dynamic lights!)
@@ -1856,7 +1897,7 @@ func _build_terminal_passenger_gate(st_details: SurfaceTool) -> void:
 	led_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	led_mi.visibility_range_end = 180.0
 	led_mi.visibility_range_end_margin = 18.0
-	led_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	led_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(led_mi)
 
 
@@ -1910,6 +1951,8 @@ func _build_uav_ops_exterior(st_details: SurfaceTool) -> void:
 	ops_label.shaded = false
 	ops_label.double_sided = false
 	ops_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ops_label.visibility_range_end = 180.0
+	ops_label.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(ops_label)
 
 	# Command Windows on all 4 facades

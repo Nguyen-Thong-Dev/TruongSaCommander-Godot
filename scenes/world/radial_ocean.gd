@@ -1,12 +1,12 @@
 extends MeshInstance3D
 class_name RadialOceanMesh
 
-## v7.5.0 Wave 1 Camera-following concentric radial ocean grid (1.0m near camera, 128 sectors desktop & mobile, expanding to 13.5km horizon).
+## v8.5.0 Camera-following concentric radial ocean grid (1.0m near camera, 128 sectors desktop / 76 mobile, expanding to 13.5km horizon).
 ## SNAP_GRID_M = 2.0m matches exact multiple of inner vertex spacing -> zero wave-snap jitter when moving.
-## Single draw call (1 DC), zero runtime allocations, full ARRAY_TANGENT for 4-octave normal sparkles, cast_shadow = OFF.
+## Single draw call (1 DC), zero runtime allocations, dirty-checked shader uniforms, full ARRAY_TANGENT, cast_shadow = OFF.
 
 const RADIAL_SECTORS_DESKTOP: int = 128
-const RADIAL_SECTORS_MOBILE: int = 128
+const RADIAL_SECTORS_MOBILE: int = 76
 const MAX_RADIUS: float = 13500.0
 const SNAP_GRID_M: float = 2.0
 
@@ -19,6 +19,33 @@ var _foam_tex: Texture2D = null
 var _hull_cutout_active: float = 0.0
 var _hull_cutout_pose: Vector4 = Vector4(433.0, 65.0, 0.0, 1.0)
 var _hull_cutout_box: Vector4 = Vector4(5.4, 34.0, 44.0, -14.0)
+
+# Dirty-check caches to avoid ~23 redundant set_shader_parameter() calls per frame
+var _last_snap_x: float = 1e20
+var _last_snap_z: float = 1e20
+var _last_wave_height: float = -1.0
+var _last_sun_dir: Vector3 = Vector3(1e9, 0.0, 0.0)
+var _last_sun_color: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _last_moon_dir: Vector3 = Vector3(1e9, 0.0, 0.0)
+var _last_light_energy: float = -1.0
+var _last_horizon_color: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _last_zenith_color: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _last_day_factor: float = -1.0
+var _last_storm_factor: float = -1.0
+var _last_rain_factor: float = -1.0
+var _last_wind_strength: float = -1.0
+var _last_wind_dir: Vector2 = Vector2(1e9, 0.0)
+var _last_sub_pos: Vector2 = Vector2(1e9, 0.0)
+var _last_sub_dir: Vector2 = Vector2(1e9, 0.0)
+var _last_sub_speed: float = -1.0
+var _last_sub_surf: float = -1.0
+var _last_aux_pos: Vector2 = Vector2(1e9, 0.0)
+var _last_aux_dir: Vector2 = Vector2(1e9, 0.0)
+var _last_aux_speed: float = -1.0
+var _last_battery_saver: float = -1.0
+var _last_hull_cutout_active: float = -1.0
+var _last_hull_cutout_pose: Vector4 = Vector4(1e9, 0.0, 0.0, 0.0)
+var _last_hull_cutout_box: Vector4 = Vector4(1e9, 0.0, 0.0, 0.0)
 
 
 func _ready() -> void:
@@ -40,7 +67,7 @@ func _ready() -> void:
 	material_override = _ocean_mat
 	if not GameState.settings_changed.is_connected(sync_shader_variant):
 		GameState.settings_changed.connect(sync_shader_variant)
-	_sync_uniforms()
+	_sync_uniforms(true)
 
 
 func _exit_tree() -> void:
@@ -69,9 +96,15 @@ func set_hull_cutout(
 		_hull_cutout_pose = Vector4(world_xz.x, world_xz.y, f.x, f.y)
 		_hull_cutout_box = Vector4(half_w, fwd_len, aft_len, depress_y)
 	if _ocean_mat != null:
-		_ocean_mat.set_shader_parameter("u_hull_cutout_active", _hull_cutout_active)
-		_ocean_mat.set_shader_parameter("u_hull_cutout_pose", _hull_cutout_pose)
-		_ocean_mat.set_shader_parameter("u_hull_cutout_box", _hull_cutout_box)
+		if _hull_cutout_active != _last_hull_cutout_active:
+			_last_hull_cutout_active = _hull_cutout_active
+			_ocean_mat.set_shader_parameter("u_hull_cutout_active", _hull_cutout_active)
+		if _hull_cutout_pose != _last_hull_cutout_pose:
+			_last_hull_cutout_pose = _hull_cutout_pose
+			_ocean_mat.set_shader_parameter("u_hull_cutout_pose", _hull_cutout_pose)
+		if _hull_cutout_box != _last_hull_cutout_box:
+			_last_hull_cutout_box = _hull_cutout_box
+			_ocean_mat.set_shader_parameter("u_hull_cutout_box", _hull_cutout_box)
 
 
 func sync_shader_variant() -> void:
@@ -88,7 +121,7 @@ func sync_shader_variant() -> void:
 	_ocean_mat.set_shader_parameter("u_hull_cutout_pose", _hull_cutout_pose)
 	_ocean_mat.set_shader_parameter("u_hull_cutout_box", _hull_cutout_box)
 	sync_satellite_island_masks()
-	_sync_uniforms()
+	_sync_uniforms(true)
 
 
 func is_using_fast_shader() -> bool:
@@ -96,42 +129,96 @@ func is_using_fast_shader() -> bool:
 
 
 func _process(_delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	var cam := get_viewport().get_camera_3d()
 	if cam != null:
 		var cx := snappedf(cam.global_position.x, SNAP_GRID_M)
 		var cz := snappedf(cam.global_position.z, SNAP_GRID_M)
-		global_position = Vector3(cx, 0.0, cz)
-	_sync_uniforms()
+		if cx != _last_snap_x or cz != _last_snap_z:
+			_last_snap_x = cx
+			_last_snap_z = cz
+			global_position = Vector3(cx, 0.0, cz)
+	_sync_uniforms(false)
 
 
-func _sync_uniforms() -> void:
+func _sync_uniforms(force: bool = false) -> void:
 	if _ocean_mat == null:
 		return
+	# Dynamic time & UV drift change every frame
 	_ocean_mat.set_shader_parameter("u_time", OceanPhysics.ocean_time)
-	_ocean_mat.set_shader_parameter("u_wave_height", GameState.wave_height)
-	_ocean_mat.set_shader_parameter("u_sun_dir", GameState.sun_direction)
-	_ocean_mat.set_shader_parameter("u_sun_color", GameState.light_color)
-	_ocean_mat.set_shader_parameter("u_moon_dir", GameState.moon_direction)
-	_ocean_mat.set_shader_parameter("u_light_energy", GameState.light_energy)
-	_ocean_mat.set_shader_parameter("u_horizon_color", GameState.horizon_color)
-	_ocean_mat.set_shader_parameter("u_zenith_color", GameState.zenith_color)
-	_ocean_mat.set_shader_parameter("u_day_factor", GameState.day_factor)
-	_ocean_mat.set_shader_parameter("u_storm_factor", GameState.storm_factor)
-	_ocean_mat.set_shader_parameter("u_rain_factor", GameState.rain_factor)
-	_ocean_mat.set_shader_parameter("u_wind_strength", GameState.wind_strength)
-	_ocean_mat.set_shader_parameter("u_wind_dir", OceanPhysics.wind_dir)
 	_ocean_mat.set_shader_parameter("u_wind_uv_phase", OceanPhysics.wind_uv_phase)
-	_ocean_mat.set_shader_parameter("u_sub_pos", GameState.sub_pos)
-	_ocean_mat.set_shader_parameter("u_sub_dir", GameState.sub_dir)
-	_ocean_mat.set_shader_parameter("u_sub_speed", GameState.sub_speed)
-	_ocean_mat.set_shader_parameter("u_sub_surf", GameState.sub_surf)
-	_ocean_mat.set_shader_parameter("u_aux_pos", GameState.aux_pos)
-	_ocean_mat.set_shader_parameter("u_aux_dir", GameState.aux_dir)
-	_ocean_mat.set_shader_parameter("u_aux_speed", GameState.aux_speed)
-	_ocean_mat.set_shader_parameter("u_battery_saver", 1.0 if GameState.ocean_battery_saver else 0.0)
-	_ocean_mat.set_shader_parameter("u_hull_cutout_active", _hull_cutout_active)
-	_ocean_mat.set_shader_parameter("u_hull_cutout_pose", _hull_cutout_pose)
-	_ocean_mat.set_shader_parameter("u_hull_cutout_box", _hull_cutout_box)
+
+	if force or GameState.wave_height != _last_wave_height:
+		_last_wave_height = GameState.wave_height
+		_ocean_mat.set_shader_parameter("u_wave_height", _last_wave_height)
+	if force or GameState.sun_direction != _last_sun_dir:
+		_last_sun_dir = GameState.sun_direction
+		_ocean_mat.set_shader_parameter("u_sun_dir", _last_sun_dir)
+	if force or GameState.light_color != _last_sun_color:
+		_last_sun_color = GameState.light_color
+		_ocean_mat.set_shader_parameter("u_sun_color", _last_sun_color)
+	if force or GameState.moon_direction != _last_moon_dir:
+		_last_moon_dir = GameState.moon_direction
+		_ocean_mat.set_shader_parameter("u_moon_dir", _last_moon_dir)
+	if force or GameState.light_energy != _last_light_energy:
+		_last_light_energy = GameState.light_energy
+		_ocean_mat.set_shader_parameter("u_light_energy", _last_light_energy)
+	if force or GameState.horizon_color != _last_horizon_color:
+		_last_horizon_color = GameState.horizon_color
+		_ocean_mat.set_shader_parameter("u_horizon_color", _last_horizon_color)
+	if force or GameState.zenith_color != _last_zenith_color:
+		_last_zenith_color = GameState.zenith_color
+		_ocean_mat.set_shader_parameter("u_zenith_color", _last_zenith_color)
+	if force or GameState.day_factor != _last_day_factor:
+		_last_day_factor = GameState.day_factor
+		_ocean_mat.set_shader_parameter("u_day_factor", _last_day_factor)
+	if force or GameState.storm_factor != _last_storm_factor:
+		_last_storm_factor = GameState.storm_factor
+		_ocean_mat.set_shader_parameter("u_storm_factor", _last_storm_factor)
+	if force or GameState.rain_factor != _last_rain_factor:
+		_last_rain_factor = GameState.rain_factor
+		_ocean_mat.set_shader_parameter("u_rain_factor", _last_rain_factor)
+	if force or GameState.wind_strength != _last_wind_strength:
+		_last_wind_strength = GameState.wind_strength
+		_ocean_mat.set_shader_parameter("u_wind_strength", _last_wind_strength)
+	if force or OceanPhysics.wind_dir != _last_wind_dir:
+		_last_wind_dir = OceanPhysics.wind_dir
+		_ocean_mat.set_shader_parameter("u_wind_dir", _last_wind_dir)
+	if force or GameState.sub_pos != _last_sub_pos:
+		_last_sub_pos = GameState.sub_pos
+		_ocean_mat.set_shader_parameter("u_sub_pos", _last_sub_pos)
+	if force or GameState.sub_dir != _last_sub_dir:
+		_last_sub_dir = GameState.sub_dir
+		_ocean_mat.set_shader_parameter("u_sub_dir", _last_sub_dir)
+	if force or GameState.sub_speed != _last_sub_speed:
+		_last_sub_speed = GameState.sub_speed
+		_ocean_mat.set_shader_parameter("u_sub_speed", _last_sub_speed)
+	if force or GameState.sub_surf != _last_sub_surf:
+		_last_sub_surf = GameState.sub_surf
+		_ocean_mat.set_shader_parameter("u_sub_surf", _last_sub_surf)
+	if force or GameState.aux_pos != _last_aux_pos:
+		_last_aux_pos = GameState.aux_pos
+		_ocean_mat.set_shader_parameter("u_aux_pos", _last_aux_pos)
+	if force or GameState.aux_dir != _last_aux_dir:
+		_last_aux_dir = GameState.aux_dir
+		_ocean_mat.set_shader_parameter("u_aux_dir", _last_aux_dir)
+	if force or GameState.aux_speed != _last_aux_speed:
+		_last_aux_speed = GameState.aux_speed
+		_ocean_mat.set_shader_parameter("u_aux_speed", _last_aux_speed)
+	var bat_val := 1.0 if GameState.ocean_battery_saver else 0.0
+	if force or bat_val != _last_battery_saver:
+		_last_battery_saver = bat_val
+		_ocean_mat.set_shader_parameter("u_battery_saver", _last_battery_saver)
+	if force or _hull_cutout_active != _last_hull_cutout_active:
+		_last_hull_cutout_active = _hull_cutout_active
+		_ocean_mat.set_shader_parameter("u_hull_cutout_active", _last_hull_cutout_active)
+	if force or _hull_cutout_pose != _last_hull_cutout_pose:
+		_last_hull_cutout_pose = _hull_cutout_pose
+		_ocean_mat.set_shader_parameter("u_hull_cutout_pose", _last_hull_cutout_pose)
+	if force or _hull_cutout_box != _last_hull_cutout_box:
+		_last_hull_cutout_box = _hull_cutout_box
+		_ocean_mat.set_shader_parameter("u_hull_cutout_box", _last_hull_cutout_box)
 
 
 func _build_radial_grid_mesh() -> ArrayMesh:

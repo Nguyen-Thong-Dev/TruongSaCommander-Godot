@@ -174,6 +174,7 @@ var _obs_smooth_pos: Vector3 = Vector3.ZERO
 var _obs_smooth_look: Vector3 = Vector3.ZERO
 var _obs_cam_initialized: bool = false
 var _obs_dragging: bool = false
+var _had_active_fx: bool = false
 
 
 func _ready() -> void:
@@ -330,7 +331,9 @@ func start_exercise(config: Dictionary) -> Dictionary:
 	_total_targets = sea_cnt + air_cnt + shore_cnt
 	_push_tracks_to_c4isr()
 	_refresh_bda_snapshot_in_place()
-	_sync_target_multimeshes()
+	if not _should_hide_for_interior():
+		_sync_target_multimeshes()
+		_had_active_fx = true
 	_orchestrate_participating_forces(sea_cnt, air_cnt, shore_cnt)
 
 	if AudioManager != null and AudioManager.has_method("play_alert_siren"):
@@ -782,6 +785,18 @@ func _unhandled_input(event: InputEvent) -> void:
 # MAIN ZERO-ALLOC SIMULATION LOOP
 # ==============================================================================
 func _process(delta: float) -> void:
+	if not _active and not _obs_cam_active and _damage_toast_cd <= 0.0:
+		var any_enabled := false
+		for i: int in range(MAX_TOTAL_TARGETS):
+			if bool(_targets[i]["enabled"]):
+				any_enabled = true
+				break
+		if not any_enabled:
+			if _had_active_fx:
+				_had_active_fx = false
+				_hide_all_visuals_idle()
+			return
+
 	var dt := minf(delta, 0.05)
 	_sim_time += dt
 	if _damage_toast_cd > 0.0:
@@ -809,7 +824,9 @@ func _process(delta: float) -> void:
 	if any_visual and not hide_indoors:
 		_sync_target_multimeshes()
 		_rebuild_vfx_immediate_meshes()
-	else:
+		_had_active_fx = true
+	elif _had_active_fx:
+		_had_active_fx = false
 		_hide_all_visuals_idle()
 
 

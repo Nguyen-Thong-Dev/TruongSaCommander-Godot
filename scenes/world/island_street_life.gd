@@ -24,6 +24,7 @@ var _streetlamp_bulb_mat: StandardMaterial3D = null
 var _draw_call_count: int = 0
 var _prop_counts: Dictionary = {}
 var _sittable_anchors: Array[Dictionary] = []
+var _last_lamp_energy: float = -1.0
 
 
 func _ready() -> void:
@@ -37,11 +38,20 @@ func _ready() -> void:
 	_build_motorbikes_and_bicycles() # 2 draw calls (parked motorbikes & bicycles w/ per-instance colors)
 	_build_trash_bins_and_boards()   # 4 draw calls (green bins + red-gold frames + 2 poster quad batches)
 	_build_harbor_nautical_props()   # 6 draw calls (ropes/wraps, life buoys, crates, coolers, drums, pallets)
-	_sync_streetlamp_glow()
+	_sync_streetlamp_glow(true)
+
+
+func _exit_tree() -> void:
+	_game_state = null
+	_streetlamp_bulb_mat = null
+	_prop_counts.clear()
+	_sittable_anchors.clear()
 
 
 func _process(_delta: float) -> void:
-	_sync_streetlamp_glow()
+	if not is_visible_in_tree():
+		return
+	_sync_streetlamp_glow(false)
 
 
 func get_draw_call_count() -> int:
@@ -56,7 +66,7 @@ func get_sittable_anchors() -> Array[Dictionary]:
 	return _sittable_anchors.duplicate(true)
 
 
-func _sync_streetlamp_glow() -> void:
+func _sync_streetlamp_glow(force: bool = false) -> void:
 	if _streetlamp_bulb_mat == null:
 		return
 	var nf := 0.0
@@ -65,7 +75,10 @@ func _sync_streetlamp_glow() -> void:
 		nf = float(_game_state.get("night_factor"))
 		sf = float(_game_state.get("storm_factor"))
 	var glow := clampf(nf * 1.12 + sf * 0.25, 0.0, 1.0)
-	_streetlamp_bulb_mat.emission_energy_multiplier = lerpf(0.12, 4.20, glow)
+	var target_e := lerpf(0.12, 4.20, glow)
+	if force or absf(target_e - _last_lamp_energy) > 0.008:
+		_last_lamp_energy = target_e
+		_streetlamp_bulb_mat.emission_energy_multiplier = target_e
 
 
 func _add_mm(
@@ -973,7 +986,7 @@ func _build_utility_poles_and_wires() -> void:
 		cable_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cable_mi.visibility_range_end = c_max_r + STREET_VIS_END
 		cable_mi.visibility_range_end_margin = 16.0
-		cable_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		cable_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		add_child(cable_mi)
 		_draw_call_count += 1
 

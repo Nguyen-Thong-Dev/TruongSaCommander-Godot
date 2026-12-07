@@ -5,7 +5,6 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 // Apple Metal iOS 60 FPS safe: highp phase math (zero FP16 jitter), fast alpha-scissor cutout (zero sorting bugs).
 // Backward-compatible with both textured alpha-cutout cards (u_use_texture = true) and untextured meshes.
 
-uniform highp float u_time = 0.0;
 uniform float u_wind_strength : hint_range(0.0, 3.0) = 0.45;
 uniform float u_sway_amp : hint_range(0.0, 1.0) = 0.16;
 uniform float u_sway_freq : hint_range(0.2, 6.0) = 1.65;
@@ -52,10 +51,10 @@ void vertex() {
 		height_weight = clamp((VERTEX.y + 0.5) * 0.45, 0.15, 1.6);
 	}
 
-	highp float t_f = u_time * (u_sway_freq * (0.88 + u_wind_strength * 0.35));
+	highp float t_f = TIME * (u_sway_freq * (0.88 + u_wind_strength * 0.35));
 	float gust = sin(t_f + phase) * 0.72
 		+ cos(t_f * 1.85 + phase * 1.4) * 0.28;
-	float flutter = sin(u_time * (3.8 + u_wind_strength * 1.6) + VERTEX.x * 2.4 + VERTEX.z * 2.1 + phase) * 0.16;
+	float flutter = sin(TIME * (3.8 + u_wind_strength * 1.6) + VERTEX.x * 2.4 + VERTEX.z * 2.1 + phase) * 0.16;
 
 	// V3.0 Wave 4: Persistent leeward wind lean in storm gusts (palms & Bang Vuong crowns bend visibly!)
 	float wind_k = (0.35 + u_wind_strength * 1.05) * u_sway_amp * height_weight;

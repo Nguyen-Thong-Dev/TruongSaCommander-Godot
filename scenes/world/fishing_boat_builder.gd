@@ -42,6 +42,13 @@ static var _cached_marking_meshes: Dictionary = {}  # reg_code: String -> ArrayM
 static var _cached_flag_mesh: Mesh = null
 
 
+static func clear_caches() -> void:
+	_cached_hull_mat = null
+	_cached_hull_meshes.clear()
+	_cached_marking_meshes.clear()
+	_cached_flag_mesh = null
+
+
 static func _get_hull_mat() -> StandardMaterial3D:
 	if _cached_hull_mat != null:
 		return _cached_hull_mat
@@ -140,7 +147,7 @@ static func create_fishing_boat(reg_code: String = "QNg-918", variant_idx: int =
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hull_mi.visibility_range_end = VISIBILITY_RANGE_END
 	hull_mi.visibility_range_end_margin = VISIBILITY_RANGE_END * 0.12
-	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(hull_mi)
 
 	# DC 2: Cached Port/Starboard Conformal Bow Markings + Transom Nameplate
@@ -150,7 +157,7 @@ static func create_fishing_boat(reg_code: String = "QNg-918", variant_idx: int =
 	mark_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mark_mi.visibility_range_end = 260.0
 	mark_mi.visibility_range_end_margin = 32.0
-	mark_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mark_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(mark_mi)
 
 	# DC 3: Waving Vietnam National Flag mounted at stern of cabin roof flagpole (z = +6.45, trails aft to +Z)
@@ -174,7 +181,7 @@ static func create_fishing_boat(reg_code: String = "QNg-918", variant_idx: int =
 	flag_mi.rotation.y = -PI * 0.5
 	flag_mi.visibility_range_end = VISIBILITY_RANGE_END
 	flag_mi.visibility_range_end_margin = VISIBILITY_RANGE_END * 0.12
-	flag_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	flag_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 	return root
 

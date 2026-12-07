@@ -183,7 +183,7 @@ static func spawn_kilo636(
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hull_mi.visibility_range_end = 2200.0
 	hull_mi.visibility_range_end_margin = 160.0
-	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(hull_mi)
 
 	# 1B. Articulated Cruciform Stern Rudders, Stern Hydroplanes & Bow Hydroplanes for drivable vessels
@@ -483,7 +483,7 @@ static func build_berth_mooring_and_gangway(
 			WorldBuilderUtils.add_box(gw, Vector3(px, 0.52, sz), Vector3(0.055, 0.98, 0.055), m_white, false, false)
 
 	if keep_no_batch:
-		WorldBuilderUtils.batch_static_meshes(root, 0.0)
+		WorldBuilderUtils.batch_static_meshes(root, 360.0)
 		root.set_meta("no_batch", true)
 
 	return root

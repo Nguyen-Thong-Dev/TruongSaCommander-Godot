@@ -7,13 +7,19 @@ class_name RadarOpsRoomInterior
 ## - Industrial acoustic ceiling with metallic HVAC ventilation ducts, flanged joints & overhead cable trays
 ## - Anti-static PBR dark-slate tiled floor + acoustic wall baffles + glowing cyan/emerald CIC strips
 ## - 3 angled tactical Radar Operator Consoles with slanted keyboards, joysticks/throttles, status LEDs,
-##   ergonomic swivel chairs & 3 high-contrast glowing live PPI Radar SubViewport monitors (10 Hz)
+##   ergonomic swivel chairs & 3 lightweight CPU ImageTexture PPI Radar monitors (256x256 RGBA8, 0 SubViewports!)
 ## - Large glowing wall Airspace & Maritime Status Board (art_airspace_status.png) + Strategic Chart!
+## - Static meshes batched via WorldBuilderUtils.batch_static_meshes(self) + full _exit_tree() teardown!
 ## - Preserves radar_long_scan (modal="radar_scan") pulse interaction, 3 operator slots & exit_to_island!
 
 const APOTHEM: float = 6.50 # Octagon flat-to-flat diameter = 13.0m
 const ROOM_H: float = 3.90
-const SCREEN_REDRAW_INTERVAL: float = 0.10 # ~10 Hz Metal mobile throttle
+const PPI_SIZE: int = 256
+const SCREEN_REDRAW_INTERVAL: float = 0.055 # Round-robin 1 console per tick (~6 Hz per console, < 0.25 ms/frame!)
+const ISLAND_REF_X: float = 0.0
+const ISLAND_REF_Z: float = -240.0
+const DK1_WORLD_X: float = 1555.0
+const DK1_WORLD_Z: float = 1315.0
 const _EMPTY_ARR: Array = []
 const _EMPTY_DICT: Dictionary = {}
 
@@ -25,8 +31,12 @@ var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
 var _c4isr_net_ref: Node = null
-var _ppi_viewports: Array[SubViewport] = []
-var _ppi_canvases: Array[Control] = []
+var _ppi_bgs: Array[Image] = []
+var _ppi_imgs: Array[Image] = []
+var _ppi_texs: Array[ImageTexture] = []
+var _ppi_mats: Array[StandardMaterial3D] = []
+var _ppi_meshes: Array[MeshInstance3D] = []
+var _ppi_rr_idx: int = 0
 var _pulse_ring_mat: StandardMaterial3D = null
 var _plotting_sweep_arm: Node3D = null
 var _scan_pulse_timer: float = 0.0
@@ -46,290 +56,171 @@ var _m_amber_glow: StandardMaterial3D = null
 var _m_table_chart: StandardMaterial3D = null
 var _m_chair: StandardMaterial3D = null
 
+const FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+	"|": [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"(": [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+	")": [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+	"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+}
 
-class PPIRadarCanvas extends Control:
-	const ISLAND_REF_X: float = 0.0
-	const ISLAND_REF_Z: float = -240.0
-	const DK1_WORLD_X: float = 1555.0
-	const DK1_WORLD_Z: float = 1315.0
 
-	var mode_index: int = 0 # 0 = Surface 360, 1 = Air Long-Range, 2 = Coastal/Subsurface
-	var sweep_rad: float = 0.0
-	var scan_boost: float = 0.0
-	var radar_boost_left: float = 0.0
-	var aux_pos: Vector2 = Vector2(106.0, -16.5)
-	var sub_depth_m: float = 0.0
-	var clock_str: String = "06:45"
-	var friendly_units: Array = []
-	var c4isr_tracks: Array = []
-	var active_missiles: Array = []
-	var sensor_range_m: float = 2250.0
-	var ground_range_m: float = 2250.0
-	var aewc_on_station: bool = false
-	var aewc_airborne: bool = false
-	var aewc_link_status: String = "STANDBY"
-	var alert_level: int = 0
-	var c4isr_pkt_id: String = ""
+static func _put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < PPI_SIZE and y < PPI_SIZE:
+		img.set_pixel(x, y, col)
 
-	var _diamond_pts: PackedVector2Array = PackedVector2Array()
-	var _tri_pts: PackedVector2Array = PackedVector2Array()
 
-	func _init() -> void:
-		_diamond_pts.resize(4)
-		_tri_pts.resize(3)
+static func _blend_px(img: Image, x: int, y: int, col: Color, a: float) -> void:
+	if x >= 0 and y >= 0 and x < PPI_SIZE and y < PPI_SIZE:
+		var dst := img.get_pixel(x, y)
+		img.set_pixel(x, y, dst.lerp(col, a))
 
-	func _exit_tree() -> void:
-		friendly_units = []
-		c4isr_tracks = []
-		active_missiles = []
 
-	func _draw_diamond(pt: Vector2, rad: float, fill_col: Color, outline_col: Color) -> void:
-		_diamond_pts[0] = Vector2(pt.x, pt.y - rad)
-		_diamond_pts[1] = Vector2(pt.x + rad, pt.y)
-		_diamond_pts[2] = Vector2(pt.x, pt.y + rad)
-		_diamond_pts[3] = Vector2(pt.x - rad, pt.y)
-		draw_colored_polygon(_diamond_pts, fill_col)
-		draw_line(_diamond_pts[0], _diamond_pts[1], outline_col, 1.1)
-		draw_line(_diamond_pts[1], _diamond_pts[2], outline_col, 1.1)
-		draw_line(_diamond_pts[2], _diamond_pts[3], outline_col, 1.1)
-		draw_line(_diamond_pts[3], _diamond_pts[0], outline_col, 1.1)
+static func _draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color, thick: int = 1) -> void:
+	img.fill_rect(Rect2i(x, y, w, thick), col)
+	img.fill_rect(Rect2i(x, y + h - thick, w, thick), col)
+	img.fill_rect(Rect2i(x, y, thick, h), col)
+	img.fill_rect(Rect2i(x + w - thick, y, thick, h), col)
 
-	func _draw_air_tri(pt: Vector2, rad: float, col: Color) -> void:
-		_tri_pts[0] = Vector2(pt.x, pt.y - rad)
-		_tri_pts[1] = Vector2(pt.x + rad * 0.88, pt.y + rad * 0.78)
-		_tri_pts[2] = Vector2(pt.x - rad * 0.88, pt.y + rad * 0.78)
-		draw_colored_polygon(_tri_pts, col)
 
-	func _draw() -> void:
-		var font := ThemeDB.fallback_font
-		var sz := size
-		var cx := sz.x * 0.5
-		var cy := sz.y * 0.52
-		var center := Vector2(cx, cy)
-		var max_r := minf(sz.x, sz.y) * 0.40
-
-		# High-contrast glowing phosphor palette & tactical range per console mode
-		var bg_col := Color(0.01, 0.05, 0.03)
-		var primary := Color(0.16, 1.0, 0.48)
-		var ring_col := Color(0.08, 0.50, 0.26, 0.72)
-		var title := "PPI-1: MAT BIEN 360 DEG"
-		var scope_range_m := 2400.0
-		if mode_index == 1:
-			bg_col = Color(0.01, 0.05, 0.07)
-			primary = Color(0.18, 0.96, 0.86)
-			ring_col = Color(0.08, 0.48, 0.52, 0.72)
-			title = "PPI-2: PHONG KHONG TAM XA"
-			scope_range_m = 4600.0
-		elif mode_index == 2:
-			bg_col = Color(0.01, 0.06, 0.05)
-			primary = Color(0.24, 1.0, 0.64)
-			ring_col = Color(0.10, 0.48, 0.36, 0.72)
-			title = "PPI-3: THUY AM & TAC CHIEN"
-			scope_range_m = 1600.0
-		var px_per_m := max_r / scope_range_m
-		var clamp_r := max_r * 0.93
-
-		draw_rect(Rect2(Vector2.ZERO, sz), bg_col)
-
-		# Range rings & 30-deg azimuth spokes
-		for ri in range(1, 5):
-			var rr := max_r * (float(ri) / 4.0)
-			draw_arc(center, rr, 0.0, TAU, 48, ring_col, 1.4)
-		for deg_i in range(0, 12):
-			var a := (float(deg_i) / 12.0) * TAU
-			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, Color(ring_col.r, ring_col.g, ring_col.b, 0.38), 1.0)
-
-		# Live Ground Radar & AEW&C 8904 detection horizon rings on PPI-2 Long-Range Air
-		if mode_index == 1:
-			var gr_r := clampf(ground_range_m * px_per_m, 16.0, max_r)
-			var gr_col := Color(0.42, 1.0, 0.72, 0.82) if radar_boost_left > 0.0 else Color(0.20, 0.78, 0.62, 0.55)
-			draw_arc(center, gr_r, 0.0, TAU, 48, gr_col, 1.8 if radar_boost_left > 0.0 else 1.2)
-			if aewc_on_station or aewc_airborne:
-				var ae_r := clampf(sensor_range_m * px_per_m, gr_r, max_r)
-				draw_arc(center, ae_r, 0.0, TAU, 56, Color(0.22, 0.96, 1.0, 0.82), 1.8)
-
-		# Rotating phosphor sweep beam
-		var boost_fx := maxf(scan_boost, 0.35 if radar_boost_left > 0.0 else 0.0)
-		var trail_steps := 12
-		for ti in range(trail_steps):
-			var frac := 1.0 - float(ti) / float(trail_steps)
-			var a := sweep_rad - float(ti) * 0.06
-			var col := Color(primary.r, primary.g, primary.b, frac * (0.34 + boost_fx * 0.30))
-			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, col, 3.2)
-		draw_line(center, center + Vector2(cos(sweep_rad), sin(sweep_rad)) * max_r, primary.lightened(0.42), 2.3)
-
-		# Expanding long-range scan pulse ring
-		if scan_boost > 0.02 or radar_boost_left > 0.0:
-			var pr := fmod(1.0 - scan_boost, 0.35) / 0.35 if scan_boost > 0.02 else fposmod(sweep_rad / TAU, 1.0)
-			var pulse_r := max_r * clampf(pr, 0.06, 1.0)
-			var pa := scan_boost * 0.94 if scan_boost > 0.02 else 0.44
-			draw_arc(center, pulse_r, 0.0, TAU, 48, Color(0.68, 1.0, 0.94, pa), 3.0)
-
-		# Center Truong Sa Lon reference marker
-		draw_circle(center, 4.5, Color(0.42, 1.0, 0.66, 0.92))
-		draw_arc(center, 9.5, 0.0, TAU, 16, primary, 1.2)
-
-		# Real fixed DK1/15 offshore platform beacon ONLY at true world coordinates (1555, 1315) on Surface PPI-1
-		if mode_index == 0:
-			var dk_ofs := Vector2(DK1_WORLD_X - ISLAND_REF_X, DK1_WORLD_Z - ISLAND_REF_Z) * px_per_m
-			if dk_ofs.length() > clamp_r:
-				dk_ofs = dk_ofs.normalized() * clamp_r
-			var dk_pt := center + dk_ofs
-			draw_rect(Rect2(dk_pt - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), Color(1.0, 0.82, 0.24, 0.85))
-			draw_string(font, dk_pt + Vector2(-46.0, -7.0), "DK1/15", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.84, 0.32))
-
-		# Live CQ-01 auxiliary craft from GameState.aux_pos on Surface (0) & Coastal/Subsurface (2)
-		if mode_index != 1:
-			var cq_ofs := Vector2(aux_pos.x - ISLAND_REF_X, aux_pos.y - ISLAND_REF_Z) * px_per_m
-			if cq_ofs.length() <= clamp_r:
-				var cq_pt := center + cq_ofs
-				draw_circle(cq_pt, 3.2, Color(0.38, 1.0, 0.58))
-				if mode_index == 2:
-					draw_string(font, cq_pt + Vector2(6.0, 3.0), "CQ-01", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.48, 1.0, 0.68))
-
-		# 1. Live Friendly Units directly from AirspaceC4ISRNetwork.get_c4isr_snapshot()["friendly_units"]
-		var u_cnt := friendly_units.size()
-		for ui: int in range(u_cnt):
-			var uv: Variant = friendly_units[ui]
-			if not (uv is Dictionary):
-				continue
-			var u := uv as Dictionary
-			var uid := str(u.get("id", ""))
-			var dom := str(u.get("domain", "SEA"))
-			var short_nm := str(u.get("short_name", uid.to_upper()))
-			var upos: Vector3 = u.get("pos", Vector3.ZERO) as Vector3
-			var u_active := bool(u.get("active", false))
-
-			var uofs := Vector2(upos.x - ISLAND_REF_X, upos.z - ISLAND_REF_Z) * px_per_m
-			var out_of_rng := uofs.length() > clamp_r
-			if out_of_rng:
-				# On Air scope keep airborne aircraft visible on rim; skip far docked ships on close scopes
-				if dom == "AIR" and u_active:
-					uofs = uofs.normalized() * clamp_r
-				elif uid == "csb8002" or uid == "kilo636" or uid == "hq571":
-					uofs = uofs.normalized() * clamp_r
-				else:
-					continue
-			var bp := center + uofs
-
-			if dom == "AIR":
-				# Emphasize all real aircraft on PPI-2 Air; show airborne aircraft on PPI-1/3
-				var is_aewc := (uid == "c295_aewc")
-				var is_c295 := (uid == "c295m")
-				var acol := Color(0.20, 0.98, 1.0) if is_aewc else (Color(0.56, 0.96, 1.0) if is_c295 else (Color(0.34, 1.0, 0.58) if uid == "uav01" else Color(0.46, 0.92, 0.86)))
-				if not u_active:
-					acol = Color(acol.r * 0.65, acol.g * 0.72, acol.b * 0.78, 0.72)
-				if mode_index == 1:
-					_draw_air_tri(bp, 4.8 if u_active else 3.4, acol)
-					if is_aewc and (aewc_on_station or u_active):
-						draw_arc(bp, 9.5, 0.0, TAU, 16, Color(0.24, 1.0, 1.0, 0.88), 1.4)
-					if u_active or is_aewc or is_c295:
-						var lbl_a := short_nm if not u_active else "%s %dm" % [short_nm, roundi(float(u.get("alt_m", 0.0)))]
-						var lo_y := -8.0 if is_aewc else (11.0 if is_c295 else 4.0)
-						draw_string(font, bp + Vector2(7.0, lo_y), lbl_a, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, acol)
-				elif u_active:
-					_draw_air_tri(bp, 4.0, acol)
-					draw_string(font, bp + Vector2(6.0, -4.0), short_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, acol)
-				elif mode_index == 2 and (is_aewc or is_c295 or uid == "uav01"):
-					_draw_air_tri(bp, 3.0, acol)
-			elif dom == "SUB":
-				var scol := Color(0.24, 0.96, 1.0)
-				_draw_diamond(bp, 4.6 if mode_index != 1 else 3.2, scol, Color(0.86, 1.0, 1.0, 0.85))
-				if mode_index == 2:
-					draw_arc(bp, 8.5, 0.0, TAU, 14, Color(0.28, 0.98, 1.0, 0.76), 1.2)
-					var sub_lbl := "HQ-182 -%dm" % roundi(sub_depth_m) if sub_depth_m > 1.0 else "HQ-182"
-					draw_string(font, bp + Vector2(-46.0, 13.0), sub_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, scol)
-				elif mode_index == 0:
-					draw_string(font, bp + Vector2(-44.0, 11.0), "HQ-182", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, scol)
-			else:
-				# Surface warships: CSB 8002, HQ-571, Molniya 377/378/375
-				var is_csb := (uid == "csb8002")
-				var is_571 := (uid == "hq571")
-				var n_col := Color(0.32, 0.88, 1.0) if is_csb else (Color(0.96, 0.84, 0.34) if is_571 else primary)
-				if mode_index == 1:
-					if is_csb or is_571:
-						draw_circle(bp, 2.8, Color(n_col.r, n_col.g, n_col.b, 0.70))
-				else:
-					if is_csb:
-						draw_rect(Rect2(bp - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), n_col, true)
-						draw_arc(bp, 8.0, 0.0, TAU, 12, Color(n_col.r, n_col.g, n_col.b, 0.72), 1.2)
-						draw_string(font, bp + Vector2(8.0, 3.0), "CSB 8002", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, n_col)
-					elif is_571:
-						draw_circle(bp, 3.8, n_col)
-						draw_string(font, bp + Vector2(7.0, 3.0), "HQ-571", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, n_col)
-					else:
-						draw_circle(bp, 3.0, n_col)
-						if uid == "hq377" or (mode_index == 2 and uid == "hq375"):
-							var m_y := -6.0 if uid == "hq377" else 11.0
-							draw_string(font, bp + Vector2(6.0, m_y), short_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(n_col.r, n_col.g, n_col.b, 0.86))
-
-		# 2. Live C4ISR Dynamic ADIZ / Sea Intruders (heading vector + IFF color + callsign)
-		var t_cnt := c4isr_tracks.size()
-		for ti: int in range(t_cnt):
-			var tr_v: Variant = c4isr_tracks[ti]
-			if not (tr_v is Dictionary):
-				continue
-			var tr := tr_v as Dictionary
-			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
-			var tofs := Vector2(tp.x - ISLAND_REF_X, tp.z - ISLAND_REF_Z) * px_per_m
-			if tofs.length() > clamp_r:
-				tofs = tofs.normalized() * clamp_r
-			var tbp := center + tofs
-			var iff_s := str(tr.get("iff", "UNKNOWN"))
-			var tdom := str(tr.get("domain", "AIR"))
-			var tcol := Color(1.0, 0.26, 0.20) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.82, 0.20))
-
-			# Heading velocity vector from real track heading_deg
-			var hdg_rad := deg_to_rad(float(tr.get("heading_deg", 180.0)))
-			var hdg_vec := Vector2(sin(hdg_rad), -cos(hdg_rad)) * 13.0
-			draw_line(tbp, tbp + hdg_vec, tcol, 1.6)
-
-			_draw_diamond(tbp, 5.0, tcol, Color(1.0, 0.98, 0.94, 0.90))
-			draw_arc(tbp, 8.8, 0.0, TAU, 14, tcol, 1.3)
-			var t_cs := str(tr.get("callsign", "TRK")).left(8)
-			var t_lbl := "%s %dm" % [t_cs, roundi(float(tr.get("alt_m", 0.0)))] if tdom == "AIR" else t_cs
-			var lx := tbp.x + 8.0 if tbp.x < sz.x - 86.0 else tbp.x - 78.0
-			draw_string(font, Vector2(lx, clampf(tbp.y + 4.0, 42.0, sz.y - 30.0)), t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, tcol)
-
-		# 3. Live Active Missiles in flight (from defense_status["active_missiles_pos"])
-		var m_cnt := active_missiles.size()
-		for mi: int in range(m_cnt):
-			var mv: Variant = active_missiles[mi]
-			if not (mv is Vector3):
-				continue
-			var mp := mv as Vector3
-			var mofs := Vector2(mp.x - ISLAND_REF_X, mp.z - ISLAND_REF_Z) * px_per_m
-			if mofs.length() > clamp_r:
-				mofs = mofs.normalized() * clamp_r
-			var mbp := center + mofs
-			var mcol := Color(1.0, 0.42, 0.14)
-			draw_circle(mbp, 4.2, Color(1.0, 0.90, 0.36))
-			draw_arc(mbp, 7.2, 0.0, TAU, 12, mcol, 1.8)
-			draw_string(font, mbp + Vector2(7.0, 3.0), "MSL", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, mcol)
-
-		# Crisp Header & Live Telemetry Footer
-		var hdr_bg := Color(0.24, 0.05, 0.05, 0.95) if alert_level >= 2 else (Color(0.18, 0.14, 0.03, 0.95) if alert_level == 1 else Color(0.02, 0.10, 0.12, 0.94))
-		draw_rect(Rect2(0, 0, sz.x, 30), hdr_bg)
-		draw_string(font, Vector2(10, 20), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, primary)
-		draw_string(font, Vector2(sz.x - 58, 20), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.86, 0.98, 1.0))
-
-		draw_rect(Rect2(0, sz.y - 24, sz.x, 24), Color(0.02, 0.09, 0.10, 0.94))
-		var footer := ""
-		if radar_boost_left > 0.5 or scan_boost > 0.05:
-			footer = "QUET TAM XA 3.1KM (%ds) | %d MUC TIEU | %s" % [
-				maxi(1, roundi(radar_boost_left)),
-				t_cnt,
-				c4isr_pkt_id if not c4isr_pkt_id.is_empty() else aewc_link_status,
-			]
+static func _draw_line(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color, alpha: float = 1.0) -> void:
+	var dx := absi(x1 - x0)
+	var dy := -absi(y1 - y0)
+	var sx := 1 if x0 < x1 else -1
+	var sy := 1 if y0 < y1 else -1
+	var err := dx + dy
+	var cx := x0
+	var cy := y0
+	while true:
+		if alpha >= 0.99:
+			_put_px(img, cx, cy, col)
 		else:
-			footer = "C4ISR %.1fKM | %d MUC TIEU | %s" % [
-				sensor_range_m / 1000.0,
-				t_cnt,
-				c4isr_pkt_id if not c4isr_pkt_id.is_empty() else aewc_link_status,
-			]
-		draw_string(font, Vector2(10, sz.y - 7), footer, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.76, 1.0, 0.88))
-		var border_col := Color(1.0, 0.34, 0.24) if alert_level >= 2 else primary
-		draw_rect(Rect2(2, 2, sz.x - 4, sz.y - 4), border_col, false, 2.6)
+			_blend_px(img, cx, cy, col, alpha)
+		if cx == x1 and cy == y1:
+			break
+		var e2 := 2 * err
+		if e2 >= dy:
+			err += dy
+			cx += sx
+		if e2 <= dx:
+			err += dx
+			cy += sy
+
+
+static func _draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color, alpha: float = 1.0) -> void:
+	if r <= 0:
+		return
+	var x := r
+	var y := 0
+	var err := 1 - x
+	while x >= y:
+		if alpha >= 0.99:
+			_put_px(img, cx + x, cy + y, col)
+			_put_px(img, cx + y, cy + x, col)
+			_put_px(img, cx - y, cy + x, col)
+			_put_px(img, cx - x, cy + y, col)
+			_put_px(img, cx - x, cy - y, col)
+			_put_px(img, cx - y, cy - x, col)
+			_put_px(img, cx + y, cy - x, col)
+			_put_px(img, cx + x, cy - y, col)
+		else:
+			_blend_px(img, cx + x, cy + y, col, alpha)
+			_blend_px(img, cx + y, cy + x, col, alpha)
+			_blend_px(img, cx - y, cy + x, col, alpha)
+			_blend_px(img, cx - x, cy + y, col, alpha)
+			_blend_px(img, cx - x, cy - y, col, alpha)
+			_blend_px(img, cx - y, cy - x, col, alpha)
+			_blend_px(img, cx + y, cy - x, col, alpha)
+			_blend_px(img, cx + x, cy - y, col, alpha)
+		y += 1
+		if err < 0:
+			err += 2 * y + 1
+		else:
+			x -= 1
+			err += 2 * (y - x + 1)
+
+
+static func _draw_disc(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var r2 := r * r
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy <= r2:
+				_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _draw_diamond(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	for dy in range(-r, r + 1):
+		var span := r - absi(dy)
+		for dx in range(-span, span + 1):
+			_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _draw_air_tri(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	for dy in range(-r, r + 1):
+		var half_w := int(round(float(dy + r) * 0.55))
+		for dx in range(-half_w, half_w + 1):
+			_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _draw_text(img: Image, text: String, x0: int, y0: int, col: Color) -> void:
+	var cx := x0
+	var up := text.to_upper()
+	for i in range(up.length()):
+		var ch := up.substr(i, 1)
+		if ch == " ":
+			cx += 4
+			continue
+		var rows_v: Variant = FONT_5X7.get(ch, null)
+		if rows_v is Array:
+			var rows := rows_v as Array
+			for r in range(7):
+				var bits := int(rows[r])
+				if bits == 0:
+					continue
+				for c in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						_put_px(img, cx + c, y0 + r, col)
+		cx += 6
 
 
 func _ready() -> void:
@@ -342,7 +233,8 @@ func _ready() -> void:
 	_build_central_plotting_station()
 	_build_three_ppi_radar_consoles()
 	_build_cic_status_boards_and_racks()
-	_update_ppi_screens()
+	_update_ppi_screens(-1)
+	WorldBuilderUtils.batch_static_meshes(self)
 
 
 func _process(delta: float) -> void:
@@ -360,7 +252,8 @@ func _process(delta: float) -> void:
 	_redraw_accum += delta
 	if _redraw_accum >= SCREEN_REDRAW_INTERVAL:
 		_redraw_accum = 0.0
-		_update_ppi_screens()
+		_update_ppi_screens(_ppi_rr_idx)
+		_ppi_rr_idx = (_ppi_rr_idx + 1) % 3
 
 
 func get_building_id() -> String:
@@ -421,7 +314,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 				if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
 					_game_state.call("trigger_radar_long_scan", 45.0)
 				scan_toast = "[RADAR ĐẢO] Kích hoạt xung Quét Radar Tầm Xa 360° (3.1km · 45s) toàn quần đảo Trường Sa!"
-			_update_ppi_screens()
+			_update_ppi_screens(-1)
 			return {
 				"toast": scan_toast,
 				"modal": "radar_scan",
@@ -505,6 +398,7 @@ func _setup_lighting_and_environment() -> void:
 	if cic_env != null and cic_env.environment != null:
 		cic_env.environment.ambient_light_energy = 0.56
 		cic_env.environment.ambient_light_color = Color(0.84, 0.94, 0.96)
+		cic_env.environment.glow_enabled = false
 
 	# 1. Focused Overhead SpotLight3D illuminating Plotting Station + Clean Unshadowed CIC Fill Lights (Metal 60 FPS!)
 	InteriorVisualUtils.add_shadow_spot_light(
@@ -645,6 +539,7 @@ func _build_central_plotting_station() -> void:
 	# Sweeping glowing 3D radar scan beam arm across tabletop (animated in _process!)
 	var sweep_arm := Node3D.new()
 	sweep_arm.name = "PlottingSweepArm"
+	sweep_arm.set_meta("no_batch", true)
 	sweep_arm.position = Vector3(0.0, 1.045, 0.0)
 	plot.add_child(sweep_arm)
 	InteriorVisualUtils.add_box(sweep_arm, Vector3(0.0, 0.0, -0.44), Vector3(0.032, 0.014, 0.86), _m_emerald_glow, false, false)
@@ -674,25 +569,13 @@ func _build_three_ppi_radar_consoles() -> void:
 		var slot_name: String = d[3]
 		var slot_pos: Vector3 = d[4]
 
-		var vp := SubViewport.new()
-		vp.name = "PPIRadarViewport_%d" % (mode_idx + 1)
-		vp.size = Vector2i(384, 384)
-		vp.disable_3d = true
-		vp.transparent_bg = false
-		vp.positional_shadow_atlas_size = 0
-		vp.msaa_3d = Viewport.MSAA_DISABLED
-		vp.msaa_2d = Viewport.MSAA_DISABLED
-		vp.use_occlusion_culling = false
-		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-		vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
-		add_child(vp)
-		_ppi_viewports.append(vp)
-
-		var ppi := PPIRadarCanvas.new()
-		ppi.mode_index = mode_idx
-		ppi.size = Vector2(384.0, 384.0)
-		vp.add_child(ppi)
-		_ppi_canvases.append(ppi)
+		# Lightweight CPU 256x256 RGBA8 PPI Display (0.25 MB each -> 0.75 MB total vs ~39 MB SubViewport RTs!)
+		var ppi_bg := _build_ppi_bg_image(mode_idx)
+		var ppi_img := ppi_bg.duplicate() as Image
+		var ppi_tex := ImageTexture.create_from_image(ppi_img)
+		_ppi_bgs.append(ppi_bg)
+		_ppi_imgs.append(ppi_img)
+		_ppi_texs.append(ppi_tex)
 
 		var con := Node3D.new()
 		con.name = "PPIRadarConsole_%d" % (mode_idx + 1)
@@ -709,21 +592,24 @@ func _build_three_ppi_radar_consoles() -> void:
 		InteriorVisualUtils.add_box(con, Vector3(0.0, 1.48, -0.22), Vector3(2.24, 1.18, 0.62), _m_console_body, true, true)
 		InteriorVisualUtils.add_box(con, Vector3(0.0, 2.09, -0.14), Vector3(2.30, 0.08, 0.76), _m_emerald_glow if mode_idx == 0 else _m_cyan_glow, false, false)
 
-		# Crisp High-Contrast Glowing PPI Radar Display Quad (emissive boost for phosphor bloom!)
+		# Crisp High-Contrast Unshaded PPI Radar Display Quad (no_batch = true, detached cleanly in _exit_tree!)
 		var scr_mat := StandardMaterial3D.new()
-		scr_mat.albedo_texture = vp.get_texture()
-		scr_mat.emission_enabled = true
-		scr_mat.emission_texture = vp.get_texture()
-		scr_mat.emission_energy_multiplier = 1.45
-		scr_mat.roughness = 0.16
+		scr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		scr_mat.albedo_color = Color(1.0, 1.0, 1.0)
+		scr_mat.albedo_texture = ppi_tex
+		scr_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		_ppi_mats.append(scr_mat)
 		var qm := QuadMesh.new()
 		qm.size = Vector2(1.16, 1.04)
 		qm.material = scr_mat
 		var smi := MeshInstance3D.new()
+		smi.name = "PPIScreenMesh_%d" % (mode_idx + 1)
+		smi.set_meta("no_batch", true)
 		smi.mesh = qm
 		smi.position = Vector3(0.0, 1.48, 0.115)
 		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		con.add_child(smi)
+		_ppi_meshes.append(smi)
 
 		# Flanking Mini Auxiliary Telemetry LED Clusters on Console Wings
 		for sx: float in [-0.82, 0.82]:
@@ -820,12 +706,31 @@ func _build_cic_status_boards_and_racks() -> void:
 
 
 func _exit_tree() -> void:
-	for c_node in _ppi_canvases:
-		if c_node is PPIRadarCanvas:
-			var ppi := c_node as PPIRadarCanvas
-			ppi.friendly_units = _EMPTY_ARR
-			ppi.c4isr_tracks = _EMPTY_ARR
-			ppi.active_missiles = _EMPTY_ARR
+	for pmat in _ppi_mats:
+		if pmat != null:
+			pmat.albedo_texture = null
+			pmat.emission_texture = null
+	for pmi in _ppi_meshes:
+		if pmi != null and is_instance_valid(pmi):
+			pmi.material_override = null
+			if pmi.mesh is PrimitiveMesh:
+				(pmi.mesh as PrimitiveMesh).material = null
+			pmi.mesh = null
+	_ppi_mats.clear()
+	_ppi_meshes.clear()
+	_ppi_texs.clear()
+	_ppi_imgs.clear()
+	_ppi_bgs.clear()
+	for sm in [
+		_m_floor_cic, _m_wall_slate, _m_acoustic_panel, _m_rib_steel, _m_hvac_duct,
+		_m_ceiling_dark, _m_console_body, _m_cyan_glow, _m_emerald_glow, _m_amber_glow,
+		_m_table_chart, _m_chair, _pulse_ring_mat
+	]:
+		if sm != null:
+			sm.albedo_texture = null
+			sm.normal_texture = null
+			sm.roughness_texture = null
+			sm.emission_texture = null
 	_c4isr_net_ref = null
 	_game_state = null
 	_spawn_point = null
@@ -845,11 +750,267 @@ func _exit_tree() -> void:
 	_m_chair = null
 	_activity_slots.clear()
 	_interactables.clear()
-	_ppi_viewports.clear()
-	_ppi_canvases.clear()
 
 
-func _update_ppi_screens() -> void:
+func _build_ppi_bg_image(mode_index: int) -> Image:
+	var img := Image.create(PPI_SIZE, PPI_SIZE, false, Image.FORMAT_RGBA8)
+	var bg_col := Color(0.01, 0.05, 0.03, 1.0)
+	var primary := Color(0.16, 1.0, 0.48, 1.0)
+	var ring_col := Color(0.08, 0.50, 0.26, 1.0)
+	if mode_index == 1:
+		bg_col = Color(0.01, 0.05, 0.07, 1.0)
+		primary = Color(0.18, 0.96, 0.86, 1.0)
+		ring_col = Color(0.08, 0.48, 0.52, 1.0)
+	elif mode_index == 2:
+		bg_col = Color(0.01, 0.06, 0.05, 1.0)
+		primary = Color(0.24, 1.0, 0.64, 1.0)
+		ring_col = Color(0.10, 0.48, 0.36, 1.0)
+	img.fill(bg_col)
+
+	var cx := 128
+	var cy := 133
+	var max_r := 100
+	for ri in range(1, 5):
+		_draw_circle_outline(img, cx, cy, int(round(float(max_r) * float(ri) * 0.25)), ring_col, 0.72)
+	for deg_i in range(12):
+		var a := (float(deg_i) / 12.0) * TAU
+		_draw_line(img, cx, cy, cx + int(round(cos(a) * float(max_r))), cy + int(round(sin(a) * float(max_r))), ring_col, 0.38)
+	_draw_circle_outline(img, cx, cy, 7, primary, 0.85)
+	_draw_disc(img, cx, cy, 3, Color(0.42, 1.0, 0.66, 1.0))
+	return img
+
+
+func _render_ppi_console(
+	mode_index: int,
+	sweep_rad: float,
+	scan_boost: float,
+	radar_boost_left: float,
+	aux_pos: Vector2,
+	sub_depth_m: float,
+	clock_str: String,
+	friendly_units: Array,
+	c4isr_tracks: Array,
+	active_missiles: Array,
+	sensor_range_m: float,
+	ground_range_m: float,
+	aewc_on_station: bool,
+	aewc_airborne: bool,
+	aewc_link_status: String,
+	alert_level: int,
+	c4isr_pkt_id: String
+) -> void:
+	if mode_index < 0 or mode_index >= _ppi_imgs.size():
+		return
+	var img := _ppi_imgs[mode_index]
+	var bg := _ppi_bgs[mode_index]
+	var tex := _ppi_texs[mode_index]
+	if img == null or bg == null or tex == null:
+		return
+	img.copy_from(bg)
+
+	var cx := 128
+	var cy := 133
+	var center := Vector2(float(cx), float(cy))
+	var max_r := 100.0
+	var primary := Color(0.16, 1.0, 0.48, 1.0)
+	var title := "PPI-1: MAT BIEN 360"
+	var scope_range_m := 2400.0
+	if mode_index == 1:
+		primary = Color(0.18, 0.96, 0.86, 1.0)
+		title = "PPI-2: PHONG KHONG XA"
+		scope_range_m = 4600.0
+	elif mode_index == 2:
+		primary = Color(0.24, 1.0, 0.64, 1.0)
+		title = "PPI-3: THUY AM & BIEN"
+		scope_range_m = 1600.0
+	var px_per_m := max_r / scope_range_m
+	var clamp_r := max_r * 0.92
+
+	if mode_index == 1:
+		var gr_r := clampi(roundi(ground_range_m * px_per_m), 12, int(max_r))
+		var gr_col := Color(0.42, 1.0, 0.72, 1.0) if radar_boost_left > 0.0 else Color(0.20, 0.78, 0.62, 1.0)
+		_draw_circle_outline(img, cx, cy, gr_r, gr_col, 0.82 if radar_boost_left > 0.0 else 0.55)
+		if aewc_on_station or aewc_airborne:
+			var ae_r := clampi(roundi(sensor_range_m * px_per_m), gr_r, int(max_r))
+			_draw_circle_outline(img, cx, cy, ae_r, Color(0.22, 0.96, 1.0, 1.0), 0.82)
+
+	var boost_fx := maxf(scan_boost, 0.35 if radar_boost_left > 0.0 else 0.0)
+	for ti in range(1, 7):
+		var frac := 1.0 - float(ti) / 7.0
+		var a := sweep_rad - float(ti) * 0.085
+		_draw_line(img, cx, cy, cx + roundi(cos(a) * max_r), cy + roundi(sin(a) * max_r), primary, frac * (0.34 + boost_fx * 0.30))
+	_draw_line(img, cx, cy, cx + roundi(cos(sweep_rad) * max_r), cy + roundi(sin(sweep_rad) * max_r), primary.lightened(0.42), 1.0)
+
+	if scan_boost > 0.02 or radar_boost_left > 0.0:
+		var pr := fmod(1.0 - scan_boost, 0.35) / 0.35 if scan_boost > 0.02 else fposmod(sweep_rad / TAU, 1.0)
+		var pulse_r := roundi(max_r * clampf(pr, 0.06, 1.0))
+		var pa := scan_boost * 0.94 if scan_boost > 0.02 else 0.44
+		_draw_circle_outline(img, cx, cy, pulse_r, Color(0.68, 1.0, 0.94, 1.0), pa)
+
+	_draw_disc(img, cx, cy, 3, Color(0.42, 1.0, 0.66, 1.0))
+
+	if mode_index == 0:
+		var dk_ofs := Vector2(DK1_WORLD_X - ISLAND_REF_X, DK1_WORLD_Z - ISLAND_REF_Z) * px_per_m
+		if dk_ofs.length() > clamp_r:
+			dk_ofs = dk_ofs.normalized() * clamp_r
+		var dk_pt := center + dk_ofs
+		var dx := roundi(dk_pt.x)
+		var dy := roundi(dk_pt.y)
+		img.fill_rect(Rect2i(dx - 3, dy - 3, 6, 6), Color(1.0, 0.82, 0.24, 1.0))
+		_draw_text(img, "DK1/15", clampi(dx - 38, 6, PPI_SIZE - 42), clampi(dy - 10, 24, PPI_SIZE - 26), Color(1.0, 0.84, 0.32, 1.0))
+
+	if mode_index != 1:
+		var cq_ofs := Vector2(aux_pos.x - ISLAND_REF_X, aux_pos.y - ISLAND_REF_Z) * px_per_m
+		if cq_ofs.length() <= clamp_r:
+			var cq_pt := center + cq_ofs
+			var qx := roundi(cq_pt.x)
+			var qy := roundi(cq_pt.y)
+			_draw_disc(img, qx, qy, 2, Color(0.38, 1.0, 0.58, 1.0))
+			if mode_index == 2:
+				_draw_text(img, "CQ-01", clampi(qx + 5, 6, PPI_SIZE - 36), clampi(qy - 3, 24, PPI_SIZE - 26), Color(0.48, 1.0, 0.68, 1.0))
+
+	for ui: int in range(friendly_units.size()):
+		var uv: Variant = friendly_units[ui]
+		if not (uv is Dictionary):
+			continue
+		var u := uv as Dictionary
+		var uid := str(u.get("id", ""))
+		var dom := str(u.get("domain", "SEA"))
+		var short_nm := str(u.get("short_name", uid.to_upper())).left(8)
+		var upos: Vector3 = u.get("pos", Vector3.ZERO) as Vector3
+		var u_active := bool(u.get("active", false))
+
+		var uofs := Vector2(upos.x - ISLAND_REF_X, upos.z - ISLAND_REF_Z) * px_per_m
+		if uofs.length() > clamp_r:
+			if (dom == "AIR" and u_active) or uid == "csb8002" or uid == "kilo636" or uid == "hq571":
+				uofs = uofs.normalized() * clamp_r
+			else:
+				continue
+		var bp := center + uofs
+		var bx := roundi(bp.x)
+		var by := roundi(bp.y)
+
+		if dom == "AIR":
+			var is_aewc := (uid == "c295_aewc")
+			var is_c295 := (uid == "c295m")
+			var acol := Color(0.20, 0.98, 1.0, 1.0) if is_aewc else (Color(0.56, 0.96, 1.0, 1.0) if is_c295 else (Color(0.34, 1.0, 0.58, 1.0) if uid == "uav01" else Color(0.46, 0.92, 0.86, 1.0)))
+			if not u_active:
+				acol = Color(acol.r * 0.65, acol.g * 0.72, acol.b * 0.78, 1.0)
+			if mode_index == 1:
+				_draw_air_tri(img, bx, by, 3 if u_active else 2, acol)
+				if is_aewc and (aewc_on_station or u_active):
+					_draw_circle_outline(img, bx, by, 6, Color(0.24, 1.0, 1.0, 1.0), 0.88)
+				if u_active or is_aewc or is_c295:
+					var lbl_a := short_nm if not u_active else "%s %dM" % [short_nm, roundi(float(u.get("alt_m", 0.0)))]
+					var lo_y := -8 if is_aewc else (8 if is_c295 else -3)
+					_draw_text(img, lbl_a, clampi(bx + 6, 6, PPI_SIZE - 56), clampi(by + lo_y, 24, PPI_SIZE - 26), acol)
+			elif u_active:
+				_draw_air_tri(img, bx, by, 3, acol)
+				_draw_text(img, short_nm, clampi(bx + 5, 6, PPI_SIZE - 48), clampi(by - 4, 24, PPI_SIZE - 26), acol)
+			elif mode_index == 2 and (is_aewc or is_c295 or uid == "uav01"):
+				_draw_air_tri(img, bx, by, 2, acol)
+		elif dom == "SUB":
+			var scol := Color(0.24, 0.96, 1.0, 1.0)
+			_draw_diamond(img, bx, by, 3 if mode_index != 1 else 2, scol)
+			if mode_index == 2:
+				_draw_circle_outline(img, bx, by, 6, scol, 0.76)
+				var sub_lbl := "HQ-182 -%dM" % roundi(sub_depth_m) if sub_depth_m > 1.0 else "HQ-182"
+				_draw_text(img, sub_lbl, clampi(bx - 36, 6, PPI_SIZE - 60), clampi(by + 7, 24, PPI_SIZE - 26), scol)
+			elif mode_index == 0:
+				_draw_text(img, "HQ-182", clampi(bx - 34, 6, PPI_SIZE - 44), clampi(by + 7, 24, PPI_SIZE - 26), scol)
+		else:
+			var is_csb := (uid == "csb8002")
+			var is_571 := (uid == "hq571")
+			var n_col := Color(0.32, 0.88, 1.0, 1.0) if is_csb else (Color(0.96, 0.84, 0.34, 1.0) if is_571 else primary)
+			if mode_index == 1:
+				if is_csb or is_571:
+					_draw_disc(img, bx, by, 2, n_col)
+			else:
+				if is_csb:
+					img.fill_rect(Rect2i(bx - 3, by - 3, 6, 6), n_col)
+					_draw_circle_outline(img, bx, by, 6, n_col, 0.72)
+					_draw_text(img, "CSB 8002", clampi(bx + 6, 6, PPI_SIZE - 54), clampi(by - 3, 24, PPI_SIZE - 26), n_col)
+				elif is_571:
+					_draw_disc(img, bx, by, 3, n_col)
+					_draw_text(img, "HQ-571", clampi(bx + 5, 6, PPI_SIZE - 44), clampi(by - 3, 24, PPI_SIZE - 26), n_col)
+				else:
+					_draw_disc(img, bx, by, 2, n_col)
+					if uid == "hq377" or (mode_index == 2 and uid == "hq375"):
+						var m_y := -8 if uid == "hq377" else 6
+						_draw_text(img, short_nm, clampi(bx + 5, 6, PPI_SIZE - 44), clampi(by + m_y, 24, PPI_SIZE - 26), n_col)
+
+	var t_cnt := c4isr_tracks.size()
+	for ti: int in range(t_cnt):
+		var tr_v: Variant = c4isr_tracks[ti]
+		if not (tr_v is Dictionary):
+			continue
+		var tr := tr_v as Dictionary
+		var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+		var tofs := Vector2(tp.x - ISLAND_REF_X, tp.z - ISLAND_REF_Z) * px_per_m
+		if tofs.length() > clamp_r:
+			tofs = tofs.normalized() * clamp_r
+		var tbp := center + tofs
+		var tx := roundi(tbp.x)
+		var ty := roundi(tbp.y)
+		var iff_s := str(tr.get("iff", "UNKNOWN"))
+		var tdom := str(tr.get("domain", "AIR"))
+		var tcol := Color(1.0, 0.26, 0.20, 1.0) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56, 1.0) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.82, 0.20, 1.0))
+
+		var hdg_rad := deg_to_rad(float(tr.get("heading_deg", 180.0)))
+		_draw_line(img, tx, ty, tx + roundi(sin(hdg_rad) * 10.0), ty - roundi(cos(hdg_rad) * 10.0), tcol, 1.0)
+		_draw_diamond(img, tx, ty, 3, tcol)
+		_draw_circle_outline(img, tx, ty, 6, tcol, 0.85)
+		var t_cs := str(tr.get("callsign", "TRK")).left(7)
+		var t_lbl := "%s %dM" % [t_cs, roundi(float(tr.get("alt_m", 0.0)))] if tdom == "AIR" else t_cs
+		var lx := tx + 6 if tx < PPI_SIZE - 62 else tx - 56
+		_draw_text(img, t_lbl, clampi(lx, 6, PPI_SIZE - 56), clampi(ty - 3, 24, PPI_SIZE - 26), tcol)
+
+	for mi: int in range(active_missiles.size()):
+		var mv: Variant = active_missiles[mi]
+		if not (mv is Vector3):
+			continue
+		var mp := mv as Vector3
+		var mofs := Vector2(mp.x - ISLAND_REF_X, mp.z - ISLAND_REF_Z) * px_per_m
+		if mofs.length() > clamp_r:
+			mofs = mofs.normalized() * clamp_r
+		var mbp := center + mofs
+		var mx := roundi(mbp.x)
+		var my := roundi(mbp.y)
+		var mcol := Color(1.0, 0.42, 0.14, 1.0)
+		_draw_disc(img, mx, my, 3, Color(1.0, 0.90, 0.36, 1.0))
+		_draw_circle_outline(img, mx, my, 5, mcol, 1.0)
+		_draw_text(img, "MSL", clampi(mx + 6, 6, PPI_SIZE - 24), clampi(my - 3, 24, PPI_SIZE - 26), mcol)
+
+	# Crisp Header & Live Telemetry Footer
+	var hdr_bg := Color(0.24, 0.05, 0.05, 1.0) if alert_level >= 2 else (Color(0.18, 0.14, 0.03, 1.0) if alert_level == 1 else Color(0.02, 0.10, 0.12, 1.0))
+	img.fill_rect(Rect2i(0, 0, PPI_SIZE, 20), hdr_bg)
+	_draw_text(img, title, 8, 7, primary)
+	_draw_text(img, clock_str, PPI_SIZE - 38, 7, Color(0.86, 0.98, 1.0, 1.0))
+
+	img.fill_rect(Rect2i(0, PPI_SIZE - 18, PPI_SIZE, 18), Color(0.02, 0.09, 0.10, 1.0))
+	var footer := ""
+	if radar_boost_left > 0.5 or scan_boost > 0.05:
+		footer = "QUET 3.1KM (%dS) | %d TRK | %s" % [
+			maxi(1, roundi(radar_boost_left)),
+			t_cnt,
+			(c4isr_pkt_id if not c4isr_pkt_id.is_empty() else aewc_link_status).left(8),
+		]
+	else:
+		footer = "C4ISR %.1fKM | %d TRK | %s" % [
+			sensor_range_m / 1000.0,
+			t_cnt,
+			(c4isr_pkt_id if not c4isr_pkt_id.is_empty() else aewc_link_status).left(8),
+		]
+	_draw_text(img, footer, 8, PPI_SIZE - 12, Color(0.76, 1.0, 0.88, 1.0))
+	var border_col := Color(1.0, 0.34, 0.24, 1.0) if alert_level >= 2 else primary
+	_draw_rect_outline(img, 1, 1, PPI_SIZE - 2, PPI_SIZE - 2, border_col, 2)
+
+	tex.update(img)
+
+
+func _update_ppi_screens(only_idx: int = -1) -> void:
+	if _ppi_imgs.is_empty():
+		return
 	var clock_s := "06:45"
 	var a_pos := Vector2(106.0, -16.5)
 	var sub_depth := 0.0
@@ -902,27 +1063,13 @@ func _update_ppi_screens() -> void:
 			alert_lvl = int(snap.get("alert_level", 0))
 
 	var boost := clampf(_scan_pulse_timer / 3.5, 0.0, 1.0)
-	for i in range(_ppi_canvases.size()):
-		var c := _ppi_canvases[i] as PPIRadarCanvas
-		if c == null:
-			continue
+	var start_i := 0 if only_idx < 0 else only_idx
+	var end_i := _ppi_imgs.size() if only_idx < 0 else mini(only_idx + 1, _ppi_imgs.size())
+	for i in range(start_i, end_i):
 		var speed := 1.25 + float(i) * 0.35 + boost * 1.4
-		c.sweep_rad = fposmod(_sweep_t * speed + float(i) * 2.1, TAU)
-		c.scan_boost = boost
-		c.radar_boost_left = boost_left
-		c.aux_pos = a_pos
-		c.sub_depth_m = sub_depth
-		c.clock_str = clock_s
-		c.friendly_units = f_units
-		c.c4isr_tracks = c4_tracks
-		c.active_missiles = msl_pos
-		c.sensor_range_m = sens_rng
-		c.ground_range_m = grnd_rng
-		c.aewc_on_station = aewc_on_st
-		c.aewc_airborne = aewc_air
-		c.aewc_link_status = aewc_link
-		c.alert_level = alert_lvl
-		c.c4isr_pkt_id = c4_pkt
-		c.queue_redraw()
-		if i < _ppi_viewports.size() and _ppi_viewports[i] != null:
-			_ppi_viewports[i].render_target_update_mode = SubViewport.UPDATE_ONCE
+		var sweep_rad := fposmod(_sweep_t * speed + float(i) * 2.1, TAU)
+		_render_ppi_console(
+			i, sweep_rad, boost, boost_left, a_pos, sub_depth, clock_s,
+			f_units, c4_tracks, msl_pos, sens_rng, grnd_rng,
+			aewc_on_st, aewc_air, aewc_link, alert_lvl, c4_pkt
+		)

@@ -198,6 +198,9 @@ var _contact_shadow_col := PackedColorArray()
 var _avenue_trees_added: Array[Dictionary] = []
 var _roadside_flower_bed_count: int = 0
 var _roadside_blossom_count: int = 0
+var _last_wind_val: float = -1.0
+var _last_bloom_val: float = -1.0
+var _last_spray_speed: float = -1.0
 
 
 func _ready() -> void:
@@ -220,7 +223,7 @@ func _ready() -> void:
 	_build_rau_muong_bien()
 	_build_coastal_rocks_and_pebbles()
 	_build_breakwater_wave_splashes()
-	_sync_shader_uniforms()
+	_sync_shader_uniforms(true)
 
 
 func get_wave5_avenue_stats() -> Dictionary:
@@ -265,25 +268,38 @@ func _append_contact_shadow(wx: float, wy: float, wz: float, rx: float, rz: floa
 
 
 func _process(_delta: float) -> void:
-	_sync_shader_uniforms()
+	if not is_visible_in_tree():
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam != null:
+		var dx := cam.global_position.x - OceanPhysics.ISLAND_CENTER.x
+		var dz := cam.global_position.z - OceanPhysics.ISLAND_CENTER.y
+		if dx * dx + dz * dz > 1800.0 * 1800.0:
+			return
+	_sync_shader_uniforms(false)
 
 
-func _sync_shader_uniforms() -> void:
-	var t := OceanPhysics.ocean_time
+func _sync_shader_uniforms(force: bool = false) -> void:
 	var wind := GameState.wind_strength
-	for mat in _wind_materials:
-		mat.set_shader_parameter("u_time", t)
-		mat.set_shader_parameter("u_wind_strength", wind)
-	if _bang_vuong_flower_mat != null:
-		_bang_vuong_flower_mat.set_shader_parameter("u_night_bloom", GameState.bang_vuong_bloom)
-	if _bang_vuong_flowers_holder != null:
-		# Strictly 100% hidden during daytime (06:00-18:15) -> 0 draw calls & 0 stray pink buds by day!
-		_bang_vuong_flowers_holder.visible = (GameState.bang_vuong_bloom > 0.01)
+	if force or absf(wind - _last_wind_val) > 0.002:
+		_last_wind_val = wind
+		for mat in _wind_materials:
+			mat.set_shader_parameter("u_wind_strength", wind)
+	var bloom := GameState.bang_vuong_bloom
+	if force or absf(bloom - _last_bloom_val) > 0.002:
+		_last_bloom_val = bloom
+		if _bang_vuong_flower_mat != null:
+			_bang_vuong_flower_mat.set_shader_parameter("u_night_bloom", bloom)
+		if _bang_vuong_flowers_holder != null:
+			# Strictly 100% hidden during daytime (06:00-18:15) -> 0 draw calls & 0 stray pink buds by day!
+			_bang_vuong_flowers_holder.visible = (bloom > 0.01)
 	if not _wave_splash_particles.is_empty():
 		var spray_speed := 0.85 + GameState.storm_factor * 0.65 + clampf(GameState.wave_height * 0.25, 0.0, 0.5)
-		for gp in _wave_splash_particles:
-			if gp != null:
-				gp.speed_scale = spray_speed
+		if force or absf(spray_speed - _last_spray_speed) > 0.005:
+			_last_spray_speed = spray_speed
+			for gp in _wave_splash_particles:
+				if gp != null:
+					gp.speed_scale = spray_speed
 
 
 static func load_foliage_tex(name_only: String) -> Texture2D:
@@ -1797,8 +1813,9 @@ func _finalize_tree_multimeshes() -> void:
 	)
 	bv_flower_mesh.surface_set_material(0, _bang_vuong_flower_mat)
 
+	var canopy_shadow := not (OS.has_feature("ios") or OS.has_feature("mobile"))
 	WorldBuilderUtils.create_multimesh(self, "BangVuongTrunks", bv_trunk_mesh, _bv_trunk_xf, true, 560.0)
-	WorldBuilderUtils.create_multimesh(self, "BangVuongCanopies", bv_canopy_mesh, _bv_canopy_xf, true, 620.0, _bv_canopy_col)
+	WorldBuilderUtils.create_multimesh(self, "BangVuongCanopies", bv_canopy_mesh, _bv_canopy_xf, canopy_shadow, 620.0, _bv_canopy_col)
 	_create_chunked_mm("BangVuongFruitsChunks", bv_fruit_mesh, _bv_fruit_xf, 160.0, 120.0)
 	_bang_vuong_flowers_holder = _create_chunked_mm("BangVuongFlowersChunks", bv_flower_mesh, _bv_flower_xf, 160.0, 190.0, _bv_flower_col)
 	if _bang_vuong_flowers_holder != null:
@@ -1826,7 +1843,7 @@ func _finalize_tree_multimeshes() -> void:
 		"phi_lao_branch.png", 0.38
 	))
 	WorldBuilderUtils.create_multimesh(self, "PhiLaoTrunks", pl_trunk_mesh, _pl_trunk_xf, true, 440.0)
-	WorldBuilderUtils.create_multimesh(self, "PhiLaoCrowns", pl_crown_mesh, _pl_crown_xf, true, 500.0, _pl_crown_col)
+	WorldBuilderUtils.create_multimesh(self, "PhiLaoCrowns", pl_crown_mesh, _pl_crown_xf, canopy_shadow, 500.0, _pl_crown_col)
 
 	# 4. Coconut Palms (+0 DC from roadside avenue trees!)
 	var coc_trunk_mesh := build_coconut_trunk_mesh()
@@ -1839,7 +1856,7 @@ func _finalize_tree_multimeshes() -> void:
 	))
 	var coc_nut_mesh := build_coconut_cluster_mesh()
 	WorldBuilderUtils.create_multimesh(self, "CoconutTrunks", coc_trunk_mesh, _coc_trunk_xf, true, 560.0)
-	WorldBuilderUtils.create_multimesh(self, "CoconutFronds", coc_crown_mesh, _coc_crown_xf, true, 620.0, _coc_crown_col)
+	WorldBuilderUtils.create_multimesh(self, "CoconutFronds", coc_crown_mesh, _coc_crown_xf, canopy_shadow, 620.0, _coc_crown_col)
 	_create_chunked_mm("CoconutFruitsChunks", coc_nut_mesh, _coc_nut_xf, 160.0, 130.0)
 
 

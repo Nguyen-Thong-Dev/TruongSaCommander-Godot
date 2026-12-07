@@ -11,6 +11,7 @@ class_name BastionOpsInterior
 ##   2 soft unshadowed interior fill lights strictly on Visual Layer 2 (light_cull_mask = 2), 0 LightmapGI
 ## - Live Layer-1 SubViewport (384x240 @ 8 Hz, MSAA_DISABLED, positional_shadow_atlas_size = 0, cull_mask = 1)
 ##   wall screen aimed directly at BastionP_TEL_1/2 around (180.0, 6.5, -133.5)
+## - Lightweight CPU ImageTexture Monolit-B Radar (384x240 RGBA8 = 0.35 MB, 0 2D SubViewport RT VRAM)
 ## - Full resource/ViewportTexture cleanup in _exit_tree() -> 0 ObjectDB leaks!
 
 const ROOM_W: float = 13.0
@@ -19,8 +20,10 @@ const ROOM_H: float = 3.50
 const WALL_T: float = 0.38
 
 const LIVE_FEED_SIZE := Vector2i(384, 240)
+const RADAR_W: int = 384
+const RADAR_H: int = 240
 const LIVE_FEED_INTERVAL: float = 0.125 # 8 Hz Metal mobile throttle
-const RADAR_INTERVAL: float = 0.10 # 10 Hz Monolit-B procedural radar sweep
+const RADAR_INTERVAL: float = 0.125 # 8 Hz CPU Monolit-B radar sweep
 
 ## Unobstructed coastal camera overlooking both BastionP_TEL_1 (174.2, -133.5) & TEL_2 (186.2, -133.5)
 ## Strictly East of K-342P camo gantry (x > 169.2) and South of low breastwork -> 0 foreground clipping!
@@ -59,159 +62,165 @@ var _wall_header_label: Label3D = null
 var _wall_footer_label: Label3D = null
 var _wall_status_dot_mat: StandardMaterial3D = null
 
-## Procedural 2D Monolit-B Coastal Radar SubViewport (384x240 @ 10 Hz, disable_3d = true)
-var _radar_vp: SubViewport = null
-var _radar_canvas: Control = null
+## Lightweight CPU Monolit-B Coastal Radar ImageTexture (384x240 RGBA8 = 0.35 MB, 0 SubViewport RT!)
+var _radar_bg: Image = null
+var _radar_img: Image = null
+var _radar_tex: ImageTexture = null
+var _radar_mat: StandardMaterial3D = null
 var _radar_accum: float = 0.0
 var _anim_time: float = 0.0
+var _c4isr_sea_tracks: Array = []
+
+const FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+	">": [0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10],
+	"<": [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+	"Đ": [0x1C, 0x12, 0x11, 0x1F, 0x11, 0x12, 0x1C],
+}
 
 
-# ==============================================================================
-# INNER CLASS: Monolit-B Coastal Over-The-Horizon Radar Display (384x240 @ 10 Hz)
-# ==============================================================================
-class MonolitBRadarCanvas extends Control:
-	var sweep_rad: float = 0.0
-	var elev_deg: float = 0.0
-	var ammo_cur: int = 4
-	var ammo_max: int = 4
-	var alert_active: bool = false
-	var barge_active: bool = false
-	var barge_xz: Vector2 = Vector2(880.0, -180.0)
-	var lock_active: bool = false
-	var lock_xz: Vector2 = Vector2(880.0, -180.0)
-	var csb8002_xz: Vector2 = Vector2(236.5, 58.0)
-	var kilo636_xz: Vector2 = Vector2(68.0, 16.5)
-	var c4isr_sea_tracks: Array = []
-	var clock_str: String = "06:45"
+static func _put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < RADAR_W and y < RADAR_H:
+		img.set_pixel(x, y, col)
 
-	func _draw() -> void:
-		var font := ThemeDB.fallback_font
-		var sz := size
-		if sz.x < 64.0 or sz.y < 64.0:
-			return
 
-		var bg_col := Color(0.014, 0.052, 0.088, 1.0)
-		var primary := Color(0.24, 0.92, 1.0, 1.0)
-		var ring_col := Color(0.14, 0.56, 0.72, 0.65)
-		var amber := Color(1.0, 0.78, 0.24, 1.0)
-		var green := Color(0.24, 1.0, 0.56, 1.0)
-		var red_col := Color(1.0, 0.34, 0.26, 1.0)
+static func _blend_px(img: Image, x: int, y: int, col: Color, a: float) -> void:
+	if x >= 0 and y >= 0 and x < RADAR_W and y < RADAR_H:
+		var dst := img.get_pixel(x, y)
+		img.set_pixel(x, y, dst.lerp(col, a))
 
-		draw_rect(Rect2(Vector2.ZERO, sz), bg_col, true)
 
-		# Left circular Monolit-B maritime PPI scope
-		var center := Vector2(118.0, 126.0)
-		var max_r := 88.0
-		for ri: int in range(1, 5):
-			var rr := max_r * (float(ri) / 4.0)
-			draw_arc(center, rr, 0.0, TAU, 40, ring_col, 1.2)
-		for si: int in range(12):
-			var a := (float(si) / 12.0) * TAU
-			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, Color(ring_col.r, ring_col.g, ring_col.b, 0.35), 1.0)
+static func _draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color, thick: int = 1) -> void:
+	img.fill_rect(Rect2i(x, y, w, thick), col)
+	img.fill_rect(Rect2i(x, y + h - thick, w, thick), col)
+	img.fill_rect(Rect2i(x, y, thick, h), col)
+	img.fill_rect(Rect2i(x + w - thick, y, thick, h), col)
 
-		# Phosphor sweep sector
-		var trail_steps := 10
-		for ti: int in range(trail_steps):
-			var frac := 1.0 - float(ti) / float(trail_steps)
-			var a := sweep_rad - float(ti) * 0.065
-			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, Color(primary.r, primary.g, primary.b, frac * 0.36), 3.0)
-		draw_line(center, center + Vector2(cos(sweep_rad), sin(sweep_rad)) * max_r, primary.lightened(0.35), 2.0)
 
-		# Origin Truong Sa Lon marker
-		draw_circle(center, 4.5, green)
-		draw_arc(center, 9.0, 0.0, TAU, 16, primary, 1.2)
+static func _draw_line(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color, alpha: float = 1.0) -> void:
+	var dx := absi(x1 - x0)
+	var dy := -absi(y1 - y0)
+	var sx := 1 if x0 < x1 else -1
+	var sy := 1 if y0 < y1 else -1
+	var err := dx + dy
+	var cx := x0
+	var cy := y0
+	while true:
+		if alpha >= 0.99:
+			_put_px(img, cx, cy, col)
+		else:
+			_blend_px(img, cx, cy, col, alpha)
+		if cx == x1 and cy == y1:
+			break
+		var e2 := 2 * err
+		if e2 >= dy:
+			err += dy
+			cx += sx
+		if e2 <= dx:
+			err += dx
+			cy += sy
 
-		# Surface maritime contacts (live world XZ -> PPI scope, scale ~1250m -> max_r)
-		var scale_m := max_r / 1250.0
-		var site_xz := Vector2(169.0, -134.0)
-		var contacts: Array[Array] = [
-			[kilo636_xz, "Kilo 636", primary],
-			[csb8002_xz, "CSB 8002", green],
-			[Vector2(1555.0, 1315.0), "DK1/15", amber],
-		]
-		for c_arr: Array in contacts:
-			var cofs := ((c_arr[0] as Vector2) - site_xz) * scale_m
-			if cofs.length() > max_r * 0.90:
-				cofs = cofs.normalized() * (max_r * 0.90)
-			var cp := center + cofs
-			var ccol: Color = c_arr[2] as Color
-			draw_circle(cp, 3.0, ccol)
-			if font != null:
-				var lbl := str(c_arr[1])
-				if cp.x < center.x - 1.0:
-					draw_string(font, cp + Vector2(-50.0, 3.0), lbl, HORIZONTAL_ALIGNMENT_RIGHT, 45.0, 9, ccol)
-				else:
-					draw_string(font, cp + Vector2(5.0, 3.0), lbl, HORIZONTAL_ALIGNMENT_LEFT, 54.0, 9, ccol)
 
-		var assigned_sea_label := ""
-		for tr_check: Variant in c4isr_sea_tracks:
-			if tr_check is Dictionary and str((tr_check as Dictionary).get("assigned_action", "")) == "handoff_bastion":
-				assigned_sea_label = str((tr_check as Dictionary).get("callsign", "SEA")).left(9)
-				break
+static func _draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color, alpha: float = 1.0) -> void:
+	if r <= 0:
+		return
+	var x := r
+	var y := 0
+	var err := 1 - x
+	while x >= y:
+		if alpha >= 0.99:
+			_put_px(img, cx + x, cy + y, col)
+			_put_px(img, cx + y, cy + x, col)
+			_put_px(img, cx - y, cy + x, col)
+			_put_px(img, cx - x, cy + y, col)
+			_put_px(img, cx - x, cy - y, col)
+			_put_px(img, cx - y, cy - x, col)
+			_put_px(img, cx + y, cy - x, col)
+			_put_px(img, cx + x, cy - y, col)
+		else:
+			_blend_px(img, cx + x, cy + y, col, alpha)
+			_blend_px(img, cx + y, cy + x, col, alpha)
+			_blend_px(img, cx - y, cy + x, col, alpha)
+			_blend_px(img, cx - x, cy + y, col, alpha)
+			_blend_px(img, cx - x, cy - y, col, alpha)
+			_blend_px(img, cx - y, cy - x, col, alpha)
+			_blend_px(img, cx + y, cy - x, col, alpha)
+			_blend_px(img, cx + x, cy - y, col, alpha)
+		y += 1
+		if err < 0:
+			err += 2 * y + 1
+		else:
+			x -= 1
+			err += 2 * (y - x + 1)
 
-		if barge_active:
-			var bofs := (barge_xz - site_xz) * scale_m
-			if bofs.length() > max_r * 0.90:
-				bofs = bofs.normalized() * (max_r * 0.90)
-			var bp := center + bofs
-			draw_rect(Rect2(bp - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), red_col, false, 1.8)
-			draw_circle(bp, 2.6, amber)
-			if font != null:
-				draw_string(font, bp + Vector2(6.0, 3.0), assigned_sea_label if not assigned_sea_label.is_empty() else "BIA TAU", HORIZONTAL_ALIGNMENT_LEFT, 60.0, 9, red_col)
 
-		if lock_active:
-			var lofs := (lock_xz - site_xz) * scale_m
-			if lofs.length() > max_r * 0.90:
-				lofs = lofs.normalized() * (max_r * 0.90)
-			var lp := center + lofs
-			draw_arc(lp, 8.5, 0.0, TAU, 16, red_col, 1.5)
-			draw_line(center, lp, Color(red_col.r, red_col.g, red_col.b, 0.45), 1.2)
+static func _draw_disc(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var r2 := r * r
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy <= r2:
+				_put_px(img, cx + dx, cy + dy, col)
 
-		# Live C4ISR Sea Targets (BOGEY-SEA, skipping duplicate if already shown as locked Bastion barge!)
-		for tr_v: Variant in c4isr_sea_tracks:
-			if not (tr_v is Dictionary):
-				continue
-			var tr := tr_v as Dictionary
-			if barge_active and str(tr.get("assigned_action", "")) == "handoff_bastion":
-				continue
-			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
-			var tofs := (Vector2(tp.x, tp.z) - site_xz) * scale_m
-			if tofs.length() > max_r * 0.90:
-				tofs = tofs.normalized() * (max_r * 0.90)
-			var tpos := center + tofs
-			var iff_s := str(tr.get("iff", "UNKNOWN"))
-			var tcol := red_col if iff_s == "HOSTILE" else (green if iff_s == "CIVIL_SAFE" else amber)
-			draw_rect(Rect2(tpos - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), tcol, true)
-			if font != null:
-				draw_string(font, tpos + Vector2(6.0, 3.0), str(tr.get("callsign", "SEA")).left(9), HORIZONTAL_ALIGNMENT_LEFT, 58.0, 8, tcol)
 
-		# Top Header Bar
-		draw_rect(Rect2(0.0, 0.0, sz.x, 24.0), Color(0.02, 0.11, 0.17, 0.96), true)
-		if font != null:
-			draw_string(font, Vector2(8.0, 16.0), "MONOLIT-B · RADAR BO BIEN K-300P", HORIZONTAL_ALIGNMENT_LEFT, 290.0, 11, primary)
-			draw_string(font, Vector2(sz.x - 48.0, 16.0), clock_str, HORIZONTAL_ALIGNMENT_LEFT, 44.0, 11, Color(0.86, 0.97, 1.0))
-
-		# Right Telemetry Column
-		var rx := 224.0
-		var rw := sz.x - rx - 8.0
-		draw_rect(Rect2(rx, 32.0, rw, sz.y - 42.0), Color(0.02, 0.09, 0.14, 0.92), true)
-		draw_rect(Rect2(rx, 32.0, rw, sz.y - 42.0), Color(primary.r, primary.g, primary.b, 0.50), false, 1.2)
-		if font != null:
-			draw_string(font, Vector2(rx + 8.0, 50.0), "HE THONG: BASTION-P", HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 10, primary)
-			draw_string(font, Vector2(rx + 8.0, 68.0), "DAN: P-800 ONIKS", HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 10, Color(0.84, 0.95, 1.0))
-			draw_string(font, Vector2(rx + 8.0, 90.0), "CO SO DAN: %d / %d" % [ammo_cur, ammo_max], HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 11, green if ammo_cur > 0 else red_col)
-			draw_string(font, Vector2(rx + 8.0, 110.0), "GOC NANG: %.0f DEG" % elev_deg, HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 11, amber if elev_deg > 1.0 else Color(0.75, 0.90, 0.96))
-			var st_txt := "SAN SANG PHONG" if elev_deg >= 88.0 else ("DANG NANG BE" if elev_deg > 1.0 else "TRUC BAN SSCĐ")
-			var st_col := red_col if elev_deg >= 88.0 else (amber if alert_active or elev_deg > 1.0 else green)
-			draw_string(font, Vector2(rx + 8.0, 134.0), "TRANG THAI:", HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 9, Color(0.66, 0.84, 0.92))
-			draw_string(font, Vector2(rx + 8.0, 150.0), st_txt, HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 11, st_col)
-			var lock_txt := "DA KHOA MUC TIEU" if lock_active else "CHUA KHOA GPS"
-			draw_string(font, Vector2(rx + 8.0, 174.0), lock_txt, HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 10, red_col if lock_active else Color(0.66, 0.84, 0.92))
-			draw_string(font, Vector2(rx + 8.0, 198.0), "K-380P -> K-340P OK", HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 9, green)
-			draw_string(font, Vector2(rx + 8.0, 214.0), "TAM BAN: 300 KM", HORIZONTAL_ALIGNMENT_LEFT, rw - 12.0, 9, primary)
-
-		# Outer crisp bezel outline
-		draw_rect(Rect2(1.5, 1.5, sz.x - 3.0, sz.y - 3.0), primary, false, 2.0)
+static func _draw_text(img: Image, text: String, x0: int, y0: int, col: Color) -> void:
+	var cx := x0
+	var up := text.to_upper()
+	for i in range(up.length()):
+		var ch := up.substr(i, 1)
+		if ch == " ":
+			cx += 4
+			continue
+		var rows_v: Variant = FONT_5X7.get(ch, null)
+		if rows_v is Array:
+			var rows := rows_v as Array
+			for r in range(7):
+				var bits := int(rows[r])
+				if bits == 0:
+					continue
+				for c in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						_put_px(img, cx + c, y0 + r, col)
+		cx += 6
 
 
 # ==============================================================================
@@ -233,13 +242,16 @@ func _exit_tree() -> void:
 	_activity_slots.clear()
 	_interactables.clear()
 	_led_mats.clear()
+	_c4isr_sea_tracks.clear()
 	_camera_env = null
 	_sandtable_sweep_arm = null
 	_spawn_point = null
 	_live_vp = null
 	_live_cam = null
-	_radar_vp = null
-	_radar_canvas = null
+	_radar_bg = null
+	_radar_img = null
+	_radar_tex = null
+	_radar_mat = null
 	_wall_header_label = null
 	_wall_footer_label = null
 	_wall_status_dot_mat = null
@@ -335,8 +347,6 @@ func set_live_feed_paused(paused: bool) -> void:
 	if paused:
 		if _live_vp != null and is_instance_valid(_live_vp):
 			_live_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		if _radar_vp != null and is_instance_valid(_radar_vp):
-			_radar_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	else:
 		_live_feed_accum = 0.0
 		_radar_accum = 0.0
@@ -375,18 +385,20 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 func _detach_viewport_resources() -> void:
 	if _live_vp != null and is_instance_valid(_live_vp):
 		_live_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	if _radar_vp != null and is_instance_valid(_radar_vp):
-		_radar_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	for mat in _screen_mats:
 		if mat != null:
 			mat.albedo_texture = null
 			mat.emission_texture = null
 	_screen_mats.clear()
+	if _radar_mat != null:
+		_radar_mat.albedo_texture = null
+		_radar_mat.emission_texture = null
 	for mi in _screen_meshes:
 		if mi != null and is_instance_valid(mi):
 			mi.material_override = null
 			if mi.mesh is PrimitiveMesh:
 				(mi.mesh as PrimitiveMesh).material = null
+			mi.mesh = null
 	_screen_meshes.clear()
 
 
@@ -396,13 +408,16 @@ func _clear_previous_room() -> void:
 	_activity_slots.clear()
 	_interactables.clear()
 	_led_mats.clear()
+	_c4isr_sea_tracks.clear()
 	_spawn_point = null
 	_sandtable_sweep_arm = null
 	_camera_env = null
 	_live_vp = null
 	_live_cam = null
-	_radar_vp = null
-	_radar_canvas = null
+	_radar_bg = null
+	_radar_img = null
+	_radar_tex = null
+	_radar_mat = null
 	_wall_header_label = null
 	_wall_footer_label = null
 	_wall_status_dot_mat = null
@@ -477,12 +492,7 @@ func _build_bastion_bunker() -> void:
 	cam_env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	cam_env.tonemap_exposure = 1.05
 	cam_env.tonemap_white = 6.0
-	cam_env.glow_enabled = true
-	cam_env.glow_normalized = true
-	cam_env.glow_intensity = 0.30
-	cam_env.glow_bloom = 0.06
-	cam_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-	cam_env.glow_hdr_threshold = 1.08
+	cam_env.glow_enabled = false
 	_camera_env = cam_env
 
 	# 2. Strictly 2 Soft Unshadowed Interior Fill Lights on Visual Layer 2 (NEVER illuminate Layer 1!)
@@ -608,25 +618,10 @@ func _build_live_wall_and_monolit_radar(
 	vp.add_child(cam)
 	_live_cam = cam
 
-	# B. Procedural 2D Monolit-B Radar SubViewport (384x240 @ 10 Hz, disable_3d=true)
-	var rvp := SubViewport.new()
-	rvp.name = "MonolitBRadarViewport"
-	rvp.size = LIVE_FEED_SIZE
-	rvp.disable_3d = true
-	rvp.transparent_bg = false
-	rvp.msaa_2d = Viewport.MSAA_DISABLED
-	rvp.msaa_3d = Viewport.MSAA_DISABLED
-	rvp.positional_shadow_atlas_size = 0
-	rvp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
-	rvp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	_room_root.add_child(rvp)
-	_radar_vp = rvp
-
-	var rcanvas := MonolitBRadarCanvas.new()
-	rcanvas.name = "MonolitBRadarCanvas"
-	rcanvas.size = Vector2(float(LIVE_FEED_SIZE.x), float(LIVE_FEED_SIZE.y))
-	rvp.add_child(rcanvas)
-	_radar_canvas = rcanvas
+	# B. Lightweight CPU Monolit-B Coastal Radar Display (384x240 RGBA8 = 0.35 MB, 0 SubViewport RT!)
+	_radar_bg = _build_radar_bg_image()
+	_radar_img = _radar_bg.duplicate() as Image
+	_radar_tex = ImageTexture.create_from_image(_radar_img)
 
 	var wall_z := -hd + 0.16
 
@@ -716,8 +711,9 @@ func _build_live_wall_and_monolit_radar(
 	var rad_mat := StandardMaterial3D.new()
 	rad_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	rad_mat.albedo_color = Color(1.0, 1.0, 1.0)
-	rad_mat.albedo_texture = rvp.get_texture()
+	rad_mat.albedo_texture = _radar_tex
 	rad_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_radar_mat = rad_mat
 	_screen_mats.append(rad_mat)
 
 	var rqm := QuadMesh.new()
@@ -765,7 +761,6 @@ func _build_k380p_consoles(
 	]
 
 	var m_scr_aux := InteriorVisualUtils.make_emissive_mat(Color(0.04, 0.20, 0.26), Color(0.12, 0.72, 0.88), 1.30)
-	var radar_tex := _radar_vp.get_texture() if _radar_vp != null else null
 
 	for ci: int in range(defs.size()):
 		var slot_name: String = defs[ci][0]
@@ -781,7 +776,7 @@ func _build_k380p_consoles(
 		InteriorVisualUtils.add_box(con, Vector3(0.0, 0.42, 0.0), Vector3(2.12, 0.84, 0.94), m_console, true, false)
 		InteriorVisualUtils.add_box(con, Vector3(0.0, 0.86, 0.08), Vector3(2.18, 0.06, 1.04), m_rib, false, false)
 
-		# Dual Ruggedized Monitors (Left: live Monolit-B ViewportTexture, Right: P-800 Ballistic Status)
+		# Dual Ruggedized Monitors (Left: shared CPU Monolit-B screen material, Right: P-800 Ballistic Status)
 		for side: float in [-1.0, 1.0]:
 			var mp := Node3D.new()
 			mp.position = Vector3(side * 0.50, 1.24, -0.20)
@@ -789,16 +784,10 @@ func _build_k380p_consoles(
 			con.add_child(mp)
 			InteriorVisualUtils.add_box(mp, Vector3(0.0, -0.25, -0.05), Vector3(0.09, 0.26, 0.09), m_dark, false, false)
 			InteriorVisualUtils.add_box(mp, Vector3(0.0, 0.0, 0.0), Vector3(0.88, 0.54, 0.06), m_dark, false, false)
-			if side < 0.0 and radar_tex != null:
-				var cmat := StandardMaterial3D.new()
-				cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-				cmat.albedo_color = Color(1.0, 1.0, 1.0)
-				cmat.albedo_texture = radar_tex
-				cmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-				_screen_mats.append(cmat)
+			if side < 0.0 and _radar_mat != null:
 				var cqm := QuadMesh.new()
 				cqm.size = Vector2(0.80, 0.46)
-				cqm.material = cmat
+				cqm.material = _radar_mat
 				var cmi := MeshInstance3D.new()
 				cmi.set_meta("no_batch", true)
 				cmi.mesh = cqm
@@ -1036,56 +1025,100 @@ func _sync_live_feed(_force: bool) -> void:
 		_wall_status_dot_mat.emission_energy_multiplier = pulse
 
 
+func _build_radar_bg_image() -> Image:
+	var img := Image.create(RADAR_W, RADAR_H, false, Image.FORMAT_RGBA8)
+	var bg_col := Color(0.014, 0.052, 0.088, 1.0)
+	var primary := Color(0.24, 0.92, 1.0, 1.0)
+	var ring_col := Color(0.14, 0.56, 0.72, 1.0)
+	var green := Color(0.24, 1.0, 0.56, 1.0)
+	img.fill(bg_col)
+
+	# Left circular Monolit-B maritime PPI scope
+	var cx := 118
+	var cy := 126
+	var max_r := 88
+	for ri in range(1, 5):
+		_draw_circle_outline(img, cx, cy, int(round(float(max_r) * float(ri) * 0.25)), ring_col, 0.65)
+	for si in range(12):
+		var a := (float(si) / 12.0) * TAU
+		_draw_line(img, cx, cy, cx + int(round(cos(a) * float(max_r))), cy + int(round(sin(a) * float(max_r))), ring_col, 0.35)
+	_draw_circle_outline(img, cx, cy, 9, primary, 0.85)
+	_draw_disc(img, cx, cy, 4, green)
+
+	# Top Header Bar
+	img.fill_rect(Rect2i(0, 0, RADAR_W, 24), Color(0.02, 0.11, 0.17, 1.0))
+	_draw_text(img, "MONOLIT-B · RADAR BO BIEN K-300P", 8, 9, primary)
+
+	# Right Telemetry Panel Box & Static Labels
+	var rx := 224
+	var rw := RADAR_W - rx - 8
+	img.fill_rect(Rect2i(rx, 32, rw, RADAR_H - 42), Color(0.02, 0.09, 0.14, 1.0))
+	_draw_rect_outline(img, rx, 32, rw, RADAR_H - 42, Color(0.14, 0.52, 0.62, 1.0), 1)
+	_draw_text(img, "HE THONG: BASTION-P", rx + 8, 42, primary)
+	_draw_text(img, "DAN: P-800 ONIKS", rx + 8, 60, Color(0.84, 0.95, 1.0, 1.0))
+	_draw_text(img, "TRANG THAI:", rx + 8, 126, Color(0.66, 0.84, 0.92, 1.0))
+	_draw_text(img, "K-380P -> K-340P OK", rx + 8, 190, green)
+	_draw_text(img, "TAM BAN: 300 KM", rx + 8, 206, primary)
+
+	# Crisp outer bezel outline
+	_draw_rect_outline(img, 1, 1, RADAR_W - 2, RADAR_H - 2, primary, 2)
+	return img
+
+
 func _sync_radar_display() -> void:
 	if _live_feed_paused or not is_inside_tree():
 		return
-	if _radar_vp == null or _radar_canvas == null:
-		return
-	if not is_instance_valid(_radar_vp) or not is_instance_valid(_radar_canvas):
+	if _radar_img == null or _radar_bg == null or _radar_tex == null:
 		return
 
-	var rc := _radar_canvas as MonolitBRadarCanvas
-	if rc == null:
-		return
-
-	rc.sweep_rad = fposmod(_anim_time * 1.65, TAU)
-	rc.clock_str = str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
+	var sweep_rad := fposmod(_anim_time * 1.65, TAU)
+	var clock_str := str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
+	var elev_deg := 0.0
+	var alert_active := false
+	var ammo_cur := 4
+	var ammo_max := 4
+	var barge_active := false
+	var barge_xz := Vector2(880.0, -180.0)
+	var lock_active := false
+	var lock_xz := Vector2(880.0, -180.0)
+	var csb8002_xz := Vector2(236.5, 58.0)
+	var kilo636_xz := Vector2(68.0, 16.5)
 
 	var mb := _get_marine_base()
 	if mb != null:
 		if mb.has_method("get_site_elevation_deg"):
-			rc.elev_deg = float(mb.call("get_site_elevation_deg", "bastion_se"))
+			elev_deg = float(mb.call("get_site_elevation_deg", "bastion_se"))
 		if mb.has_method("is_combat_alert_active"):
-			rc.alert_active = bool(mb.call("is_combat_alert_active"))
+			alert_active = bool(mb.call("is_combat_alert_active"))
 
 	var fleet_mgr := get_node_or_null("/root/IslandCommandManager")
 	if fleet_mgr != null and fleet_mgr.has_method("get_fleet_snapshot"):
 		var fleet: Dictionary = fleet_mgr.call("get_fleet_snapshot") as Dictionary
 		var csb_v: Variant = fleet.get("csb8002_pos")
 		if csb_v is Vector2:
-			rc.csb8002_xz = csb_v as Vector2
+			csb8002_xz = csb_v as Vector2
 	if _game_state != null:
 		var sub_v: Variant = _game_state.get("sub_pos")
 		if sub_v is Vector2:
-			rc.kilo636_xz = sub_v as Vector2
+			kilo636_xz = sub_v as Vector2
 
 	var sim := _get_defense_simulator()
 	if sim != null:
 		if sim.has_method("get_site_ammo"):
-			rc.ammo_cur = int(sim.call("get_site_ammo", "bastion_se"))
+			ammo_cur = int(sim.call("get_site_ammo", "bastion_se"))
 		if sim.has_method("get_site_max_ammo"):
-			rc.ammo_max = int(sim.call("get_site_max_ammo", "bastion_se"))
+			ammo_max = int(sim.call("get_site_max_ammo", "bastion_se"))
 		if sim.has_method("get_radar_snapshot"):
 			var snap: Dictionary = sim.call("get_radar_snapshot") as Dictionary
-			rc.barge_active = bool(snap.get("barge_active", false))
+			barge_active = bool(snap.get("barge_active", false))
 			if snap.has("barge_pos") and snap["barge_pos"] is Vector3:
 				var bp: Vector3 = snap["barge_pos"] as Vector3
-				rc.barge_xz = Vector2(bp.x, bp.z)
-			rc.lock_active = bool(snap.get("bastion_locked", false))
+				barge_xz = Vector2(bp.x, bp.z)
+			lock_active = bool(snap.get("bastion_locked", false))
 			if snap.has("bastion_lock_xz") and snap["bastion_lock_xz"] is Vector2:
-				rc.lock_xz = snap["bastion_lock_xz"] as Vector2
+				lock_xz = snap["bastion_lock_xz"] as Vector2
 
-	rc.c4isr_sea_tracks.clear()
+	_c4isr_sea_tracks.clear()
 	if (_c4isr_net_cache == null or not is_instance_valid(_c4isr_net_cache)) and get_tree() != null:
 		_c4isr_net_cache = get_tree().get_first_node_in_group("airspace_c4isr_network")
 	if _c4isr_net_cache != null and is_instance_valid(_c4isr_net_cache) and _c4isr_net_cache.has_method("get_c4isr_snapshot"):
@@ -1095,7 +1128,103 @@ func _sync_radar_display() -> void:
 			if tr_v is Array:
 				for tv: Variant in (tr_v as Array):
 					if tv is Dictionary and str((tv as Dictionary).get("domain", "")) == "SEA":
-						rc.c4isr_sea_tracks.append(tv)
+						_c4isr_sea_tracks.append(tv)
 
-	rc.queue_redraw()
-	_radar_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_radar_img.copy_from(_radar_bg)
+
+	var primary := Color(0.24, 0.92, 1.0, 1.0)
+	var amber := Color(1.0, 0.78, 0.24, 1.0)
+	var green := Color(0.24, 1.0, 0.56, 1.0)
+	var red_col := Color(1.0, 0.34, 0.26, 1.0)
+
+	var center := Vector2(118.0, 126.0)
+	var cx := 118
+	var cy := 126
+	var max_r := 88.0
+
+	# Phosphor sweep sector
+	for ti in range(1, 7):
+		var frac := 1.0 - float(ti) / 7.0
+		var a := sweep_rad - float(ti) * 0.085
+		_draw_line(_radar_img, cx, cy, cx + int(round(cos(a) * max_r)), cy + int(round(sin(a) * max_r)), primary, frac * 0.38)
+	_draw_line(_radar_img, cx, cy, cx + int(round(cos(sweep_rad) * max_r)), cy + int(round(sin(sweep_rad) * max_r)), primary.lightened(0.35), 1.0)
+	_draw_disc(_radar_img, cx, cy, 4, green)
+
+	# Surface maritime contacts
+	var scale_m := max_r / 1250.0
+	var site_xz := Vector2(169.0, -134.0)
+	var contacts: Array[Array] = [
+		[kilo636_xz, "KILO 636", primary],
+		[csb8002_xz, "CSB 8002", green],
+		[Vector2(1555.0, 1315.0), "DK1/15", amber],
+	]
+	for c_arr: Array in contacts:
+		var cofs := ((c_arr[0] as Vector2) - site_xz) * scale_m
+		if cofs.length() > max_r * 0.90:
+			cofs = cofs.normalized() * (max_r * 0.90)
+		var cp := center + cofs
+		var px := int(round(cp.x))
+		var py := int(round(cp.y))
+		var ccol: Color = c_arr[2] as Color
+		_draw_disc(_radar_img, px, py, 3, ccol)
+		var lbl := str(c_arr[1])
+		var tx := px - lbl.length() * 6 - 5 if px < cx - 1 else px + 5
+		_draw_text(_radar_img, lbl, clampi(tx, 6, 174), clampi(py - 3, 28, 224), ccol)
+
+	var assigned_sea_label := ""
+	for tr_check: Variant in _c4isr_sea_tracks:
+		if tr_check is Dictionary and str((tr_check as Dictionary).get("assigned_action", "")) == "handoff_bastion":
+			assigned_sea_label = str((tr_check as Dictionary).get("callsign", "SEA")).left(9)
+			break
+
+	if barge_active:
+		var bofs := (barge_xz - site_xz) * scale_m
+		if bofs.length() > max_r * 0.90:
+			bofs = bofs.normalized() * (max_r * 0.90)
+		var bp := center + bofs
+		var bx := int(round(bp.x))
+		var by := int(round(bp.y))
+		_draw_rect_outline(_radar_img, bx - 4, by - 4, 8, 8, red_col, 1)
+		_draw_disc(_radar_img, bx, by, 2, amber)
+		_draw_text(_radar_img, assigned_sea_label if not assigned_sea_label.is_empty() else "BIA TAU", clampi(bx + 6, 6, 174), clampi(by - 3, 28, 224), red_col)
+
+	if lock_active:
+		var lofs := (lock_xz - site_xz) * scale_m
+		if lofs.length() > max_r * 0.90:
+			lofs = lofs.normalized() * (max_r * 0.90)
+		var lp := center + lofs
+		var lx := int(round(lp.x))
+		var ly := int(round(lp.y))
+		_draw_circle_outline(_radar_img, lx, ly, 8, red_col, 1.0)
+		_draw_line(_radar_img, cx, cy, lx, ly, red_col, 0.50)
+
+	for tr_v: Variant in _c4isr_sea_tracks:
+		if not (tr_v is Dictionary):
+			continue
+		var tr := tr_v as Dictionary
+		if barge_active and str(tr.get("assigned_action", "")) == "handoff_bastion":
+			continue
+		var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+		var tofs := (Vector2(tp.x, tp.z) - site_xz) * scale_m
+		if tofs.length() > max_r * 0.90:
+			tofs = tofs.normalized() * (max_r * 0.90)
+		var tpos := center + tofs
+		var tx := int(round(tpos.x))
+		var ty := int(round(tpos.y))
+		var iff_s := str(tr.get("iff", "UNKNOWN"))
+		var tcol := red_col if iff_s == "HOSTILE" else (green if iff_s == "CIVIL_SAFE" else amber)
+		_radar_img.fill_rect(Rect2i(tx - 3, ty - 3, 7, 7), tcol)
+		_draw_text(_radar_img, str(tr.get("callsign", "SEA")).left(9), clampi(tx + 6, 6, 174), clampi(ty - 3, 28, 224), tcol)
+
+	# Clock & Dynamic Right Telemetry Text
+	_draw_text(_radar_img, clock_str, RADAR_W - 42, 9, Color(0.86, 0.97, 1.0, 1.0))
+	var rx := 224
+	_draw_text(_radar_img, "CO SO DAN: %d/%d" % [ammo_cur, ammo_max], rx + 8, 82, green if ammo_cur > 0 else red_col)
+	_draw_text(_radar_img, "GOC NANG: %.0f DEG" % elev_deg, rx + 8, 102, amber if elev_deg > 1.0 else Color(0.75, 0.90, 0.96, 1.0))
+	var st_txt := "SAN SANG PHONG" if elev_deg >= 88.0 else ("DANG NANG BE" if elev_deg > 1.0 else "TRUC BAN SSCĐ")
+	var st_col := red_col if elev_deg >= 88.0 else (amber if alert_active or elev_deg > 1.0 else green)
+	_draw_text(_radar_img, st_txt, rx + 8, 142, st_col)
+	var lock_txt := "DA KHOA MUC TIEU" if lock_active else "CHUA KHOA GPS"
+	_draw_text(_radar_img, lock_txt, rx + 8, 166, red_col if lock_active else Color(0.66, 0.84, 0.92, 1.0))
+
+	_radar_tex.update(_radar_img)

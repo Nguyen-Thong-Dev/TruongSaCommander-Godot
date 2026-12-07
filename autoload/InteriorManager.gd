@@ -17,6 +17,8 @@ signal interior_exited(building_id: String)
 const FADE_DURATION: float = 0.25
 const INTERIOR_STAGE_POS := Vector3(0.0, -180.0, 0.0)
 const DOOR_INTERACT_RADIUS: float = 3.4
+const ATMOSPHERE_SYNC_INTERVAL: float = 0.22 # ~4.5 Hz throttle (skipped in windowless rooms!)
+const LIVE_LAYER_DIRTY_INTERVAL: float = 1.0 # 1 Hz lightweight NPC-stage check (event-driven dirty refresh)
 
 ## Scene registry mapping all 36 building_ids to their packed interior scenes
 const BUILDING_SCENES: Dictionary = {
@@ -400,7 +402,6 @@ var saved_exterior_pos: Vector3 = Vector3.ZERO
 var saved_exterior_yaw: float = 0.0
 var suppress_next_exit_autosave: bool = false
 var pending_spawn_tag: String = ""
-var _wbu_evict_checked: int = -1
 
 var _main_root: Node3D = null
 var _player: CharacterBody3D = null
@@ -430,6 +431,11 @@ var _uav_live_muted_vis: Array[bool] = []
 var _saved_door_markers_node: Node3D = null
 var _saved_door_markers_vis: bool = true
 var _layer_sync_accum: float = 0.0
+var _atmo_sync_accum: float = 0.0
+var _current_room_has_scenic_windows: bool = false
+var _live_layer_meshes_dirty: bool = false
+var _ui_live_feed_paused: bool = false
+var _game_state: Node = null
 
 var _fade_layer: CanvasLayer = null
 var _fade_rect: ColorRect = null
@@ -440,6 +446,11 @@ func _ready() -> void:
 	_door_lookup.clear()
 	for door in EXTERIOR_DOORS:
 		_door_lookup[str(door["id"])] = door
+
+	_game_state = get_node_or_null("/root/GameState")
+	if _game_state != null and _game_state.has_signal("outfit_changed"):
+		if not _game_state.outfit_changed.is_connected(_on_player_outfit_changed):
+			_game_state.outfit_changed.connect(_on_player_outfit_changed)
 
 	_fade_layer = CanvasLayer.new()
 	_fade_layer.name = "InteriorFadeLayer"
@@ -456,8 +467,15 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _game_state != null and is_instance_valid(_game_state) and _game_state.has_signal("outfit_changed"):
+		if _game_state.outfit_changed.is_connected(_on_player_outfit_changed):
+			_game_state.outfit_changed.disconnect(_on_player_outfit_changed)
+	_game_state = null
 	_external_uav_pilot_view = false
 	_ext_view_used_standard_restore = false
+	_ui_live_feed_paused = false
+	_current_room_has_scenic_windows = false
+	_live_layer_meshes_dirty = false
 	pending_spawn_tag = ""
 	_saved_room_world_env = null
 	_saved_room_environment = null
@@ -472,14 +490,67 @@ func _exit_tree() -> void:
 	_saved_outdoor_environment = null
 
 
+func _on_player_outfit_changed(_outfit_idx: int, _outfit_name: String) -> void:
+	if _live_layer_isolation_active:
+		_live_layer_meshes_dirty = true
+
+
+func mark_live_layer_meshes_dirty() -> void:
+	if _live_layer_isolation_active:
+		_live_layer_meshes_dirty = true
+
+
+func _sync_ui_live_feed_pause() -> void:
+	if current_room == null or not is_instance_valid(current_room):
+		_ui_live_feed_paused = false
+		return
+	if _game_state == null or not is_instance_valid(_game_state):
+		_game_state = get_node_or_null("/root/GameState")
+	if _game_state == null:
+		return
+
+	var tablet_open := bool(_game_state.get("tablet_open"))
+	var modal_open := bool(_game_state.get("modal_open"))
+	var room_live_overlay := false
+	if not tablet_open and modal_open:
+		if current_room.has_method("is_fullscreen_uav_open") and bool(current_room.call("is_fullscreen_uav_open")):
+			room_live_overlay = true
+		elif current_room.has_method("is_cctv_fullscreen_active") and bool(current_room.call("is_cctv_fullscreen_active")):
+			room_live_overlay = true
+
+	var should_pause := tablet_open or (modal_open and not room_live_overlay)
+	if should_pause == _ui_live_feed_paused:
+		return
+	_ui_live_feed_paused = should_pause
+	if not _external_uav_pilot_view and current_room.has_method("set_live_feed_paused"):
+		current_room.call("set_live_feed_paused", _ui_live_feed_paused)
+
+
 func _process(delta: float) -> void:
-	if is_inside_interior:
-		InteriorVisualUtils.sync_atmosphere()
-		if _live_layer_isolation_active:
+	if not is_inside_interior:
+		return
+
+	# Pause active interior live-feed SubViewports whenever fullscreen tablet/modal covers the 3D view
+	_sync_ui_live_feed_pause()
+
+	# Throttle InteriorVisualUtils.sync_atmosphere() from 60 Hz -> ~4.5 Hz & skip completely in windowless rooms/bunkers!
+	if _current_room_has_scenic_windows and not InteriorVisualUtils._window_mats.is_empty():
+		_atmo_sync_accum += delta
+		if _atmo_sync_accum >= ATMOSPHERE_SYNC_INTERVAL:
+			_atmo_sync_accum = 0.0
+			InteriorVisualUtils.sync_atmosphere()
+
+	# Event-driven + 1 Hz lightweight dirty check (eliminates 4 Hz recursive full-tree walks!)
+	if _live_layer_isolation_active:
+		if _live_layer_meshes_dirty:
+			_live_layer_meshes_dirty = false
+			_layer_sync_accum = 0.0
+			_refresh_live_layer_dynamic_meshes(true)
+		else:
 			_layer_sync_accum += delta
-			if _layer_sync_accum >= 0.25:
+			if _layer_sync_accum >= LIVE_LAYER_DIRTY_INTERVAL:
 				_layer_sync_accum = 0.0
-				_refresh_live_layer_dynamic_meshes()
+				_refresh_live_layer_dynamic_meshes(false)
 
 
 func is_in_interior() -> bool:
@@ -593,7 +664,7 @@ func set_external_uav_pilot_view(active: bool) -> void:
 					_outdoor_sun.light_cull_mask = 1
 					_outdoor_sun.shadow_enabled = false
 				if current_room != null and is_instance_valid(current_room) and current_room.has_method("set_live_feed_paused"):
-					current_room.call("set_live_feed_paused", false)
+					current_room.call("set_live_feed_paused", _ui_live_feed_paused)
 				var cam := _find_player_camera()
 				if cam != null:
 					cam.cull_mask = 2
@@ -1033,6 +1104,9 @@ func _mount_room(building_id: String) -> bool:
 	is_inside_interior = true
 	current_building_id = building_id
 	current_room = room
+	_ui_live_feed_paused = false
+	_atmo_sync_accum = 0.0
+	_current_room_has_scenic_windows = _room_has_scenic_windows(room)
 	if _uses_live_layer_isolation(building_id):
 		_clear_standard_cam_env()
 		_apply_live_layer_isolation(true, room)
@@ -1050,7 +1124,8 @@ func _mount_room(building_id: String) -> bool:
 			_clear_standard_cam_env()
 	else:
 		_clear_standard_cam_env()
-	InteriorVisualUtils.sync_atmosphere()
+	if _current_room_has_scenic_windows and not InteriorVisualUtils._window_mats.is_empty():
+		InteriorVisualUtils.sync_atmosphere()
 	if room.has_method("get_building_name"):
 		current_building_name = str(room.call("get_building_name"))
 	elif building_id == "hq179_interior":
@@ -1088,6 +1163,10 @@ func _clear_standard_cam_env() -> void:
 
 func _unmount_current_room() -> void:
 	_clear_standard_cam_env()
+	_ui_live_feed_paused = false
+	_current_room_has_scenic_windows = false
+	_live_layer_meshes_dirty = false
+	_atmo_sync_accum = 0.0
 	if current_room != null and is_instance_valid(current_room):
 		var parent := current_room.get_parent()
 		if parent != null:
@@ -1097,20 +1176,28 @@ func _unmount_current_room() -> void:
 	_evict_interior_texture_cache()
 
 
+func _room_has_scenic_windows(node: Node) -> bool:
+	if node == null or not is_instance_valid(node) or node is SubViewport:
+		return false
+	var nm := node.name
+	if nm == "ScenicWindow" or nm == "WindowOceanBackdrop" or nm == "ScenicSideWindowPanes":
+		return true
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.material_override is ShaderMaterial and InteriorVisualUtils._window_mats.values().has(mi.material_override):
+			return true
+		if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+			var sm := mi.mesh.surface_get_material(0)
+			if sm is ShaderMaterial and InteriorVisualUtils._window_mats.values().has(sm):
+				return true
+	for c in node.get_children():
+		if _room_has_scenic_windows(c):
+			return true
+	return false
+
+
 func _evict_interior_texture_cache() -> void:
-	var wbu: Script = WorldBuilderUtils
-	if wbu == null:
-		return
-	if _wbu_evict_checked == -1:
-		var has_evict := wbu.has_method("evict_interior_textures")
-		if not has_evict:
-			for m: Dictionary in wbu.get_script_method_list():
-				if str(m.get("name", "")) == "evict_interior_textures":
-					has_evict = true
-					break
-		_wbu_evict_checked = 1 if has_evict else 0
-	if _wbu_evict_checked == 1:
-		wbu.call("evict_interior_textures")
+	WorldBuilderUtils.evict_interior_textures()
 
 
 func _is_live_ops_room(building_id: String) -> bool:
@@ -1294,6 +1381,7 @@ func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 				cam.environment = cam_env
 
 		_live_layer_isolation_active = true
+		_live_layer_meshes_dirty = false
 		_layer_sync_accum = 0.0
 		_sync_live_layer_npcs(true)
 	else:
@@ -1304,6 +1392,7 @@ func _apply_live_layer_isolation(active: bool, room: Node3D) -> void:
 		if not _live_layer_isolation_active:
 			return
 		_live_layer_isolation_active = false
+		_live_layer_meshes_dirty = false
 		_layer_sync_accum = 0.0
 		_set_uav_live_subpixel_muted(false)
 
@@ -1375,10 +1464,10 @@ func unregister_live_layer_npc(npc: Node3D) -> void:
 	_set_visual_layers_recursive(npc, target_layer)
 
 
-func _refresh_live_layer_dynamic_meshes() -> void:
+func _refresh_live_layer_dynamic_meshes(force_full_refresh: bool = false) -> void:
 	if not _live_layer_isolation_active:
 		return
-	if _player != null and is_instance_valid(_player):
+	if force_full_refresh and _player != null and is_instance_valid(_player):
 		var avatar_root := _player.get_node_or_null("AvatarRoot")
 		if avatar_root != null:
 			_set_visual_layers_recursive(avatar_root, 2)
@@ -1392,7 +1481,8 @@ func _refresh_live_layer_dynamic_meshes() -> void:
 			_set_visual_layers_recursive(npc, outdoor_npc_layer)
 			_live_layer_npcs.remove_at(i)
 			continue
-		_set_visual_layers_recursive(npc, 2)
+		if force_full_refresh:
+			_set_visual_layers_recursive(npc, 2)
 
 
 func _find_player_camera() -> Camera3D:

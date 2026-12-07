@@ -4,8 +4,8 @@ class_name CommanderHomeInterior
 ## Walkable Sunlit 4-Person Naval Commander Family Home Interior
 ## ("Nha Cong Vu Chi Huy Truong Quoc Thong" - building_id: "commander_home")
 ## V7.9.2 Overhaul (22.0m x 16.0m x 3.80m, Metal iOS 30/60 FPS, ~20-24 DC):
-## - Preserves Layer 1/2 Live Port View (384x216 @ 15 Hz SubViewport, 0 WorldEnvironment, 0 LightmapGI)
-## - Max 2 soft-shadow OmniLight3D + 2 shadowless bounce fill lights strictly on light_cull_mask = 2
+## - Preserves Layer 1/2 Live Port View (384x216 @ 7.5 Hz SubViewport, 0 WorldEnvironment, 0 LightmapGI)
+## - 1 primary soft-shadow OmniLight3D + 3 shadowless bounce fill lights strictly on light_cull_mask = 2
 ## - 6 Complete Family Zones with >= 2.2m Central Hallway & 1.8m open doorways:
 ##     1. Living Room & Sea Veranda (X[-5.5..+5.5], Z[+0.5..+7.8]): sofa + tea table, live VTV1 TV,
 ##        Trophy Cabinet (Kilo 636 miniature), Family Photo Frame & Mainland Letters
@@ -27,7 +27,7 @@ const ROOM_H: float = 3.80
 const DEFAULT_KITCHEN_PROMPT: String = "[E] Nấu cá tươi & rau đảo (Buff)"
 
 const PORT_VIEW_SIZE := Vector2i(384, 216)
-const PORT_VIEW_REFRESH_INTERVAL: float = 1.0 / 15.0 # 15 Hz Metal mobile throttle
+const PORT_VIEW_REFRESH_INTERVAL: float = 1.0 / 7.5 # 7.5 Hz Metal mobile throttle (was 15 Hz)
 const PORT_CAM_BASE_POS := Vector3(123.0, 4.85, -116.2)
 const PORT_CAM_BASE_TARGET := Vector3(105.0, 1.5, 40.0)
 const PORT_PARALLAX_MAX_M: float = 0.90
@@ -142,13 +142,15 @@ var _animated_doors: Array[Node3D] = []
 var _camera_env: Environment = null
 var _family_letter_idx: int = 0
 
-# Live Naval Port-View SubViewport & Layer 1 Camera3D (384x216 @ 15 Hz, smooth parallax)
+# Live Naval Port-View SubViewport & Layer 1 Camera3D (384x216 @ 7.5 Hz, smooth parallax)
 var _port_vp: SubViewport = null
 var _port_cam: Camera3D = null
 var _port_window_mat: StandardMaterial3D = null
 var _south_window_meshes: Array[MeshInstance3D] = []
 var _port_vp_accum: float = 0.0
 var _port_vp_init_frames: int = 0
+var _live_feed_paused: bool = false
+var _sleep_feed_paused: bool = false
 var _player_ref: Node3D = null
 var _parallax_cur: Vector2 = Vector2.ZERO
 var _indoor_pet_dog: Node3D = null
@@ -219,11 +221,14 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_live_feed_paused = true
+	_sleep_feed_paused = false
 	set_bedroom_sleep_lighting(0.0)
 	if _port_vp != null and is_instance_valid(_port_vp):
 		_port_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if _port_window_mat != null:
 		_port_window_mat.albedo_texture = null
+		_port_window_mat.emission_texture = null
 	for mi in _south_window_meshes:
 		if mi != null and is_instance_valid(mi):
 			mi.material_override = null
@@ -231,6 +236,7 @@ func _exit_tree() -> void:
 				(mi.mesh as PrimitiveMesh).material = null
 			elif mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh).get_surface_count() > 0:
 				(mi.mesh as ArrayMesh).surface_set_material(0, null)
+			mi.mesh = null
 	_south_window_meshes.clear()
 	_port_window_mat = null
 	_port_vp = null
@@ -238,6 +244,7 @@ func _exit_tree() -> void:
 
 	if _tv_screen_mat != null:
 		_tv_screen_mat.albedo_texture = null
+		_tv_screen_mat.emission_texture = null
 	if _tv_screen_mesh != null and is_instance_valid(_tv_screen_mesh):
 		_tv_screen_mesh.material_override = null
 		if _tv_screen_mesh.mesh is PrimitiveMesh:
@@ -252,6 +259,7 @@ func _exit_tree() -> void:
 
 	if _family_photo_mat != null:
 		_family_photo_mat.albedo_texture = null
+		_family_photo_mat.emission_texture = null
 	if _family_photo_mesh != null and is_instance_valid(_family_photo_mesh):
 		_family_photo_mesh.material_override = null
 		if _family_photo_mesh.mesh is PrimitiveMesh:
@@ -260,6 +268,13 @@ func _exit_tree() -> void:
 	_family_photo_mesh = null
 	_family_photo_mat = null
 	_family_photo_tex = null
+
+	for sm in [_m_floor_wood, _m_wall_cream, _m_wood_mahogany, _m_granite, _m_tile_bath, _m_sofa_fabric, _m_cushion_cream, _m_cushion_gold, _m_rug_art, _m_chart_map, _m_vn_map]:
+		if sm != null:
+			sm.albedo_texture = null
+			sm.normal_texture = null
+			sm.roughness_texture = null
+			sm.emission_texture = null
 
 	_camera_env = null
 	_player_ref = null
@@ -294,10 +309,28 @@ func _exit_tree() -> void:
 	_m_green = null
 
 
+func _is_port_feed_paused() -> bool:
+	return _live_feed_paused or _sleep_feed_paused
+
+
+func set_live_feed_paused(paused: bool) -> void:
+	_live_feed_paused = paused
+	if _is_port_feed_paused():
+		if _port_vp != null and is_instance_valid(_port_vp):
+			_port_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	else:
+		_port_vp_accum = PORT_VIEW_REFRESH_INTERVAL
+		if is_inside_tree():
+			_trigger_port_view_refresh(false)
+
+
 func _process(delta: float) -> void:
 	for rotor in _ceiling_fan_rotors:
 		if rotor != null and is_instance_valid(rotor):
 			rotor.rotation.y = fposmod(rotor.rotation.y + delta * 2.15, TAU)
+
+	if _is_port_feed_paused():
+		return
 
 	var room_local_pos := _get_commander_room_local_pos()
 
@@ -368,6 +401,15 @@ func set_bedroom_sleep_lighting(dim_ratio: float) -> void:
 	if _camera_env != null:
 		_camera_env.ambient_light_color = Color(0.88, 0.83, 0.74).lerp(Color(0.32, 0.42, 0.64), d)
 		_camera_env.ambient_light_energy = lerpf(0.38, 0.22, d)
+	var want_sleep_pause := (d > 0.05)
+	if want_sleep_pause != _sleep_feed_paused:
+		_sleep_feed_paused = want_sleep_pause
+		if _is_port_feed_paused():
+			if _port_vp != null and is_instance_valid(_port_vp):
+				_port_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		elif is_inside_tree():
+			_port_vp_accum = PORT_VIEW_REFRESH_INTERVAL
+			_trigger_port_view_refresh(false)
 
 
 func _get_commander_room_local_pos() -> Vector3:
@@ -403,6 +445,8 @@ func update_port_view_parallax(room_local_pos: Vector3, immediate: bool = false,
 
 
 func _trigger_port_view_refresh(force_base_pose: bool) -> void:
+	if _is_port_feed_paused():
+		return
 	if _port_vp == null or not is_instance_valid(_port_vp):
 		return
 	if force_base_pose and _port_cam != null and is_instance_valid(_port_cam):
@@ -800,13 +844,14 @@ func _setup_lighting_and_environment() -> void:
 		cam_env.ssao_intensity = 1.10
 	_camera_env = cam_env
 
-	# Strictly MAX 2 Soft-Shadow OmniLight3D + 2 Shadowless Fill Bounce Lights — ALL on light_cull_mask = 2!
+	# Strictly 1 Primary Soft-Shadow OmniLight3D + 3 Shadowless Fill Bounce Lights (2x sharper 512px mobile shadow atlas!)
 	_l_living = InteriorVisualUtils.add_shadow_omni_light(
 		self, Vector3(-0.20, 3.25, 3.10), Color(1.0, 0.93, 0.79), 2.15, 19.0, 2.2, 1.06
 	)
-	_l_master = InteriorVisualUtils.add_shadow_omni_light(
-		self, Vector3(6.80, 3.25, -4.10), Color(1.0, 0.89, 0.72), 1.80, 16.5, 2.2, 1.08
+	_l_master = InteriorVisualUtils.add_fill_omni_light(
+		self, Vector3(6.80, 3.25, -4.10), Color(1.0, 0.89, 0.72), 1.80, 16.5, 1.08
 	)
+	_l_master.shadow_enabled = false
 	_l_west = InteriorVisualUtils.add_fill_omni_light(
 		self, Vector3(-7.60, 3.20, -4.20), Color(0.98, 0.96, 0.90), 1.25, 16.0, 1.04
 	)

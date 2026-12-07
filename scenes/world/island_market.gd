@@ -28,6 +28,7 @@ var occluder_boxes: Array[AABB] = []
 
 var _game_state: Node = null
 var _led_mat: StandardMaterial3D = null
+var _last_led_energy: float = -1.0
 var _sign_tex: ImageTexture = null
 var _sittable_anchors: Array[Marker3D] = []
 var _interact_station: Node3D = null
@@ -80,8 +81,8 @@ func _ready() -> void:
 		Vector3(16.4, 0.55, 4.0)
 	))
 
-	WorldBuilderUtils.batch_static_meshes(self, 95.0)
-	_sync_led_glow()
+	WorldBuilderUtils.batch_static_meshes(self, 95.0, true)
+	_sync_led_glow(true)
 
 
 func _exit_tree() -> void:
@@ -94,7 +95,9 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
-	_sync_led_glow()
+	if not is_visible_in_tree():
+		return
+	_sync_led_glow(false)
 
 
 func get_draw_call_count() -> int:
@@ -115,7 +118,7 @@ func get_draw_call_count() -> int:
 	return dc
 
 
-func _sync_led_glow() -> void:
+func _sync_led_glow(force: bool = false) -> void:
 	if _led_mat == null:
 		return
 	var nf := 0.0
@@ -124,7 +127,10 @@ func _sync_led_glow() -> void:
 		nf = float(_game_state.get("night_factor"))
 		sf = float(_game_state.get("storm_factor"))
 	var glow := clampf(nf * 1.15 + sf * 0.30, 0.0, 1.0)
-	_led_mat.emission_energy_multiplier = lerpf(0.14, 3.60, glow)
+	var target_e := lerpf(0.14, 3.60, glow)
+	if force or absf(target_e - _last_led_energy) > 0.008:
+		_last_led_energy = target_e
+		_led_mat.emission_energy_multiplier = target_e
 
 
 # ==============================================================================
@@ -429,7 +435,7 @@ func _build_steel_frame_and_drainage() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 240.0
 	mi.visibility_range_end_margin = 20.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi.set_meta("no_batch", true)
 	add_child(mi)
 
@@ -602,7 +608,7 @@ func _build_stalls_counters_and_glass() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 140.0
 	mi.visibility_range_end_margin = 16.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi.set_meta("no_batch", true)
 	add_child(mi)
 
@@ -843,7 +849,7 @@ func _build_all_stall_produce_and_props() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 95.0
 	mi.visibility_range_end_margin = 12.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi.set_meta("no_batch", true)
 	add_child(mi)
 
@@ -948,7 +954,7 @@ func _build_south_veranda_seating() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 95.0
 	mi.visibility_range_end_margin = 12.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi.set_meta("no_batch", true)
 	add_child(mi)
 
@@ -1001,7 +1007,7 @@ func _build_procedural_signboards() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 175.0
 	mi.visibility_range_end_margin = 16.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi.set_meta("no_batch", true)
 	add_child(mi)
 

@@ -9,7 +9,7 @@ class_name HQ179Interior
 ## - 4 spacious interconnected compartments (8.80m wide x 3.20m tall x 52.0m long, Z in [-28.0..+24.0]):
 ##   * Comp 1 (Z in [-28.0, -14.0]): Combat Information Center (CIC) - 4 Poliment AESA consoles,
 ##     illuminated tactical table, Live Layer-1 Deck/VLS SubViewport (384x240 @ 8 Hz, cull_mask = 1),
-##     Live 2D Poliment AESA / C4ISR Display (384x240 @ 4 Hz, disable_3d = true), [E] CIC Integrated
+##     Live 2D Poliment AESA / C4ISR Display (Pure CPU 384x240 @ 4 Hz, 0 SubViewport), [E] CIC Integrated
 ##     Fire Control Panel (all 6 ship weapons + Live Cam), Bridge Companionway Ladder ("exit_to_bridge").
 ##   * Comp 2 (Z in [-14.0, -1.0]): Weapons & 48-Cell VLS Deck - catwalk flanked by 16 UKSK 3S14
 ##     + 32 Poliment-Redut floor-to-ceiling vertical canister trunks, LIVE 48-Cell VLS Status Light
@@ -43,10 +43,58 @@ const BULKHEAD_LABELS: Array[String] = [
 ]
 
 const LIVE_FEED_SIZE := Vector2i(384, 240)
-const LIVE_FEED_INTERVAL: float = 0.125 # 8 Hz Metal mobile throttle
-const RADAR_INTERVAL: float = 0.25      # 4 Hz Poliment AESA / C4ISR refresh
+const RADAR_W: int = 384
+const RADAR_H: int = 240
+const LIVE_FEED_INTERVAL: float = 0.125 # 8 Hz Metal mobile throttle (CIC compartment only)
+const RADAR_INTERVAL: float = 0.25      # 4 Hz pure CPU Poliment AESA / C4ISR refresh
 const TELEMETRY_SYNC_INTERVAL: float = 0.25
+const CREW_ANIM_INTERVAL: float = 1.0 / 18.0 # 18 Hz crew animation throttle + compartment culling
+const CULL_SYNC_INTERVAL: float = 0.12
 const OBS_CAM_FAR: float = 11000.0
+
+const RADAR_FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+}
 
 const MAX_ONIKS: int = 8
 const MAX_KALIBR: int = 8
@@ -98,11 +146,19 @@ var _wall_header_label: Label3D = null
 var _wall_footer_label: Label3D = null
 var _wall_status_dot_mat: StandardMaterial3D = null
 
-# Live Procedural 2D 5P-20K Poliment AESA / C4ISR Wall Screen (384x240 @ 4 Hz, disable_3d = true)
-var _radar_vp: SubViewport = null
-var _radar_canvas: Control = null
+# Live Procedural 2D 5P-20K Poliment AESA / C4ISR Wall & Console Screen (Pure CPU 384x240 @ 4 Hz, 0 SubViewport -> -10 MB VRAM!)
+var _radar_bg: Image = null
+var _radar_img: Image = null
+var _radar_tex: ImageTexture = null
+var _radar_mat: StandardMaterial3D = null
 var _radar_accum: float = 0.0
 var _sandtable_sweep_arm: Node3D = null
+
+# Compartment Z-Based Culling for Lights, Live SubViewport & 6 Living Crew (18 Hz)
+var _comp_lights: Array[Array] = [] # 4 buckets x 2 OmniLight3D
+var _active_comp_idx: int = -1
+var _cull_accum: float = 0.0
+var _crew_anim_accum: float = 0.0
 
 # Compartment 2: 1-DC 48-Cell Live VLS Status Light Board (MultiMeshInstance3D)
 var _vls_board_mm: MultiMeshInstance3D = null
@@ -225,160 +281,6 @@ var _m_gauge_glow: StandardMaterial3D = null
 
 
 # ==============================================================================
-# INNER CLASS: 5P-20K POLIMENT AESA / C4ISR TACTICAL DISPLAY (384x240 @ 4 Hz)
-# ==============================================================================
-class PolimentAESACanvas extends Control:
-	var sweep_rad: float = 0.0
-	var ship_xz: Vector2 = Vector2(433.0, 65.0)
-	var ship_hdg_deg: float = 180.0
-	var speed_kts: float = 0.0
-	var eot_label: String = "STOP"
-	var ukc_m: float = 13.3
-	var ammo_oniks: int = 8
-	var ammo_kalibr: int = 8
-	var ammo_9m96e2: int = 16
-	var ammo_9m96d: int = 16
-	var ammo_130mm: int = 60
-	var ammo_ciws: int = 12
-	var ammo_torp: int = 8
-	var clock_str: String = "06:45"
-	var friendly_xz: PackedVector2Array = PackedVector2Array()
-	var friendly_dom: PackedStringArray = PackedStringArray()
-	var friendly_count: int = 0
-	var track_xz: PackedVector2Array = PackedVector2Array()
-	var track_dom: PackedStringArray = PackedStringArray()
-	var track_iff: PackedStringArray = PackedStringArray()
-	var track_cs: PackedStringArray = PackedStringArray()
-	var track_count: int = 0
-
-	func _init() -> void:
-		friendly_xz.resize(20)
-		friendly_dom.resize(20)
-		track_xz.resize(8)
-		track_dom.resize(8)
-		track_iff.resize(8)
-		track_cs.resize(8)
-
-	func _draw() -> void:
-		var font := ThemeDB.fallback_font
-		var sz := size
-		if sz.x < 64.0 or sz.y < 64.0:
-			return
-
-		var bg := Color(0.012, 0.036, 0.078, 1.0)
-		var cyan := Color(0.24, 0.92, 1.0, 1.0)
-		var ring_c := Color(0.12, 0.48, 0.72, 0.62)
-		var green := Color(0.20, 1.0, 0.54, 1.0)
-		var amber := Color(1.0, 0.80, 0.26, 1.0)
-		var red := Color(1.0, 0.30, 0.24, 1.0)
-		var txt_w := Color(0.88, 0.96, 1.0, 1.0)
-
-		draw_rect(Rect2(Vector2.ZERO, sz), bg, true)
-
-		# Left circular 5P-20K Poliment AESA 360-deg radar scope (3.6 km radius)
-		var center := Vector2(114.0, 128.0)
-		var max_r := 86.0
-		for ri: int in range(1, 5):
-			draw_arc(center, max_r * (float(ri) / 4.0), 0.0, TAU, 36, ring_c, 1.1)
-		for si: int in range(8):
-			var a := (float(si) / 8.0) * TAU
-			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, Color(ring_c.r, ring_c.g, ring_c.b, 0.34), 1.0)
-
-		# 4-face AESA phased-array sector highlight + phosphor sweep
-		for ti: int in range(8):
-			var frac := 1.0 - float(ti) / 8.0
-			var a := sweep_rad - float(ti) * 0.075
-			draw_line(center, center + Vector2(cos(a), sin(a)) * max_r, Color(cyan.r, cyan.g, cyan.b, frac * 0.36), 3.0)
-		draw_line(center, center + Vector2(cos(sweep_rad), sin(sweep_rad)) * max_r, cyan.lightened(0.35), 2.0)
-
-		# Own-ship HQ-179 marker + heading vector at PPI center
-		var h_rad := deg_to_rad(ship_hdg_deg)
-		var h_vec := Vector2(sin(h_rad), -cos(h_rad))
-		draw_line(center, center + h_vec * 18.0, amber, 1.8)
-		draw_circle(center, 4.2, amber)
-		draw_arc(center, 8.5, 0.0, TAU, 16, cyan, 1.2)
-
-		# Scale 3600m Poliment AESA dome -> max_r
-		var scale_m := max_r / 3600.0
-
-		# Truong Sa Lon Island reference ring
-		var ts_ofs := (Vector2(0.0, -180.0) - ship_xz) * scale_m
-		if ts_ofs.length() <= max_r * 0.92:
-			var ts_p := center + ts_ofs
-			draw_arc(ts_p, 6.0, 0.0, TAU, 12, Color(0.28, 0.86, 0.56, 0.72), 1.2)
-
-		# Friendly naval & air units from AirspaceC4ISRNetwork (zero-alloc flat buffers)
-		for fi: int in range(friendly_count):
-			var wxz: Vector2 = friendly_xz[fi]
-			var dom: String = friendly_dom[fi]
-			var ofs := (wxz - ship_xz) * scale_m
-			if ofs.length() > max_r * 0.90:
-				continue
-			var p := center + ofs
-			var fcol := cyan if dom == "AIR" else green
-			draw_circle(p, 2.6, fcol)
-
-		# Live C4ISR air & sea tracks (zero-alloc flat buffers)
-		var air_cnt: int = 0
-		var sea_cnt: int = 0
-		for ti: int in range(track_count):
-			var txz: Vector2 = track_xz[ti]
-			var dom: String = track_dom[ti]
-			var iff_s: String = track_iff[ti]
-			var cs: String = track_cs[ti]
-			if dom == "AIR":
-				air_cnt += 1
-			else:
-				sea_cnt += 1
-			var tofs := (txz - ship_xz) * scale_m
-			if tofs.length() > max_r * 0.90:
-				tofs = tofs.normalized() * (max_r * 0.90)
-			var tp := center + tofs
-			var tcol := red if iff_s == "HOSTILE" else (green if iff_s == "CIVIL_SAFE" else amber)
-			if dom == "AIR":
-				draw_line(tp + Vector2(0.0, -4.5), tp + Vector2(4.5, 0.0), tcol, 1.6)
-				draw_line(tp + Vector2(4.5, 0.0), tp + Vector2(0.0, 4.5), tcol, 1.6)
-				draw_line(tp + Vector2(0.0, 4.5), tp + Vector2(-4.5, 0.0), tcol, 1.6)
-				draw_line(tp + Vector2(-4.5, 0.0), tp + Vector2(0.0, -4.5), tcol, 1.6)
-			else:
-				draw_rect(Rect2(tp - Vector2(3.5, 3.5), Vector2(7.0, 7.0)), tcol, false, 1.6)
-			if font != null:
-				draw_string(font, tp + Vector2(6.0, 3.0), cs.left(8), HORIZONTAL_ALIGNMENT_LEFT, 56.0, 8, tcol)
-
-		# Top Header Bar
-		draw_rect(Rect2(0.0, 0.0, sz.x, 24.0), Color(0.02, 0.10, 0.22, 0.96), true)
-		if font != null:
-			draw_string(font, Vector2(8.0, 16.0), "5P-20K POLIMENT AESA · HQ-179 C4ISR", HORIZONTAL_ALIGNMENT_LEFT, 300.0, 11, cyan)
-			draw_string(font, Vector2(sz.x - 48.0, 16.0), clock_str, HORIZONTAL_ALIGNMENT_LEFT, 44.0, 11, txt_w)
-
-		# Right Telemetry & 48-Cell VLS Summary Column
-		var rx := 214.0
-		var rw := sz.x - rx - 8.0
-		draw_rect(Rect2(rx, 30.0, rw, sz.y - 38.0), Color(0.018, 0.072, 0.145, 0.92), true)
-		draw_rect(Rect2(rx, 30.0, rw, sz.y - 38.0), Color(cyan.r, cyan.g, cyan.b, 0.50), false, 1.2)
-		if font != null:
-			draw_string(font, Vector2(rx + 7.0, 46.0), "TOC DO: %.1f KT" % speed_kts, HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 10, txt_w)
-			draw_string(font, Vector2(rx + 7.0, 62.0), "HUONG : %03.0f DEG · %s" % [ship_hdg_deg, eot_label], HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 9, cyan)
-			var ukc_col := green if ukc_m >= 5.0 else (amber if ukc_m >= 2.2 else red)
-			draw_string(font, Vector2(rx + 7.0, 78.0), "UKC   : %.1f m" % ukc_m, HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 10, ukc_col)
-
-			draw_line(Vector2(rx + 6.0, 86.0), Vector2(rx + rw - 6.0, 86.0), Color(cyan.r, cyan.g, cyan.b, 0.35), 1.0)
-			var vls_tot := ammo_oniks + ammo_kalibr + ammo_9m96e2 + ammo_9m96d
-			draw_string(font, Vector2(rx + 7.0, 102.0), "VLS 48 ONG: %d / 48" % vls_tot, HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 10, green if vls_tot > 0 else red)
-			draw_string(font, Vector2(rx + 7.0, 118.0), "ONIKS %d/8 · KALIBR %d/8" % [ammo_oniks, ammo_kalibr], HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 9, amber)
-			draw_string(font, Vector2(rx + 7.0, 134.0), "E2 %d/16 · 9M96D %d/16" % [ammo_9m96e2, ammo_9m96d], HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 9, cyan)
-			draw_string(font, Vector2(rx + 7.0, 150.0), "130mm:%d · CIWS:%d · NL:%d" % [ammo_130mm, ammo_ciws, ammo_torp], HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 9, txt_w)
-
-			draw_line(Vector2(rx + 6.0, 158.0), Vector2(rx + rw - 6.0, 158.0), Color(cyan.r, cyan.g, cyan.b, 0.35), 1.0)
-			var tr_col := red if (air_cnt + sea_cnt) > 0 else green
-			draw_string(font, Vector2(rx + 7.0, 174.0), "C4ISR: %d AIR · %d SEA" % [air_cnt, sea_cnt], HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 10, tr_col)
-			draw_string(font, Vector2(rx + 7.0, 192.0), "POLIMENT AESA 3.6 KM", HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 9, cyan)
-			draw_string(font, Vector2(rx + 7.0, 210.0), "CODAG M55R · SSCD 24/7", HORIZONTAL_ALIGNMENT_LEFT, rw - 10.0, 9, green)
-
-		draw_rect(Rect2(1.5, 1.5, sz.x - 3.0, sz.y - 3.0), cyan, false, 2.0)
-
-
-# ==============================================================================
 # LIFECYCLE & SHARED INTERIOR MANAGER CONTRACT
 # ==============================================================================
 
@@ -391,6 +293,7 @@ func _ready() -> void:
 	_build_cic_obs_camera_and_ui()
 	_init_codag_audio()
 	_refresh_world_refs()
+	_apply_compartment_culling(0, true) # Spawn is in Comp 0 (CIC)
 	_sync_ship_telemetry()
 	_sync_vls_board()
 	_sync_live_feed(true)
@@ -460,6 +363,7 @@ func _exit_tree() -> void:
 	_door_lamp_mats.clear()
 	_door_panels.clear()
 	_door_colliders.clear()
+	_comp_lights.clear()
 	_crew_entries.clear()
 	_activity_slots.clear()
 	_interactables.clear()
@@ -476,8 +380,10 @@ func _exit_tree() -> void:
 	_codag_gauge_label = null
 	_live_vp = null
 	_live_cam = null
-	_radar_vp = null
-	_radar_canvas = null
+	_radar_bg = null
+	_radar_img = null
+	_radar_tex = null
+	_radar_mat = null
 	_wall_header_label = null
 	_wall_footer_label = null
 	_wall_status_dot_mat = null
@@ -534,6 +440,12 @@ func _process(delta: float) -> void:
 		_update_codag_audio(dt)
 		return
 
+	# Compartment Z-based light, SubViewport & crew culling (~8 Hz, 0 allocations)
+	_cull_accum += dt
+	if _cull_accum >= CULL_SYNC_INTERVAL:
+		_cull_accum = 0.0
+		_apply_compartment_culling(_resolve_player_comp_idx(), false)
+
 	# Animate the 3 Openable Watertight Bulkhead Sliding Doors (with anti-trap safety guard)
 	for i: int in range(3):
 		var target := 1.0 if _door_open[i] else 0.0
@@ -550,43 +462,50 @@ func _process(delta: float) -> void:
 			if i < _door_colliders.size() and _door_colliders[i] != null:
 				_door_colliders[i].disabled = (cur > 0.35)
 
-	# CIC Tactical Table sweep bar rotation
-	if _sandtable_sweep_arm != null and is_instance_valid(_sandtable_sweep_arm):
-		_sandtable_sweep_arm.rotation.y = fposmod(_sandtable_sweep_arm.rotation.y + dt * 1.45, TAU)
+	# CIC Tactical Table sweep bar & server LEDs (Comp 0 CIC only)
+	if _active_comp_idx == 0:
+		if _sandtable_sweep_arm != null and is_instance_valid(_sandtable_sweep_arm):
+			_sandtable_sweep_arm.rotation.y = fposmod(_sandtable_sweep_arm.rotation.y + dt * 1.45, TAU)
+		for li: int in range(_led_mats.size()):
+			var lmat := _led_mats[li]
+			if lmat != null:
+				var wave := 0.5 + 0.5 * sin(_anim_time * (2.2 + float(li) * 0.7) + float(li) * 1.4)
+				lmat.emission_energy_multiplier = 1.10 + wave * 1.35
 
-	# Subtle console LED breathing
-	for li: int in range(_led_mats.size()):
-		var lmat := _led_mats[li]
-		if lmat != null:
-			var wave := 0.5 + 0.5 * sin(_anim_time * (2.2 + float(li) * 0.7) + float(li) * 1.4)
-			lmat.emission_energy_multiplier = 1.10 + wave * 1.35
-
-	# Compartment 3: Live Spinning CODAG Propeller Shafts (driven by HQ-179 EOT + speed)
-	var eng_load := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kts) / 29.5), 0.0, 1.0)
-	var shaft_rps := 0.65 + eng_load * 11.5
-	var dir_sign := -1.0 if _cached_eot_norm < -0.05 else 1.0
-	_shaft_angle = fposmod(_shaft_angle + dt * shaft_rps * dir_sign, TAU)
-	if _shaft_port != null and is_instance_valid(_shaft_port):
-		_shaft_port.rotation.z = _shaft_angle
-	if _shaft_stbd != null and is_instance_valid(_shaft_stbd):
-		_shaft_stbd.rotation.z = -_shaft_angle
+	# Compartment 3: Live Spinning CODAG Propeller Shafts (only while in/adjacent to Comp 2 Engine Room)
+	if _active_comp_idx >= 1 and _active_comp_idx <= 3:
+		var eng_load := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kts) / 29.5), 0.0, 1.0)
+		var shaft_rps := 0.65 + eng_load * 11.5
+		var dir_sign := -1.0 if _cached_eot_norm < -0.05 else 1.0
+		_shaft_angle = fposmod(_shaft_angle + dt * shaft_rps * dir_sign, TAU)
+		if _shaft_port != null and is_instance_valid(_shaft_port):
+			_shaft_port.rotation.z = _shaft_angle
+		if _shaft_stbd != null and is_instance_valid(_shaft_stbd):
+			_shaft_stbd.rotation.z = -_shaft_angle
 
 	# Dynamic procedural CODAG Engine Room hum modulation
 	_update_codag_audio(dt)
 
-	# Animate 6 Living Naval Crew Members (zero-alloc HumanoidRigHelper.apply_pose)
-	for ci: int in range(_crew_entries.size()):
-		var ce: Dictionary = _crew_entries[ci]
-		var rig: Dictionary = ce["rig"] as Dictionary
-		if rig.is_empty():
-			continue
-		var pose_name: String = str(ce["pose"])
-		var phase_off: float = float(ce["phase"])
-		var seat_h: float = float(ce["seat_h"])
-		HumanoidRigHelper.apply_pose(rig, pose_name, _anim_time + phase_off, 0.0, 0.22, 0.0, 0.0, 0.0, 0.0, seat_h, dt)
+	# Animate 6 Living Naval Crew Members throttled to 18 Hz + compartment culling!
+	_crew_anim_accum += dt
+	if _crew_anim_accum >= CREW_ANIM_INTERVAL:
+		var crew_dt := _crew_anim_accum
+		_crew_anim_accum = 0.0
+		for ci: int in range(_crew_entries.size()):
+			var ce: Dictionary = _crew_entries[ci]
+			var c_comp: int = int(ce.get("comp_idx", 0))
+			if absi(c_comp - _active_comp_idx) > 1:
+				continue
+			var rig: Dictionary = ce["rig"] as Dictionary
+			if rig.is_empty():
+				continue
+			var pose_name: String = str(ce["pose"])
+			var phase_off: float = float(ce["phase"])
+			var seat_h: float = float(ce["seat_h"])
+			HumanoidRigHelper.apply_pose(rig, pose_name, _anim_time + phase_off, 0.0, 0.22, 0.0, 0.0, 0.0, 0.0, seat_h, crew_dt)
 
-	# Throttled CIC SubViewports (8 Hz Deck Feed + 4 Hz Poliment AESA)
-	if not _live_feed_paused:
+	# Throttled CIC Displays (8 Hz Layer-1 Deck SubViewport + 4 Hz CPU Poliment AESA) — ONLY while inside Comp 0 CIC!
+	if not _live_feed_paused and _active_comp_idx == 0:
 		_live_feed_accum += dt
 		if _live_feed_init_frames < 3 or _live_feed_accum >= LIVE_FEED_INTERVAL:
 			_live_feed_accum = 0.0
@@ -616,6 +535,7 @@ func configure_variant(building_id: String) -> void:
 	if _built_variant_id == norm and _room_root != null:
 		return
 	_build_current_variant()
+	_apply_compartment_culling(0, true)
 	if is_inside_tree():
 		_sync_ship_telemetry()
 		_sync_vls_board()
@@ -646,14 +566,69 @@ func set_live_feed_paused(paused: bool) -> void:
 	if paused:
 		if _live_vp != null and is_instance_valid(_live_vp):
 			_live_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		if _radar_vp != null and is_instance_valid(_radar_vp):
-			_radar_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	else:
 		_live_feed_accum = 0.0
 		_radar_accum = 0.0
-		if is_inside_tree():
+		if is_inside_tree() and _active_comp_idx == 0:
 			_sync_live_feed(true)
 			_sync_radar_display()
+
+
+func _resolve_player_comp_idx() -> int:
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return _active_comp_idx if _active_comp_idx >= 0 else 0
+	if not (_player_ref is Node3D):
+		return 0
+	var lz := to_local((_player_ref as Node3D).global_position).z
+	if lz < -13.5:
+		return 0
+	elif lz < -1.0:
+		return 1
+	elif lz < 12.0:
+		return 2
+	return 3
+
+
+func _apply_compartment_culling(comp_idx: int, force_now: bool) -> void:
+	var changed := (comp_idx != _active_comp_idx)
+	if not changed and not force_now:
+		return
+	var was_in_cic := (_active_comp_idx == 0)
+	_active_comp_idx = comp_idx
+
+	# Cull OmniLight3Ds by compartment Z (2 lights in active compartment + 1 nearest border light across open bulkhead)
+	for ci: int in range(_comp_lights.size()):
+		var bucket: Array = _comp_lights[ci]
+		for li: int in range(bucket.size()):
+			var lt: OmniLight3D = bucket[li] as OmniLight3D
+			if lt == null or not is_instance_valid(lt):
+				continue
+			var on := false
+			if ci == comp_idx:
+				on = true
+			elif ci == comp_idx - 1 and li == 1:
+				var d_idx := comp_idx - 1
+				on = (d_idx < 0 or d_idx >= _door_open.size() or _door_open[d_idx])
+			elif ci == comp_idx + 1 and li == 0:
+				var d_idx := comp_idx
+				on = (d_idx < 0 or d_idx >= _door_open.size() or _door_open[d_idx])
+			lt.visible = on
+
+	# Cull distant crew rigs outside current + adjacent compartments (0 DC for unseen crew!)
+	for ce: Dictionary in _crew_entries:
+		var c_node: Node3D = ce.get("node", null) as Node3D
+		if c_node != null and is_instance_valid(c_node):
+			c_node.visible = (absi(int(ce.get("comp_idx", 0)) - comp_idx) <= 1)
+
+	# Pause Layer-1 3D live deck SubViewport immediately when walking out of CIC!
+	if comp_idx != 0:
+		if _live_vp != null and is_instance_valid(_live_vp):
+			_live_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	elif not was_in_cic and not _live_feed_paused and is_inside_tree():
+		_live_feed_accum = 0.0
+		_radar_accum = 0.0
+		_sync_live_feed(true)
+		_sync_radar_display()
 
 
 func get_activity_slots() -> Array[Dictionary]:
@@ -731,6 +706,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 				return _make_interact_res("Hãy bước qua ngưỡng cửa kín nước trước khi đóng!")
 			_door_open[idx] = not _door_open[idx]
 			_set_door_lamp_state(idx, _door_open[idx])
+			_apply_compartment_culling(_active_comp_idx if _active_comp_idx >= 0 else 0, true)
 			if AudioManager != null and AudioManager.has_method("play_door_sound"):
 				AudioManager.call("play_door_sound", _door_open[idx])
 			var state_vi := "MỞ" if _door_open[idx] else "ĐÓNG KÍN NƯỚC"
@@ -933,8 +909,9 @@ func _handle_captain_tea() -> Dictionary:
 func _detach_viewport_resources() -> void:
 	if _live_vp != null and is_instance_valid(_live_vp):
 		_live_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	if _radar_vp != null and is_instance_valid(_radar_vp):
-		_radar_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _radar_mat != null:
+		_radar_mat.albedo_texture = null
+		_radar_mat.emission_texture = null
 	for mat: StandardMaterial3D in _screen_mats:
 		if mat != null:
 			mat.albedo_texture = null
@@ -945,7 +922,12 @@ func _detach_viewport_resources() -> void:
 			mi.material_override = null
 			if mi.mesh is PrimitiveMesh:
 				(mi.mesh as PrimitiveMesh).material = null
+			mi.mesh = null
 	_screen_meshes.clear()
+	_radar_bg = null
+	_radar_img = null
+	_radar_tex = null
+	_radar_mat = null
 
 
 func _clear_previous_room() -> void:
@@ -957,7 +939,9 @@ func _clear_previous_room() -> void:
 	_door_lamp_mats.clear()
 	_door_panels.clear()
 	_door_colliders.clear()
+	_comp_lights.clear()
 	_crew_entries.clear()
+	_active_comp_idx = -1
 	_door_open = [true, true, true]
 	_door_slide = [1.0, 1.0, 1.0]
 	_spawn_point = null
@@ -974,8 +958,6 @@ func _clear_previous_room() -> void:
 	_camera_env = null
 	_live_vp = null
 	_live_cam = null
-	_radar_vp = null
-	_radar_canvas = null
 	_wall_header_label = null
 	_wall_footer_label = null
 	_wall_status_dot_mat = null
@@ -1009,7 +991,7 @@ func _build_current_variant() -> void:
 	_build_comp4_crew_and_captain_cabin()
 	_spawn_six_living_crew()
 
-	WorldBuilderUtils.batch_static_meshes(_room_root, 0.0)
+	WorldBuilderUtils.batch_static_meshes(_room_root)
 	_enforce_layer2_and_no_shadows(_room_root)
 
 
@@ -1131,25 +1113,28 @@ func _setup_camera_environment_and_lights() -> void:
 	env.glow_hdr_threshold = 1.08
 	_camera_env = env
 
-	# Strictly max 2 shadowless Layer-2 OmniLight3Ds per compartment (light_cull_mask = 2, shadow_enabled = false)
+	# Strictly max 2 shadowless Layer-2 OmniLight3Ds per compartment, Z-culled by active compartment!
+	_comp_lights = [[], [], [], []]
 	var light_specs: Array[Array] = [
-		# Comp 1 CIC (tactical navy-blue crisp illumination)
-		[Vector3(0.0, 2.86, -24.2), Color(0.76, 0.90, 1.0), 1.32, 12.8],
-		[Vector3(0.0, 2.86, -17.2), Color(0.86, 0.94, 1.0), 1.24, 12.2],
-		# Comp 2 Weapons & 48-Cell VLS Deck (crisp technical lighting)
-		[Vector3(0.0, 2.86, -10.5), Color(0.90, 0.96, 1.0), 1.34, 12.0],
-		[Vector3(0.0, 2.86,  -4.2), Color(0.96, 0.95, 0.90), 1.32, 12.0],
-		# Comp 3 CODAG Engine Room (warm industrial illumination)
-		[Vector3(0.0, 2.86,   2.6), Color(1.00, 0.94, 0.82), 1.36, 12.2],
-		[Vector3(0.0, 2.86,   8.8), Color(1.00, 0.92, 0.80), 1.34, 12.2],
-		# Comp 4 Crew Berthing & Captain Cabin (warm residential lighting)
-		[Vector3(0.0, 2.86,  14.9), Color(1.00, 0.93, 0.80), 1.28, 11.4],
-		[Vector3(0.0, 2.86,  21.0), Color(1.00, 0.90, 0.74), 1.34, 11.4],
+		# Comp 0 CIC (tactical navy-blue crisp illumination)
+		[0, Vector3(0.0, 2.86, -24.2), Color(0.76, 0.90, 1.0), 1.32, 12.8],
+		[0, Vector3(0.0, 2.86, -17.2), Color(0.86, 0.94, 1.0), 1.24, 12.2],
+		# Comp 1 Weapons & 48-Cell VLS Deck (crisp technical lighting)
+		[1, Vector3(0.0, 2.86, -10.5), Color(0.90, 0.96, 1.0), 1.34, 12.0],
+		[1, Vector3(0.0, 2.86,  -4.2), Color(0.96, 0.95, 0.90), 1.32, 12.0],
+		# Comp 2 CODAG Engine Room (warm industrial illumination)
+		[2, Vector3(0.0, 2.86,   2.6), Color(1.00, 0.94, 0.82), 1.36, 12.2],
+		[2, Vector3(0.0, 2.86,   8.8), Color(1.00, 0.92, 0.80), 1.34, 12.2],
+		# Comp 3 Crew Berthing & Captain Cabin (warm residential lighting)
+		[3, Vector3(0.0, 2.86,  14.9), Color(1.00, 0.93, 0.80), 1.28, 11.4],
+		[3, Vector3(0.0, 2.86,  21.0), Color(1.00, 0.90, 0.74), 1.34, 11.4],
 	]
 	for ls: Array in light_specs:
-		var fl := InteriorVisualUtils.add_fill_omni_light(_room_root, ls[0] as Vector3, ls[1] as Color, float(ls[2]), float(ls[3]), 1.08)
+		var c_idx: int = int(ls[0])
+		var fl := InteriorVisualUtils.add_fill_omni_light(_room_root, ls[1] as Vector3, ls[2] as Color, float(ls[3]), float(ls[4]), 1.08)
 		fl.light_cull_mask = 2
 		fl.shadow_enabled = false
+		(_comp_lights[c_idx] as Array).append(fl)
 
 
 func _add_invisible_collider(parent: Node3D, pos: Vector3, sz: Vector3, node_name: String) -> StaticBody3D:
@@ -1451,8 +1436,7 @@ func _build_comp1_cic() -> void:
 		2.85
 	)
 
-	# 4. 4 x 5P-20K Poliment AESA Operator Consoles in 2 Curved Rows
-	var radar_tex := _radar_vp.get_texture() if _radar_vp != null else null
+	# 4. 4 x 5P-20K Poliment AESA Operator Consoles in 2 Curved Rows (sharing 1 _radar_mat!)
 	var m_scr_aux := _reg_mat(InteriorVisualUtils.make_emissive_mat(Color(0.04, 0.18, 0.30), Color(0.14, 0.70, 0.96), 1.30))
 	var con_specs: Array[Array] = [
 		["cic_aesa_1", Vector3(-2.55, 0.0, -24.15), -0.18],
@@ -1480,16 +1464,10 @@ func _build_comp1_cic() -> void:
 			con.add_child(mp)
 			InteriorVisualUtils.add_box(mp, Vector3(0.0, -0.24, -0.04), Vector3(0.08, 0.24, 0.08), m_dark, false, false)
 			InteriorVisualUtils.add_box(mp, Vector3(0.0, 0.0, 0.0), Vector3(0.80, 0.50, 0.05), m_dark, false, false)
-			if side < 0.0 and radar_tex != null:
-				var cmat := StandardMaterial3D.new()
-				cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-				cmat.albedo_color = Color.WHITE
-				cmat.albedo_texture = radar_tex
-				cmat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-				_screen_mats.append(cmat)
+			if side < 0.0 and _radar_mat != null:
 				var cqm := QuadMesh.new()
 				cqm.size = Vector2(0.73, 0.43)
-				cqm.material = cmat
+				cqm.material = _radar_mat
 				var cmi := MeshInstance3D.new()
 				cmi.set_meta("no_batch", true)
 				cmi.mesh = cqm
@@ -1642,25 +1620,18 @@ func _build_cic_live_wall_screens(cic: Node3D) -> void:
 	vp.add_child(cam)
 	_live_cam = cam
 
-	# B. Procedural 2D 5P-20K Poliment AESA / C4ISR Display SubViewport (384x240 @ 4 Hz, disable_3d=true)
-	var rvp := SubViewport.new()
-	rvp.name = "PolimentAESAViewport"
-	rvp.size = LIVE_FEED_SIZE
-	rvp.disable_3d = true
-	rvp.transparent_bg = false
-	rvp.msaa_2d = Viewport.MSAA_DISABLED
-	rvp.msaa_3d = Viewport.MSAA_DISABLED
-	rvp.positional_shadow_atlas_size = 0
-	rvp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
-	rvp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	_room_root.add_child(rvp)
-	_radar_vp = rvp
-
-	var rcanvas := PolimentAESACanvas.new()
-	rcanvas.name = "PolimentAESACanvas"
-	rcanvas.size = Vector2(float(LIVE_FEED_SIZE.x), float(LIVE_FEED_SIZE.y))
-	rvp.add_child(rcanvas)
-	_radar_canvas = rcanvas
+	# B. Pure CPU 384x240 5P-20K Poliment AESA / C4ISR Display (0 SubViewport -> -10 MB Metal RT VRAM!)
+	_radar_bg = _build_poliment_radar_bg()
+	_radar_img = Image.create(RADAR_W, RADAR_H, false, Image.FORMAT_RGBA8)
+	_radar_img.copy_from(_radar_bg)
+	_radar_tex = ImageTexture.create_from_image(_radar_img)
+	var rad_mat := StandardMaterial3D.new()
+	rad_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rad_mat.albedo_color = Color.WHITE
+	rad_mat.albedo_texture = _radar_tex
+	rad_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_radar_mat = rad_mat
+	_screen_mats.append(rad_mat)
 
 	var wall_z := Z_BOW + 0.18
 	var scr_w := 3.30
@@ -1731,7 +1702,7 @@ func _build_cic_live_wall_screens(cic: Node3D) -> void:
 	live_root.add_child(ftr)
 	_wall_footer_label = ftr
 
-	# Right Wall Screen: Procedural 2D 5P-20K Poliment AESA / C4ISR Tactical Display
+	# Right Wall Screen: Pure CPU 384x240 5P-20K Poliment AESA / C4ISR Tactical Display (shared _radar_mat!)
 	var rad_root := Node3D.new()
 	rad_root.name = "CICPolimentAESAScreen"
 	rad_root.position = Vector3(1.92, 1.88, wall_z)
@@ -1742,16 +1713,9 @@ func _build_cic_live_wall_screens(cic: Node3D) -> void:
 	InteriorVisualUtils.add_box(rad_root, Vector3(0.0, -scr_h * 0.5 - 0.09, 0.02), Vector3(scr_w + 0.24, 0.11, 0.07), _m_rib_steel, false, false)
 	InteriorVisualUtils.add_box(rad_root, Vector3(0.0,  scr_h * 0.5 + 0.09, 0.062), Vector3(scr_w * 0.72, 0.03, 0.015), _m_cyan_glow, false, false)
 
-	var rad_mat := StandardMaterial3D.new()
-	rad_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	rad_mat.albedo_color = Color.WHITE
-	rad_mat.albedo_texture = rvp.get_texture()
-	rad_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	_screen_mats.append(rad_mat)
-
 	var rqm := QuadMesh.new()
 	rqm.size = Vector2(scr_w, scr_h)
-	rqm.material = rad_mat
+	rqm.material = _radar_mat
 	var rad_mi := MeshInstance3D.new()
 	rad_mi.name = "CICPolimentAESAMesh"
 	rad_mi.set_meta("no_batch", true)
@@ -2546,6 +2510,8 @@ func _spawn_six_living_crew() -> void:
 				0.0,
 				float(sp["seat_h"])
 			)
+		var crew_pos: Vector3 = sp["pos"] as Vector3
+		var crew_comp: int = 0 if crew_pos.z < -13.5 else (1 if crew_pos.z < -1.0 else (2 if crew_pos.z < 12.0 else 3))
 		_crew_entries.append({
 			"role": role_id,
 			"node": npc_node,
@@ -2553,6 +2519,7 @@ func _spawn_six_living_crew() -> void:
 			"pose": str(sp["pose"]),
 			"seat_h": float(sp["seat_h"]),
 			"phase": float(sp["phase"]),
+			"comp_idx": crew_comp,
 		})
 
 
@@ -2788,35 +2755,83 @@ func _sync_live_feed(_force: bool) -> void:
 		_wall_status_dot_mat.emission_energy_multiplier = pulse
 
 
+func _build_poliment_radar_bg() -> Image:
+	var img := Image.create(RADAR_W, RADAR_H, false, Image.FORMAT_RGBA8)
+	var bg := Color(0.012, 0.036, 0.078, 1.0)
+	var cyan := Color(0.24, 0.92, 1.0, 1.0)
+	var ring_c := Color(0.10, 0.36, 0.54, 1.0)
+	var spoke_c := Color(0.06, 0.22, 0.36, 1.0)
+	var green := Color(0.20, 1.0, 0.54, 1.0)
+	img.fill(bg)
+
+	# Left circular 5P-20K Poliment AESA 360-deg radar scope (center 114, 128, max_r 86)
+	var cx := 114
+	var cy := 128
+	var max_r := 86
+	for si: int in range(8):
+		var a := (float(si) / 8.0) * TAU
+		_r_draw_line(img, cx, cy, cx + int(round(cos(a) * float(max_r))), cy + int(round(sin(a) * float(max_r))), spoke_c, 1)
+	for rr: int in [22, 43, 64, 86]:
+		_r_draw_circle_outline(img, cx, cy, rr, ring_c)
+
+	# Top Header Bar
+	img.fill_rect(Rect2i(0, 0, RADAR_W, 24), Color(0.02, 0.10, 0.22, 1.0))
+	_r_draw_text_5x7(img, "5P-20K POLIMENT AESA · HQ-179 C4ISR", 8, 9, cyan)
+
+	# Right Telemetry & 48-Cell VLS Summary Column
+	var rx := 212
+	var rw := RADAR_W - rx - 8
+	img.fill_rect(Rect2i(rx, 30, rw, RADAR_H - 38), Color(0.018, 0.072, 0.145, 1.0))
+	_r_draw_rect_outline(img, rx, 30, rw, RADAR_H - 38, Color(0.14, 0.54, 0.72, 1.0), 1)
+	img.fill_rect(Rect2i(rx + 6, 86, rw - 12, 1), Color(0.12, 0.44, 0.62, 1.0))
+	img.fill_rect(Rect2i(rx + 6, 158, rw - 12, 1), Color(0.12, 0.44, 0.62, 1.0))
+	_r_draw_text_5x7(img, "POLIMENT AESA 3.6 KM", rx + 7, 186, cyan)
+	_r_draw_text_5x7(img, "CODAG M55R · SSCD 24/7", rx + 7, 204, green)
+
+	_r_draw_rect_outline(img, 1, 1, RADAR_W - 2, RADAR_H - 2, cyan, 2)
+	return img
+
+
 func _sync_radar_display() -> void:
 	if _live_feed_paused or not is_inside_tree():
 		return
-	if _radar_vp == null or _radar_canvas == null:
-		return
-	if not is_instance_valid(_radar_vp) or not is_instance_valid(_radar_canvas):
+	if _radar_tex == null or _radar_img == null or _radar_bg == null:
 		return
 
-	var rc := _radar_canvas as PolimentAESACanvas
-	if rc == null:
-		return
+	_radar_img.copy_from(_radar_bg)
+	var cyan := Color(0.24, 0.92, 1.0, 1.0)
+	var green := Color(0.20, 1.0, 0.54, 1.0)
+	var amber := Color(1.0, 0.80, 0.26, 1.0)
+	var red := Color(1.0, 0.30, 0.24, 1.0)
+	var txt_w := Color(0.88, 0.96, 1.0, 1.0)
 
-	rc.sweep_rad = fposmod(_anim_time * 1.55, TAU)
-	rc.ship_xz = Vector2(_cached_ship_pos.x, _cached_ship_pos.z)
-	rc.ship_hdg_deg = _cached_heading_deg
-	rc.speed_kts = _cached_speed_kts
-	rc.eot_label = _cached_eot_label
-	rc.ukc_m = _cached_ukc_m
-	rc.ammo_oniks = _cached_ammo_oniks
-	rc.ammo_kalibr = _cached_ammo_kalibr
-	rc.ammo_9m96e2 = _cached_ammo_9m96e2
-	rc.ammo_9m96d = _cached_ammo_9m96d
-	rc.ammo_130mm = _cached_ammo_130mm
-	rc.ammo_ciws = _cached_ammo_ciws
-	rc.ammo_torp = _cached_ammo_torp
-	rc.clock_str = str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
+	var cx := 114
+	var cy := 128
+	var max_r := 86.0
+	var sweep_rad := fposmod(_anim_time * 1.55, TAU)
+	var ship_xz := Vector2(_cached_ship_pos.x, _cached_ship_pos.z)
 
-	rc.friendly_count = 0
-	rc.track_count = 0
+	# 4-face AESA phased-array phosphor sweep
+	for ti: int in range(5):
+		var frac := (1.0 - float(ti) / 5.0) * 0.55
+		var a := sweep_rad - float(ti) * 0.08
+		var tcol := Color(0.04 + cyan.r * frac, 0.14 + cyan.g * frac, 0.22 + cyan.b * frac, 1.0)
+		_r_draw_line(_radar_img, cx, cy, cx + int(round(cos(a) * max_r)), cy + int(round(sin(a) * max_r)), tcol, 1)
+	_r_draw_line(_radar_img, cx, cy, cx + int(round(cos(sweep_rad) * max_r)), cy + int(round(sin(sweep_rad) * max_r)), cyan.lightened(0.35), 2)
+
+	# Own-ship HQ-179 marker + heading vector at PPI center
+	var h_rad := deg_to_rad(_cached_heading_deg)
+	_r_draw_line(_radar_img, cx, cy, cx + int(round(sin(h_rad) * 18.0)), cy - int(round(cos(h_rad) * 18.0)), amber, 2)
+	_r_fill_circle(_radar_img, cx, cy, 4, amber)
+	_r_draw_circle_outline(_radar_img, cx, cy, 8, cyan)
+
+	# Scale 3600m Poliment AESA dome -> max_r
+	var scale_m := max_r / 3600.0
+	var ts_ofs := (Vector2(0.0, -180.0) - ship_xz) * scale_m
+	if ts_ofs.length() <= max_r * 0.92:
+		_r_draw_circle_outline(_radar_img, cx + int(round(ts_ofs.x)), cy + int(round(ts_ofs.y)), 6, Color(0.28, 0.86, 0.56, 1.0))
+
+	# Friendly units & live C4ISR tracks directly from snapshot (zero-alloc)
 	_cached_air_tracks = 0
 	_cached_sea_tracks = 0
 	if _c4isr_ref != null and is_instance_valid(_c4isr_ref) and _c4isr_ref.has_method("get_c4isr_snapshot"):
@@ -2825,21 +2840,26 @@ func _sync_radar_display() -> void:
 			var snap := snap_v as Dictionary
 			var fu_v: Variant = snap.get("friendly_units", [])
 			if fu_v is Array:
+				var f_drawn := 0
 				for uv: Variant in (fu_v as Array):
-					if rc.friendly_count >= rc.friendly_xz.size():
+					if f_drawn >= 20:
 						break
 					if uv is Dictionary:
 						var ud := uv as Dictionary
 						if str(ud.get("id", "")) == "hq179":
 							continue
 						var up: Vector3 = ud.get("pos", Vector3.ZERO) as Vector3
-						rc.friendly_xz[rc.friendly_count] = Vector2(up.x, up.z)
-						rc.friendly_dom[rc.friendly_count] = str(ud.get("domain", "SEA"))
-						rc.friendly_count += 1
+						var ofs := (Vector2(up.x, up.z) - ship_xz) * scale_m
+						if ofs.length() <= max_r * 0.90:
+							var fcol := cyan if str(ud.get("domain", "SEA")) == "AIR" else green
+							_r_fill_circle(_radar_img, cx + int(round(ofs.x)), cy + int(round(ofs.y)), 2, fcol)
+						f_drawn += 1
+
 			var tr_v: Variant = snap.get("active_tracks", [])
 			if tr_v is Array:
+				var t_drawn := 0
 				for tv: Variant in (tr_v as Array):
-					if rc.track_count >= rc.track_xz.size():
+					if t_drawn >= 8:
 						break
 					if tv is Dictionary:
 						var td := tv as Dictionary
@@ -2849,14 +2869,124 @@ func _sync_radar_display() -> void:
 							_cached_air_tracks += 1
 						else:
 							_cached_sea_tracks += 1
-						rc.track_xz[rc.track_count] = Vector2(tp.x, tp.z)
-						rc.track_dom[rc.track_count] = dom
-						rc.track_iff[rc.track_count] = str(td.get("iff", "UNKNOWN"))
-						rc.track_cs[rc.track_count] = str(td.get("callsign", "TRK"))
-						rc.track_count += 1
+						var tofs := (Vector2(tp.x, tp.z) - ship_xz) * scale_m
+						if tofs.length() > max_r * 0.90:
+							tofs = tofs.normalized() * (max_r * 0.90)
+						var tpx := cx + int(round(tofs.x))
+						var tpy := cy + int(round(tofs.y))
+						var iff_s := str(td.get("iff", "UNKNOWN"))
+						var tcol := red if iff_s == "HOSTILE" else (green if iff_s == "CIVIL_SAFE" else amber)
+						if dom == "AIR":
+							_r_draw_diamond_outline(_radar_img, tpx, tpy, 4, tcol)
+						else:
+							_r_draw_rect_outline(_radar_img, tpx - 3, tpy - 3, 7, 7, tcol, 1)
+						_r_draw_text_5x7(_radar_img, str(td.get("callsign", "TRK")).left(7), mini(tpx + 6, 166), clampi(tpy - 3, 28, RADAR_H - 12), tcol)
+						t_drawn += 1
 
-	rc.queue_redraw()
-	_radar_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	# Top right clock
+	var clock_str := str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
+	_r_draw_text_5x7(_radar_img, clock_str, RADAR_W - 42, 9, txt_w)
+
+	# Right Telemetry & 48-Cell VLS Summary Column
+	var rx := 212
+	_r_draw_text_5x7(_radar_img, "TOC DO: %.1f KT" % _cached_speed_kts, rx + 7, 38, txt_w)
+	_r_draw_text_5x7(_radar_img, "HDG:%03.0f · %s" % [_cached_heading_deg, _cached_eot_label.left(8)], rx + 7, 54, cyan)
+	var ukc_col := green if _cached_ukc_m >= 5.0 else (amber if _cached_ukc_m >= 2.2 else red)
+	_r_draw_text_5x7(_radar_img, "UKC   : %.1f M" % _cached_ukc_m, rx + 7, 70, ukc_col)
+
+	var vls_tot := _cached_ammo_oniks + _cached_ammo_kalibr + _cached_ammo_9m96e2 + _cached_ammo_9m96d
+	_r_draw_text_5x7(_radar_img, "VLS 48 ONG: %d/48" % vls_tot, rx + 7, 94, green if vls_tot > 0 else red)
+	_r_draw_text_5x7(_radar_img, "ONIKS %d/8 KAL %d/8" % [_cached_ammo_oniks, _cached_ammo_kalibr], rx + 7, 110, amber)
+	_r_draw_text_5x7(_radar_img, "E2 %d/16 96D %d/16" % [_cached_ammo_9m96e2, _cached_ammo_9m96d], rx + 7, 126, cyan)
+	_r_draw_text_5x7(_radar_img, "130:%d CIWS:%d NL:%d" % [_cached_ammo_130mm, _cached_ammo_ciws, _cached_ammo_torp], rx + 7, 142, txt_w)
+
+	var tr_col := red if (_cached_air_tracks + _cached_sea_tracks) > 0 else green
+	_r_draw_text_5x7(_radar_img, "C4ISR: %d AIR %d SEA" % [_cached_air_tracks, _cached_sea_tracks], rx + 7, 168, tr_col)
+
+	_radar_tex.update(_radar_img)
+
+
+static func _r_put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+		img.set_pixel(x, y, col)
+
+
+static func _r_fill_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var r2 := r * r
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy <= r2:
+				_r_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _r_draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var steps := clampi(r * 4, 24, 120)
+	for i in range(steps):
+		var a := float(i) * (TAU / float(steps))
+		_r_put_px(img, cx + int(round(cos(a) * float(r))), cy + int(round(sin(a) * float(r))), col)
+
+
+static func _r_draw_diamond_outline(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	_r_draw_line(img, cx, cy - r, cx + r, cy, col, 1)
+	_r_draw_line(img, cx + r, cy, cx, cy + r, col, 1)
+	_r_draw_line(img, cx, cy + r, cx - r, cy, col, 1)
+	_r_draw_line(img, cx - r, cy, cx, cy - r, col, 1)
+
+
+static func _r_draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color, thick: int = 1) -> void:
+	img.fill_rect(Rect2i(x, y, w, thick), col)
+	img.fill_rect(Rect2i(x, y + h - thick, w, thick), col)
+	img.fill_rect(Rect2i(x, y, thick, h), col)
+	img.fill_rect(Rect2i(x + w - thick, y, thick, h), col)
+
+
+static func _r_draw_line(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color, thick: int = 1) -> void:
+	var dx := absi(x1 - x0)
+	var dy := absi(y1 - y0)
+	var sx := 1 if x0 < x1 else -1
+	var sy := 1 if y0 < y1 else -1
+	var err := dx - dy
+	var cx := x0
+	var cy := y0
+	var steps := 0
+	var max_steps := dx + dy + 2
+	while steps < max_steps:
+		_r_put_px(img, cx, cy, col)
+		if thick > 1:
+			_r_put_px(img, cx + 1, cy, col)
+			_r_put_px(img, cx, cy + 1, col)
+		if cx == x1 and cy == y1:
+			break
+		var e2 := err * 2
+		if e2 > -dy:
+			err -= dy
+			cx += sx
+		if e2 < dx:
+			err += dx
+			cy += sy
+		steps += 1
+
+
+static func _r_draw_text_5x7(img: Image, raw_text: String, x0: int, y0: int, col: Color) -> void:
+	var cx := x0
+	var up := raw_text.to_upper()
+	var n := up.length()
+	for i in range(n):
+		var ch := up.substr(i, 1)
+		if ch == " ":
+			cx += 4
+			continue
+		var rows_v: Variant = RADAR_FONT_5X7.get(ch, null)
+		if rows_v is Array:
+			var rows := rows_v as Array
+			for r in range(7):
+				var bits: int = int(rows[r])
+				if bits == 0:
+					continue
+				for c in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						_r_put_px(img, cx + c, y0 + r, col)
+		cx += 6
 
 
 # ==============================================================================

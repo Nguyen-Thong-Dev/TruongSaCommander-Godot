@@ -113,7 +113,7 @@ static func spawn_ec225(parent: Node3D, livery_id: String = "sar_island") -> Dic
 	body_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body_mi.visibility_range_end = 2400.0
 	body_mi.visibility_range_end_margin = 160.0
-	body_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	body_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(body_mi)
 
 	# 2. Panoramic Transparent Cockpit Windshield + Oval Cabin Windows (1 DC)
@@ -123,7 +123,7 @@ static func spawn_ec225(parent: Node3D, livery_id: String = "sar_island") -> Dic
 	glass_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	glass_mi.visibility_range_end = 750.0
 	glass_mi.visibility_range_end_margin = 60.0
-	glass_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	glass_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(glass_mi)
 
 	# 3. Softly Emissive Cockpit MFD Avionics Panels (1 DC, culled cleanly > 45m -> 0 DC far!)
@@ -133,7 +133,7 @@ static func spawn_ec225(parent: Node3D, livery_id: String = "sar_island") -> Dic
 	av_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	av_mi.visibility_range_end = 45.0
 	av_mi.visibility_range_end_margin = 6.0
-	av_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	av_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(av_mi)
 
 	# 4. 5-Blade Spheriflex Main Rotor Hub (1 DC)

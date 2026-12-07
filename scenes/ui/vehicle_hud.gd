@@ -147,6 +147,7 @@ var _style_pressed: StyleBoxFlat = null
 var _style_depth_normal: StyleBoxFlat = null
 var _style_depth_caution: StyleBoxFlat = null
 var _style_depth_danger: StyleBoxFlat = null
+var _last_hoist_state: int = -1
 
 
 func _ready() -> void:
@@ -675,18 +676,23 @@ func _sync_steer_state() -> void:
 	)
 
 
+func _set_btn_style(btn: Button, style: StyleBox) -> void:
+	if btn == null or btn.get_theme_stylebox("normal") == style:
+		return
+	btn.add_theme_stylebox_override("normal", style)
+	btn.add_theme_stylebox_override("hover", style)
+
+
 func _set_steer_state(left_on: bool, right_on: bool) -> void:
 	_steer_left_held = left_on
 	_steer_right_held = right_on
 	if _btn_steer_left != null:
 		var st_l := _style_steer_active if _steer_left_held else _style_steer
-		_btn_steer_left.add_theme_stylebox_override("normal", st_l)
-		_btn_steer_left.add_theme_stylebox_override("hover", st_l)
+		_set_btn_style(_btn_steer_left, st_l)
 		_btn_steer_left.modulate = Color(1.16, 1.24, 1.28, 1.0) if _steer_left_held else Color.WHITE
 	if _btn_steer_right != null:
 		var st_r := _style_steer_active if _steer_right_held else _style_steer
-		_btn_steer_right.add_theme_stylebox_override("normal", st_r)
-		_btn_steer_right.add_theme_stylebox_override("hover", st_r)
+		_set_btn_style(_btn_steer_right, st_r)
 		_btn_steer_right.modulate = Color(1.16, 1.24, 1.28, 1.0) if _steer_right_held else Color.WHITE
 	# Raw direction: -1.0 = Left, +1.0 = Right.
 	# VehicleBody3D ("jeep" & "truck") expects +1.0 Left / -1.0 Right; boats expect -1.0 Left / +1.0 Right!
@@ -750,15 +756,15 @@ func _detect_vehicle_kind() -> void:
 	if _ico_vehicle != null:
 		match _vehicle_kind:
 			"truck":
-				_ico_vehicle.texture = UIIcons.get_icon("truck", Color(0.86, 0.94, 0.44))
+				UIIcons.set_icon_rect(_ico_vehicle, "truck", Color(0.86, 0.94, 0.44))
 			"cq":
-				_ico_vehicle.texture = UIIcons.get_icon("boat", Color(0.38, 0.96, 0.72))
+				UIIcons.set_icon_rect(_ico_vehicle, "boat", Color(0.38, 0.96, 0.72))
 			"rhib":
-				_ico_vehicle.texture = UIIcons.get_icon("boat", Color(1.0, 0.56, 0.24))
+				UIIcons.set_icon_rect(_ico_vehicle, "boat", Color(1.0, 0.56, 0.24))
 			"heli":
-				_ico_vehicle.texture = UIIcons.get_icon("helicopter", Color(1.0, 0.80, 0.34))
+				UIIcons.set_icon_rect(_ico_vehicle, "helicopter", Color(1.0, 0.80, 0.34))
 			_:
-				_ico_vehicle.texture = UIIcons.get_icon("jeep", Color(0.76, 0.96, 0.42))
+				UIIcons.set_icon_rect(_ico_vehicle, "jeep", Color(0.76, 0.96, 0.42))
 	var show_drive_ctrls := (_vehicle_kind == "jeep" or _vehicle_kind == "truck" or _vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	var is_marine := (_vehicle_kind == "cq" or _vehicle_kind == "rhib")
 	var is_truck := (_vehicle_kind == "truck")
@@ -933,8 +939,7 @@ func _sync_truck_logistics_ui(vpos: Vector3, relayout_on_change: bool = true) ->
 			_btn_cargo_op.text = resolved_lbl
 		if vis_changed:
 			var cst := _style_gold if show_cargo_btn else _style_btn
-			_btn_cargo_op.add_theme_stylebox_override("normal", cst)
-			_btn_cargo_op.add_theme_stylebox_override("hover", cst)
+			_set_btn_style(_btn_cargo_op, cst)
 			if relayout_on_change:
 				_apply_responsive_layout()
 
@@ -968,7 +973,7 @@ func _sync_truck_logistics_ui(vpos: Vector3, relayout_on_change: bool = true) ->
 			if st != null:
 				_cargo_status_pill.add_theme_stylebox_override("panel", st)
 			if _ico_cargo_status != null:
-				_ico_cargo_status.texture = UIIcons.get_icon("warehouse", col)
+				UIIcons.set_icon_rect(_ico_cargo_status, "warehouse", col)
 
 
 func _sync_rhib_hoist_button(relayout_on_change: bool = true) -> void:
@@ -977,12 +982,14 @@ func _sync_rhib_hoist_button(relayout_on_change: bool = true) -> void:
 	var can_hoist := false
 	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("can_hoist_now"):
 		can_hoist = bool(_active_vehicle.call("can_hoist_now"))
+	var h_state := 1 if can_hoist else 0
 	var vis_changed := (_btn_hoist.visible != can_hoist)
+	if not vis_changed and _last_hoist_state == h_state:
+		return
+	_last_hoist_state = h_state
 	_btn_hoist.visible = can_hoist
 	_btn_hoist.disabled = not can_hoist
-	var hst := _style_gold if can_hoist else _style_btn
-	_btn_hoist.add_theme_stylebox_override("normal", hst)
-	_btn_hoist.add_theme_stylebox_override("hover", hst)
+	_set_btn_style(_btn_hoist, _style_gold if can_hoist else _style_btn)
 	if vis_changed and relayout_on_change:
 		_apply_responsive_layout()
 
@@ -1102,15 +1109,17 @@ func _refresh_telemetry() -> void:
 			_steer_indicator.set_steer_norm(cq_steer, 28.0, "BÁNH LÁI")
 		if _btn_gps_auto != null and is_instance_valid(_btn_gps_auto):
 			var gps_pinned := GameState != null and bool(GameState.gps_active)
-			_btn_gps_auto.text = ("Dừng" if _is_super_compact else "Dừng GPS") if is_gps else ("GPS" if _is_super_compact else "Chạy GPS")
+			var g_txt := ("Dừng" if _is_super_compact else "Dừng GPS") if is_gps else ("GPS" if _is_super_compact else "Chạy GPS")
+			if _btn_gps_auto.text != g_txt:
+				_btn_gps_auto.text = g_txt
 			var gst := _style_gold if is_gps else (_style_active_cyan if gps_pinned else _style_btn)
-			_btn_gps_auto.add_theme_stylebox_override("normal", gst)
-			_btn_gps_auto.add_theme_stylebox_override("hover", gst)
+			_set_btn_style(_btn_gps_auto, gst)
 		if _btn_dock_port != null and is_instance_valid(_btn_dock_port):
-			_btn_dock_port.text = ("Neo..." if _is_super_compact else "Đang Neo") if is_dock else ("Neo" if _is_super_compact else "Neo Cảng")
+			var d_txt := ("Neo..." if _is_super_compact else "Đang Neo") if is_dock else ("Neo" if _is_super_compact else "Neo Cảng")
+			if _btn_dock_port.text != d_txt:
+				_btn_dock_port.text = d_txt
 			var dst := _style_gold if is_dock else _style_btn
-			_btn_dock_port.add_theme_stylebox_override("normal", dst)
-			_btn_dock_port.add_theme_stylebox_override("hover", dst)
+			_set_btn_style(_btn_dock_port, dst)
 		_refresh_marine_depth_ukc(0.8, vpos)
 	elif _vehicle_kind == "rhib":
 		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
@@ -1133,10 +1142,11 @@ func _refresh_telemetry() -> void:
 			_steer_indicator.set_steer_norm(rhib_steer, 28.0, "BÁNH LÁI")
 		if _btn_gps_auto != null and is_instance_valid(_btn_gps_auto):
 			var gps_pinned := GameState != null and bool(GameState.gps_active)
-			_btn_gps_auto.text = ("Dừng" if _is_super_compact else "Dừng GPS") if is_gps else ("GPS" if _is_super_compact else "Chạy GPS")
+			var g_txt := ("Dừng" if _is_super_compact else "Dừng GPS") if is_gps else ("GPS" if _is_super_compact else "Chạy GPS")
+			if _btn_gps_auto.text != g_txt:
+				_btn_gps_auto.text = g_txt
 			var gst := _style_gold if is_gps else (_style_active_cyan if gps_pinned else _style_btn)
-			_btn_gps_auto.add_theme_stylebox_override("normal", gst)
-			_btn_gps_auto.add_theme_stylebox_override("hover", gst)
+			_set_btn_style(_btn_gps_auto, gst)
 		_sync_rhib_hoist_button(true)
 		_refresh_marine_depth_ukc(0.7, vpos)
 	elif _vehicle_kind == "heli":

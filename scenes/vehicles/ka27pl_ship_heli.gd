@@ -55,6 +55,8 @@ var _missile_sim: Node = null
 var _state: String = "hangar_stowed"
 var _state_timer: float = 0.0
 var _anim_t: float = 0.0
+var _idle_phys_accum: float = 0.0
+var _idle_proc_accum: float = 0.0
 
 # Spotting, Auto-Launch/Stow, Taxi & Articulated Blade Fold State
 var _auto_launch_after_spot: bool = false
@@ -565,6 +567,8 @@ func reset_for_session() -> void:
 	_sync_parked_visuals()
 	if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
 		_rotor_audio_3d.volume_db = -68.0
+		if _rotor_audio_3d.playing:
+			_rotor_audio_3d.stop()
 
 
 # ==============================================================================
@@ -574,6 +578,21 @@ func _physics_process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	if dt <= 0.0:
 		return
+	if _state == "hangar_stowed" and _rotor_rpm <= 0.001 and not _torp_active:
+		var in_interior := (InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active())
+		var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+		var is_far := (cam != null and is_instance_valid(cam) and cam.global_position.distance_squared_to(global_position) > 350.0 * 350.0)
+		if in_interior or is_far:
+			_idle_phys_accum += dt
+			if _idle_phys_accum < 0.25:
+				return
+			_idle_phys_accum = 0.0
+		else:
+			_idle_phys_accum = 0.0
+		_has_prev_pad_pos = false
+		_snap_to_ship_local(_hangar_stow_local)
+		return
+	_idle_phys_accum = 0.0
 	# Sample real stern helideck world velocity on 60 Hz physics ticks (captures omega x 57m yaw swing + wave heave!)
 	var pad_xf := _get_ship_local_world_xform(_helideck_pad_local)
 	var pad_pos := pad_xf.origin
@@ -597,6 +616,20 @@ func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	if dt <= 0.0:
 		return
+	if _state == "hangar_stowed" and _rotor_rpm <= 0.001 and not _torp_active:
+		_idle_proc_accum += dt
+		if _idle_proc_accum < 0.50:
+			return
+		dt = _idle_proc_accum
+		_idle_proc_accum = 0.0
+		_anim_t += dt
+		_state_timer += dt
+		if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d) and _rotor_audio_3d.playing:
+			_rotor_audio_3d.stop()
+		if _asw_fx_mi != null and is_instance_valid(_asw_fx_mi) and _asw_fx_mi.visible:
+			_clear_asw_fx_immediate()
+		return
+	_idle_proc_accum = 0.0
 	_anim_t += dt
 	_state_timer += dt
 
@@ -1172,9 +1205,17 @@ func _update_coaxial_rotors_lights_and_audio(dt: float) -> void:
 		var cam := get_viewport().get_camera_3d()
 		var underwater := (cam != null and cam.global_position.y < -1.2)
 		var in_interior := (_interior_mgr != null and _interior_mgr.has_method("is_in_interior") and bool(_interior_mgr.call("is_in_interior")))
-		if underwater or in_interior or _rotor_rpm < 0.04:
-			_rotor_audio_3d.volume_db = lerpf(_rotor_audio_3d.volume_db, -68.0, clampf(dt * 6.0, 0.0, 1.0))
+		var should_silence := underwater or in_interior or _state == "hangar_stowed" or _rotor_rpm < 0.04
+		if should_silence:
+			if _rotor_audio_3d.playing:
+				_rotor_audio_3d.volume_db = lerpf(_rotor_audio_3d.volume_db, -68.0, clampf(dt * 6.0, 0.0, 1.0))
+				if _rotor_audio_3d.volume_db <= -55.0 or (_state == "hangar_stowed" and _rotor_rpm < 0.01):
+					_rotor_audio_3d.volume_db = -68.0
+					_rotor_audio_3d.stop()
 		else:
+			if not _rotor_audio_3d.playing:
+				_rotor_audio_3d.volume_db = -52.0
+				_rotor_audio_3d.play()
 			var target_db := clampf(-24.0 + _rotor_rpm * 15.0, -45.0, -8.0)
 			_rotor_audio_3d.volume_db = lerpf(_rotor_audio_3d.volume_db, target_db, clampf(dt * 4.5, 0.0, 1.0))
 			_rotor_audio_3d.pitch_scale = clampf(0.56 + _rotor_rpm * 0.66, 0.50, 1.30)
@@ -1440,8 +1481,7 @@ func _setup_rotor_audio() -> void:
 	_rotor_audio_3d.max_distance = 340.0
 	_rotor_audio_3d.volume_db = -68.0
 	add_child(_rotor_audio_3d)
-	if not _is_headless:
-		_rotor_audio_3d.play()
+	# Idle voice stays stopped until spin-up/flight (zero idle mixer voices on Metal iOS)
 
 
 func _gen_coaxial_rotor_loop(duration: float) -> AudioStreamWAV:

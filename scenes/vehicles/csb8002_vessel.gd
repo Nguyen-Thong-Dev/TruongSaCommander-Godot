@@ -133,6 +133,7 @@ var _deck_crew_group: Node3D = null
 var _underwater_drive_group: Node3D = null
 var _berth_mooring_root: Node3D = null
 var _lod_vis_accum: float = 0.0
+var _idle_phys_accum: float = 0.0
 var _turret_76mm_root: Node3D = null
 var _turret_76mm_yaw: Node3D = null
 var _turret_76mm_pitch: Node3D = null
@@ -1553,10 +1554,7 @@ func _build_weapon_audio() -> void:
 	_engine_room_player.stream = _wav_engine_room
 	_engine_room_player.volume_db = -68.0
 	add_child(_engine_room_player)
-
-	if not _is_headless:
-		_water_jet_player.play()
-		_engine_room_player.play()
+	# Keep idle looping voices stopped until water cannons or engine room are active (zero idle mixer voices!)
 
 
 func _gen_engine_room_mtu_loop(duration: float) -> AudioStreamWAV:
@@ -1806,8 +1804,44 @@ func _unhandled_key_input(event: InputEvent) -> void:
 # ==============================================================================
 # PHYSICS & VISUAL LOOP
 # ==============================================================================
+func _has_active_weapons_or_cooldowns() -> bool:
+	if _gun76_cooldown > 0.0 or _fire_cooldown > 0.0 or _firing_burst_remaining > 0:
+		return true
+	if _gun76_flash_timer > 0.0 or _flash_left_timer > 0.0 or _flash_right_timer > 0.0:
+		return true
+	for pool in [_shell76_pool, _splash76_pool, _tracer_pool, _splash_pool]:
+		for item in pool:
+			if bool(item.get("active", false)):
+				return true
+	return false
+
+
 func _physics_process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
+	if not _is_controlling and not autopilot_mission and not _drone_remote_paused and _is_moored_at_berth and not _wc_active_l and not _wc_active_r and not _has_active_weapons_or_cooldowns():
+		var sar_active := (_sar_heli != null and is_instance_valid(_sar_heli) and _sar_heli.is_taking_off_or_landing())
+		if not sar_active:
+			var in_other_interior := (
+				InteriorManager != null
+				and InteriorManager.is_in_interior()
+				and InteriorManager.current_building_id != "commander_home"
+				and not InteriorManager.is_external_uav_pilot_view_active()
+			)
+			var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+			var is_far := (cam != null and is_instance_valid(cam) and cam.global_position.distance_squared_to(global_position) > 1200.0 * 1200.0)
+			if in_other_interior or is_far:
+				_idle_phys_accum += dt
+				if _idle_phys_accum < 0.45:
+					return
+				_anim_t += _idle_phys_accum
+				_idle_phys_accum = 0.0
+				_sync_lod_visibility()
+				if _water_jet_player != null and is_instance_valid(_water_jet_player) and _water_jet_player.playing:
+					_water_jet_player.stop()
+				if _engine_room_player != null and is_instance_valid(_engine_room_player) and _engine_room_player.playing:
+					_engine_room_player.stop()
+				return
+	_idle_phys_accum = 0.0
 	_anim_t += dt
 
 	var throttle := 0.0
@@ -1902,6 +1936,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if not _wc_active_l and not _wc_active_r:
+		if (_wc_mi_l == null or not _wc_mi_l.visible) and (_wc_mi_r == null or not _wc_mi_r.visible):
+			return
 	var dt := minf(delta, 0.05)
 	_update_water_cannon_ribbons(dt)
 
@@ -3637,16 +3674,35 @@ func _update_weapons_and_aim(dt: float) -> void:
 		ring_mi.scale = Vector3(ring_s, 1.0, ring_s)
 		smat.albedo_color.a = clampf((1.0 - u) * 0.94, 0.0, 0.94)
 
-	# 7. Water Cannon Pressurized Audio Loop & Engine Room MTU Diesel Warmth Boost
+	# 7. Water Cannon Pressurized Audio Loop & Engine Room MTU Diesel Warmth Boost (stopped when silent!)
 	if _water_jet_player != null and is_instance_valid(_water_jet_player) and not _is_headless:
-		var wc_db := -11.5 if (_wc_active_l and _wc_active_r) else (-14.5 if (_wc_active_l or _wc_active_r) else -68.0)
-		_water_jet_player.volume_db = lerpf(_water_jet_player.volume_db, wc_db, clampf(dt * 7.0, 0.0, 1.0))
+		var wc_on := _wc_active_l or _wc_active_r
+		var wc_db := -11.5 if (_wc_active_l and _wc_active_r) else (-14.5 if wc_on else -68.0)
+		if wc_on:
+			if not _water_jet_player.playing:
+				_water_jet_player.volume_db = -52.0
+				_water_jet_player.play()
+			_water_jet_player.volume_db = lerpf(_water_jet_player.volume_db, wc_db, clampf(dt * 7.0, 0.0, 1.0))
+		elif _water_jet_player.playing:
+			_water_jet_player.volume_db = lerpf(_water_jet_player.volume_db, -68.0, clampf(dt * 7.0, 0.0, 1.0))
+			if _water_jet_player.volume_db <= -55.0:
+				_water_jet_player.volume_db = -68.0
+				_water_jet_player.stop()
 
 	if _engine_room_player != null and is_instance_valid(_engine_room_player) and not _is_headless:
 		var spd_n := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
-		var er_target_db := lerpf(-15.5, -9.5, sqrt(spd_n)) if _in_engine_room else -68.0
-		_engine_room_player.volume_db = lerpf(_engine_room_player.volume_db, er_target_db, clampf(dt * 4.5, 0.0, 1.0))
-		_engine_room_player.pitch_scale = lerpf(_engine_room_player.pitch_scale, lerpf(0.84, 1.24, spd_n), clampf(dt * 4.0, 0.0, 1.0))
+		if _in_engine_room:
+			var er_target_db := lerpf(-15.5, -9.5, sqrt(spd_n))
+			if not _engine_room_player.playing:
+				_engine_room_player.volume_db = -52.0
+				_engine_room_player.play()
+			_engine_room_player.volume_db = lerpf(_engine_room_player.volume_db, er_target_db, clampf(dt * 4.5, 0.0, 1.0))
+			_engine_room_player.pitch_scale = lerpf(_engine_room_player.pitch_scale, lerpf(0.84, 1.24, spd_n), clampf(dt * 4.0, 0.0, 1.0))
+		elif _engine_room_player.playing:
+			_engine_room_player.volume_db = lerpf(_engine_room_player.volume_db, -68.0, clampf(dt * 4.5, 0.0, 1.0))
+			if _engine_room_player.volume_db <= -55.0:
+				_engine_room_player.volume_db = -68.0
+				_engine_room_player.stop()
 
 
 func fire_76mm() -> bool:
@@ -4177,11 +4233,17 @@ func _update_crew_animations(dt: float) -> void:
 
 	for i in range(_crew_rigs.size()):
 		var entry: Dictionary = _crew_rigs[i]
+		var role := str(entry.get("role", ""))
+		var is_lower_role := (role == "cic_officer" or role == "medic")
+		if is_lower_role:
+			if not lower_vis:
+				continue
+		elif not deck_vis:
+			continue
 		var rig_v: Variant = entry.get("rig")
 		if not (rig_v is Dictionary) or (rig_v as Dictionary).is_empty():
 			continue
 		var rig := rig_v as Dictionary
-		var role := str(entry.get("role", ""))
 		var seated := bool(entry.get("seated", false))
 		var t_off := _anim_t + float(i) * 1.17
 

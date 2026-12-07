@@ -25,7 +25,10 @@ const HULL_W: float = 4.80
 const HULL_H: float = 2.90
 const Z_BOW: float = 25.20
 const Z_STERN: float = -26.40
-const SCREEN_REDRAW_INTERVAL: float = 0.10 # ~10 Hz Metal throttle
+const SCREEN_REDRAW_INTERVAL: float = 0.20 # 5 Hz pure CPU ImageTexture Sonar redraw (0 SubViewport!)
+const CIC_W: int = 512
+const CIC_H: int = 256
+const CULL_SYNC_INTERVAL: float = 0.12
 
 const BULKHEAD_Z: Array[float] = [15.5, 4.5, -5.5, -15.5]
 const BULKHEAD_LABELS: Array[String] = [
@@ -35,6 +38,56 @@ const BULKHEAD_LABELS: Array[String] = [
 	"Bếp Tàu Ngầm <-> Khoang Máy Diesel-Điện",
 ]
 
+const FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	",": [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"+": [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+	"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+	"[": [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+	"]": [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+	"%": [0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13],
+	"=": [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+}
+
 var _building_id: String = "submarine_interior"
 var _building_name: String = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội"
 var _spawn_point: Marker3D = null
@@ -43,8 +96,21 @@ var _interactables: Array[Dictionary] = []
 
 var _game_state: Node = null
 var _sub_node: Node = null
-var _cic_vp: SubViewport = null
-var _cic_canvas: Control = null
+var _player_ref: Node3D = null
+
+# Pure CPU 512x256 ImageTexture CIC Sonar Display (0 SubViewport -> -10 MB VRAM!)
+var _cic_bg: Image = null
+var _cic_img: Image = null
+var _cic_tex: ImageTexture = null
+var _cic_scr_mat: StandardMaterial3D = null
+var _cic_screen_mesh: MeshInstance3D = null
+var _live_feed_paused: bool = false
+
+# Compartment Z-Based Light Culling (5 compartments, <= 1 active shadow light at a time!)
+var _comp_lights: Array[OmniLight3D] = []
+var _active_comp_idx: int = -1
+var _cull_accum: float = 0.0
+
 var _pulse_amber_mat: StandardMaterial3D = null
 var _steam_puffs: Array[MeshInstance3D] = []
 var _steam_base_pos: Vector3 = Vector3(-1.82, 1.24, -9.55)
@@ -97,60 +163,6 @@ var _m_chart_top: StandardMaterial3D = null
 var _m_steam_mat: StandardMaterial3D = null
 
 
-class SubCICSonarCanvas extends Control:
-	var clock_str: String = "06:45"
-	var sub_pos: Vector2 = Vector2(68.0, 16.5)
-	var sub_depth: float = 0.0
-	var sweep_t: float = 0.0
-
-	func _draw() -> void:
-		var font := ThemeDB.fallback_font
-		var sz := size
-		draw_rect(Rect2(Vector2.ZERO, sz), Color(0.015, 0.055, 0.085))
-		draw_rect(Rect2(4, 4, sz.x - 8, sz.y - 8), Color(0.16, 0.72, 0.82), false, 2.0)
-
-		draw_rect(Rect2(8, 8, sz.x - 16, 30), Color(0.04, 0.18, 0.26))
-		draw_string(font, Vector2(16, 28), "KILO 636 · HQ-182 HA NOI · CIC SONAR MGK-400EM", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.42, 0.96, 0.92))
-		draw_string(font, Vector2(sz.x - 62, 28), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.92, 0.50))
-
-		# Radial PPI Sonar Scope (left panel)
-		var sc := Vector2(118.0, 144.0)
-		var sr := 78.0
-		draw_circle(sc, sr, Color(0.01, 0.085, 0.065))
-		for ri in range(1, 4):
-			draw_arc(sc, sr * (float(ri) / 3.0), 0.0, TAU, 36, Color(0.12, 0.58, 0.42, 0.65), 1.3)
-		draw_line(sc + Vector2(-sr, 0.0), sc + Vector2(sr, 0.0), Color(0.10, 0.44, 0.34, 0.50), 1.0)
-		draw_line(sc + Vector2(0.0, -sr), sc + Vector2(0.0, sr), Color(0.10, 0.44, 0.34, 0.50), 1.0)
-
-		var ang := fposmod(sweep_t * 1.35, TAU)
-		for ti in range(8):
-			var a := ang - float(ti) * 0.065
-			var al := (1.0 - float(ti) / 8.0) * 0.32
-			draw_line(sc, sc + Vector2(cos(a), sin(a)) * sr, Color(0.18, 0.96, 0.62, al), 3.0)
-		draw_line(sc, sc + Vector2(cos(ang), sin(ang)) * sr, Color(0.50, 1.0, 0.80), 2.0)
-
-		# Live contact blips (friendly patrol & surface vessel)
-		draw_circle(sc + Vector2(36.0, -28.0), 4.0, Color(0.28, 1.0, 0.58))
-		draw_circle(sc + Vector2(-40.0, 24.0), 4.0, Color(1.0, 0.80, 0.25))
-		draw_circle(sc + Vector2(18.0, 44.0), 3.2, Color(0.32, 0.90, 1.0))
-
-		# Right-hand Kilo 636.1 Diesel-Electric Telemetry Panel
-		var at_berth := sub_pos.distance_to(Vector2(68.0, 16.5)) < 28.0
-		var depth_tag := "[NOI CAU CANG]" if (sub_depth < 1.5 and at_berth) else ("[HAI TRINH NOI]" if sub_depth < 1.5 else "[LAN TUAN TRA]")
-		draw_string(font, Vector2(214, 68), "VI TRI   : X=%.1f  Z=%.1f" % [sub_pos.x, sub_pos.y], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.86, 0.96, 1.0))
-		draw_string(font, Vector2(214, 92), "DO SAU   : %.1f m  %s" % [sub_depth, depth_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.38, 0.96, 0.94))
-		draw_string(font, Vector2(214, 116), "AC QUY   : 98.4%  [DIESEL-DIEN 30DG]", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.34, 0.96, 0.58))
-		draw_string(font, Vector2(214, 140), "VU KHI   : 6 ONG 533mm + KLUB-S [SAN SANG]", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.98, 0.86, 0.36))
-		draw_string(font, Vector2(214, 164), "AP SUAT  : 1.01 ATM · KHI NEN 200 BAR", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.76, 0.90, 0.94))
-
-		# Hydrophone Acoustic Bearing Spectrum Bars
-		var bx := 214.0
-		for i in range(19):
-			var bh := 7.0 + absf(sin(sweep_t * 3.8 + float(i) * 0.52)) * 28.0
-			var col := Color(0.18, 0.88, 0.62, 0.88) if i % 4 != 0 else Color(0.96, 0.78, 0.24, 0.88)
-			draw_rect(Rect2(bx + float(i) * 14.5, 228.0 - bh, 10.0, bh), col)
-
-
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_init_materials()
@@ -162,12 +174,140 @@ func _ready() -> void:
 	_build_compartment_3_officers_wardroom()
 	_build_compartment_4_galley()
 	_build_compartment_5_diesel_electric_bay()
-	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	WorldBuilderUtils.batch_static_meshes(self)
+	_apply_compartment_culling(1) # Spawn is in Comp 1 (CIC)
 	_update_cic_screen()
+
+
+func set_live_feed_paused(paused: bool) -> void:
+	if _live_feed_paused == paused:
+		return
+	_live_feed_paused = paused
+	if not paused and is_inside_tree():
+		_redraw_accum = 0.0
+		_update_cic_screen()
+
+
+func _exit_tree() -> void:
+	if _cic_screen_mesh != null and is_instance_valid(_cic_screen_mesh):
+		_cic_screen_mesh.material_override = null
+		if _cic_screen_mesh.mesh is PrimitiveMesh:
+			(_cic_screen_mesh.mesh as PrimitiveMesh).material = null
+		_cic_screen_mesh.mesh = null
+	_cic_screen_mesh = null
+	if _cic_scr_mat != null:
+		_cic_scr_mat.albedo_texture = null
+		_cic_scr_mat.emission_texture = null
+	_cic_scr_mat = null
+	_cic_bg = null
+	_cic_img = null
+	_cic_tex = null
+	for mat: StandardMaterial3D in [
+		_pulse_amber_mat, _m_deck_grating, _m_battery_hatch, _m_hull_wall, _m_hull_rib,
+		_m_bulkhead, _m_door_panel, _m_breech_steel, _m_torpedo_green, _m_klub_slate,
+		_m_klub_red, _m_klub_white, _m_diesel_green, _m_engine_iron, _m_switchboard_grey,
+		_m_wood_light, _m_bed_white, _m_bed_navy, _m_vinyl_navy, _m_crimson_velvet,
+		_m_glass_shield, _m_tube_lamp, _m_cabin_lamp, _m_engine_lamp, _m_chart_top, _m_steam_mat,
+	]:
+		if mat != null:
+			mat.albedo_texture = null
+			mat.normal_texture = null
+			mat.roughness_texture = null
+			mat.emission_texture = null
+	for dm: StandardMaterial3D in _door_lamp_mats:
+		if dm != null:
+			dm.albedo_texture = null
+			dm.emission_texture = null
+	_door_lamp_mats.clear()
+	_door_panels.clear()
+	_door_colliders.clear()
+	_steam_puffs.clear()
+	_comp_lights.clear()
+	_activity_slots.clear()
+	_interactables.clear()
+	_pulse_amber_mat = null
+	_m_deck_grating = null
+	_m_battery_hatch = null
+	_m_hull_wall = null
+	_m_hull_rib = null
+	_m_bulkhead = null
+	_m_door_panel = null
+	_m_breech_steel = null
+	_m_torpedo_green = null
+	_m_klub_slate = null
+	_m_klub_red = null
+	_m_klub_white = null
+	_m_diesel_green = null
+	_m_engine_iron = null
+	_m_switchboard_grey = null
+	_m_brass = null
+	_m_stainless = null
+	_m_pipe_yellow = null
+	_m_pipe_red = null
+	_m_pipe_blue = null
+	_m_pipe_green = null
+	_m_gauge_glow = null
+	_m_lamp_green = null
+	_m_lamp_amber = null
+	_m_lamp_red = null
+	_m_wood_light = null
+	_m_bed_white = null
+	_m_bed_navy = null
+	_m_vinyl_navy = null
+	_m_crimson_velvet = null
+	_m_hazard_yellow = null
+	_m_glass_shield = null
+	_m_tube_lamp = null
+	_m_cabin_lamp = null
+	_m_engine_lamp = null
+	_m_chart_top = null
+	_m_steam_mat = null
+	_spawn_point = null
+	_game_state = null
+	_sub_node = null
+	_player_ref = null
+
+
+func _resolve_player_comp_idx() -> int:
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		var tree := get_tree()
+		if tree != null:
+			var p := tree.get_first_node_in_group("player")
+			if p is Node3D:
+				_player_ref = p as Node3D
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return _active_comp_idx if _active_comp_idx >= 0 else 1
+	var lz := to_local(_player_ref.global_position).z
+	if lz > 15.5:
+		return 0
+	elif lz > 4.5:
+		return 1
+	elif lz > -5.5:
+		return 2
+	elif lz > -15.5:
+		return 3
+	return 4
+
+
+func _apply_compartment_culling(comp_idx: int) -> void:
+	if comp_idx == _active_comp_idx:
+		return
+	_active_comp_idx = comp_idx
+	# Keep only current compartment + immediate neighbors lit -> strictly <= 1 active shadow light!
+	for i: int in range(_comp_lights.size()):
+		var lt := _comp_lights[i]
+		if lt != null and is_instance_valid(lt):
+			lt.visible = (absi(i - comp_idx) <= 1)
 
 
 func _process(delta: float) -> void:
 	_anim_t += delta
+
+	# Compartment Z-based light & effect culling (~8 Hz, 0 allocations)
+	_cull_accum += delta
+	if _cull_accum >= CULL_SYNC_INTERVAL:
+		_cull_accum = 0.0
+		_apply_compartment_culling(_resolve_player_comp_idx())
 
 	# Smoothly animate the 4 Watertight Bulkhead Sliding Doors & colliders (with mid-slide safety guard!)
 	for i in range(4):
@@ -187,26 +327,28 @@ func _process(delta: float) -> void:
 			if i < _door_colliders.size() and _door_colliders[i] != null:
 				_door_colliders[i].disabled = (cur > 0.35)
 
-	# Subtle organic pulse on active Diesel-Electric switchboard load indicator lamp
-	if _pulse_amber_mat != null:
+	# Subtle organic pulse on active Diesel-Electric switchboard load indicator lamp (Comp 4/3 only)
+	if _pulse_amber_mat != null and _active_comp_idx >= 3:
 		_pulse_amber_mat.emission_energy_multiplier = 1.85 + sin(_anim_t * 3.1) * 0.45
 
-	# Gentle rising steam wisps above Galley seafood cooking pot (0 allocations!)
-	for si in range(_steam_puffs.size()):
-		var puff := _steam_puffs[si]
-		if puff == null:
-			continue
-		var phase := fposmod(_anim_t * 0.42 + float(si) * 0.333, 1.0)
-		var sway_x := sin(_anim_t * 1.9 + float(si) * 2.1) * 0.045
-		var sway_z := cos(_anim_t * 1.5 + float(si) * 1.7) * 0.040
-		puff.position = _steam_base_pos + Vector3(sway_x, phase * 0.48, sway_z)
-		var sc_v := lerpf(0.55, 1.35, phase) * (1.0 - maxf(0.0, phase - 0.72) * 2.6)
-		puff.scale = Vector3.ONE * maxf(sc_v, 0.05)
+	# Gentle rising steam wisps above Galley seafood cooking pot (Comp 2/3/4 only, 0 allocations!)
+	if _active_comp_idx >= 2:
+		for si in range(_steam_puffs.size()):
+			var puff := _steam_puffs[si]
+			if puff == null:
+				continue
+			var phase := fposmod(_anim_t * 0.42 + float(si) * 0.333, 1.0)
+			var sway_x := sin(_anim_t * 1.9 + float(si) * 2.1) * 0.045
+			var sway_z := cos(_anim_t * 1.5 + float(si) * 1.7) * 0.040
+			puff.position = _steam_base_pos + Vector3(sway_x, phase * 0.48, sway_z)
+			var sc_v := lerpf(0.55, 1.35, phase) * (1.0 - maxf(0.0, phase - 0.72) * 2.6)
+			puff.scale = Vector3.ONE * maxf(sc_v, 0.05)
 
-	_redraw_accum += delta
-	if _redraw_accum >= SCREEN_REDRAW_INTERVAL:
-		_redraw_accum = 0.0
-		_update_cic_screen()
+	if not _live_feed_paused and _active_comp_idx <= 2:
+		_redraw_accum += delta
+		if _redraw_accum >= SCREEN_REDRAW_INTERVAL:
+			_redraw_accum = 0.0
+			_update_cic_screen()
 
 
 func get_building_id() -> String:
@@ -611,8 +753,8 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Clean Metal iOS 60 FPS interior environment (ZERO LightmapGI, balanced 5-compartment lighting!)
-	InteriorVisualUtils.setup_interior_environment(
+	# Clean Metal iOS interior environment (ZERO LightmapGI, ZERO glow, Z-culled 5-compartment lights!)
+	var sub_env := InteriorVisualUtils.setup_interior_environment(
 		self,
 		Color(0.05, 0.065, 0.085),
 		Color(0.68, 0.74, 0.78),
@@ -620,19 +762,22 @@ func _setup_lighting_and_environment() -> void:
 		0.38,
 		0.08
 	)
+	if sub_env != null and sub_env.environment != null:
+		sub_env.environment.glow_enabled = false
 
-	# 1 light per compartment (only 2 soft-shadow lights total -> crisp Metal 60 FPS headroom!)
-	# Comp 1 (Bow Torpedo Room, z in [+15.5, +25.2]): Crisp naval technical steel illumination
-	InteriorVisualUtils.add_fill_omni_light(
+	_comp_lights.clear()
+	# 1 light per compartment, culled by player compartment Z -> strictly <= 1 active shadow light!
+	# Comp 0 (Bow Torpedo Room, z in [+15.5, +25.2]): Crisp naval technical steel illumination
+	_comp_lights.append(InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(0.0, 2.46, 20.50),
 		Color(0.90, 0.96, 1.0),
 		2.45,
 		10.8,
 		1.16
-	)
-	# Comp 2 (CIC Central Command, z in [+4.5, +15.5]): Primary soft-shadow tactical light
-	InteriorVisualUtils.add_shadow_omni_light(
+	))
+	# Comp 1 (CIC Central Command, z in [+4.5, +15.5]): Primary soft-shadow tactical light
+	_comp_lights.append(InteriorVisualUtils.add_shadow_omni_light(
 		self,
 		Vector3(0.0, 2.46, 10.20),
 		Color(0.86, 0.95, 1.0),
@@ -640,27 +785,27 @@ func _setup_lighting_and_environment() -> void:
 		10.8,
 		2.0,
 		1.16
-	)
-	# Comp 3 (Officers' Quarters & Wardroom, z in [-5.5, +4.5]): Warm refined birch cabin light
-	InteriorVisualUtils.add_fill_omni_light(
+	))
+	# Comp 2 (Officers' Quarters & Wardroom, z in [-5.5, +4.5]): Warm refined birch cabin light
+	_comp_lights.append(InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(0.0, 2.46, -0.45),
 		Color(1.0, 0.92, 0.78),
 		2.15,
 		9.8,
 		1.20
-	)
-	# Comp 4 (Submarine Galley, z in [-15.5, -5.5]): Bright warm stainless galley light
-	InteriorVisualUtils.add_fill_omni_light(
+	))
+	# Comp 3 (Submarine Galley, z in [-15.5, -5.5]): Bright warm stainless galley light
+	_comp_lights.append(InteriorVisualUtils.add_fill_omni_light(
 		self,
 		Vector3(0.0, 2.46, -10.50),
 		Color(1.0, 0.95, 0.86),
 		2.25,
 		9.4,
 		1.22
-	)
-	# Comp 5 (Diesel-Electric Engine & Battery Bay, z in [-26.4, -15.5]): Bright warm-industrial work light (ZERO nuclear blue!)
-	InteriorVisualUtils.add_shadow_omni_light(
+	))
+	# Comp 4 (Diesel-Electric Engine & Battery Bay, z in [-26.4, -15.5]): Primary engine bay shadow light
+	_comp_lights.append(InteriorVisualUtils.add_shadow_omni_light(
 		self,
 		Vector3(0.0, 2.44, -21.00),
 		Color(0.98, 0.94, 0.84),
@@ -668,7 +813,7 @@ func _setup_lighting_and_environment() -> void:
 		11.4,
 		2.0,
 		1.12
-	)
+	))
 
 
 func _build_pressure_hull_shell() -> void:
@@ -940,25 +1085,11 @@ func _build_compartment_2_cic_and_exit() -> void:
 	_spawn_point.rotation = Vector3(0.0, PI + 0.08, 0.0)
 	add_child(_spawn_point)
 
-	# 1. Live CIC Tactical Sonar & Depth SubViewport (512x256, UPDATE_ONCE @ 10 Hz)
-	var vp := SubViewport.new()
-	vp.name = "SubCICSonarViewport"
-	vp.size = Vector2i(512, 256)
-	vp.disable_3d = true
-	vp.transparent_bg = false
-	vp.positional_shadow_atlas_size = 0
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.msaa_2d = Viewport.MSAA_DISABLED
-	vp.use_occlusion_culling = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
-	add_child(vp)
-	_cic_vp = vp
-
-	var canvas := SubCICSonarCanvas.new()
-	canvas.size = Vector2(512.0, 256.0)
-	vp.add_child(canvas)
-	_cic_canvas = canvas
+	# 1. Live CIC Tactical Sonar & Depth CPU ImageTexture (512x256 @ 5 Hz, 0 SubViewport -> -10 MB VRAM!)
+	_cic_bg = _build_cic_sonar_bg()
+	_cic_img = Image.create(CIC_W, CIC_H, false, Image.FORMAT_RGBA8)
+	_cic_img.copy_from(_cic_bg)
+	_cic_tex = ImageTexture.create_from_image(_cic_img)
 
 	# Starboard CIC Live Sonar Console Bank (x = +1.98, z = +10.65)
 	InteriorVisualUtils.add_box(cic, Vector3(1.98, 0.50, 10.65), Vector3(0.76, 1.00, 3.10), _m_hull_rib, true, true, "CICStarboardConsole")
@@ -967,11 +1098,11 @@ func _build_compartment_2_cic_and_exit() -> void:
 	InteriorVisualUtils.add_box(cic, Vector3(1.66, 0.96, 10.65), Vector3(0.28, 0.06, 2.86), _m_engine_iron, false, false)
 
 	var scr_mat := StandardMaterial3D.new()
-	scr_mat.albedo_texture = vp.get_texture()
-	scr_mat.emission_enabled = true
-	scr_mat.emission_texture = vp.get_texture()
-	scr_mat.emission_energy_multiplier = 1.42
-	scr_mat.roughness = 0.22
+	scr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	scr_mat.albedo_color = Color.WHITE
+	scr_mat.albedo_texture = _cic_tex
+	scr_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_cic_scr_mat = scr_mat
 	var qm := QuadMesh.new()
 	qm.size = Vector2(1.94, 0.96)
 	qm.material = scr_mat
@@ -983,6 +1114,7 @@ func _build_compartment_2_cic_and_exit() -> void:
 	smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	smi.set_meta("no_batch", true)
 	cic.add_child(smi)
+	_cic_screen_mesh = smi
 
 	# Flanking Sonar status lamps & hydrophone gain dials
 	for sz_l: float in [9.40, 11.90]:
@@ -1398,20 +1530,155 @@ func _build_compartment_5_diesel_electric_bay() -> void:
 	_register_slot("sub_switchboard_check", "patrol_talk", Vector3(0.0, 0.0, -24.15), 0.0)
 
 
+func _build_cic_sonar_bg() -> Image:
+	var img := Image.create(CIC_W, CIC_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.015, 0.055, 0.085, 1.0))
+	_draw_rect_outline(img, 4, 4, CIC_W - 8, CIC_H - 8, Color(0.16, 0.72, 0.82, 1.0), 2)
+	img.fill_rect(Rect2i(8, 8, CIC_W - 16, 28), Color(0.04, 0.18, 0.26, 1.0))
+	_draw_text_5x7(img, "KILO 636 · HQ-182 HA NOI · CIC SONAR MGK-400EM", 14, 19, Color(0.42, 0.96, 0.92, 1.0))
+
+	# Radial PPI Sonar Scope static base (center 118, 144, radius 78)
+	var scx := 118
+	var scy := 144
+	var sr := 78
+	_fill_circle(img, scx, scy, sr, Color(0.01, 0.085, 0.065, 1.0))
+	var ring_c := Color(0.12, 0.58, 0.42, 1.0)
+	_draw_circle_outline(img, scx, scy, 26, ring_c)
+	_draw_circle_outline(img, scx, scy, 52, ring_c)
+	_draw_circle_outline(img, scx, scy, sr, ring_c)
+	img.fill_rect(Rect2i(scx - sr, scy, sr * 2, 1), Color(0.10, 0.44, 0.34, 1.0))
+	img.fill_rect(Rect2i(scx, scy - sr, 1, sr * 2), Color(0.10, 0.44, 0.34, 1.0))
+
+	# Static Kilo 636.1 telemetry lines
+	_draw_text_5x7(img, "AC QUY  : 98.4% [DIESEL-DIEN 30DG]", 212, 108, Color(0.34, 0.96, 0.58, 1.0))
+	_draw_text_5x7(img, "VU KHI  : 6 ONG 533MM + KLUB-S [SAN SANG]", 212, 130, Color(0.98, 0.86, 0.36, 1.0))
+	_draw_text_5x7(img, "AP SUAT : 1.01 ATM · KHI NEN 200 BAR", 212, 152, Color(0.76, 0.90, 0.94, 1.0))
+	return img
+
+
 func _update_cic_screen() -> void:
-	if not (_cic_canvas is SubCICSonarCanvas):
+	if _cic_tex == null or _cic_img == null or _cic_bg == null:
 		return
-	var sc := _cic_canvas as SubCICSonarCanvas
-	sc.sweep_t = _anim_t
+	_cic_img.copy_from(_cic_bg)
+
+	var clock_str := "06:45"
+	var sub_pos := Vector2(68.0, 16.5)
+	var sub_depth := 0.0
 	if _game_state != null:
 		if _game_state.has_method("get_time_string"):
-			sc.clock_str = str(_game_state.call("get_time_string"))
+			clock_str = str(_game_state.call("get_time_string"))
 		var sp: Variant = _game_state.get("sub_pos")
 		if sp is Vector2:
-			sc.sub_pos = sp as Vector2
+			sub_pos = sp as Vector2
 		var sd: Variant = _game_state.get("sub_depth")
 		if sd is float or sd is int:
-			sc.sub_depth = maxf(0.0, float(sd))
-	sc.queue_redraw()
-	if _cic_vp != null:
-		_cic_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+			sub_depth = maxf(0.0, float(sd))
+
+	_draw_text_5x7(_cic_img, clock_str, CIC_W - 44, 19, Color(1.0, 0.92, 0.50, 1.0))
+
+	# Rotating Sonar sweep + trail
+	var scx := 118
+	var scy := 144
+	var sr := 76.0
+	var ang := fposmod(_anim_t * 1.35, TAU)
+	for ti in range(5):
+		var a := ang - float(ti) * 0.075
+		var f := (1.0 - float(ti) / 5.0) * 0.55
+		var tcol := Color(0.02 + 0.16 * f, 0.14 + 0.72 * f, 0.10 + 0.45 * f, 1.0)
+		_draw_line_px(_cic_img, scx, scy, scx + int(round(cos(a) * sr)), scy + int(round(sin(a) * sr)), tcol, 1)
+	_draw_line_px(_cic_img, scx, scy, scx + int(round(cos(ang) * sr)), scy + int(round(sin(ang) * sr)), Color(0.50, 1.0, 0.80, 1.0), 2)
+
+	# Contact blips
+	_fill_circle(_cic_img, scx + 36, scy - 28, 3, Color(0.28, 1.0, 0.58, 1.0))
+	_fill_circle(_cic_img, scx - 40, scy + 24, 3, Color(1.0, 0.80, 0.25, 1.0))
+	_fill_circle(_cic_img, scx + 18, scy + 44, 3, Color(0.32, 0.90, 1.0, 1.0))
+
+	# Dynamic position & depth lines
+	var at_berth := sub_pos.distance_to(Vector2(68.0, 16.5)) < 28.0
+	var depth_tag := "[NOI CAU CANG]" if (sub_depth < 1.5 and at_berth) else ("[HAI TRINH NOI]" if sub_depth < 1.5 else "[LAN TUAN TRA]")
+	_draw_text_5x7(_cic_img, "VI TRI  : X=%.1f  Z=%.1f" % [sub_pos.x, sub_pos.y], 212, 62, Color(0.86, 0.96, 1.0, 1.0))
+	_draw_text_5x7(_cic_img, "DO SAU  : %.1f M  %s" % [sub_depth, depth_tag], 212, 85, Color(0.38, 0.96, 0.94, 1.0))
+
+	# Hydrophone Acoustic Bearing Spectrum Bars
+	for i in range(19):
+		var bh := int(round(7.0 + absf(sin(_anim_t * 3.8 + float(i) * 0.52)) * 28.0))
+		var col := Color(0.18, 0.88, 0.62, 1.0) if i % 4 != 0 else Color(0.96, 0.78, 0.24, 1.0)
+		_cic_img.fill_rect(Rect2i(214 + i * 15, 228 - bh, 10, bh), col)
+
+	_cic_tex.update(_cic_img)
+
+
+static func _put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+		img.set_pixel(x, y, col)
+
+
+static func _fill_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var r2 := r * r
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy <= r2:
+				_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var steps := clampi(r * 4, 24, 140)
+	for i in range(steps):
+		var a := float(i) * (TAU / float(steps))
+		_put_px(img, cx + int(round(cos(a) * float(r))), cy + int(round(sin(a) * float(r))), col)
+
+
+static func _draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color, thick: int = 1) -> void:
+	img.fill_rect(Rect2i(x, y, w, thick), col)
+	img.fill_rect(Rect2i(x, y + h - thick, w, thick), col)
+	img.fill_rect(Rect2i(x, y, thick, h), col)
+	img.fill_rect(Rect2i(x + w - thick, y, thick, h), col)
+
+
+static func _draw_line_px(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color, thick: int = 1) -> void:
+	var dx := absi(x1 - x0)
+	var dy := absi(y1 - y0)
+	var sx := 1 if x0 < x1 else -1
+	var sy := 1 if y0 < y1 else -1
+	var err := dx - dy
+	var cx := x0
+	var cy := y0
+	var steps := 0
+	var max_steps := dx + dy + 2
+	while steps < max_steps:
+		_put_px(img, cx, cy, col)
+		if thick > 1:
+			_put_px(img, cx + 1, cy, col)
+			_put_px(img, cx, cy + 1, col)
+		if cx == x1 and cy == y1:
+			break
+		var e2 := err * 2
+		if e2 > -dy:
+			err -= dy
+			cx += sx
+		if e2 < dx:
+			err += dx
+			cy += sy
+		steps += 1
+
+
+static func _draw_text_5x7(img: Image, raw_text: String, x0: int, y0: int, col: Color) -> void:
+	var cx := x0
+	var up := raw_text.to_upper()
+	var n := up.length()
+	for i in range(n):
+		var ch := up.substr(i, 1)
+		if ch == " ":
+			cx += 4
+			continue
+		var rows_v: Variant = FONT_5X7.get(ch, null)
+		if rows_v is Array:
+			var rows := rows_v as Array
+			for r in range(7):
+				var bits: int = int(rows[r])
+				if bits == 0:
+					continue
+				for c in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						_put_px(img, cx + c, y0 + r, col)
+		cx += 6

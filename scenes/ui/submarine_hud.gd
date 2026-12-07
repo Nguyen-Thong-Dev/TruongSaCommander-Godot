@@ -25,12 +25,52 @@ const COL_UKC_DANGER := Color(1.0, 0.34, 0.30)
 
 
 class SubSonarPPI extends Control:
+	const RING_FRACS: PackedFloat32Array = [0.33, 0.66, 1.0]
 	var sub_pos: Vector2 = Vector2(68.0, 16.5)
 	var sub_heading_deg: float = 270.0
 	var sweep_ang: float = 0.0
+	var _contacts: Array[Dictionary] = [
+		{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.0, "lbl": "TS", "ring": false},
+		{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.4, "lbl": "DK1", "ring": false},
+		{"p": Vector2(220.0, 2620.0), "col": Color(1.0, 0.62, 0.20), "rad": 3.6, "lbl": "ĐẠI HÙNG-TS", "ring": false},
+		{"p": Vector2(550.0, 2710.0), "col": Color(1.0, 0.80, 0.30), "rad": 3.2, "lbl": "FSO Trường Sa-01", "ring": false},
+		{"p": Vector2(650.0, 420.0), "col": Color(0.45, 0.88, 1.0), "rad": 3.0, "lbl": "", "ring": false},
+		{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.44, 0.95), "rad": 3.4, "lbl": "250m", "ring": false},
+		{"p": Vector2(433.0, 65.0), "col": Color(0.42, 0.96, 0.56), "rad": 3.8, "lbl": "HQ-179", "ring": true},
+		{"p": Vector2(-66.0, 760.0), "col": Color(1.0, 0.78, 0.42), "rad": 3.2, "lbl": "571", "ring": true},
+		{"p": Vector2(236.5, 58.0), "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "8002", "ring": true},
+		{"p": Vector2(391.5, 72.0), "col": Color(0.98, 0.84, 0.44), "rad": 3.0, "lbl": "PSV-09", "ring": true},
+	]
+	var _psv_node: Node3D = null
+	var _psv_lookup_accum: float = 1.0
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _exit_tree() -> void:
+		_psv_node = null
+
+	func refresh_contacts(dt: float) -> void:
+		var snap := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+		var hq179_v: Variant = snap.get("hq179_pos", Vector2(433.0, 65.0))
+		_contacts[6]["p"] = hq179_v as Vector2 if hq179_v is Vector2 else Vector2(433.0, 65.0)
+		var hq561_v: Variant = snap.get("hq561_pos", Vector2(-66.0, 760.0))
+		_contacts[7]["p"] = hq561_v as Vector2 if hq561_v is Vector2 else Vector2(-66.0, 760.0)
+		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
+		_contacts[8]["p"] = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
+		if _psv_node == null or not is_instance_valid(_psv_node):
+			_psv_lookup_accum += dt
+			if _psv_lookup_accum >= 1.0:
+				_psv_lookup_accum = 0.0
+				var tree := get_tree()
+				if tree != null:
+					_psv_node = tree.get_first_node_in_group("psv_supply_vessel") as Node3D
+		if _psv_node != null and is_instance_valid(_psv_node):
+			_contacts[9]["p"] = Vector2(_psv_node.global_position.x, _psv_node.global_position.z)
+		else:
+			_contacts[9]["p"] = Vector2(391.5, 72.0)
+		if GameState != null:
+			_contacts[4]["p"] = Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z)
 
 	func _draw() -> void:
 		var r := minf(size.x, size.y) * 0.5 - 3.0
@@ -41,7 +81,7 @@ class SubSonarPPI extends Control:
 		var sc := r / range_m
 
 		draw_circle(c, r, Color(0.01, 0.08, 0.11, 0.88))
-		for k in [0.33, 0.66, 1.0]:
+		for k: float in RING_FRACS:
 			draw_arc(c, r * k, 0.0, TAU, 36, Color(0.14, 0.80, 0.62, 0.34), 1.0, true)
 		draw_line(c - Vector2(r, 0.0), c + Vector2(r, 0.0), Color(0.14, 0.80, 0.62, 0.24), 1.0)
 		draw_line(c - Vector2(0.0, r), c + Vector2(0.0, r), Color(0.14, 0.80, 0.62, 0.24), 1.0)
@@ -50,43 +90,16 @@ class SubSonarPPI extends Control:
 		var sw := Vector2(cos(sweep_ang), sin(sweep_ang)) * r
 		draw_line(c, c + sw, Color(0.32, 1.0, 0.74, 0.90), 2.0, true)
 
-		# Live Contacts: Truong Sa Island, DK1/15, Oil & Gas Complex, Blue Whale, Abyssal Wreck, HQ-179, HQ-561, CSB 8002 & PSV-09
-		var snap := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
-		var hq179_v: Variant = snap.get("hq179_pos", Vector2(433.0, 65.0))
-		var hq179_pos: Vector2 = hq179_v as Vector2 if hq179_v is Vector2 else Vector2(433.0, 65.0)
-		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
-		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
-		var hq561_v: Variant = snap.get("hq561_pos", Vector2(-66.0, 760.0))
-		var hq561_pos: Vector2 = hq561_v as Vector2 if hq561_v is Vector2 else Vector2(-66.0, 760.0)
-		var psv_pos := Vector2(391.5, 72.0)
-		var tree := get_tree()
-		if tree != null:
-			var psv_node := tree.get_first_node_in_group("psv_supply_vessel") as Node3D
-			if psv_node != null and is_instance_valid(psv_node):
-				psv_pos = Vector2(psv_node.global_position.x, psv_node.global_position.z)
-		var whale_p: Vector2 = Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z) if GameState != null else Vector2(650.0, 420.0)
-		var contacts := [
-			{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.0, "lbl": "TS"},
-			{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.4, "lbl": "DK1"},
-			{"p": Vector2(220.0, 2620.0), "col": Color(1.0, 0.62, 0.20), "rad": 3.6, "lbl": "ĐẠI HÙNG-TS"},
-			{"p": Vector2(550.0, 2710.0), "col": Color(1.0, 0.80, 0.30), "rad": 3.2, "lbl": "FSO Trường Sa-01"},
-			{"p": whale_p, "col": Color(0.45, 0.88, 1.0), "rad": 3.0, "lbl": ""},
-			{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.44, 0.95), "rad": 3.4, "lbl": "250m"},
-			{"p": hq179_pos, "col": Color(0.42, 0.96, 0.56), "rad": 3.8, "lbl": "HQ-179"},
-			{"p": hq561_pos, "col": Color(1.0, 0.78, 0.42), "rad": 3.2, "lbl": "571"},
-			{"p": csb_pos, "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "8002"},
-			{"p": psv_pos, "col": Color(0.98, 0.84, 0.44), "rad": 3.0, "lbl": "PSV-09"},
-		]
 		var font := ThemeDB.fallback_font
-		for ct in contacts:
+		for ct: Dictionary in _contacts:
 			var wp: Vector2 = ct["p"]
 			var off := (wp - sub_pos) * sc
 			if off.length() <= r - 4.0:
 				var pt := c + off
 				draw_circle(pt, float(ct["rad"]), ct["col"])
-				var lbl := str(ct.get("lbl", ""))
+				var lbl := str(ct["lbl"])
 				if not lbl.is_empty():
-					if lbl == "8002" or lbl == "571" or lbl == "HQ-179" or lbl == "PSV-09":
+					if bool(ct["ring"]):
 						draw_arc(pt, float(ct["rad"]) + 1.6, 0.0, TAU, 16, Color(1.0, 0.92, 0.78, 0.82), 1.0, true)
 					if font != null:
 						var max_lbl_w := minf(76.0, maxf(36.0, size.x - 16.0))
@@ -175,6 +188,7 @@ var _is_ultra_narrow: bool = false
 var _is_super_compact: bool = false
 var _last_ukc_tier: int = -1
 var _update_timer: float = 0.0
+var _sonar_redraw_accum: float = 0.0
 
 var _style_glass: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
@@ -524,7 +538,7 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 
 
 func _set_btn_style(btn: Button, style: StyleBox) -> void:
-	if btn == null:
+	if btn == null or btn.get_theme_stylebox("normal") == style:
 		return
 	btn.add_theme_stylebox_override("normal", style)
 	btn.add_theme_stylebox_override("hover", style)
@@ -553,13 +567,19 @@ func hide_hud() -> void:
 func _process(delta: float) -> void:
 	if not visible or _sub_ref == null or not is_instance_valid(_sub_ref):
 		return
-	if _sonar_ppi != null:
-		_sonar_ppi.sweep_ang = fposmod(_sonar_ppi.sweep_ang + delta * 1.65, TAU)
-		_sonar_ppi.sub_pos = GameState.sub_pos if GameState != null else Vector2(_sub_ref.global_position.x, _sub_ref.global_position.z)
-		_sonar_ppi.queue_redraw()
+	if _sonar_ppi != null and _sonar_ppi.visible:
+		_sonar_redraw_accum += delta
+		if _sonar_redraw_accum >= 0.066:
+			_sonar_ppi.sweep_ang = fposmod(_sonar_ppi.sweep_ang + _sonar_redraw_accum * 1.65, TAU)
+			_sonar_ppi.sub_pos = GameState.sub_pos if GameState != null else Vector2(_sub_ref.global_position.x, _sub_ref.global_position.z)
+			_sonar_redraw_accum = 0.0
+			_sonar_ppi.queue_redraw()
 	_update_timer += delta
 	if _update_timer >= 0.10:
+		var dt_u := _update_timer
 		_update_timer = 0.0
+		if _sonar_ppi != null and _sonar_ppi.visible:
+			_sonar_ppi.refresh_contacts(dt_u)
 		_refresh_bridge()
 
 

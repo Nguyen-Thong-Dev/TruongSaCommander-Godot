@@ -526,6 +526,7 @@ const TOAST_SLIDE_PX: float = 12.0
 
 var _stats_timer: float = 0.0
 var _minimap_redraw_accum: float = 0.0
+var _minimap_c4_accum: float = 0.083333
 var _minimap_last_pos: Vector3 = Vector3(1e9, 0.0, 0.0)
 var _minimap_last_heading: float = 1e9
 var _last_safe_w: float = 1280.0
@@ -1929,7 +1930,7 @@ func _show_dlg_reward_badge(badge_text: String, icon_id: String = "heart") -> vo
 		return
 	_lbl_dlg_reward.text = badge_text
 	if _ico_dlg_reward != null and UIIcons != null:
-		_ico_dlg_reward.texture = UIIcons.get_icon(icon_id, Color(0.56, 1.0, 0.76))
+		UIIcons.set_icon_rect(_ico_dlg_reward, icon_id, Color(0.56, 1.0, 0.76))
 	_dlg_reward_badge.visible = true
 
 
@@ -2511,7 +2512,7 @@ func set_chauffeur_profile(dest_defs: Array, exit_label: String = "Xuống Xe", 
 	var h_lo := (header_title + " " + exit_label).to_lower()
 	var is_marine := (first_icon == "csb" or first_icon == "boat" or h_lo.contains("xuồng") or h_lo.contains("rhib") or h_lo.contains("thủy thủ"))
 	if _ico_chauffeur != null and UIIcons != null:
-		_ico_chauffeur.texture = UIIcons.get_icon("boat", Color(1.0, 0.58, 0.26)) if is_marine else UIIcons.get_icon("jeep", Color(0.76, 0.96, 0.42))
+		UIIcons.set_icon_rect(_ico_chauffeur, "boat" if is_marine else "jeep", Color(1.0, 0.58, 0.26) if is_marine else Color(0.76, 0.96, 0.42))
 	if not is_marine and _btn_chauf_hoist != null:
 		_btn_chauf_hoist.visible = false
 	if _safe_root != null and is_inside_tree():
@@ -2746,7 +2747,7 @@ func show_toast(msg: String, duration: float = 3.2, icon_id: String = "", source
 				ico_tint = Color(0.42, 0.98, 0.66)
 			elif use_id in ["submarine", "csb", "ship", "radar", "sonar", "uav", "rain", "storm"]:
 				ico_tint = Color(0.45, 0.92, 1.0)
-		_ico_subtitle.texture = UIIcons.get_icon(use_id, ico_tint)
+		UIIcons.set_icon_rect(_ico_subtitle, use_id, ico_tint)
 	_subtitle_time_left = maxf(duration, 1.8)
 	_subtitle_enter_t = 0.0
 	_sync_subtitle_bar_layout()
@@ -3230,19 +3231,24 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 
 
 func _process(delta: float) -> void:
-	_stats_timer += delta
-	if _stats_timer >= 0.25:
-		_stats_timer = 0.0
-		_refresh_pill_text()
-		_refresh_sub_interior_bar()
-		if _hud_mode == "sit_chill":
-			_refresh_sit_chill_label()
-		if _camera_mode_open:
-			_update_photo_wonder_label()
-		if _active_modal_id == "atc_control" and _modal_panel != null and _modal_panel.visible:
-			_refresh_atc_modal()
-		elif _active_modal_id == "hq_c4isr_board" and _modal_panel != null and _modal_panel.visible:
-			_refresh_hq_c4isr_modal()
+	var title_or_cine := GameState != null and (GameState.title_screen_open or GameState.cinematic_playing)
+	var explore_active := visible and _explore_layer != null and _explore_layer.visible and not title_or_cine
+	var live_modal := visible and not title_or_cine and _modal_panel != null and _modal_panel.visible and (_active_modal_id == "atc_control" or _active_modal_id == "hq_c4isr_board")
+	if explore_active or live_modal or (visible and not title_or_cine and (_camera_mode_open or _hud_mode == "sit_chill")):
+		_stats_timer += delta
+		if _stats_timer >= 0.25:
+			_stats_timer = 0.0
+			if explore_active:
+				_refresh_pill_text()
+				_refresh_sub_interior_bar()
+			if _hud_mode == "sit_chill":
+				_refresh_sit_chill_label()
+			if _camera_mode_open:
+				_update_photo_wonder_label()
+			if _active_modal_id == "atc_control" and _modal_panel != null and _modal_panel.visible:
+				_refresh_atc_modal()
+			elif _active_modal_id == "hq_c4isr_board" and _modal_panel != null and _modal_panel.visible:
+				_refresh_hq_c4isr_modal()
 
 	if _photo_flash_alpha > 0.0 and _photo_flash_rect != null:
 		_photo_flash_alpha = maxf(0.0, _photo_flash_alpha - delta * 2.6)
@@ -3250,7 +3256,7 @@ func _process(delta: float) -> void:
 		if _photo_flash_alpha <= 0.001:
 			_photo_flash_rect.visible = false
 
-	if _minimap != null and _explore_layer != null and _explore_layer.visible:
+	if _minimap != null and explore_active:
 		_minimap.pulse_t += delta
 		var cam := get_viewport().get_camera_3d()
 		if cam != null:
@@ -3258,22 +3264,25 @@ func _process(delta: float) -> void:
 			_minimap.heading_rad = atan2(-fwd.x, -fwd.z)
 		if _player_ref != null and is_instance_valid(_player_ref):
 			_minimap.player_pos = _player_ref.global_position
-		if _jeep_ref != null and is_instance_valid(_jeep_ref) and _jeep_ref.global_position.is_finite():
-			_minimap.jeep_pos = Vector2(_jeep_ref.global_position.x, _jeep_ref.global_position.z)
-		if _kamaz_ref != null and is_instance_valid(_kamaz_ref) and _kamaz_ref.global_position.is_finite():
-			_minimap.kamaz_active = true
-			_minimap.kamaz_pos = Vector2(_kamaz_ref.global_position.x, _kamaz_ref.global_position.z)
-		else:
-			_minimap.kamaz_active = false
-		if _heli_ref != null and is_instance_valid(_heli_ref):
-			_minimap.heli_pos = Vector2(_heli_ref.global_position.x, _heli_ref.global_position.z)
-		var c4_net := _get_c4isr_network()
-		if c4_net != null:
-			_minimap.c4isr_snapshot = c4_net.get_c4isr_snapshot()
 		_minimap_redraw_accum += delta
+		_minimap_c4_accum += delta
 		var pos_moved := _minimap.player_pos.distance_squared_to(_minimap_last_pos) > 0.25
 		var yaw_turned := absf(wrapf(_minimap.heading_rad - _minimap_last_heading, -PI, PI)) > 0.034906585
 		if _minimap_redraw_accum >= 0.083333 or pos_moved or yaw_turned:
+			if _jeep_ref != null and is_instance_valid(_jeep_ref) and _jeep_ref.global_position.is_finite():
+				_minimap.jeep_pos = Vector2(_jeep_ref.global_position.x, _jeep_ref.global_position.z)
+			if _kamaz_ref != null and is_instance_valid(_kamaz_ref) and _kamaz_ref.global_position.is_finite():
+				_minimap.kamaz_active = true
+				_minimap.kamaz_pos = Vector2(_kamaz_ref.global_position.x, _kamaz_ref.global_position.z)
+			else:
+				_minimap.kamaz_active = false
+			if _heli_ref != null and is_instance_valid(_heli_ref):
+				_minimap.heli_pos = Vector2(_heli_ref.global_position.x, _heli_ref.global_position.z)
+			if _minimap_c4_accum >= 0.083333:
+				_minimap_c4_accum = 0.0
+				var c4_net := _get_c4isr_network()
+				if c4_net != null:
+					_minimap.c4isr_snapshot = c4_net.get_c4isr_snapshot()
 			_minimap_redraw_accum = 0.0
 			_minimap_last_pos = _minimap.player_pos
 			_minimap_last_heading = _minimap.heading_rad
@@ -3520,11 +3529,11 @@ func _update_photo_wonder_label() -> void:
 	if not w.is_empty():
 		_lbl_photo_wonder.text = "PHÁT HIỆN KỲ QUAN: %s · Chạm Chụp Ảnh!" % str(w["title"])
 		if _ico_photo_wonder != null:
-			_ico_photo_wonder.texture = UIIcons.get_icon("star", Color(1.0, 0.90, 0.36))
+			UIIcons.set_icon_rect(_ico_photo_wonder, "star", Color(1.0, 0.90, 0.36))
 	else:
 		_lbl_photo_wonder.text = "MÁY ẢNH THỦ TRƯỞNG QUỐC THÔNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
 		if _ico_photo_wonder != null:
-			_ico_photo_wonder.texture = UIIcons.get_icon("camera", Color(1.0, 0.92, 0.44))
+			UIIcons.set_icon_rect(_ico_photo_wonder, "camera", Color(1.0, 0.92, 0.44))
 
 
 func _refresh_sub_interior_bar() -> void:
@@ -3577,7 +3586,7 @@ func _refresh_pill_text() -> void:
 			w_col = Color(0.48, 0.86, 1.0)
 		elif w_id == "storm":
 			w_col = Color(1.0, 0.62, 0.34)
-		_ico_pill_weather.texture = UIIcons.get_icon(w_id, w_col)
+		UIIcons.set_icon_rect(_ico_pill_weather, w_id, w_col)
 	_lbl_pill.text = "· %s ·" % loc
 	if _lbl_pill_stam != null:
 		_lbl_pill_stam.text = "%d%%" % int(round(GameState.stamina))
@@ -3595,7 +3604,7 @@ func _refresh_pill_text() -> void:
 			var g_id := UIIcons.resolve_icon_id(GameState.gps_icon)
 			if _ico_pill_gps != null and g_id != _last_pill_gps_id:
 				_last_pill_gps_id = g_id
-				_ico_pill_gps.texture = UIIcons.get_icon(g_id, Color(1.0, 0.86, 0.34))
+				UIIcons.set_icon_rect(_ico_pill_gps, g_id, Color(1.0, 0.86, 0.34))
 	_update_top_pill_width()
 
 

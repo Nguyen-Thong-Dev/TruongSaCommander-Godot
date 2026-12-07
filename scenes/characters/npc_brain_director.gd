@@ -1107,6 +1107,16 @@ func _tick_brain(step_dt: float) -> void:
 		return
 	if _npc_count > _slot_cap:
 		_ensure_buffers_allocated(_npc_count)
+	var cctv_outdoor := (
+		InteriorManager != null
+		and InteriorManager.has_method("is_cctv_outdoor_view_active")
+		and bool(InteriorManager.call("is_cctv_outdoor_view_active"))
+	)
+	if _is_player_strictly_indoors() and not cctv_outdoor:
+		var photo_open_in := _game_state != null and bool(_game_state.get("photo_mode_open"))
+		if photo_open_in or _was_photo_mode_open:
+			_tick_photo_mode()
+		return
 	if not _seats_discovered:
 		_discover_outdoor_seats_once()
 
@@ -1906,7 +1916,7 @@ func _show_photo_thanks(npc: IslandNPC) -> void:
 
 
 func _tick_commander_greeting() -> void:
-	if _global_greet_cd > 0.0 or _is_cinematic_playing() or _is_title_screen_open():
+	if _global_greet_cd > 0.0 or _is_cinematic_playing() or _is_title_screen_open() or _is_player_strictly_indoors():
 		return
 	if _player == null or not is_instance_valid(_player):
 		return

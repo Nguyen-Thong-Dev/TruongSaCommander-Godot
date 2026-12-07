@@ -136,6 +136,7 @@ var _outboard_local_pos: Vector3 = DEFAULT_OUTBOARD_LOCAL
 var _boat_state: int = BoatState.STOWED_IN_BAY
 var _drive_mode: int = DriveMode.PARKED_WATER
 var _launch_timer: float = 0.0
+var _idle_phys_accum: float = 0.0
 var _recover_start_world_pos: Vector3 = Vector3.ZERO
 var _recover_start_yaw: float = PI
 var _recover_davit_retracted: bool = false
@@ -369,7 +370,7 @@ func _build_boat_visuals() -> void:
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hull_mi.visibility_range_end = 440.0
 	hull_mi.visibility_range_end_margin = 35.0
-	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_hull_root.add_child(hull_mi)
 
 	# DC 2: 2-Instance MultiMesh Twin Stealth Outboards
@@ -1287,13 +1288,50 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	_anim_t += delta
 	if _boat_state == BoatState.STOWED_IN_BAY:
+		var in_interior := (InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active())
+		var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+		var is_far := (cam != null and is_instance_valid(cam) and cam.global_position.distance_squared_to(global_position) > 600.0 * 600.0)
+		var carrier_still := false
+		if _carrier != null and is_instance_valid(_carrier):
+			var cv: Variant = _carrier.get("_world_vel")
+			if cv is Vector3:
+				carrier_still = (cv as Vector3).length_squared() < 0.04
+		var is_mid_dist := (cam != null and is_instance_valid(cam) and cam.global_position.distance_squared_to(global_position) > 120.0 * 120.0)
+		if in_interior or is_far or (carrier_still and is_mid_dist):
+			_idle_phys_accum += delta
+			if _idle_phys_accum < 0.25:
+				return
+			_anim_t += _idle_phys_accum
+			_idle_phys_accum = 0.0
+			_snap_to_carrier_stowed()
+			return
+		_idle_phys_accum = 0.0
+		_anim_t += delta
 		_snap_to_carrier_stowed()
 		return
 	if _boat_state == BoatState.LAUNCHING or _boat_state == BoatState.RECOVERING:
+		_idle_phys_accum = 0.0
+		_anim_t += delta
 		_step_bay_animation(delta)
 		return
+	if not _is_controlling and _drive_mode != DriveMode.COXSWAIN_DRIVING and not _gps_autopilot and absf(_speed_mps) < 0.05:
+		var in_other_int := (InteriorManager != null and InteriorManager.is_in_interior() and InteriorManager.current_building_id != "commander_home" and not InteriorManager.is_external_uav_pilot_view_active())
+		var cam_w := get_viewport().get_camera_3d() if get_viewport() != null else null
+		var far_w := (cam_w != null and is_instance_valid(cam_w) and cam_w.global_position.distance_squared_to(global_position) > 600.0 * 600.0)
+		if in_other_int or far_w:
+			_idle_phys_accum += delta
+			if _idle_phys_accum < 0.33:
+				return
+			_anim_t += _idle_phys_accum
+			_idle_phys_accum = 0.0
+			delta = minf(delta, 0.05)
+		else:
+			_idle_phys_accum = 0.0
+			_anim_t += delta
+	else:
+		_idle_phys_accum = 0.0
+		_anim_t += delta
 
 	var throttle := 0.0
 	var steer_in := 0.0

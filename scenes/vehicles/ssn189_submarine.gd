@@ -143,6 +143,7 @@ var _periscope_ext: float = 0.0
 var _radar_mast_ext: float = 1.0
 var _snorkel_mast_ext: float = 1.0
 var _anim_t: float = 0.0
+var _idle_phys_accum: float = 0.0
 
 var _hydro: ShipHydrodynamics3DOF = null
 var _curved_wake: CurvedWakeTrail = null
@@ -650,8 +651,42 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
+func _has_active_pooled_weapons() -> bool:
+	for v: Dictionary in _vls_pool:
+		if bool(v.get("active", false)):
+			return true
+	for t: Dictionary in _torp_pool:
+		if bool(t.get("active", false)):
+			return true
+	return false
+
+
 func _physics_process(delta: float) -> void:
-	_anim_t += delta
+	if not _is_controlling and not _is_walking_interior and not autopilot_mission and _is_moored_at_berth and _ai_weapon_cd <= 0.0 and not _has_active_pooled_weapons():
+		var in_other_interior := (
+			InteriorManager != null
+			and InteriorManager.is_in_interior()
+			and InteriorManager.current_building_id != "commander_home"
+			and not InteriorManager.is_external_uav_pilot_view_active()
+		)
+		var is_far := false
+		if not in_other_interior:
+			var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+			if cam != null and is_instance_valid(cam):
+				is_far = cam.global_position.distance_squared_to(global_position) > 1200.0 * 1200.0
+		if in_other_interior or is_far:
+			_idle_phys_accum += delta
+			if _idle_phys_accum < 0.40:
+				return
+			_anim_t += _idle_phys_accum
+			_idle_phys_accum = 0.0
+			delta = minf(delta, 0.05)
+		else:
+			_idle_phys_accum = 0.0
+			_anim_t += delta
+	else:
+		_idle_phys_accum = 0.0
+		_anim_t += delta
 	if _ai_weapon_cd > 0.0:
 		_ai_weapon_cd = maxf(0.0, _ai_weapon_cd - delta)
 

@@ -104,6 +104,27 @@ static var _cached_bigbird_head_mesh: ArrayMesh = null
 static var _cached_gravestone_head_mesh: ArrayMesh = null
 static var _cached_monolit_head_mesh: ArrayMesh = null
 
+var _last_base_lamp_e: float = -1.0
+var _last_alert_beacon_e: float = -1.0
+var _last_station_lamp_alert: int = -1
+
+
+static func clear_caches() -> void:
+	_m_vc_defense = null
+	_m_camo_net = null
+	_m_bigbird_mat = null
+	_m_signboard_mat = null
+	_m_brigade_atlas_mat = null
+	_cached_s400_chassis_mesh = null
+	_cached_s400_cradle_mesh = null
+	_cached_s400_cradle_pivot = Vector3(0.0, 1.88, 4.65)
+	_cached_bastion_chassis_mesh = null
+	_cached_bastion_cradle_mesh = null
+	_cached_bastion_cradle_pivot = Vector3(0.0, 1.92, 4.60)
+	_cached_bigbird_head_mesh = null
+	_cached_gravestone_head_mesh = null
+	_cached_monolit_head_mesh = null
+
 ## Build-time accumulators for 1-DC cross-compound shared visual layers (released at end of _ready)
 var _st_camo_all: SurfaceTool = null
 var _st_signs_all: SurfaceTool = null
@@ -183,7 +204,7 @@ func _ready() -> void:
 		var dn := _find_node_by_name(self, dyn_name)
 		if dn != null:
 			dn.set_meta("no_batch", true)
-	WorldBuilderUtils.batch_static_meshes(self, 150.0)
+	WorldBuilderUtils.batch_static_meshes(self, 150.0, true)
 
 
 func _exit_tree() -> void:
@@ -229,26 +250,30 @@ func _process(delta: float) -> void:
 			src = "Trực ban thường xuyên"
 		combat_alert_changed.emit(_alert_active, src)
 
-	# 2. Smooth hydraulic launcher canister elevation per site (0 deg stowed <-> 90 deg vertical launch)
+	# 2. Smooth hydraulic launcher canister elevation per site (0 deg stowed <-> 90 deg vertical launch; dirty-checked!)
 	var max_elev_deg: float = 0.0
 	for site_id: String in SITE_IDS:
 		var site_active: bool = _alert_active or bool(_site_overrides[site_id])
 		var target_deg: float = 90.0 if site_active else 0.0
-		var cur_deg: float = float(_site_elev_deg[site_id])
-		var rate: float = ELEVATE_SPEED_DEG if target_deg > cur_deg else STOW_SPEED_DEG
-		cur_deg = move_toward(cur_deg, target_deg, rate * delta)
-		_site_elev_deg[site_id] = cur_deg
+		var prev_deg: float = float(_site_elev_deg[site_id])
+		var rate: float = ELEVATE_SPEED_DEG if target_deg > prev_deg else STOW_SPEED_DEG
+		var cur_deg: float = move_toward(prev_deg, target_deg, rate * delta)
 		if cur_deg > max_elev_deg:
 			max_elev_deg = cur_deg
-		var elev_rad: float = deg_to_rad(cur_deg)
-		var cradle_ids: Array = SITE_CRADLE_INDICES[site_id]
-		for ci_v: Variant in cradle_ids:
-			var ci: int = int(ci_v)
-			if ci >= 0 and ci < _launcher_cradles.size():
-				var cradle := _launcher_cradles[ci]
-				if cradle != null:
-					cradle.rotation.x = elev_rad
+		if absf(cur_deg - prev_deg) > 0.0005:
+			_site_elev_deg[site_id] = cur_deg
+			var elev_rad: float = deg_to_rad(cur_deg)
+			var cradle_ids: Array = SITE_CRADLE_INDICES[site_id]
+			for ci_v: Variant in cradle_ids:
+				var ci: int = int(ci_v)
+				if ci >= 0 and ci < _launcher_cradles.size():
+					var cradle := _launcher_cradles[ci]
+					if cradle != null:
+						cradle.rotation.x = elev_rad
 	_current_elev_deg = max_elev_deg
+
+	if not is_visible_in_tree():
+		return
 
 	# 3. Continuously spin 91N6E Big Bird & Monolit-B radars (faster during combat alert or site override)
 	for i: int in range(_radars.size()):
@@ -272,21 +297,29 @@ func _process(delta: float) -> void:
 			else:
 				osc.rotation.y = _osc_base_yaws[i] + sin(_osc_t * _osc_speeds[i] + _osc_phases[i]) * 0.84
 
-	# 4. Flashing red combat-alert beacons (emissive only, 0 OmniLight!)
+	# 4. Flashing red combat-alert beacons (emissive only, 0 OmniLight, dirty-checked when idle!)
 	if _alert_beacon_mat != null:
+		var target_ab: float
 		if _alert_active:
 			var pulse := 0.5 + 0.5 * sin(_anim_t * TAU * 2.6)
-			_alert_beacon_mat.emission_energy_multiplier = lerpf(0.35, 6.2, pulse)
+			target_ab = lerpf(0.35, 6.2, pulse)
 		else:
-			_alert_beacon_mat.emission_energy_multiplier = 0.28 + cur_night * 0.55
+			target_ab = 0.28 + cur_night * 0.55
+		if absf(target_ab - _last_alert_beacon_e) > 0.008:
+			_last_alert_beacon_e = target_ab
+			_alert_beacon_mat.emission_energy_multiplier = target_ab
 
 	if _station_lamp_mat != null:
+		var alert_i := 1 if _alert_active else 0
 		if _alert_active:
+			if _last_station_lamp_alert != 1:
+				_last_station_lamp_alert = 1
+				_station_lamp_mat.albedo_color = Color(0.95, 0.14, 0.10)
+				_station_lamp_mat.emission = Color(1.0, 0.16, 0.10)
 			var sp := 0.5 + 0.5 * sin(_anim_t * TAU * 2.6)
-			_station_lamp_mat.albedo_color = Color(0.95, 0.14, 0.10)
-			_station_lamp_mat.emission = Color(1.0, 0.16, 0.10)
 			_station_lamp_mat.emission_energy_multiplier = lerpf(1.2, 4.5, sp)
-		else:
+		elif _last_station_lamp_alert != alert_i:
+			_last_station_lamp_alert = alert_i
 			_station_lamp_mat.albedo_color = Color(0.16, 0.85, 0.36)
 			_station_lamp_mat.emission = Color(0.18, 0.95, 0.42)
 			_station_lamp_mat.emission_energy_multiplier = 1.4
@@ -296,8 +329,10 @@ func _process(delta: float) -> void:
 		var duty_hour := cur_time >= 6.0 and cur_time <= 19.5
 		var burst := sin(_anim_t * 1.15) > -0.15
 		var spark_on := duty_hour and burst and cur_storm < 0.7
-		_welding_particles.emitting = spark_on
-		_welding_arc_mesh.visible = spark_on
+		if _welding_particles.emitting != spark_on:
+			_welding_particles.emitting = spark_on
+		if _welding_arc_mesh.visible != spark_on:
+			_welding_arc_mesh.visible = spark_on
 		if spark_on and _m_weld_arc != null:
 			var flicker := 2.5 + absf(sin(_anim_t * 43.0) * cos(_anim_t * 29.0)) * 5.5
 			_m_weld_arc.emission_energy_multiplier = flicker
@@ -309,7 +344,10 @@ func _process(delta: float) -> void:
 		_brigade_flag_cloth.rotation.y = sin(_anim_t * 1.18 * wind_mult + 0.9) * (0.07 + wind_s * 0.05)
 	if _base_lamp_mat != null:
 		var glow := clampf(cur_night * 1.15 + cur_storm * 0.30, 0.0, 1.0)
-		_base_lamp_mat.emission_energy_multiplier = lerpf(0.16, 3.85, glow)
+		var target_bl := lerpf(0.16, 3.85, glow)
+		if absf(target_bl - _last_base_lamp_e) > 0.008:
+			_last_base_lamp_e = target_bl
+			_base_lamp_mat.emission_energy_multiplier = target_bl
 
 
 func trigger_combat_alert(duration_sec: float = 38.0, source_name: String = "Báo động SSCĐ") -> void:
@@ -848,7 +886,7 @@ func _build_marine_brigade_147_base() -> void:
 		b_sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		b_sign_mi.visibility_range_end = 220.0
 		b_sign_mi.visibility_range_end_margin = 24.0
-		b_sign_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		b_sign_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		b_sign_mi.set_meta("no_batch", true)
 		root.add_child(b_sign_mi)
 
@@ -1485,7 +1523,7 @@ func _build_brigade_slogans_and_south_strip(root: Node3D, st_signs: SurfaceTool)
 		fort_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		fort_mi.visibility_range_end = 220.0
 		fort_mi.visibility_range_end_margin = 24.0
-		fort_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		fort_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		fort_mi.set_meta("no_batch", true)
 		root.add_child(fort_mi)
 
@@ -2141,7 +2179,7 @@ func _spawn_s400_tel(site: Node3D, site_world_pos: Vector3, tel_name: String, lo
 	cradle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cradle.visibility_range_end = 220.0
 	cradle.visibility_range_end_margin = 24.0
-	cradle.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	cradle.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	cradle.set_meta("no_batch", true)
 	tel.add_child(cradle)
 	_launcher_cradles.append(cradle)
@@ -2167,7 +2205,7 @@ func _spawn_bastion_tel(site: Node3D, site_world_pos: Vector3, tel_name: String,
 	cradle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cradle.visibility_range_end = 220.0
 	cradle.visibility_range_end_margin = 24.0
-	cradle.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	cradle.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	cradle.set_meta("no_batch", true)
 	tel.add_child(cradle)
 	_launcher_cradles.append(cradle)
@@ -4512,7 +4550,7 @@ func _try_instantiate_parked_vehicle_glb(res_path: String, parent: Node3D, vis_e
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi.visibility_range_end = vis_end
 			mi.visibility_range_end_margin = 30.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			mi.set_meta("no_batch", true)
 			if mi.mesh != null:
 				var aabb: AABB = mi.mesh.get_aabb()
@@ -4556,7 +4594,7 @@ func _apply_metal_safe_mesh_flags(root_node: Node) -> void:
 			)
 			mi.visibility_range_end = 225.0 if is_major else 145.0
 			mi.visibility_range_end_margin = 28.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		for c in n.get_children():
 			stack.push_back(c)
 

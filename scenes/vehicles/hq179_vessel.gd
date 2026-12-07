@@ -358,6 +358,8 @@ var _boil_scroll: float = 0.0
 
 # Control state & cameras
 var _is_controlled: bool = false
+var _idle_phys_accum: float = 0.0
+var _idle_proc_accum: float = 0.0
 var _suspended_for_interior: bool = false
 var _drone_remote_paused: bool = false
 var _xo_temp_hold_active: bool = false
@@ -4300,10 +4302,65 @@ func _apply_camera_look_delta(delta: Vector2) -> void:
 # PHYSICS & VISUAL SIMULATION LOOP (0 PER-FRAME ALLOCATIONS)
 # ==============================================================================
 
+func _is_far_or_indoors_idle() -> bool:
+	if _is_controlled or _suspended_for_interior or _drone_remote_paused:
+		return false
+	if _autopilot_mode != "manual" or absf(_eot_norm) >= 0.005:
+		return false
+	if _hydro != null and (_hydro.world_vel_xz.length_squared() >= 0.01 or absf(_hydro.yaw_rate) >= 0.005):
+		return false
+	if _cd_vls > 0.0 or _cd_130mm > 0.0 or _cd_ciws > 0.0 or _cd_torp > 0.0:
+		return false
+	if _gun130_flash_t > 0.0 or _ciws_burst_timer > 0.0:
+		return false
+	if _torp_door_port_timer > 0.0 or _torp_door_stbd_timer > 0.0 or _torp_door_port_open > 0.01 or _torp_door_stbd_open > 0.01:
+		return false
+	for pool in [_shells_pool, _ciws_pool, _torp_pool]:
+		for item in pool:
+			if bool(item.get("active", false)):
+				return false
+	for lid_t in _uksk_lid_timers:
+		if lid_t > 0.001:
+			return false
+	for lid_a in _uksk_lid_angles:
+		if lid_a > 0.001:
+			return false
+	for lid_t in _redut_lid_timers:
+		if lid_t > 0.001:
+			return false
+	for lid_a in _redut_lid_angles:
+		if lid_a > 0.001:
+			return false
+	if _hangar_door_manual_open or _hangar_door_heli_req or _hangar_open_curr > 0.01:
+		return false
+	if _boat_bay_open_target > 0.01 or _boat_bay_open_curr > 0.01:
+		return false
+	var in_other_interior := (
+		InteriorManager != null
+		and InteriorManager.is_in_interior()
+		and InteriorManager.current_building_id != "commander_home"
+		and InteriorManager.current_building_id != "hq179_interior"
+		and not InteriorManager.is_external_uav_pilot_view_active()
+	)
+	if in_other_interior:
+		return true
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	if cam != null and is_instance_valid(cam):
+		return cam.global_position.distance_squared_to(global_position) > 1500.0 * 1500.0
+	return false
+
+
 func _physics_process(delta: float) -> void:
 	if delta <= 0.0:
 		return
 	var dt: float = minf(delta, 0.05)
+	if _is_far_or_indoors_idle():
+		_idle_phys_accum += dt
+		if _idle_phys_accum < 0.35:
+			return
+		_idle_phys_accum = 0.0
+	else:
+		_idle_phys_accum = 0.0
 
 	# Keyboard helm/throttle input when player is at the conn (and not walking decks or flying drone)
 	if _is_controlled and not _suspended_for_interior and not _drone_remote_paused and _cam_mode != CamMode.DECK_WALK and not _is_input_blocked():
@@ -4399,6 +4456,19 @@ func _process(delta: float) -> void:
 	if delta <= 0.0:
 		return
 	var dt: float = minf(delta, 0.05)
+	if _is_far_or_indoors_idle():
+		_idle_proc_accum += dt
+		if _idle_proc_accum < 0.35:
+			return
+		dt = minf(_idle_proc_accum, 0.10)
+		_idle_proc_accum = 0.0
+		_update_boarding_attachments()
+		_cached_ref_timer -= dt
+		if _cached_ref_timer <= 0.0:
+			_cached_ref_timer = 2.0
+			_refresh_cached_refs()
+		return
+	_idle_proc_accum = 0.0
 
 	# Weapon cooldowns
 	if _cd_vls > 0.0:

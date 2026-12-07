@@ -84,6 +84,18 @@ static var _cached_phi_lao_crown_mesh: ArrayMesh = null
 static var _cached_beam_shader: Shader = null
 
 
+static func clear_caches() -> void:
+	_cached_terrain_mat = null
+	_cached_struct_mat = null
+	_cached_emissive_mat = null
+	_cached_boulder_mesh = null
+	_cached_coral_rock_mesh = null
+	_cached_scrub_mesh = null
+	_cached_phi_lao_trunk_mesh = null
+	_cached_phi_lao_crown_mesh = null
+	_cached_beam_shader = null
+
+
 # ==============================================================================
 # PUBLIC SHORE TARGET ANCHOR CONTRACT (DAO DA LON)
 # ==============================================================================

@@ -39,6 +39,8 @@ var _target_refresh_timer: float = 0.0
 var _target_refresh_retries: int = 0
 var _yield_check_accum: float = 0.0
 var _anim_t: float = 0.0
+var _was_paused: bool = false
+var _far_idle_accum: float = 0.0
 var _lights_on: bool = false
 var _speed_multiplier: float = 1.0
 
@@ -622,7 +624,7 @@ func _apply_lod_and_shadows(root_node: Node) -> void:
 			)
 			mi.visibility_range_end = 260.0 if is_major else 145.0
 			mi.visibility_range_end_margin = 35.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		for c in n.get_children():
 			stack.push_back(c)
 
@@ -850,8 +852,25 @@ func _process(delta: float) -> void:
 		or (GameState != null and GameState.cinematic_playing)
 	)
 	if paused:
-		_zero_traffic_obstacle_velocities()
+		if not _was_paused:
+			_was_paused = true
+			_zero_traffic_obstacle_velocities()
 		return
+	_was_paused = false
+	if not cctv_live:
+		var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+		if cam != null and is_instance_valid(cam):
+			var d_sq := cam.global_position.distance_squared_to(Vector3(0.0, 2.5, -200.0))
+			if d_sq > 1200.0 * 1200.0:
+				_far_idle_accum += delta
+				if _far_idle_accum < 0.35:
+					return
+				delta = minf(_far_idle_accum, 0.35)
+				_far_idle_accum = 0.0
+			else:
+				_far_idle_accum = 0.0
+	else:
+		_far_idle_accum = 0.0
 	_anim_t += delta
 	if not _targets_cached:
 		_target_refresh_timer += delta

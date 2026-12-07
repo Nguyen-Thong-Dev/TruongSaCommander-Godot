@@ -40,8 +40,12 @@ const SIGN_SRC_H: int = 256
 const SIGN_OUT_W: int = 512
 const SIGN_OUT_H: int = 128
 
-## Statically cached crisp procedural Vietnamese signboard texture (released cleanly in _exit_tree)
+## Statically cached crisp procedural Vietnamese signboard texture (released cleanly in _exit_tree / clear_caches)
 static var _cached_sign_tex: ImageTexture = null
+
+
+static func clear_caches() -> void:
+	_cached_sign_tex = null
 
 ## Hardware occluder AABBs in WORLD SPACE consumed by MainWorld._build_hardware_occluder()
 var occluder_boxes: Array[AABB] = []
@@ -90,7 +94,7 @@ func _ready() -> void:
 	_populate_hardware_occluders()
 
 	# 7. Batch all shared-material PBR geometry purely on CPU -> merges into IslandMergedMajorBatches (+0 Major DC!)
-	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_static_root, 0.0)
+	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_static_root, 0.0, true)
 	_static_batched_dc = int(b_stats.get("after", 0))
 
 	# 8. Crisp Vietnamese Fascia Signboard QuadMesh above entrance (1 DC, vis_end = 155m, cast_shadow = OFF)
@@ -803,7 +807,7 @@ func _build_entrance_signboard_quad() -> void:
 	_sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sign_mi.visibility_range_end = 155.0
 	_sign_mi.visibility_range_end_margin = 16.0
-	_sign_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	_sign_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_sign_mi.set_meta("no_batch", true)
 	add_child(_sign_mi)
 

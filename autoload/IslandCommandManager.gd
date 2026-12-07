@@ -497,6 +497,12 @@ var _empty_wp_hq179: Array[Vector2] = []
 var _empty_wp_csb8002: Array[Vector2] = []
 var _empty_wp_kilo636: Array[Vector2] = []
 var _empty_fleet_waypoints: Dictionary = {}
+var _empty_dict: Dictionary = {}
+var _empty_c4isr_tracks: Array = []
+const FLEET_SNAPSHOT_REFRESH_MS: int = 200
+var _fleet_snapshot: Dictionary = {}
+var _fleet_snapshot_last_msec: int = -1000
+var _fleet_snapshot_last_frame: int = -1
 var _last_urgent_supply_day: int = -1
 
 # --- Logistics 6-Route Hauling State Machine (IDLE -> TO_PICKUP -> TO_DROPOFF -> COMPLETE) ---
@@ -617,6 +623,11 @@ func _exit_tree() -> void:
 	_empty_wp_csb8002.clear()
 	_empty_wp_kilo636.clear()
 	_empty_fleet_waypoints.clear()
+	_empty_dict.clear()
+	_empty_c4isr_tracks.clear()
+	_fleet_snapshot.clear()
+	_fleet_snapshot_last_msec = -1000
+	_fleet_snapshot_last_frame = -1
 	_logistics_completed_ids.clear()
 	_cached_active_mission.clear()
 	_cached_zone_result.clear()
@@ -645,6 +656,11 @@ func _exit_tree() -> void:
 	_c295_aewc = null
 
 
+func invalidate_fleet_snapshot() -> void:
+	_fleet_snapshot_last_msec = -1000
+	_fleet_snapshot_last_frame = -1
+
+
 func register_fleet_command_manager(mgr: Node) -> void:
 	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr != mgr:
 		if _fleet_cmd_mgr.has_signal("fleet_command_changed") and _fleet_cmd_mgr.is_connected("fleet_command_changed", _on_fleet_command_changed):
@@ -653,10 +669,12 @@ func register_fleet_command_manager(mgr: Node) -> void:
 	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
 		if _fleet_cmd_mgr.has_signal("fleet_command_changed") and not _fleet_cmd_mgr.is_connected("fleet_command_changed", _on_fleet_command_changed):
 			_fleet_cmd_mgr.connect("fleet_command_changed", _on_fleet_command_changed)
+	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
 
 
 func _on_fleet_command_changed() -> void:
+	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
 
 
@@ -750,18 +768,21 @@ func get_fleet_command_state() -> Dictionary:
 
 func register_dk1_resupply_heli(heli_node: Node) -> void:
 	_dk1_heli = heli_node
+	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
 
 
 func register_c295_aircraft(c295_transport: Node = null, c295_aewc: Node = null) -> void:
 	_c295_transport = c295_transport
 	_c295_aewc = c295_aewc
+	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
 
 
 func register_hq179_vessel(hq179_node: Node, hq179_boat: Node = null) -> void:
 	_hq179 = hq179_node
 	_hq179_boat = hq179_boat
+	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
 
 
@@ -783,6 +804,7 @@ func register_world_units(
 	_casa212 = casa212
 	_ec225 = ec225
 	_csb8002 = csb8002
+	invalidate_fleet_snapshot()
 
 
 func _process(delta: float) -> void:
@@ -1179,6 +1201,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 			else:
 				msg = "[KHÔNG QUÂN · LINK-T] Máy bay cảnh báo sớm C-295 AEW&C (8904) chưa sẵn sàng nhận lệnh."
 
+	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
 	if not msg.is_empty():
 		command_announced.emit(msg)
@@ -1215,8 +1238,16 @@ func _dispatch_csb_heli_order(order_id: String) -> String:
 
 
 func get_fleet_snapshot() -> Dictionary:
-	var fleet_pos := _surface_fleet.get_fleet_world_positions() if _surface_fleet != null else {}
-	var sub_tel := _ssn189.get_sub_telemetry_dict() if _ssn189 != null else {}
+	var cur_frame: int = Engine.get_process_frames()
+	var now_msec: int = Time.get_ticks_msec()
+	if not _fleet_snapshot.is_empty():
+		if cur_frame == _fleet_snapshot_last_frame or (now_msec - _fleet_snapshot_last_msec) < FLEET_SNAPSHOT_REFRESH_MS:
+			return _fleet_snapshot
+	_fleet_snapshot_last_frame = cur_frame
+	_fleet_snapshot_last_msec = now_msec
+
+	var fleet_pos: Dictionary = _surface_fleet.get_fleet_world_positions() if _surface_fleet != null else _empty_dict
+	var sub_tel: Dictionary = _ssn189.get_sub_telemetry_dict() if _ssn189 != null else _empty_dict
 	var csb_pos: Vector2 = fleet_pos.get("csb8002", Vector2(236.5, 58.0))
 	var csb_heading: int = 180
 	var csb_state: String = "Neo Cầu Cảng 3"
@@ -1380,70 +1411,69 @@ func get_fleet_snapshot() -> Dictionary:
 			fleet_kilo_target_depth = float(fcs.get("kilo_target_depth", 0.0))
 			fleet_progress_summary = str(fcs.get("progress_summary", "Biên đội sẵn sàng nhận lệnh"))
 
-	var c4isr_tracks: Array = []
+	var c4isr_tracks: Array = _empty_c4isr_tracks
 	var c4_net := _resolve_c4isr_network()
 	if c4_net != null and c4_net.has_method("get_active_tracks"):
 		var trk_v: Variant = c4_net.call("get_active_tracks")
 		if trk_v is Array:
 			c4isr_tracks = trk_v as Array
 
-	return {
-		"ssn189_status": str(sub_tel.get("mission_label", "Neo Cầu Cảng 1")),
-		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
-		"hq179_pos": hq179_pos,
-		"hq179_heading": hq179_heading,
-		"hq179_knots": hq179_knots,
-		"hq179_mode": hq179_mode,
-		"hq179_state": hq179_state,
-		"hq179_boat_state": hq179_boat_state,
-		"hq179_boat_label": hq179_boat_label,
-		"ka27pl_pos": ka27pl_pos,
-		"ka27pl_state": ka27pl_state,
-		"ka27pl_status": ka27pl_status,
-		"ka27pl_airborne": ka27pl_airborne,
-		"csb8002_mode": csb_mode,
-		"csb8002_pos": csb_pos,
-		"csb8002_heading": csb_heading,
-		"csb8002_state": csb_state,
-		"csb8002_knots": csb_knots,
-		"csb_heli_pos": csb_heli_pos,
-		"csb_heli_airborne": csb_heli_airborne,
-		"csb_heli_state": csb_heli_state,
-		"csb_heli_status": csb_heli_status,
-		"hq377_pos": fleet_pos.get("hq377", Vector2(166.5, 52.0)),
-		"hq378_pos": fleet_pos.get("hq378", Vector2(201.5, 52.0)),
-		"hq375_pos": fleet_pos.get("hq375", Vector2(303.0, 58.0)),
-		"hq561_status": _surface_fleet.get_hq561_status() if _surface_fleet != null else "Đang hải trình",
-		"hq561_pos": fleet_pos.get("hq561", Vector2(-66.0, 760.0)),
-		"casa212_phase": _casa212.get_flight_phase() if _casa212 != null else "Đậu sân đỗ",
-		"casa212_pos": _casa212.get_aircraft_world_pos() if _casa212 != null else Vector3(16.0, 2.57, -294.0),
-		"ec225_status": _ec225.get_status_label() if _ec225 != null else "Sẵn sàng tại Sân đỗ H",
-		"ec225_pos": _ec225.global_position if _ec225 != null else Vector3(128.0, 2.66, -266.0),
-		"dk1_heli_pos": dk1_heli_pos,
-		"dk1_heli_phase": dk1_heli_phase,
-		"dk1_heli_status": dk1_heli_status,
-		"dk1_heli_airborne": dk1_heli_airborne,
-		"dk1_heli_supplies_delivered": dk1_heli_supplies_delivered,
-		"dk1_heli_dest_id": dk1_heli_dest_id,
-		"c4isr_tracks": c4isr_tracks,
-		"c295m_phase": c295m_phase,
-		"c295m_pos": c295m_pos,
-		"c295m_airborne": c295m_airborne,
-		"c295m_knots": c295m_knots,
-		"c295_aewc_phase": c295_aewc_phase,
-		"c295_aewc_pos": c295_aewc_pos,
-		"c295_aewc_airborne": c295_aewc_airborne,
-		"c295_aewc_on_station": c295_aewc_on_station,
-		"c295_aewc_knots": c295_aewc_knots,
-		"alert_active": _marine_base != null and _marine_base.is_combat_alert_active(),
-		"fleet_formation": fleet_formation,
-		"fleet_formation_label": fleet_formation_label,
-		"fleet_roe": fleet_roe,
-		"fleet_roe_label": fleet_roe_label,
-		"fleet_waypoints": fleet_waypoints,
-		"fleet_kilo_target_depth": fleet_kilo_target_depth,
-		"fleet_progress_summary": fleet_progress_summary,
-	}
+	_fleet_snapshot["ssn189_status"] = str(sub_tel.get("mission_label", "Neo Cầu Cảng 1"))
+	_fleet_snapshot["ssn189_autopilot"] = bool(sub_tel.get("autopilot_active", false))
+	_fleet_snapshot["hq179_pos"] = hq179_pos
+	_fleet_snapshot["hq179_heading"] = hq179_heading
+	_fleet_snapshot["hq179_knots"] = hq179_knots
+	_fleet_snapshot["hq179_mode"] = hq179_mode
+	_fleet_snapshot["hq179_state"] = hq179_state
+	_fleet_snapshot["hq179_boat_state"] = hq179_boat_state
+	_fleet_snapshot["hq179_boat_label"] = hq179_boat_label
+	_fleet_snapshot["ka27pl_pos"] = ka27pl_pos
+	_fleet_snapshot["ka27pl_state"] = ka27pl_state
+	_fleet_snapshot["ka27pl_status"] = ka27pl_status
+	_fleet_snapshot["ka27pl_airborne"] = ka27pl_airborne
+	_fleet_snapshot["csb8002_mode"] = csb_mode
+	_fleet_snapshot["csb8002_pos"] = csb_pos
+	_fleet_snapshot["csb8002_heading"] = csb_heading
+	_fleet_snapshot["csb8002_state"] = csb_state
+	_fleet_snapshot["csb8002_knots"] = csb_knots
+	_fleet_snapshot["csb_heli_pos"] = csb_heli_pos
+	_fleet_snapshot["csb_heli_airborne"] = csb_heli_airborne
+	_fleet_snapshot["csb_heli_state"] = csb_heli_state
+	_fleet_snapshot["csb_heli_status"] = csb_heli_status
+	_fleet_snapshot["hq377_pos"] = fleet_pos.get("hq377", Vector2(166.5, 52.0))
+	_fleet_snapshot["hq378_pos"] = fleet_pos.get("hq378", Vector2(201.5, 52.0))
+	_fleet_snapshot["hq375_pos"] = fleet_pos.get("hq375", Vector2(303.0, 58.0))
+	_fleet_snapshot["hq561_status"] = _surface_fleet.get_hq561_status() if _surface_fleet != null else "Đang hải trình"
+	_fleet_snapshot["hq561_pos"] = fleet_pos.get("hq561", Vector2(-66.0, 760.0))
+	_fleet_snapshot["casa212_phase"] = _casa212.get_flight_phase() if _casa212 != null else "Đậu sân đỗ"
+	_fleet_snapshot["casa212_pos"] = _casa212.get_aircraft_world_pos() if _casa212 != null else Vector3(16.0, 2.57, -294.0)
+	_fleet_snapshot["ec225_status"] = _ec225.get_status_label() if _ec225 != null else "Sẵn sàng tại Sân đỗ H"
+	_fleet_snapshot["ec225_pos"] = _ec225.global_position if _ec225 != null else Vector3(128.0, 2.66, -266.0)
+	_fleet_snapshot["dk1_heli_pos"] = dk1_heli_pos
+	_fleet_snapshot["dk1_heli_phase"] = dk1_heli_phase
+	_fleet_snapshot["dk1_heli_status"] = dk1_heli_status
+	_fleet_snapshot["dk1_heli_airborne"] = dk1_heli_airborne
+	_fleet_snapshot["dk1_heli_supplies_delivered"] = dk1_heli_supplies_delivered
+	_fleet_snapshot["dk1_heli_dest_id"] = dk1_heli_dest_id
+	_fleet_snapshot["c4isr_tracks"] = c4isr_tracks
+	_fleet_snapshot["c295m_phase"] = c295m_phase
+	_fleet_snapshot["c295m_pos"] = c295m_pos
+	_fleet_snapshot["c295m_airborne"] = c295m_airborne
+	_fleet_snapshot["c295m_knots"] = c295m_knots
+	_fleet_snapshot["c295_aewc_phase"] = c295_aewc_phase
+	_fleet_snapshot["c295_aewc_pos"] = c295_aewc_pos
+	_fleet_snapshot["c295_aewc_airborne"] = c295_aewc_airborne
+	_fleet_snapshot["c295_aewc_on_station"] = c295_aewc_on_station
+	_fleet_snapshot["c295_aewc_knots"] = c295_aewc_knots
+	_fleet_snapshot["alert_active"] = _marine_base != null and _marine_base.is_combat_alert_active()
+	_fleet_snapshot["fleet_formation"] = fleet_formation
+	_fleet_snapshot["fleet_formation_label"] = fleet_formation_label
+	_fleet_snapshot["fleet_roe"] = fleet_roe
+	_fleet_snapshot["fleet_roe_label"] = fleet_roe_label
+	_fleet_snapshot["fleet_waypoints"] = fleet_waypoints
+	_fleet_snapshot["fleet_kilo_target_depth"] = fleet_kilo_target_depth
+	_fleet_snapshot["fleet_progress_summary"] = fleet_progress_summary
+	return _fleet_snapshot
 
 
 # ==============================================================================
@@ -2692,15 +2722,15 @@ func _emit_personnel_changed() -> void:
 
 
 func get_assignable_posts() -> Array:
-	return ASSIGNABLE_POSTS.duplicate(true)
+	return ASSIGNABLE_POSTS
 
 
 func get_personnel_units() -> Array:
-	return PERSONNEL_UNITS.duplicate(true)
+	return PERSONNEL_UNITS
 
 
 func get_promotion_history() -> Array[Dictionary]:
-	return _promotion_history.duplicate(true)
+	return _promotion_history
 
 
 func _get_rank_def_by_code(rank_code: String) -> Dictionary:
@@ -2806,6 +2836,10 @@ func _normalize_unit_filter(unit_filter: String) -> String:
 			return "guard"
 		_:
 			return f
+
+
+func parse_initial_military_identity(raw_name: String) -> Dictionary:
+	return _parse_military_identity(raw_name)
 
 
 func _parse_military_identity(raw_name: String) -> Dictionary:

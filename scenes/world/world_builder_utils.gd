@@ -57,11 +57,31 @@ static func load_tex(filename: String) -> Texture2D:
 	return tex
 
 
+const INTERIOR_EXTRA_EVICT_TEXS: PackedStringArray = [
+	"stucco_white_normal.png",
+	"foliage/bang_vuong_leaf.png",
+	"tile_floor_vn_albedo.png",
+	"tile_floor_vn_normal.png",
+	"tile_floor_vn_rough.png",
+]
+
+
+static func clear_caches() -> void:
+	_mats.clear()
+	_tex_cache.clear()
+	_flag_shader_mat = null
+	_flag_wind_strength = 0.65
+	_wet_pavement_shader = null
+	_wet_pavement_mats.clear()
+	_current_wetness = 0.0
+	_soft_puff_tex = null
+
+
 static func evict_interior_textures() -> void:
 	var to_erase: Array[String] = []
 	for key_var in _tex_cache.keys():
 		var k: String = str(key_var)
-		if k.begins_with("interiors/") and k != "interiors/military/art_tactical_east_sea_map.png":
+		if (k.begins_with("interiors/") and k != "interiors/military/art_tactical_east_sea_map.png") or INTERIOR_EXTRA_EVICT_TEXS.has(k):
 			to_erase.append(k)
 	for k in to_erase:
 		_tex_cache.erase(k)
@@ -960,7 +980,7 @@ static func normalize_ship_glb(
 			if visibility_end > 0.0:
 				mi.visibility_range_end = visibility_end
 				mi.visibility_range_end_margin = visibility_end * 0.12
-				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			if mi.mesh != null:
 				for si in range(mi.mesh.get_surface_count()):
 					var src := mi.get_active_material(si)
@@ -2143,7 +2163,7 @@ static func _collect_batch_candidates(
 ## ZERO SurfaceTool.index() stalls -> <100ms total across the entire island on Vulkan & Metal!).
 ## Automatically places small architectural details into cast_shadow=OFF spatially-chunked batches
 ## with `visibility_range_end = detail_vis_end`, while leaving ALL colliders & animated pivots untouched.
-static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) -> Dictionary:
+static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0, keep_cpu_arrays: bool = false) -> Dictionary:
 	if root_node == null:
 		return {"before": 0, "after": 0}
 
@@ -2292,7 +2312,7 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		var arr_mesh := ArrayMesh.new()
 		arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh_arrs)
 		arr_mesh.surface_set_material(0, mat)
-		if not is_detail:
+		if keep_cpu_arrays and not is_detail:
 			arr_mesh.set_meta("cpu_arrays", mesh_arrs)
 
 		var bmi := MeshInstance3D.new()
@@ -2309,7 +2329,7 @@ static func batch_static_meshes(root_node: Node3D, detail_vis_end: float = 0.0) 
 		if is_detail and b_vis_end > 0.0:
 			bmi.visibility_range_end = max_r + b_vis_end
 			bmi.visibility_range_end_margin = b_vis_end * 0.12
-			bmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			bmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		batch_holder.add_child(bmi)
 		created_count += 1
 

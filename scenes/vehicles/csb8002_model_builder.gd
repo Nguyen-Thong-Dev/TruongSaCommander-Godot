@@ -241,7 +241,7 @@ static func build_vessel(parent: Node3D) -> Dictionary:
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hull_mi.visibility_range_end = 2600.0
 	hull_mi.visibility_range_end_margin = 180.0
-	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	model_root.add_child(hull_mi)
 
 	# 2. High-Res Conformal Coast Guard Livery, "CSB 8002", Funnel Flags & Helideck H (1 DC)
@@ -1075,13 +1075,15 @@ static func _spawn_coast_guard_crew(deck_parent: Node3D, lower_parent: Node3D) -
 	return crew_list
 
 
-static func _set_vis_range_recursive(node: Node, vis_end: float) -> void:
+static func _set_vis_range_recursive(node: Node, max_dist: float) -> void:
 	if node is GeometryInstance3D:
 		var gi := node as GeometryInstance3D
 		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		gi.visibility_range_end = vis_end
+		if gi.visibility_range_end <= 0.0 or gi.visibility_range_end > max_dist:
+			gi.visibility_range_end = max_dist
+		gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	for c: Node in node.get_children():
-		_set_vis_range_recursive(c, vis_end)
+		_set_vis_range_recursive(c, max_dist)
 
 
 # ==============================================================================

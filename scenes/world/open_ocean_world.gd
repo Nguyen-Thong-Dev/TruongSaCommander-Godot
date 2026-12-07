@@ -57,6 +57,7 @@ var _dolphin_nodes: Array[Dictionary] = []
 var _seagulls_mm: MultiMeshInstance3D = null
 var _seagull_mat: ShaderMaterial = null
 var _seagull_centers: Array[Vector3] = []
+var _last_sat_wind: float = -1.0
 
 
 class DK1Soldier extends Node3D:
@@ -228,7 +229,32 @@ func get_training_shore_anchors() -> Array[Dictionary]:
 	return _training_shore_anchors
 
 
+func _exit_tree() -> void:
+	_stream_zones.clear()
+	_dk1_soldiers.clear()
+	_flags.clear()
+	_stt_beam_pivot = null
+	_an_bang_beam_pivot = null
+	_sat_bang_vuong_mat = null
+	_sat_palm_mat = null
+	_landing_islands.clear()
+	_training_shore_anchors.clear()
+	_reef_fish_mm = null
+	_reef_fish_mat = null
+	_reef_fish_seeds.clear()
+	_whale_root = null
+	_whale_tail = null
+	_whale_spout = null
+	_manta_nodes.clear()
+	_dolphin_nodes.clear()
+	_seagulls_mm = null
+	_seagull_mat = null
+	_seagull_centers.clear()
+
+
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	if InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
 		return
 	var dt := minf(delta, 0.05)
@@ -248,26 +274,27 @@ func _process(delta: float) -> void:
 		if fl != null and fl.is_visible_in_tree():
 			fl.rotation.y = sin(_anim_t * 2.9 * wind) * 0.16
 	if _stt_beam_pivot != null:
-		_stt_beam_pivot.visible = GameState.lighthouse_active
+		if _stt_beam_pivot.visible != GameState.lighthouse_active:
+			_stt_beam_pivot.visible = GameState.lighthouse_active
 		if GameState.lighthouse_active and _stt_beam_pivot.is_visible_in_tree():
 			_stt_beam_pivot.rotation.y += dt * 0.58
 	if _an_bang_beam_pivot != null:
-		_an_bang_beam_pivot.visible = GameState.lighthouse_active
+		if _an_bang_beam_pivot.visible != GameState.lighthouse_active:
+			_an_bang_beam_pivot.visible = GameState.lighthouse_active
 		if GameState.lighthouse_active and _an_bang_beam_pivot.is_visible_in_tree():
 			_an_bang_beam_pivot.rotation.y += dt * 0.48
 
-	# Sync satellite foliage wind + wildlife GPU shaders
-	var o_time := OceanPhysics.ocean_time
+	# Sync satellite foliage wind (dirty-checked; foliage_wind.gdshader uses built-in TIME!) + wildlife GPU shaders
 	var wind_s := GameState.wind_strength
-	if _sat_bang_vuong_mat != null:
-		_sat_bang_vuong_mat.set_shader_parameter("u_time", o_time)
-		_sat_bang_vuong_mat.set_shader_parameter("u_wind_strength", wind_s)
-	if _sat_palm_mat != null:
-		_sat_palm_mat.set_shader_parameter("u_time", o_time)
-		_sat_palm_mat.set_shader_parameter("u_wind_strength", wind_s)
-	if _seagull_mat != null and _seagulls_mm != null and _seagulls_mm.visible:
+	if absf(wind_s - _last_sat_wind) > 0.004:
+		_last_sat_wind = wind_s
+		if _sat_bang_vuong_mat != null:
+			_sat_bang_vuong_mat.set_shader_parameter("u_wind_strength", wind_s)
+		if _sat_palm_mat != null:
+			_sat_palm_mat.set_shader_parameter("u_wind_strength", wind_s)
+	if _seagull_mat != null and _seagulls_mm != null and _seagulls_mm.is_visible_in_tree():
 		_seagull_mat.set_shader_parameter("u_time", _anim_t)
-	if _reef_fish_mat != null:
+	if _reef_fish_mat != null and _reef_fish_mm != null and _reef_fish_mm.is_visible_in_tree():
 		_reef_fish_mat.set_shader_parameter("u_time", _anim_t)
 
 	_update_blue_whale(dt, ref_pos)

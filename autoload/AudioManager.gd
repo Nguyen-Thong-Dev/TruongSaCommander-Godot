@@ -22,6 +22,7 @@ extends Node
 const SAMPLE_RATE: int = 22050
 const LOOP_CROSSFADE_SEC: float = 0.15
 const AMB_EVAL_INTERVAL: float = 0.10
+const MIX_LERP_INTERVAL: float = 0.05 # 20 Hz volume mix & 3D spatial parameter updates
 
 const PAGODA_POS := Vector2(118.0, -192.0)
 const PAGODA_BELL_RADIUS: float = 55.0
@@ -175,8 +176,13 @@ var _amb_rng := RandomNumberGenerator.new()
 var _is_headless: bool = false
 var _initialized: bool = false
 
-# Spatial ambience mixer state (updated every 0.10s, zero runtime allocations)
+# Spatial ambience mixer state (updated every 0.10s, mix lerps at 20 Hz, zero runtime allocations)
 var _amb_eval_accum: float = 0.10
+var _mix_lerp_accum: float = 0.05
+var _amb_bg_mutex := Mutex.new()
+var _amb_bg_task_id: int = -1
+var _amb_bg_abort: bool = false
+var _amb_bg_ready: Dictionary = {}
 var _prev_in_interior: bool = false
 var _prev_bldg_id: String = ""
 var _ship_interior_active: bool = false
@@ -210,8 +216,9 @@ func _ready() -> void:
 	if not _is_headless:
 		_ensure_master_bus_limiter()
 	_build_audio_players()
-	_synthesize_all_streams()
-	_start_ambient_loops()
+	if not _is_headless:
+		_synthesize_core_boot_streams()
+		_start_bg_ambient_synth()
 	_initialized = true
 
 
@@ -235,6 +242,15 @@ func _ensure_master_bus_limiter() -> void:
 
 func _exit_tree() -> void:
 	_suppress_alert_siren = false
+	_amb_bg_mutex.lock()
+	_amb_bg_abort = true
+	_amb_bg_mutex.unlock()
+	if _amb_bg_task_id != -1:
+		WorkerThreadPool.wait_for_task_completion(_amb_bg_task_id)
+		_amb_bg_task_id = -1
+	_amb_bg_mutex.lock()
+	_amb_bg_ready.clear()
+	_amb_bg_mutex.unlock()
 	if _master_limiter_effect != null:
 		if AudioServer.get_bus_count() > 0:
 			for i in range(AudioServer.get_bus_effect_count(0) - 1, -1, -1):
@@ -422,89 +438,153 @@ func _build_audio_players() -> void:
 	add_child(_cinematic_stinger_player)
 
 
-func _synthesize_all_streams() -> void:
-	_wav_surf = _gen_ocean_surf_loop(9.0)
-	_wav_wind = _gen_storm_wind_loop(3.2)
-	_wav_rain = _gen_rain_loop(2.8)
-	_wav_guitar_loop = _gen_acoustic_guitar_arpeggio(4.8)
-	_wav_foliage_birds = _gen_foliage_birds_loop(9.6)
-	_wav_seagull = _gen_seagull_call(1.25)
-	_wav_crickets = _gen_night_crickets_loop(4.6)
-	_wav_pagoda_bell = _gen_pagoda_bell(3.4)
-	_wav_town_murmur = _gen_town_murmur_loop(5.4)
-	_wav_room_home = _gen_indoor_room_tone_home(4.0)
-	_wav_room_ops = _gen_indoor_room_tone_ops(4.4)
-	_wav_room_sub = _gen_indoor_room_tone_sub(4.2)
-	_wav_room_cafe = _gen_indoor_room_tone_cafe(4.6)
-	_wav_bugle = _gen_flag_bugle_motif()
-	_wav_ship_horn = _gen_ship_horn(2.1)
-	_wav_jeep_horn = _gen_jeep_horn(0.36)
-	_wav_truck_horn = _gen_truck_horn(0.72)
-	_wav_sonar = _gen_sonar_ping(1.45)
-	_wav_whale = _gen_blue_whale_song(2.6)
-	_wav_guitar_strum = _gen_guitar_chord_strum(1.35)
-	_wav_siren = _gen_naval_siren(1.4)
-	_wav_heli_rotor = _gen_heli_rotor_loop(1.2)
-	_wav_prop_engine = _gen_turboprop_loop(1.4)
-	_wav_jeep_engine = _gen_jeep_engine_loop(1.1)
-	_wav_kamaz_engine = _gen_kamaz_diesel_loop(1.4)
-	_wav_cq_engine = _gen_cq_outboard_loop(1.2)
-	_wav_marine_diesel = _gen_marine_diesel_loop(1.6)
+func _synthesize_core_boot_streams() -> void:
+	# Core immediate-interaction SFX only (< 1.1s PCM total) -> 0.5-1.5s faster cold boot!
+	# Ambient/vehicle loops offload to WorkerThreadPool; rare one-shots & room tones lazy-generate on first play.
+	_wav_ui_click = _gen_ui_click_wav()
 	_wav_step_grass = _gen_footstep_wav("grass")
 	_wav_step_concrete = _gen_footstep_wav("concrete")
 	_wav_step_wood = _gen_footstep_wav("wood")
 	_wav_door_open = _gen_door_wav(true)
 	_wav_door_close = _gen_door_wav(false)
 	_wav_curb_bump = _gen_curb_bump_wav()
-	_wav_ui_click = _gen_ui_click_wav()
-	_wav_vls_launch = _gen_vls_launch_wav(1.35)
-	_wav_torp_launch = _gen_torpedo_launch_wav(0.95)
-	_wav_volleyball_hit = _gen_volleyball_hit_wav()
-	_wav_cannon_76mm = _gen_cannon_76mm_wav(0.95)
-	_wav_cold_launch = _gen_cold_launch_thump_wav(0.55)
-	_wav_attitude_thruster = _gen_attitude_thruster_wav(0.65)
-	_wav_ramjet_ignition = _gen_ramjet_ignition_wav(2.40)
-	_wav_radar_lock = _gen_radar_lock_tone_wav(0.38)
-	_wav_missile_explosion = _gen_missile_explosion_wav(2.10)
-	_wav_dog_bark = _gen_dog_bark_wav()
-	_wav_dog_whimper = _gen_dog_whimper_wav()
-	_wav_family_affection_chime = _gen_family_affection_chime_wav()
-	_wav_promotion_fanfare = _gen_promotion_fanfare_wav()
-	_wav_cctv_switch = _gen_cctv_switch_wav()
-	_wav_sleep_night_crickets = _gen_sleep_night_crickets_wav()
-	_wav_oil_esd_alarm = _gen_oil_esd_alarm_wav(1.30)
-	_wav_oil_valve_click = _gen_oil_valve_click_wav(0.18)
 
 
-func _start_ambient_loops() -> void:
-	_surf_player.stream = _wav_surf
-	_wind_player.stream = _wav_wind
-	_rain_player.stream = _wav_rain
-	_guitar_loop_player.stream = _wav_guitar_loop
-	_foliage_birds_player.stream = _wav_foliage_birds
-	_crickets_player.stream = _wav_crickets
-	_town_murmur_player.stream = _wav_town_murmur
-	_indoor_tone_player.stream = _wav_room_home
-	_marine_engine_player.stream = _wav_marine_diesel
+func _is_amb_bg_aborted() -> bool:
+	_amb_bg_mutex.lock()
+	var ab := _amb_bg_abort
+	_amb_bg_mutex.unlock()
+	return ab
+
+
+func _publish_amb_bg(key: String, wav: AudioStreamWAV) -> void:
+	if wav == null:
+		return
+	_amb_bg_mutex.lock()
+	if not _amb_bg_abort:
+		_amb_bg_ready[key] = wav
+	_amb_bg_mutex.unlock()
+
+
+func _start_bg_ambient_synth() -> void:
+	if _is_headless or _amb_bg_task_id != -1:
+		return
+	_amb_bg_mutex.lock()
+	_amb_bg_abort = false
+	_amb_bg_ready.clear()
+	_amb_bg_mutex.unlock()
+	_amb_bg_task_id = WorkerThreadPool.add_task(func() -> void:
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("surf", _gen_ocean_surf_loop(9.0))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("wind", _gen_storm_wind_loop(3.2))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("rain", _gen_rain_loop(2.8))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("foliage_birds", _gen_foliage_birds_loop(9.6))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("crickets", _gen_night_crickets_loop(4.6))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("town_murmur", _gen_town_murmur_loop(5.4))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("guitar_loop", _gen_acoustic_guitar_arpeggio(4.8))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("marine_diesel", _gen_marine_diesel_loop(1.6))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("jeep_engine", _gen_jeep_engine_loop(1.1))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("kamaz_engine", _gen_kamaz_diesel_loop(1.4))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("heli_rotor", _gen_heli_rotor_loop(1.2))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("prop_engine", _gen_turboprop_loop(1.4))
+		if _is_amb_bg_aborted(): return
+		_publish_amb_bg("cq_engine", _gen_cq_outboard_loop(1.2))
+	)
+
+
+func _attach_and_start_2d(p: AudioStreamPlayer, wav: AudioStreamWAV) -> void:
+	if not is_instance_valid(p) or wav == null:
+		return
+	p.stream = wav
 	if not _is_headless:
-		_surf_player.play()
-		_wind_player.play()
-		_rain_player.play()
-		_guitar_loop_player.play()
-		_foliage_birds_player.play()
-		_crickets_player.play()
-		_town_murmur_player.play()
-		_indoor_tone_player.play()
-		_marine_engine_player.play()
-		_sync_pause_2d(_surf_player)
-		_sync_pause_2d(_wind_player)
-		_sync_pause_2d(_rain_player)
-		_sync_pause_2d(_guitar_loop_player)
-		_sync_pause_2d(_foliage_birds_player)
-		_sync_pause_2d(_crickets_player)
-		_sync_pause_2d(_town_murmur_player)
-		_sync_pause_2d(_indoor_tone_player)
-		_sync_pause_2d(_marine_engine_player)
+		p.play()
+		_sync_pause_2d(p)
+
+
+func _attach_and_start_3d(p3: AudioStreamPlayer3D, wav: AudioStreamWAV) -> void:
+	if not is_instance_valid(p3) or wav == null:
+		return
+	p3.stream = wav
+	if not _is_headless:
+		p3.play()
+		_sync_pause_3d(p3)
+
+
+func _commit_bg_ambient_pack(pack: Dictionary) -> void:
+	for k: Variant in pack.keys():
+		var key := str(k)
+		var wav := pack[k] as AudioStreamWAV
+		if wav == null:
+			continue
+		match key:
+			"surf":
+				_wav_surf = wav
+				_attach_and_start_2d(_surf_player, wav)
+			"wind":
+				_wav_wind = wav
+				_attach_and_start_2d(_wind_player, wav)
+			"rain":
+				_wav_rain = wav
+				_attach_and_start_2d(_rain_player, wav)
+			"foliage_birds":
+				_wav_foliage_birds = wav
+				_attach_and_start_2d(_foliage_birds_player, wav)
+			"crickets":
+				_wav_crickets = wav
+				_attach_and_start_2d(_crickets_player, wav)
+			"town_murmur":
+				_wav_town_murmur = wav
+				_attach_and_start_2d(_town_murmur_player, wav)
+			"guitar_loop":
+				_wav_guitar_loop = wav
+				_attach_and_start_2d(_guitar_loop_player, wav)
+			"marine_diesel":
+				_wav_marine_diesel = wav
+				_attach_and_start_2d(_marine_engine_player, wav)
+			"jeep_engine":
+				_wav_jeep_engine = wav
+				_attach_and_start_3d(_jeep_audio_3d, wav)
+			"kamaz_engine":
+				_wav_kamaz_engine = wav
+				_attach_and_start_3d(_kamaz_audio_3d, wav)
+			"heli_rotor":
+				_wav_heli_rotor = wav
+				_attach_and_start_3d(_heli_audio_3d, wav)
+			"prop_engine":
+				_wav_prop_engine = wav
+				_attach_and_start_3d(_casa_audio_3d, wav)
+			"cq_engine":
+				_wav_cq_engine = wav
+				_attach_and_start_3d(_cq_audio_3d, wav)
+
+
+func _poll_bg_ambient_synth() -> void:
+	if _amb_bg_task_id == -1:
+		return
+	var done := WorkerThreadPool.is_task_completed(_amb_bg_task_id)
+	if done:
+		WorkerThreadPool.wait_for_task_completion(_amb_bg_task_id)
+		_amb_bg_task_id = -1
+	_amb_bg_mutex.lock()
+	var has_ready := not _amb_bg_ready.is_empty()
+	var pack: Dictionary = {}
+	if has_ready:
+		pack = _amb_bg_ready
+		_amb_bg_ready = {}
+	_amb_bg_mutex.unlock()
+	if has_ready:
+		_commit_bg_ambient_pack(pack)
 
 
 func _sync_pause_2d(p: AudioStreamPlayer) -> void:
@@ -562,7 +642,7 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 		_jeep_audio_3d.volume_db = -36.0
 		_bind_3d_cleanup(_jeep_audio_3d)
 		_jeep_ref.add_child(_jeep_audio_3d)
-		if not _is_headless:
+		if not _is_headless and _jeep_audio_3d.stream != null:
 			_jeep_audio_3d.play()
 
 	if is_instance_valid(_heli_ref) and not is_instance_valid(_heli_audio_3d):
@@ -574,7 +654,7 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 		_heli_audio_3d.volume_db = -24.0
 		_bind_3d_cleanup(_heli_audio_3d)
 		_heli_ref.add_child(_heli_audio_3d)
-		if not _is_headless:
+		if not _is_headless and _heli_audio_3d.stream != null:
 			_heli_audio_3d.play()
 
 	if is_instance_valid(_casa_ref) and not is_instance_valid(_casa_audio_3d):
@@ -590,7 +670,7 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 		_casa_audio_3d.volume_db = -26.0
 		_bind_3d_cleanup(_casa_audio_3d)
 		attach_parent.add_child(_casa_audio_3d)
-		if not _is_headless:
+		if not _is_headless and _casa_audio_3d.stream != null:
 			_casa_audio_3d.play()
 
 	if is_instance_valid(_cq_ref) and not is_instance_valid(_cq_audio_3d):
@@ -602,7 +682,7 @@ func attach_spatial_sources(jeep: Node, ec225: Node, casa212: Node, cq_boat: Nod
 		_cq_audio_3d.volume_db = -42.0
 		_bind_3d_cleanup(_cq_audio_3d)
 		_cq_ref.add_child(_cq_audio_3d)
-		if not _is_headless:
+		if not _is_headless and _cq_audio_3d.stream != null:
 			_cq_audio_3d.play()
 
 
@@ -626,7 +706,7 @@ func set_kamaz_ref(truck: Node) -> void:
 		_kamaz_audio_3d.volume_db = -36.0
 		_bind_3d_cleanup(_kamaz_audio_3d)
 		_kamaz_ref.add_child(_kamaz_audio_3d)
-		if not _is_headless:
+		if not _is_headless and _kamaz_audio_3d.stream != null:
 			_kamaz_audio_3d.play()
 
 
@@ -657,21 +737,29 @@ func _resolve_indoor_profile(bldg_id: String) -> String:
 
 
 func _apply_indoor_tone_stream(profile: String) -> void:
-	if _indoor_tone_player == null:
+	if _indoor_tone_player == null or _is_headless:
 		return
-	var target_wav: AudioStreamWAV = _wav_room_home
+	var target_wav: AudioStreamWAV = null
 	match profile:
 		"sub":
+			if _wav_room_sub == null:
+				_wav_room_sub = _gen_indoor_room_tone_sub(4.2)
 			target_wav = _wav_room_sub
 		"ops", "civic":
+			if _wav_room_ops == null:
+				_wav_room_ops = _gen_indoor_room_tone_ops(4.4)
 			target_wav = _wav_room_ops
 		"cafe":
+			if _wav_room_cafe == null:
+				_wav_room_cafe = _gen_indoor_room_tone_cafe(4.6)
 			target_wav = _wav_room_cafe
 		_:
+			if _wav_room_home == null:
+				_wav_room_home = _gen_indoor_room_tone_home(4.0)
 			target_wav = _wav_room_home
 	if _indoor_tone_player.stream != target_wav:
 		_indoor_tone_player.stream = target_wav
-		if not _is_headless:
+		if not _is_headless and target_wav != null:
 			_indoor_tone_player.play()
 			_sync_pause_2d(_indoor_tone_player)
 
@@ -700,14 +788,18 @@ func _resolve_ship_interior_profile(zone: String) -> String:
 func _is_listener_underwater(pos: Vector3, in_interior: bool) -> bool:
 	if in_interior or _ship_interior_active:
 		return false
+	if pos.y > 9.5:
+		return false
+	if pos.y < -10.5:
+		return true
 	var surf_y := OceanPhysics.sample_wave_height(pos.x, pos.z) if OceanPhysics != null else 0.0
 	return pos.y < (surf_y - 0.85)
 
 
 ## Evaluates spatial ocean surf attenuation & all 6 Island Environmental Ambience channels.
 ## Called every 0.10s (and immediately on interior transitions); zero runtime allocations.
-func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg: String) -> void:
-	var cam_underwater := _is_listener_underwater(listener_pos, in_interior)
+func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg: String, underwater_override: int = -1) -> void:
+	var cam_underwater := (underwater_override == 1) if underwater_override >= 0 else _is_listener_underwater(listener_pos, in_interior)
 	var storm := clampf(GameState.storm_factor, 0.0, 1.0)
 	var rain := clampf(GameState.rain_factor, 0.0, 1.0)
 	var hr := fposmod(GameState.time_of_day, 24.0)
@@ -848,11 +940,14 @@ func _tick_periodic_island_cues(dt: float) -> void:
 		_seagull_timer -= dt
 		if _seagull_timer <= 0.0:
 			_seagull_timer = _amb_rng.randf_range(9.5, 17.5)
-			if not _is_headless and _seagull_player != null and _wav_seagull != null:
-				_seagull_player.stream = _wav_seagull
-				_seagull_player.pitch_scale = _amb_rng.randf_range(0.90, 1.12)
-				_seagull_player.volume_db = lerpf(-21.5, -12.0, clampf(last_seagull_gain, 0.0, 1.0)) + ship_muffle_db
-				_seagull_player.play()
+			if not _is_headless and _seagull_player != null:
+				if _wav_seagull == null:
+					_wav_seagull = _gen_seagull_call(1.25)
+				if _wav_seagull != null:
+					_seagull_player.stream = _wav_seagull
+					_seagull_player.pitch_scale = _amb_rng.randf_range(0.90, 1.12)
+					_seagull_player.volume_db = lerpf(-21.5, -12.0, clampf(last_seagull_gain, 0.0, 1.0)) + ship_muffle_db
+					_seagull_player.play()
 	else:
 		_seagull_timer = maxf(_seagull_timer, 3.0)
 
@@ -860,11 +955,14 @@ func _tick_periodic_island_cues(dt: float) -> void:
 		_pagoda_bell_timer -= dt
 		if _pagoda_bell_timer <= 0.0:
 			_pagoda_bell_timer = _amb_rng.randf_range(17.0, 26.0)
-			if not _is_headless and _pagoda_bell_player != null and _wav_pagoda_bell != null:
-				_pagoda_bell_player.stream = _wav_pagoda_bell
-				_pagoda_bell_player.pitch_scale = _amb_rng.randf_range(0.985, 1.015)
-				_pagoda_bell_player.volume_db = lerpf(-25.5, -7.5, clampf(last_pagoda_gain, 0.0, 1.0)) + ship_muffle_db
-				_pagoda_bell_player.play()
+			if not _is_headless and _pagoda_bell_player != null:
+				if _wav_pagoda_bell == null:
+					_wav_pagoda_bell = _gen_pagoda_bell(3.4)
+				if _wav_pagoda_bell != null:
+					_pagoda_bell_player.stream = _wav_pagoda_bell
+					_pagoda_bell_player.pitch_scale = _amb_rng.randf_range(0.985, 1.015)
+					_pagoda_bell_player.volume_db = lerpf(-25.5, -7.5, clampf(last_pagoda_gain, 0.0, 1.0)) + ship_muffle_db
+					_pagoda_bell_player.play()
 	else:
 		_pagoda_bell_timer = maxf(_pagoda_bell_timer, 3.5)
 
@@ -876,41 +974,51 @@ func _process(delta: float) -> void:
 	if _guitar_boost_timer > 0.0:
 		_guitar_boost_timer = maxf(0.0, _guitar_boost_timer - dt)
 
-	# 0. Tick Cinematic Heroic Score crossfade, fade-out release, and smooth ambience ducking (zero alloc)
+	# 0. Drain background ambient loops & tick Cinematic Heroic Score every frame (zero alloc once done)
+	_poll_bg_ambient_synth()
 	_tick_cinematic_score(dt)
-	var cine_duck_surf := -12.0 * _cinematic_duck
-	var cine_duck_amb := -18.0 * _cinematic_duck
-	var cine_duck_veh := -16.0 * _cinematic_duck
 
 	# NOTE: Master volume is applied ONCE via AudioServer Master Bus (GameState.apply_master_volume)!
 	var in_interior := InteriorManager != null and InteriorManager.is_in_interior() and not InteriorManager.is_external_uav_pilot_view_active()
 	var cur_bldg := InteriorManager.current_building_id if in_interior else ""
+	var ctx_changed := (in_interior != _prev_in_interior) or (cur_bldg != _prev_bldg_id) or (_ship_interior_active != _prev_ship_interior_active) or (_ship_interior_zone != _prev_ship_interior_zone)
+
+	# Throttle ambient volume mix lerps & 3D spatial updates to 20 Hz (instant on interior/hull transitions)
+	_mix_lerp_accum += dt
+	_amb_eval_accum += dt
+	if not ctx_changed and _mix_lerp_accum < MIX_LERP_INTERVAL:
+		return
+	var mix_dt := minf(_mix_lerp_accum, 0.15)
+	_mix_lerp_accum = 0.0
+
+	var cine_duck_surf := -12.0 * _cinematic_duck
+	var cine_duck_amb := -18.0 * _cinematic_duck
+	var cine_duck_veh := -16.0 * _cinematic_duck
 	var listener_pos := _get_listener_pos()
 	var cam_underwater := _is_listener_underwater(listener_pos, in_interior)
 
 	# Spatial ambience evaluation throttled to every 0.10s (plus instant update on building/ship-hull transitions)
-	_amb_eval_accum += dt
-	if _amb_eval_accum >= AMB_EVAL_INTERVAL or in_interior != _prev_in_interior or cur_bldg != _prev_bldg_id or _ship_interior_active != _prev_ship_interior_active or _ship_interior_zone != _prev_ship_interior_zone:
+	if _amb_eval_accum >= AMB_EVAL_INTERVAL or ctx_changed:
 		_amb_eval_accum = 0.0
 		_prev_in_interior = in_interior
 		_prev_bldg_id = cur_bldg
 		_prev_ship_interior_active = _ship_interior_active
 		_prev_ship_interior_zone = _ship_interior_zone
-		update_spatial_ambience(listener_pos, in_interior, cur_bldg)
+		update_spatial_ambience(listener_pos, in_interior, cur_bldg, 1 if cam_underwater else 0)
 
 	# Smoothly blend spatial surf & island ambience channels
-	var fade_rate := dt * 4.5
+	var fade_rate := minf(mix_dt * 4.5, 1.0)
 	_surf_player.volume_db = lerpf(_surf_player.volume_db, maxf(_target_surf_db + cine_duck_surf, -72.0), fade_rate)
-	_foliage_birds_player.volume_db = lerpf(_foliage_birds_player.volume_db, maxf(_target_foliage_db + cine_duck_amb, -72.0), dt * 3.2)
-	_crickets_player.volume_db = lerpf(_crickets_player.volume_db, maxf(_target_crickets_db + cine_duck_amb, -72.0), dt * 3.0)
-	_town_murmur_player.volume_db = lerpf(_town_murmur_player.volume_db, maxf(_target_town_db + cine_duck_amb, -72.0), dt * 3.5)
-	_indoor_tone_player.volume_db = lerpf(_indoor_tone_player.volume_db, maxf(_target_indoor_db + cine_duck_amb, -72.0), dt * 5.0)
+	_foliage_birds_player.volume_db = lerpf(_foliage_birds_player.volume_db, maxf(_target_foliage_db + cine_duck_amb, -72.0), minf(mix_dt * 3.2, 1.0))
+	_crickets_player.volume_db = lerpf(_crickets_player.volume_db, maxf(_target_crickets_db + cine_duck_amb, -72.0), minf(mix_dt * 3.0, 1.0))
+	_town_murmur_player.volume_db = lerpf(_town_murmur_player.volume_db, maxf(_target_town_db + cine_duck_amb, -72.0), minf(mix_dt * 3.5, 1.0))
+	_indoor_tone_player.volume_db = lerpf(_indoor_tone_player.volume_db, maxf(_target_indoor_db + cine_duck_amb, -72.0), minf(mix_dt * 5.0, 1.0))
 	_sync_pause_2d(_surf_player)
 	_sync_pause_2d(_foliage_birds_player)
 	_sync_pause_2d(_crickets_player)
 	_sync_pause_2d(_town_murmur_player)
 	_sync_pause_2d(_indoor_tone_player)
-	_tick_periodic_island_cues(dt)
+	_tick_periodic_island_cues(mix_dt)
 
 	# 2. Storm Howling Wind Loop
 	var wind_intensity := clampf(GameState.storm_factor * 0.85 + GameState.rain_factor * 0.35 + maxf(GameState.wind_strength - 0.55, 0.0) * 0.35, 0.0, 1.0)
@@ -921,7 +1029,7 @@ func _process(delta: float) -> void:
 	elif cam_underwater:
 		wind_intensity = 0.0
 	var wind_db := linear_to_db(maxf(wind_intensity * 0.40, 0.0001)) if wind_intensity > 0.03 else -65.0
-	_wind_player.volume_db = lerpf(_wind_player.volume_db, clampf(wind_db + cine_duck_amb, -65.0, -7.0), dt * 3.5)
+	_wind_player.volume_db = lerpf(_wind_player.volume_db, clampf(wind_db + cine_duck_amb, -65.0, -7.0), minf(mix_dt * 3.5, 1.0))
 	_sync_pause_2d(_wind_player)
 
 	# 3. Tropical Rain Patter Loop (driven by GameState.rain_factor)
@@ -933,7 +1041,7 @@ func _process(delta: float) -> void:
 	elif cam_underwater:
 		rain_intensity = 0.0
 	var rain_db := linear_to_db(maxf(rain_intensity * 0.36, 0.0001)) if rain_intensity > 0.04 else -65.0
-	_rain_player.volume_db = lerpf(_rain_player.volume_db, clampf(rain_db + cine_duck_amb, -65.0, -8.0), dt * 4.0)
+	_rain_player.volume_db = lerpf(_rain_player.volume_db, clampf(rain_db + cine_duck_amb, -65.0, -8.0), minf(mix_dt * 4.0, 1.0))
 	_sync_pause_2d(_rain_player)
 
 	# 4. Cultural Night Acoustic Guitar Loop inside Nhà Văn Hóa (library_hall)
@@ -941,7 +1049,7 @@ func _process(delta: float) -> void:
 	var guitar_boost_ok := _guitar_boost_timer > 0.0 and not cam_underwater and (not in_interior or cur_bldg in ["library_hall", "commander_home"])
 	var play_guitar_amb := (in_interior and cur_bldg == "library_hall" and cultural_night) or guitar_boost_ok
 	var guitar_db := -10.5 if play_guitar_amb else -68.0
-	_guitar_loop_player.volume_db = lerpf(_guitar_loop_player.volume_db, clampf(guitar_db + cine_duck_amb, -68.0, -6.0), dt * 3.0)
+	_guitar_loop_player.volume_db = lerpf(_guitar_loop_player.volume_db, clampf(guitar_db + cine_duck_amb, -68.0, -6.0), minf(mix_dt * 3.0, 1.0))
 	_sync_pause_2d(_guitar_loop_player)
 
 	# 5. Update 3D Spatial Audio Sources (Jeep, EC-225, CASA-212, CQ-01 — boosted +2.5..+3.5 dB over surf!)
@@ -953,7 +1061,7 @@ func _process(delta: float) -> void:
 		if _jeep_ref is RigidBody3D:
 			speed = (_jeep_ref as RigidBody3D).linear_velocity.length()
 		var target_db := -65.0 if exterior_mute or (not jeep_active and speed < 0.4) else clampf(-11.0 + minf(speed * 0.48, 5.5) + cine_duck_veh + ship_hull_atten, -65.0, -3.5)
-		_jeep_audio_3d.volume_db = lerpf(_jeep_audio_3d.volume_db, target_db, dt * 6.0)
+		_jeep_audio_3d.volume_db = lerpf(_jeep_audio_3d.volume_db, target_db, minf(mix_dt * 6.0, 1.0))
 		_jeep_audio_3d.pitch_scale = clampf(0.82 + speed * 0.048, 0.80, 1.95)
 		_sync_pause_3d(_jeep_audio_3d)
 
@@ -964,21 +1072,21 @@ func _process(delta: float) -> void:
 			k_speed = (_kamaz_ref as RigidBody3D).linear_velocity.length()
 		var k_cabin_damp := -3.5 if bool(_kamaz_ref.get("_is_cabin_cam")) else 0.0
 		var k_target_db := -65.0 if exterior_mute or (not kamaz_active and k_speed < 0.35) else clampf(-11.5 + minf(k_speed * 0.56, 6.2) + k_cabin_damp + cine_duck_veh + ship_hull_atten, -65.0, -3.2)
-		_kamaz_audio_3d.volume_db = lerpf(_kamaz_audio_3d.volume_db, k_target_db, dt * 5.5)
+		_kamaz_audio_3d.volume_db = lerpf(_kamaz_audio_3d.volume_db, k_target_db, minf(mix_dt * 5.5, 1.0))
 		_kamaz_audio_3d.pitch_scale = clampf(0.76 + k_speed * 0.052, 0.74, 1.58)
 		_sync_pause_3d(_kamaz_audio_3d)
 
 	if is_instance_valid(_heli_audio_3d) and is_instance_valid(_heli_ref):
 		var rpm := float(_heli_ref.get("_rotor_rpm"))
 		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-19.0 + rpm * 16.0 + cine_duck_veh + ship_hull_atten, -65.0, -2.5)
-		_heli_audio_3d.volume_db = lerpf(_heli_audio_3d.volume_db, target_db, dt * 4.5)
+		_heli_audio_3d.volume_db = lerpf(_heli_audio_3d.volume_db, target_db, minf(mix_dt * 4.5, 1.0))
 		_heli_audio_3d.pitch_scale = clampf(0.55 + rpm * 0.72, 0.50, 1.35)
 		_sync_pause_3d(_heli_audio_3d)
 
 	if is_instance_valid(_casa_audio_3d) and is_instance_valid(_casa_ref):
 		var prop_rpm := float(_casa_ref.get("_prop_rpm_norm"))
 		var target_db := -65.0 if exterior_mute or prop_rpm < 0.12 else clampf(-21.0 + prop_rpm * 15.5 + cine_duck_veh + ship_hull_atten, -65.0, -3.0)
-		_casa_audio_3d.volume_db = lerpf(_casa_audio_3d.volume_db, target_db, dt * 4.5)
+		_casa_audio_3d.volume_db = lerpf(_casa_audio_3d.volume_db, target_db, minf(mix_dt * 4.5, 1.0))
 		_casa_audio_3d.pitch_scale = clampf(0.68 + prop_rpm * 0.65, 0.65, 1.42)
 		_sync_pause_3d(_casa_audio_3d)
 
@@ -986,7 +1094,7 @@ func _process(delta: float) -> void:
 		var cq_ctrl := bool(_cq_ref.get("_is_controlling"))
 		var cq_spd := absf(float(_cq_ref.get("_speed_mps")))
 		var cq_target_db := -65.0 if exterior_mute or (not cq_ctrl and cq_spd < 0.3) else clampf(-13.5 + minf(cq_spd * 0.58, 9.5) + cine_duck_veh + ship_hull_atten, -65.0, -3.5)
-		_cq_audio_3d.volume_db = lerpf(_cq_audio_3d.volume_db, cq_target_db, dt * 5.5)
+		_cq_audio_3d.volume_db = lerpf(_cq_audio_3d.volume_db, cq_target_db, minf(mix_dt * 5.5, 1.0))
 		_cq_audio_3d.pitch_scale = clampf(0.76 + cq_spd * 0.055, 0.72, 1.85)
 		_sync_pause_3d(_cq_audio_3d)
 
@@ -1021,8 +1129,8 @@ func _process(delta: float) -> void:
 			var sub_n := clampf(GameState.sub_speed / 16.5, 0.0, 1.0)
 			marine_db = lerpf(-24.0, -18.0, sqrt(sub_n))
 			marine_pitch = lerpf(0.64, 0.94, sub_n) if GameState.sub_depth > 12.0 else lerpf(0.70, 1.04, sub_n)
-		_marine_engine_player.volume_db = lerpf(_marine_engine_player.volume_db, maxf(marine_db + cine_duck_veh, -72.0), dt * 4.5)
-		_marine_engine_player.pitch_scale = lerpf(_marine_engine_player.pitch_scale, marine_pitch, dt * 4.0)
+		_marine_engine_player.volume_db = lerpf(_marine_engine_player.volume_db, maxf(marine_db + cine_duck_veh, -72.0), minf(mix_dt * 4.5, 1.0))
+		_marine_engine_player.pitch_scale = lerpf(_marine_engine_player.pitch_scale, marine_pitch, minf(mix_dt * 4.0, 1.0))
 		_sync_pause_2d(_marine_engine_player)
 
 
@@ -1042,43 +1150,71 @@ func _play_cue(wav: AudioStreamWAV, gain_db: float = -6.0, use_secondary: bool =
 
 
 func play_flag_bugle() -> void:
+	if _is_headless:
+		return
+	if _wav_bugle == null:
+		_wav_bugle = _gen_flag_bugle_motif()
 	_play_cue(_wav_bugle, -5.0, false)
 
 
 func play_ship_horn() -> void:
+	if _is_headless:
+		return
+	if _wav_ship_horn == null:
+		_wav_ship_horn = _gen_ship_horn(2.1)
 	_play_cue(_wav_ship_horn, -3.0, false)
 
 
 func play_jeep_horn() -> void:
+	if _is_headless:
+		return
+	if _wav_jeep_horn == null:
+		_wav_jeep_horn = _gen_jeep_horn(0.36)
 	_play_cue(_wav_jeep_horn, -3.5, true)
 
 
 func play_truck_horn() -> void:
+	if _is_headless:
+		return
+	if _wav_truck_horn == null:
+		_wav_truck_horn = _gen_truck_horn(0.72)
 	_play_cue(_wav_truck_horn, -2.5, true)
 
 
 func play_sonar_ping() -> void:
-	if _wav_sonar == null or _is_headless:
+	if _is_headless:
 		return
+	if _wav_sonar == null:
+		_wav_sonar = _gen_sonar_ping(1.45)
 	_play_cue(_wav_sonar, -6.5, true)
 
 
 func play_whale_song() -> void:
+	if _is_headless:
+		return
+	if _wav_whale == null:
+		_wav_whale = _gen_blue_whale_song(2.6)
 	_play_cue(_wav_whale, -6.0, true)
 
 
 func play_guitar_chord() -> void:
 	_guitar_boost_timer = 16.0
+	if _is_headless:
+		return
+	if _wav_guitar_strum == null:
+		_wav_guitar_strum = _gen_guitar_chord_strum(1.35)
 	_play_cue(_wav_guitar_strum, -6.5, true)
 
 
 func play_alert_siren() -> void:
-	if _suppress_alert_siren:
+	if _suppress_alert_siren or _is_headless:
 		return
 	var now := Time.get_ticks_msec()
 	if now - _last_siren_msec < 600:
 		return
 	_last_siren_msec = now
+	if _wav_siren == null:
+		_wav_siren = _gen_naval_siren(1.4)
 	_play_cue(_wav_siren, -6.0, false)
 
 
@@ -1115,10 +1251,18 @@ func play_ui_click() -> void:
 
 
 func play_vls_launch() -> void:
+	if _is_headless:
+		return
+	if _wav_vls_launch == null:
+		_wav_vls_launch = _gen_vls_launch_wav(1.35)
 	_play_cue(_wav_vls_launch, -4.5, false)
 
 
 func play_torpedo_launch() -> void:
+	if _is_headless:
+		return
+	if _wav_torp_launch == null:
+		_wav_torp_launch = _gen_torpedo_launch_wav(0.95)
 	_play_cue(_wav_torp_launch, -5.5, true)
 
 
@@ -1151,26 +1295,50 @@ func _play_missile_cue(wav: AudioStreamWAV, gain_db: float = -4.0, pitch: float 
 
 
 func play_cannon_76mm() -> void:
+	if _is_headless:
+		return
+	if _wav_cannon_76mm == null:
+		_wav_cannon_76mm = _gen_cannon_76mm_wav(0.95)
 	_play_missile_cue(_wav_cannon_76mm, -3.0, _step_rng.randf_range(0.96, 1.04), false)
 
 
 func play_cold_launch_thump() -> void:
+	if _is_headless:
+		return
+	if _wav_cold_launch == null:
+		_wav_cold_launch = _gen_cold_launch_thump_wav(0.55)
 	_play_missile_cue(_wav_cold_launch, -3.5, _step_rng.randf_range(0.97, 1.03), false)
 
 
 func play_attitude_thruster() -> void:
+	if _is_headless:
+		return
+	if _wav_attitude_thruster == null:
+		_wav_attitude_thruster = _gen_attitude_thruster_wav(0.65)
 	_play_missile_cue(_wav_attitude_thruster, -5.5, _step_rng.randf_range(0.97, 1.04), true)
 
 
 func play_ramjet_ignition() -> void:
+	if _is_headless:
+		return
+	if _wav_ramjet_ignition == null:
+		_wav_ramjet_ignition = _gen_ramjet_ignition_wav(2.40)
 	_play_missile_cue(_wav_ramjet_ignition, -3.2, _step_rng.randf_range(0.98, 1.03), false)
 
 
 func play_radar_lock_tone() -> void:
+	if _is_headless:
+		return
+	if _wav_radar_lock == null:
+		_wav_radar_lock = _gen_radar_lock_tone_wav(0.38)
 	_play_missile_cue(_wav_radar_lock, -8.0, 1.0, true)
 
 
 func play_missile_explosion() -> void:
+	if _is_headless:
+		return
+	if _wav_missile_explosion == null:
+		_wav_missile_explosion = _gen_missile_explosion_wav(2.10)
 	_play_missile_cue(_wav_missile_explosion, -2.5, _step_rng.randf_range(0.95, 1.05), false)
 
 
@@ -1182,7 +1350,7 @@ func play_curb_bump(intensity: float = 1.0) -> void:
 
 
 func play_volleyball_hit(world_pos: Vector3 = Vector3.ZERO) -> void:
-	if _wav_volleyball_hit == null:
+	if _is_headless:
 		return
 	var gain_db := -9.5
 	if world_pos != Vector3.ZERO:
@@ -1192,11 +1360,13 @@ func play_volleyball_hit(world_pos: Vector3 = Vector3.ZERO) -> void:
 			if dist > 48.0:
 				return
 			gain_db = lerpf(-8.5, -28.0, clampf((dist - 5.0) / 43.0, 0.0, 1.0))
+	if _wav_volleyball_hit == null:
+		_wav_volleyball_hit = _gen_volleyball_hit_wav()
 	_play_cue(_wav_volleyball_hit, gain_db, true, _step_rng.randf_range(0.94, 1.07))
 
 
 func play_dog_bark(world_pos: Vector3 = Vector3.INF) -> void:
-	if _wav_dog_bark == null or _is_headless:
+	if _is_headless:
 		return
 	var gain_db := -8.0
 	if world_pos != Vector3.INF and world_pos.is_finite():
@@ -1204,11 +1374,13 @@ func play_dog_bark(world_pos: Vector3 = Vector3.INF) -> void:
 		if dist > 45.0:
 			return
 		gain_db = lerpf(-6.5, -28.0, clampf((dist - 4.0) / 41.0, 0.0, 1.0))
+	if _wav_dog_bark == null:
+		_wav_dog_bark = _gen_dog_bark_wav()
 	_play_cue(_wav_dog_bark, gain_db, true, _step_rng.randf_range(0.94, 1.08))
 
 
 func play_dog_whimper(world_pos: Vector3 = Vector3.INF) -> void:
-	if _wav_dog_whimper == null or _is_headless:
+	if _is_headless:
 		return
 	var gain_db := -10.0
 	if world_pos != Vector3.INF and world_pos.is_finite():
@@ -1216,23 +1388,33 @@ func play_dog_whimper(world_pos: Vector3 = Vector3.INF) -> void:
 		if dist > 45.0:
 			return
 		gain_db = lerpf(-8.5, -30.0, clampf((dist - 4.0) / 41.0, 0.0, 1.0))
+	if _wav_dog_whimper == null:
+		_wav_dog_whimper = _gen_dog_whimper_wav()
 	_play_cue(_wav_dog_whimper, gain_db, true, _step_rng.randf_range(0.96, 1.06))
 
 
 func play_family_affection_chime() -> void:
-	if _wav_family_affection_chime == null or _is_headless:
+	if _is_headless:
 		return
+	if _wav_family_affection_chime == null:
+		_wav_family_affection_chime = _gen_family_affection_chime_wav()
 	_play_cue(_wav_family_affection_chime, -9.5, true, 1.0)
 
 
 func play_promotion_fanfare() -> void:
-	if _wav_promotion_fanfare == null or _is_headless:
+	if _is_headless:
 		return
+	if _wav_promotion_fanfare == null:
+		_wav_promotion_fanfare = _gen_promotion_fanfare_wav()
 	_play_cue(_wav_promotion_fanfare, -4.5, false, 1.0)
 
 
 func play_cctv_switch() -> void:
-	if _wav_cctv_switch == null or _ui_sfx_player == null or _is_headless:
+	if _ui_sfx_player == null or _is_headless:
+		return
+	if _wav_cctv_switch == null:
+		_wav_cctv_switch = _gen_cctv_switch_wav()
+	if _wav_cctv_switch == null:
 		return
 	_ui_sfx_player.stream = _wav_cctv_switch
 	_ui_sfx_player.pitch_scale = _step_rng.randf_range(0.97, 1.03)
@@ -1241,24 +1423,30 @@ func play_cctv_switch() -> void:
 
 
 func play_sleep_night_crickets() -> void:
-	if _wav_sleep_night_crickets == null or _is_headless:
+	if _is_headless:
 		return
+	if _wav_sleep_night_crickets == null:
+		_wav_sleep_night_crickets = _gen_sleep_night_crickets_wav()
 	_play_cue(_wav_sleep_night_crickets, -12.0, true, 1.0)
 
 
 func play_oil_esd_alarm() -> void:
-	if _wav_oil_esd_alarm == null or _is_headless:
+	if _is_headless:
 		return
 	var now := Time.get_ticks_msec()
 	if now - _last_oil_esd_msec < 450:
 		return
 	_last_oil_esd_msec = now
+	if _wav_oil_esd_alarm == null:
+		_wav_oil_esd_alarm = _gen_oil_esd_alarm_wav(1.30)
 	_play_cue(_wav_oil_esd_alarm, -5.0, false, 1.0)
 
 
 func play_oil_valve_click() -> void:
-	if _wav_oil_valve_click == null or _is_headless:
+	if _is_headless:
 		return
+	if _wav_oil_valve_click == null:
+		_wav_oil_valve_click = _gen_oil_valve_click_wav(0.18)
 	_play_cue(_wav_oil_valve_click, -8.5, true, _step_rng.randf_range(0.96, 1.04))
 
 
@@ -1307,39 +1495,63 @@ func _bump_cine_gen() -> int:
 	return g
 
 
+func _publish_cine_stinger(gen_snap: int, key: String, wav: AudioStreamWAV) -> void:
+	if wav == null:
+		return
+	_cine_mutex.lock()
+	if gen_snap == _cine_gen:
+		_cine_bg_stingers_result[key] = wav
+	_cine_mutex.unlock()
+
+
+func _commit_cine_stinger_pack(pack: Dictionary) -> void:
+	if pack.has("chime_mil") and _wav_cine_chime_mil == null:
+		_wav_cine_chime_mil = pack["chime_mil"] as AudioStreamWAV
+	if pack.has("chime_civ") and _wav_cine_chime_civ == null:
+		_wav_cine_chime_civ = pack["chime_civ"] as AudioStreamWAV
+	if pack.has("radar_alert") and _wav_cine_radar_alert == null:
+		_wav_cine_radar_alert = pack["radar_alert"] as AudioStreamWAV
+	if pack.has("turboprop") and _wav_cine_turboprop == null:
+		_wav_cine_turboprop = pack["turboprop"] as AudioStreamWAV
+	if pack.has("missile_thunder") and _wav_cine_missile_thunder == null:
+		_wav_cine_missile_thunder = pack["missile_thunder"] as AudioStreamWAV
+	if pack.has("volleyball_cheer") and _wav_cine_volleyball_cheer == null:
+		_wav_cine_volleyball_cheer = pack["volleyball_cheer"] as AudioStreamWAV
+	if pack.has("finale_hit") and _wav_cine_finale_hit == null:
+		_wav_cine_finale_hit = pack["finale_hit"] as AudioStreamWAV
+
+
 func _start_bg_cinematic_stingers() -> void:
 	if _is_headless or _cine_stingers_ready or _cine_bg_stingers_task_id != -1:
 		return
 	var gen_snap := _get_cine_gen()
 	_cine_bg_stingers_gen = gen_snap
-	_cine_bg_stingers_result = {}
+	_cine_mutex.lock()
+	_cine_bg_stingers_result.clear()
+	_cine_mutex.unlock()
+	# Publish each stinger incrementally so early chimes commit immediately without waiting on 3.4s finale_hit!
 	_cine_bg_stingers_task_id = WorkerThreadPool.add_task(func() -> void:
 		if gen_snap != _get_cine_gen():
 			return
-		var pack := {}
-		pack["chime_mil"] = _gen_cine_chime_mil()
+		_publish_cine_stinger(gen_snap, "chime_mil", _gen_cine_chime_mil())
 		if gen_snap != _get_cine_gen():
 			return
-		pack["chime_civ"] = _gen_cine_chime_civ()
+		_publish_cine_stinger(gen_snap, "chime_civ", _gen_cine_chime_civ())
 		if gen_snap != _get_cine_gen():
 			return
-		pack["turboprop"] = _gen_cine_turboprop()
+		_publish_cine_stinger(gen_snap, "radar_alert", _gen_cine_radar_alert())
 		if gen_snap != _get_cine_gen():
 			return
-		pack["radar_alert"] = _gen_cine_radar_alert()
+		_publish_cine_stinger(gen_snap, "turboprop", _gen_cine_turboprop())
 		if gen_snap != _get_cine_gen():
 			return
-		pack["missile_thunder"] = _gen_cine_missile_thunder()
+		_publish_cine_stinger(gen_snap, "missile_thunder", _gen_cine_missile_thunder())
 		if gen_snap != _get_cine_gen():
 			return
-		pack["volleyball_cheer"] = _gen_cine_volleyball_cheer()
+		_publish_cine_stinger(gen_snap, "volleyball_cheer", _gen_cine_volleyball_cheer())
 		if gen_snap != _get_cine_gen():
 			return
-		pack["finale_hit"] = _gen_cine_finale_hit()
-		if gen_snap == _get_cine_gen():
-			_cine_mutex.lock()
-			_cine_bg_stingers_result = pack
-			_cine_mutex.unlock()
+		_publish_cine_stinger(gen_snap, "finale_hit", _gen_cine_finale_hit())
 	)
 
 
@@ -1368,33 +1580,28 @@ func _start_bg_cinematic_synth(idx: int) -> void:
 
 
 func _poll_bg_cinematic_synth() -> void:
-	# 1. Reap completed background stingers pack (0 ms main-thread hitches!)
-	if _cine_bg_stingers_task_id != -1 and WorkerThreadPool.is_task_completed(_cine_bg_stingers_task_id):
-		WorkerThreadPool.wait_for_task_completion(_cine_bg_stingers_task_id)
-		_cine_bg_stingers_task_id = -1
+	# 1. Drain incrementally published stingers every frame (early chimes commit immediately without waiting on finale_hit!)
+	if _cine_bg_stingers_task_id != -1:
+		var st_done := WorkerThreadPool.is_task_completed(_cine_bg_stingers_task_id)
+		if st_done:
+			WorkerThreadPool.wait_for_task_completion(_cine_bg_stingers_task_id)
+			_cine_bg_stingers_task_id = -1
 		var st_gen := _cine_bg_stingers_gen
 		_cine_mutex.lock()
-		var pack := _cine_bg_stingers_result
-		_cine_bg_stingers_result = {}
+		var has_st := not _cine_bg_stingers_result.is_empty()
+		var pack: Dictionary = {}
+		if has_st:
+			pack = _cine_bg_stingers_result
+			_cine_bg_stingers_result = {}
 		_cine_mutex.unlock()
-		if st_gen == _get_cine_gen() and _cinematic_active and not _cinematic_stopping and not pack.is_empty():
-			if _wav_cine_chime_mil == null:
-				_wav_cine_chime_mil = pack.get("chime_mil") as AudioStreamWAV
-			if _wav_cine_chime_civ == null:
-				_wav_cine_chime_civ = pack.get("chime_civ") as AudioStreamWAV
-			if _wav_cine_turboprop == null:
-				_wav_cine_turboprop = pack.get("turboprop") as AudioStreamWAV
-			if _wav_cine_radar_alert == null:
-				_wav_cine_radar_alert = pack.get("radar_alert") as AudioStreamWAV
-			if _wav_cine_missile_thunder == null:
-				_wav_cine_missile_thunder = pack.get("missile_thunder") as AudioStreamWAV
-			if _wav_cine_volleyball_cheer == null:
-				_wav_cine_volleyball_cheer = pack.get("volleyball_cheer") as AudioStreamWAV
-			if _wav_cine_finale_hit == null:
-				_wav_cine_finale_hit = pack.get("finale_hit") as AudioStreamWAV
-			_cine_stingers_ready = true
-		elif _cinematic_active and not _cinematic_stopping and not _cine_stingers_ready:
-			_start_bg_cinematic_stingers()
+		var gen_ok := (st_gen == _get_cine_gen()) and _cinematic_active and not _cinematic_stopping
+		if gen_ok and has_st:
+			_commit_cine_stinger_pack(pack)
+		if st_done:
+			if gen_ok:
+				_cine_stingers_ready = true
+			elif _cinematic_active and not _cinematic_stopping and not _cine_stingers_ready:
+				_start_bg_cinematic_stingers()
 
 	# 2. Reap completed background orchestral movement task
 	if _cine_bg_task_id == -1:
@@ -1770,6 +1977,8 @@ func set_cinematic_score_paused(paused: bool) -> void:
 
 
 func play_cinematic_dialogue_chime(is_military: bool = true) -> void:
+	if _is_headless:
+		return
 	var wav: AudioStreamWAV = null
 	if is_military:
 		if _wav_cine_chime_mil == null:
@@ -1779,7 +1988,7 @@ func play_cinematic_dialogue_chime(is_military: bool = true) -> void:
 		if _wav_cine_chime_civ == null:
 			_wav_cine_chime_civ = _gen_cine_chime_civ()
 		wav = _wav_cine_chime_civ
-	if wav == null or _is_headless:
+	if wav == null:
 		return
 	# Use dedicated stinger player when idle; fallback to UI player if a dramatic stinger is currently sounding
 	var target_p := _cinematic_stinger_player
@@ -1796,15 +2005,21 @@ func play_cinematic_dialogue_chime(is_military: bool = true) -> void:
 
 
 func play_cinematic_stinger(stinger_id: String) -> void:
+	if _is_headless or not is_instance_valid(_cinematic_stinger_player):
+		return
 	var wav: AudioStreamWAV = null
 	var gain_db := -5.5
 	var pitch := 1.0
 	match stinger_id:
 		"ship_horn":
+			if _wav_ship_horn == null:
+				_wav_ship_horn = _gen_ship_horn(2.1)
 			wav = _wav_ship_horn
 			gain_db = -4.5
 			pitch = 0.94
 		"bugle":
+			if _wav_bugle == null:
+				_wav_bugle = _gen_flag_bugle_motif()
 			wav = _wav_bugle
 			gain_db = -5.5
 			pitch = 1.0
@@ -1824,6 +2039,8 @@ func play_cinematic_stinger(stinger_id: String) -> void:
 			wav = _wav_cine_missile_thunder
 			gain_db = -3.8
 		"pagoda_bell":
+			if _wav_pagoda_bell == null:
+				_wav_pagoda_bell = _gen_pagoda_bell(3.4)
 			wav = _wav_pagoda_bell
 			gain_db = -5.0
 			pitch = 0.98
@@ -1839,7 +2056,7 @@ func play_cinematic_stinger(stinger_id: String) -> void:
 			gain_db = -3.5
 		_:
 			return
-	if wav == null or _is_headless or not is_instance_valid(_cinematic_stinger_player):
+	if wav == null:
 		return
 	_cinematic_stinger_player.stop()
 	_cinematic_stinger_player.stream_paused = false
@@ -1877,9 +2094,7 @@ func _pack_pcm_wav(samples: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
 	var buf := PackedByteArray()
 	buf.resize(n * 2)
 	for i in range(n):
-		var v := clampi(int(roundf(final_samples[i] * 32767.0)), -32767, 32767)
-		buf[i * 2] = v & 0xFF
-		buf[i * 2 + 1] = (v >> 8) & 0xFF
+		buf.encode_s16(i * 2, clampi(int(roundf(final_samples[i] * 32767.0)), -32767, 32767))
 	var wav := AudioStreamWAV.new()
 	wav.format = AudioStreamWAV.FORMAT_16_BITS
 	wav.mix_rate = SAMPLE_RATE
@@ -3645,10 +3860,8 @@ func _cine_master_and_pack(
 		var y_next := y_first if (i + 1 == base_n) else clampf(tanh(wet_buf[i + 1] * norm_gain) * 0.88, -0.90, 0.90)
 		var v0 := clampi(int(roundf(y_curr * 32767.0)), -32767, 32767)
 		var v1 := clampi(int(roundf((y_curr + y_next) * 16383.5)), -32767, 32767)
-		pcm[byte_pos] = v0 & 0xFF
-		pcm[byte_pos + 1] = (v0 >> 8) & 0xFF
-		pcm[byte_pos + 2] = v1 & 0xFF
-		pcm[byte_pos + 3] = (v1 >> 8) & 0xFF
+		pcm.encode_s16(byte_pos, v0)
+		pcm.encode_s16(byte_pos + 2, v1)
 		byte_pos += 4
 		y_curr = y_next
 
@@ -4156,10 +4369,8 @@ func _pack_cine_stinger_2x(buf: PackedFloat32Array) -> AudioStreamWAV:
 		var y_next := 0.0 if (i + 1 >= base_n) else clampf(buf[i + 1], -0.90, 0.90)
 		var v0 := clampi(int(roundf(y_curr * 32767.0)), -32767, 32767)
 		var v1 := clampi(int(roundf((y_curr + y_next) * 16383.5)), -32767, 32767)
-		pcm[byte_pos] = v0 & 0xFF
-		pcm[byte_pos + 1] = (v0 >> 8) & 0xFF
-		pcm[byte_pos + 2] = v1 & 0xFF
-		pcm[byte_pos + 3] = (v1 >> 8) & 0xFF
+		pcm.encode_s16(byte_pos, v0)
+		pcm.encode_s16(byte_pos + 2, v1)
 		byte_pos += 4
 		y_curr = y_next
 	var wav := AudioStreamWAV.new()

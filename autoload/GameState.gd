@@ -273,6 +273,9 @@ var trophies_log: Array[Dictionary] = [
 ]
 
 var _elapsed_time: float = 0.0
+var _astro_last_time: float = -1.0
+var _astro_last_storm: float = -1.0
+var _astro_last_rain: float = -1.0
 
 
 func _ready() -> void:
@@ -475,12 +478,29 @@ func _process(delta: float) -> void:
 
 	var blend := clampf(delta * 0.85, 0.0, 1.0)
 	var wave_blend := clampf(delta * 2.5, 0.0, 1.0)
-	rain_factor = lerpf(rain_factor, _target_rain, blend)
-	storm_factor = lerpf(storm_factor, _target_storm, blend)
-	wave_height = lerpf(wave_height, _target_wave_height, wave_blend)
-	wind_strength = lerpf(wind_strength, _target_wind, blend)
+	if absf(rain_factor - _target_rain) > 1e-5:
+		rain_factor = lerpf(rain_factor, _target_rain, blend)
+	else:
+		rain_factor = _target_rain
+	if absf(storm_factor - _target_storm) > 1e-5:
+		storm_factor = lerpf(storm_factor, _target_storm, blend)
+	else:
+		storm_factor = _target_storm
+	if absf(wave_height - _target_wave_height) > 1e-5:
+		wave_height = lerpf(wave_height, _target_wave_height, wave_blend)
+	else:
+		wave_height = _target_wave_height
+	if absf(wind_strength - _target_wind) > 1e-5:
+		wind_strength = lerpf(wind_strength, _target_wind, blend)
+	else:
+		wind_strength = _target_wind
 
-	_recompute_astronomy()
+	if (
+		absf(time_of_day - _astro_last_time) > 1e-6
+		or absf(storm_factor - _astro_last_storm) > 1e-6
+		or absf(rain_factor - _astro_last_rain) > 1e-6
+	):
+		_recompute_astronomy()
 
 
 func set_time_hours(hours: float) -> void:
@@ -1306,6 +1326,9 @@ func _apply_weather_targets(immediate: bool) -> void:
 
 
 func _recompute_astronomy() -> void:
+	_astro_last_time = time_of_day
+	_astro_last_storm = storm_factor
+	_astro_last_rain = rain_factor
 	var solar_angle := ((time_of_day - 6.0) / 24.0) * TAU
 	var sin_a := sin(solar_angle)
 	var cos_a := cos(solar_angle)

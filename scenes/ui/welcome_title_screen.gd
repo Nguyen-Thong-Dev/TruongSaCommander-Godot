@@ -96,7 +96,7 @@ func _refresh_vista_subtitle() -> void:
 	if _ico_vista != null and UIIcons != null:
 		var ico_id := GameState.get_weather_icon_id()
 		var ico_col := Color(1.0, 0.86, 0.40) if ico_id == "sun" else (Color(0.76, 0.90, 1.0) if ico_id == "moon" else Color(0.56, 0.90, 1.0))
-		_ico_vista.texture = UIIcons.get_icon(ico_id, ico_col)
+		UIIcons.set_icon_rect(_ico_vista, ico_id, ico_col)
 
 
 func _apply_scroll_pass_filters(node: Node) -> void:
@@ -126,7 +126,7 @@ func _build_ui() -> void:
 	_safe_container = Control.new()
 	_safe_container.name = "SafeAreaHost"
 	_safe_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_safe_container.mouse_filter = Control.MOUSE_FILTER_PASS
+	_safe_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_safe_container)
 
 	# Glassmorphic Naval Command Card anchored left-center so right 60% shows live 3D sunrise + Fleet!
@@ -166,9 +166,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v8.4.1)
+	# Subtitle + Release Version Badge (v8.5.0)
 	var sub := Label.new()
-	sub.text = "v8.4.1 - Hệ Thống Khai Thác Dầu Khí Biển Đông (Giàn ĐẠI HÙNG-TS, FSO Trường Sa-01, PSV-09 & SCADA 6 Giếng) · Kỳ Hạm HQ-179 5 Tầng 15 Khoang Liền Mạch · Gia Đình & CCTV"
+	sub.text = "v8.5.0 - Tối Ưu Sâu Metal iOS GPU/VRAM/CPU & Khởi Động Nhanh · Khai Thác Dầu Khí Biển Đông (ĐẠI HÙNG-TS, FSO, PSV-09 & SCADA) · Kỳ Hạm HQ-179 5 Tầng Liền Mạch"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -227,9 +227,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v8.4.1)
+	# Footer badge (v8.5.0)
 	var footer := Label.new()
-	footer.text = "v8.4.1 · Metal Native 30/60 FPS · VRAM < 220 MB · Dầu Khí Biển Đông (ĐẠI HÙNG-TS · FSO · PSV · SCADA) · HQ-179 5 Tầng 15 Khoang · 7 Quân Chủng · 6 Đảo"
+	footer.text = "v8.5.0 · Metal Native 30/60 FPS · Deep GPU/VRAM/CPU & Cold-Boot · Dầu Khí Biển Đông · HQ-179 5 Tầng 15 Khoang · 7 Quân Chủng · 6 Đảo"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -280,7 +280,7 @@ func _build_modals() -> void:
 	_modal_safe_container = Control.new()
 	_modal_safe_container.name = "ModalSafeAreaHost"
 	_modal_safe_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_modal_safe_container.mouse_filter = Control.MOUSE_FILTER_PASS
+	_modal_safe_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_modal_safe_container)
 
 	# 1. Settings Modal (hosts shared SettingsPanelView in "main_menu" mode)
@@ -302,7 +302,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.4.1", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.5.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -387,8 +387,8 @@ func _build_modals() -> void:
 		],
 		[
 			"fuel",
-			"5. Hệ Thống Khai Thác Dầu Khí Biển Đông (v8.4.1 — Giàn ĐẠI HÙNG-TS, FSO & SCADA)",
-			"- Điểm mới v8.4.1: Giàn Khoan Khai Thác ĐẠI HÙNG-TS (220, 2620) cùng Kho Chứa Nổi FSO Trường Sa-01 (550, 2710), Tàu Dịch Vụ PSV Trường Sa-09 và Trụ Sở Điều Hành Dầu Khí Biển Đông trên đảo (120, -215).\n- Giám sát & điều chỉnh trực tiếp 6 giếng khai thác độc lập (WELL-01..WELL-06: van Choke 0/50/75/100%, áp suất PSI, nhiệt độ, sản lượng BOPD), vận hành bảo dưỡng BOP, kích hoạt khóa khẩn cấp ESD khi có sự cố phun trào và xuất bán dầu thô từ FSO Trường Sa-01 (+12 Nhiên liệu đảo, +Quỹ Năng Lượng).\n- Ghé Phòng SCADA trong Trụ Sở Dầu Khí trên đảo hoặc đi xuồng/bay EC-225 ra bãi đáp giàn khoan (220, 24.5, 2600) để chỉ huy vận hành & điều phái tàu PSV / trực thăng đổi ca.",
+			"5. Hệ Thống Khai Thác Dầu Khí Biển Đông (v8.5.0 — Giàn ĐẠI HÙNG-TS, FSO & SCADA)",
+			"- Điểm mới v8.5.0: Tối ưu sâu GPU/VRAM/CPU Metal iOS (< 210 MB VRAM, khởi động nhanh, mát máy) cùng toàn bộ hệ thống Giàn Khoan Khai Thác ĐẠI HÙNG-TS (220, 2620), Kho Chứa Nổi FSO Trường Sa-01 (550, 2710), Tàu Dịch Vụ PSV Trường Sa-09 và Trụ Sở Điều Hành Dầu Khí Biển Đông trên đảo (120, -215).\n- Giám sát & điều chỉnh trực tiếp 6 giếng khai thác độc lập (WELL-01..WELL-06: van Choke 0/50/75/100%, áp suất PSI, nhiệt độ, sản lượng BOPD), vận hành bảo dưỡng BOP, kích hoạt khóa khẩn cấp ESD khi có sự cố phun trào và xuất bán dầu thô từ FSO Trường Sa-01 (+12 Nhiên liệu đảo, +Quỹ Năng Lượng).\n- Ghé Phòng SCADA trong Trụ Sở Dầu Khí trên đảo hoặc đi xuồng/bay EC-225 ra bãi đáp giàn khoan (220, 24.5, 2600) để chỉ huy vận hành & điều phái tàu PSV / trực thăng đổi ca.",
 		],
 	]
 	for sec: Array in guide_sections:

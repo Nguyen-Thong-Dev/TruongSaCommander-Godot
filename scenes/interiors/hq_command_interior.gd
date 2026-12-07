@@ -8,7 +8,7 @@ class_name HQCommandInterior
 ## - Zone 1 (North Wall & NW Ceremonial Wing): Giant 3-Screen Live Tactical Video Wall + Ho Chi Minh Bust Niche
 ## - Zone 2 (Center): Enlarged 6.2m x 3.7m 3D Truong Sa Archipelago Sandtable + Live MultiMesh LED Pool
 ## - Zone 3 (South-East): 8-Channel Real-Time Military Security CCTV Wall (VP_Hero 384x216 @ 8/15 Hz +
-##   VP_Thumb 160x90 round-robin 0.45s, < 3 MB VRAM) + Slanted Security Operator Console Desk
+##   zero-stall CPU sector preview cards + direct live ViewportTexture binding, < 2 MB VRAM, 0 get_image() stalls)
 ## - Zone 4 (West Wing Annex): Seamless Walkable "Phòng Quân Lực" through 2.70m mahogany archway (Z[+4.35..+7.05]),
 ##   Live CPU-rasterized Organizational & Rank Board, 4 File Cabinets, Personnel Desk & West Wing South Exterior Door
 
@@ -33,8 +33,6 @@ const CCTV_HERO_SIZE := Vector2i(384, 216)
 const CCTV_THUMB_SIZE := Vector2i(160, 90)
 const CCTV_HERO_WALL_INTERVAL: float = 0.125 # 8 Hz on wall
 const CCTV_HERO_FULLSCREEN_INTERVAL: float = 1.0 / 15.0 # 15 Hz when fullscreen console open
-const CCTV_THUMB_WARMUP_INTERVAL: float = 0.14 # Fast initial 8-channel warm-up (< 1.3s)
-const CCTV_THUMB_INTERVAL: float = 0.45 # Battery-saving steady cadence after all 8 tiles populated
 
 const PERSONNEL_BOARD_W: int = 512
 const PERSONNEL_BOARD_H: int = 256
@@ -237,15 +235,15 @@ var _pulse_tick: int = 0
 var _camera_env: Environment = null
 var _is_headless: bool = false
 var _live_feed_paused: bool = false
+var _in_west_wing: bool = false
+var _player_ref: Node3D = null
 var _tactical_screen_meshes: Array[MeshInstance3D] = []
 
-## V8.2.0 South-East 8-Channel Real-Time Military Security CCTV Wall (< 3.0 MB VRAM!)
+## V8.5.0 South-East 8-Channel Real-Time Military Security CCTV Wall (1 Hero SubViewport, 0 get_image() stalls!)
 var _vp_hero: SubViewport = null
 var _cam_hero: Camera3D = null
 var _mat_cctv_hero: StandardMaterial3D = null
 var _mesh_cctv_hero: MeshInstance3D = null
-var _vp_thumb: SubViewport = null
-var _cam_thumb: Camera3D = null
 var _cctv_thumb_imgs: Array[Image] = []
 var _cctv_thumb_texs: Array[ImageTexture] = []
 var _cctv_thumb_mats: Array[StandardMaterial3D] = []
@@ -260,11 +258,6 @@ var _cctv_zoom: float = 1.0
 var _cctv_fullscreen_active: bool = false
 var _cctv_hero_accum: float = 0.0
 var _cctv_hero_init_frames: int = 0
-var _cctv_thumb_accum: float = 0.0
-var _thumb_scan_idx: int = 0
-var _thumb_pending_idx: int = -1
-var _thumb_capture_wait_frames: int = 0
-var _thumb_warmup_done_count: int = 0
 
 ## V8.2.0 West Wing "Phòng Quân Lực" Live Organizational & Rank Distribution Board (512x256 CPU ImageTexture)
 var _bg_personnel: Image = null
@@ -313,8 +306,6 @@ func _ready() -> void:
 	_update_cctv_hero_camera()
 	if _vp_hero != null and is_instance_valid(_vp_hero):
 		_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
-	_thumb_warmup_done_count = 0
-	_cctv_thumb_accum = CCTV_THUMB_WARMUP_INTERVAL
 
 	WorldBuilderUtils.batch_static_meshes(self, 0.0)
 	_enforce_layer2_recursive(self)
@@ -322,9 +313,9 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_live_feed_paused = true
+	_in_west_wing = false
+	_player_ref = null
 	_cctv_fullscreen_active = false
-	_thumb_pending_idx = -1
-	_thumb_warmup_done_count = 0
 
 	if _personnel_sig_connected and _cmd_mgr != null and is_instance_valid(_cmd_mgr):
 		if _cmd_mgr.has_signal("personnel_changed") and _cmd_mgr.is_connected("personnel_changed", Callable(self, "refresh_personnel_org_board")):
@@ -334,8 +325,6 @@ func _exit_tree() -> void:
 	# Full SubViewport & ViewportTexture teardown -> 0 VRAM retention, 0 ObjectDB leaks!
 	if _vp_hero != null and is_instance_valid(_vp_hero):
 		_vp_hero.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	if _vp_thumb != null and is_instance_valid(_vp_thumb):
-		_vp_thumb.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if _mat_cctv_hero != null:
 		_mat_cctv_hero.albedo_texture = null
 		_mat_cctv_hero.emission_texture = null
@@ -363,8 +352,6 @@ func _exit_tree() -> void:
 	_cam_hero = null
 	_mat_cctv_hero = null
 	_mesh_cctv_hero = null
-	_vp_thumb = null
-	_cam_thumb = null
 	_cctv_hero_label = null
 	_m_cctv_status_led = null
 
@@ -439,6 +426,16 @@ func _process(delta: float) -> void:
 	_radar_sweep_rad = fposmod(_radar_sweep_rad + dt * 1.15, TAU)
 	_led_blink_t += dt
 
+	# Check whether player walked behind the solid West Wall into West Wing "Phong Quan Luc" (local x < -12.4)
+	_update_west_wing_culling()
+
+	if _in_west_wing:
+		_personnel_accum += dt
+		if _personnel_accum >= PERSONNEL_BOARD_INTERVAL:
+			_personnel_accum = 0.0
+			refresh_personnel_org_board()
+		return
+
 	# Subtle server rack & CCTV live status LED blink (0 dynamic lights, 0 allocations!)
 	if _m_server_led_a != null and _m_server_led_b != null:
 		var phase_a := (int(_led_blink_t * 3.0) % 2) == 0
@@ -451,19 +448,53 @@ func _process(delta: float) -> void:
 	# Zero-alloc live pulse for 6 reusable 3D Sandtable LED target dots (1 DC, 0 dynamic lights!)
 	_tick_sandtable_leds()
 
-	# Dual Ultra-Lean 3D SubViewport CCTV scheduler (VP_Hero 8/15 Hz + VP_Thumb 0.45s round-robin)
+	# Ultra-lean Hero CCTV SubViewport scheduler (8/15 Hz, 0 get_image() GPU->CPU stalls!)
 	_tick_cctv_viewports(dt)
 
-	_screen_accum += dt
-	if _screen_accum >= SCREEN_UPDATE_INTERVAL:
-		_screen_accum = 0.0
-		_pulse_tick += 1
-		_refresh_live_tactical_screens()
+	if not _live_feed_paused and not _cctv_fullscreen_active:
+		_screen_accum += dt
+		if _screen_accum >= SCREEN_UPDATE_INTERVAL:
+			_screen_accum = 0.0
+			_pulse_tick += 1
+			_refresh_live_tactical_screens()
 
-	_personnel_accum += dt
-	if _personnel_accum >= PERSONNEL_BOARD_INTERVAL:
+
+func _update_west_wing_culling() -> void:
+	if _cctv_fullscreen_active:
+		if _in_west_wing:
+			_in_west_wing = false
+			if not _live_feed_paused and is_inside_tree() and _vp_hero != null and is_instance_valid(_vp_hero):
+				_update_cctv_hero_camera()
+				_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+		return
+
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		var tree := get_tree()
+		if tree != null:
+			var p := tree.get_first_node_in_group("player")
+			if p is Node3D:
+				_player_ref = p as Node3D
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return
+
+	var local_x := to_local(_player_ref.global_position).x
+	var now_west := local_x < WW_MAX_X
+	if now_west == _in_west_wing:
+		return
+	_in_west_wing = now_west
+	if _in_west_wing:
+		if _vp_hero != null and is_instance_valid(_vp_hero):
+			_vp_hero.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		_personnel_accum = 0.0
 		refresh_personnel_org_board()
+	else:
+		_cctv_hero_accum = CCTV_HERO_WALL_INTERVAL
+		_screen_accum = SCREEN_UPDATE_INTERVAL
+		if not _live_feed_paused and is_inside_tree():
+			if _vp_hero != null and is_instance_valid(_vp_hero):
+				_update_cctv_hero_camera()
+				_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+			_refresh_live_tactical_screens()
 
 
 func _enforce_layer2_recursive(node: Node) -> void:
@@ -481,20 +512,24 @@ func get_camera_environment() -> Environment:
 	return _camera_env
 
 
+func is_cctv_fullscreen_active() -> bool:
+	return _cctv_fullscreen_active
+
+
 func set_live_feed_paused(paused: bool) -> void:
 	_live_feed_paused = paused
 	if paused:
-		_thumb_pending_idx = -1
 		if _vp_hero != null and is_instance_valid(_vp_hero):
 			_vp_hero.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		if _vp_thumb != null and is_instance_valid(_vp_thumb):
-			_vp_thumb.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	else:
 		_cctv_hero_accum = CCTV_HERO_WALL_INTERVAL
-		_cctv_thumb_accum = 0.0
-		if is_inside_tree() and _vp_hero != null and is_instance_valid(_vp_hero):
-			_update_cctv_hero_camera()
-			_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_screen_accum = SCREEN_UPDATE_INTERVAL
+		if is_inside_tree() and (not _in_west_wing or _cctv_fullscreen_active):
+			if _vp_hero != null and is_instance_valid(_vp_hero):
+				_update_cctv_hero_camera()
+				_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
+			if not _in_west_wing and not _cctv_fullscreen_active:
+				_refresh_live_tactical_screens()
 
 
 # ==============================================================================
@@ -551,15 +586,11 @@ func set_cctv_ptz(yaw_deg: float, pitch_deg: float, zoom_mult: float) -> void:
 func set_cctv_fullscreen_active(active: bool) -> void:
 	_cctv_fullscreen_active = active
 	if active:
-		_thumb_pending_idx = -1
-		if _vp_thumb != null and is_instance_valid(_vp_thumb):
-			_vp_thumb.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		_cctv_hero_accum = CCTV_HERO_FULLSCREEN_INTERVAL
 		if not _live_feed_paused and _vp_hero != null and is_instance_valid(_vp_hero):
 			_update_cctv_hero_camera()
 			_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
 	else:
-		_cctv_thumb_accum = 0.0
 		_cctv_hero_accum = 0.0
 
 
@@ -1656,7 +1687,7 @@ func _build_southeast_cctv_wall_and_console() -> void:
 	var m_beacon_g := WorldBuilderUtils.get_mat("beacon_green")
 	var m_beacon_w := WorldBuilderUtils.get_mat("beacon_white")
 
-	# 1. Dual Ultra-Lean 3D SubViewports (< 3.0 MB total VRAM, strictly Visual Layer 1, 0 shadows/MSAA/occlusion!)
+	# 1. Single Ultra-Lean 3D Hero SubViewport (< 2.0 MB VRAM, Visual Layer 1, 0 shadows/MSAA/occlusion, 0 get_image()!)
 	var vp_h := SubViewport.new()
 	vp_h.name = "CCTVHeroViewport"
 	vp_h.size = CCTV_HERO_SIZE
@@ -1681,31 +1712,6 @@ func _build_southeast_cctv_wall_and_console() -> void:
 	cam_h.current = true
 	vp_h.add_child(cam_h)
 	_cam_hero = cam_h
-
-	var vp_t := SubViewport.new()
-	vp_t.name = "CCTVThumbViewport"
-	vp_t.size = CCTV_THUMB_SIZE
-	vp_t.own_world_3d = false
-	vp_t.transparent_bg = false
-	vp_t.msaa_3d = Viewport.MSAA_DISABLED
-	vp_t.msaa_2d = Viewport.MSAA_DISABLED
-	vp_t.positional_shadow_atlas_size = 0
-	vp_t.use_occlusion_culling = false
-	vp_t.mesh_lod_threshold = 4.0
-	vp_t.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
-	vp_t.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	add_child(vp_t)
-	_vp_thumb = vp_t
-
-	var cam_t := Camera3D.new()
-	cam_t.name = "CCTVThumbCamera"
-	cam_t.cull_mask = 1
-	cam_t.fov = 60.0
-	cam_t.near = 0.5
-	cam_t.far = 480.0
-	cam_t.current = true
-	vp_t.add_child(cam_t)
-	_cam_thumb = cam_t
 
 	# 2. Matte Dark-Gunmetal Video Wall Chassis flush against South Wall: X[+3.80..+10.20], Y[1.05..4.35], Z=+7.82
 	# Rotated PI around Y so local +Z faces Room -Z (into Main Hall) and UVs/Labels read left-to-right!
@@ -1820,11 +1826,7 @@ func _build_southeast_cctv_wall_and_console() -> void:
 		var ch: Dictionary = CCTV_CHANNELS[ci]
 		var tc: Vector2 = tile_coords[ci]
 
-		var ph_img := Image.create(CCTV_THUMB_SIZE.x, CCTV_THUMB_SIZE.y, false, Image.FORMAT_RGBA8)
-		ph_img.fill(Color(0.03, 0.08, 0.12, 1.0))
-		_draw_rect_outline(ph_img, 2, 2, CCTV_THUMB_SIZE.x - 4, CCTV_THUMB_SIZE.y - 4, Color(0.14, 0.56, 0.70, 1.0))
-		_draw_text(ph_img, str(ch["id"]), 44, 34, 2, Color(0.42, 0.94, 1.0, 1.0))
-		_draw_text(ph_img, "ĐANG KẾT NỐI...", 34, 58, 1, Color(0.68, 0.86, 0.92, 1.0))
+		var ph_img := _build_cctv_status_tile_image(ch)
 		var ph_tex := ImageTexture.create_from_image(ph_img)
 		_cctv_thumb_imgs.append(ph_img)
 		_cctv_thumb_texs.append(ph_tex)
@@ -1935,18 +1937,54 @@ func _update_cctv_hero_camera() -> void:
 	_position_cctv_camera(_cam_hero, _active_cctv_idx, _cctv_yaw_deg, _cctv_pitch_deg, _cctv_zoom)
 
 
+func _build_cctv_status_tile_image(ch: Dictionary) -> Image:
+	var w := CCTV_THUMB_SIZE.x
+	var h := CCTV_THUMB_SIZE.y
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.025, 0.070, 0.105, 1.0))
+	# Subtle night-vision/surveillance scanline & tactical grid
+	for gy in range(18, h - 14, 16):
+		img.fill_rect(Rect2i(4, gy, w - 8, 1), Color(0.05, 0.15, 0.21, 1.0))
+	for gx in range(28, w - 12, 32):
+		img.fill_rect(Rect2i(gx, 16, 1, h - 30), Color(0.05, 0.15, 0.21, 1.0))
+	# Header bar with camera ID & REC indicator
+	img.fill_rect(Rect2i(0, 0, w, 16), Color(0.05, 0.16, 0.24, 1.0))
+	_draw_filled_circle(img, 10, 8, 3, Color(0.22, 1.0, 0.48, 1.0))
+	_draw_text(img, str(ch["id"]), 18, 4, 1, Color(0.42, 0.96, 1.0, 1.0))
+	_draw_text(img, "REC 24/7", w - 54, 4, 1, Color(0.32, 1.0, 0.56, 1.0))
+	# Center subtle surveillance reticle
+	var cx := w / 2
+	var cy := h / 2 + 2
+	_draw_circle_outline(img, cx, cy, 18, Color(0.14, 0.52, 0.64, 1.0))
+	img.fill_rect(Rect2i(cx - 24, cy, 10, 1), Color(0.18, 0.68, 0.80, 1.0))
+	img.fill_rect(Rect2i(cx + 14, cy, 10, 1), Color(0.18, 0.68, 0.80, 1.0))
+	# Sector name & coordinates
+	var sec_short := str(ch["name"]).left(22)
+	_draw_text(img, sec_short, 8, 28, 1, Color(0.92, 0.98, 1.0, 1.0))
+	var pos: Vector3 = ch["pos"] as Vector3
+	_draw_text(img, "X:%d Z:%d" % [roundi(pos.x), roundi(pos.z)], 8, h - 22, 1, Color(0.60, 0.86, 0.92, 1.0))
+	_draw_text(img, "TRUC BAN", w - 54, h - 22, 1, Color(1.0, 0.86, 0.34, 1.0))
+	_draw_rect_outline(img, 1, 1, w - 2, h - 2, Color(0.14, 0.56, 0.70, 1.0))
+	return img
+
+
 func _sync_cctv_wall_selection_visuals() -> void:
+	var hero_tex: Texture2D = _vp_hero.get_texture() if (_vp_hero != null and is_instance_valid(_vp_hero)) else null
 	for i: int in range(_cctv_tile_border_mats.size()):
 		var bmat := _cctv_tile_border_mats[i]
-		if bmat == null:
-			continue
-		if i == _active_cctv_idx:
-			bmat.albedo_color = Color(0.28, 0.94, 1.0)
-			bmat.emission = Color(0.20, 0.92, 1.0)
-			bmat.emission_energy_multiplier = 2.0
-		else:
-			bmat.albedo_color = Color(0.16, 0.22, 0.28)
-			bmat.emission_energy_multiplier = 0.0
+		if bmat != null:
+			if i == _active_cctv_idx:
+				bmat.albedo_color = Color(0.28, 0.94, 1.0)
+				bmat.emission = Color(0.20, 0.92, 1.0)
+				bmat.emission_energy_multiplier = 2.0
+			else:
+				bmat.albedo_color = Color(0.16, 0.22, 0.28)
+				bmat.emission_energy_multiplier = 0.0
+		if i < _cctv_thumb_mats.size() and _cctv_thumb_mats[i] != null:
+			if i == _active_cctv_idx and hero_tex != null:
+				_cctv_thumb_mats[i].albedo_texture = hero_tex
+			elif i < _cctv_thumb_texs.size():
+				_cctv_thumb_mats[i].albedo_texture = _cctv_thumb_texs[i]
 	if _cctv_hero_label != null and is_instance_valid(_cctv_hero_label) and _active_cctv_idx < CCTV_CHANNELS.size():
 		var ch: Dictionary = CCTV_CHANNELS[_active_cctv_idx]
 		_cctv_hero_label.text = "%s · %s · LIVE 24/7" % [str(ch["id"]), _vn_to_upper(str(ch["name"]))]
@@ -1954,6 +1992,8 @@ func _sync_cctv_wall_selection_visuals() -> void:
 
 func _tick_cctv_viewports(dt: float) -> void:
 	if _live_feed_paused or not is_inside_tree():
+		return
+	if _in_west_wing and not _cctv_fullscreen_active:
 		return
 	if _vp_hero != null and is_instance_valid(_vp_hero):
 		var hero_interval := CCTV_HERO_FULLSCREEN_INTERVAL if _cctv_fullscreen_active else CCTV_HERO_WALL_INTERVAL
@@ -1964,42 +2004,6 @@ func _tick_cctv_viewports(dt: float) -> void:
 				_cctv_hero_init_frames += 1
 			_update_cctv_hero_camera()
 			_vp_hero.render_target_update_mode = SubViewport.UPDATE_ONCE
-
-	if _cctv_fullscreen_active or _vp_thumb == null or not is_instance_valid(_vp_thumb):
-		return
-
-	_cctv_thumb_accum += dt
-
-	if _thumb_pending_idx >= 0:
-		if _thumb_capture_wait_frames > 0:
-			_thumb_capture_wait_frames -= 1
-		else:
-			var idx := _thumb_pending_idx
-			_thumb_pending_idx = -1
-			if _thumb_warmup_done_count < CCTV_CHANNELS.size():
-				_thumb_warmup_done_count += 1
-			if not _is_headless and idx >= 0 and idx < _cctv_thumb_texs.size():
-				var vtex := _vp_thumb.get_texture()
-				if vtex != null:
-					var cap_img: Image = vtex.get_image()
-					if cap_img != null and not cap_img.is_empty():
-						if cap_img.get_width() == CCTV_THUMB_SIZE.x and cap_img.get_height() == CCTV_THUMB_SIZE.y:
-							var dst_tex := _cctv_thumb_texs[idx]
-							if dst_tex != null:
-								if cap_img.get_format() != dst_tex.get_format():
-									cap_img.convert(dst_tex.get_format())
-								dst_tex.update(cap_img)
-		return
-
-	var thumb_interval := CCTV_THUMB_WARMUP_INTERVAL if _thumb_warmup_done_count < CCTV_CHANNELS.size() else CCTV_THUMB_INTERVAL
-	if _cctv_thumb_accum >= thumb_interval:
-		_cctv_thumb_accum = 0.0
-		var next_ch := _thumb_scan_idx
-		_thumb_scan_idx = (_thumb_scan_idx + 1) % CCTV_CHANNELS.size()
-		_position_cctv_camera(_cam_thumb, next_ch, 0.0, 0.0, 1.0)
-		_vp_thumb.render_target_update_mode = SubViewport.UPDATE_ONCE
-		_thumb_pending_idx = next_ch
-		_thumb_capture_wait_frames = 1
 
 
 # ==============================================================================

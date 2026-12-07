@@ -1,22 +1,120 @@
 extends Node3D
 class_name CommanderOfficeInterior
 
-## Prestigious Island Commander's Private Office ("Phòng Làm Việc Thủ Trưởng" — building_id: "commander_office")
-## V2.0 Phase 4 Overhaul (14m x 11m x 4.0m, Metal iOS 60 FPS):
-## - ZERO LightmapGI! Real soft-shadow OmniLight3D + Ceremonial SpotLight3D + warm fill via InteriorVisualUtils
+## Prestigious Island Commander's Private Office ("Phòng Làm Việc Thủ Trưởng" - building_id: "commander_office")
+## V8.5.0 Metal iOS Deep Optimization (14m x 11m x 4.0m):
+## - ZERO LightmapGI, ZERO pure-2D SubViewports! 1 primary shadow OmniLight3D + shadowless ceremonial SpotLight3D + warm fill
 ## - Dignified multi-part sculpted bronze Ho Chi Minh bust on marble/velvet pedestal flanked by crisp vn_flag.png,
 ##   art_party_flag.png & national_emblem.png
 ## - Heavy mahogany executive desk with glass overlay, glowing green banker's lamp, red Hotline Vùng 4 phone,
-##   open silver laptop, dossiers, live SubViewport Status Monitor, plush leather swivel chair & visitor chairs
+##   open silver laptop, dossiers, live CPU ImageTexture Status Monitor (512x256), plush leather swivel chair & visitor chairs
 ## - MultiMesh wooden bookshelves packed with colorful military volumes + art_tactical_east_sea_map.png +
-##   live East SubViewport Tactical Archipelago Map + sunlit Scenic Coastal Windows!
+##   live East CPU ImageTexture Tactical Archipelago Map (384x384) + sunlit Scenic Coastal Windows!
 
 const ROOM_W: float = 14.0
 const ROOM_D: float = 11.0
 const ROOM_H: float = 4.00
-const SCREEN_REDRAW_INTERVAL: float = 0.10 # ~10 Hz Metal-friendly redraw throttle
+const SCREEN_REDRAW_INTERVAL: float = 0.20 # 5 Hz pure CPU ImageTexture redraw (0 SubViewports!)
+const STATUS_W: int = 512
+const STATUS_H: int = 256
+const TACMAP_W: int = 384
+const TACMAP_H: int = 384
+const ISLAND_REF_X: float = 0.0
+const ISLAND_REF_Z: float = -240.0
+const TACMAP_SCALE_PX: float = 0.086
 const _EMPTY_ARR: Array = []
 const _EMPTY_DICT: Dictionary = {}
+
+const VN_LOWER_TO_UPPER: Dictionary = {
+	"a": "A", "b": "B", "c": "C", "d": "D", "e": "E", "f": "F", "g": "G", "h": "H", "i": "I",
+	"j": "J", "k": "K", "l": "L", "m": "M", "n": "N", "o": "O", "p": "P", "q": "Q", "r": "R",
+	"s": "S", "t": "T", "u": "U", "v": "V", "w": "W", "x": "X", "y": "Y", "z": "Z",
+	"á": "Á", "à": "À", "ả": "Ả", "ã": "Ã", "ạ": "Ạ",
+	"ă": "Ă", "ắ": "Ắ", "ằ": "Ằ", "ẳ": "Ẳ", "ẵ": "Ẵ", "ặ": "Ặ",
+	"â": "Â", "ấ": "Ấ", "ầ": "Ầ", "ẩ": "Ẩ", "ẫ": "Ẫ", "ậ": "Ậ",
+	"đ": "Đ",
+	"é": "É", "è": "È", "ẻ": "Ẻ", "ẽ": "Ẽ", "ẹ": "Ẹ",
+	"ê": "Ê", "ế": "Ế", "ề": "Ề", "ể": "Ể", "ễ": "Ễ", "ệ": "Ệ",
+	"í": "Í", "ì": "Ì", "ỉ": "Ỉ", "ĩ": "Ĩ", "ị": "Ị",
+	"ó": "Ó", "ò": "Ò", "ỏ": "Ỏ", "õ": "Õ", "ọ": "Ọ",
+	"ô": "Ô", "ố": "Ố", "ồ": "Ồ", "ổ": "Ổ", "ỗ": "Ỗ", "ộ": "Ộ",
+	"ơ": "Ơ", "ớ": "Ớ", "ờ": "Ờ", "ở": "Ở", "ỡ": "Ỡ", "ợ": "Ợ",
+	"ú": "Ú", "ù": "Ù", "ủ": "Ủ", "ũ": "Ũ", "ụ": "Ụ",
+	"ư": "Ư", "ứ": "Ứ", "ừ": "Ừ", "ử": "Ử", "ữ": "Ữ", "ự": "Ự",
+	"ý": "Ý", "ỳ": "Ỳ", "ỷ": "Ỷ", "ỹ": "Ỹ", "ỵ": "Ỵ",
+}
+
+const VN_DECOMP: Dictionary = {
+	"Á": ["A", 0, 1], "À": ["A", 0, 2], "Ả": ["A", 0, 3], "Ã": ["A", 0, 4], "Ạ": ["A", 0, 5],
+	"Ă": ["A", 3, 0], "Ắ": ["A", 3, 1], "Ằ": ["A", 3, 2], "Ẳ": ["A", 3, 3], "Ẵ": ["A", 3, 4], "Ặ": ["A", 3, 5],
+	"Â": ["A", 2, 0], "Ấ": ["A", 2, 1], "Ầ": ["A", 2, 2], "Ẩ": ["A", 2, 3], "Ẫ": ["A", 2, 4], "Ậ": ["A", 2, 5],
+	"Đ": ["D", 1, 0],
+	"É": ["E", 0, 1], "È": ["E", 0, 2], "Ẻ": ["E", 0, 3], "Ẽ": ["E", 0, 4], "Ẹ": ["E", 0, 5],
+	"Ê": ["E", 2, 0], "Ế": ["E", 2, 1], "Ề": ["E", 2, 2], "Ể": ["E", 2, 3], "Ễ": ["E", 2, 4], "Ệ": ["E", 2, 5],
+	"Í": ["I", 0, 1], "Ì": ["I", 0, 2], "Ỉ": ["I", 0, 3], "Ĩ": ["I", 0, 4], "Ị": ["I", 0, 5],
+	"Ó": ["O", 0, 1], "Ò": ["O", 0, 2], "Ỏ": ["O", 0, 3], "Õ": ["O", 0, 4], "Ọ": ["O", 0, 5],
+	"Ô": ["O", 2, 0], "Ố": ["O", 2, 1], "Ồ": ["O", 2, 2], "Ổ": ["O", 2, 3], "Ỗ": ["O", 2, 4], "Ộ": ["O", 2, 5],
+	"Ơ": ["O", 4, 0], "Ớ": ["O", 4, 1], "Ờ": ["O", 4, 2], "Ở": ["O", 4, 3], "Ỡ": ["O", 4, 4], "Ợ": ["O", 4, 5],
+	"Ú": ["U", 0, 1], "Ù": ["U", 0, 2], "Ủ": ["U", 0, 3], "Ũ": ["U", 0, 4], "Ụ": ["U", 0, 5],
+	"Ư": ["U", 4, 0], "Ứ": ["U", 4, 1], "Ừ": ["U", 4, 2], "Ử": ["U", 4, 3], "Ữ": ["U", 4, 4], "Ự": ["U", 4, 5],
+	"Ý": ["Y", 0, 1], "Ỳ": ["Y", 0, 2], "Ỷ": ["Y", 0, 3], "Ỹ": ["Y", 0, 4], "Ỵ": ["Y", 0, 5],
+}
+
+const FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	",": [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"+": [0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00],
+	"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+	"(": [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+	")": [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+	"[": [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+	"]": [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+	"|": [0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"%": [0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13],
+	"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+	"!": [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+	"=": [0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+	"°": [0x06, 0x09, 0x06, 0x00, 0x00, 0x00, 0x00],
+}
 
 var _building_id: String = "commander_office"
 var _building_name: String = "Phòng Làm Việc Thủ Trưởng"
@@ -30,12 +128,20 @@ var _c4isr_net_ref: Node = null
 var _marine_base_ref: Node = null
 var _atc_ref: Node = null
 var _c295_transport_ref: Node = null
-var _status_vp: SubViewport = null
-var _tacmap_vp: SubViewport = null
-var _status_canvas: Control = null
-var _tacmap_canvas: Control = null
+
+# Pure CPU ImageTexture displays (0 SubViewports -> -20..26 MB Metal RT VRAM!)
+var _status_bg: Image = null
+var _status_img: Image = null
+var _status_tex: ImageTexture = null
+var _status_screen_mesh: MeshInstance3D = null
+var _tacmap_bg: Image = null
+var _tacmap_img: Image = null
+var _tacmap_tex: ImageTexture = null
+var _tacmap_screen_mesh: MeshInstance3D = null
+var _family_photo_mesh: MeshInstance3D = null
 var _redraw_accum: float = 0.0
 var _sweep_angle: float = 0.0
+var _live_feed_paused: bool = false
 
 var _m_floor: StandardMaterial3D = null
 var _m_carpet: StandardMaterial3D = null
@@ -59,374 +165,6 @@ var _family_photo_tex: ImageTexture = null
 var _family_photo_mat: StandardMaterial3D = null
 
 
-class StatusMonitorCanvas extends Control:
-	var clock_str: String = "06:45"
-	var day_num: int = 1
-	var weather_vi: String = "Biển lặng"
-	var wind_kts: int = 9
-	var wave_val: float = 0.62
-	var pulse_t: float = 0.0
-	var c4_pkt_id: String = ""
-	var c4_track_cnt: int = 0
-	var c4_hostile_cnt: int = 0
-	var c4_unknown_cnt: int = 0
-	var c4_civil_cnt: int = 0
-	var c4_alert_lvl: int = 0
-	var marine_alert_active: bool = false
-	var sensor_range_km: float = 2.25
-	var c295m_phase: String = "Đậu Sân Đỗ S1"
-	var c295m_flights: int = -1
-	var atc_airborne_cnt: int = 0
-	var atc_fleet_cnt: int = 6
-	var atc_mode_short: String = "DÂN SỰ - QS"
-	var runway_status: String = "TRỐNG"
-	var aewc_link_status: String = "STANDBY"
-	var aewc_airborne: bool = false
-	var aewc_alt_m: int = 0
-	var csb_pos: Vector2 = Vector2(236.5, 58.0)
-	var csb_knots: float = 0.0
-	var kilo_pos: Vector2 = Vector2(68.0, 16.5)
-	var kilo_depth_m: float = 0.0
-	var elev_s400_nw: int = 0
-	var elev_s400_ne: int = 0
-	var elev_bastion: int = 0
-	var ammo_s400_nw: int = 8
-	var ammo_s400_ne: int = 8
-	var ammo_bastion: int = 4
-	var active_missile_cnt: int = 0
-
-	func _draw() -> void:
-		var font := ThemeDB.fallback_font
-		var sz := size
-		var is_red_alert := (c4_alert_lvl >= 2 or marine_alert_active)
-		var is_yellow_alert := (not is_red_alert and c4_alert_lvl == 1)
-		var blink_on := (int(pulse_t * 2.4) % 2 == 0)
-
-		draw_rect(Rect2(Vector2.ZERO, sz), Color(0.02, 0.07, 0.13))
-		var frame_col := Color(1.0, 0.28, 0.22) if is_red_alert else (Color(1.0, 0.80, 0.22) if is_yellow_alert else Color(0.14, 0.60, 0.82))
-		draw_rect(Rect2(5, 5, sz.x - 10, sz.y - 10), frame_col, false, 2.0)
-
-		# Header Bar
-		var hdr_bg := Color(0.68, 0.10, 0.10) if is_red_alert else (Color(0.46, 0.30, 0.06) if is_yellow_alert else Color(0.48, 0.10, 0.12))
-		draw_rect(Rect2(8, 8, sz.x - 16, 26), hdr_bg)
-		draw_string(font, Vector2(16, 26), "CHI HUY TRUONG DAO TRUONG SA [C4ISR LIVE]", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0, 0.93, 0.56))
-		draw_string(font, Vector2(sz.x - 134, 26), "%s | NGAY %d" % [clock_str, day_num], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.55, 0.96, 1.0))
-
-		# Row 1: Real SSCD Alert Status + Active Packet PKT-XXXX
-		var led_col := Color(1.0, 0.24, 0.18) if (is_red_alert and blink_on) else (Color(0.75, 0.16, 0.14) if is_red_alert else (Color(1.0, 0.84, 0.22) if is_yellow_alert else (Color(0.24, 1.0, 0.52) if blink_on else Color(0.14, 0.82, 0.40))))
-		draw_circle(Vector2(22, 48), 5.5, led_col)
-		var sscd_txt := ""
-		var sscd_col := Color(0.34, 1.0, 0.58)
-		if is_red_alert:
-			sscd_col = Color(1.0, 0.42, 0.34)
-			var pkt_tag := c4_pkt_id if not c4_pkt_id.is_empty() else "ADIZ ALERT"
-			if c4_hostile_cnt > 0:
-				sscd_txt = "SSCD BAO DONG DO: %d MUC TIEU XAM NHAP | %s" % [c4_hostile_cnt, pkt_tag]
-			else:
-				sscd_txt = "SSCD BAO DONG CHIEN DAU: TEN LUA SAN SANG | %s" % pkt_tag
-		elif is_yellow_alert:
-			sscd_col = Color(1.0, 0.86, 0.30)
-			var pkt_tag_y := c4_pkt_id if not c4_pkt_id.is_empty() else "KIEM TRA IFF"
-			sscd_txt = "SSCD CANH GIOI VANG: %d CHUA XAC MINH | %s" % [c4_unknown_cnt, pkt_tag_y]
-		else:
-			sscd_txt = "SSCD TRUC BINH THUONG | %s | SONG %.2fm" % [weather_vi.to_upper(), wave_val]
-		draw_string(font, Vector2(34, 53), sscd_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, sscd_col)
-		draw_line(Vector2(14, 60), Vector2(sz.x - 14, 60), Color(0.16, 0.46, 0.64), 1.2)
-
-		# Row 2: Live ADIZ / Sea Intruder Summary + Sensor Range
-		var trk_txt := ""
-		var trk_col := Color(0.78, 0.96, 1.0)
-		if c4_track_cnt > 0:
-			trk_col = Color(1.0, 0.54, 0.36) if c4_hostile_cnt > 0 else (Color(1.0, 0.86, 0.36) if c4_unknown_cnt > 0 else Color(0.42, 1.0, 0.66))
-			trk_txt = "ADIZ/BIEN: %d MUC TIEU (%d DO / %d VANG / %d XANH) | QUET %.1fKM" % [
-				c4_track_cnt, c4_hostile_cnt, c4_unknown_cnt, c4_civil_cnt, sensor_range_km
-			]
-		else:
-			trk_txt = "ADIZ/BIEN: 0 MUC TIEU LA | QUET %.1fKM | ATC: %s" % [sensor_range_km, atc_mode_short]
-		draw_string(font, Vector2(16, 77), trk_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, trk_col)
-
-		# Row 3: Live C-295M 8901 Phase & Airfield Flight Count
-		var flt_tag := "%d CHUYEN | %d/%d BAY" % [c295m_flights, atc_airborne_cnt, atc_fleet_cnt] if c295m_flights >= 0 else "BAY: %d/%d (%s)" % [atc_airborne_cnt, atc_fleet_cnt, atc_mode_short]
-		draw_string(font, Vector2(16, 98), "C-295M 8901    : %s | %s" % [c295m_phase.left(20), flt_tag], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.94, 1.0))
-
-		# Row 4: Live C-295 AEW&C 8904 LINK-T Status
-		var aewc_col := Color(0.24, 0.98, 1.0) if (aewc_link_status == "LINK-T ACTIVE" or aewc_airborne) else Color(0.66, 0.82, 0.90)
-		var aewc_alt_s := "CAO %dm" % aewc_alt_m if aewc_airborne else "TRUC S2"
-		draw_string(font, Vector2(16, 119), "C-295 AEW&C    : %s | %s | QUET %.1fKM" % [aewc_link_status, aewc_alt_s, sensor_range_km], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, aewc_col)
-
-		# Row 5: Live CSB 8002 Coordinates
-		var csb_st := "%.1f KT" % csb_knots if csb_knots > 0.1 else ("TUAN TRA" if csb_pos.distance_to(Vector2(236.5, 58.0)) > 25.0 else "NEO CAU 3")
-		draw_string(font, Vector2(16, 140), "CSB 8002       : X=%6.0f  Z=%6.0f  | %s" % [csb_pos.x, csb_pos.y, csb_st], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.38, 0.90, 1.0))
-
-		# Row 6: Live Kilo 636 HQ-182 Coordinates & Depth
-		var depth_s := "LAN -%.0fm" % kilo_depth_m if kilo_depth_m > 1.0 else "NOI MAT BIEN"
-		draw_string(font, Vector2(16, 161), "KILO 636 HQ-182: X=%6.0f  Z=%6.0f  | %s" % [kilo_pos.x, kilo_pos.y, depth_s], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.36, 0.98, 0.80))
-
-		# Row 7: Real Missile Launcher Readiness (S-400 NW/NE & Bastion-P SE)
-		var sam_hot := (elev_s400_nw >= 45 or elev_s400_ne >= 45 or elev_bastion >= 45 or active_missile_cnt > 0)
-		var sam_col := Color(1.0, 0.56, 0.28) if sam_hot else Color(1.0, 0.84, 0.40)
-		var sam_txt := "S-400 TB:%2d°(%d/8) DB:%2d°(%d/8) | BASTION:%2d°(%d/4)" % [
-			elev_s400_nw, ammo_s400_nw, elev_s400_ne, ammo_s400_ne, elev_bastion, ammo_bastion
-		]
-		if active_missile_cnt > 0:
-			sam_txt += " | MSL:%d" % active_missile_cnt
-		draw_string(font, Vector2(16, 182), sam_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, sam_col)
-
-		# Row 8: Live Runway & Meteorology Telemetry
-		draw_string(font, Vector2(16, 203), "DB 09/27: %s | GIO %02dKT | SONG %.1fm" % [runway_status.left(24), wind_kts, wave_val], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.80, 0.92, 0.98))
-
-		# Animated Link-T Signal Equalizer Bars
-		var eq_col := Color(1.0, 0.38, 0.26, 0.82) if is_red_alert else (Color(1.0, 0.80, 0.24, 0.80) if is_yellow_alert else Color(0.14, 0.76, 0.92, 0.78))
-		var bx := 16.0
-		for i in range(28):
-			var h := 5.0 + absf(sin(pulse_t * 3.5 + float(i) * 0.45)) * 12.0
-			draw_rect(Rect2(bx + float(i) * 17.0, sz.y - 12.0 - h, 11.0, h), eq_col)
-
-
-class TacticalMapWallCanvas extends Control:
-	const ISLAND_REF_X: float = 0.0
-	const ISLAND_REF_Z: float = -240.0
-	const ISLAND_POLY_PTS: int = 40
-	const SCALE_PX: float = 0.115
-
-	var sweep_rad: float = 0.0
-	var clock_str: String = "06:45"
-	var weather_vi: String = "Biển lặng"
-	var friendly_units: Array = []
-	var c4_tracks: Array = []
-	var active_missiles: Array = []
-	var sensor_range_km: float = 2.25
-	var aewc_on_station: bool = false
-	var aewc_airborne: bool = false
-	var aewc_link_status: String = "STANDBY"
-	var alert_level: int = 0
-	var marine_alert_active: bool = false
-	var c4_pkt_id: String = ""
-	var elev_s400_nw: int = 0
-	var elev_s400_ne: int = 0
-	var elev_bastion: int = 0
-
-	var _island_poly: PackedVector2Array = PackedVector2Array()
-	var _island_poly_size: Vector2 = Vector2.ZERO
-	var _diamond_pts: PackedVector2Array = PackedVector2Array()
-	var _tri_pts: PackedVector2Array = PackedVector2Array()
-	var _range_radii: PackedFloat32Array = PackedFloat32Array([52.0, 104.0, 156.0, 206.0])
-
-	func _init() -> void:
-		_island_poly.resize(ISLAND_POLY_PTS)
-		_diamond_pts.resize(4)
-		_tri_pts.resize(3)
-
-	func _exit_tree() -> void:
-		friendly_units = []
-		c4_tracks = []
-		active_missiles = []
-
-	func _ensure_island_poly(sz: Vector2, island_pt: Vector2) -> void:
-		if _island_poly_size == sz:
-			return
-		_island_poly_size = sz
-		var rx := 304.0 * SCALE_PX
-		var rz := 172.0 * SCALE_PX
-		for i in range(ISLAND_POLY_PTS):
-			var ang := (float(i) / float(ISLAND_POLY_PTS)) * TAU
-			_island_poly[i] = island_pt + Vector2(cos(ang) * rx, sin(ang) * rz)
-
-	func _world_to_map(wx: float, wz: float, center: Vector2) -> Vector2:
-		return center + Vector2((wx - ISLAND_REF_X) * SCALE_PX, (wz - ISLAND_REF_Z) * SCALE_PX)
-
-	func _draw_diamond(pt: Vector2, rad: float, fill_col: Color, outline_col: Color) -> void:
-		_diamond_pts[0] = Vector2(pt.x, pt.y - rad)
-		_diamond_pts[1] = Vector2(pt.x + rad, pt.y)
-		_diamond_pts[2] = Vector2(pt.x, pt.y + rad)
-		_diamond_pts[3] = Vector2(pt.x - rad, pt.y)
-		draw_colored_polygon(_diamond_pts, fill_col)
-		draw_line(_diamond_pts[0], _diamond_pts[1], outline_col, 1.1)
-		draw_line(_diamond_pts[1], _diamond_pts[2], outline_col, 1.1)
-		draw_line(_diamond_pts[2], _diamond_pts[3], outline_col, 1.1)
-		draw_line(_diamond_pts[3], _diamond_pts[0], outline_col, 1.1)
-
-	func _draw_tri(pt: Vector2, rad: float, col: Color) -> void:
-		_tri_pts[0] = Vector2(pt.x, pt.y - rad)
-		_tri_pts[1] = Vector2(pt.x + rad * 0.88, pt.y + rad * 0.78)
-		_tri_pts[2] = Vector2(pt.x - rad * 0.88, pt.y + rad * 0.78)
-		draw_colored_polygon(_tri_pts, col)
-
-	func _draw() -> void:
-		var font := ThemeDB.fallback_font
-		var sz := size
-		var center := Vector2(sz.x * 0.5, sz.y * 0.51)
-		var max_r := 206.0
-		var is_red_alert := (alert_level >= 2 or marine_alert_active)
-		var is_yellow_alert := (not is_red_alert and alert_level == 1)
-
-		draw_rect(Rect2(Vector2.ZERO, sz), Color(0.02, 0.07, 0.12))
-
-		# Tactical coordinate grid
-		for gx in range(0, int(sz.x), 32):
-			draw_line(Vector2(float(gx), 38.0), Vector2(float(gx), sz.y - 26.0), Color(0.06, 0.22, 0.32, 0.50), 1.0)
-		for gy in range(38, int(sz.y) - 24, 32):
-			draw_line(Vector2(0.0, float(gy)), Vector2(sz.x, float(gy)), Color(0.06, 0.22, 0.32, 0.50), 1.0)
-
-		# Range rings centered on Truong Sa Lon
-		for ri in range(_range_radii.size()):
-			var r_val := _range_radii[ri]
-			draw_arc(center, r_val, 0.0, TAU, 48, Color(0.10, 0.52, 0.68, 0.45), 1.3)
-
-		if aewc_on_station or aewc_airborne:
-			draw_arc(center, max_r - 2.0, 0.0, TAU, 56, Color(0.20, 0.94, 1.0, 0.65), 1.8)
-
-		# Rotating radar sweep beam
-		var s_end := center + Vector2(cos(sweep_rad), sin(sweep_rad)) * max_r
-		for ti in range(8):
-			var a := sweep_rad - float(ti) * 0.055
-			var alpha := (1.0 - float(ti) / 8.0) * 0.22
-			var p := center + Vector2(cos(a), sin(a)) * max_r
-			draw_line(center, p, Color(0.16, 0.92, 0.84, alpha), 3.0)
-		draw_line(center, s_end, Color(0.45, 1.0, 0.94, 0.95), 2.2)
-
-		# Truong Sa Lon footprint (pre-allocated zero-alloc polygon)
-		_ensure_island_poly(sz, center)
-		draw_colored_polygon(_island_poly, Color(0.10, 0.38, 0.26, 0.82))
-		draw_polyline(_island_poly, Color(0.32, 0.95, 0.62, 0.92), 1.8)
-
-		var rwy_a := _world_to_map(-170.0, -326.0, center)
-		var rwy_b := _world_to_map( 170.0, -326.0, center)
-		draw_line(rwy_a, rwy_b, Color(0.95, 0.95, 0.85, 0.88), 3.0)
-		var pier_a := _world_to_map(10.0, -2.0, center)
-		var pier_b := _world_to_map(224.0, -2.0, center)
-		draw_line(pier_a, pier_b, Color(0.82, 0.88, 0.94, 0.88), 3.0)
-		draw_string(font, center + Vector2(-56.0, 5.0), "TRUONG SA LON", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.96, 0.98, 0.82))
-
-		# Live Missile Defense Sites (S-400 NW / S-400 NE / Bastion-P SE)
-		var nw_pt := _world_to_map(-221.0, -280.0, center)
-		var ne_pt := _world_to_map( 221.0, -278.0, center)
-		var bs_pt := _world_to_map( 169.0, -134.0, center)
-		var c_nw := Color(1.0, 0.32, 0.22) if elev_s400_nw >= 45 else Color(1.0, 0.80, 0.26)
-		var c_ne := Color(1.0, 0.32, 0.22) if elev_s400_ne >= 45 else Color(1.0, 0.80, 0.26)
-		var c_bs := Color(1.0, 0.32, 0.22) if elev_bastion >= 45 else Color(1.0, 0.80, 0.26)
-		draw_rect(Rect2(nw_pt - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), c_nw)
-		draw_rect(Rect2(ne_pt - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), c_ne)
-		draw_rect(Rect2(bs_pt - Vector2(3.0, 3.0), Vector2(6.0, 6.0)), c_bs)
-
-		# 1. Plot real friendly aircraft & ships from AirspaceC4ISRNetwork.get_c4isr_snapshot()["friendly_units"]
-		var u_cnt := friendly_units.size()
-		for ui: int in range(u_cnt):
-			var uv: Variant = friendly_units[ui]
-			if not (uv is Dictionary):
-				continue
-			var u := uv as Dictionary
-			var uid := str(u.get("id", ""))
-			var dom := str(u.get("domain", "SEA"))
-			var short_nm := str(u.get("short_name", uid.to_upper()))
-			var upos: Vector3 = u.get("pos", Vector3.ZERO) as Vector3
-			var u_active := bool(u.get("active", false))
-
-			var raw_pt := _world_to_map(upos.x, upos.z, center)
-			var rel := raw_pt - center
-			if rel.length() > max_r - 8.0:
-				raw_pt = center + rel.normalized() * (max_r - 8.0)
-
-			if dom == "AIR":
-				var is_aewc := (uid == "c295_aewc")
-				var is_c295 := (uid == "c295m")
-				var is_casa := (uid == "casa212")
-				var is_uav := (uid == "uav01")
-				var is_vn := (uid == "vn8618")
-				var acol := Color(0.18, 0.98, 1.0) if is_aewc else (Color(0.56, 0.96, 1.0) if is_c295 else (Color(0.32, 1.0, 0.56) if is_uav else (Color(1.0, 0.86, 0.34) if is_vn else Color(0.46, 0.94, 0.72))))
-				_draw_tri(raw_pt, 5.5 if u_active else 4.0, acol)
-				if is_aewc and (aewc_on_station or u_active):
-					draw_arc(raw_pt, 11.0 + sin(sweep_rad * 3.0) * 2.0, 0.0, TAU, 16, Color(0.24, 1.0, 1.0, 0.85), 1.5)
-				# Clean non-overlapping labels for C-295M, AEW&C, CASA-212, UAV-01, VN-8618
-				if u_active:
-					var lx_a := raw_pt.x + 8.0 if raw_pt.x < sz.x - 76.0 else raw_pt.x - 62.0
-					draw_string(font, Vector2(lx_a, clampf(raw_pt.y + 4.0, 50.0, sz.y - 34.0)), short_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, acol)
-				elif is_aewc:
-					draw_string(font, raw_pt + Vector2(8.0, -14.0), "AEW&C", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, acol)
-				elif is_c295:
-					draw_string(font, raw_pt + Vector2(-14.0, -24.0), "C-295M", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, acol)
-				elif is_uav:
-					draw_string(font, raw_pt + Vector2(-48.0, -12.0), "UAV-01", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, acol)
-				elif is_casa:
-					draw_string(font, raw_pt + Vector2(-38.0, -24.0), "CASA", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, acol)
-				elif is_vn:
-					draw_string(font, raw_pt + Vector2(10.0, -2.0), "VN-8618", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, acol)
-			elif dom == "SUB":
-				var scol := Color(0.22, 0.96, 1.0)
-				_draw_diamond(raw_pt, 6.0, scol, Color(0.86, 1.0, 1.0, 0.90))
-				draw_arc(raw_pt, 10.0 + sin(sweep_rad * 3.0) * 2.0, 0.0, TAU, 16, Color(0.22, 0.96, 1.0, 0.65), 1.3)
-				draw_string(font, raw_pt + Vector2(-54.0, 14.0), "HQ-182", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, scol)
-			else:
-				if uid == "csb8002":
-					var csb_col := Color(0.30, 0.88, 1.0)
-					draw_rect(Rect2(raw_pt - Vector2(4.5, 4.5), Vector2(9.0, 9.0)), csb_col)
-					draw_arc(raw_pt, 9.5, 0.0, TAU, 14, Color(0.30, 0.88, 1.0, 0.72), 1.2)
-					draw_string(font, raw_pt + Vector2(10.0, 4.0), "CSB 8002", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, csb_col)
-				elif uid == "hq571":
-					var col571 := Color(1.0, 0.84, 0.34)
-					draw_circle(raw_pt, 4.5, col571)
-					draw_string(font, raw_pt + Vector2(9.0, 4.0), "HQ-571", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col571)
-				else:
-					draw_circle(raw_pt, 3.0, Color(0.34, 0.96, 0.60, 0.85))
-
-		# 2. Live C4ISR dynamic ADIZ / Sea tracks plotted with heading vectors & IFF colors
-		var t_cnt := c4_tracks.size()
-		for ti: int in range(t_cnt):
-			var tr_v: Variant = c4_tracks[ti]
-			if not (tr_v is Dictionary):
-				continue
-			var tr := tr_v as Dictionary
-			var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
-			var tpt := _world_to_map(tp.x, tp.z, center)
-			var toff := tpt - center
-			if toff.length() > max_r - 10.0:
-				tpt = center + toff.normalized() * (max_r - 10.0)
-			var iff_s := str(tr.get("iff", "UNKNOWN"))
-			var tcol := Color(1.0, 0.26, 0.20) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.82, 0.20))
-
-			var hdg_rad := deg_to_rad(float(tr.get("heading_deg", 180.0)))
-			draw_line(tpt, tpt + Vector2(sin(hdg_rad), -cos(hdg_rad)) * 14.0, tcol, 1.8)
-			_draw_diamond(tpt, 6.0, tcol, Color(1.0, 0.98, 0.94, 0.92))
-			if iff_s == "HOSTILE":
-				draw_arc(tpt, 10.5 + sin(sweep_rad * 5.0) * 2.5, 0.0, TAU, 16, tcol, 1.5)
-			else:
-				draw_arc(tpt, 9.5, 0.0, TAU, 14, tcol, 1.2)
-			var rng_km := float(tr.get("range_m", 0.0)) / 1000.0
-			var tlbl := "%s %.1fk" % [str(tr.get("callsign", "TRK")).left(8), rng_km]
-			var lx_t := tpt.x + 10.0 if tpt.x < sz.x - 108.0 else tpt.x - 98.0
-			draw_string(font, Vector2(lx_t, clampf(tpt.y + 4.0, 50.0, sz.y - 34.0)), tlbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tcol)
-
-		# 3. Live Active Missiles
-		var m_cnt := active_missiles.size()
-		for mi: int in range(m_cnt):
-			var mv: Variant = active_missiles[mi]
-			if not (mv is Vector3):
-				continue
-			var mp := mv as Vector3
-			var mpt := _world_to_map(mp.x, mp.z, center)
-			var moff := mpt - center
-			if moff.length() > max_r - 10.0:
-				mpt = center + moff.normalized() * (max_r - 10.0)
-			draw_circle(mpt, 4.5, Color(1.0, 0.90, 0.34))
-			draw_arc(mpt, 8.0, 0.0, TAU, 12, Color(1.0, 0.40, 0.14), 1.8)
-			draw_string(font, mpt + Vector2(8.0, 4.0), "MSL", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.50, 0.20))
-
-		# Header & Footer
-		var hdr_c := Color(0.28, 0.06, 0.06, 0.95) if is_red_alert else (Color(0.22, 0.16, 0.04, 0.95) if is_yellow_alert else Color(0.04, 0.14, 0.24, 0.95))
-		draw_rect(Rect2(0, 0, sz.x, 36), hdr_c)
-		draw_string(font, Vector2(12, 24), "BAN DO TAC CHIEN C4ISR TRUONG SA [LIVE]", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.45, 0.96, 1.0))
-		var badge_txt := c4_pkt_id if not c4_pkt_id.is_empty() else ("BAO DONG" if is_red_alert else ("CANH GIOI" if is_yellow_alert else "TRUC SSC"))
-		var badge_col := Color(1.0, 0.40, 0.32) if is_red_alert else (Color(1.0, 0.86, 0.30) if is_yellow_alert else Color(0.36, 1.0, 0.60))
-		draw_string(font, Vector2(sz.x - 104, 24), badge_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, badge_col)
-
-		draw_rect(Rect2(0, sz.y - 26, sz.x, 26), Color(0.04, 0.12, 0.20, 0.95))
-		draw_string(font, Vector2(12, sz.y - 8), "UTC+7 %s | %s | %.1fKM (%s) | MUC TIEU: %d" % [
-			clock_str, weather_vi.to_upper(), sensor_range_km, aewc_link_status, t_cnt
-		], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.76, 0.92, 0.98))
-		var rim_col := Color(1.0, 0.32, 0.24) if is_red_alert else (Color(1.0, 0.82, 0.26) if is_yellow_alert else Color(0.16, 0.78, 0.94))
-		draw_rect(Rect2(2, 2, sz.x - 4, sz.y - 4), rim_col, false, 3.0)
-
-
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_init_materials()
@@ -438,10 +176,21 @@ func _ready() -> void:
 	_build_tactical_map_wall()
 	_build_bookshelves_and_windows()
 	_update_live_screens()
-	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	WorldBuilderUtils.batch_static_meshes(self)
+
+
+func set_live_feed_paused(paused: bool) -> void:
+	if _live_feed_paused == paused:
+		return
+	_live_feed_paused = paused
+	if not paused and is_inside_tree():
+		_redraw_accum = 0.0
+		_update_live_screens()
 
 
 func _process(delta: float) -> void:
+	if _live_feed_paused:
+		return
 	_sweep_angle = fposmod(_sweep_angle + delta * 1.15, TAU)
 	_redraw_accum += delta
 	if _redraw_accum >= SCREEN_REDRAW_INTERVAL:
@@ -592,8 +341,8 @@ func _register_interactable(action_id: String, prompt: String, pos: Vector3, rad
 
 
 func _setup_lighting_and_environment() -> void:
-	# Ceremonial warm office lighting (ZERO LightmapGI!)
-	InteriorVisualUtils.setup_interior_environment(
+	# Ceremonial warm office lighting (ZERO LightmapGI, ZERO glow, 1 primary shadow light on 512px mobile atlas!)
+	var office_env := InteriorVisualUtils.setup_interior_environment(
 		self,
 		Color(0.11, 0.10, 0.09),
 		Color(0.80, 0.74, 0.65),
@@ -601,8 +350,10 @@ func _setup_lighting_and_environment() -> void:
 		0.40,
 		0.10
 	)
+	if office_env != null and office_env.environment != null:
+		office_env.environment.glow_enabled = false
 
-	# 1 Primary Soft-Shadow OmniLight3D over executive desk & room + 1 Ceremonial SpotLight3D on Bust
+	# 1 Primary Soft-Shadow OmniLight3D over executive desk & room (gets full 512px mobile shadow atlas!)
 	InteriorVisualUtils.add_shadow_omni_light(
 		self,
 		Vector3(0.0, 3.45, -1.35),
@@ -612,16 +363,17 @@ func _setup_lighting_and_environment() -> void:
 		2.0,
 		1.08
 	)
-	InteriorVisualUtils.add_shadow_spot_light(
-		self,
-		Vector3(0.0, 3.72, -3.15),
-		Vector3(0.0, 1.95, -4.90),
-		Color(1.0, 0.92, 0.72),
-		2.35,
-		8.0,
-		46.0,
-		2.2
-	)
+	# Ceremonial shadowless SpotLight3D accent on Ho Chi Minh Bust (consolidated to 1 shadow caster!)
+	var bust_spot := SpotLight3D.new()
+	bust_spot.name = "BustCeremonialSpotFill"
+	bust_spot.light_color = Color(1.0, 0.92, 0.72)
+	bust_spot.light_energy = 2.35
+	bust_spot.spot_range = 8.0
+	bust_spot.spot_angle = 46.0
+	bust_spot.spot_attenuation = 2.2
+	bust_spot.shadow_enabled = false
+	add_child(bust_spot)
+	bust_spot.look_at_from_position(Vector3(0.0, 3.72, -3.15), Vector3(0.0, 1.95, -4.90), Vector3.UP)
 	# 1 Gentle Shadowless Bounce Fill toward South windows & East tactical wall
 	InteriorVisualUtils.add_fill_omni_light(
 		self,
@@ -881,25 +633,11 @@ func _build_commander_executive_desk() -> void:
 	InteriorVisualUtils.add_cyl(phone, Vector3( 0.14, 0.125, -0.02), 0.045, 0.045, 0.075, _m_hotline_red, false, false, 10).rotation.z = PI * 0.5
 	InteriorVisualUtils.add_box(phone, Vector3(0.085, 0.115, 0.075), Vector3(0.04, 0.018, 0.04), m_green, false, false)
 
-	# Live Island Status Report Monitor (SubViewport 512x256, UPDATE_ONCE @ 10Hz) on Right side of desk!
-	var vp := SubViewport.new()
-	vp.name = "IslandStatusViewport"
-	vp.size = Vector2i(512, 256)
-	vp.disable_3d = true
-	vp.transparent_bg = false
-	vp.positional_shadow_atlas_size = 0
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.msaa_2d = Viewport.MSAA_DISABLED
-	vp.use_occlusion_culling = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
-	add_child(vp)
-	_status_vp = vp
-
-	var canvas := StatusMonitorCanvas.new()
-	canvas.size = Vector2(512.0, 256.0)
-	vp.add_child(canvas)
-	_status_canvas = canvas
+	# Live Island Status Report Monitor (Pure CPU 512x256 ImageTexture @ 5 Hz, 0 SubViewport -> -10 MB VRAM!)
+	_status_bg = _build_status_monitor_bg()
+	_status_img = Image.create(STATUS_W, STATUS_H, false, Image.FORMAT_RGBA8)
+	_status_img.copy_from(_status_bg)
+	_status_tex = ImageTexture.create_from_image(_status_img)
 
 	var mon := Node3D.new()
 	mon.name = "IslandStatusMonitor"
@@ -912,7 +650,9 @@ func _build_commander_executive_desk() -> void:
 
 	var scr_mat := StandardMaterial3D.new()
 	scr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	scr_mat.albedo_texture = vp.get_texture()
+	scr_mat.albedo_color = Color.WHITE
+	scr_mat.albedo_texture = _status_tex
+	scr_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	_status_scr_mat = scr_mat
 	var scr_quad := QuadMesh.new()
 	scr_quad.size = Vector2(0.86, 0.44)
@@ -924,6 +664,7 @@ func _build_commander_executive_desk() -> void:
 	scr_mi.position = Vector3(0.0, 0.42, 0.032)
 	scr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mon.add_child(scr_mi)
+	_status_screen_mesh = scr_mi
 
 	# Plush Leather Executive High-Back Swivel Chair behind desk
 	InteriorVisualUtils.add_cyl(desk, Vector3(0.0, 0.24, -0.96), 0.045, 0.34, 0.46, m_dark, true, true, 12)
@@ -947,27 +688,13 @@ func _build_commander_executive_desk() -> void:
 
 
 func _build_tactical_map_wall() -> void:
-	# East Wall: Crisp Strategic East Sea Map (North half) + Live SubViewport Tactical Plot (South-center, UPDATE_ONCE @ 10Hz)
-	var vp := SubViewport.new()
-	vp.name = "TacticalMapViewport"
-	vp.size = Vector2i(512, 512)
-	vp.disable_3d = true
-	vp.transparent_bg = false
-	vp.positional_shadow_atlas_size = 0
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.msaa_2d = Viewport.MSAA_DISABLED
-	vp.use_occlusion_culling = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
-	add_child(vp)
-	_tacmap_vp = vp
+	# East Wall: Crisp Strategic East Sea Map (North half) + Live CPU 384x384 Tactical Plot (0 SubViewport -> -13 MB VRAM!)
+	_tacmap_bg = _build_tacmap_bg()
+	_tacmap_img = Image.create(TACMAP_W, TACMAP_H, false, Image.FORMAT_RGBA8)
+	_tacmap_img.copy_from(_tacmap_bg)
+	_tacmap_tex = ImageTexture.create_from_image(_tacmap_img)
 
-	var canvas := TacticalMapWallCanvas.new()
-	canvas.size = Vector2(512.0, 512.0)
-	vp.add_child(canvas)
-	_tacmap_canvas = canvas
-
-	# Live glowing tactical radar screen (z = +1.35)
+	# Live glowing tactical radar screen (z = +1.45)
 	var wall_display := Node3D.new()
 	wall_display.name = "GlowingTacticalMapWall"
 	wall_display.position = Vector3(ROOM_W * 0.5 - 0.08, 2.12, 1.45)
@@ -981,7 +708,9 @@ func _build_tactical_map_wall() -> void:
 
 	var map_mat := StandardMaterial3D.new()
 	map_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	map_mat.albedo_texture = vp.get_texture()
+	map_mat.albedo_color = Color.WHITE
+	map_mat.albedo_texture = _tacmap_tex
+	map_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	_tacmap_scr_mat = map_mat
 	var map_quad := QuadMesh.new()
 	map_quad.size = Vector2(2.88, 2.10)
@@ -993,6 +722,7 @@ func _build_tactical_map_wall() -> void:
 	map_mi.position = Vector3(0.0, 0.0, 0.025)
 	map_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	wall_display.add_child(map_mi)
+	_tacmap_screen_mesh = map_mi
 
 	# Large Illuminated Strategic East Sea Chart (art_tactical_east_sea_map.png) at z = -2.35
 	InteriorVisualUtils.add_framed_artwork(
@@ -1127,6 +857,7 @@ func _build_desk_family_photo(parent: Node3D, base_pos: Vector3, rot_y: float, m
 	pmi.position = Vector3(0.0, 0.0, 0.008)
 	pmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	frame.add_child(pmi)
+	_family_photo_mesh = pmi
 
 
 func _create_family_photo_texture() -> ImageTexture:
@@ -1219,22 +950,36 @@ static func _photo_fill_circle(img: Image, cx: int, cy: int, r: int, col: Color)
 
 
 func _exit_tree() -> void:
-	if _status_scr_mat != null:
-		_status_scr_mat.albedo_texture = null
-	if _tacmap_scr_mat != null:
-		_tacmap_scr_mat.albedo_texture = null
-	if _family_photo_mat != null:
-		_family_photo_mat.albedo_texture = null
-		_family_photo_mat.emission_texture = null
+	for smi: MeshInstance3D in [_status_screen_mesh, _tacmap_screen_mesh, _family_photo_mesh]:
+		if smi != null and is_instance_valid(smi):
+			smi.material_override = null
+			if smi.mesh is PrimitiveMesh:
+				(smi.mesh as PrimitiveMesh).material = null
+			smi.mesh = null
+	_status_screen_mesh = null
+	_tacmap_screen_mesh = null
+	_family_photo_mesh = null
+	for mat: StandardMaterial3D in [
+		_status_scr_mat, _tacmap_scr_mat, _family_photo_mat,
+		_m_floor, _m_carpet, _m_carpet_gold, _m_wall_ivory, _m_panel_wood,
+		_m_ceiling, _m_mahogany, _m_leather, _m_marble, _m_velvet_red,
+		_m_bronze, _m_hotline_red, _m_led_white, _m_cyan_trim, _m_glass_clear, _m_banker_green,
+	]:
+		if mat != null:
+			mat.albedo_texture = null
+			mat.normal_texture = null
+			mat.roughness_texture = null
+			mat.emission_texture = null
 	_status_scr_mat = null
 	_tacmap_scr_mat = null
+	_status_bg = null
+	_status_img = null
+	_status_tex = null
+	_tacmap_bg = null
+	_tacmap_img = null
+	_tacmap_tex = null
 	_family_photo_tex = null
 	_family_photo_mat = null
-	if _tacmap_canvas is TacticalMapWallCanvas:
-		var tc := _tacmap_canvas as TacticalMapWallCanvas
-		tc.friendly_units = _EMPTY_ARR
-		tc.c4_tracks = _EMPTY_ARR
-		tc.active_missiles = _EMPTY_ARR
 	_c4isr_net_ref = null
 	_marine_base_ref = null
 	_atc_ref = null
@@ -1242,10 +987,6 @@ func _exit_tree() -> void:
 	_life_events_ref = null
 	_game_state = null
 	_spawn_point = null
-	_status_vp = null
-	_tacmap_vp = null
-	_status_canvas = null
-	_tacmap_canvas = null
 	_m_floor = null
 	_m_carpet = null
 	_m_carpet_gold = null
@@ -1436,64 +1177,451 @@ func _update_live_screens() -> void:
 	if c295m_flights < 0 and _life_events_ref != null and is_instance_valid(_life_events_ref) and _life_events_ref.has_method("get_airlift_delivery_count"):
 		c295m_flights = int(_life_events_ref.call("get_airlift_delivery_count"))
 
-	if _status_canvas is StatusMonitorCanvas:
-		var sc := _status_canvas as StatusMonitorCanvas
-		sc.clock_str = clock_s
-		sc.day_num = day_n
-		sc.weather_vi = weather_s
-		sc.wind_kts = wind_kts
-		sc.wave_val = wave_v
-		sc.pulse_t = _sweep_angle
-		sc.c4_pkt_id = c4_pkt_id
-		sc.c4_track_cnt = c4_tracks.size()
-		sc.c4_hostile_cnt = c4_hostile
-		sc.c4_unknown_cnt = c4_unknown
-		sc.c4_civil_cnt = c4_civil
-		sc.c4_alert_lvl = c4_alert
-		sc.marine_alert_active = marine_alert
-		sc.sensor_range_km = sens_km
-		sc.c295m_phase = c295m_phase
-		sc.c295m_flights = c295m_flights
-		sc.atc_airborne_cnt = atc_air_cnt
-		sc.atc_fleet_cnt = maxi(atc_flt_cnt, 6)
-		sc.atc_mode_short = atc_short
-		sc.runway_status = rwy_status
-		sc.aewc_link_status = aewc_link
-		sc.aewc_airborne = aewc_air
-		sc.aewc_alt_m = aewc_alt
-		sc.csb_pos = csb_pos
-		sc.csb_knots = csb_kts
-		sc.kilo_pos = kilo_pos
-		sc.kilo_depth_m = kilo_depth
-		sc.elev_s400_nw = elev_nw
-		sc.elev_s400_ne = elev_ne
-		sc.elev_bastion = elev_bs
-		sc.ammo_s400_nw = ammo_nw
-		sc.ammo_s400_ne = ammo_ne
-		sc.ammo_bastion = ammo_bs
-		sc.active_missile_cnt = msl_cnt
-		sc.queue_redraw()
-		if _status_vp != null:
-			_status_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if _status_tex != null and _status_img != null and _status_bg != null:
+		_render_status_monitor_cpu(
+			clock_s, day_n, weather_s, wind_kts, wave_v, c4_pkt_id,
+			c4_tracks.size(), c4_hostile, c4_unknown, c4_civil, c4_alert, marine_alert,
+			sens_km, c295m_phase, c295m_flights, atc_air_cnt, maxi(atc_flt_cnt, 6),
+			atc_short, rwy_status, aewc_link, aewc_air, aewc_alt,
+			csb_pos, csb_kts, kilo_pos, kilo_depth,
+			elev_nw, elev_ne, elev_bs, ammo_nw, ammo_ne, ammo_bs, msl_cnt
+		)
 
-	if _tacmap_canvas is TacticalMapWallCanvas:
-		var tc := _tacmap_canvas as TacticalMapWallCanvas
-		tc.sweep_rad = _sweep_angle
-		tc.clock_str = clock_s
-		tc.weather_vi = weather_s
-		tc.friendly_units = f_units
-		tc.c4_tracks = c4_tracks
-		tc.active_missiles = msl_pos
-		tc.sensor_range_km = sens_km
-		tc.aewc_on_station = aewc_on_st
-		tc.aewc_airborne = aewc_air
-		tc.aewc_link_status = aewc_link
-		tc.alert_level = c4_alert
-		tc.marine_alert_active = marine_alert
-		tc.c4_pkt_id = c4_pkt_id
-		tc.elev_s400_nw = elev_nw
-		tc.elev_s400_ne = elev_ne
-		tc.elev_bastion = elev_bs
-		tc.queue_redraw()
-		if _tacmap_vp != null:
-			_tacmap_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if _tacmap_tex != null and _tacmap_img != null and _tacmap_bg != null:
+		_render_tacmap_cpu(
+			clock_s, weather_s, f_units, c4_tracks, msl_pos, sens_km,
+			aewc_on_st, aewc_air, aewc_link, c4_alert, marine_alert,
+			c4_pkt_id, elev_nw, elev_ne, elev_bs
+		)
+
+
+# ==============================================================================
+# PURE CPU IMAGETEXTURE STATUS MONITOR (512x256) & TACTICAL MAP (384x384)
+# (0 SubViewports, 0 Per-Frame Allocations -> -23 MB Metal RT VRAM!)
+# ==============================================================================
+func _build_status_monitor_bg() -> Image:
+	var img := Image.create(STATUS_W, STATUS_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.02, 0.07, 0.13, 1.0))
+	img.fill_rect(Rect2i(14, 60, STATUS_W - 28, 1), Color(0.16, 0.46, 0.64, 1.0))
+	return img
+
+
+func _render_status_monitor_cpu(
+	clock_str: String, day_num: int, weather_vi: String, wind_kts: int, wave_val: float,
+	c4_pkt_id: String, c4_track_cnt: int, c4_hostile_cnt: int, c4_unknown_cnt: int, c4_civil_cnt: int,
+	c4_alert_lvl: int, marine_alert_active: bool, sensor_range_km: float,
+	c295m_phase: String, c295m_flights: int, atc_airborne_cnt: int, atc_fleet_cnt: int,
+	atc_mode_short: String, runway_status: String, aewc_link_status: String, aewc_airborne: bool, aewc_alt_m: int,
+	csb_pos: Vector2, csb_knots: float, kilo_pos: Vector2, kilo_depth_m: float,
+	elev_s400_nw: int, elev_s400_ne: int, elev_bastion: int,
+	ammo_s400_nw: int, ammo_s400_ne: int, ammo_bastion: int, active_missile_cnt: int
+) -> void:
+	_status_img.copy_from(_status_bg)
+	var is_red_alert := (c4_alert_lvl >= 2 or marine_alert_active)
+	var is_yellow_alert := (not is_red_alert and c4_alert_lvl == 1)
+	var blink_on := (int(_sweep_angle * 2.4) % 2 == 0)
+
+	var frame_col := Color(1.0, 0.28, 0.22, 1.0) if is_red_alert else (Color(1.0, 0.80, 0.22, 1.0) if is_yellow_alert else Color(0.14, 0.60, 0.82, 1.0))
+	_draw_rect_outline(_status_img, 4, 4, STATUS_W - 8, STATUS_H - 8, frame_col, 2)
+
+	# Header Bar
+	var hdr_bg := Color(0.68, 0.10, 0.10, 1.0) if is_red_alert else (Color(0.46, 0.30, 0.06, 1.0) if is_yellow_alert else Color(0.48, 0.10, 0.12, 1.0))
+	_status_img.fill_rect(Rect2i(8, 8, STATUS_W - 16, 26), hdr_bg)
+	_draw_text_5x7(_status_img, "CHI HUY TRUONG DAO TRUONG SA [C4ISR LIVE]", 14, 17, 1, Color(1.0, 0.93, 0.56, 1.0))
+	_draw_text_5x7(_status_img, "%s | NGAY %d" % [clock_str, day_num], STATUS_W - 122, 17, 1, Color(0.55, 0.96, 1.0, 1.0))
+
+	# Row 1: SSCD Alert Status + Active Packet
+	var led_col := Color(1.0, 0.24, 0.18, 1.0) if (is_red_alert and blink_on) else (Color(0.75, 0.16, 0.14, 1.0) if is_red_alert else (Color(1.0, 0.84, 0.22, 1.0) if is_yellow_alert else (Color(0.24, 1.0, 0.52, 1.0) if blink_on else Color(0.14, 0.82, 0.40, 1.0))))
+	_photo_fill_circle(_status_img, 20, 48, 5, led_col)
+	var sscd_txt := ""
+	var sscd_col := Color(0.34, 1.0, 0.58, 1.0)
+	if is_red_alert:
+		sscd_col = Color(1.0, 0.42, 0.34, 1.0)
+		var pkt_tag := c4_pkt_id if not c4_pkt_id.is_empty() else "ADIZ ALERT"
+		if c4_hostile_cnt > 0:
+			sscd_txt = "SSCD BAO DONG DO: %d MUC TIEU XAM NHAP | %s" % [c4_hostile_cnt, pkt_tag]
+		else:
+			sscd_txt = "SSCD BAO DONG CHIEN DAU: TEN LUA SAN SANG | %s" % pkt_tag
+	elif is_yellow_alert:
+		sscd_col = Color(1.0, 0.86, 0.30, 1.0)
+		var pkt_tag_y := c4_pkt_id if not c4_pkt_id.is_empty() else "KIEM TRA IFF"
+		sscd_txt = "SSCD CANH GIOI VANG: %d CHUA XAC MINH | %s" % [c4_unknown_cnt, pkt_tag_y]
+	else:
+		sscd_txt = "SSCD TRUC BINH THUONG | %s | SONG %.2fM" % [weather_vi.to_upper(), wave_val]
+	_draw_text_5x7(_status_img, sscd_txt.left(76), 32, 45, 1, sscd_col)
+
+	# Row 2: Live ADIZ / Sea Intruder Summary
+	var trk_txt := ""
+	var trk_col := Color(0.78, 0.96, 1.0, 1.0)
+	if c4_track_cnt > 0:
+		trk_col = Color(1.0, 0.54, 0.36, 1.0) if c4_hostile_cnt > 0 else (Color(1.0, 0.86, 0.36, 1.0) if c4_unknown_cnt > 0 else Color(0.42, 1.0, 0.66, 1.0))
+		trk_txt = "ADIZ/BIEN: %d MUC TIEU (%d DO/%d VANG/%d XANH) | QUET %.1fKM" % [
+			c4_track_cnt, c4_hostile_cnt, c4_unknown_cnt, c4_civil_cnt, sensor_range_km
+		]
+	else:
+		trk_txt = "ADIZ/BIEN: 0 MUC TIEU LA | QUET %.1fKM | ATC: %s" % [sensor_range_km, atc_mode_short]
+	_draw_text_5x7(_status_img, trk_txt.left(78), 16, 69, 1, trk_col)
+
+	# Row 3: Live C-295M 8901 Phase & Airfield Flight Count
+	var flt_tag := "%d CHUYEN | %d/%d BAY" % [c295m_flights, atc_airborne_cnt, atc_fleet_cnt] if c295m_flights >= 0 else "BAY: %d/%d (%s)" % [atc_airborne_cnt, atc_fleet_cnt, atc_mode_short]
+	_draw_text_5x7(_status_img, ("C-295M 8901    : %s | %s" % [c295m_phase.left(20), flt_tag]).left(78), 16, 90, 1, Color(0.62, 0.94, 1.0, 1.0))
+
+	# Row 4: Live C-295 AEW&C 8904 LINK-T Status
+	var aewc_col := Color(0.24, 0.98, 1.0, 1.0) if (aewc_link_status == "LINK-T ACTIVE" or aewc_airborne) else Color(0.66, 0.82, 0.90, 1.0)
+	var aewc_alt_s := "CAO %dM" % aewc_alt_m if aewc_airborne else "TRUC S2"
+	_draw_text_5x7(_status_img, ("C-295 AEW&C    : %s | %s | QUET %.1fKM" % [aewc_link_status, aewc_alt_s, sensor_range_km]).left(78), 16, 111, 1, aewc_col)
+
+	# Row 5: Live CSB 8002 Coordinates
+	var csb_st := "%.1f KT" % csb_knots if csb_knots > 0.1 else ("TUAN TRA" if csb_pos.distance_to(Vector2(236.5, 58.0)) > 25.0 else "NEO CAU 3")
+	_draw_text_5x7(_status_img, "CSB 8002       : X=%6.0f  Z=%6.0f | %s" % [csb_pos.x, csb_pos.y, csb_st], 16, 132, 1, Color(0.38, 0.90, 1.0, 1.0))
+
+	# Row 6: Live Kilo 636 HQ-182 Coordinates & Depth
+	var depth_s := "LAN -%.0fM" % kilo_depth_m if kilo_depth_m > 1.0 else "NOI MAT BIEN"
+	_draw_text_5x7(_status_img, "KILO 636 HQ-182: X=%6.0f  Z=%6.0f | %s" % [kilo_pos.x, kilo_pos.y, depth_s], 16, 153, 1, Color(0.36, 0.98, 0.80, 1.0))
+
+	# Row 7: Real Missile Launcher Readiness (S-400 NW/NE & Bastion-P SE)
+	var sam_hot := (elev_s400_nw >= 45 or elev_s400_ne >= 45 or elev_bastion >= 45 or active_missile_cnt > 0)
+	var sam_col := Color(1.0, 0.56, 0.28, 1.0) if sam_hot else Color(1.0, 0.84, 0.40, 1.0)
+	var sam_txt := "S-400 TB:%2d°(%d/8) DB:%2d°(%d/8) | BASTION:%2d°(%d/4)" % [
+		elev_s400_nw, ammo_s400_nw, elev_s400_ne, ammo_s400_ne, elev_bastion, ammo_bastion
+	]
+	if active_missile_cnt > 0:
+		sam_txt += " | MSL:%d" % active_missile_cnt
+	_draw_text_5x7(_status_img, sam_txt.left(78), 16, 174, 1, sam_col)
+
+	# Row 8: Live Runway & Meteorology Telemetry
+	_draw_text_5x7(_status_img, ("DB 09/27: %s | GIO %02dKT | SONG %.1fM" % [runway_status.left(24), wind_kts, wave_val]).left(78), 16, 195, 1, Color(0.80, 0.92, 0.98, 1.0))
+
+	# Animated Link-T Signal Equalizer Bars
+	var eq_col := Color(1.0, 0.38, 0.26, 1.0) if is_red_alert else (Color(1.0, 0.80, 0.24, 1.0) if is_yellow_alert else Color(0.14, 0.76, 0.92, 1.0))
+	for i in range(28):
+		var bar_h := int(round(5.0 + absf(sin(_sweep_angle * 3.5 + float(i) * 0.45)) * 14.0))
+		_status_img.fill_rect(Rect2i(16 + i * 17, STATUS_H - 12 - bar_h, 11, bar_h), eq_col)
+
+	_status_tex.update(_status_img)
+
+
+func _build_tacmap_bg() -> Image:
+	var img := Image.create(TACMAP_W, TACMAP_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.02, 0.07, 0.12, 1.0))
+	var cx := TACMAP_W >> 1
+	var cy := int(round(float(TACMAP_H) * 0.51))
+
+	# Coordinate grid
+	var grid_col := Color(0.05, 0.16, 0.24, 1.0)
+	for gx in range(0, TACMAP_W, 24):
+		img.fill_rect(Rect2i(gx, 30, 1, TACMAP_H - 52), grid_col)
+	for gy in range(30, TACMAP_H - 22, 24):
+		img.fill_rect(Rect2i(0, gy, TACMAP_W, 1), grid_col)
+
+	# 4 Range rings centered on Truong Sa Lon
+	var ring_col := Color(0.09, 0.38, 0.52, 1.0)
+	for rr: int in [38, 76, 114, 152]:
+		_draw_circle_outline(img, cx, cy, rr, ring_col)
+
+	# Truong Sa Lon filled island ellipse + outline
+	var rx := int(round(304.0 * TACMAP_SCALE_PX))
+	var rz := int(round(172.0 * TACMAP_SCALE_PX))
+	var fill_c := Color(0.10, 0.38, 0.26, 1.0)
+	var edge_c := Color(0.32, 0.95, 0.62, 1.0)
+	var rx2 := float(rx * rx)
+	var rz2 := float(rz * rz)
+	for dy in range(-rz, rz + 1):
+		for dx in range(-rx, rx + 1):
+			var d := (float(dx * dx) / rx2) + (float(dy * dy) / rz2)
+			if d <= 1.0:
+				_put_px(img, cx + dx, cy + dy, edge_c if d >= 0.84 else fill_c)
+
+	# Runway 09/27 & Main Naval Pier
+	var rwy_a := _world_to_tacmap(-170.0, -326.0, cx, cy)
+	var rwy_b := _world_to_tacmap( 170.0, -326.0, cx, cy)
+	_draw_line_px(img, rwy_a.x, rwy_a.y, rwy_b.x, rwy_b.y, Color(0.95, 0.95, 0.85, 1.0), 2)
+	var pier_a := _world_to_tacmap(10.0, -2.0, cx, cy)
+	var pier_b := _world_to_tacmap(224.0, -2.0, cx, cy)
+	_draw_line_px(img, pier_a.x, pier_a.y, pier_b.x, pier_b.y, Color(0.82, 0.88, 0.94, 1.0), 2)
+	_draw_text_5x7(img, "TRUONG SA LON", cx - 38, cy - 3, 1, Color(0.96, 0.98, 0.82, 1.0))
+	return img
+
+
+static func _world_to_tacmap(wx: float, wz: float, cx: int, cy: int) -> Vector2i:
+	return Vector2i(
+		cx + int(round((wx - ISLAND_REF_X) * TACMAP_SCALE_PX)),
+		cy + int(round((wz - ISLAND_REF_Z) * TACMAP_SCALE_PX))
+	)
+
+
+static func _clamp_to_ring(pt: Vector2i, cx: int, cy: int, max_r: float) -> Vector2i:
+	var rel := Vector2(float(pt.x - cx), float(pt.y - cy))
+	var dist := rel.length()
+	if dist > max_r:
+		var clamped := rel * (max_r / dist)
+		return Vector2i(cx + int(round(clamped.x)), cy + int(round(clamped.y)))
+	return pt
+
+
+func _render_tacmap_cpu(
+	clock_str: String, weather_vi: String, friendly_units: Array, c4_tracks: Array, active_missiles: Array,
+	sensor_range_km: float, aewc_on_station: bool, aewc_airborne: bool, aewc_link_status: String,
+	alert_level: int, marine_alert_active: bool, c4_pkt_id: String,
+	elev_s400_nw: int, elev_s400_ne: int, elev_bastion: int
+) -> void:
+	_tacmap_img.copy_from(_tacmap_bg)
+	var cx := TACMAP_W >> 1
+	var cy := int(round(float(TACMAP_H) * 0.51))
+	var max_r := 152.0
+	var is_red_alert := (alert_level >= 2 or marine_alert_active)
+	var is_yellow_alert := (not is_red_alert and alert_level == 1)
+
+	if aewc_on_station or aewc_airborne:
+		_draw_circle_outline(_tacmap_img, cx, cy, 150, Color(0.20, 0.94, 1.0, 1.0))
+
+	# Rotating radar sweep beam + faded trail
+	for ti in range(5):
+		var a := _sweep_angle - float(ti) * 0.065
+		var f := (1.0 - float(ti) / 5.0) * 0.45
+		var scol := Color(0.05 + 0.14 * f, 0.18 + 0.62 * f, 0.22 + 0.58 * f, 1.0)
+		_draw_line_px(_tacmap_img, cx, cy, cx + int(round(cos(a) * max_r)), cy + int(round(sin(a) * max_r)), scol, 1)
+	_draw_line_px(_tacmap_img, cx, cy, cx + int(round(cos(_sweep_angle) * max_r)), cy + int(round(sin(_sweep_angle) * max_r)), Color(0.45, 1.0, 0.94, 1.0), 2)
+
+	# Live Missile Defense Sites (S-400 NW / NE & Bastion-P SE)
+	var nw_pt := _world_to_tacmap(-221.0, -280.0, cx, cy)
+	var ne_pt := _world_to_tacmap( 221.0, -278.0, cx, cy)
+	var bs_pt := _world_to_tacmap( 169.0, -134.0, cx, cy)
+	_tacmap_img.fill_rect(Rect2i(nw_pt.x - 2, nw_pt.y - 2, 5, 5), Color(1.0, 0.32, 0.22, 1.0) if elev_s400_nw >= 45 else Color(1.0, 0.80, 0.26, 1.0))
+	_tacmap_img.fill_rect(Rect2i(ne_pt.x - 2, ne_pt.y - 2, 5, 5), Color(1.0, 0.32, 0.22, 1.0) if elev_s400_ne >= 45 else Color(1.0, 0.80, 0.26, 1.0))
+	_tacmap_img.fill_rect(Rect2i(bs_pt.x - 2, bs_pt.y - 2, 5, 5), Color(1.0, 0.32, 0.22, 1.0) if elev_bastion >= 45 else Color(1.0, 0.80, 0.26, 1.0))
+
+	# 1. Friendly aircraft & ships
+	for ui: int in range(friendly_units.size()):
+		var uv: Variant = friendly_units[ui]
+		if not (uv is Dictionary):
+			continue
+		var u := uv as Dictionary
+		var uid := str(u.get("id", ""))
+		var dom := str(u.get("domain", "SEA"))
+		var short_nm := str(u.get("short_name", uid.to_upper()))
+		var upos: Vector3 = u.get("pos", Vector3.ZERO) as Vector3
+		var u_active := bool(u.get("active", false))
+		var pt := _clamp_to_ring(_world_to_tacmap(upos.x, upos.z, cx, cy), cx, cy, max_r - 7.0)
+
+		if dom == "AIR":
+			var is_aewc := (uid == "c295_aewc")
+			var is_c295 := (uid == "c295m")
+			var is_casa := (uid == "casa212")
+			var is_uav := (uid == "uav01")
+			var is_vn := (uid == "vn8618")
+			var acol := Color(0.18, 0.98, 1.0, 1.0) if is_aewc else (Color(0.56, 0.96, 1.0, 1.0) if is_c295 else (Color(0.32, 1.0, 0.56, 1.0) if is_uav else (Color(1.0, 0.86, 0.34, 1.0) if is_vn else Color(0.46, 0.94, 0.72, 1.0))))
+			_draw_tri_px(_tacmap_img, pt.x, pt.y, 4 if u_active else 3, acol)
+			if is_aewc and (aewc_on_station or u_active):
+				_draw_circle_outline(_tacmap_img, pt.x, pt.y, 9 + int(round(sin(_sweep_angle * 3.0) * 1.5)), Color(0.24, 1.0, 1.0, 1.0))
+			if u_active:
+				var lx_a := pt.x + 6 if pt.x < TACMAP_W - 58 else pt.x - 46
+				_draw_text_5x7(_tacmap_img, short_nm.left(8), lx_a, clampi(pt.y - 3, 34, TACMAP_H - 30), 1, acol)
+			elif is_aewc:
+				_draw_text_5x7(_tacmap_img, "AEW&C", pt.x + 6, pt.y - 12, 1, acol)
+			elif is_c295:
+				_draw_text_5x7(_tacmap_img, "C-295M", pt.x - 10, pt.y - 20, 1, acol)
+			elif is_uav:
+				_draw_text_5x7(_tacmap_img, "UAV-01", pt.x - 38, pt.y - 10, 1, acol)
+			elif is_casa:
+				_draw_text_5x7(_tacmap_img, "CASA", pt.x - 30, pt.y - 18, 1, acol)
+			elif is_vn:
+				_draw_text_5x7(_tacmap_img, "VN-8618", pt.x + 8, pt.y - 3, 1, acol)
+		elif dom == "SUB":
+			var scol := Color(0.22, 0.96, 1.0, 1.0)
+			_draw_diamond_px(_tacmap_img, pt.x, pt.y, 4, scol)
+			_draw_circle_outline(_tacmap_img, pt.x, pt.y, 8, scol)
+			_draw_text_5x7(_tacmap_img, "HQ-182", pt.x - 40, pt.y + 8, 1, scol)
+		else:
+			if uid == "csb8002":
+				var csb_col := Color(0.30, 0.88, 1.0, 1.0)
+				_tacmap_img.fill_rect(Rect2i(pt.x - 3, pt.y - 3, 7, 7), csb_col)
+				_draw_circle_outline(_tacmap_img, pt.x, pt.y, 7, csb_col)
+				_draw_text_5x7(_tacmap_img, "CSB 8002", pt.x + 8, pt.y - 3, 1, csb_col)
+			elif uid == "hq571":
+				var col571 := Color(1.0, 0.84, 0.34, 1.0)
+				_photo_fill_circle(_tacmap_img, pt.x, pt.y, 3, col571)
+				_draw_text_5x7(_tacmap_img, "HQ-571", pt.x + 7, pt.y - 3, 1, col571)
+			else:
+				_photo_fill_circle(_tacmap_img, pt.x, pt.y, 2, Color(0.34, 0.96, 0.60, 1.0))
+
+	# 2. Live C4ISR dynamic ADIZ / Sea tracks
+	var t_cnt := c4_tracks.size()
+	for ti: int in range(t_cnt):
+		var tr_v: Variant = c4_tracks[ti]
+		if not (tr_v is Dictionary):
+			continue
+		var tr := tr_v as Dictionary
+		var tp: Vector3 = tr.get("pos", Vector3.ZERO) as Vector3
+		var tpt := _clamp_to_ring(_world_to_tacmap(tp.x, tp.z, cx, cy), cx, cy, max_r - 8.0)
+		var iff_s := str(tr.get("iff", "UNKNOWN"))
+		var tcol := Color(1.0, 0.26, 0.20, 1.0) if iff_s == "HOSTILE" else (Color(0.30, 1.0, 0.56, 1.0) if iff_s == "CIVIL_SAFE" else Color(1.0, 0.82, 0.20, 1.0))
+		var hdg_rad := deg_to_rad(float(tr.get("heading_deg", 180.0)))
+		_draw_line_px(_tacmap_img, tpt.x, tpt.y, tpt.x + int(round(sin(hdg_rad) * 11.0)), tpt.y - int(round(cos(hdg_rad) * 11.0)), tcol, 1)
+		_draw_diamond_px(_tacmap_img, tpt.x, tpt.y, 4, tcol)
+		var ring_r := (8 + int(round(sin(_sweep_angle * 5.0) * 2.0))) if iff_s == "HOSTILE" else 7
+		_draw_circle_outline(_tacmap_img, tpt.x, tpt.y, ring_r, tcol)
+		var rng_km := float(tr.get("range_m", 0.0)) / 1000.0
+		var tlbl := "%s %.1fK" % [str(tr.get("callsign", "TRK")).left(7), rng_km]
+		var lx_t := tpt.x + 8 if tpt.x < TACMAP_W - 82 else tpt.x - 74
+		_draw_text_5x7(_tacmap_img, tlbl, lx_t, clampi(tpt.y - 3, 34, TACMAP_H - 30), 1, tcol)
+
+	# 3. Active Missiles
+	for mi: int in range(active_missiles.size()):
+		var mv: Variant = active_missiles[mi]
+		if not (mv is Vector3):
+			continue
+		var mp := mv as Vector3
+		var mpt := _clamp_to_ring(_world_to_tacmap(mp.x, mp.z, cx, cy), cx, cy, max_r - 8.0)
+		_photo_fill_circle(_tacmap_img, mpt.x, mpt.y, 3, Color(1.0, 0.90, 0.34, 1.0))
+		_draw_circle_outline(_tacmap_img, mpt.x, mpt.y, 6, Color(1.0, 0.40, 0.14, 1.0))
+		_draw_text_5x7(_tacmap_img, "MSL", mpt.x + 6, mpt.y - 3, 1, Color(1.0, 0.50, 0.20, 1.0))
+
+	# Header & Footer
+	var hdr_c := Color(0.28, 0.06, 0.06, 1.0) if is_red_alert else (Color(0.22, 0.16, 0.04, 1.0) if is_yellow_alert else Color(0.04, 0.14, 0.24, 1.0))
+	_tacmap_img.fill_rect(Rect2i(0, 0, TACMAP_W, 28), hdr_c)
+	_draw_text_5x7(_tacmap_img, "BAN DO TAC CHIEN C4ISR TRUONG SA", 10, 11, 1, Color(0.45, 0.96, 1.0, 1.0))
+	var badge_txt := c4_pkt_id if not c4_pkt_id.is_empty() else ("BAO DONG" if is_red_alert else ("CANH GIOI" if is_yellow_alert else "TRUC SSC"))
+	var badge_col := Color(1.0, 0.40, 0.32, 1.0) if is_red_alert else (Color(1.0, 0.86, 0.30, 1.0) if is_yellow_alert else Color(0.36, 1.0, 0.60, 1.0))
+	_draw_text_5x7(_tacmap_img, badge_txt.left(12), TACMAP_W - 76, 11, 1, badge_col)
+
+	_tacmap_img.fill_rect(Rect2i(0, TACMAP_H - 22, TACMAP_W, 22), Color(0.04, 0.12, 0.20, 1.0))
+	var ftr := "UTC+7 %s | %.1fKM | %s | MT:%d" % [clock_str, sensor_range_km, aewc_link_status.left(13), t_cnt]
+	_draw_text_5x7(_tacmap_img, ftr.left(61), 10, TACMAP_H - 14, 1, Color(0.76, 0.92, 0.98, 1.0))
+	var rim_col := Color(1.0, 0.32, 0.24, 1.0) if is_red_alert else (Color(1.0, 0.82, 0.26, 1.0) if is_yellow_alert else Color(0.16, 0.78, 0.94, 1.0))
+	_draw_rect_outline(_tacmap_img, 1, 1, TACMAP_W - 2, TACMAP_H - 2, rim_col, 2)
+
+	_tacmap_tex.update(_tacmap_img)
+
+
+static func _put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+		img.set_pixel(x, y, col)
+
+
+static func _draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color, thick: int = 1) -> void:
+	img.fill_rect(Rect2i(x, y, w, thick), col)
+	img.fill_rect(Rect2i(x, y + h - thick, w, thick), col)
+	img.fill_rect(Rect2i(x, y, thick, h), col)
+	img.fill_rect(Rect2i(x + w - thick, y, thick, h), col)
+
+
+static func _draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	if r <= 0:
+		return
+	var steps := clampi(r * 4, 24, 140)
+	for i in range(steps):
+		var a := float(i) * (TAU / float(steps))
+		_put_px(img, cx + int(round(cos(a) * float(r))), cy + int(round(sin(a) * float(r))), col)
+
+
+static func _draw_diamond_px(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	for dy in range(-r, r + 1):
+		var span := r - absi(dy)
+		for dx in range(-span, span + 1):
+			_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _draw_tri_px(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	for dy in range(-r, r + 1):
+		var span := int(round(float(dy + r) * 0.52))
+		for dx in range(-span, span + 1):
+			_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _draw_line_px(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color, thick: int = 1) -> void:
+	var dx := absi(x1 - x0)
+	var dy := absi(y1 - y0)
+	var sx := 1 if x0 < x1 else -1
+	var sy := 1 if y0 < y1 else -1
+	var err := dx - dy
+	var cx := x0
+	var cy := y0
+	var steps := 0
+	var max_steps := dx + dy + 2
+	while steps < max_steps:
+		_put_px(img, cx, cy, col)
+		if thick > 1:
+			_put_px(img, cx + 1, cy, col)
+			_put_px(img, cx, cy + 1, col)
+		if cx == x1 and cy == y1:
+			break
+		var e2 := err * 2
+		if e2 > -dy:
+			err -= dy
+			cx += sx
+		if e2 < dx:
+			err += dx
+			cy += sy
+		steps += 1
+
+
+static func _draw_text_5x7(img: Image, raw_text: String, x0: int, y0: int, sc: int, col: Color) -> void:
+	var cx := x0
+	var adv := 6 * sc
+	var n := raw_text.length()
+	for i in range(n):
+		var ch := raw_text.substr(i, 1)
+		if ch == " ":
+			cx += 4 * sc
+			continue
+		var up_ch := str(VN_LOWER_TO_UPPER.get(ch, ch))
+		var base_ch := up_ch
+		var mod := 0
+		var tone := 0
+		var dec_v: Variant = VN_DECOMP.get(up_ch, null)
+		if dec_v is Array:
+			var dec := dec_v as Array
+			base_ch = str(dec[0])
+			mod = int(dec[1])
+			tone = int(dec[2])
+
+		var rows_v: Variant = FONT_5X7.get(base_ch, null)
+		if rows_v is Array:
+			var rows := rows_v as Array
+			for r in range(7):
+				var bits: int = int(rows[r])
+				if bits == 0:
+					continue
+				for c in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						if sc <= 1:
+							_put_px(img, cx + c, y0 + r, col)
+						else:
+							img.fill_rect(Rect2i(cx + c * sc, y0 + r * sc, sc, sc), col)
+
+		var tone_y := y0 - 2 * sc
+		if mod == 1:
+			for bi in range(4):
+				_put_px(img, cx + (bi - 1) * sc, y0 + 3 * sc, col)
+		elif mod == 2:
+			_put_px(img, cx + 1 * sc, y0 - 1 * sc, col)
+			_put_px(img, cx + 2 * sc, y0 - 2 * sc, col)
+			_put_px(img, cx + 3 * sc, y0 - 1 * sc, col)
+			tone_y = y0 - 3 * sc
+		elif mod == 3:
+			_put_px(img, cx + 1 * sc, y0 - 2 * sc, col)
+			_put_px(img, cx + 2 * sc, y0 - 1 * sc, col)
+			_put_px(img, cx + 3 * sc, y0 - 2 * sc, col)
+			tone_y = y0 - 3 * sc
+		elif mod == 4:
+			_put_px(img, cx + 5 * sc, y0, col)
+			_put_px(img, cx + 5 * sc, y0 + sc, col)
+
+		if tone == 1:
+			_put_px(img, cx + 3 * sc, tone_y, col)
+			_put_px(img, cx + 4 * sc, tone_y - sc, col)
+		elif tone == 2:
+			_put_px(img, cx + 1 * sc, tone_y - sc, col)
+			_put_px(img, cx + 2 * sc, tone_y, col)
+		elif tone == 3:
+			_put_px(img, cx + 2 * sc, tone_y - sc, col)
+			_put_px(img, cx + 3 * sc, tone_y - sc, col)
+			_put_px(img, cx + 2 * sc, tone_y, col)
+		elif tone == 4:
+			_put_px(img, cx + 1 * sc, tone_y, col)
+			_put_px(img, cx + 2 * sc, tone_y - sc, col)
+			_put_px(img, cx + 3 * sc, tone_y, col)
+		elif tone == 5:
+			_put_px(img, cx + 2 * sc, y0 + 8 * sc, col)
+		cx += adv

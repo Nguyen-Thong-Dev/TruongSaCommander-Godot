@@ -243,7 +243,7 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hull_mi.visibility_range_end = 4200.0
 	hull_mi.visibility_range_end_margin = 240.0
-	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	visual_root.add_child(hull_mi)
 
 	# 2. Procedural 1024x512 Livery Atlas: "179" Bow Pennant, "HQ-179 ĐINH TIÊN HOÀNG" Stern, Naval Star & Helideck H (1 DC)

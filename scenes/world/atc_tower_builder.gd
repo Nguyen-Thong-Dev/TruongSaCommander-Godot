@@ -62,19 +62,9 @@ static func build_atc_tower(parent: Node3D, base_world_pos: Vector3) -> Dictiona
 	if parent != null:
 		parent.add_child(tower_root)
 
-	# Matte PBR materials for batched static architecture (2 Draw Calls after batch_static_meshes!)
-	var m_concrete := StandardMaterial3D.new()
-	m_concrete.albedo_color = Color(0.93, 0.91, 0.87)
-	m_concrete.roughness = 0.82
-	m_concrete.metallic = 0.0
-	m_concrete.metallic_specular = 0.18
-	WorldBuilderUtils.apply_pbr_set(m_concrete, "stucco_cream", Vector3(0.26, 0.26, 0.26), 0.22, 0.82, true, 0.18, false)
-
-	var m_steel := StandardMaterial3D.new()
-	m_steel.albedo_color = Color(0.24, 0.34, 0.46)
-	m_steel.roughness = 0.74
-	m_steel.metallic = 0.18
-	m_steel.metallic_specular = 0.22
+	# Share global WorldBuilderUtils PBR materials so merge_island_static_batches() folds ATC tower (-2 Major DCs!)
+	var m_concrete: Material = WorldBuilderUtils.get_mat("stucco_cream")
+	var m_steel: Material = WorldBuilderUtils.get_mat("navy_steel")
 
 	# Dedicated static architecture container -> batched internally into 2 Draw Calls,
 	# leaving all StaticBody3D colliders intact and immune to external re-batching!
@@ -110,8 +100,8 @@ static func build_atc_tower(parent: Node3D, base_world_pos: Vector3) -> Dictiona
 	# 4. Build Floor 4: 360-Deg Reverse-Raked (12 deg) Glass Cab, Catwalk, Console, Roof & Beacons
 	_build_floor4_control_cab_and_roof(static_arch, col_root, st_interior, st_emissive, st_glass, m_concrete, m_steel)
 
-	# 5. Batch all static concrete & steel Box/Cylinder meshes via WorldBuilderUtils (2 Draw Calls!)
-	WorldBuilderUtils.batch_static_meshes(static_arch, 0.0)
+	# 5. Batch all static concrete & steel Box/Cylinder meshes with keep_cpu_arrays=true for island merge!
+	WorldBuilderUtils.batch_static_meshes(static_arch, 0.0, true)
 
 	# 6. Commit Consolidated Single-DC Interior Furnishing Mesh (1 DC, Matte PBR, no_batch)
 	var mat_int := StandardMaterial3D.new()
@@ -1559,9 +1549,10 @@ static func _apply_npc_vis_guard(root_node: Node, max_dist: float) -> void:
 		if cur is GeometryInstance3D:
 			var gi := cur as GeometryInstance3D
 			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			gi.visibility_range_end = max_dist
-			gi.visibility_range_end_margin = minf(16.0, max_dist * 0.15)
-			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			if gi.visibility_range_end <= 0.0 or gi.visibility_range_end > max_dist:
+				gi.visibility_range_end = max_dist
+				gi.visibility_range_end_margin = minf(16.0, max_dist * 0.15)
+			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			gi.set_meta("no_batch", true)
 		for ch in cur.get_children():
 			stack.push_back(ch)

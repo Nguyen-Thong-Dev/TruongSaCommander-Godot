@@ -245,6 +245,7 @@ var _cabin_look_pitch: float = -0.05
 var _rmb_looking: bool = false
 
 var _anim_t: float = 0.0
+var _idle_proc_accum: float = 0.0
 
 # Cached scene nodes & materials
 @onready var _visual_root: Node3D = $VisualRoot
@@ -611,7 +612,7 @@ func _tune_glb_materials(root_node: Node) -> void:
 			)
 			mi.visibility_range_end = 520.0 if is_major else 280.0
 			mi.visibility_range_end_margin = 30.0
-			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		for c in n.get_children():
 			stack.push_back(c)
 
@@ -711,7 +712,7 @@ func _build_seated_commander_avatar() -> void:
 	root.visible = false
 	_visual_root.add_child(root)
 
-	_seated_commander_rig = HumanoidRigHelper.build_character_rig(root, true, "male_adult")
+	_seated_commander_rig = HumanoidRigHelper.build_character_rig(root, false, "male_adult")
 	_sync_seated_commander_outfit(GameState.current_outfit)
 	if not GameState.outfit_changed.is_connected(_on_commander_outfit_changed):
 		GameState.outfit_changed.connect(_on_commander_outfit_changed)
@@ -977,6 +978,8 @@ func _physics_process(delta: float) -> void:
 
 	# Freeze RigidBody completely when hidden, inside interior, or playing cinematic (prevents truck ramming or ramp drift!)
 	if not visible or in_interior or in_cinematic:
+		if _ext_locked_freeze and freeze and (_nav_obstacle == null or not _nav_obstacle.avoidance_enabled):
+			return
 		if _nav_obstacle != null and _nav_obstacle.avoidance_enabled:
 			_nav_obstacle.avoidance_enabled = false
 		engine_force = 0.0
@@ -2123,10 +2126,22 @@ func _sync_occupant_rigs() -> void:
 
 
 func _process(delta: float) -> void:
-	_anim_t += delta
-
 	if _horn_cooldown_left > 0.0:
 		_horn_cooldown_left = maxf(_horn_cooldown_left - delta, 0.0)
+	var in_interior := _interior_frozen or (InteriorManager != null and InteriorManager.is_inside_interior)
+	var in_cinematic := _intro_frozen or (GameState != null and GameState.cinematic_playing)
+	if not visible or in_interior or in_cinematic:
+		return
+	if not _is_controlled and freeze and _horn_ring_timer < 0.0:
+		_idle_proc_accum += delta
+		if _idle_proc_accum < 0.35:
+			return
+		_anim_t += _idle_proc_accum
+		_idle_proc_accum = 0.0
+		_update_lights_state(false)
+		return
+	_idle_proc_accum = 0.0
+	_anim_t += delta
 
 	# Animate rotating steering wheel around its column axis & seated occupant hands/head!
 	var steer_norm := clampf(_steer_current / MAX_STEER_RAD, -1.0, 1.0)

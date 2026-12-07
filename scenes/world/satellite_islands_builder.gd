@@ -8,6 +8,29 @@ class_name SatelliteIslandsBuilder
 ## white-red masonry lighthouse with gallery railings & volumetric rotating beam (0 dynamic lights!).
 
 
+static var _shared_terrain_mat: ShaderMaterial = null
+
+
+static func clear_caches() -> void:
+	_shared_terrain_mat = null
+
+
+static func _get_shared_terrain_mat() -> ShaderMaterial:
+	if _shared_terrain_mat != null:
+		return _shared_terrain_mat
+	var tmat := ShaderMaterial.new()
+	tmat.shader = load("res://shaders/island_terrain.gdshader")
+	tmat.set_shader_parameter("u_grass_albedo", WorldBuilderUtils.load_tex("tropical_grass_albedo.png"))
+	tmat.set_shader_parameter("u_grass_normal", WorldBuilderUtils.load_tex("tropical_grass_normal.png"))
+	tmat.set_shader_parameter("u_stone_albedo", WorldBuilderUtils.load_tex("seawall_stone_albedo.png"))
+	tmat.set_shader_parameter("u_stone_normal", WorldBuilderUtils.load_tex("seawall_stone_normal.png"))
+	tmat.set_shader_parameter("u_sand_albedo", WorldBuilderUtils.load_tex("coral_sand_albedo.png"))
+	tmat.set_shader_parameter("u_sand_normal", WorldBuilderUtils.load_tex("coral_sand_normal.png"))
+	tmat.set_shader_parameter("u_uv_scale", 1.0)
+	_shared_terrain_mat = tmat
+	return _shared_terrain_mat
+
+
 static func build_satellite_structures(
 	root: Node3D,
 	island_name: String,
@@ -136,19 +159,7 @@ static func _build_organic_island_terrain(root: Node3D, rx: float, rz: float, gr
 	st.generate_tangents()
 	var terrain_mesh := st.commit()
 
-	var tmat := ShaderMaterial.new()
-	tmat.shader = load("res://shaders/island_terrain.gdshader")
-	tmat.set_shader_parameter("u_grass_albedo", WorldBuilderUtils.load_tex("tropical_grass_albedo.png"))
-	tmat.set_shader_parameter("u_grass_normal", WorldBuilderUtils.load_tex("tropical_grass_normal.png"))
-	tmat.set_shader_parameter("u_grass_rough", WorldBuilderUtils.load_tex("tropical_grass_rough.png"))
-	tmat.set_shader_parameter("u_stone_albedo", WorldBuilderUtils.load_tex("seawall_stone_albedo.png"))
-	tmat.set_shader_parameter("u_stone_normal", WorldBuilderUtils.load_tex("seawall_stone_normal.png"))
-	tmat.set_shader_parameter("u_stone_rough", WorldBuilderUtils.load_tex("seawall_stone_rough.png"))
-	tmat.set_shader_parameter("u_sand_albedo", WorldBuilderUtils.load_tex("coral_sand_albedo.png"))
-	tmat.set_shader_parameter("u_sand_normal", WorldBuilderUtils.load_tex("coral_sand_normal.png"))
-	tmat.set_shader_parameter("u_sand_rough", WorldBuilderUtils.load_tex("coral_sand_rough.png"))
-	tmat.set_shader_parameter("u_uv_scale", 1.0)
-	terrain_mesh.surface_set_material(0, tmat)
+	terrain_mesh.surface_set_material(0, _get_shared_terrain_mat())
 
 	var mi := MeshInstance3D.new()
 	mi.name = "SatelliteTerrainMesh"

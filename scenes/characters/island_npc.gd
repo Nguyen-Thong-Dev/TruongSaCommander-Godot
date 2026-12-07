@@ -14,6 +14,12 @@ const LOD0_DIST_SQ: float = 30.0 * 30.0
 const LOD1_DIST_SQ: float = 185.0 * 185.0
 const LOD1_AERIAL_DIST_SQ: float = 240.0 * 240.0
 const NPC_VISIBILITY_RANGE_END: float = 240.0
+const RVO_MAX_DIST_SQ: float = 42.0 * 42.0
+const RVO_STATIONARY_DIST_SQ: float = 14.0 * 14.0
+const KINEMATIC_LOD_DIST_SQ: float = 55.0 * 55.0
+const KINEMATIC_STEP_INTERVAL: float = 1.0 / 15.0 # 15 Hz kinematic NavMesh step beyond 55m
+const LOD_FAR_POSE_DIST_SQ: float = 45.0 * 45.0
+const FRUSTUM_CULL_MIN_DIST_SQ: float = 6.0 * 6.0
 const BUBBLE_DIST_SQ: float = 22.0 * 22.0
 const GAZE_DIST_SQ: float = 8.5 * 8.5
 const INTERACT_RADIUS: float = 3.2
@@ -229,7 +235,24 @@ var _weather_shelter_yaw: float = 0.0
 var _weather_speed_mult: float = 1.0
 
 # V6.7.0 World-Reactive Brain Director, Dynamic Multi-Target Gaze & Priority Reflex State (zero per-frame heap allocs!)
-var _brain_director: Node = null
+var _brain_director: NPCBrainDirector = null
+var _frame_cam_pos: Vector3 = Vector3.ZERO
+var _frame_cam_fwd: Vector3 = Vector3.ZERO
+var _frame_cam_is_aerial: bool = false
+var _frame_cam_is_indoors: bool = false
+var _frame_cam_valid: bool = false
+var _frame_cam_frame_id: int = -1
+
+# V8.5.0 OPT-2: Shared static CapsuleShape3Ds for child/teen/adult NPCs (freed cleanly via clear_shared_shapes())
+static var _shared_child_capsule: CapsuleShape3D = null
+static var _shared_teen_capsule: CapsuleShape3D = null
+static var _shared_adult_capsule: CapsuleShape3D = null
+
+
+static func clear_shared_shapes() -> void:
+	_shared_child_capsule = null
+	_shared_teen_capsule = null
+	_shared_adult_capsule = null
 var _gaze_override_pos: Vector3 = Vector3.ZERO
 var _gaze_override_timer: float = 0.0
 var _gaze_override_priority: int = 0
@@ -324,26 +347,29 @@ func _ready() -> void:
 		_body_collider.name = "CollisionShape3D"
 		add_child(_body_collider)
 
-	# Unscaled direct-child CapsuleShape3D (NEVER under scaled _visual_root!)
+	# Unscaled direct-child CapsuleShape3D (NEVER under scaled _visual_root!) — shared static shapes for child/teen/adult
 	var is_teen_body := (body_type == "teen_male" or body_type == "teen_female")
 	if body_type == "child":
-		var child_cap := CapsuleShape3D.new()
-		child_cap.radius = 0.26
-		child_cap.height = 1.24
-		_body_collider.shape = child_cap
+		if _shared_child_capsule == null:
+			_shared_child_capsule = CapsuleShape3D.new()
+			_shared_child_capsule.radius = 0.26
+			_shared_child_capsule.height = 1.24
+		_body_collider.shape = _shared_child_capsule
 		_body_collider.position = Vector3(0.0, 0.62, 0.0)
 	elif is_teen_body:
-		var teen_cap := CapsuleShape3D.new()
-		teen_cap.radius = 0.29
-		teen_cap.height = 1.50
-		_body_collider.shape = teen_cap
+		if _shared_teen_capsule == null:
+			_shared_teen_capsule = CapsuleShape3D.new()
+			_shared_teen_capsule.radius = 0.29
+			_shared_teen_capsule.height = 1.50
+		_body_collider.shape = _shared_teen_capsule
 		_body_collider.position = Vector3(0.0, 0.75, 0.0)
 	else:
 		if _body_collider.shape == null:
-			var adult_cap := CapsuleShape3D.new()
-			adult_cap.radius = 0.32
-			adult_cap.height = 1.72
-			_body_collider.shape = adult_cap
+			if _shared_adult_capsule == null:
+				_shared_adult_capsule = CapsuleShape3D.new()
+				_shared_adult_capsule.radius = 0.32
+				_shared_adult_capsule.height = 1.72
+			_body_collider.shape = _shared_adult_capsule
 		_body_collider.position = Vector3(0.0, 0.86, 0.0)
 
 	if _visual_root == null:
@@ -447,8 +473,9 @@ func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
 		var cur: Node = stack.pop_back()
 		if cur is GeometryInstance3D:
 			var gi := cur as GeometryInstance3D
-			gi.visibility_range_end = max_dist
-			gi.visibility_range_end_margin = 18.0
+			if gi.visibility_range_end <= 0.0 or gi.visibility_range_end > max_dist:
+				gi.visibility_range_end = max_dist
+			gi.visibility_range_end_margin = minf(18.0, gi.visibility_range_end * 0.25)
 			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		for ch in cur.get_children():
 			stack.push_back(ch)
@@ -586,8 +613,17 @@ func set_peer_npcs_ref(peers: Array[IslandNPC]) -> void:
 	_peer_npcs = peers
 
 
-func set_brain_director(dir: Node) -> void:
+func set_brain_director(dir: NPCBrainDirector) -> void:
 	_brain_director = dir
+
+
+func set_frame_camera_cache(cam_pos: Vector3, cam_fwd: Vector3, is_aerial: bool, is_indoors: bool) -> void:
+	_frame_cam_pos = cam_pos
+	_frame_cam_fwd = cam_fwd
+	_frame_cam_is_aerial = is_aerial
+	_frame_cam_is_indoors = is_indoors
+	_frame_cam_valid = true
+	_frame_cam_frame_id = Engine.get_process_frames()
 
 
 func snap_point_to_navmesh(raw_pos: Vector3) -> Vector3:
@@ -595,6 +631,7 @@ func snap_point_to_navmesh(raw_pos: Vector3) -> Vector3:
 
 
 func refresh_context_visibility() -> void:
+	_frame_cam_valid = false
 	_apply_context_visibility(_staged_indoors)
 
 
@@ -690,7 +727,7 @@ func compute_duty_lock() -> float:
 		duty_lock = 1.0
 		return 1.0
 	if _brain_director != null and is_instance_valid(_brain_director):
-		if _brain_director.has_method("is_duty_order_locked_for_npc") and bool(_brain_director.call("is_duty_order_locked_for_npc", self)):
+		if _brain_director.is_duty_order_locked_for_npc(self):
 			duty_lock = 1.0
 			return 1.0
 		duty_lock = 0.0
@@ -870,8 +907,8 @@ func apply_brain_reflex(
 	var prev_mode_was_seat := (_reflex_mode == "utility_seat") or _reflex_seated
 	if _reflex_seated:
 		_stand_up_from_reflex_seat()
-	if prev_mode_was_seat and _brain_director != null and is_instance_valid(_brain_director) and _brain_director.has_method("release_npc_seat"):
-		_brain_director.call("release_npc_seat", self)
+	if prev_mode_was_seat and _brain_director != null and is_instance_valid(_brain_director):
+		_brain_director.release_npc_seat(self)
 
 	_reflex_mode = mode
 	_reflex_priority = priority
@@ -971,8 +1008,8 @@ func clear_brain_reflex(mode: String = "") -> void:
 	_reflex_arrived = false
 	_reflex_move_elapsed = 0.0
 	_reflex_bark_shown = false
-	if was_seat_mode and _brain_director != null and is_instance_valid(_brain_director) and _brain_director.has_method("release_npc_seat"):
-		_brain_director.call("release_npc_seat", self)
+	if was_seat_mode and _brain_director != null and is_instance_valid(_brain_director):
+		_brain_director.release_npc_seat(self)
 	if _nav_agent != null and not _staged_indoors:
 		var restore_pos := _weather_shelter_pos if (_weather_shelter_active and _indoor_state != 1) else goal_pos
 		_nav_agent.target_position = restore_pos
@@ -1035,10 +1072,13 @@ func apply_rank_update(new_rank_code: String, new_rank_label: String, new_role_t
 	if not new_role_title.is_empty():
 		role_title = new_role_title
 
-	var updated_spec: Dictionary = appearance_spec.duplicate(true)
-	updated_spec["rank_code"] = new_rank_code
-	updated_spec["is_qncn"] = is_qncn
-	swap_appearance(updated_spec)
+	var cur_spec_rank := str(appearance_spec.get("rank_code", ""))
+	var cur_spec_qncn := bool(appearance_spec.get("is_qncn", false))
+	if cur_spec_rank != new_rank_code or cur_spec_qncn != is_qncn:
+		var updated_spec: Dictionary = appearance_spec.duplicate(true)
+		updated_spec["rank_code"] = new_rank_code
+		updated_spec["is_qncn"] = is_qncn
+		swap_appearance(updated_spec)
 
 	if should_add_promo_line and not clean_rank.is_empty():
 		var promo_rank_str := ("%s QNCN" % clean_rank) if (is_qncn and not clean_rank.contains("QNCN")) else clean_rank
@@ -1543,6 +1583,7 @@ func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
 
 ## Called automatically by InteriorManager.sync_npcs_for_building() whenever player enters/transfers/exits!
 func on_interior_context_changed(building_id: String, activity_slots: Array, room_node: Node3D) -> void:
+	_frame_cam_valid = false
 	if _in_family_scene:
 		if building_id.is_empty() or room_node == null:
 			_in_family_scene = false
@@ -1882,6 +1923,16 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 		set_physics_process(true)
 
 
+func _sync_rvo_avoidance(dist_sq: float) -> void:
+	if _nav_agent == null:
+		return
+	var want_avoid: bool = (_lod_tier < 2) and (dist_sq <= RVO_MAX_DIST_SQ) and ((not _is_phys_stationary) or (dist_sq <= RVO_STATIONARY_DIST_SQ))
+	if _nav_agent.avoidance_enabled != want_avoid:
+		_nav_agent.avoidance_enabled = want_avoid
+		if not want_avoid:
+			_has_safe_vel = false
+
+
 func _on_velocity_computed(safe_vel: Vector3) -> void:
 	_safe_velocity = safe_vel
 	_has_safe_vel = true
@@ -1935,7 +1986,6 @@ func _physics_process(delta: float) -> void:
 		_reaction_timer -= delta
 	if _pair_timer > 0.0:
 		_pair_timer -= delta
-	_tick_weather_gear(delta)
 
 	if _vball_jumping:
 		_vball_jump_t += delta / 0.62
@@ -1945,14 +1995,22 @@ func _physics_process(delta: float) -> void:
 
 	# Case 1: Staged inside the active walkable interior room with the player
 	if _staged_indoors:
+		if _weather_active_gear != "none":
+			_set_active_weather_gear("none")
 		_cached_horiz_vel = Vector2.ZERO
 		_is_phys_stationary = true
 		_update_staged_indoor(delta)
 		return
 
 	# Case 2: Player is indoors (and NOT in external UAV/Drone or HQ CCTV live view) OR NPC is inside building / offshore -> sleep physics!
-	var is_cctv_view := InteriorManager != null and InteriorManager.is_cctv_outdoor_view_active()
-	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not is_cctv_view
+	var use_cam_cache := _frame_cam_valid and (Engine.get_process_frames() - _frame_cam_frame_id) <= 2
+	var is_cctv_view := false
+	var hide_for_interior := false
+	if use_cam_cache:
+		hide_for_interior = _frame_cam_is_indoors
+	else:
+		is_cctv_view = InteriorManager != null and InteriorManager.is_cctv_outdoor_view_active()
+		hide_for_interior = InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not is_cctv_view
 	if hide_for_interior or goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
 		if get_reflex_priority() > 0 and get_reflex_priority() <= 50:
 			clear_brain_reflex()
@@ -1973,21 +2031,33 @@ func _physics_process(delta: float) -> void:
 
 	# Case 3: Active camera (or Live CCTV outdoor camera) & NPC are outdoors -> Camera3D-relative 3-Tier Metal LOD (185m / 240m aerial!)
 	_is_visible_context = true
-	var cam := get_viewport().get_camera_3d()
 	var has_player := _player_ref != null and is_instance_valid(_player_ref)
 	var ref_pos: Vector3
-	if is_cctv_view:
-		ref_pos = InteriorManager.get_cctv_camera_world_pos()
-	elif cam != null and is_instance_valid(cam):
-		ref_pos = cam.global_position
-	elif has_player:
-		ref_pos = _player_ref.global_position
+	var cam_fwd: Vector3
+	var is_aerial: bool
+	if use_cam_cache:
+		ref_pos = _frame_cam_pos
+		cam_fwd = _frame_cam_fwd
+		is_aerial = _frame_cam_is_aerial
 	else:
-		ref_pos = global_position
+		var cam := get_viewport().get_camera_3d()
+		if is_cctv_view:
+			ref_pos = InteriorManager.get_cctv_camera_world_pos()
+			cam_fwd = Vector3.ZERO
+		elif cam != null and is_instance_valid(cam):
+			ref_pos = cam.global_position
+			cam_fwd = -cam.global_transform.basis.z
+		elif has_player:
+			ref_pos = _player_ref.global_position
+			cam_fwd = Vector3.ZERO
+		else:
+			ref_pos = global_position
+			cam_fwd = Vector3.ZERO
+		is_aerial = ref_pos.y > 18.0
 	var dist_sq := global_position.distance_squared_to(ref_pos)
 	var player_dist_sq := global_position.distance_squared_to(_player_ref.global_position) if has_player else dist_sq
 
-	var lod1_limit_sq := LOD1_AERIAL_DIST_SQ if ref_pos.y > 18.0 else LOD1_DIST_SQ
+	var lod1_limit_sq := LOD1_AERIAL_DIST_SQ if is_aerial else LOD1_DIST_SQ
 	var new_tier := 0
 	if dist_sq > lod1_limit_sq:
 		new_tier = 2
@@ -2004,24 +2074,14 @@ func _physics_process(delta: float) -> void:
 		_lod0_pose_accum = 0.0
 		if _visual_root != null:
 			_visual_root.visible = (_lod_tier < 2)
-		if _nav_agent != null:
-			var want_avoid := (_lod_tier == 0) or (_lod_tier == 1 and not _is_phys_stationary)
-			if _nav_agent.avoidance_enabled != want_avoid:
-				_nav_agent.avoidance_enabled = want_avoid
-				if not want_avoid:
-					_has_safe_vel = false
+		_sync_rvo_avoidance(dist_sq)
 		if _bubble_label != null and _lod_tier > 0:
 			_bubble_label.visible = false
 		_sync_collider_enabled()
 	elif _lod_tier < 2 and _visual_root != null and not _visual_root.visible:
 		became_visible = true
 		_visual_root.visible = true
-		if _nav_agent != null:
-			var want_avoid_vis := (_lod_tier == 0) or (_lod_tier == 1 and not _is_phys_stationary)
-			if _nav_agent.avoidance_enabled != want_avoid_vis:
-				_nav_agent.avoidance_enabled = want_avoid_vis
-				if not want_avoid_vis:
-					_has_safe_vel = false
+		_sync_rvo_avoidance(dist_sq)
 		_sync_collider_enabled()
 
 	if _lod_tier == 2:
@@ -2035,11 +2095,16 @@ func _physics_process(delta: float) -> void:
 		_tick_outdoor_movement(step_dt, false, delta)
 		return
 
+	# Weather gear only needed for visible outdoor NPCs (skip at LOD2 > 185m)
+	_tick_weather_gear(delta)
+
 	if _bubble_label != null and _bubble_timer > 0.0:
 		var suppress_bubble := GameState != null and (GameState.cinematic_playing or GameState.title_screen_open)
 		_bubble_label.visible = (not suppress_bubble) and (player_dist_sq <= BUBBLE_DIST_SQ)
 
-	# Decoupled Hero 60 Hz (< 12m) + 30 Hz (LOD0 12..30m) + 12 Hz (LOD1 30..185m) NavMesh/RVO/Separation/Pose!
+	var is_behind_cam := (not became_visible) and (dist_sq > FRUSTUM_CULL_MIN_DIST_SQ) and (cam_fwd.length_squared() > 0.5) and ((global_position - ref_pos).dot(cam_fwd) < -2.5)
+
+	# Decoupled Hero 60 Hz (< 12m) + 30 Hz (LOD0 12..30m) + 12 Hz (LOD1 30..55m) + 15 Hz Kinematic (> 55m) NavMesh/RVO/Pose!
 	# Stationary NPCs skip move_and_slide() completely for zero Jolt overhead while moving NPCs achieve exact 100% speed & 0 foot sliding!
 	var moving_reflex := _is_reflex_active() and _reflex_has_target and not _reflex_arrived
 	_move_accum += delta
@@ -2055,29 +2120,42 @@ func _physics_process(delta: float) -> void:
 		_move_accum = 0.0
 		_lod0_pose_accum = 0.0
 		_tick_outdoor_movement(step_dt0, true, delta)
+		_sync_rvo_avoidance(dist_sq)
 		if _indoor_state == 0:
 			_tick_micro_actions(step_dt0)
-		_advance_and_apply_pose(pose_dt0, player_dist_sq)
+		if not is_behind_cam:
+			_advance_and_apply_pose(pose_dt0, player_dist_sq, false)
 	else:
 		_anim_accum += delta
-		if not became_visible and _anim_accum < LOD1_ANIM_INTERVAL:
-			if not _is_phys_stationary and (moving_reflex or (_reaction_timer <= 0.0 and _pair_timer <= 0.0)):
-				_apply_character_slide(_cached_horiz_vel, delta)
-			return
-		var step_dt1 := minf(_move_accum, 0.14)
-		var pose_dt1 := minf(_anim_accum, 0.14)
-		_move_accum = 0.0
-		_anim_accum = 0.0
-		_tick_outdoor_movement(step_dt1, true, delta)
-		if _nav_agent != null:
-			var want_avoid1 := not _is_phys_stationary
-			if _nav_agent.avoidance_enabled != want_avoid1:
-				_nav_agent.avoidance_enabled = want_avoid1
-				if not want_avoid1:
-					_has_safe_vel = false
-		if _indoor_state == 0:
-			_tick_micro_actions(step_dt1)
-		_advance_and_apply_pose(pose_dt1, player_dist_sq)
+		if dist_sq > KINEMATIC_LOD_DIST_SQ:
+			# Beyond 55.0m: replace 60 Hz Jolt move_and_slide() with throttled 15 Hz kinematic NavMesh step + terrain Y
+			if became_visible or _move_accum >= KINEMATIC_STEP_INTERVAL:
+				var step_dt_far := minf(_move_accum, 0.14)
+				_move_accum = 0.0
+				_tick_outdoor_movement(step_dt_far, false, -1.0)
+				_sync_rvo_avoidance(dist_sq)
+				if _indoor_state == 0:
+					_tick_micro_actions(step_dt_far)
+			if became_visible or _anim_accum >= LOD1_ANIM_INTERVAL:
+				var pose_dt_far := minf(_anim_accum, 0.14)
+				_anim_accum = 0.0
+				if not is_behind_cam:
+					_advance_and_apply_pose(pose_dt_far, player_dist_sq, true)
+		else:
+			if not became_visible and _anim_accum < LOD1_ANIM_INTERVAL:
+				if not _is_phys_stationary and (moving_reflex or (_reaction_timer <= 0.0 and _pair_timer <= 0.0)):
+					_apply_character_slide(_cached_horiz_vel, delta)
+				return
+			var step_dt1 := minf(_move_accum, 0.14)
+			var pose_dt1 := minf(_anim_accum, 0.14)
+			_move_accum = 0.0
+			_anim_accum = 0.0
+			_tick_outdoor_movement(step_dt1, true, delta)
+			_sync_rvo_avoidance(dist_sq)
+			if _indoor_state == 0:
+				_tick_micro_actions(step_dt1)
+			if not is_behind_cam:
+				_advance_and_apply_pose(pose_dt1, player_dist_sq, dist_sq > LOD_FAR_POSE_DIST_SQ)
 
 
 func _update_staged_indoor(delta: float) -> void:
@@ -3134,7 +3212,7 @@ func _try_spontaneous_indoor_pair_chat(player_dist_sq: float) -> void:
 
 func _compute_soft_npc_separation() -> Vector2:
 	if _brain_director != null and is_instance_valid(_brain_director):
-		return _brain_director.call("compute_grid_separation", self) as Vector2
+		return _brain_director.compute_grid_separation(self)
 	# Fallback zero-allocation multi-directional soft separation (min_dist = 0.72m) between nearby visible outdoor NPCs
 	var sep := Vector2.ZERO
 	var count := _peer_npcs.size()
@@ -3722,7 +3800,7 @@ func _compute_dynamic_gaze(delta: float, dist_sq: float) -> void:
 	_look_pitch_cur = lerpf(_look_pitch_cur, target_pitch, clampf(delta * 6.5, 0.0, 1.0))
 
 
-func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
+func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = false) -> void:
 	if _rig.is_empty():
 		return
 
@@ -3880,7 +3958,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 			_: phase_speed = 1.6
 		_anim_phase += delta * phase_speed
 
-	_compute_dynamic_gaze(delta, dist_sq)
+	if not is_lod_far:
+		_compute_dynamic_gaze(delta, dist_sq)
 	var jt := _vball_jump_t if _vball_jumping else 0.0
 	var eff_seat_h := _get_local_seat_height()
 	if _is_bar_exercise_anim(_current_anim):
@@ -3898,7 +3977,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float) -> void:
 		_look_pitch_cur,
 		0.0,
 		eff_seat_h,
-		delta
+		delta,
+		is_lod_far
 	)
 
 

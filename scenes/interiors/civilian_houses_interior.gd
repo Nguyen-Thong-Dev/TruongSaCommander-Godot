@@ -20,6 +20,98 @@ class_name CivilianHousesInterior
 ##   trigger_room_interact(action_id).
 
 const DEFAULT_VARIANT: String = "guest_house"
+const TV_VIEW_W: int = 256
+const TV_VIEW_H: int = 160
+const TV_REFRESH_INTERVAL: float = 1.0 # 1 Hz pure CPU ImageTexture broadcast (0 SubViewport -> -13 MB VRAM!)
+
+const TV_TICKER_LINES: Array[String] = [
+	"THỜI SỰ VTV1 · TRƯỜNG SA VỮNG CHẮC",
+	"TÀU HQ-571 CẬP CẢNG ĐẤT LIỀN AN TOÀN",
+	"QUÂN DÂN TRÊN ĐẢO ĐOÀN KẾT, PHẤN KHỞI",
+	"VƯƠN KHƠI BÁM BIỂN GIỮ VỮNG CHỦ QUYỀN",
+]
+
+const TV_VN_LOWER_TO_UPPER: Dictionary = {
+	"a": "A", "b": "B", "c": "C", "d": "D", "e": "E", "f": "F", "g": "G", "h": "H", "i": "I",
+	"j": "J", "k": "K", "l": "L", "m": "M", "n": "N", "o": "O", "p": "P", "q": "Q", "r": "R",
+	"s": "S", "t": "T", "u": "U", "v": "V", "w": "W", "x": "X", "y": "Y", "z": "Z",
+	"á": "Á", "à": "À", "ả": "Ả", "ã": "Ã", "ạ": "Ạ",
+	"ă": "Ă", "ắ": "Ắ", "ằ": "Ằ", "ẳ": "Ẳ", "ẵ": "Ẵ", "ặ": "Ặ",
+	"â": "Â", "ấ": "Ấ", "ầ": "Ầ", "ẩ": "Ẩ", "ẫ": "Ẫ", "ậ": "Ậ",
+	"đ": "Đ",
+	"é": "É", "è": "È", "ẻ": "Ẻ", "ẽ": "Ẽ", "ẹ": "Ẹ",
+	"ê": "Ê", "ế": "Ế", "ề": "Ề", "ể": "Ể", "ễ": "Ễ", "ệ": "Ệ",
+	"í": "Í", "ì": "Ì", "ỉ": "Ỉ", "ĩ": "Ĩ", "ị": "Ị",
+	"ó": "Ó", "ò": "Ò", "ỏ": "Ỏ", "õ": "Õ", "ọ": "Ọ",
+	"ô": "Ô", "ố": "Ố", "ồ": "Ồ", "ổ": "Ổ", "ỗ": "Ỗ", "ộ": "Ộ",
+	"ơ": "Ơ", "ớ": "Ớ", "ờ": "Ờ", "ở": "Ở", "ỡ": "Ỡ", "ợ": "Ợ",
+	"ú": "Ú", "ù": "Ù", "ủ": "Ủ", "ũ": "Ũ", "ụ": "Ụ",
+	"ư": "Ư", "ứ": "Ứ", "ừ": "Ừ", "ử": "Ử", "ữ": "Ữ", "ự": "Ự",
+	"ý": "Ý", "ỳ": "Ỳ", "ỷ": "Ỷ", "ỹ": "Ỹ", "ỵ": "Ỵ",
+}
+
+const TV_VN_DECOMP: Dictionary = {
+	"Á": ["A", 0, 1], "À": ["A", 0, 2], "Ả": ["A", 0, 3], "Ã": ["A", 0, 4], "Ạ": ["A", 0, 5],
+	"Ă": ["A", 3, 0], "Ắ": ["A", 3, 1], "Ằ": ["A", 3, 2], "Ẳ": ["A", 3, 3], "Ẵ": ["A", 3, 4], "Ặ": ["A", 3, 5],
+	"Â": ["A", 2, 0], "Ấ": ["A", 2, 1], "Ầ": ["A", 2, 2], "Ẩ": ["A", 2, 3], "Ẫ": ["A", 2, 4], "Ậ": ["A", 2, 5],
+	"Đ": ["D", 1, 0],
+	"É": ["E", 0, 1], "È": ["E", 0, 2], "Ẻ": ["E", 0, 3], "Ẽ": ["E", 0, 4], "Ẹ": ["E", 0, 5],
+	"Ê": ["E", 2, 0], "Ế": ["E", 2, 1], "Ề": ["E", 2, 2], "Ể": ["E", 2, 3], "Ễ": ["E", 2, 4], "Ệ": ["E", 2, 5],
+	"Í": ["I", 0, 1], "Ì": ["I", 0, 2], "Ỉ": ["I", 0, 3], "Ĩ": ["I", 0, 4], "Ị": ["I", 0, 5],
+	"Ó": ["O", 0, 1], "Ò": ["O", 0, 2], "Ỏ": ["O", 0, 3], "Õ": ["O", 0, 4], "Ọ": ["O", 0, 5],
+	"Ô": ["O", 2, 0], "Ố": ["O", 2, 1], "Ồ": ["O", 2, 2], "Ổ": ["O", 2, 3], "Ỗ": ["O", 2, 4], "Ộ": ["O", 2, 5],
+	"Ơ": ["O", 4, 0], "Ớ": ["O", 4, 1], "Ờ": ["O", 4, 2], "Ở": ["O", 4, 3], "Ỡ": ["O", 4, 4], "Ợ": ["O", 4, 5],
+	"Ú": ["U", 0, 1], "Ù": ["U", 0, 2], "Ủ": ["U", 0, 3], "Ũ": ["U", 0, 4], "Ụ": ["U", 0, 5],
+	"Ư": ["U", 4, 0], "Ứ": ["U", 4, 1], "Ừ": ["U", 4, 2], "Ử": ["U", 4, 3], "Ữ": ["U", 4, 4], "Ự": ["U", 4, 5],
+	"Ý": ["Y", 0, 1], "Ỳ": ["Y", 0, 2], "Ỷ": ["Y", 0, 3], "Ỹ": ["Y", 0, 4], "Ỵ": ["Y", 0, 5],
+}
+
+const TV_FONT_5X7: Dictionary = {
+	"A": [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"B": [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+	"C": [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+	"D": [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+	"E": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+	"F": [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+	"G": [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+	"H": [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+	"I": [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"J": [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
+	"K": [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+	"L": [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+	"M": [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+	"N": [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+	"O": [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"P": [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+	"Q": [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+	"R": [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+	"S": [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+	"T": [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+	"U": [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+	"V": [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+	"W": [0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11],
+	"X": [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+	"Y": [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+	"Z": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+	"0": [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+	"1": [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+	"2": [0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F],
+	"3": [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+	"4": [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+	"5": [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+	"6": [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+	"7": [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+	"8": [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+	"9": [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+	":": [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+	",": [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
+	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
+	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+	">": [0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10],
+	"!": [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
+}
 
 const HOUSE_PROFILES: Dictionary = {
 	"civilian_house_1": {
@@ -205,92 +297,15 @@ var _local_mats: Dictionary = {}
 var _ceiling_fans: Array[Node3D] = []
 var _standing_fan_heads: Array[Node3D] = []
 var _standing_fan_rotors: Array[Node3D] = []
-var _tv_viewport: SubViewport = null
-var _tv_canvas: Control = null
+var _tv_bg: Image = null
+var _tv_img: Image = null
+var _tv_tex: ImageTexture = null
 var _tv_mat: StandardMaterial3D = null
+var _tv_screen_mesh: MeshInstance3D = null
 var _tv_accum: float = 0.0
-var _tv_init_frames: int = 0
+var _tv_tick_step: int = 0
+var _live_feed_paused: bool = false
 var _anim_time: float = 0.0
-
-
-# ==============================================================================
-# INNER CLASS: Crisp Live VTV1 Broadcast 2D Canvas (512x320, Throttled ~10 Hz)
-# ==============================================================================
-class VTV1ScreenCanvas extends Control:
-	var anim_time: float = 0.0
-	var clock_str: String = "06:45"
-	var weather_label: String = "Biển lặng"
-	var weather_temp: String = "29°C · Gió ĐB cấp 4"
-	var ticker_text: String = "THỜI SỰ VTV1  •  QUẦN ĐẢO TRƯỜNG SA VỮNG CHẮC NƠI ĐẦU SÓNG  •  TÀU HQ-571 CẬP CẢNG ĐẤT LIỀN AN TOÀN  •  QUÂN DÂN TRÊN ĐẢO ĐOÀN KẾT, PHẤN KHỞI VƯƠN KHƠI BÁM BIỂN  •  "
-
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var font := ThemeDB.fallback_font
-		if font == null:
-			return
-
-		# Bright coastal sunlit studio backdrop
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.11, 0.36, 0.62), true)
-		draw_rect(Rect2(0.0, 0.0, w, 48.0), Color(0.14, 0.44, 0.74), true)
-		draw_rect(Rect2(0.0, 48.0, w, 3.0), Color(0.98, 0.84, 0.28), true)
-
-		# Left panel: Live East Sea weather & archipelago radar
-		draw_rect(Rect2(16.0, 62.0, 232.0, 194.0), Color(0.09, 0.44, 0.68), true)
-		draw_rect(Rect2(16.0, 62.0, 232.0, 194.0), Color(0.58, 0.88, 1.0, 0.85), false, 1.8)
-
-		for wi in range(6):
-			var wy := 98.0 + float(wi) * 26.0
-			var shift := fmod(anim_time * 32.0 + float(wi) * 24.0, 196.0)
-			var wx0 := 26.0 + shift * 0.45
-			draw_line(
-				Vector2(wx0, wy),
-				Vector2(minf(wx0 + 58.0, 238.0), wy),
-				Color(0.68, 0.94, 1.0, 0.55),
-				2.0
-			)
-
-		var island_pt := Vector2(154.0, 160.0)
-		var pulse_r := 10.0 + fmod(anim_time * 22.0, 34.0)
-		var pulse_a := clampf(1.0 - (pulse_r - 10.0) / 34.0, 0.0, 1.0)
-		draw_arc(island_pt, pulse_r, 0.0, TAU, 24, Color(1.0, 0.92, 0.38, pulse_a), 2.2)
-		draw_circle(island_pt, 6.5, Color(0.95, 0.26, 0.20))
-		draw_circle(island_pt, 3.0, Color(1.0, 0.94, 0.30))
-		draw_string(font, Vector2(28.0, 86.0), "DỰ BÁO BIỂN ĐÔNG", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.94, 0.99, 1.0))
-		draw_string(font, Vector2(96.0, 190.0), "TRƯỜNG SA", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.96, 0.64))
-		draw_string(font, Vector2(28.0, 242.0), weather_temp, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.86, 0.99, 0.94))
-
-		# Right panel: Broadcast studio news headline card
-		draw_rect(Rect2(262.0, 62.0, 234.0, 194.0), Color(0.14, 0.38, 0.62), true)
-		draw_rect(Rect2(262.0, 62.0, 234.0, 32.0), Color(0.84, 0.16, 0.18), true)
-		draw_string(font, Vector2(276.0, 84.0), "BẢN TIN BIỂN ĐẢO", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.96, 0.84))
-		draw_string(font, Vector2(274.0, 122.0), "Trường Sa Lớn hôm nay:", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.78, 0.92, 1.0))
-		draw_string(font, Vector2(274.0, 150.0), "Thời tiết: " + weather_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.95, 0.62))
-		draw_string(font, Vector2(274.0, 180.0), "Tầm nhìn xa > 10 km", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.88, 0.95, 0.98))
-		draw_string(font, Vector2(274.0, 208.0), "Quân dân vững tay chèo", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.66, 0.96, 0.78))
-		draw_string(font, Vector2(274.0, 238.0), "Giờ phát sóng: " + clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.82, 0.88, 0.95))
-
-		# Top bar: VTV1 HD logo badge + blinking LIVE dot + clock
-		draw_rect(Rect2(16.0, 10.0, 106.0, 28.0), Color(0.84, 0.10, 0.12), true)
-		draw_string(font, Vector2(26.0, 30.0), "VTV1 HD", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 1.0, 1.0))
-		var live_alpha := 0.45 + 0.55 * absf(sin(anim_time * 3.2))
-		draw_circle(Vector2(142.0, 24.0), 5.5, Color(1.0, 0.25, 0.20, live_alpha))
-		draw_string(font, Vector2(154.0, 30.0), "TRỰC TIẾP", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.95, 0.96, 0.98))
-		draw_string(font, Vector2(w - 86.0, 31.0), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(1.0, 0.92, 0.52))
-
-		# Bottom red-gold scrolling news ticker bar
-		draw_rect(Rect2(0.0, h - 50.0, w, 50.0), Color(0.76, 0.09, 0.11), true)
-		draw_rect(Rect2(0.0, h - 50.0, w, 3.0), Color(1.0, 0.86, 0.22), true)
-		var scroll_px := fmod(anim_time * 54.0, 960.0)
-		draw_string(
-			font,
-			Vector2(w - scroll_px, h - 18.0),
-			ticker_text + ticker_text,
-			HORIZONTAL_ALIGNMENT_LEFT,
-			-1,
-			17,
-			Color(1.0, 0.98, 0.92)
-		)
 
 
 # ==============================================================================
@@ -303,18 +318,49 @@ func _ready() -> void:
 	_request_tv_redraw(true)
 
 
-func _exit_tree() -> void:
+func set_live_feed_paused(paused: bool) -> void:
+	if _live_feed_paused == paused:
+		return
+	_live_feed_paused = paused
+	if not paused and is_inside_tree():
+		_tv_accum = 0.0
+		_request_tv_redraw(true)
+
+
+func _release_tv_and_material_resources() -> void:
+	if _tv_screen_mesh != null and is_instance_valid(_tv_screen_mesh):
+		_tv_screen_mesh.material_override = null
+		if _tv_screen_mesh.mesh is PrimitiveMesh:
+			(_tv_screen_mesh.mesh as PrimitiveMesh).material = null
+		_tv_screen_mesh.mesh = null
+	_tv_screen_mesh = null
 	if _tv_mat != null:
 		_tv_mat.albedo_texture = null
+		_tv_mat.emission_texture = null
+	_tv_mat = null
+	_tv_bg = null
+	_tv_img = null
+	_tv_tex = null
+	_tv_accum = 0.0
+	_tv_tick_step = 0
+	for k in _local_mats.keys():
+		var lm_v: Variant = _local_mats[k]
+		if lm_v is StandardMaterial3D:
+			var lsm := lm_v as StandardMaterial3D
+			lsm.albedo_texture = null
+			lsm.normal_texture = null
+			lsm.roughness_texture = null
+			lsm.emission_texture = null
+	_local_mats.clear()
+
+
+func _exit_tree() -> void:
+	_release_tv_and_material_resources()
 	_activity_slots.clear()
 	_interactables.clear()
 	_ceiling_fans.clear()
 	_standing_fan_heads.clear()
 	_standing_fan_rotors.clear()
-	_local_mats.clear()
-	_tv_viewport = null
-	_tv_canvas = null
-	_tv_mat = null
 	_room_root = null
 	_spawn_point = null
 	_game_state = null
@@ -336,11 +382,11 @@ func _process(delta: float) -> void:
 		if is_instance_valid(rotor):
 			rotor.rotation.z += delta * 11.5
 
-	if _tv_viewport != null and _tv_canvas != null:
+	if not _live_feed_paused and _tv_tex != null and _tv_img != null and _tv_bg != null:
 		_tv_accum += delta
-		if _tv_init_frames < 2 or _tv_accum >= 0.10:
+		if _tv_accum >= TV_REFRESH_INTERVAL:
 			_tv_accum = 0.0
-			_tv_init_frames += 1
+			_tv_tick_step += 1
 			_request_tv_redraw(false)
 
 
@@ -427,19 +473,12 @@ func _normalize_variant_id(raw_id: String) -> String:
 
 
 func _clear_previous_room() -> void:
-	if _tv_mat != null:
-		_tv_mat.albedo_texture = null
+	_release_tv_and_material_resources()
 	_activity_slots.clear()
 	_interactables.clear()
 	_ceiling_fans.clear()
 	_standing_fan_heads.clear()
 	_standing_fan_rotors.clear()
-	_local_mats.clear()
-	_tv_viewport = null
-	_tv_canvas = null
-	_tv_mat = null
-	_tv_accum = 0.0
-	_tv_init_frames = 0
 
 	if _room_root != null:
 		if _room_root.get_parent() == self:
@@ -480,25 +519,50 @@ func _build_current_variant() -> void:
 		_request_tv_redraw(true)
 
 
-func _request_tv_redraw(force_now: bool) -> void:
-	if _tv_viewport == null or _tv_canvas == null:
+func _request_tv_redraw(_force_now: bool) -> void:
+	if _tv_tex == null or _tv_img == null or _tv_bg == null:
 		return
-	var canvas := _tv_canvas as VTV1ScreenCanvas
-	if canvas != null:
-		canvas.anim_time = _anim_time
-		if _game_state != null:
-			canvas.clock_str = String(_game_state.get_time_string())
-			canvas.weather_label = String(_game_state.get_weather_label_vi())
-			match String(_game_state.weather):
-				"storm":
-					canvas.weather_temp = "25°C · Gió giật cấp 8"
-				"rain":
-					canvas.weather_temp = "27°C · Mưa rào cấp 5"
-				_:
-					canvas.weather_temp = "29°C · Gió ĐB cấp 4"
-	_tv_canvas.queue_redraw()
-	if force_now or is_inside_tree():
-		_tv_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_tv_img.copy_from(_tv_bg)
+
+	var clock_str := "06:45"
+	var weather_line := "NẮNG ẤM · BIỂN ÊM"
+	var temp_line := "29C · GIÓ ĐB CẤP 4"
+	if _game_state != null and is_instance_valid(_game_state):
+		if _game_state.has_method("get_time_string"):
+			clock_str = str(_game_state.call("get_time_string"))
+		match String(_game_state.get("weather")):
+			"storm":
+				weather_line = "MƯA BÃO · GIÓ LỚN"
+				temp_line = "25C · GIÓ GIẬT CẤP 8"
+			"rain":
+				weather_line = "MƯA RÀO NHIỆT ĐỚI"
+				temp_line = "27C · MƯA RÀO CẤP 5"
+			_:
+				weather_line = "NẮNG ẤM · BIỂN ÊM"
+				temp_line = "29C · GIÓ ĐB CẤP 4"
+
+	# Pulsing red LIVE indicator dot & top-right broadcast clock
+	var live_col := Color(1.0, 0.24, 0.18, 1.0) if (_tv_tick_step & 1) == 0 else Color(0.55, 0.12, 0.10, 1.0)
+	_tv_fill_circle(_tv_img, 66, 12, 3, live_col)
+	_tv_draw_text_5x7(_tv_img, clock_str, 218, 9, Color(1.0, 0.92, 0.50, 1.0))
+
+	# Expanding radar/weather pulse ring around Truong Sa Lon on East Sea map card
+	var pulse_r := 7 + (_tv_tick_step % 4) * 5
+	var pulse_col := Color(1.0, 0.92, 0.42, 1.0) if (_tv_tick_step % 4) < 2 else Color(0.65, 0.86, 0.98, 1.0)
+	_tv_draw_circle_outline(_tv_img, 63, 76, pulse_r, pulse_col)
+	_tv_fill_circle(_tv_img, 63, 76, 4, Color(0.95, 0.24, 0.18, 1.0))
+	_tv_fill_circle(_tv_img, 63, 76, 2, Color(1.0, 0.94, 0.32, 1.0))
+	_tv_draw_text_5x7(_tv_img, temp_line, 10, 118, Color(0.82, 0.98, 0.94, 1.0))
+
+	# Right news card dynamic weather & broadcast timestamp
+	_tv_draw_text_5x7(_tv_img, weather_line, 132, 68, Color(1.0, 0.94, 0.56, 1.0))
+	_tv_draw_text_5x7(_tv_img, "PHÁT SÓNG: " + clock_str, 132, 114, Color(0.84, 0.92, 0.98, 1.0))
+
+	# Bottom red-gold news ticker rotating crisp headlines every 4s (0 string concat!)
+	var line_idx := (_tv_tick_step >> 2) % TV_TICKER_LINES.size()
+	_tv_draw_text_5x7(_tv_img, TV_TICKER_LINES[line_idx], 10, 144, Color(1.0, 0.98, 0.92, 1.0))
+
+	_tv_tex.update(_tv_img)
 
 
 # ==============================================================================
@@ -522,6 +586,7 @@ func _build_guest_house() -> void:
 	if gh_env != null and gh_env.environment != null:
 		gh_env.environment.ambient_light_energy = 0.62
 		gh_env.environment.ambient_light_color = Color(0.96, 0.96, 0.95)
+		gh_env.environment.glow_enabled = false
 
 	# 100% PBR Materials
 	var m_floor := InteriorVisualUtils.make_pbr_mat("tile_floor_vn", Color(0.95, 0.90, 0.82), Vector3(0.54, 0.54, 0.54), 0.52, 0.52)
@@ -736,6 +801,7 @@ func _build_civilian_house(prof: Dictionary) -> void:
 	if house_env != null and house_env.environment != null:
 		house_env.environment.ambient_light_energy = 0.64
 		house_env.environment.ambient_light_color = Color(0.95, 0.96, 0.98)
+		house_env.environment.glow_enabled = false
 
 	# 100% PBR Bright Tropical Island Home Materials (Classic Vietnamese Gach Bong Floral Floor!)
 	var m_floor := _make_vietnam_tile_hoa_mat(floor_col, 0.625)
@@ -1248,33 +1314,23 @@ func _build_kids_toy_corner(
 
 
 # ==============================================================================
-# SUBVIEWPORT VTV1 TV BUILDER (Crisp 512x320, Zero Leaks)
+# PURE CPU 256x160 IMAGETEXTURE VTV1 TV BUILDER (0 SubViewport -> -13 MB VRAM!)
 # ==============================================================================
 func _build_vtv1_screen(pos: Vector3, screen_size: Vector2) -> void:
-	var vp := SubViewport.new()
-	vp.name = "VTV1SubViewport"
-	vp.size = Vector2i(512, 320)
-	vp.disable_3d = true
-	vp.transparent_bg = false
-	vp.gui_disable_input = true
-	vp.positional_shadow_atlas_size = 0
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.msaa_2d = Viewport.MSAA_DISABLED
-	vp.use_occlusion_culling = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	_room_root.add_child(vp)
+	_tv_bg = _build_vtv1_template_image()
+	_tv_img = Image.create(TV_VIEW_W, TV_VIEW_H, false, Image.FORMAT_RGBA8)
+	_tv_img.copy_from(_tv_bg)
+	_tv_tex = ImageTexture.create_from_image(_tv_img)
 
-	var canvas := VTV1ScreenCanvas.new()
-	canvas.name = "VTV1Canvas"
-	canvas.size = Vector2(512.0, 320.0)
-	vp.add_child(canvas)
+	var smat := StandardMaterial3D.new()
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.albedo_color = Color.WHITE
+	smat.albedo_texture = _tv_tex
+	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_tv_mat = smat
 
 	var qm := QuadMesh.new()
 	qm.size = screen_size
-	var smat := StandardMaterial3D.new()
-	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	smat.albedo_texture = vp.get_texture()
-	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	qm.material = smat
 
 	var mi := MeshInstance3D.new()
@@ -1284,10 +1340,138 @@ func _build_vtv1_screen(pos: Vector3, screen_size: Vector2) -> void:
 	mi.position = pos
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_room_root.add_child(mi)
+	_tv_screen_mesh = mi
 
-	_tv_viewport = vp
-	_tv_canvas = canvas
-	_tv_mat = smat
+
+func _build_vtv1_template_image() -> Image:
+	var img := Image.create(TV_VIEW_W, TV_VIEW_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.085, 0.255, 0.455, 1.0))
+	# Top VTV1 HD header bar
+	img.fill_rect(Rect2i(0, 0, TV_VIEW_W, 24), Color(0.060, 0.195, 0.385, 1.0))
+	img.fill_rect(Rect2i(6, 4, 50, 16), Color(0.84, 0.10, 0.12, 1.0))
+	_tv_draw_text_5x7(img, "VTV1 HD", 10, 9, Color(1.0, 1.0, 1.0, 1.0))
+	_tv_draw_text_5x7(img, "TRỰC TIẾP", 74, 9, Color(0.95, 0.97, 1.0, 1.0))
+
+	# Left East Sea & Truong Sa forecast graphic panel
+	img.fill_rect(Rect2i(6, 28, 114, 102), Color(0.095, 0.345, 0.565, 1.0))
+	_tv_draw_rect_outline(img, 6, 28, 114, 102, Color(0.46, 0.78, 0.98, 1.0))
+	for gx: int in [36, 63, 90]:
+		img.fill_rect(Rect2i(gx, 46, 1, 56), Color(0.15, 0.42, 0.64, 1.0))
+	for gy: int in [58, 76, 94]:
+		img.fill_rect(Rect2i(12, gy, 102, 1), Color(0.15, 0.42, 0.64, 1.0))
+	_tv_fill_circle(img, 42, 66, 2, Color(0.45, 0.88, 0.72, 1.0))
+	_tv_fill_circle(img, 84, 64, 2, Color(0.45, 0.88, 0.72, 1.0))
+	_tv_fill_circle(img, 78, 90, 2, Color(0.45, 0.88, 0.72, 1.0))
+	_tv_draw_text_5x7(img, "DỰ BÁO BIỂN ĐÔNG", 12, 34, Color(0.94, 0.99, 1.0, 1.0))
+	_tv_draw_text_5x7(img, "TRƯỜNG SA LỚN", 24, 105, Color(1.0, 0.95, 0.58, 1.0))
+
+	# Right Broadcast News Studio card
+	img.fill_rect(Rect2i(126, 28, 124, 102), Color(0.115, 0.335, 0.555, 1.0))
+	img.fill_rect(Rect2i(126, 28, 124, 18), Color(0.82, 0.14, 0.16, 1.0))
+	_tv_draw_rect_outline(img, 126, 28, 124, 102, Color(0.46, 0.78, 0.98, 1.0))
+	_tv_draw_text_5x7(img, "BẢN TIN BIỂN ĐẢO", 136, 34, Color(1.0, 0.96, 0.84, 1.0))
+	_tv_draw_text_5x7(img, "TRƯỜNG SA HÔM NAY:", 132, 53, Color(0.80, 0.94, 1.0, 1.0))
+	_tv_draw_text_5x7(img, "QUÂN DÂN VỮNG BỀN", 132, 84, Color(0.66, 0.96, 0.78, 1.0))
+	_tv_draw_text_5x7(img, "TẦM NHÌN XA > 10KM", 132, 99, Color(0.88, 0.96, 0.98, 1.0))
+
+	# Bottom red-gold news ticker strip
+	img.fill_rect(Rect2i(0, 134, TV_VIEW_W, 2), Color(1.0, 0.86, 0.22, 1.0))
+	img.fill_rect(Rect2i(0, 136, TV_VIEW_W, 24), Color(0.76, 0.09, 0.11, 1.0))
+	return img
+
+
+static func _tv_put_px(img: Image, x: int, y: int, col: Color) -> void:
+	if x >= 0 and y >= 0 and x < img.get_width() and y < img.get_height():
+		img.set_pixel(x, y, col)
+
+
+static func _tv_fill_circle(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var r2 := r * r
+	for dy in range(-r, r + 1):
+		for dx in range(-r, r + 1):
+			if dx * dx + dy * dy <= r2:
+				_tv_put_px(img, cx + dx, cy + dy, col)
+
+
+static func _tv_draw_rect_outline(img: Image, x: int, y: int, w: int, h: int, col: Color) -> void:
+	img.fill_rect(Rect2i(x, y, w, 1), col)
+	img.fill_rect(Rect2i(x, y + h - 1, w, 1), col)
+	img.fill_rect(Rect2i(x, y, 1, h), col)
+	img.fill_rect(Rect2i(x + w - 1, y, 1, h), col)
+
+
+static func _tv_draw_circle_outline(img: Image, cx: int, cy: int, r: int, col: Color) -> void:
+	var steps := 24
+	for i in range(steps):
+		var a := float(i) * (TAU / float(steps))
+		_tv_put_px(img, cx + int(round(cos(a) * float(r))), cy + int(round(sin(a) * float(r))), col)
+
+
+static func _tv_draw_text_5x7(img: Image, raw_text: String, x0: int, y0: int, col: Color) -> void:
+	var cx := x0
+	var n := raw_text.length()
+	for i in range(n):
+		var ch := raw_text.substr(i, 1)
+		if ch == " ":
+			cx += 4
+			continue
+		var up_ch := str(TV_VN_LOWER_TO_UPPER.get(ch, ch))
+		var base_ch := up_ch
+		var mod := 0
+		var tone := 0
+		var dec_v: Variant = TV_VN_DECOMP.get(up_ch, null)
+		if dec_v is Array:
+			var dec := dec_v as Array
+			base_ch = str(dec[0])
+			mod = int(dec[1])
+			tone = int(dec[2])
+
+		var rows_v: Variant = TV_FONT_5X7.get(base_ch, null)
+		if rows_v is Array:
+			var rows := rows_v as Array
+			for r in range(7):
+				var bits: int = int(rows[r])
+				if bits == 0:
+					continue
+				for c in range(5):
+					if (bits & (1 << (4 - c))) != 0:
+						_tv_put_px(img, cx + c, y0 + r, col)
+
+		var tone_y := y0 - 2
+		if mod == 1:
+			for bi in range(4):
+				_tv_put_px(img, cx + bi - 1, y0 + 3, col)
+		elif mod == 2:
+			_tv_put_px(img, cx + 1, y0 - 1, col)
+			_tv_put_px(img, cx + 2, y0 - 2, col)
+			_tv_put_px(img, cx + 3, y0 - 1, col)
+			tone_y = y0 - 3
+		elif mod == 3:
+			_tv_put_px(img, cx + 1, y0 - 2, col)
+			_tv_put_px(img, cx + 2, y0 - 1, col)
+			_tv_put_px(img, cx + 3, y0 - 2, col)
+			tone_y = y0 - 3
+		elif mod == 4:
+			_tv_put_px(img, cx + 5, y0, col)
+			_tv_put_px(img, cx + 5, y0 + 1, col)
+
+		if tone == 1:
+			_tv_put_px(img, cx + 3, tone_y, col)
+			_tv_put_px(img, cx + 4, tone_y - 1, col)
+		elif tone == 2:
+			_tv_put_px(img, cx + 1, tone_y - 1, col)
+			_tv_put_px(img, cx + 2, tone_y, col)
+		elif tone == 3:
+			_tv_put_px(img, cx + 2, tone_y - 1, col)
+			_tv_put_px(img, cx + 3, tone_y - 1, col)
+			_tv_put_px(img, cx + 2, tone_y, col)
+		elif tone == 4:
+			_tv_put_px(img, cx + 1, tone_y, col)
+			_tv_put_px(img, cx + 2, tone_y - 1, col)
+			_tv_put_px(img, cx + 3, tone_y, col)
+		elif tone == 5:
+			_tv_put_px(img, cx + 2, y0 + 8, col)
+		cx += 6
 
 
 func _build_batched_ceiling_fan(pos: Vector3, m_blade: Material, m_metal: Material) -> Node3D:

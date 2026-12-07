@@ -72,6 +72,7 @@ var _sched_08_done: bool = false
 var _sched_1430_done: bool = false
 
 var _anim_t: float = 0.0
+var _idle_proc_accum: float = 0.0
 var _prev_yaw: float = PSV_PORT_YAW
 var _yaw_rate_smooth: float = 0.0
 var _turn_heel: float = 0.0
@@ -122,10 +123,37 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.10)
-	_anim_t += dt
-
 	if _game_state != null and (bool(_game_state.get("title_screen_open")) or bool(_game_state.get("cinematic_playing"))):
 		return
+
+	var in_other_interior := (
+		InteriorManager != null
+		and InteriorManager.is_in_interior()
+		and InteriorManager.current_building_id != "commander_home"
+		and not InteriorManager.is_external_uav_pilot_view_active()
+	)
+	var far_away := false
+	if not in_other_interior:
+		var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+		if cam != null and is_instance_valid(cam):
+			var dist_sq := Vector2(cam.global_position.x, cam.global_position.z).distance_squared_to(_pos_xz)
+			far_away = (dist_sq > (1200.0 * 1200.0 if _state == STATE_BERT_PORT else 1500.0 * 1500.0))
+	if in_other_interior or far_away:
+		var interval := 0.45 if _state == STATE_BERT_PORT else 0.25
+		_idle_proc_accum += dt
+		if _idle_proc_accum < interval:
+			return
+		var step_dt := _idle_proc_accum
+		_idle_proc_accum = 0.0
+		_anim_t += step_dt
+		_check_daily_schedule()
+		_step_fsm(step_dt)
+		_apply_transform(minf(step_dt, 0.05), false)
+		_update_crane_and_radar(minf(step_dt, 0.10))
+		_update_wake_trail(minf(step_dt, 0.10))
+		return
+	_idle_proc_accum = 0.0
+	_anim_t += dt
 
 	_check_daily_schedule()
 	_step_fsm(dt)

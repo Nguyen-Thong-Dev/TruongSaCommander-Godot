@@ -153,7 +153,7 @@ static func build_ka27pl(parent: Node3D) -> Dictionary:
 	airframe_mi.extra_cull_margin = 4.0
 	airframe_mi.visibility_range_end = 2600.0
 	airframe_mi.visibility_range_end_margin = 160.0
-	airframe_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	airframe_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	visual_root.add_child(airframe_mi)
 
 	# 2. Wraparound Panoramic Cockpit Glazing & ASW Cabin Windows (1 DC)

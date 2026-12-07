@@ -187,6 +187,7 @@ func _exit_tree() -> void:
 	_atc_ref = null
 	_brain_director = null
 	_pending_brain_ctx.clear()
+	IslandNPC.clear_shared_shapes()
 
 
 func _on_weather_changed(weather_name: String) -> void:
@@ -390,11 +391,40 @@ func _process(delta: float) -> void:
 	if npcs.is_empty():
 		return
 
-	# V6.7.0 + V8.2.0 Net-Positive CPU: wake/sleep NPCs immediately when Interior / External UAV/Missile/Aircraft or HQ CCTV live view toggles!
-	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not InteriorManager.is_cctv_outdoor_view_active()
+	# V6.7.0 + V8.2.0 + V8.5.0 Contract #3: compute camera & interior context ONCE per frame and push to all IslandNPCs!
+	var is_cctv_view := InteriorManager != null and InteriorManager.is_cctv_outdoor_view_active()
+	var hide_for_interior := InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not is_cctv_view
 	if hide_for_interior != _last_hide_for_interior:
 		_last_hide_for_interior = hide_for_interior
 		_refresh_all_npc_context_visibility()
+
+	var has_cam_cache := false
+	var cam_pos := Vector3.ZERO
+	var cam_fwd := Vector3.ZERO
+	var is_aerial := false
+	if is_cctv_view:
+		cam_pos = InteriorManager.get_cctv_camera_world_pos()
+		cam_fwd = Vector3.ZERO
+		is_aerial = cam_pos.y > 18.0
+		has_cam_cache = true
+	else:
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		if cam != null and is_instance_valid(cam):
+			cam_pos = cam.global_position
+			cam_fwd = -cam.global_transform.basis.z
+			is_aerial = cam_pos.y > 18.0
+			has_cam_cache = true
+		elif _player_ref != null and is_instance_valid(_player_ref):
+			cam_pos = _player_ref.global_position
+			cam_fwd = Vector3.ZERO
+			is_aerial = cam_pos.y > 18.0
+			has_cam_cache = true
+	if has_cam_cache:
+		for i in range(npcs.size()):
+			var npc_ref := npcs[i]
+			if npc_ref != null and is_instance_valid(npc_ref):
+				npc_ref.set_frame_camera_cache(cam_pos, cam_fwd, is_aerial, hide_for_interior)
 
 	if _garrison_order_timer > 0.0:
 		_garrison_order_timer -= delta
@@ -3148,6 +3178,14 @@ func _spawn_all_56_npcs() -> void:
 				break
 			merged.append(ln)
 		profile["dialogues"] = merged
+
+		# V8.5.0 OPT-5: pre-populate initial rank_code/is_qncn BEFORE add_child() so 48 military rigs build once at boot!
+		if bool(profile.get("military", true)) and IslandCommandManager != null and IslandCommandManager.has_method("parse_initial_military_identity"):
+			var parsed_id: Dictionary = IslandCommandManager.call("parse_initial_military_identity", str(profile.get("name", "")))
+			profile["rank_code"] = str(parsed_id.get("rank_code", ""))
+			profile["is_qncn"] = bool(parsed_id.get("is_qncn", false))
+			profile["base_name"] = str(parsed_id.get("base_name", ""))
+			profile["title_prefix"] = str(parsed_id.get("title_prefix", ""))
 
 		var npc := NPC_SCENE.instantiate() as IslandNPC
 		var seed_val := 100 + i * 17

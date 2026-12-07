@@ -113,6 +113,7 @@ var _hq561_prev_yaw: float = -PI * 0.5
 var _hq561_yaw_rate_smooth: float = 0.0
 var _hq561_turn_heel: float = 0.0
 var _hq561_prev_wake_pos: Vector2 = Vector2(-60.0, 680.0)
+var _idle_proc_accum: float = 0.0
 
 # Continuous 5-phase maritime navigation state (zero runtime allocations in _process!)
 var _last_clock_h: float = -1.0
@@ -240,6 +241,27 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.10)
+	var in_other_interior := (
+		InteriorManager != null
+		and InteriorManager.is_in_interior()
+		and InteriorManager.current_building_id != "commander_home"
+		and not InteriorManager.is_external_uav_pilot_view_active()
+	)
+	var far_away := false
+	if not in_other_interior:
+		var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+		if cam != null and is_instance_valid(cam):
+			var cp := Vector2(cam.global_position.x, cam.global_position.z)
+			if cp.distance_squared_to(_hq561_last_pos) > 1500.0 * 1500.0 and cp.distance_squared_to(_express_last_pos) > 1500.0 * 1500.0:
+				far_away = true
+	if in_other_interior or far_away:
+		_idle_proc_accum += dt
+		if _idle_proc_accum < 0.25:
+			return
+		dt = minf(_idle_proc_accum, 0.10)
+		_idle_proc_accum = 0.0
+	else:
+		_idle_proc_accum = 0.0
 	_anim_t += dt
 	_update_hq561(dt, false)
 	_update_express_ferry(dt, false)
@@ -1120,7 +1142,7 @@ func _configure_metal_meshes(root: Node, vis_end: float) -> void:
 			if eff_vis > 0.0:
 				mi.visibility_range_end = eff_vis
 				mi.visibility_range_end_margin = eff_vis * 0.12
-				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		for child in node.get_children():
 			stack.push_back(child)
 

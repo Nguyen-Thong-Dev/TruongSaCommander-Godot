@@ -105,6 +105,8 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	var dt := minf(delta, 0.08)
 	_anim_t += dt
 
@@ -499,24 +501,27 @@ func _build_spm_buoy_and_floating_hose() -> void:
 
 
 func _build_colliders() -> void:
-	# Layer-1 Hull Collider on vessel pivot so ships/boats/player never clip through FSO hull
+	# [H1] Parent static Layer-1 colliders directly to stationary FSOTanker root (self)
+	# so ocean wave heave/pitch/roll on visual pivots NEVER churns Jolt's static broadphase every frame!
 	var sb_hull := StaticBody3D.new()
 	sb_hull.name = "FSOHullCollider"
 	sb_hull.collision_layer = 1
 	sb_hull.collision_mask = 0
+	sb_hull.rotation.y = FSO_YAW
 	var col_h := CollisionShape3D.new()
 	var shp_h := BoxShape3D.new()
 	shp_h.size = Vector3(HULL_BEAM, 12.0, HULL_LENGTH)
 	col_h.shape = shp_h
 	col_h.position = Vector3(0.0, 1.8, 0.0)
 	sb_hull.add_child(col_h)
-	_hull_tilt_pivot.add_child(sb_hull)
+	add_child(sb_hull)
 
-	# Layer-1 SPM Buoy Collider
+	# Layer-1 SPM Buoy Collider on stationary FSOTanker root (zero broadphase churn!)
 	var sb_spm := StaticBody3D.new()
 	sb_spm.name = "FSOSPMCollider"
 	sb_spm.collision_layer = 1
 	sb_spm.collision_mask = 0
+	sb_spm.position = FSO_SPM_POS - FSO_POS
 	var col_s := CollisionShape3D.new()
 	var shp_s := CylinderShape3D.new()
 	shp_s.radius = 4.9
@@ -524,7 +529,7 @@ func _build_colliders() -> void:
 	col_s.shape = shp_s
 	col_s.position = Vector3(0.0, 0.8, 0.0)
 	sb_spm.add_child(col_s)
-	_spm_buoy_pivot.add_child(sb_spm)
+	add_child(sb_spm)
 
 
 # ==============================================================================

@@ -857,7 +857,7 @@ class ArchipelagoMapCanvas extends Control:
 				draw_circle(sp, 7.5, Color(0.02, 0.08, 0.16, 0.88))
 				draw_arc(sp, 7.5, 0.0, TAU, 16, ucol, 1.2, true)
 				if UIIcons != null:
-					draw_texture_rect(UIIcons.get_icon(str(u[3]), ucol), Rect2(sp - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false)
+					draw_texture_rect(UIIcons.get_white_icon(str(u[3])), Rect2(sp - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false, ucol)
 				if font != null:
 					draw_string(font, sp + Vector2(10.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ucol)
 
@@ -897,7 +897,7 @@ class ArchipelagoMapCanvas extends Control:
 						draw_circle(bsp, 5.8, Color(0.02, 0.08, 0.16, 0.88))
 						draw_arc(bsp, 5.8, 0.0, TAU, 14, bcol, 1.2, true)
 						if UIIcons != null:
-							draw_texture_rect(UIIcons.get_icon("boat", bcol), Rect2(bsp - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), false)
+							draw_texture_rect(UIIcons.get_white_icon("boat"), Rect2(bsp - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), false, bcol)
 					var show_boat_lbl := (at_sea and zoom_px_per_m >= 0.032) or (not at_sea and zoom_px_per_m >= 0.32)
 					if font != null and show_boat_lbl and not bname.is_empty():
 						draw_string(font, bsp + Vector2(9.0, 4.0), bname, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lbl_col)
@@ -975,7 +975,7 @@ class ArchipelagoMapCanvas extends Control:
 			draw_circle(psv_sc, 7.2, Color(0.02, 0.08, 0.16, 0.90))
 			draw_arc(psv_sc, 7.2, 0.0, TAU, 16, psv_col, 1.4, true)
 			if UIIcons != null:
-				draw_texture_rect(UIIcons.get_icon("ship", psv_col), Rect2(psv_sc - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), false)
+				draw_texture_rect(UIIcons.get_white_icon("ship"), Rect2(psv_sc - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), false, psv_col)
 			if font != null:
 				draw_string(font, psv_sc + Vector2(10.0, 4.0), psv_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, psv_col)
 
@@ -1044,7 +1044,7 @@ class ArchipelagoMapCanvas extends Control:
 				draw_arc(sp, rad + 3.0, 0.0, TAU, 18, Color(pcol.r, pcol.g, pcol.b, 0.55), 1.3, true)
 			if UIIcons != null:
 				var isz := 14.0 if is_sel else 12.0
-				draw_texture_rect(UIIcons.get_icon(str(poi["icon"]), pcol), Rect2(sp - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)), false)
+				draw_texture_rect(UIIcons.get_white_icon(str(poi["icon"])), Rect2(sp - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)), false, pcol)
 			if is_sel:
 				draw_arc(sp, 13.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
 			var skip_dup_ship_lbl := (
@@ -1221,6 +1221,11 @@ var _approval_filter_btns: Dictionary = {} # filter_id -> Button
 var _approval_pending_count: int = 0
 var _approval_urgent_count: int = 0
 var _urgent_pulse_phase: float = 0.0
+var _urgent_pulse_accum: float = 0.0
+var _map_redraw_accum: float = 0.0
+var _cmd_tab_dirty: bool = true
+var _civic_tab_dirty: bool = true
+var _logistics_card_dirty: bool = true
 var _suppress_approvals_signal_refresh: bool = false
 
 # Tab 1 Sub-Mode: Quản Lý Quân Lực (48) refs (keeps _top_bar strictly at 7 tabs!)
@@ -3370,6 +3375,10 @@ func _on_logistics_pin_gps_pressed() -> void:
 
 
 func _refresh_logistics_card() -> void:
+	if not visible or _active_tab != 1 or _cmd_mode != "fleet":
+		_logistics_card_dirty = true
+		return
+	_logistics_card_dirty = false
 	if GameState != null and GameState.has_method("get_warehouse_stock_snapshot"):
 		var snap: Dictionary = GameState.get_warehouse_stock_snapshot()
 		for sk in WAREHOUSE_STOCK_KEYS:
@@ -3379,7 +3388,8 @@ func _refresh_logistics_card() -> void:
 				if pb != null:
 					pb.value = float(val)
 					var fill_st := _style_stock_bar_fill_ok if val >= 60 else (_style_stock_bar_fill_warn if val >= 35 else _style_stock_bar_fill_low)
-					pb.add_theme_stylebox_override("fill", fill_st)
+					if pb.get_theme_stylebox("fill") != fill_st:
+						pb.add_theme_stylebox_override("fill", fill_st)
 			if _log_stock_pct_lbls.has(sk):
 				var pl := _log_stock_pct_lbls[sk] as Label
 				if pl != null:
@@ -3415,9 +3425,14 @@ func _refresh_logistics_card() -> void:
 
 
 func _refresh_command_tab() -> void:
+	if not visible or _active_tab != 1:
+		_cmd_tab_dirty = true
+		return
 	_sync_personnel_mode_button_count()
 	if _cmd_mode == "personnel":
+		_cmd_tab_dirty = true
 		return
+	_cmd_tab_dirty = false
 	if _lbl_garrison_status != null:
 		var t_left := int(ceil(IslandCommandManager.active_garrison_timer))
 		var t_tag := (" (còn %ds)" % t_left) if t_left > 0 else ""
@@ -4056,6 +4071,10 @@ func _refresh_oil_gas_subpage() -> void:
 func _refresh_civic_tab() -> void:
 	if _civic_list_vb == null:
 		return
+	if not visible or _active_tab != 2 or _civic_mode != "civic":
+		_civic_tab_dirty = true
+		return
+	_civic_tab_dirty = false
 	for c in _civic_list_vb.get_children():
 		_civic_list_vb.remove_child(c)
 		c.queue_free()
@@ -5622,6 +5641,8 @@ func open_tablet(tab_idx: int = 0) -> void:
 	GameState.release_mouse_capture()
 	_cmd_refresh_accum = 0.0
 	_ex_refresh_accum = 0.0
+	_map_redraw_accum = 0.0
+	_urgent_pulse_accum = 0.0
 	_sync_approval_counts_from_manager()
 	select_tab(tab_idx)
 
@@ -5674,6 +5695,7 @@ func select_tab(idx: int) -> void:
 	_update_tab_button_styles()
 	match _active_tab:
 		0:
+			_map_redraw_accum = 0.0
 			if _map_canvas != null:
 				if _player_ref != null and is_instance_valid(_player_ref):
 					_map_canvas.player_pos = _player_ref.global_position
@@ -5708,38 +5730,54 @@ func select_tab(idx: int) -> void:
 func _process(delta: float) -> void:
 	if not visible:
 		return
-	# Zero-allocation pulsing red border highlight on Tab 6 whenever urgent_count > 0
+	# Zero-allocation 10 Hz pulsing red border highlight on Tab 6 whenever urgent_count > 0
 	if _approval_urgent_count > 0:
-		_urgent_pulse_phase = fmod(_urgent_pulse_phase + delta * 4.5, TAU)
-		var pulse_t := 0.5 + 0.5 * sin(_urgent_pulse_phase)
-		var pulse_col := Color(
-			lerpf(0.76, 1.0, pulse_t),
-			lerpf(0.16, 0.40, pulse_t),
-			lerpf(0.14, 0.24, pulse_t),
-			lerpf(0.78, 1.0, pulse_t)
-		)
-		if _style_tab_urgent != null:
-			_style_tab_urgent.border_color = pulse_col
-		if _style_tab_urgent_active != null:
-			_style_tab_urgent_active.border_color = pulse_col
-		if _style_tab_compact_urgent != null:
-			_style_tab_compact_urgent.border_color = pulse_col
-		if _style_tab_compact_urgent_active != null:
-			_style_tab_compact_urgent_active.border_color = pulse_col
+		_urgent_pulse_accum += delta
+		if _urgent_pulse_accum >= 0.10:
+			_urgent_pulse_phase = fmod(_urgent_pulse_phase + _urgent_pulse_accum * 4.5, TAU)
+			_urgent_pulse_accum = 0.0
+			var pulse_t := 0.5 + 0.5 * sin(_urgent_pulse_phase)
+			var pulse_col := Color(
+				lerpf(0.76, 1.0, pulse_t),
+				lerpf(0.16, 0.40, pulse_t),
+				lerpf(0.14, 0.24, pulse_t),
+				lerpf(0.78, 1.0, pulse_t)
+			)
+			if _style_tab_urgent != null:
+				_style_tab_urgent.border_color = pulse_col
+			if _style_tab_urgent_active != null:
+				_style_tab_urgent_active.border_color = pulse_col
+			if _style_tab_compact_urgent != null:
+				_style_tab_compact_urgent.border_color = pulse_col
+			if _style_tab_compact_urgent_active != null:
+				_style_tab_compact_urgent_active.border_color = pulse_col
 	if _active_tab == 0 and _map_canvas != null:
-		if _player_ref != null and is_instance_valid(_player_ref):
-			_map_canvas.player_pos = _player_ref.global_position
-		_map_canvas.queue_redraw()
+		_map_redraw_accum += delta
+		if _map_redraw_accum >= 0.10:
+			_map_redraw_accum = 0.0
+			if _player_ref != null and is_instance_valid(_player_ref):
+				_map_canvas.player_pos = _player_ref.global_position
+			_map_canvas.queue_redraw()
 	elif _active_tab == 1:
-		_cmd_refresh_accum += delta
-		if _cmd_refresh_accum >= 1.0:
-			_cmd_refresh_accum = 0.0
-			_refresh_command_tab()
-	elif _active_tab == 2 and _civic_mode == "oil_gas":
-		_oil_refresh_accum += delta
-		if _oil_refresh_accum >= 1.0:
-			_oil_refresh_accum = 0.0
-			_refresh_oil_gas_subpage()
+		if _cmd_mode == "fleet":
+			if _cmd_tab_dirty:
+				_cmd_refresh_accum = 0.0
+				_refresh_command_tab()
+			elif _logistics_card_dirty:
+				_refresh_logistics_card()
+			else:
+				_cmd_refresh_accum += delta
+				if _cmd_refresh_accum >= 1.0:
+					_cmd_refresh_accum = 0.0
+					_refresh_command_tab()
+	elif _active_tab == 2:
+		if _civic_mode == "oil_gas":
+			_oil_refresh_accum += delta
+			if _oil_refresh_accum >= 1.0:
+				_oil_refresh_accum = 0.0
+				_refresh_oil_gas_subpage()
+		elif _civic_tab_dirty:
+			_refresh_civic_tab()
 	elif _active_tab == 3 and not _pending_thumb_loads.is_empty():
 		var item: Dictionary = _pending_thumb_loads.pop_front()
 		var fpath: String = str(item.get("path", ""))

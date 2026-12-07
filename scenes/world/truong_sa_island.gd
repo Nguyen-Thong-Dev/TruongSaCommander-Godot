@@ -48,6 +48,8 @@ var _west_wing_plaque_tex: ImageTexture = null
 var _lighthouse_sign_tex: ImageTexture = null
 var _warehouse_sign_tex: ImageTexture = null
 var _anim_t: float = 0.0
+var _last_lh_active: int = -1
+var _last_uplight_energy: float = -1.0
 
 
 func _ready() -> void:
@@ -65,7 +67,7 @@ func _ready() -> void:
 		_atc_radar.set_meta("no_batch", true)
 	if _lighthouse_beam_pivot != null:
 		_lighthouse_beam_pivot.set_meta("no_batch", true)
-	WorldBuilderUtils.batch_static_meshes(self, 95.0)
+	WorldBuilderUtils.batch_static_meshes(self, 95.0, true)
 	_sync_airfield_dynamic_systems(0.0, true)
 
 
@@ -96,8 +98,9 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_anim_t += delta
-	WorldBuilderUtils.update_flag_wind(0.45 + GameState.wind_strength * 1.15)
 	if _flag_cloth != null:
 		var wind := 0.7 + GameState.wind_strength * 1.1
 		_flag_cloth.rotation.y = sin(_anim_t * 1.15 * wind) * (0.07 + GameState.wind_strength * 0.05)
@@ -121,15 +124,21 @@ func _process(delta: float) -> void:
 		var rad_yaw := _atc_radar.rotation.y if _atc_radar != null else (_anim_t * 1.45)
 		_atc_live_displays.call("tick_live_displays", delta, _anim_t, rad_yaw, p_pos)
 	_sync_airfield_dynamic_systems(delta, false)
+	var lh_on: int = 1 if GameState.lighthouse_active else 0
 	if _lighthouse_beam_pivot != null:
-		_lighthouse_beam_pivot.visible = GameState.lighthouse_active
+		if _lighthouse_beam_pivot.visible != GameState.lighthouse_active:
+			_lighthouse_beam_pivot.visible = GameState.lighthouse_active
 		if GameState.lighthouse_active:
 			_lighthouse_beam_pivot.rotation.y += delta * 0.65
-	if _lighthouse_lantern_mat != null:
+	if _lighthouse_lantern_mat != null and lh_on != _last_lh_active:
+		_last_lh_active = lh_on
 		_lighthouse_lantern_mat.emission_energy_multiplier = 4.2 if GameState.lighthouse_active else 0.25
 	if _night_uplight_mat != null:
 		var glow := clampf(GameState.night_factor * 1.15 + GameState.storm_factor * 0.28, 0.0, 1.0)
-		_night_uplight_mat.emission_energy_multiplier = lerpf(0.10, 2.85, glow)
+		var target_e := lerpf(0.10, 2.85, glow)
+		if absf(target_e - _last_uplight_energy) > 0.008:
+			_last_uplight_energy = target_e
+			_night_uplight_mat.emission_energy_multiplier = target_e
 
 
 func set_atc_controller(atc: AirfieldATCController) -> void:
@@ -243,13 +252,10 @@ func _build_superellipse_terrain() -> void:
 	tmat.shader = load("res://shaders/island_terrain.gdshader")
 	tmat.set_shader_parameter("u_grass_albedo", WorldBuilderUtils.load_tex("tropical_grass_albedo.png"))
 	tmat.set_shader_parameter("u_grass_normal", WorldBuilderUtils.load_tex("tropical_grass_normal.png"))
-	tmat.set_shader_parameter("u_grass_rough", WorldBuilderUtils.load_tex("tropical_grass_rough.png"))
 	tmat.set_shader_parameter("u_stone_albedo", WorldBuilderUtils.load_tex("seawall_stone_albedo.png"))
 	tmat.set_shader_parameter("u_stone_normal", WorldBuilderUtils.load_tex("seawall_stone_normal.png"))
-	tmat.set_shader_parameter("u_stone_rough", WorldBuilderUtils.load_tex("seawall_stone_rough.png"))
 	tmat.set_shader_parameter("u_sand_albedo", WorldBuilderUtils.load_tex("coral_sand_albedo.png"))
 	tmat.set_shader_parameter("u_sand_normal", WorldBuilderUtils.load_tex("coral_sand_normal.png"))
-	tmat.set_shader_parameter("u_sand_rough", WorldBuilderUtils.load_tex("coral_sand_rough.png"))
 	tmat.set_shader_parameter("u_uv_scale", 1.0)
 	terrain_mesh.surface_set_material(0, tmat)
 
@@ -264,8 +270,16 @@ func _build_superellipse_terrain() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(mi)
 
+	# Direct CPU ConcavePolygonShape3D (ZERO GPU->CPU trimesh readback stall!)
+	var col_faces := PackedVector3Array()
+	col_faces.resize(indices.size())
+	for ci in range(indices.size()):
+		col_faces[ci] = verts[indices[ci]]
+	var tri_shape := ConcavePolygonShape3D.new()
+	tri_shape.set_faces(col_faces)
+	tri_shape.backface_collision = true
 	var col_shape := CollisionShape3D.new()
-	col_shape.shape = terrain_mesh.create_trimesh_shape()
+	col_shape.shape = tri_shape
 	body.add_child(col_shape)
 	add_child(body)
 
@@ -1505,8 +1519,26 @@ func _build_lighthouse_cape_terrace(m_plaza: Material, m_granite: Material, m_wh
 	mi.mesh = terrace_mesh
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	body.add_child(mi)
+	# Direct CPU ConcavePolygonShape3D from cpu_arrays (ZERO GPU->CPU trimesh readback stall!)
+	var terrace_faces := PackedVector3Array()
+	var terrace_arrs_v: Variant = terrace_mesh.get_meta("cpu_arrays", [])
+	if terrace_arrs_v is Array and (terrace_arrs_v as Array).size() >= Mesh.ARRAY_MAX:
+		var t_arrs := terrace_arrs_v as Array
+		if t_arrs[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+			var t_verts := t_arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+			var t_idxs_v: Variant = t_arrs[Mesh.ARRAY_INDEX]
+			if t_idxs_v is PackedInt32Array and not (t_idxs_v as PackedInt32Array).is_empty():
+				var t_idxs := t_idxs_v as PackedInt32Array
+				terrace_faces.resize(t_idxs.size())
+				for ci in range(t_idxs.size()):
+					terrace_faces[ci] = t_verts[t_idxs[ci]]
+			else:
+				terrace_faces = t_verts
+	var terrace_tri := ConcavePolygonShape3D.new()
+	terrace_tri.set_faces(terrace_faces)
+	terrace_tri.backface_collision = true
 	var col := CollisionShape3D.new()
-	col.shape = terrace_mesh.create_trimesh_shape()
+	col.shape = terrace_tri
 	body.add_child(col)
 	add_child(body)
 
@@ -1960,6 +1992,7 @@ func _generate_lighthouse_signboard_tex() -> ImageTexture:
 	img.fill_rect(Rect2i(11, 11, w - 22, h - 22), c_inner)
 	_lm_draw_text_centered(img, "HẢI ĐĂNG TRƯỜNG SA", 256.0, 32.0, 18.5, 36.0, 4.5, 4.4, c_gold)
 	_lm_draw_text_centered(img, "MŨI ĐÔNG NAM - 30M", 256.0, 82.0, 11.5, 22.0, 3.8, 3.0, c_cream)
+	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
 

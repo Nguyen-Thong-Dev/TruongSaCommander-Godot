@@ -242,6 +242,22 @@ var _defense_hud_hidden_for_photo: bool = false
 var _far_cull_accum: float = 0.0
 var _far_island_culled: bool = false
 var _tablet_3d_culled: bool = false
+var _cached_cam_wave_frame: int = -1
+var _cached_cam_wave_cam_id: int = 0
+var _cached_cam_wave_y: float = 0.0
+var _env_cache_valid: bool = false
+var _env_last_submerged: bool = false
+var _env_last_glow_enabled: bool = false
+var _env_last_glow_bloom: float = -1.0
+var _env_last_glow_thresh: float = -1.0
+var _env_last_glow_intensity: float = -1.0
+var _env_last_amb_energy: float = -1.0
+var _env_last_amb_color: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _env_last_fog_color: Color = Color(-1.0, -1.0, -1.0, -1.0)
+var _env_last_fog_density: float = -1.0
+var _env_last_fog_sky: float = -1.0
+var _last_window_glow_nf: float = -1.0
+var _last_flag_wind_val: float = -1.0
 var _joystick_customizer: JoystickCustomizerOverlay = null
 var _customizer_return_target: String = ""
 var _title_scenic_cam: Camera3D = null
@@ -658,6 +674,15 @@ func _exit_tree() -> void:
 			GameState.settings_changed.disconnect(_apply_graphics_profile)
 		if GameState.gps_changed.is_connected(_on_gps_changed):
 			GameState.gps_changed.disconnect(_on_gps_changed)
+	WorldBuilderUtils.clear_caches()
+	HumanoidRigHelper.clear_caches()
+	MarineBaseAndDefense.clear_caches()
+	FishingBoatBuilder.clear_caches()
+	Molniya12418Builder.clear_caches()
+	NavalDockyard.clear_caches()
+	RuggedTrainingIslandBuilder.clear_caches()
+	SatelliteIslandsBuilder.clear_caches()
+	OilGasHQExterior.clear_caches()
 
 
 func _register_interior_context() -> void:
@@ -2173,8 +2198,11 @@ func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array
 	_close_binoculars_if_open()
 	_close_oil_scada_if_open()
 	_on_hud_sprint_toggled(false)
+	var was_far_culled := _far_island_culled
 	_far_island_culled = false
 	_tablet_3d_culled = false
+	if was_far_culled:
+		_restore_all_far_culled_details()
 	if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
 		_door_markers_mm.visible = false
 	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
@@ -3089,7 +3117,7 @@ func _sync_far_island_detail_culling() -> void:
 	if InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
 		if _far_island_culled:
 			_far_island_culled = false
-			_apply_detail_cull_state()
+			_restore_all_far_culled_details()
 		return
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
@@ -3104,6 +3132,24 @@ func _sync_far_island_detail_culling() -> void:
 		_apply_detail_cull_state()
 
 
+func _restore_all_far_culled_details() -> void:
+	for detail_node: Node3D in [
+		_flora,
+		_street_life,
+		_marine_base,
+		_commander_residence,
+		_fishing_town,
+		_island_traffic,
+		_living_ai,
+		_airfield_expansion,
+		_aewc_bunker_exterior,
+		_airfield_uav,
+		_naval_dockyard,
+	]:
+		if detail_node != null and is_instance_valid(detail_node):
+			detail_node.visible = true
+
+
 func _apply_detail_cull_state() -> void:
 	if InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
 		return
@@ -3116,10 +3162,16 @@ func _apply_detail_cull_state() -> void:
 		_fishing_town,
 		_island_traffic,
 		_living_ai,
+		_airfield_expansion,
+		_aewc_bunker_exterior,
+		_naval_dockyard,
 	]
 	for t in targets:
 		if t != null and is_instance_valid(t):
 			t.visible = not hide_details
+	if _airfield_uav != null and is_instance_valid(_airfield_uav):
+		# Keep _airfield_uav visible while piloting UAV-01 so the aircraft stays rendered offshore
+		_airfield_uav.visible = (not hide_details) or (_active_aerial_mode == "uav")
 	if _tablet_3d_culled:
 		if _nav_region != null and is_instance_valid(_nav_region):
 			_nav_region.visible = false
@@ -4980,12 +5032,13 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 		_airfield_uav.exit_uav_manual_control()
 	if _uav_hud != null:
 		_uav_hud.hide_hud()
-	# [H3] Restore all 7 far-culled island detail subtrees BEFORE exiting external UAV pilot view!
+	# [H3] Restore all far-culled island detail subtrees BEFORE exiting external UAV pilot view!
+	var was_far_culled := _far_island_culled
 	_far_island_culled = false
 	_tablet_3d_culled = false
-	for detail_node: Node3D in [_flora, _street_life, _marine_base, _commander_residence, _fishing_town, _island_traffic, _living_ai]:
-		if detail_node != null and is_instance_valid(detail_node):
-			detail_node.visible = true
+	if was_far_culled:
+		_restore_all_far_culled_details()
+	_restore_all_far_culled_details()
 	if _nav_region != null and is_instance_valid(_nav_region):
 		_nav_region.visible = true
 	InteriorManager.set_external_uav_pilot_view(false)
@@ -5798,8 +5851,11 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 
 	_aircraft_observer_active = true
 	_sync_observer_input_block_flag()
+	var was_far_culled := _far_island_culled
 	_far_island_culled = false
 	_tablet_3d_culled = false
+	if was_far_culled:
+		_restore_all_far_culled_details()
 	_apply_detail_cull_state()
 
 	var init_xf: Transform3D = _observer_aircraft.call("get_observer_camera_transform", _observer_cam_mode)
@@ -5870,9 +5926,7 @@ func _exit_aircraft_observer_mode(silent: bool = false) -> void:
 	if from_interior:
 		_far_island_culled = false
 		_tablet_3d_culled = false
-		for detail_node: Node3D in [_flora, _street_life, _marine_base, _commander_residence, _fishing_town, _island_traffic, _living_ai]:
-			if detail_node != null and is_instance_valid(detail_node):
-				detail_node.visible = true
+		_restore_all_far_culled_details()
 		if _nav_region != null and is_instance_valid(_nav_region):
 			_nav_region.visible = true
 		InteriorManager.set_external_uav_pilot_view(false)
@@ -5972,9 +6026,9 @@ func _refresh_aircraft_observer_hud() -> void:
 
 	if _observer_ico != null and UIIcons != null:
 		if is_vn8618:
-			_observer_ico.texture = UIIcons.get_icon("helicopter", Color(1.0, 0.84, 0.34))
+			UIIcons.set_icon_rect(_observer_ico, "helicopter", Color(1.0, 0.84, 0.34))
 		else:
-			_observer_ico.texture = UIIcons.get_icon("radar" if is_aewc else "plane", Color(0.36, 0.98, 0.78) if is_aewc else Color(0.42, 0.94, 1.0))
+			UIIcons.set_icon_rect(_observer_ico, "radar" if is_aewc else "plane", Color(0.36, 0.98, 0.78) if is_aewc else Color(0.42, 0.94, 1.0))
 	if _observer_lbl_title != null:
 		_observer_lbl_title.text = callsign
 	if _observer_lbl_linkt != null:
@@ -6354,9 +6408,7 @@ func _on_exercise_camera_changed(active: bool) -> void:
 		_far_island_culled = false
 		_tablet_3d_culled = false
 		if InteriorManager._uses_live_layer_isolation(InteriorManager.current_building_id):
-			for detail_node: Node3D in [_flora, _street_life, _marine_base, _commander_residence, _fishing_town, _island_traffic, _living_ai]:
-				if detail_node != null and is_instance_valid(detail_node):
-					detail_node.visible = true
+			_restore_all_far_culled_details()
 			if _nav_region != null and is_instance_valid(_nav_region):
 				_nav_region.visible = true
 		if _player != null and is_instance_valid(_player):
@@ -6665,6 +6717,7 @@ func _close_hq179_cic_live_cam_if_active() -> void:
 			closed_any = true
 	if closed_any:
 		_far_island_culled = false
+		_restore_all_far_culled_details()
 		_last_prompt_visible = false
 		_last_prompt_text = ""
 		if is_inside_tree():
@@ -7080,12 +7133,13 @@ func _on_defense_live_cam_exited() -> void:
 	if not _defense_live_cam_active:
 		return
 	_defense_live_cam_active = false
-	# Restore all 7 far-culled island detail subtrees BEFORE exiting external Layer-1 view!
+	# Restore all far-culled island detail subtrees BEFORE exiting external Layer-1 view!
+	var was_far_culled := _far_island_culled
 	_far_island_culled = false
 	_tablet_3d_culled = false
-	for detail_node: Node3D in [_flora, _street_life, _marine_base, _commander_residence, _fishing_town, _island_traffic, _living_ai]:
-		if detail_node != null and is_instance_valid(detail_node):
-			detail_node.visible = true
+	if was_far_culled:
+		_restore_all_far_culled_details()
+	_restore_all_far_culled_details()
 	if _nav_region != null and is_instance_valid(_nav_region):
 		_nav_region.visible = true
 	InteriorManager.set_external_uav_pilot_view(false)
@@ -7355,8 +7409,8 @@ func _apply_graphics_profile() -> void:
 		var env := _world_env.environment
 		var nf := clampf(GameState.night_factor, 0.0, 1.0)
 		if env.sky != null:
-			env.sky.process_mode = Sky.PROCESS_MODE_REALTIME
-			env.sky.radiance_size = Sky.RADIANCE_SIZE_128 if is_mobile else Sky.RADIANCE_SIZE_256
+			env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+			env.sky.radiance_size = Sky.RADIANCE_SIZE_64
 		env.tonemap_mode = Environment.TONE_MAPPER_AGX
 		env.tonemap_exposure = 1.05
 		env.ambient_light_sky_contribution = 0.62
@@ -7370,8 +7424,22 @@ func _apply_graphics_profile() -> void:
 		env.ssao_enabled = supports_ssao and ((not is_mobile and q >= 1) or (is_mobile and q >= 2))
 		env.ssao_radius = 1.2
 		env.ssao_intensity = 0.85
+		_env_cache_valid = false
 	if _ocean_mesh != null and _ocean_mesh.has_method("sync_shader_variant"):
 		_ocean_mesh.call("sync_shader_variant")
+
+
+func _get_cached_cam_wave_height(cam: Camera3D) -> float:
+	if cam == null or OceanPhysics == null:
+		return 0.0
+	var cur_frame := Engine.get_process_frames()
+	var cam_id := cam.get_instance_id()
+	if cur_frame == _cached_cam_wave_frame and cam_id == _cached_cam_wave_cam_id:
+		return _cached_cam_wave_y
+	_cached_cam_wave_frame = cur_frame
+	_cached_cam_wave_cam_id = cam_id
+	_cached_cam_wave_y = OceanPhysics.sample_wave_height(cam.global_position.x, cam.global_position.z)
+	return _cached_cam_wave_y
 
 
 func _sync_atmosphere(force_sky_sync: bool = false) -> void:
@@ -7387,7 +7455,7 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 	var in_ship_hull := _is_camera_inside_ship_hull()
 	var in_ship_interior := _is_camera_inside_ship_interior()
 	if not is_live_layer_interior and not is_uav_pilot_view and not in_ship_hull and not in_ship_interior and cam != null:
-		var surf_y := OceanPhysics.sample_wave_height(cam.global_position.x, cam.global_position.z) if OceanPhysics != null else 0.0
+		var surf_y := _get_cached_cam_wave_height(cam)
 		underwater_depth = maxf(0.0, surf_y - cam.global_position.y)
 		is_submerged = cam.global_position.y < (surf_y - 0.85) and not in_ship_hull and not in_ship_interior
 
@@ -7402,7 +7470,9 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 		or absf(GameState.storm_factor - _last_sky_storm) > 0.015
 		or absf(GameState.rain_factor - _last_sky_rain) > 0.015
 	)
-	var need_sky_sync := force_sky_sync or _sky_sync_accum >= 0.5 or sun_moved or weather_changed
+	var need_sky_sync := force_sky_sync or sun_moved or weather_changed
+	if _sky_sync_accum >= 2.0 and (not GameState.time_paused) and (not GameState.title_screen_open):
+		need_sky_sync = true
 
 	if _sun_light != null:
 		if need_sky_sync:
@@ -7412,7 +7482,9 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 				_sun_light.basis = Basis.looking_at(-dir, up_ref)
 			_sun_light.light_color = GameState.light_color
 		var depth_atten := clampf(1.0 - underwater_depth / 120.0, 0.04, 1.0) if is_submerged else 1.0
-		_sun_light.light_energy = GameState.light_energy * depth_atten
+		var next_energy := GameState.light_energy * depth_atten
+		if absf(_sun_light.light_energy - next_energy) > 0.001 or force_sky_sync:
+			_sun_light.light_energy = next_energy
 
 	if need_sky_sync:
 		_sky_sync_accum = 0.0
@@ -7434,25 +7506,49 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 		var nf := clampf(GameState.night_factor, 0.0, 1.0)
 		var sf := clampf(GameState.storm_factor, 0.0, 1.0)
 		var q := GameState.graphics_quality
-		# V4.0 Wave 1 + V6.0.2: Photorealistic AgX tonemapping + disable 5-mip HDR Glow completely in daytime!
-		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 1.05
-		env.ambient_light_sky_contribution = 0.62
-		env.glow_enabled = (nf > 0.08)
-		env.glow_bloom = lerpf(0.0, 0.04, nf)
-		env.glow_hdr_threshold = lerpf(1.85, 1.05, nf)
-		env.glow_intensity = lerpf(0.14, 0.28, nf) if q == 0 else lerpf(0.18, 0.38, nf)
+		var force_env := force_sky_sync or (not _env_cache_valid) or (is_submerged != _env_last_submerged)
+		# V4.0 Wave 1 + V8.5.0: Dirty-checked Environment writes to eliminate redundant RenderingServer state churn
+		if force_env:
+			if env.tonemap_mode != Environment.TONE_MAPPER_AGX:
+				env.tonemap_mode = Environment.TONE_MAPPER_AGX
+			if absf(env.tonemap_exposure - 1.05) > 0.001:
+				env.tonemap_exposure = 1.05
+			if absf(env.ambient_light_sky_contribution - 0.62) > 0.001:
+				env.ambient_light_sky_contribution = 0.62
+		var want_glow := (nf > 0.08)
+		if force_env or want_glow != _env_last_glow_enabled:
+			_env_last_glow_enabled = want_glow
+			env.glow_enabled = want_glow
+		if want_glow or force_env:
+			var g_bloom := lerpf(0.0, 0.04, nf)
+			var g_thresh := lerpf(1.85, 1.05, nf)
+			var g_int := lerpf(0.14, 0.28, nf) if q == 0 else lerpf(0.18, 0.38, nf)
+			if force_env or absf(g_bloom - _env_last_glow_bloom) > 0.0005:
+				_env_last_glow_bloom = g_bloom
+				env.glow_bloom = g_bloom
+			if force_env or absf(g_thresh - _env_last_glow_thresh) > 0.002:
+				_env_last_glow_thresh = g_thresh
+				env.glow_hdr_threshold = g_thresh
+			if force_env or absf(g_int - _env_last_glow_intensity) > 0.001:
+				_env_last_glow_intensity = g_int
+				env.glow_intensity = g_int
+		var target_fog_col: Color
+		var target_fog_dens: float
+		var target_fog_sky: float
+		var target_amb_e: float
+		var target_amb_col: Color = _env_last_amb_color
+		var write_amb_col := false
 		if is_submerged:
 			# Deep Ocean Trench darkening: shallow turquoise -> dark indigo -> pitch-black abyss (-182m)!
 			var d_norm := clampf(underwater_depth / 170.0, 0.0, 1.0)
 			var c_shallow := Color(0.04, 0.34, 0.48)
 			var c_abyss := Color(0.004, 0.012, 0.024)
-			env.fog_light_color = c_shallow.lerp(c_abyss, d_norm)
-			env.fog_density = lerpf(0.0055, 0.0145, d_norm)
-			env.fog_sky_affect = 1.0
-			env.ambient_light_energy = lerpf(0.45, 0.06, d_norm)
+			target_fog_col = c_shallow.lerp(c_abyss, d_norm)
+			target_fog_dens = lerpf(0.0055, 0.0145, d_norm)
+			target_fog_sky = 1.0
+			target_amb_e = lerpf(0.45, 0.06, d_norm)
 		else:
-			env.ambient_light_energy = GameState.ambient_energy
+			target_amb_e = GameState.ambient_energy
 			# V4.0 Wave 1: Coastal ground-bounce ambient fill (replaces Godot's pitch-black default ambient_light_color!)
 			var c_amb_day := Color(0.56, 0.60, 0.64)
 			var c_amb_gold := Color(0.68, 0.52, 0.38)
@@ -7460,11 +7556,29 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 			var c_amb_night := Color(0.24, 0.33, 0.46)
 			var amb_c := c_amb_day.lerp(c_amb_gold, clampf(GameState.sunset_factor * 0.78, 0.0, 1.0))
 			amb_c = amb_c.lerp(c_amb_storm, sf * 0.75).lerp(c_amb_night, nf)
-			env.ambient_light_color = amb_c
-			env.fog_light_color = GameState.horizon_color
+			target_amb_col = amb_c
+			write_amb_col = true
+			target_fog_col = GameState.horizon_color
 			# Subtle distant rain mist enhancement when raining/storming
-			env.fog_density = GameState.fog_density + GameState.rain_factor * 0.00055
-			env.fog_sky_affect = lerpf(0.18, 0.35, sf)
+			target_fog_dens = GameState.fog_density + GameState.rain_factor * 0.00055
+			target_fog_sky = lerpf(0.18, 0.35, sf)
+		if force_env or absf(target_amb_e - _env_last_amb_energy) > 0.001:
+			_env_last_amb_energy = target_amb_e
+			env.ambient_light_energy = target_amb_e
+		if write_amb_col and (force_env or not target_amb_col.is_equal_approx(_env_last_amb_color)):
+			_env_last_amb_color = target_amb_col
+			env.ambient_light_color = target_amb_col
+		if force_env or not target_fog_col.is_equal_approx(_env_last_fog_color):
+			_env_last_fog_color = target_fog_col
+			env.fog_light_color = target_fog_col
+		if force_env or absf(target_fog_dens - _env_last_fog_density) > 0.00001:
+			_env_last_fog_density = target_fog_dens
+			env.fog_density = target_fog_dens
+		if force_env or absf(target_fog_sky - _env_last_fog_sky) > 0.001:
+			_env_last_fog_sky = target_fog_sky
+			env.fog_sky_affect = target_fog_sky
+		_env_last_submerged = is_submerged
+		_env_cache_valid = true
 
 	# V3.0 Wave 4 + V6.0.2: Smoothly wet paved surfaces in 12s during rain; skip uniform push when completely dry!
 	if GameState.rain_factor > 0.08:
@@ -7472,8 +7586,12 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 	else:
 		_surface_wetness = move_toward(_surface_wetness, 0.0, dt / 25.0)
 
-	WorldBuilderUtils.update_night_window_glow(GameState.night_factor)
-	WorldBuilderUtils.update_flag_wind(GameState.wind_strength)
+	if force_sky_sync or absf(GameState.night_factor - _last_window_glow_nf) > 0.002:
+		_last_window_glow_nf = GameState.night_factor
+		WorldBuilderUtils.update_night_window_glow(GameState.night_factor)
+	if force_sky_sync or absf(GameState.wind_strength - _last_flag_wind_val) > 0.005:
+		_last_flag_wind_val = GameState.wind_strength
+		WorldBuilderUtils.update_flag_wind(GameState.wind_strength)
 	var is_dry_now := (_surface_wetness <= 0.0001 and GameState.rain_factor <= 0.0001)
 	if not is_dry_now or not _wet_surfaces_synced_dry:
 		_wet_surfaces_synced_dry = is_dry_now
@@ -7543,11 +7661,14 @@ func _setup_rain_particles() -> void:
 	pmat.gravity = Vector3(0.0, -9.8, 0.0)
 	p.process_material = pmat
 
-	var drop := BoxMesh.new()
-	drop.size = Vector3(0.025, 0.85, 0.025)
+	var drop := QuadMesh.new()
+	drop.size = Vector2(0.028, 0.85)
 	var dmat := StandardMaterial3D.new()
 	dmat.albedo_color = Color(0.82, 0.90, 0.98, 0.42)
 	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	drop.material = dmat
 	p.draw_pass_1 = drop
@@ -7571,7 +7692,7 @@ func _update_rain_particles() -> void:
 	var is_ext_uav := InteriorManager.is_external_uav_pilot_view_active()
 	var submerged := false
 	if cam != null:
-		var surf_y := OceanPhysics.sample_wave_height(cam.global_position.x, cam.global_position.z) if OceanPhysics != null else 0.0
+		var surf_y := _get_cached_cam_wave_height(cam)
 		submerged = cam.global_position.y < (surf_y - 0.45)
 	var active := GameState.rain_factor > 0.08 and (not InteriorManager.is_inside_interior or is_ext_uav) and not submerged
 	_rain_particles.emitting = active
@@ -7689,7 +7810,7 @@ func _update_storm_spindrift(delta: float) -> void:
 		return
 
 	var cam_pos := cam.global_position
-	var wave_y := OceanPhysics.sample_wave_height(cam_pos.x, cam_pos.z)
+	var wave_y := _get_cached_cam_wave_height(cam)
 	if cam_pos.y < (wave_y - 0.35):
 		_storm_spindrift.emitting = false
 		_storm_spindrift.visible = false

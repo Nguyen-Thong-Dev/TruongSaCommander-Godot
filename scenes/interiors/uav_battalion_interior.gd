@@ -53,6 +53,8 @@ var _uav_sys_cache: Node = null
 # Live 3D UAV-01 SubViewport (384x240, 7 Hz UPDATE_ONCE, Camera3D cull_mask = 1)
 var _uav_live_vp: SubViewport = null
 var _uav_live_cam: Camera3D = null
+var _screen_mats: Array[StandardMaterial3D] = []
+var _screen_meshes: Array[MeshInstance3D] = []
 var _uav_feed_accum: float = 0.0
 var _uav_feed_init_frames: int = 0
 var _live_feed_paused: bool = false
@@ -165,9 +167,29 @@ func _ready() -> void:
 		_sync_uav_live_feed(true)
 
 
+func _detach_viewport_resources() -> void:
+	if _uav_live_vp != null and is_instance_valid(_uav_live_vp):
+		_uav_live_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	if _fs_tex_rect != null and is_instance_valid(_fs_tex_rect):
+		_fs_tex_rect.texture = null
+	for mat in _screen_mats:
+		if mat != null:
+			mat.albedo_texture = null
+			mat.emission_texture = null
+	_screen_mats.clear()
+	for mi in _screen_meshes:
+		if mi != null and is_instance_valid(mi):
+			mi.material_override = null
+			if mi.mesh is PrimitiveMesh:
+				(mi.mesh as PrimitiveMesh).material = null
+			mi.mesh = null
+	_screen_meshes.clear()
+
+
 func _exit_tree() -> void:
 	_live_feed_paused = false
 	close_fullscreen_uav(true)
+	_detach_viewport_resources()
 	if _vp_size_connected:
 		var vp := get_viewport()
 		if vp != null and vp.size_changed.is_connected(_apply_fs_safe_area):
@@ -375,6 +397,7 @@ func _normalize_variant_id(raw_id: String) -> String:
 func _clear_previous_room() -> void:
 	_live_feed_paused = false
 	close_fullscreen_uav(true)
+	_detach_viewport_resources()
 	_activity_slots.clear()
 	_interactables.clear()
 	_local_mats.clear()
@@ -389,6 +412,7 @@ func _clear_previous_room() -> void:
 	_wall_header_label = null
 	_wall_footer_label = null
 	_wall_status_dot_mat = null
+	_uav_feed_init_frames = 0
 	if _room_root != null and is_instance_valid(_room_root):
 		if _room_root.get_parent() == self:
 			remove_child(_room_root)
@@ -399,6 +423,9 @@ func _clear_previous_room() -> void:
 			remove_child(_fs_layer)
 		_fs_layer.queue_free()
 	_fs_layer = null
+	_fs_safe_root = null
+	_fs_tex_rect = null
+	_fs_reticle = null
 
 
 func _build_current_variant() -> void:
@@ -468,12 +495,7 @@ func _build_uav_ops_room() -> void:
 	cam_env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	cam_env.tonemap_exposure = 1.05
 	cam_env.tonemap_white = 6.0
-	cam_env.glow_enabled = true
-	cam_env.glow_normalized = true
-	cam_env.glow_intensity = 0.34
-	cam_env.glow_bloom = 0.07
-	cam_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-	cam_env.glow_hdr_threshold = 1.08
+	cam_env.glow_enabled = false
 	_uav_ops_camera_env = cam_env
 
 	# 2. Bright Unshadowed Fill Lights strictly on Visual Layer 2 (ZERO dynamic shadow bloat!)
@@ -620,6 +642,7 @@ func _build_uav_live_wall_screen(
 	scr_mat.albedo_color = Color(1.0, 1.0, 1.0)
 	scr_mat.albedo_texture = vp.get_texture()
 	scr_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_screen_mats.append(scr_mat)
 	var qm := QuadMesh.new()
 	qm.size = Vector2(scr_w, scr_h)
 	qm.material = scr_mat
@@ -630,6 +653,7 @@ func _build_uav_live_wall_screen(
 	scr_mi.position = Vector3(0.0, 0.0, 0.022)
 	scr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	screen_root.add_child(scr_mi)
+	_screen_meshes.append(scr_mi)
 
 	# Crisp Tactical Green HUD Corner Brackets & Subtle Crosshair Frame on Screen Front (z = +0.034)
 	for sx: float in [-1.0, 1.0]:
@@ -1282,6 +1306,7 @@ func _build_uav_barracks_room() -> void:
 	if we != null and we.environment != null:
 		we.environment.ambient_light_energy = 0.62
 		we.environment.ambient_light_color = Color(0.96, 0.98, 0.95)
+		we.environment.glow_enabled = false
 	_barracks_world_env = we
 
 	# Bright Unshadowed Warm-White LED Ceiling Fill Lights (Metal iOS 60 FPS!)

@@ -113,6 +113,19 @@ const UMBRELLA_COLORS: Array[Color] = [
 static var _shared_mat_cache: Dictionary = {}
 
 
+static func clear_caches() -> void:
+	_rig_scene_cache.clear()
+	_tex_cache.clear()
+	_prop_mesh_cache.clear()
+	_hat_mesh_cache.clear()
+	_gear_mesh_cache.clear()
+	_backpack_mesh_cache.clear()
+	_umbrella_mesh_cache.clear()
+	_poncho_cape_mesh_cache = null
+	_poncho_hood_mesh_cache = null
+	_shared_mat_cache.clear()
+
+
 static func _load_char_tex(filename: String) -> Texture2D:
 	if filename.is_empty():
 		return null
@@ -1110,8 +1123,16 @@ static func _set_uniform_gear(
 	var board_style := _resolve_rank_board_style(uniform_style, gtype)
 	var rank_key := rcode if not rcode.is_empty() else "std"
 	var qncn_key := "q1" if is_qncn else "q0"
-	var cache_key := "gear_%s_%s_%s_%s_%s_%s_%s" % [
-		body_key, gtype, _col_key(main_col), _col_key(accent_col), board_style, rank_key, qncn_key
+	var uses_main_col := (
+		gtype == "safety_vest"
+		or gtype == "ao_dai_panels"
+		or gtype == "school_skirt"
+		or gtype == "female_skirt"
+		or gtype == "vendor_apron"
+	)
+	var main_col_key := _col_key(main_col) if uses_main_col else "na"
+	var cache_key := "gear_%s_%s_%s_na_%s_%s_%s" % [
+		body_key, gtype, main_col_key, board_style, rank_key, qncn_key
 	]
 	if str(rig.get("active_gear", "")) == cache_key:
 		return
@@ -3112,7 +3133,8 @@ static func apply_pose(
 	look_pitch: float = 0.0,
 	steer_angle: float = 0.0,
 	seat_height: float = 0.46,
-	pose_dt: float = -1.0
+	pose_dt: float = -1.0,
+	is_lod_far: bool = false
 ) -> void:
 	if rig.is_empty():
 		return
@@ -3121,11 +3143,7 @@ static func apply_pose(
 	var rest_rots: Array[Quaternion] = rig["rest_rots"]
 	var rest_positions: PackedVector3Array = rig["rest_positions"]
 	var thigh_len: float = float(rig["thigh_len"])
-	var thigh_dy: float = float(rig["thigh_dy"])
-	var thigh_r: float = float(rig["thigh_r"])
 	var shin_len: float = float(rig["shin_len"])
-	var foot_sole_h: float = float(rig["foot_sole_h"])
-	var hips_rest_y: float = float(rig["hips_rest_y"])
 	var rig_scale: float = float(rig["rig_scale"])
 	var inv_scale: float = 1.0 / maxf(rig_scale, 0.1)
 	var leg_ratio: float = clampf((thigh_len + shin_len) * inv_scale / 0.83, 0.55, 1.05)
@@ -3285,12 +3303,21 @@ static func apply_pose(
 
 	# Exact dynamic seat drop by actual seat_height & calibrated bone metrics (child/teen/adult):
 	# Thigh underside lands flush at seat_height while feet rest naturally on floor Y = 0.00!
-	var eff_seat_h: float = seat_height if seat_height > 0.05 else 0.46
-	var seat_drop: float = ((eff_seat_h + thigh_r - thigh_dy) - hips_rest_y) * inv_scale
-	var leg_clearance: float = (eff_seat_h + thigh_r) - (shin_len + foot_sole_h)
-	var sit_thigh_x: float = acos(clampf(leg_clearance / maxf(thigh_len, 0.24), -0.06, 0.28))
-	var sit_shin_x: float = -sit_thigh_x + clampf((leg_clearance - 0.05) * 0.35, -0.04, 0.12)
-	var sit_foot_x: float = -(sit_thigh_x + sit_shin_x) + 0.02
+	var hips_rest_y: float = float(rig["hips_rest_y"]) if (is_seated_act or is_sleep_act) else 0.0
+	var seat_drop: float = 0.0
+	var sit_thigh_x: float = 0.0
+	var sit_shin_x: float = 0.0
+	var sit_foot_x: float = 0.0
+	if is_seated_act:
+		var thigh_dy: float = float(rig["thigh_dy"])
+		var thigh_r: float = float(rig["thigh_r"])
+		var foot_sole_h: float = float(rig["foot_sole_h"])
+		var eff_seat_h: float = seat_height if seat_height > 0.05 else 0.46
+		seat_drop = ((eff_seat_h + thigh_r - thigh_dy) - hips_rest_y) * inv_scale
+		var leg_clearance: float = (eff_seat_h + thigh_r) - (shin_len + foot_sole_h)
+		sit_thigh_x = acos(clampf(leg_clearance / maxf(thigh_len, 0.24), -0.06, 0.28))
+		sit_shin_x = -sit_thigh_x + clampf((leg_clearance - 0.05) * 0.35, -0.04, 0.12)
+		sit_foot_x = -(sit_thigh_x + sit_shin_x) + 0.02
 
 	match activity:
 		"walk", "run", "jog", "march":
@@ -4691,7 +4718,7 @@ static func apply_pose(
 						head_e = Vector3(lerpf(breath * 0.018, 0.05, sh), sin(t * 0.55) * 0.16, 0.0)
 
 	# Additive Multi-Target Gaze Look-At split naturally across Chest (18% yaw + skyward lean-back) + Neck + Head when awake!
-	if not is_sleep_act and not is_affection_act and activity != "pushup" and activity != "binoculars_look" and not is_bar_exercise and not is_swimming_act:
+	if not is_lod_far and not is_sleep_act and not is_affection_act and activity != "pushup" and activity != "binoculars_look" and not is_bar_exercise and not is_swimming_act:
 		var clamped_yaw := clampf(look_yaw, -0.88, 0.88)
 		var clamped_pitch := clampf(look_pitch, -0.35, 0.65)
 		var turn_shoulders := (
@@ -4791,6 +4818,7 @@ static func apply_pose(
 		hips_gh.position = hips_gh.position.lerp(target_skirt_pos, b_a)
 
 	# Apply ALL 17 BONES cleanly with cached bone-index array (zero Dictionary string lookups!)
+	var act_changed := (prev_hash != 0 and prev_hash != act_hash)
 	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HIPS, hips_e, b_a)
 	var hips_idx: int = bone_ids[BoneSlot.HIPS]
 	if hips_idx >= 0:
@@ -4802,22 +4830,39 @@ static func apply_pose(
 			var cur_p := skel.get_bone_pose_position(hips_idx)
 			skel.set_bone_pose_position(hips_idx, cur_p.lerp(target_p, b_a))
 
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SPINE, spine_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.CHEST, chest_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.NECK, neck_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HEAD, head_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_L, arm_l_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_L, fore_l_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HAND_L, hand_l_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_R, arm_r_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_R, fore_r_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HAND_R, hand_r_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_L, thigh_l_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_L, shin_l_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOOT_L, foot_l_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_R, thigh_r_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_R, shin_r_e, b_a)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOOT_R, foot_r_e, b_a)
+	if is_lod_far and not act_changed and trans_t <= 0.0:
+		# Distant LOD (> 45m): pose primary silhouette limbs & skip subtle neck/wrist/ankle/spine micro-slerps
+		if spine_e.length_squared() > 0.04:
+			_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SPINE, spine_e, b_a)
+		if chest_e.length_squared() > 0.04:
+			_pose_bone(skel, bone_ids, rest_rots, BoneSlot.CHEST, chest_e, b_a)
+		if head_e.length_squared() > 0.04:
+			_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HEAD, head_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_L, arm_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_L, fore_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_R, arm_r_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_R, fore_r_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_L, thigh_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_L, shin_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_R, thigh_r_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_R, shin_r_e, b_a)
+	else:
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SPINE, spine_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.CHEST, chest_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.NECK, neck_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HEAD, head_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_L, arm_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_L, fore_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HAND_L, hand_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_R, arm_r_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_R, fore_r_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HAND_R, hand_r_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_L, thigh_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_L, shin_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOOT_L, foot_l_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_R, thigh_r_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_R, shin_r_e, b_a)
+		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOOT_R, foot_r_e, b_a)
 
 
 static func _compute_right_palm_fk(
@@ -4859,9 +4904,11 @@ static func _pose_bone(
 	if idx < 0:
 		return
 	var r: Quaternion = rest_rots[slot]
-	var target_q := r * Quaternion.from_euler(euler)
+	var target_q: Quaternion = r if euler == Vector3.ZERO else (r * Quaternion.from_euler(euler))
 	if blend_alpha >= 0.99:
 		skel.set_bone_pose_rotation(idx, target_q)
 	else:
 		var cur_q := skel.get_bone_pose_rotation(idx)
+		if absf(cur_q.dot(target_q)) > 0.99999:
+			return
 		skel.set_bone_pose_rotation(idx, cur_q.slerp(target_q, blend_alpha))

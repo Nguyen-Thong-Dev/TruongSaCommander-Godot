@@ -212,6 +212,14 @@ var _cur_zoom: float = 1.0
 var _cur_flight_mode: String = "manual"
 var _is_compact_layout: bool = false
 var _update_timer: float = 0.0
+var _reticle_redraw_accum: float = 0.0
+var _c4isr_lookup_accum: float = 1.0
+var _last_hl_cam: String = ""
+var _last_hl_zoom: float = -1.0
+var _last_hl_mode: String = ""
+var _last_hl_alt_up: bool = false
+var _last_hl_alt_down: bool = false
+var _hl_dirty: bool = true
 
 # Multi-touch virtual flight stick + altitude hold + open-screen look drag state
 var _stick_radius: float = 54.0
@@ -604,7 +612,7 @@ func _rebuild_flight_mode_buttons(hud_mode: String) -> void:
 		UIIcons.apply_button_icon(_btn_exit, "land" if _hud_mode == "drone" else "exit", 18, Color(1.0, 0.80, 0.76))
 
 	if _ico_callsign != null:
-		_ico_callsign.texture = UIIcons.get_icon("drone" if _hud_mode == "drone" else "uav", Color(0.34, 0.98, 0.76))
+		UIIcons.set_icon_rect(_ico_callsign, "drone" if _hud_mode == "drone" else "uav", Color(0.34, 0.98, 0.76))
 
 	if _btn_tag_target != null:
 		_btn_tag_target.visible = (_hud_mode == "uav")
@@ -612,6 +620,7 @@ func _rebuild_flight_mode_buttons(hud_mode: String) -> void:
 		_reticle.hud_mode = _hud_mode
 
 	_apply_responsive_bottom_labels()
+	_hl_dirty = true
 
 
 func _apply_responsive_bottom_labels() -> void:
@@ -655,7 +664,7 @@ func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color
 
 
 func _set_btn_style(btn: Button, style: StyleBox) -> void:
-	if btn == null:
+	if btn == null or btn.get_theme_stylebox("normal") == style:
 		return
 	btn.add_theme_stylebox_override("normal", style)
 	btn.add_theme_stylebox_override("hover", style)
@@ -727,10 +736,18 @@ func _select_flight_mode(mode_id: String) -> void:
 
 
 func _refresh_button_highlights() -> void:
+	if not _hl_dirty and _last_hl_cam == _cur_cam_mode and is_equal_approx(_last_hl_zoom, _cur_zoom) and _last_hl_mode == _cur_flight_mode and _last_hl_alt_up == _alt_up_held and _last_hl_alt_down == _alt_down_held:
+		return
+	_hl_dirty = false
+	_last_hl_cam = _cur_cam_mode
+	_last_hl_zoom = _cur_zoom
+	_last_hl_mode = _cur_flight_mode
+	_last_hl_alt_up = _alt_up_held
+	_last_hl_alt_down = _alt_down_held
 	for k: String in _cam_btns.keys():
 		_set_btn_style(_cam_btns[k] as Button, _style_active if k == _cur_cam_mode else _style_btn)
+	var want := "%.0fx" % _cur_zoom
 	for k: String in _zoom_btns.keys():
-		var want := "%.0fx" % _cur_zoom
 		_set_btn_style(_zoom_btns[k] as Button, _style_active if k == want else _style_btn)
 	for k: String in _mode_btns.keys():
 		_set_btn_style(_mode_btns[k] as Button, _style_gold if k == _cur_flight_mode else _style_btn)
@@ -845,10 +862,16 @@ func _process(delta: float) -> void:
 		if _has_any_active_touch():
 			_cancel_active_touches(true)
 	if _hud_mode == "uav" and _reticle != null:
-		if (_c4isr_ref == null or not is_instance_valid(_c4isr_ref)) and get_tree() != null:
-			_c4isr_ref = get_tree().get_first_node_in_group("airspace_c4isr_network")
+		if _c4isr_ref == null or not is_instance_valid(_c4isr_ref):
+			_c4isr_lookup_accum += delta
+			if _c4isr_lookup_accum >= 1.0 and get_tree() != null:
+				_c4isr_lookup_accum = 0.0
+				_c4isr_ref = get_tree().get_first_node_in_group("airspace_c4isr_network")
 		_reticle.c4isr_net = _c4isr_ref
-		_reticle.queue_redraw()
+		_reticle_redraw_accum += delta
+		if _reticle_redraw_accum >= 0.05:
+			_reticle_redraw_accum = 0.0
+			_reticle.queue_redraw()
 	_update_timer += delta
 	if _update_timer >= 0.10:
 		_update_timer = 0.0
@@ -1260,6 +1283,7 @@ func _apply_safe_area() -> void:
 	_is_compact_layout = (safe_w < 1220.0)
 	var ultra_narrow := safe_w < 680.0
 	_apply_responsive_bottom_labels()
+	_hl_dirty = true
 
 	# Compact top-right Photo + Exit bar on narrow iPhone 1.30x screens so HeadingTape stays cleanly centered!
 	var top_h := 48.0 if safe_h < 360.0 else 50.0

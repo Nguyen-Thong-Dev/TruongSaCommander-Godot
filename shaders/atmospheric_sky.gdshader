@@ -1,14 +1,13 @@
 shader_type sky;
 
-// V2.0 Phase 2 — Physical Rayleigh / Mie Maritime Sky with Strictly Continuous Highp 5-Octave fBm Cumulus Clouds
-// Runs natively inside Godot 4 WorldEnvironment Sky for fast Metal 60 FPS IBL + visuals (zero grid/crease artifacts!).
+// V8.5.0 -- Physical Rayleigh / Mie Maritime Sky with Smooth 4-5 Octave Quintic Cumulus Clouds (Metal iOS 30/60 FPS)
+// Runs natively inside Godot 4 WorldEnvironment Sky for fast Metal IBL + visuals (zero grid/crease artifacts!).
 
 uniform vec3 u_sun_dir = vec3(0.85, 0.28, -0.44);
 uniform vec3 u_moon_dir = vec3(-0.85, -0.28, 0.44);
 uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
 uniform float u_sunset_factor : hint_range(0.0, 1.0) = 0.35;
 uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
-uniform float u_time = 0.0;
 
 uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
 uniform vec3 u_zenith_color : source_color = vec3(0.075, 0.25, 0.56);
@@ -32,34 +31,16 @@ highp float vnoise(highp vec2 p) {
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// 3-Octave smooth highp fBm for billowing cumulus clouds (-65% ALU vs 5-octave while keeping soft edges!)
-highp float fbm_clouds(highp vec2 p) {
-	highp float v = 0.0;
-	highp float amp = 0.54;
-	highp float norm = 0.0;
-	highp mat2 rot = mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80));
-	highp vec2 q = p;
-	for (int i = 0; i < 3; i++) {
-		v += amp * vnoise(q);
-		norm += amp;
-		q = rot * (q * 2.04) + vec2(13.7, -9.3);
-		amp *= 0.50;
-	}
-	return v / norm;
-}
-
-// 2-Octave lightweight highp fBm for cloud self-shadowing & high cirrus veil
-highp float fbm_clouds_2(highp vec2 p) {
+// 3-Octave smooth highp fBm for billowing cumulus clouds (returns x = density, y = base dome octave)
+highp vec2 fbm_clouds(highp vec2 p) {
 	highp mat2 rot = mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80));
 	highp float v0 = vnoise(p);
-	highp float v1 = vnoise(rot * (p * 2.04) + vec2(13.7, -9.3));
-	return v0 * 0.667 + v1 * 0.333;
-}
-
-highp float eval_cumulus_density(highp vec2 uv, highp vec2 warp, highp float drift) {
-	highp float base = fbm_clouds(uv + warp);
-	highp float puffs = fbm_clouds_2(uv * 2.10 + vec2(drift * 0.55, drift * 0.22));
-	return clamp(base * 0.80 + puffs * 0.20, 0.0, 1.0);
+	highp vec2 q1 = rot * (p * 2.04) + vec2(13.7, -9.3);
+	highp float v1 = vnoise(q1);
+	highp vec2 q2 = rot * (q1 * 2.04) + vec2(13.7, -9.3);
+	highp float v2 = vnoise(q2);
+	highp float dens = v0 * 0.5714 + v1 * 0.2857 + v2 * 0.1429;
+	return vec2(clamp(dens, 0.0, 1.0), v0);
 }
 
 float star_field(vec3 dir, float t) {
@@ -136,23 +117,24 @@ void sky() {
 		highp vec2 cloud_uv = dome_uv * 1.95 + vec2(drift, -drift * 0.42);
 		float horizon_fade = smoothstep(0.015, 0.22, dir.y);
 
-		// Subtle high-altitude wispy cirrus veil (2 octaves)
-		highp float cirrus = fbm_clouds_2(dome_uv * 1.05 * vec2(1.75, 0.72) + vec2(drift * 0.5, 4.1));
-		float cirrus_a = smoothstep(0.56, 0.82, cirrus) * 0.22 * horizon_fade * (1.0 - u_storm_factor * 0.6);
+		// Subtle high-altitude wispy cirrus veil (1 smooth quintic octave)
+		highp float cirrus = vnoise(dome_uv * vec2(2.15, 0.85) + vec2(drift * 0.55, 4.1));
+		float cirrus_a = smoothstep(0.58, 0.88, cirrus) * 0.20 * horizon_fade * (1.0 - u_storm_factor * 0.6);
 		vec3 cirrus_col = mix(vec3(0.92, 0.95, 1.0), vec3(1.0, 0.70, 0.42), u_sunset_factor * 0.88) * max(0.14, u_day_factor);
 		col = mix(col, cirrus_col, cirrus_a);
 
-		// Main billowing tropical cumulus deck (3-octave density + 2-octave sun shadow!)
-		highp vec2 w_uv = cloud_uv * 0.55 + vec2(drift * 0.30, -drift * 0.15);
-		highp vec2 cloud_warp = vec2(vnoise(w_uv) - 0.5, vnoise(w_uv + vec2(7.3, 2.9)) - 0.5) * 0.72;
-		highp float c_dens = eval_cumulus_density(cloud_uv, cloud_warp, drift);
+		// Main billowing tropical cumulus deck (3-octave fBm + 1-octave sun self-shadow -> 4-5 total vnoise calls!)
+		highp vec2 cloud_warp = vec2(sin(cloud_uv.y * 0.88 + drift * 0.45), cos(cloud_uv.x * 0.84 - drift * 0.35)) * 0.30;
+		highp vec2 cloud_sample_uv = cloud_uv + cloud_warp;
+		highp vec2 c_pair = fbm_clouds(cloud_sample_uv);
+		highp float c_dens = c_pair.x;
 		float coverage = mix(0.51, 0.29, u_storm_factor);
 		float cloud_alpha = smoothstep(coverage, coverage + 0.20, c_dens);
 
 		if (cloud_alpha > 0.002) {
 			highp vec2 sun_step = normalize(sun_d.xz + vec2(1e-5)) * 0.16;
-			highp float c_toward_sun = fbm_clouds_2(cloud_uv + sun_step + cloud_warp);
-			float self_lit = clamp(0.54 + (c_dens - c_toward_sun) * 3.1, 0.0, 1.0);
+			highp float c_toward_sun = vnoise(cloud_sample_uv + sun_step);
+			float self_lit = clamp(0.54 + (c_pair.y - c_toward_sun) * 2.6 + (c_dens - c_pair.y) * 1.4, 0.0, 1.0);
 
 			vec3 day_top = vec3(0.96, 0.97, 0.99);
 			vec3 sunset_top = vec3(1.0, 0.74, 0.42);

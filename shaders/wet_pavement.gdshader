@@ -128,13 +128,22 @@ vec3 eval_lamp_reflection(vec2 xz, vec2 view_xz, float puddle_gloss, float shimm
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	v_world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 }
 
 void fragment() {
 	// Fast 3-tap top-down XZ projection for flat horizontal roads/plaza/runway/piers (-67% texture bandwidth!)
+	// Precompute UV derivatives in uniform control flow before non-uniform raw_n.y branch (Metal quad-derivative safe!)
 	vec3 raw_n = abs(v_world_normal);
 	vec2 uv_y = v_world_pos.xz * u_uv_scale;
+	vec2 uv_x = v_world_pos.zy * u_uv_scale;
+	vec2 uv_z = v_world_pos.xy * u_uv_scale;
+	vec2 duvy_dx = dFdx(uv_y);
+	vec2 duvy_dy = dFdy(uv_y);
+	vec2 duvx_dx = dFdx(uv_x);
+	vec2 duvx_dy = dFdy(uv_x);
+	vec2 duvz_dx = dFdx(uv_z);
+	vec2 duvz_dy = dFdy(uv_z);
 
 	vec3 base_alb = u_albedo_color.rgb;
 	float tex_r = 1.0;
@@ -142,104 +151,114 @@ void fragment() {
 
 	if (raw_n.y > 0.85) {
 		if (u_has_albedo) {
-			base_alb *= texture(u_albedo_tex, uv_y).rgb;
+			base_alb *= textureGrad(u_albedo_tex, uv_y, duvy_dx, duvy_dy).rgb;
 		}
 		if (u_has_rough) {
-			tex_r = texture(u_rough_tex, uv_y).r;
+			tex_r = textureGrad(u_rough_tex, uv_y, duvy_dx, duvy_dy).r;
 		}
 		if (u_has_normal) {
-			tex_n = texture(u_normal_tex, uv_y).rgb;
+			tex_n = textureGrad(u_normal_tex, uv_y, duvy_dx, duvy_dy).rgb;
 		}
 	} else {
 		vec3 w_n = pow(raw_n, vec3(4.0));
 		w_n /= max(w_n.x + w_n.y + w_n.z, 0.0001);
-		vec2 uv_x = v_world_pos.zy * u_uv_scale;
-		vec2 uv_z = v_world_pos.xy * u_uv_scale;
 		if (u_has_albedo) {
-			vec3 tex_alb = texture(u_albedo_tex, uv_y).rgb * w_n.y
-				+ texture(u_albedo_tex, uv_x).rgb * w_n.x
-				+ texture(u_albedo_tex, uv_z).rgb * w_n.z;
+			vec3 tex_alb = textureGrad(u_albedo_tex, uv_y, duvy_dx, duvy_dy).rgb * w_n.y
+				+ textureGrad(u_albedo_tex, uv_x, duvx_dx, duvx_dy).rgb * w_n.x
+				+ textureGrad(u_albedo_tex, uv_z, duvz_dx, duvz_dy).rgb * w_n.z;
 			base_alb *= tex_alb;
 		}
 		if (u_has_rough) {
-			tex_r = texture(u_rough_tex, uv_y).r * w_n.y
-				+ texture(u_rough_tex, uv_x).r * w_n.x
-				+ texture(u_rough_tex, uv_z).r * w_n.z;
+			tex_r = textureGrad(u_rough_tex, uv_y, duvy_dx, duvy_dy).r * w_n.y
+				+ textureGrad(u_rough_tex, uv_x, duvx_dx, duvx_dy).r * w_n.x
+				+ textureGrad(u_rough_tex, uv_z, duvz_dx, duvz_dy).r * w_n.z;
 		}
 		if (u_has_normal) {
-			tex_n = texture(u_normal_tex, uv_y).rgb * w_n.y
-				+ texture(u_normal_tex, uv_x).rgb * w_n.x
-				+ texture(u_normal_tex, uv_z).rgb * w_n.z;
+			tex_n = textureGrad(u_normal_tex, uv_y, duvy_dx, duvy_dy).rgb * w_n.y
+				+ textureGrad(u_normal_tex, uv_x, duvx_dx, duvx_dy).rgb * w_n.x
+				+ textureGrad(u_normal_tex, uv_z, duvz_dx, duvz_dy).rgb * w_n.z;
 		}
 	}
-	// V4.0 Wave 1: Subtle +-6% world-space weathering variation so dry roads & plaza look naturally lived-in
-	float macro_n = value_noise(v_world_pos.xz * 0.045) * 0.65 + value_noise(v_world_pos.xz * 0.14 + vec2(9.7, -5.3)) * 0.35;
-	base_alb *= mix(0.94, 1.06, macro_n);
 
 	float dry_r = clamp(u_dry_roughness * mix(0.86, 1.06, tex_r), 0.78, 0.98);
-	float up_mask = smoothstep(0.65, 0.92, v_world_normal.y);
 	float wet = clamp(u_wetness, 0.0, 1.0);
 
-	// Procedural organic puddle mask (large drainage pools + fine micro-puddles on flat upward surfaces)
-	float puddle_mask = 0.0;
-	vec2 ripple_xy = vec2(0.0);
-	if (wet > 0.005 && up_mask > 0.01) {
-		float n_big = value_noise(v_world_pos.xz * 0.115);
-		float n_mid = value_noise(v_world_pos.xz * 0.31 + vec2(17.3, -9.2));
-		float n_fine = value_noise(v_world_pos.xz * 0.78 - vec2(4.1, 11.7));
-		float puddle_field = n_big * 0.56 + n_mid * 0.30 + n_fine * 0.14;
-		float thresh = mix(0.74, 0.42, wet);
-		puddle_mask = smoothstep(thresh, thresh + 0.16, puddle_field) * wet * up_mask;
+	// Fast dry-surface early-out: skips ALL value_noise(), puddle ripples, Fresnel & eval_lamp_reflection() ALU!
+	if (wet < 0.001) {
+		ALBEDO = base_alb;
+		NORMAL_MAP = normalize(tex_n * 2.0 - 1.0) * 0.5 + 0.5;
+		NORMAL_MAP_DEPTH = u_normal_scale;
+		ROUGHNESS = dry_r;
+		METALLIC = 0.0;
+		SPECULAR = 0.18;
+		EMISSION = vec3(0.0);
+	} else {
+		// Smoothly blended world-space damp weathering variation (zero pop across wet == 0.001)
+		float macro_n = value_noise(v_world_pos.xz * 0.045) * 0.65 + value_noise(v_world_pos.xz * 0.14 + vec2(9.7, -5.3)) * 0.35;
+		base_alb *= mix(1.0, mix(0.94, 1.06, macro_n), smoothstep(0.001, 0.08, wet));
 
-		// Expanding concentric raindrop ripples across puddles within 42m of camera!
-		if (u_rain_factor > 0.02 && puddle_mask > 0.04) {
-			vec3 cam_p = INV_VIEW_MATRIX[3].xyz;
-			float cdist = length(cam_p - v_world_pos);
-			if (cdist < 43.0) {
-				float r_fade = (1.0 - smoothstep(20.0, 42.0, cdist)) * u_rain_factor * puddle_mask;
-				vec2 r1 = puddle_ripple_layer(v_world_pos.xz, 0.85, 1.45, u_time);
-				vec2 r2 = puddle_ripple_layer(v_world_pos.xz + vec2(4.2, -3.1), 1.32, 1.82, u_time + 0.37);
-				ripple_xy = (r1 + r2 * 0.75) * (0.48 * r_fade);
+		float up_mask = smoothstep(0.65, 0.92, v_world_normal.y);
+
+		// Procedural organic puddle mask (large drainage pools + fine micro-puddles on flat upward surfaces)
+		float puddle_mask = 0.0;
+		vec2 ripple_xy = vec2(0.0);
+		if (wet > 0.005 && up_mask > 0.01) {
+			float n_big = value_noise(v_world_pos.xz * 0.115);
+			float n_mid = value_noise(v_world_pos.xz * 0.31 + vec2(17.3, -9.2));
+			float n_fine = value_noise(v_world_pos.xz * 0.78 - vec2(4.1, 11.7));
+			float puddle_field = n_big * 0.56 + n_mid * 0.30 + n_fine * 0.14;
+			float thresh = mix(0.74, 0.42, wet);
+			puddle_mask = smoothstep(thresh, thresh + 0.16, puddle_field) * wet * up_mask;
+
+			// Expanding concentric raindrop ripples across puddles within 42m of camera!
+			if (u_rain_factor > 0.02 && puddle_mask > 0.04) {
+				vec3 cam_p = INV_VIEW_MATRIX[3].xyz;
+				float cdist = length(cam_p - v_world_pos);
+				if (cdist < 43.0) {
+					float r_fade = (1.0 - smoothstep(20.0, 42.0, cdist)) * u_rain_factor * puddle_mask;
+					vec2 r1 = puddle_ripple_layer(v_world_pos.xz, 0.85, 1.45, u_time);
+					vec2 r2 = puddle_ripple_layer(v_world_pos.xz + vec2(4.2, -3.1), 1.32, 1.82, u_time + 0.37);
+					ripple_xy = (r1 + r2 * 0.75) * (0.48 * r_fade);
+				}
 			}
 		}
-	}
 
-	// Darken wet stone/asphalt naturally (~25% darker when soaked, ~32% inside deep puddles)
-	float darken = mix(1.0, 0.75, wet * (0.65 + 0.35 * up_mask)) * mix(1.0, 0.88, puddle_mask);
-	vec3 final_alb = base_alb * darken;
+		// Darken wet stone/asphalt naturally (~25% darker when soaked, ~32% inside deep puddles)
+		float darken = mix(1.0, 0.75, wet * (0.65 + 0.35 * up_mask)) * mix(1.0, 0.88, puddle_mask);
+		vec3 final_alb = base_alb * darken;
 
-	// Smooth roughness drop: 0.78 dry -> 0.12 wet sheen -> 0.055 mirror puddle water!
-	float wet_film_r = mix(dry_r, u_wet_roughness, wet * (0.55 + 0.45 * up_mask));
-	float final_rough = mix(wet_film_r, 0.055, puddle_mask);
+		// Smooth roughness drop: 0.78 dry -> 0.12 wet sheen -> 0.055 mirror puddle water!
+		float wet_film_r = mix(dry_r, u_wet_roughness, wet * (0.55 + 0.45 * up_mask));
+		float final_rough = mix(wet_film_r, 0.055, puddle_mask);
 
-	// Flatten stone bump inside water puddles while superimposing crisp raindrop ripples!
-	vec3 base_n_ts = tex_n * 2.0 - 1.0;
-	vec3 flat_n_ts = normalize(vec3(ripple_xy, 1.0));
-	vec3 merged_n_ts = normalize(mix(base_n_ts, flat_n_ts, clamp(puddle_mask * 0.90 + wet * 0.22 * up_mask, 0.0, 0.96)));
-	NORMAL_MAP = merged_n_ts * 0.5 + 0.5;
-	NORMAL_MAP_DEPTH = mix(u_normal_scale, mix(0.28, 0.85, clamp(length(ripple_xy) * 2.5, 0.0, 1.0)), puddle_mask);
+		// Flatten stone bump inside water puddles while superimposing crisp raindrop ripples!
+		vec3 base_n_ts = tex_n * 2.0 - 1.0;
+		vec3 flat_n_ts = normalize(vec3(ripple_xy, 1.0));
+		vec3 merged_n_ts = normalize(mix(base_n_ts, flat_n_ts, clamp(puddle_mask * 0.90 + wet * 0.22 * up_mask, 0.0, 0.96)));
+		NORMAL_MAP = merged_n_ts * 0.5 + 0.5;
+		NORMAL_MAP_DEPTH = mix(u_normal_scale, mix(0.28, 0.85, clamp(length(ripple_xy) * 2.5, 0.0, 1.0)), puddle_mask);
 
-	// Grazing Fresnel sky + glistening night streetlamp & building-window reflections!
-	vec3 wet_emit = vec3(0.0);
-	if (wet > 0.01 && up_mask > 0.05) {
-		vec3 cam_pos = INV_VIEW_MATRIX[3].xyz;
-		vec3 w_view = normalize(cam_pos - v_world_pos);
-		vec3 refl_n = normalize(vec3(ripple_xy.x * 0.55, 1.0, ripple_xy.y * 0.55));
-		float ndotv = clamp(dot(refl_n, w_view), 0.0, 1.0);
-		float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 3.6);
-		float gloss_w = mix(0.32, 1.0, puddle_mask) * wet * up_mask;
+		// Grazing Fresnel sky + glistening night streetlamp & building-window reflections!
+		vec3 wet_emit = vec3(0.0);
+		if (wet > 0.01 && up_mask > 0.05) {
+			vec3 cam_pos = INV_VIEW_MATRIX[3].xyz;
+			vec3 w_view = normalize(cam_pos - v_world_pos);
+			vec3 refl_n = normalize(vec3(ripple_xy.x * 0.55, 1.0, ripple_xy.y * 0.55));
+			float ndotv = clamp(dot(refl_n, w_view), 0.0, 1.0);
+			float fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 3.6);
+			float gloss_w = mix(0.32, 1.0, puddle_mask) * wet * up_mask;
 
-		// Sky mirror reflection (day overcast sheen + sunset gold + twilight blue)
-		vec3 sky_r = mix(u_zenith_color, u_horizon_color, pow(1.0 - ndotv, 1.5));
-		float day_r_scale = mix(0.58, 0.24, u_night_factor);
-		final_alb = mix(final_alb, sky_r * 0.85, clamp(fresnel * gloss_w * day_r_scale, 0.0, 0.62));
-		wet_emit += sky_r * fresnel * gloss_w * mix(0.16, 0.28, puddle_mask) * (1.0 - u_night_factor * 0.45);
+			// Sky mirror reflection (day overcast sheen + sunset gold + twilight blue)
+			vec3 sky_r = mix(u_zenith_color, u_horizon_color, pow(1.0 - ndotv, 1.5));
+			float day_r_scale = mix(0.58, 0.24, u_night_factor);
+			final_alb = mix(final_alb, sky_r * 0.85, clamp(fresnel * gloss_w * day_r_scale, 0.0, 0.62));
+			wet_emit += sky_r * fresnel * gloss_w * mix(0.16, 0.28, puddle_mask) * (1.0 - u_night_factor * 0.45);
 
-		// Crisp sun specular sheen on wet daytime puddles
-		vec3 sun_d = normalize(u_sun_dir);
-		vec3 half_v = normalize(w_view + sun_d);
-		float sun_spec = pow(max(dot(refl_n, half_v), 0.0), mix(24.0, 96.0, puddle_mask));
-		wet_emit += u_sun_color * sun_spec * gloss_w * 0.35 * (1.0 - u_night_factor);
+			// Crisp sun specular sheen on wet daytime puddles
+			vec3 sun_d = normalize(u_sun_dir);
+			vec3 half_v = normalize(w_view + sun_d);
+			float sun_spec = pow(max(dot(refl_n, half_v), 0.0), mix(24.0, 96.0, puddle_mask));
+			wet_emit += u_sun_color * sun_spec * gloss_w * 0.35 * (1.0 - u_night_factor);
 
 			// Sparkling warm golden night streetlamp & building window reflections on wet roads/plaza!
 			if (u_night_factor > 0.05) {
@@ -250,11 +269,12 @@ void fragment() {
 				vec3 night_sky_glint = vec3(0.10, 0.18, 0.34) * fresnel * gloss_w * 0.36;
 				wet_emit += (lamp_refl * 0.88 + night_sky_glint) * u_night_factor;
 			}
-	}
+		}
 
-	ALBEDO = final_alb;
-	ROUGHNESS = final_rough;
-	METALLIC = mix(0.0, 0.10, puddle_mask);
-	SPECULAR = mix(0.18, 0.85, wet * up_mask);
-	EMISSION = wet_emit;
+		ALBEDO = final_alb;
+		ROUGHNESS = final_rough;
+		METALLIC = mix(0.0, 0.10, puddle_mask);
+		SPECULAR = mix(0.18, 0.85, wet * up_mask);
+		EMISSION = wet_emit;
+	}
 }

@@ -28,12 +28,32 @@ class DefenseRadarCanvas extends Control:
 	signal s400_target_tapped()
 	signal s400_friendly_tapped(aircraft_name: String)
 
+	const RANGE_RINGS_M: PackedFloat32Array = [500.0, 1000.0, 1500.0, 2000.0]
+	const OFFSHORE_MARKS: Array = [
+		[Vector2(-720.0, -1650.0), 86.0, Color(0.18, 0.50, 0.30, 0.72), "Song Tử Tây"],
+		[Vector2(1320.0, 340.0), 74.0, Color(0.18, 0.50, 0.30, 0.72), "Sinh Tồn"],
+		[Vector2(-1350.0, -280.0), 80.0, Color(0.18, 0.50, 0.30, 0.72), "Nam Yết"],
+		[Vector2(1555.0, 1305.0), 34.0, Color(1.0, 0.80, 0.28, 0.85), "DK1/15"],
+		[Vector2(220.0, 2620.0), 42.0, Color(1.0, 0.62, 0.20, 0.90), "ĐẠI HÙNG-TS"],
+		[Vector2(550.0, 2710.0), 34.0, Color(1.0, 0.78, 0.28, 0.88), "FSO Trường Sa-01"],
+	]
+	const S400_SITE_DEFS: Array = [
+		["s400_nw", Vector2(-221.0, -280.0), "S-400 TB"],
+		["s400_ne", Vector2(221.0, -278.0), "S-400 ĐB"],
+	]
+
 	var radar_mode: String = "bastion" # "bastion" | "s400"
 	var simulator: MissileDefenseSimulator = null
 	var perf_hud: Node = null
 	var pan_world: Vector2 = Vector2(360.0, -180.0)
 	var zoom_px_per_m: float = 0.14
 	var sweep_ang: float = 0.0
+	var cached_snap: Dictionary = {}
+	var cached_hq179_pos: Vector2 = Vector2(433.0, 65.0)
+	var cached_csb_pos: Vector2 = Vector2(236.5, 58.0)
+	var cached_kilo_pos: Vector2 = Vector2(68.0, 16.5)
+	var cached_psv_pos: Vector2 = Vector2(391.5, 72.0)
+	var has_cached_snap: bool = false
 
 	var _touches: Dictionary = {} # touch_index -> Vector2
 	var _prev_pinch_dist: float = 0.0
@@ -240,7 +260,7 @@ class DefenseRadarCanvas extends Control:
 
 		draw_rect(Rect2(Vector2.ZERO, size), bg_col, true)
 
-		var snap := simulator.get_radar_snapshot() if (simulator != null and is_instance_valid(simulator)) else {}
+		var snap: Dictionary = cached_snap if has_cached_snap else (simulator.get_radar_snapshot() if (simulator != null and is_instance_valid(simulator)) else {})
 		var sel_s400 := str(snap.get("selected_s400_site", "s400_nw"))
 		var origin_xz := Vector2(169.0, -134.0)
 		if is_s400:
@@ -248,7 +268,7 @@ class DefenseRadarCanvas extends Control:
 		var origin_sc := _world_to_screen(origin_xz.x, origin_xz.y)
 
 		# 1. Concentric Tactical Range Rings (500m, 1000m, 1500m, 2000m) + Cardinal Crosshairs
-		for r_m: float in [500.0, 1000.0, 1500.0, 2000.0]:
+		for r_m: float in RANGE_RINGS_M:
 			var r_px := r_m * zoom_px_per_m
 			draw_arc(origin_sc, r_px, 0.0, TAU, 48, ring_col, 1.1, true)
 			if font != null and r_px > 26.0:
@@ -290,15 +310,7 @@ class DefenseRadarCanvas extends Control:
 		var rwy_b := _world_to_screen(170.0, -326.0)
 		draw_line(rwy_a, rwy_b, Color(0.84, 0.90, 0.94, 0.72), maxf(2.0, 12.0 * zoom_px_per_m))
 
-		var offshore_marks := [
-			[Vector2(-720.0, -1650.0), 86.0, Color(0.18, 0.50, 0.30, 0.72), "Song Tử Tây"],
-			[Vector2(1320.0, 340.0), 74.0, Color(0.18, 0.50, 0.30, 0.72), "Sinh Tồn"],
-			[Vector2(-1350.0, -280.0), 80.0, Color(0.18, 0.50, 0.30, 0.72), "Nam Yết"],
-			[Vector2(1555.0, 1305.0), 34.0, Color(1.0, 0.80, 0.28, 0.85), "DK1/15"],
-			[Vector2(220.0, 2620.0), 42.0, Color(1.0, 0.62, 0.20, 0.90), "ĐẠI HÙNG-TS"],
-			[Vector2(550.0, 2710.0), 34.0, Color(1.0, 0.78, 0.28, 0.88), "FSO Trường Sa-01"],
-		]
-		for om in offshore_marks:
+		for om in OFFSHORE_MARKS:
 			var op: Vector2 = om[0]
 			var sp := _world_to_screen(op.x, op.y)
 			if Rect2(Vector2(-24.0, -24.0), size + Vector2(48.0, 48.0)).has_point(sp):
@@ -309,29 +321,15 @@ class DefenseRadarCanvas extends Control:
 
 		# 5. Friendly Surface Fleet (Bastion-P mode) OR Friendly Green IFF Aircraft (S-400 mode)
 		if not is_s400:
-			var fleet := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
-			var hq179_v: Variant = fleet.get("hq179_pos", Vector2(433.0, 65.0))
-			var hq179_p := hq179_v as Vector2 if hq179_v is Vector2 else Vector2(433.0, 65.0)
-			var csb_v: Variant = fleet.get("csb8002_pos", Vector2(236.5, 58.0))
-			var csb_p := csb_v as Vector2 if csb_v is Vector2 else Vector2(236.5, 58.0)
-			var kilo_p := GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
-			var psv_p := Vector2(391.5, 72.0)
-			var tree := get_tree()
-			if tree != null:
-				var psv_node := tree.get_first_node_in_group("psv_supply_vessel") as Node3D
-				if psv_node != null and is_instance_valid(psv_node):
-					psv_p = Vector2(psv_node.global_position.x, psv_node.global_position.z)
-			for ship_u in [
-				["HQ-179", hq179_p, Color(0.42, 0.96, 0.56)],
-				["CSB 8002", csb_p, Color(0.36, 0.92, 1.0)],
-				["Kilo 636", kilo_p, Color(0.28, 0.96, 0.78)],
-				["PSV-09", psv_p, Color(1.0, 0.76, 0.36)],
-			]:
-				var sp := _world_to_screen((ship_u[1] as Vector2).x, (ship_u[1] as Vector2).y)
+			for ship_i: int in range(4):
+				var s_lbl: String = "HQ-179" if ship_i == 0 else ("CSB 8002" if ship_i == 1 else ("Kilo 636" if ship_i == 2 else "PSV-09"))
+				var s_pos: Vector2 = cached_hq179_pos if ship_i == 0 else (cached_csb_pos if ship_i == 1 else (cached_kilo_pos if ship_i == 2 else cached_psv_pos))
+				var s_col: Color = Color(0.42, 0.96, 0.56) if ship_i == 0 else (Color(0.36, 0.92, 1.0) if ship_i == 1 else (Color(0.28, 0.96, 0.78) if ship_i == 2 else Color(1.0, 0.76, 0.36)))
+				var sp := _world_to_screen(s_pos.x, s_pos.y)
 				if Rect2(Vector2.ZERO, size).has_point(sp):
-					draw_circle(sp, 4.2, ship_u[2])
+					draw_circle(sp, 4.2, s_col)
 					if font != null:
-						draw_string(font, sp + Vector2(6.0, 4.0), str(ship_u[0]), HORIZONTAL_ALIGNMENT_LEFT, 76.0, 12, ship_u[2])
+						draw_string(font, sp + Vector2(6.0, 4.0), s_lbl, HORIZONTAL_ALIGNMENT_LEFT, 76.0, 12, s_col)
 
 			# Bastion-P SE Battery Site Marker
 			var bat_sc := _world_to_screen(169.0, -134.0)
@@ -368,10 +366,7 @@ class DefenseRadarCanvas extends Control:
 				draw_line(tsc + Vector2(0.0, 6.0), tsc + Vector2(0.0, 17.0), Color(1.0, 0.88, 0.32), 1.6)
 		else:
 			# S-400 NW & NE Battery Site Markers
-			for site_def in [
-				["s400_nw", Vector2(-221.0, -280.0), "S-400 TB"],
-				["s400_ne", Vector2(221.0, -278.0), "S-400 ĐB"],
-			]:
+			for site_def in S400_SITE_DEFS:
 				var sid: String = str(site_def[0])
 				var sp_w: Vector2 = site_def[1] as Vector2
 				var ssc := _world_to_screen(sp_w.x, sp_w.y)
@@ -503,7 +498,10 @@ var _style_btn_pressed: StyleBoxFlat = null
 var _style_glass_bar: StyleBoxFlat = null
 
 var _ui_refresh_accum: float = 0.0
+var _radar_redraw_accum: float = 0.0
 var _iff_notice_timer: float = 0.0
+var _cached_psv_node: Node3D = null
+var _psv_lookup_accum: float = 0.0
 
 
 func _ready() -> void:
@@ -535,6 +533,7 @@ func _exit_tree() -> void:
 	_sim = null
 	_exploration_hud = null
 	_perf_hud = null
+	_cached_psv_node = null
 
 
 func set_exploration_hud(hud: Node) -> void:
@@ -699,8 +698,11 @@ func _process(delta: float) -> void:
 			_lbl_s400_iff_notice.text = "IFF Xanh: Bảo vệ tuyệt đối UAV-01, CASA-212, EC-225 & VN-8618"
 			_lbl_s400_iff_notice.add_theme_color_override("font_color", Color(0.42, 0.96, 0.68))
 	if is_console_open() and _radar_canvas != null:
-		_radar_canvas.sweep_ang = fmod(_radar_canvas.sweep_ang + delta * 1.45, TAU)
-		_radar_canvas.queue_redraw()
+		_radar_redraw_accum += delta
+		if _radar_redraw_accum >= 0.066:
+			_radar_canvas.sweep_ang = fmod(_radar_canvas.sweep_ang + _radar_redraw_accum * 1.45, TAU)
+			_radar_redraw_accum = 0.0
+			_radar_canvas.queue_redraw()
 	_ui_refresh_accum += delta
 	if _ui_refresh_accum >= 0.10:
 		_ui_refresh_accum = 0.0
@@ -1299,11 +1301,44 @@ func _apply_mode_visibility() -> void:
 		_s400_controls_vb.visible = (_mode == "console_s400")
 
 
+func _set_btn_style_cached(btn: Button, st: StyleBox) -> void:
+	if btn == null or btn.get_theme_stylebox("normal") == st:
+		return
+	btn.add_theme_stylebox_override("normal", st)
+	btn.add_theme_stylebox_override("hover", st)
+
+
+func _refresh_radar_cache(snap: Dictionary) -> void:
+	if _radar_canvas == null:
+		return
+	_radar_canvas.cached_snap = snap
+	_radar_canvas.has_cached_snap = true
+	if _mode == "console_bastion":
+		var fleet := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+		var hq179_v: Variant = fleet.get("hq179_pos", Vector2(433.0, 65.0))
+		_radar_canvas.cached_hq179_pos = hq179_v as Vector2 if hq179_v is Vector2 else Vector2(433.0, 65.0)
+		var csb_v: Variant = fleet.get("csb8002_pos", Vector2(236.5, 58.0))
+		_radar_canvas.cached_csb_pos = csb_v as Vector2 if csb_v is Vector2 else Vector2(236.5, 58.0)
+		_radar_canvas.cached_kilo_pos = GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
+		if _cached_psv_node == null or not is_instance_valid(_cached_psv_node):
+			_psv_lookup_accum += 0.10
+			if _psv_lookup_accum >= 1.0:
+				_psv_lookup_accum = 0.0
+				var tree := get_tree()
+				if tree != null:
+					_cached_psv_node = tree.get_first_node_in_group("psv_supply_vessel") as Node3D
+		if _cached_psv_node != null and is_instance_valid(_cached_psv_node):
+			_radar_canvas.cached_psv_pos = Vector2(_cached_psv_node.global_position.x, _cached_psv_node.global_position.z)
+		else:
+			_radar_canvas.cached_psv_pos = Vector2(391.5, 72.0)
+
+
 func _refresh_ui_state() -> void:
 	if _sim == null or not is_instance_valid(_sim):
 		return
 	var tel := _sim.get_telemetry_snapshot()
 	var snap := _sim.get_radar_snapshot()
+	_refresh_radar_cache(snap)
 
 	if _mode == "console_bastion":
 		var elev := float(tel.get("elev_bastion", 0.0))
@@ -1311,7 +1346,7 @@ func _refresh_ui_state() -> void:
 		var ready := elev >= 88.5
 		var elev_req := _is_site_elev_requested("bastion_se")
 		if _ico_header != null:
-			_ico_header.texture = UIIcons.get_icon("missile", Color(1.0, 0.78, 0.32))
+			UIIcons.set_icon_rect(_ico_header, "missile", Color(1.0, 0.78, 0.32))
 		if _lbl_header_title != null:
 			_lbl_header_title.text = "K-300P BASTION-P" if _is_narrow_safe else "BẢNG ĐIỀU KHIỂN HỎA LỰC K-300P BASTION-P"
 		if _lbl_header_status != null:
@@ -1328,8 +1363,7 @@ func _refresh_ui_state() -> void:
 			else:
 				_btn_bastion_elev.text = "Nâng Bệ 90°"
 			var st := _style_btn_active if ready else (_style_btn_gold if elev_req else _style_btn)
-			_btn_bastion_elev.add_theme_stylebox_override("normal", st)
-			_btn_bastion_elev.add_theme_stylebox_override("hover", st)
+			_set_btn_style_cached(_btn_bastion_elev, st)
 		if _lbl_bastion_target != null:
 			if bool(snap.get("bastion_locked", false)):
 				var txz: Vector2 = snap["bastion_lock_xz"] as Vector2
@@ -1348,7 +1382,7 @@ func _refresh_ui_state() -> void:
 		var ready := elev >= 88.5
 		var elev_req := _is_site_elev_requested(sel_site)
 		if _ico_header != null:
-			_ico_header.texture = UIIcons.get_icon("radar", Color(0.36, 0.98, 0.66))
+			UIIcons.set_icon_rect(_ico_header, "radar", Color(0.36, 0.98, 0.66))
 		if _lbl_header_title != null:
 			_lbl_header_title.text = "S-400 PHÒNG KHÔNG" if _is_narrow_safe else "PHÒNG KHÔNG S-400 (RADAR 91N6E / 92N6E)"
 		if _lbl_header_status != null:
@@ -1359,10 +1393,8 @@ func _refresh_ui_state() -> void:
 		if _btn_s400_nw != null and _btn_s400_ne != null:
 			var nw_st := _style_btn_active if sel_site == "s400_nw" else _style_btn
 			var ne_st := _style_btn_active if sel_site == "s400_ne" else _style_btn
-			_btn_s400_nw.add_theme_stylebox_override("normal", nw_st)
-			_btn_s400_nw.add_theme_stylebox_override("hover", nw_st)
-			_btn_s400_ne.add_theme_stylebox_override("normal", ne_st)
-			_btn_s400_ne.add_theme_stylebox_override("hover", ne_st)
+			_set_btn_style_cached(_btn_s400_nw, nw_st)
+			_set_btn_style_cached(_btn_s400_ne, ne_st)
 		if _btn_s400_elev != null:
 			if ready:
 				_btn_s400_elev.text = "Hạ Bệ (90°)" if _is_narrow_safe else "Bệ Đã Nâng 90° (Hạ Bệ)"
@@ -1373,8 +1405,7 @@ func _refresh_ui_state() -> void:
 			else:
 				_btn_s400_elev.text = "Nâng Bệ 90°"
 			var est := _style_btn_active if ready else (_style_btn_gold if elev_req else _style_btn)
-			_btn_s400_elev.add_theme_stylebox_override("normal", est)
-			_btn_s400_elev.add_theme_stylebox_override("hover", est)
+			_set_btn_style_cached(_btn_s400_elev, est)
 		if _lbl_s400_target != null:
 			if bool(snap.get("drone_active", false)) and int(snap.get("drone_state", 0)) == MissileDefenseSimulator.DroneState.FLYING:
 				var dp: Vector3 = snap["drone_pos"] as Vector3
@@ -1415,8 +1446,7 @@ func _update_cam_button_highlights(active_cam: int) -> void:
 		var btn: Button = _cam_btns[cid] as Button
 		if btn != null:
 			var st := _style_btn_active if cid == active_cam else _style_btn
-			btn.add_theme_stylebox_override("normal", st)
-			btn.add_theme_stylebox_override("hover", st)
+			_set_btn_style_cached(btn, st)
 
 
 # ==============================================================================

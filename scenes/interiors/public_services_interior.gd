@@ -156,133 +156,16 @@ var _ecg_tex: ImageTexture = null
 var _ecg_mat: StandardMaterial3D = null
 var _ecg_accum: float = 0.0
 
-# Throttled live SubViewport entries (used by mainland_terminal LED): { "vp", "canvas", "interval", "accum", "mode", "init_left" }
-var _dyn_viewports: Array[Dictionary] = []
-
-
-# ==============================================================================
-# INNER CLASS: Live Mainland Port HQ-571 & C-295M LED Board (640x320 @ 4 Hz)
-# ==============================================================================
-class FerryLEDBoardCanvas extends Control:
-	var clock_str: String = "06:45"
-	var weather_vi: String = "Biển lặng"
-	var time_hours: float = 6.75
-	var blink_on: bool = true
-	var c295_schedule: String = "07:30 / 14:30"
-	var c295_stand: String = "STAND-1"
-	var c295_status: String = "SẴN SÀNG"
-	var c295_phase_short: String = "Đậu Sân Đỗ S1"
-	var c295_color_tag: String = "green"
-	var c295_medevac: bool = false
-	var rwy_status_str: String = "TRỐNG"
-	var airspace_mode_str: String = "DÂN SỰ - QS"
-	var metar_wind_str: String = "GIÓ 065/09KT"
-	var rwy_busy_or_hold: bool = false
-
-	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		var font := ThemeDB.fallback_font
-		if font == null:
-			return
-
-		draw_rect(Rect2(0.0, 0.0, w, h), Color(0.03, 0.05, 0.09), true)
-		draw_rect(Rect2(0.0, 0.0, w, 52.0), Color(0.07, 0.18, 0.38), true)
-		draw_rect(Rect2(0.0, 52.0, w, 3.0), Color(0.98, 0.78, 0.18), true)
-
-		draw_string(font, Vector2(16.0, 35.0), "CẢNG ĐẤT LIỀN · HQ-571 & C-295M", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0, 0.92, 0.35))
-		draw_string(font, Vector2(w - 104.0, 36.0), clock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color(0.32, 1.0, 0.62))
-
-		var am_status := "CHỜ CẬP BẾN"
-		var am_col := Color(0.55, 0.85, 1.0)
-		if time_hours >= 7.833 and time_hours < 8.50:
-			am_status = "ĐANG VÀO CẢNG" if blink_on else "TIẾP CẬN CẦU"
-			am_col = Color(1.0, 0.84, 0.22)
-		elif time_hours >= 8.50 and time_hours <= 11.50:
-			am_status = "ĐÃ CẬP CẦU CẢNG"
-			am_col = Color(0.22, 1.0, 0.48)
-		elif time_hours > 11.50 and time_hours <= 12.25:
-			am_status = "ĐANG RỜI CẢNG"
-			am_col = Color(1.0, 0.54, 0.24)
-		elif time_hours > 12.25:
-			am_status = "ĐÃ HOÀN THÀNH"
-			am_col = Color(0.56, 0.64, 0.72)
-
-		var pm_status := "CHỜ CẬP BẾN"
-		var pm_col := Color(0.55, 0.85, 1.0)
-		if time_hours >= 14.333 and time_hours < 15.00:
-			pm_status = "ĐANG VÀO CẢNG" if blink_on else "TIẾP CẬN CẦU"
-			pm_col = Color(1.0, 0.84, 0.22)
-		elif time_hours >= 15.00 and time_hours <= 18.00:
-			pm_status = "ĐÃ CẬP CẦU CẢNG"
-			pm_col = Color(0.22, 1.0, 0.48)
-		elif time_hours > 18.00 and time_hours <= 18.75:
-			pm_status = "ĐANG RỜI CẢNG"
-			pm_col = Color(1.0, 0.54, 0.24)
-		elif time_hours > 18.75:
-			pm_status = "ĐÃ HOÀN THÀNH"
-			pm_col = Color(0.56, 0.64, 0.72)
-
-		var c295_col := Color(0.26, 1.0, 0.54)
-		if c295_color_tag == "red":
-			c295_col = Color(1.0, 0.34, 0.28) if blink_on else Color(1.0, 0.78, 0.26)
-		elif c295_color_tag == "amber":
-			c295_col = Color(1.0, 0.84, 0.24)
-		elif c295_color_tag == "cyan":
-			c295_col = Color(0.36, 0.94, 1.0)
-
-		draw_string(font, Vector2(22.0, 74.0), "CHUYẾN / TÀU BAY", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.68, 0.80, 0.94))
-		draw_string(font, Vector2(186.0, 74.0), "LỊCH / TỐC ĐỘ", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.68, 0.80, 0.94))
-		draw_string(font, Vector2(326.0, 74.0), "TUYẾN / VỊ TRÍ", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.68, 0.80, 0.94))
-		draw_string(font, Vector2(456.0, 74.0), "TRẠNG THÁI", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.68, 0.80, 0.94))
-		draw_line(Vector2(18.0, 82.0), Vector2(w - 18.0, 82.0), Color(0.22, 0.36, 0.52), 2.0)
-
-		# Row 1: HQ-571 Morning Ferry
-		draw_rect(Rect2(16.0, 88.0, w - 32.0, 46.0), Color(0.06, 0.10, 0.16), true)
-		draw_string(font, Vector2(24.0, 118.0), "HQ-571A", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.94, 0.62))
-		draw_string(font, Vector2(186.0, 118.0), "08:30 - 11:30", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.95, 0.98, 1.0))
-		draw_string(font, Vector2(326.0, 118.0), "CAM RANH", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.78, 0.92, 1.0))
-		draw_string(font, Vector2(456.0, 118.0), am_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, am_col)
-
-		# Row 2: HQ-571 Afternoon Ferry
-		draw_rect(Rect2(16.0, 140.0, w - 32.0, 46.0), Color(0.06, 0.10, 0.16), true)
-		draw_string(font, Vector2(24.0, 170.0), "HQ-571B", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.94, 0.62))
-		draw_string(font, Vector2(186.0, 170.0), "15:00 - 18:00", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.95, 0.98, 1.0))
-		draw_string(font, Vector2(326.0, 170.0), "ĐẤT LIỀN", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.78, 0.92, 1.0))
-		draw_string(font, Vector2(456.0, 170.0), pm_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, pm_col)
-
-		# Row 3: Live C-295M 8901 Airlift & MEDEVAC Flight (synced from AirfieldATCController)
-		var row3_bg := Color(0.18, 0.06, 0.08) if c295_medevac else Color(0.05, 0.13, 0.21)
-		var row3_accent := Color(1.0, 0.32, 0.26) if c295_medevac else Color(0.32, 0.90, 1.0)
-		draw_rect(Rect2(16.0, 192.0, w - 32.0, 46.0), row3_bg, true)
-		draw_rect(Rect2(16.0, 192.0, 5.0, 46.0), row3_accent, true)
-		draw_string(font, Vector2(28.0, 222.0), "C-295M 8901", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.44) if c295_medevac else Color(0.42, 0.94, 1.0))
-		draw_string(font, Vector2(186.0, 222.0), c295_schedule, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95, 0.98, 1.0))
-		draw_string(font, Vector2(326.0, 222.0), c295_stand, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.78, 0.94, 1.0))
-		draw_string(font, Vector2(456.0, 222.0), c295_status, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, c295_col)
-
-		# Row 4: Live Airfield Runway 09/27 & METAR Strip (synced from AirfieldATCController)
-		draw_rect(Rect2(16.0, 244.0, w - 32.0, 30.0), Color(0.04, 0.09, 0.15), true)
-		var rwy_dot_col := Color(1.0, 0.68, 0.20) if rwy_busy_or_hold else Color(0.24, 0.98, 0.52)
-		if airspace_mode_str == "HOÃN BÃO":
-			rwy_dot_col = Color(1.0, 0.28, 0.24) if blink_on else Color(0.55, 0.14, 0.12)
-		draw_circle(Vector2(28.0, 259.0), 4.5, rwy_dot_col)
-		var rwy_line := "SÂN BAY 09/27: %s · %s · %s" % [rwy_status_str, airspace_mode_str, metar_wind_str]
-		draw_string(font, Vector2(40.0, 264.0), rwy_line, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.84, 0.95, 1.0))
-
-		# Footer Bar
-		draw_rect(Rect2(0.0, h - 40.0, w, 40.0), Color(0.08, 0.14, 0.24), true)
-		var dot_col := Color(0.24, 1.0, 0.48) if blink_on else Color(0.12, 0.45, 0.24)
-		draw_circle(Vector2(26.0, h - 20.0), 5.5, dot_col)
-		draw_string(
-			font,
-			Vector2(42.0, h - 14.0),
-			"Bưu cục Đất Liền · " + weather_vi + " · C-295M: " + c295_phase_short,
-			HORIZONTAL_ALIGNMENT_LEFT,
-			-1,
-			15,
-			Color(0.88, 0.95, 1.0)
-		)
+# Pure CPU ImageTexture Live 512x256 Mainland Port HQ-571 & C-295M LED Board (0 SubViewport -> -13 MB VRAM!)
+const FERRY_LED_W: int = 512
+const FERRY_LED_H: int = 256
+const FERRY_LED_INTERVAL: float = 0.35 # ~3 Hz live schedule & ATC board update
+var _ferry_led_bg: Image = null
+var _ferry_led_img: Image = null
+var _ferry_led_tex: ImageTexture = null
+var _ferry_led_mat: StandardMaterial3D = null
+var _ferry_led_accum: float = 0.0
+var _live_feed_paused: bool = false
 
 
 # ==============================================================================
@@ -295,6 +178,16 @@ func _ready() -> void:
 	if _ecg_tex != null:
 		_render_ecg_live()
 	_refresh_all_viewports(true)
+
+
+func set_live_feed_paused(paused: bool) -> void:
+	if _live_feed_paused == paused:
+		return
+	_live_feed_paused = paused
+	if not paused and is_inside_tree():
+		_ecg_accum = 0.0
+		_ferry_led_accum = 0.0
+		_refresh_all_viewports(true)
 
 
 func _exit_tree() -> void:
@@ -315,15 +208,6 @@ func _exit_tree() -> void:
 
 
 func _release_owned_resources() -> void:
-	for entry: Dictionary in _dyn_viewports:
-		var vp_v: Variant = entry.get("vp", null)
-		if vp_v is SubViewport and is_instance_valid(vp_v):
-			(vp_v as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
-		var mat_v: Variant = entry.get("mat", null)
-		if mat_v is StandardMaterial3D:
-			(mat_v as StandardMaterial3D).albedo_texture = null
-	_dyn_viewports.clear()
-
 	for smi: MeshInstance3D in _owned_screen_meshes:
 		if smi != null and is_instance_valid(smi):
 			smi.material_override = null
@@ -337,6 +221,9 @@ func _release_owned_resources() -> void:
 	if _ecg_mat != null:
 		_ecg_mat.albedo_texture = null
 		_ecg_mat.emission_texture = null
+	if _ferry_led_mat != null:
+		_ferry_led_mat.albedo_texture = null
+		_ferry_led_mat.emission_texture = null
 	for mat: Material in _owned_materials:
 		if mat is StandardMaterial3D:
 			var sm := mat as StandardMaterial3D
@@ -359,6 +246,11 @@ func _release_owned_resources() -> void:
 	_ecg_tex = null
 	_ecg_mat = null
 	_ecg_accum = 0.0
+	_ferry_led_bg = null
+	_ferry_led_img = null
+	_ferry_led_tex = null
+	_ferry_led_mat = null
+	_ferry_led_accum = 0.0
 
 
 func _resolve_world_service_refs() -> void:
@@ -402,34 +294,18 @@ func _process(delta: float) -> void:
 		node.scale = Vector3(maxf(sc, 0.05), maxf(sc * 1.25, 0.05), maxf(sc, 0.05))
 
 	# Live CPU ImageTexture 512x320 ECG Monitor (~8 Hz, 0 SubViewport, 0 per-frame allocations!)
-	if _ecg_tex != null and _ecg_img != null and _ecg_bg != null:
+	if not _live_feed_paused and _ecg_tex != null and _ecg_img != null and _ecg_bg != null:
 		_ecg_accum += delta
 		if _ecg_accum >= ECG_UPDATE_INTERVAL:
 			_ecg_accum = 0.0
 			_render_ecg_live()
 
-	# Throttled live SubViewport redraws (~4 Hz HQ-571 & C-295M LED in mainland_terminal)
-	for entry: Dictionary in _dyn_viewports:
-		var vp: SubViewport = entry["vp"]
-		var canvas: Control = entry["canvas"]
-		if not is_instance_valid(vp) or not is_instance_valid(canvas):
-			continue
-		var init_left: int = int(entry["init_left"])
-		var interval: float = float(entry["interval"])
-		if init_left > 0:
-			entry["init_left"] = init_left - 1
-			_sync_viewport_entry(entry)
-			canvas.queue_redraw()
-			vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-		elif interval > 0.0:
-			var acc: float = float(entry["accum"]) + delta
-			if acc >= interval:
-				entry["accum"] = 0.0
-				_sync_viewport_entry(entry)
-				canvas.queue_redraw()
-				vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-			else:
-				entry["accum"] = acc
+	# Live CPU ImageTexture 512x256 Mainland Port HQ-571 & C-295M LED Board (~3 Hz, 0 SubViewport!)
+	if not _live_feed_paused and _ferry_led_tex != null and _ferry_led_img != null and _ferry_led_bg != null:
+		_ferry_led_accum += delta
+		if _ferry_led_accum >= FERRY_LED_INTERVAL:
+			_ferry_led_accum = 0.0
+			_render_ferry_led_live()
 
 
 func get_building_id() -> String:
@@ -700,32 +576,63 @@ func _build_current_variant() -> void:
 		_refresh_all_viewports(true)
 
 
-func _sync_viewport_entry(entry: Dictionary) -> void:
-	var mode: String = String(entry["mode"])
-	var canvas: Control = entry["canvas"]
-	if mode == "ferry":
-		var led := canvas as FerryLEDBoardCanvas
-		if led != null:
-			_resolve_world_service_refs()
-			led.blink_on = int(floor(_anim_time * 2.0)) % 2 == 0
-			if _game_state != null:
-				led.time_hours = float(_game_state.time_of_day)
-				led.clock_str = String(_game_state.get_time_string())
-				led.weather_vi = String(_game_state.get_weather_label_vi())
-			_sync_ferry_led_from_atc(led)
+func _build_ferry_led_board_bg() -> Image:
+	var img := Image.create(FERRY_LED_W, FERRY_LED_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.03, 0.05, 0.09, 1.0))
+	img.fill_rect(Rect2i(0, 0, FERRY_LED_W, 40), Color(0.07, 0.18, 0.38, 1.0))
+	img.fill_rect(Rect2i(0, 40, FERRY_LED_W, 3), Color(0.98, 0.78, 0.18, 1.0))
+	_draw_text_5x7(img, "CẢNG ĐẤT LIỀN · HQ-571 & C-295M", 12, 16, 1, Color(1.0, 0.92, 0.35, 1.0))
+
+	# Column headers
+	var hdr_col := Color(0.68, 0.80, 0.94, 1.0)
+	_draw_text_5x7(img, "CHUYẾN / TÀU BAY", 14, 50, 1, hdr_col)
+	_draw_text_5x7(img, "LỊCH / TỐC ĐỘ", 146, 50, 1, hdr_col)
+	_draw_text_5x7(img, "TUYẾN / VỊ TRÍ", 254, 50, 1, hdr_col)
+	_draw_text_5x7(img, "TRẠNG THÁI", 364, 50, 1, hdr_col)
+	img.fill_rect(Rect2i(12, 62, FERRY_LED_W - 24, 2), Color(0.22, 0.36, 0.52, 1.0))
+
+	# Row 1 & Row 2 static cards
+	img.fill_rect(Rect2i(12, 68, FERRY_LED_W - 24, 34), Color(0.06, 0.10, 0.16, 1.0))
+	_draw_text_5x7(img, "HQ-571A", 20, 82, 1, Color(1.0, 0.94, 0.62, 1.0))
+	_draw_text_5x7(img, "08:30 - 11:30", 146, 82, 1, Color(0.95, 0.98, 1.0, 1.0))
+	_draw_text_5x7(img, "CAM RANH", 254, 82, 1, Color(0.78, 0.92, 1.0, 1.0))
+
+	img.fill_rect(Rect2i(12, 108, FERRY_LED_W - 24, 34), Color(0.06, 0.10, 0.16, 1.0))
+	_draw_text_5x7(img, "HQ-571B", 20, 122, 1, Color(1.0, 0.94, 0.62, 1.0))
+	_draw_text_5x7(img, "15:00 - 18:00", 146, 122, 1, Color(0.95, 0.98, 1.0, 1.0))
+	_draw_text_5x7(img, "ĐẤT LIỀN", 254, 122, 1, Color(0.78, 0.92, 1.0, 1.0))
+
+	# Row 4 runway strip backdrop + footer backdrop
+	img.fill_rect(Rect2i(12, 188, FERRY_LED_W - 24, 26), Color(0.04, 0.09, 0.15, 1.0))
+	img.fill_rect(Rect2i(0, FERRY_LED_H - 34, FERRY_LED_W, 34), Color(0.08, 0.14, 0.24, 1.0))
+	return img
 
 
-func _sync_ferry_led_from_atc(led: FerryLEDBoardCanvas) -> void:
-	led.c295_schedule = "07:30 / 14:30"
-	led.c295_stand = "STAND-1"
-	led.c295_status = "SẴN SÀNG"
-	led.c295_phase_short = "Đậu Sân Đỗ S1"
-	led.c295_color_tag = "green"
-	led.c295_medevac = false
-	led.rwy_status_str = "TRỐNG"
-	led.airspace_mode_str = "DÂN SỰ - QS"
-	led.metar_wind_str = "GIÓ 065/09KT"
-	led.rwy_busy_or_hold = false
+func _render_ferry_led_live() -> void:
+	if _ferry_led_tex == null or _ferry_led_img == null or _ferry_led_bg == null:
+		return
+	_resolve_world_service_refs()
+	_ferry_led_img.copy_from(_ferry_led_bg)
+
+	var blink_on := (int(floor(_anim_time * 2.0)) % 2 == 0)
+	var clock_str := "06:45"
+	var weather_vi := "Biển lặng"
+	var time_hours := 6.75
+	if _game_state != null and is_instance_valid(_game_state):
+		time_hours = float(_game_state.time_of_day)
+		clock_str = String(_game_state.get_time_string())
+		weather_vi = String(_game_state.get_weather_label_vi())
+
+	var c295_schedule := "07:30 / 14:30"
+	var c295_stand := "STAND-1"
+	var c295_status := "SẴN SÀNG"
+	var c295_phase_short := "Đậu Sân Đỗ S1"
+	var c295_color_tag := "green"
+	var c295_medevac := false
+	var rwy_status_str := "TRỐNG"
+	var airspace_mode_str := "DÂN SỰ - QS"
+	var metar_wind_str := "GIÓ 065/09KT"
+	var rwy_busy_or_hold := false
 
 	if _atc_ref != null and is_instance_valid(_atc_ref):
 		if _atc_ref.has_method("get_fleet_count") and _atc_ref.has_method("get_fleet_record_at"):
@@ -737,48 +644,117 @@ func _sync_ferry_led_from_atc(led: FerryLEDBoardCanvas) -> void:
 				var rec := rec_v as Dictionary
 				if str(rec.get("id", "")) != "c295m":
 					continue
-				led.c295_stand = str(rec.get("stand_id", "STAND-1"))
+				c295_stand = str(rec.get("stand_id", "STAND-1"))
 				var kts := float(rec.get("knots", 0.0))
 				if kts > 4.0:
-					led.c295_schedule = "%d KT" % int(round(kts))
+					c295_schedule = "%d KT" % int(round(kts))
 				else:
-					led.c295_schedule = "07:30 / 14:30"
+					c295_schedule = "07:30 / 14:30"
 				var ph_vi := str(rec.get("phase_vi", "Đậu Sân Đỗ S1"))
-				led.c295_phase_short = _shorten_c295_phase(ph_vi)
+				c295_phase_short = _shorten_c295_phase(ph_vi)
 				var st_short := str(rec.get("status_short", "SẴN SÀNG"))
 				if st_short == "BỐC DỠ DK1":
 					st_short = "BỐC DỠ S1"
-				led.c295_status = st_short
-				led.c295_color_tag = str(rec.get("color_tag", "green"))
+				c295_status = st_short
+				c295_color_tag = str(rec.get("color_tag", "green"))
 				break
 
 		if _atc_ref.has_method("get_airspace_mode_short_vi"):
-			led.airspace_mode_str = str(_atc_ref.call("get_airspace_mode_short_vi"))
+			airspace_mode_str = str(_atc_ref.call("get_airspace_mode_short_vi"))
 		var w_dir := int(_atc_ref.call("get_wind_dir_deg")) if _atc_ref.has_method("get_wind_dir_deg") else 65
 		var w_kt := int(_atc_ref.call("get_wind_knots")) if _atc_ref.has_method("get_wind_knots") else 9
-		led.metar_wind_str = "GIÓ %03d/%02dKT" % [w_dir, w_kt]
+		metar_wind_str = "GIÓ %03d/%02dKT" % [w_dir, w_kt]
 		var rwy_busy := bool(_atc_ref.call("is_runway_busy")) if _atc_ref.has_method("is_runway_busy") else false
 		var locked_v: Variant = _atc_ref.get("runway_locked_by")
 		var locked_by := str(locked_v) if locked_v != null else ""
-		led.rwy_busy_or_hold = rwy_busy or led.airspace_mode_str == "HOÃN BÃO"
-		if led.airspace_mode_str == "HOÃN BÃO":
-			led.rwy_status_str = "HOÃN BÃO"
-			if led.c295_stand == "STAND-1":
-				led.c295_status = "HOÃN BÃO"
-				led.c295_color_tag = "amber"
+		rwy_busy_or_hold = rwy_busy or airspace_mode_str == "HOÃN BÃO"
+		if airspace_mode_str == "HOÃN BÃO":
+			rwy_status_str = "HOÃN BÃO"
+			if c295_stand == "STAND-1":
+				c295_status = "HOÃN BÃO"
+				c295_color_tag = "amber"
 		elif rwy_busy and not locked_by.is_empty():
-			led.rwy_status_str = "BẬN: " + (locked_by.substr(0, 12) if locked_by.length() > 12 else locked_by)
+			rwy_status_str = "BẬN: " + (locked_by.substr(0, 12) if locked_by.length() > 12 else locked_by)
 		else:
-			led.rwy_status_str = "TRỐNG"
+			rwy_status_str = "TRỐNG"
 
 	if _c295_ref != null and is_instance_valid(_c295_ref):
 		if _c295_ref.has_method("is_medevac_mission") and bool(_c295_ref.call("is_medevac_mission")):
-			led.c295_medevac = true
-			led.c295_status = "MEDEVAC KHẨN" if led.blink_on else "CẤP CỨU BAY"
-			led.c295_color_tag = "red"
+			c295_medevac = true
+			c295_status = "MEDEVAC KHẨN" if blink_on else "CẤP CỨU BAY"
+			c295_color_tag = "red"
 		elif _atc_ref == null and _c295_ref.has_method("get_flight_phase"):
 			var ph_fb := str(_c295_ref.call("get_flight_phase"))
-			led.c295_phase_short = _shorten_c295_phase(ph_fb)
+			c295_phase_short = _shorten_c295_phase(ph_fb)
+
+	# Header live clock (scale 2)
+	_draw_text_5x7(_ferry_led_img, clock_str, FERRY_LED_W - 72, 13, 2, Color(0.32, 1.0, 0.62, 1.0))
+
+	# HQ-571 AM / PM status
+	var am_status := "CHỜ CẬP BẾN"
+	var am_col := Color(0.55, 0.85, 1.0, 1.0)
+	if time_hours >= 7.833 and time_hours < 8.50:
+		am_status = "ĐANG VÀO CẢNG" if blink_on else "TIẾP CẬN CẦU"
+		am_col = Color(1.0, 0.84, 0.22, 1.0)
+	elif time_hours >= 8.50 and time_hours <= 11.50:
+		am_status = "ĐÃ CẬP CẦU CẢNG"
+		am_col = Color(0.22, 1.0, 0.48, 1.0)
+	elif time_hours > 11.50 and time_hours <= 12.25:
+		am_status = "ĐANG RỜI CẢNG"
+		am_col = Color(1.0, 0.54, 0.24, 1.0)
+	elif time_hours > 12.25:
+		am_status = "ĐÃ HOÀN THÀNH"
+		am_col = Color(0.56, 0.64, 0.72, 1.0)
+	_draw_text_5x7(_ferry_led_img, am_status, 364, 82, 1, am_col)
+
+	var pm_status := "CHỜ CẬP BẾN"
+	var pm_col := Color(0.55, 0.85, 1.0, 1.0)
+	if time_hours >= 14.333 and time_hours < 15.00:
+		pm_status = "ĐANG VÀO CẢNG" if blink_on else "TIẾP CẬN CẦU"
+		pm_col = Color(1.0, 0.84, 0.22, 1.0)
+	elif time_hours >= 15.00 and time_hours <= 18.00:
+		pm_status = "ĐÃ CẬP CẦU CẢNG"
+		pm_col = Color(0.22, 1.0, 0.48, 1.0)
+	elif time_hours > 18.00 and time_hours <= 18.75:
+		pm_status = "ĐANG RỜI CẢNG"
+		pm_col = Color(1.0, 0.54, 0.24, 1.0)
+	elif time_hours > 18.75:
+		pm_status = "ĐÃ HOÀN THÀNH"
+		pm_col = Color(0.56, 0.64, 0.72, 1.0)
+	_draw_text_5x7(_ferry_led_img, pm_status, 364, 122, 1, pm_col)
+
+	# Row 3: Live C-295M 8901 Airlift & MEDEVAC Flight
+	var c295_col := Color(0.26, 1.0, 0.54, 1.0)
+	if c295_color_tag == "red":
+		c295_col = Color(1.0, 0.34, 0.28, 1.0) if blink_on else Color(1.0, 0.78, 0.26, 1.0)
+	elif c295_color_tag == "amber":
+		c295_col = Color(1.0, 0.84, 0.24, 1.0)
+	elif c295_color_tag == "cyan":
+		c295_col = Color(0.36, 0.94, 1.0, 1.0)
+	var row3_bg := Color(0.18, 0.06, 0.08, 1.0) if c295_medevac else Color(0.05, 0.13, 0.21, 1.0)
+	var row3_accent := Color(1.0, 0.32, 0.26, 1.0) if c295_medevac else Color(0.32, 0.90, 1.0, 1.0)
+	_ferry_led_img.fill_rect(Rect2i(12, 148, FERRY_LED_W - 24, 34), row3_bg)
+	_ferry_led_img.fill_rect(Rect2i(12, 148, 4, 34), row3_accent)
+	_draw_text_5x7(_ferry_led_img, "C-295M 8901", 22, 162, 1, Color(1.0, 0.86, 0.44, 1.0) if c295_medevac else Color(0.42, 0.94, 1.0, 1.0))
+	_draw_text_5x7(_ferry_led_img, c295_schedule.left(15), 146, 162, 1, Color(0.95, 0.98, 1.0, 1.0))
+	_draw_text_5x7(_ferry_led_img, c295_stand.left(14), 254, 162, 1, Color(0.78, 0.94, 1.0, 1.0))
+	_draw_text_5x7(_ferry_led_img, c295_status.left(20), 364, 162, 1, c295_col)
+
+	# Row 4: Runway 09/27 & METAR Strip
+	var rwy_dot_col := Color(1.0, 0.68, 0.20, 1.0) if rwy_busy_or_hold else Color(0.24, 0.98, 0.52, 1.0)
+	if airspace_mode_str == "HOÃN BÃO":
+		rwy_dot_col = Color(1.0, 0.28, 0.24, 1.0) if blink_on else Color(0.55, 0.14, 0.12, 1.0)
+	_draw_filled_circle(_ferry_led_img, 24, 201, 4, rwy_dot_col)
+	var rwy_line := "SÂN BAY 09/27: %s · %s · %s" % [rwy_status_str, airspace_mode_str, metar_wind_str]
+	_draw_text_5x7(_ferry_led_img, rwy_line.left(76), 34, 198, 1, Color(0.84, 0.95, 1.0, 1.0))
+
+	# Footer status bar
+	var dot_col := Color(0.24, 1.0, 0.48, 1.0) if blink_on else Color(0.12, 0.45, 0.24, 1.0)
+	_draw_filled_circle(_ferry_led_img, 22, FERRY_LED_H - 17, 4, dot_col)
+	var ftr_line := "BƯU CỤC ĐẤT LIỀN · %s · C-295M: %s" % [weather_vi.to_upper(), c295_phase_short.to_upper()]
+	_draw_text_5x7(_ferry_led_img, ftr_line.left(76), 34, FERRY_LED_H - 20, 1, Color(0.88, 0.95, 1.0, 1.0))
+
+	_ferry_led_tex.update(_ferry_led_img)
 
 
 func _shorten_c295_phase(raw_phase: String) -> String:
@@ -791,17 +767,11 @@ func _shorten_c295_phase(raw_phase: String) -> String:
 	return p if not p.is_empty() else "Đậu Sân Đỗ S1"
 
 
-func _refresh_all_viewports(force_now: bool) -> void:
+func _refresh_all_viewports(_force_now: bool) -> void:
 	if _ecg_tex != null and _ecg_img != null and _ecg_bg != null:
 		_render_ecg_live()
-	for entry: Dictionary in _dyn_viewports:
-		var vp: SubViewport = entry["vp"]
-		var canvas: Control = entry["canvas"]
-		if is_instance_valid(vp) and is_instance_valid(canvas):
-			_sync_viewport_entry(entry)
-			canvas.queue_redraw()
-			if force_now or is_inside_tree():
-				vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if _ferry_led_tex != null and _ferry_led_img != null and _ferry_led_bg != null:
+		_render_ferry_led_live()
 
 
 # ==============================================================================
@@ -1641,18 +1611,14 @@ func _build_mainland_terminal() -> void:
 	_spawn_point.transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.08, hd - 2.05))
 	_build_exit_door(Vector3(0.0, 0.0, hd - 0.05), 2.10, 2.40, m_navy, m_steel)
 
-	# 3. Live Digital HQ-571 & C-295M LED Board (North Center Wall, 640x320 @ 4 Hz synced to GameState & AirfieldATCController!)
+	# 3. Live Digital HQ-571 & C-295M LED Board (North Center Wall, Pure CPU 512x256 ImageTexture @ 3 Hz, 0 SubViewport!)
 	_add_box(Vector3(0.0, 2.82, -hd + 0.08), Vector3(4.20, 1.62, 0.14), m_dark, false, true)
-	_attach_subviewport_screen(
+	_build_ferry_led_screen(
 		_room_root,
 		"MainlandPortLEDBoard",
-		FerryLEDBoardCanvas.new(),
-		Vector2i(640, 320),
 		Vector2(4.02, 1.44),
 		Vector3(0.0, 2.82, -hd + 0.165),
-		0.0,
-		0.25,
-		"ferry"
+		0.0
 	)
 
 	# 4. NW Ferry Ticket Counter with Glass Service Partition ("check_ferry")
@@ -2135,42 +2101,31 @@ func _add_steam_puffs(base_pos: Vector3, m_steam: Material, count: int = 2) -> v
 
 
 # ==============================================================================
-# SPECIALTY SCULPTED PROP BUILDERS & LIVE SUBVIEWPORT FACTORY
+# SPECIALTY SCULPTED PROP BUILDERS & CPU LED BOARD FACTORY
 # ==============================================================================
-func _attach_subviewport_screen(
+func _build_ferry_led_screen(
 	parent: Node3D,
 	screen_name: String,
-	canvas: Control,
-	vp_size: Vector2i,
 	quad_size: Vector2,
 	local_pos: Vector3,
-	yaw: float,
-	update_interval: float,
-	mode: String
+	yaw: float
 ) -> void:
-	var vp := SubViewport.new()
-	vp.name = screen_name + "_VP"
-	vp.size = vp_size
-	vp.disable_3d = true
-	vp.transparent_bg = false
-	vp.gui_disable_input = true
-	vp.positional_shadow_atlas_size = 0
-	vp.msaa_3d = Viewport.MSAA_DISABLED
-	vp.msaa_2d = Viewport.MSAA_DISABLED
-	vp.use_occlusion_culling = false
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	_room_root.add_child(vp)
+	_ferry_led_bg = _build_ferry_led_board_bg()
+	_ferry_led_img = Image.create(FERRY_LED_W, FERRY_LED_H, false, Image.FORMAT_RGBA8)
+	_ferry_led_img.copy_from(_ferry_led_bg)
+	_ferry_led_tex = ImageTexture.create_from_image(_ferry_led_img)
 
-	canvas.name = screen_name + "_Canvas"
-	canvas.size = Vector2(float(vp_size.x), float(vp_size.y))
-	vp.add_child(canvas)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color.WHITE
+	smat.albedo_texture = _ferry_led_tex
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	_ferry_led_mat = smat
+	_owned_materials.append(smat)
+	_owned_textures.append(_ferry_led_tex)
 
 	var qm := QuadMesh.new()
 	qm.size = quad_size
-	var smat := StandardMaterial3D.new()
-	smat.albedo_texture = vp.get_texture()
-	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	smat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	qm.material = smat
 
 	var mi := MeshInstance3D.new()
@@ -2181,16 +2136,7 @@ func _attach_subviewport_screen(
 	mi.rotation.y = yaw
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
-
-	_dyn_viewports.append({
-		"vp": vp,
-		"canvas": canvas,
-		"mat": smat,
-		"interval": update_interval,
-		"accum": 0.0,
-		"mode": mode,
-		"init_left": 2,
-	})
+	_owned_screen_meshes.append(mi)
 
 
 func _build_hospital_bed(pos: Vector3, m_steel: Material, m_sheet: Material, m_blanket: Material, cast_shadow: bool = true) -> void:

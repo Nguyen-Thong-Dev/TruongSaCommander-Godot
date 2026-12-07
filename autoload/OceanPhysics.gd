@@ -51,6 +51,22 @@ var _w_nx: PackedFloat32Array = PackedFloat32Array()
 var _w_nz: PackedFloat32Array = PackedFloat32Array()
 var _last_wave_height_for_k: float = -1.0
 
+## Pre-allocated 6-wave scratch buffers for fast 4-point vessel buoyancy (0 heap allocations)
+var _tmp_a: PackedFloat32Array = PackedFloat32Array()
+var _tmp_qa: PackedFloat32Array = PackedFloat32Array()
+var _tmp_kx: PackedFloat32Array = PackedFloat32Array()
+var _tmp_kz: PackedFloat32Array = PackedFloat32Array()
+var _tmp_wt: PackedFloat32Array = PackedFloat32Array()
+
+## Fast squared-radius early-out bounds (exact parity with Truong Sa Lon & 6 satellite islands)
+const TRUONG_SA_CALM_MAX_R_SQ: float = 270400.0       # 520.0^2 > max(shore_r * 1.62) ~= 511.9m
+const TRUONG_SA_SHELF_MAX_R_SQ: float = 4000000.0     # 2000.0^2 > max(shore_r * 6.20) ~= 1959.2m
+const SAT_CALM_INNER_R_SQ: float = 1440000.0          # 1200.0^2 < min(sat dist - 1.68*rx) ~= 1232m
+const SAT_CALM_OUTER_R_SQ: float = 18500000.0         # 4301.0^2 > max(sat dist + 1.68*rx) ~= 4062m
+const SAT_CALM_EL_SQ_LIMIT: float = 2.8224            # 1.68^2
+const SAT_BATHY_INNER_R_SQ: float = 705600.0          # 840.0^2 < min(sat/reef/dk1/trench shelf) ~= 845m
+const SAT_BATHY_EL_SQ_LIMIT: float = 38.44            # 6.20^2
+
 ## Monotonic ocean simulation clock shared between CPU physics & GPU shader uniform u_time
 var ocean_time: float = 0.0
 ## Live prevailing ocean wind direction on XZ plane (always unit length; defaults along primary swell)
@@ -67,6 +83,11 @@ func _ready() -> void:
 	_w_c.resize(6)
 	_w_nx.resize(6)
 	_w_nz.resize(6)
+	_tmp_a.resize(6)
+	_tmp_qa.resize(6)
+	_tmp_kx.resize(6)
+	_tmp_kz.resize(6)
+	_tmp_wt.resize(6)
 	for i in range(6):
 		var k := TAU / W_LEN[i]
 		_w_k[i] = k
@@ -194,36 +215,54 @@ func is_inside_chief_house_reserve(wx: float, wz: float, pad: float = 0.0) -> bo
 func get_ocean_calm_factor(wx: float, wz: float) -> float:
 	var dx := wx - ISLAND_CENTER.x
 	var dz := wz - ISLAND_CENTER.y
-	var dist := sqrt(dx * dx + dz * dz)
-	var shore_r := truong_sa_shore_radius(atan2(dz, dx))
-	var island_calm := smoothstep(shore_r * 1.04, shore_r * 1.62, dist)
+	var ts_d2 := dx * dx + dz * dz
+	var island_calm := 1.0
+	if ts_d2 <= TRUONG_SA_CALM_MAX_R_SQ:
+		var dist := sqrt(ts_d2)
+		var shore_r := truong_sa_shore_radius(atan2(dz, dx))
+		island_calm = smoothstep(shore_r * 1.04, shore_r * 1.62, dist)
 
-	var lock_dx := maxf(maxf(-285.0 - wx, wx - (-148.0)), 0.0)
-	var lock_dz := maxf(maxf(-118.0 - wz, wz - (-42.0)), 0.0)
-	var lock_dist := sqrt(lock_dx * lock_dx + lock_dz * lock_dz)
-	var lock_calm := lerpf(0.10, 1.0, smoothstep(0.0, 26.0, lock_dist))
+	var lock_calm := 1.0
+	var harbor_calm := 1.0
+	if wx >= -311.0 and wx <= 508.0 and wz >= -144.0 and wz <= 206.0:
+		if wx <= -122.0 and wz <= -16.0:
+			var lock_dx := maxf(maxf(-285.0 - wx, wx - (-148.0)), 0.0)
+			var lock_dz := maxf(maxf(-118.0 - wz, wz - (-42.0)), 0.0)
+			var lock_dist := sqrt(lock_dx * lock_dx + lock_dz * lock_dz)
+			lock_calm = lerpf(0.10, 1.0, smoothstep(0.0, 26.0, lock_dist))
 
-	# V7.9.0: 1:1 Harbor Shelter (0.10 inside breakwaters & Relocated Outer Frigate Pier HQ-179 berth (433, 65) -> smooth 1.0 outside, safe at 14m Force-12 storms)
-	var nav_dx := maxf(maxf(4.0 - wx, wx - 460.0), 0.0)
-	var nav_dz := maxf(maxf(-86.0 - wz, wz - 158.0), 0.0)
-	var nav_calm := lerpf(0.10, 1.0, smoothstep(0.0, 48.0, sqrt(nav_dx * nav_dx + nav_dz * nav_dz)))
+		# V7.9.0: 1:1 Harbor Shelter (0.10 inside breakwaters & Relocated Outer Frigate Pier HQ-179 berth (433, 65) -> smooth 1.0 outside, safe at 14m Force-12 storms)
+		var nav_calm := 1.0
+		if wx >= -44.0 and wz >= -134.0:
+			var nav_dx := maxf(maxf(4.0 - wx, wx - 460.0), 0.0)
+			var nav_dz := maxf(maxf(-86.0 - wz, wz - 158.0), 0.0)
+			nav_calm = lerpf(0.10, 1.0, smoothstep(0.0, 48.0, sqrt(nav_dx * nav_dx + nav_dz * nav_dz)))
 
-	var civ_dx := maxf(maxf(-126.0 - wx, wx - 4.0), 0.0)
-	var civ_dz := maxf(maxf(-92.0 - wz, wz - 12.0), 0.0)
-	var civ_calm := lerpf(0.10, 1.0, smoothstep(0.0, 42.0, sqrt(civ_dx * civ_dx + civ_dz * civ_dz)))
+		var civ_calm := 1.0
+		if wx >= -168.0 and wx <= 46.0 and wz >= -134.0 and wz <= 54.0:
+			var civ_dx := maxf(maxf(-126.0 - wx, wx - 4.0), 0.0)
+			var civ_dz := maxf(maxf(-92.0 - wz, wz - 12.0), 0.0)
+			civ_calm = lerpf(0.10, 1.0, smoothstep(0.0, 42.0, sqrt(civ_dx * civ_dx + civ_dz * civ_dz)))
 
-	var harbor_calm := minf(nav_calm, civ_calm)
+		harbor_calm = minf(nav_calm, civ_calm)
 
-	# Satellite islands anti-flood shelter (slots 0..5 active, 6..7 reserved)
+	# Satellite islands anti-flood shelter (bounding-radius guard skips loop near Truong Sa & deep exterior!)
 	var sat_calm := 1.0
-	for i in range(SAT_ISLAND_COUNT):
-		var sm := SAT_ISLAND_MASKS[i]
-		if sm.z <= 0.001 or sm.w <= 0.001:
-			continue
-		var ex := (wx - sm.x) / sm.z
-		var ez := (wz - sm.y) / sm.w
-		var el := sqrt(ex * ex + ez * ez)
-		sat_calm = minf(sat_calm, smoothstep(1.04, 1.68, el))
+	var r2_orig := wx * wx + wz * wz
+	if r2_orig >= SAT_CALM_INNER_R_SQ and r2_orig <= SAT_CALM_OUTER_R_SQ:
+		for i in range(SAT_ISLAND_COUNT):
+			var sm := SAT_ISLAND_MASKS[i]
+			if sm.z <= 0.001 or sm.w <= 0.001:
+				continue
+			var sdx := wx - sm.x
+			var sdz := wz - sm.y
+			if absf(sdx) >= sm.z * 1.68 or absf(sdz) >= sm.w * 1.68:
+				continue
+			var ex := sdx / sm.z
+			var ez := sdz / sm.w
+			var el_sq := ex * ex + ez * ez
+			if el_sq < SAT_CALM_EL_SQ_LIMIT:
+				sat_calm = minf(sat_calm, smoothstep(1.04, 1.68, sqrt(el_sq)))
 
 	return island_calm * lock_calm * harbor_calm * sat_calm
 
@@ -374,7 +413,52 @@ func sample_wave_orbital_and_slope(x: float, z: float, time_sec: float = -1.0) -
 	)
 
 
-## 4-point vessel buoyancy sampler: evaluates Bow, Stern, Port, Starboard wave heights with zero heap allocations.
+func _prepare_wave_frame_params(h_scale: float, t: float) -> void:
+	if _tmp_a.size() < 6:
+		_tmp_a.resize(6)
+		_tmp_qa.resize(6)
+		_tmp_kx.resize(6)
+		_tmp_kz.resize(6)
+		_tmp_wt.resize(6)
+	var storm_gain := clampf(h_scale / 1.9, 0.20, 1.35)
+	var sum_qka := 0.0
+	for i in range(6):
+		var k := _w_k[i]
+		var a := minf(h_scale * W_RATIO[i], W_AMP_CAP[i])
+		var wa := k * a
+		var q_raw := minf((W_STEEP[i] * storm_gain) / maxf(wa, 1e-4), 2.8)
+		sum_qka += q_raw * wa
+		_tmp_a[i] = a
+		_tmp_qa[i] = q_raw * a
+		_tmp_kx[i] = k * _w_nx[i]
+		_tmp_kz[i] = k * _w_nz[i]
+		_tmp_wt[i] = k * _w_c[i] * t
+	if sum_qka > TROCHOIDAL_MAX_STEEPNESS:
+		var q_compress := TROCHOIDAL_MAX_STEEPNESS / sum_qka
+		for i in range(6):
+			_tmp_qa[i] *= q_compress
+
+
+func _sample_wave_height_fast(x: float, z: float) -> float:
+	var dx := 0.0
+	var dz := 0.0
+	for i in range(6):
+		var f := _tmp_kx[i] * x + _tmp_kz[i] * z - _tmp_wt[i]
+		var qa_cos := _tmp_qa[i] * cos(f)
+		dx += _w_nx[i] * qa_cos
+		dz += _w_nz[i] * qa_cos
+
+	var x_est := x - dx
+	var z_est := z - dz
+	var y := 0.0
+	for i in range(6):
+		var f2 := _tmp_kx[i] * x_est + _tmp_kz[i] * z_est - _tmp_wt[i]
+		y += _tmp_a[i] * sin(f2)
+	return y
+
+
+## 4-point vessel buoyancy sampler: computes calm, q_compress & wave phases ONCE at hull center,
+## then evaluates Bow, Stern, Port, Starboard via _sample_wave_height_fast() with 0 heap allocations.
 ## Returns Vector4(avg_y, pitch_rad, roll_rad, max_bow_wave_y).
 ## Right-handed Godot coords (-Z bow, +X stbd): rotation.z > 0 lifts +X (stbd), so roll_rad = atan2(stbd_y - port_y, beam).
 func sample_vessel_buoyancy_4pt(
@@ -385,10 +469,22 @@ func sample_vessel_buoyancy_4pt(
 	half_beam: float,
 	time_sec: float = -1.0
 ) -> Vector4:
-	var bow_y := sample_wave_height(center_xz.x + fwd_xz.x * half_len, center_xz.y + fwd_xz.y * half_len, time_sec)
-	var stern_y := sample_wave_height(center_xz.x - fwd_xz.x * half_len, center_xz.y - fwd_xz.y * half_len, time_sec)
-	var port_y := sample_wave_height(center_xz.x - right_xz.x * half_beam, center_xz.y - right_xz.y * half_beam, time_sec)
-	var stbd_y := sample_wave_height(center_xz.x + right_xz.x * half_beam, center_xz.y + right_xz.y * half_beam, time_sec)
+	var h_global := GameState.wave_height
+	_sync_effective_wave_params(h_global)
+	var t := ocean_time if time_sec < 0.0 else time_sec
+	var h_scale := h_global * get_ocean_calm_factor(center_xz.x, center_xz.y)
+	if h_scale <= 0.0001:
+		return Vector4.ZERO
+
+	_prepare_wave_frame_params(h_scale, t)
+	var fx := fwd_xz.x * half_len
+	var fz := fwd_xz.y * half_len
+	var rx := right_xz.x * half_beam
+	var rz := right_xz.y * half_beam
+	var bow_y := _sample_wave_height_fast(center_xz.x + fx, center_xz.y + fz)
+	var stern_y := _sample_wave_height_fast(center_xz.x - fx, center_xz.y - fz)
+	var port_y := _sample_wave_height_fast(center_xz.x - rx, center_xz.y - rz)
+	var stbd_y := _sample_wave_height_fast(center_xz.x + rx, center_xz.y + rz)
 	var avg_y := (bow_y + stern_y + port_y + stbd_y) * 0.25
 	var pitch_rad := atan2(bow_y - stern_y, maxf(half_len * 2.0, 0.5))
 	var roll_rad := atan2(stbd_y - port_y, maxf(half_beam * 2.0, 0.5))
@@ -406,107 +502,131 @@ func sample_vessel_buoyancy_4pt(
 func sample_seabed_depth(wx: float, wz: float) -> float:
 	var ts_dx := wx - ISLAND_CENTER.x
 	var ts_dz := wz - ISLAND_CENTER.y
-	var ts_dist := sqrt(ts_dx * ts_dx + ts_dz * ts_dz)
-	var ts_shore := truong_sa_shore_radius(atan2(ts_dz, ts_dx))
-	var t_ts := ts_dist / maxf(ts_shore, 1.0)
+	var ts_d2 := ts_dx * ts_dx + ts_dz * ts_dz
+	var ts_dist := sqrt(ts_d2)
 
 	# Low-frequency deterministic trigonometric seabed undulation (zero allocations)
 	var undul := sin(wx * 0.0021 + wz * 0.0017) * 0.55 + cos(wx * 0.0011 - wz * 0.0027) * 0.45
 	var micro_u := sin(wx * 0.0072 - wz * 0.0058)
 
 	# 1. Base radial Truong Sa Lon nearshore (1.5..8.0m) -> continental shelf (30..160m) -> deep South China Sea (420..1250m)
-	var d_shore := lerpf(0.0, 1.5, smoothstep(0.94, 1.04, t_ts))
-	var d_near := 6.5 * smoothstep(1.04, 1.35, t_ts)
-	var d_inner_shelf := 42.0 * smoothstep(1.35, 2.75, t_ts)
-	var d_outer_shelf := 110.0 * smoothstep(2.75, 6.20, t_ts)
-	var d_deep_sea := 920.0 * smoothstep(1850.0, 4400.0, ts_dist)
-	var undul_scale := lerpf(0.35, 18.0, smoothstep(1.2, 4.0, t_ts)) + 135.0 * smoothstep(2200.0, 4400.0, ts_dist)
-	var depth := d_shore + d_near + d_inner_shelf + d_outer_shelf + d_deep_sea + undul * undul_scale * smoothstep(1.02, 1.20, t_ts)
+	var depth: float
+	var water_mask: float
+	if ts_d2 > TRUONG_SA_SHELF_MAX_R_SQ:
+		# Beyond 2000m from Truong Sa Lon: t_ts > 6.20 at every angle -> exact closed-form shelf sum = 160.0m!
+		var d_deep_sea := 920.0 * smoothstep(1850.0, 4400.0, ts_dist)
+		var undul_scale := 18.0 + 135.0 * smoothstep(2200.0, 4400.0, ts_dist)
+		depth = 160.0 + d_deep_sea + undul * undul_scale
+		water_mask = 1.0
+	else:
+		var ts_shore := truong_sa_shore_radius(atan2(ts_dz, ts_dx))
+		var t_ts := ts_dist / maxf(ts_shore, 1.0)
+		var d_shore := lerpf(0.0, 1.5, smoothstep(0.94, 1.04, t_ts))
+		var d_near := 6.5 * smoothstep(1.04, 1.35, t_ts)
+		var d_inner_shelf := 42.0 * smoothstep(1.35, 2.75, t_ts)
+		var d_outer_shelf := 110.0 * smoothstep(2.75, 6.20, t_ts)
+		var d_deep_sea := 920.0 * smoothstep(1850.0, 4400.0, ts_dist)
+		var undul_scale := lerpf(0.35, 18.0, smoothstep(1.2, 4.0, t_ts)) + 135.0 * smoothstep(2200.0, 4400.0, ts_dist)
+		depth = d_shore + d_near + d_inner_shelf + d_outer_shelf + d_deep_sea + undul * undul_scale * smoothstep(1.02, 1.20, t_ts)
+		water_mask = smoothstep(1.01, 1.09, t_ts)
 
-	# 2. Dredged Naval Harbor, Relocated Outer Deepwater Frigate Basin (HQ-179 at (433, 65): 15.5..18.0m) & Civilian Port + South/East Approach Fairway
-	var water_mask := smoothstep(1.01, 1.09, t_ts)
-	var hb_dx := maxf(maxf(-130.0 - wx, wx - 470.0), 0.0)
-	var hb_dz := maxf(maxf(-100.0 - wz, wz - 180.0), 0.0)
-	var hb_mask := (1.0 - smoothstep(0.0, 72.0, sqrt(hb_dx * hb_dx + hb_dz * hb_dz))) * water_mask
-	if hb_mask > 0.001:
-		var frigate_basin := smoothstep(395.0, 424.0, wx) * smoothstep(-45.0, -10.0, wz)
-		var dredge_depth := 12.6 + smoothstep(-95.0, 155.0, wz) * 2.8 + frigate_basin * 3.0 + micro_u * 0.30
-		depth = lerpf(depth, dredge_depth, hb_mask)
+	# 2 & 3. Dredged Naval Harbor, Frigate Basin, Fairway & SW Fishing Lock (guarded by combined harbor AABB)
+	if wx >= -309.0 and wx <= 625.0 and wz >= -172.0 and wz <= 385.0:
+		if wx >= -202.0 and wx <= 542.0 and wz <= 252.0:
+			var hb_dx := maxf(maxf(-130.0 - wx, wx - 470.0), 0.0)
+			var hb_dz := maxf(maxf(-100.0 - wz, wz - 180.0), 0.0)
+			var hb_mask := (1.0 - smoothstep(0.0, 72.0, sqrt(hb_dx * hb_dx + hb_dz * hb_dz))) * water_mask
+			if hb_mask > 0.001:
+				var frigate_basin := smoothstep(395.0, 424.0, wx) * smoothstep(-45.0, -10.0, wz)
+				var dredge_depth := 12.6 + smoothstep(-95.0, 155.0, wz) * 2.8 + frigate_basin * 3.0 + micro_u * 0.30
+				depth = lerpf(depth, dredge_depth, hb_mask)
 
-	var app_dx := maxf(maxf(-60.0 - wx, wx - 530.0), 0.0)
-	var app_dz := maxf(maxf(-70.0 - wz, wz - 290.0), 0.0)
-	var app_mask := (1.0 - smoothstep(0.0, 95.0, sqrt(app_dx * app_dx + app_dz * app_dz))) * water_mask
-	if app_mask > 0.001:
-		var min_fairway := 14.2 + smoothstep(395.0, 424.0, wx) * 1.4
-		depth = maxf(depth, lerpf(depth, min_fairway, app_mask))
+		if wx >= -155.0 and wz >= -165.0:
+			var app_dx := maxf(maxf(-60.0 - wx, wx - 530.0), 0.0)
+			var app_dz := maxf(maxf(-70.0 - wz, wz - 290.0), 0.0)
+			var app_mask := (1.0 - smoothstep(0.0, 95.0, sqrt(app_dx * app_dx + app_dz * app_dz))) * water_mask
+			if app_mask > 0.001:
+				var min_fairway := 14.2 + smoothstep(395.0, 424.0, wx) * 1.4
+				depth = maxf(depth, lerpf(depth, min_fairway, app_mask))
 
-	# 3. SW Fishing Lock dredged shallow basin (X in [-285..-148], Z in [-118..-42]: ~4.5..6.5m)
-	var lk_dx := maxf(maxf(-285.0 - wx, wx - (-148.0)), 0.0)
-	var lk_dz := maxf(maxf(-118.0 - wz, wz - (-42.0)), 0.0)
-	var lk_dist := sqrt(lk_dx * lk_dx + lk_dz * lk_dz)
-	if lk_dist < 24.0:
-		var lk_mask := 1.0 - smoothstep(0.0, 22.0, lk_dist)
-		var lock_depth := 5.0 + smoothstep(-115.0, -45.0, wz) * 1.2 + micro_u * 0.20
-		depth = lerpf(depth, lock_depth, lk_mask)
+		if wx <= -124.0 and wz >= -142.0 and wz <= -18.0:
+			var lk_dx := maxf(maxf(-285.0 - wx, wx - (-148.0)), 0.0)
+			var lk_dz := maxf(maxf(-118.0 - wz, wz - (-42.0)), 0.0)
+			var lk_d2 := lk_dx * lk_dx + lk_dz * lk_dz
+			if lk_d2 < 576.0:
+				var lk_mask := 1.0 - smoothstep(0.0, 22.0, sqrt(lk_d2))
+				var lock_depth := 5.0 + smoothstep(-115.0, -45.0, wz) * 1.2 + micro_u * 0.20
+				depth = lerpf(depth, lock_depth, lk_mask)
 
-	# 4. Satellite Island Atoll Shelves (6 active islands: Song Tu Tay, Sinh Ton, Nam Yet, Dao Da Lon, Dao Da Tay, Dao An Bang + 2 reserved)
-	var sat_island_protect := 0.0
-	for i in range(SAT_ISLAND_COUNT):
-		var sm := SAT_ISLAND_MASKS[i]
-		if sm.z <= 0.001 or sm.w <= 0.001:
-			continue
-		var ex := (wx - sm.x) / sm.z
-		var ez := (wz - sm.y) / sm.w
-		var el := sqrt(ex * ex + ez * ez)
-		if el < 6.2:
-			# Protect island cores & nearshore reefs from neighboring deep trenches (e.g. Abyssal Wreck west of Dao Da Lon)
-			sat_island_protect = maxf(sat_island_protect, 1.0 - smoothstep(1.35, 2.50, el))
-			var sat_d: float
-			if i == 4:
-				# Dao Da Tay (-2950, 1450): extra gentle turquoise coral lagoon shelf (2.0..5.0m out to el ~ 1.38)
-				sat_d = (
-					lerpf(0.0, 2.0, smoothstep(0.90, 1.04, el))
-					+ 3.0 * smoothstep(1.04, 1.38, el)
-					+ 88.0 * smoothstep(1.38, 3.40, el)
-					+ micro_u * 0.25 * smoothstep(1.00, 1.35, el)
-				)
-			else:
-				sat_d = (
-					lerpf(0.0, 1.6, smoothstep(0.90, 1.04, el))
-					+ 6.4 * smoothstep(1.04, 1.35, el)
-					+ 88.0 * smoothstep(1.35, 3.20, el)
-					+ micro_u * 0.35 * smoothstep(1.02, 1.30, el)
-				)
-			var sat_w := 1.0 - smoothstep(2.4, 6.0, el)
-			depth = lerpf(depth, minf(depth, sat_d), sat_w)
+	# 4..7. Offshore Satellite Islands, Coral Reef, DK1/15 & Abyssal Trench (all strictly beyond R >= 840m from origin!)
+	var r2_orig := wx * wx + wz * wz
+	if r2_orig >= SAT_BATHY_INNER_R_SQ:
+		# 4. Satellite Island Atoll Shelves (6 active islands + 2 reserved)
+		var sat_island_protect := 0.0
+		for i in range(SAT_ISLAND_COUNT):
+			var sm := SAT_ISLAND_MASKS[i]
+			if sm.z <= 0.001 or sm.w <= 0.001:
+				continue
+			var sdx := wx - sm.x
+			var sdz := wz - sm.y
+			if absf(sdx) >= sm.z * 6.2 or absf(sdz) >= sm.w * 6.2:
+				continue
+			var ex := sdx / sm.z
+			var ez := sdz / sm.w
+			var el_sq := ex * ex + ez * ez
+			if el_sq < SAT_BATHY_EL_SQ_LIMIT:
+				var el := sqrt(el_sq)
+				# Protect island cores & nearshore reefs from neighboring deep trenches (e.g. Abyssal Wreck west of Dao Da Lon)
+				sat_island_protect = maxf(sat_island_protect, 1.0 - smoothstep(1.35, 2.50, el))
+				var sat_d: float
+				if i == 4:
+					# Dao Da Tay (-2950, 1450): extra gentle turquoise coral lagoon shelf (2.0..5.0m out to el ~ 1.38)
+					sat_d = (
+						lerpf(0.0, 2.0, smoothstep(0.90, 1.04, el))
+						+ 3.0 * smoothstep(1.04, 1.38, el)
+						+ 88.0 * smoothstep(1.38, 3.40, el)
+						+ micro_u * 0.25 * smoothstep(1.00, 1.35, el)
+					)
+				else:
+					sat_d = (
+						lerpf(0.0, 1.6, smoothstep(0.90, 1.04, el))
+						+ 6.4 * smoothstep(1.04, 1.35, el)
+						+ 88.0 * smoothstep(1.35, 3.20, el)
+						+ micro_u * 0.35 * smoothstep(1.02, 1.30, el)
+					)
+				var sat_w := 1.0 - smoothstep(2.4, 6.0, el)
+				depth = lerpf(depth, minf(depth, sat_d), sat_w)
 
-	# 5. Shallow Coral Reef at (-1275.0, -1515.0): smooth shoal rising to 4.5m depth
-	var cr_dx := wx + 1275.0
-	var cr_dz := wz + 1515.0
-	var cr_dist := sqrt(cr_dx * cr_dx + cr_dz * cr_dz)
-	if cr_dist < 420.0:
-		var cr_w := 1.0 - smoothstep(75.0, 400.0, cr_dist)
-		var reef_d := 4.5 + smoothstep(35.0, 210.0, cr_dist) * 14.0 + micro_u * 0.20 * smoothstep(20.0, 80.0, cr_dist)
-		depth = lerpf(depth, minf(depth, reef_d), cr_w)
+		# 5. Shallow Coral Reef at (-1275.0, -1515.0): smooth shoal rising to 4.5m depth
+		var cr_dx := wx + 1275.0
+		var cr_dz := wz + 1515.0
+		var cr_d2 := cr_dx * cr_dx + cr_dz * cr_dz
+		if cr_d2 < 176400.0:
+			var cr_dist := sqrt(cr_d2)
+			var cr_w := 1.0 - smoothstep(75.0, 400.0, cr_dist)
+			var reef_d := 4.5 + smoothstep(35.0, 210.0, cr_dist) * 14.0 + micro_u * 0.20 * smoothstep(20.0, 80.0, cr_dist)
+			depth = lerpf(depth, minf(depth, reef_d), cr_w)
 
-	# 6. DK1/15 Platform at (1555.0, 1315.0): continental shelf reef shoal around 22..38m
-	var dk_dx := wx - 1555.0
-	var dk_dz := wz - 1315.0
-	var dk_dist := sqrt(dk_dx * dk_dx + dk_dz * dk_dz)
-	if dk_dist < 520.0:
-		var dk_w := 1.0 - smoothstep(90.0, 490.0, dk_dist)
-		var dk_d := 24.0 + smoothstep(0.0, 220.0, dk_dist) * 13.0 + undul * 1.5
-		depth = lerpf(depth, minf(depth, dk_d), dk_w)
+		# 6. DK1/15 Platform at (1555.0, 1315.0): continental shelf reef shoal around 22..38m
+		var dk_dx := wx - 1555.0
+		var dk_dz := wz - 1315.0
+		var dk_d2 := dk_dx * dk_dx + dk_dz * dk_dz
+		if dk_d2 < 270400.0:
+			var dk_dist := sqrt(dk_d2)
+			var dk_w := 1.0 - smoothstep(90.0, 490.0, dk_dist)
+			var dk_d := 24.0 + smoothstep(0.0, 220.0, dk_dist) * 13.0 + undul * 1.5
+			depth = lerpf(depth, minf(depth, dk_d), dk_w)
 
-	# 7. Abyssal Ancient Shipwreck Trench at (2260.0, -2500.0): deep canyon plunging to 246..250m (safe Kilo 636 dive to -182m wreck)
-	var tr_dx := wx - 2260.0
-	var tr_dz := wz + 2500.0
-	var tr_dist := sqrt(tr_dx * tr_dx + tr_dz * tr_dz)
-	if tr_dist < 720.0:
-		var tr_w := (1.0 - smoothstep(140.0, 680.0, tr_dist)) * (1.0 - sat_island_protect)
-		if tr_w > 0.001:
-			var trench_d := 248.0 - smoothstep(60.0, 240.0, tr_dist) * 46.0 + undul * 2.0
-			depth = lerpf(depth, trench_d, tr_w)
+		# 7. Abyssal Ancient Shipwreck Trench at (2260.0, -2500.0): deep canyon plunging to 246..250m (safe Kilo 636 dive to -182m wreck)
+		var tr_dx := wx - 2260.0
+		var tr_dz := wz + 2500.0
+		var tr_d2 := tr_dx * tr_dx + tr_dz * tr_dz
+		if tr_d2 < 518400.0:
+			var tr_dist := sqrt(tr_d2)
+			var tr_w := (1.0 - smoothstep(140.0, 680.0, tr_dist)) * (1.0 - sat_island_protect)
+			if tr_w > 0.001:
+				var trench_d := 248.0 - smoothstep(60.0, 240.0, tr_dist) * 46.0 + undul * 2.0
+				depth = lerpf(depth, trench_d, tr_w)
 
 	# 8. Offshore Oil & Gas Continental Shelf: Dai Hung-TS (220, 2620) & FSO Truong Sa-01 (550, 2710) (~62..78m depth)
 	if wx > -440.0 and wx < 1210.0 and wz > 1960.0 and wz < 3370.0:

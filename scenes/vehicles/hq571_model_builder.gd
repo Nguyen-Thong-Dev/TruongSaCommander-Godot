@@ -138,7 +138,7 @@ static func build_hq571(parent: Node3D, pier_y: float = 2.85) -> Dictionary:
 	hull_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hull_mi.visibility_range_end = 2600.0
 	hull_mi.visibility_range_end_margin = 180.0
-	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	hull_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(hull_mi)
 
 	# 2. Batched Hull Markings (571 Port/Stbd + HQ-571 TRUONG SA Stern + Funnel Vietnam Flag & Navy Emblem) (1 DC!)
@@ -148,7 +148,7 @@ static func build_hq571(parent: Node3D, pier_y: float = 2.85) -> Dictionary:
 	mark_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mark_mi.visibility_range_end = 900.0
 	mark_mi.visibility_range_end_margin = 80.0
-	mark_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mark_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	root.add_child(mark_mi)
 
 	# 3. Emissive Navigation Light Beads (0 dynamic lights! 1 DC!)

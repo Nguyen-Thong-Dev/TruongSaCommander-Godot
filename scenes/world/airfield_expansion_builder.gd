@@ -168,7 +168,7 @@ func _ready() -> void:
 	_build_gse_park_and_service_cluster(st_vc, st_emit, st_signs)
 
 	# Batch all static PBR architecture via pure-CPU WorldBuilderUtils (merges cleanly into island batches!)
-	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_static_root, 0.0)
+	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_static_root, 0.0, true)
 	_static_batched_dc = int(b_stats.get("after", 0))
 
 	# Commit consolidated static Matte PBR vertex-color details (1 DC, cast_shadow = OFF)
@@ -191,7 +191,7 @@ func _ready() -> void:
 	mi_signs.set_meta("no_batch", true)
 	mi_signs.visibility_range_end = 220.0
 	mi_signs.visibility_range_end_margin = 20.0
-	mi_signs.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi_signs.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(mi_signs)
 
 	# 6. Lightweight non-NavMesh Airfield Ground Crew (Stand 1 & 2 Marshallers + ARFF Firefighter, < 65m culled)
@@ -240,6 +240,8 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	var dt := minf(delta, 0.05)
 	_anim_t += dt
 

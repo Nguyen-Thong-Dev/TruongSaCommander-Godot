@@ -67,6 +67,8 @@ var _boat_prev_pos_z: PackedFloat32Array = PackedFloat32Array()
 var _boat_speed_smooth: PackedFloat32Array = PackedFloat32Array()
 var _boat_telemetry: Array[Dictionary] = []
 var _boat_last_clock_h: float = -1.0
+var _last_west_glow_e: float = -1.0
+var _last_canteen_led_e: float = -1.0
 
 
 func get_offshore_fleet_root() -> Node3D:
@@ -117,7 +119,10 @@ func _ready() -> void:
 	for wake in _boat_wakes:
 		if wake != null:
 			wake.set_meta("no_batch", true)
-	WorldBuilderUtils.batch_static_meshes(self, 95.0)
+	WorldBuilderUtils.batch_static_meshes(self, 95.0, true)
+	# Allow main_world.gd merge_island_static_batches() to fold IslandMarket's internal major batches (-5..8 Major DCs)!
+	if market != null and market.has_meta("no_batch"):
+		market.remove_meta("no_batch")
 
 
 func _exit_tree() -> void:
@@ -174,16 +179,23 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	if _anemometer_rotor != null and visible:
+	var vis_in_tree := is_visible_in_tree()
+	if _anemometer_rotor != null and vis_in_tree:
 		_anemometer_rotor.rotation.y += delta * (2.6 + GameState.wind_strength * 5.2)
-	if _west_complex_glow_mat != null and visible:
+	if _west_complex_glow_mat != null and vis_in_tree:
 		var glow := clampf(GameState.night_factor * 1.15 + GameState.storm_factor * 0.28, 0.0, 1.0)
-		_west_complex_glow_mat.emission_energy_multiplier = lerpf(0.10, 3.40, glow)
-	if _canteen_led_mat != null and visible:
+		var target_w := lerpf(0.10, 3.40, glow)
+		if absf(target_w - _last_west_glow_e) > 0.008:
+			_last_west_glow_e = target_w
+			_west_complex_glow_mat.emission_energy_multiplier = target_w
+	if _canteen_led_mat != null and vis_in_tree:
 		var hr := GameState.time_of_day
 		var evening_active := (hr >= 16.5 or hr < 6.8)
 		var e_glow := 1.0 if evening_active else clampf(GameState.night_factor * 2.2 + GameState.storm_factor * 0.60, 0.0, 1.0)
-		_canteen_led_mat.emission_energy_multiplier = lerpf(0.55, 2.6, e_glow)
+		var target_c := lerpf(0.55, 2.6, e_glow)
+		if absf(target_c - _last_canteen_led_e) > 0.008:
+			_last_canteen_led_e = target_c
+			_canteen_led_mat.emission_energy_multiplier = target_c
 	# NEVER gate offshore fishing fleet updates on self.visible (FishingLockAndTown is far-culled at 1550m!)
 	_update_fishing_fleet(delta)
 
@@ -795,7 +807,7 @@ func _build_fishing_fleet_6_boats() -> void:
 			light_rig.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			light_rig.visibility_range_end = FISHING_BOAT_LOD_DIST
 			light_rig.visibility_range_end_margin = 150.0
-			light_rig.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			light_rig.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			light_rig.visible = false
 			anchor.add_child(light_rig)
 
@@ -2009,7 +2021,7 @@ func _build_school_signboards_atlas_mesh(campus: Node3D, gate_cx: float, fz_sout
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 185.0
 	mi.visibility_range_end_margin = 16.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi.set_meta("no_batch", true)
 	campus.add_child(mi)
 
@@ -2417,6 +2429,7 @@ func _build_west_town_community_complex(py: float) -> void:
 				net_img.set_pixel(px_n, py_n, Color(0.95, 0.97, 0.99, 0.72))
 			else:
 				net_img.set_pixel(px_n, py_n, Color(0.92, 0.95, 0.98, 0.05))
+	net_img.generate_mipmaps()
 	_volleyball_net_tex = ImageTexture.create_from_image(net_img)
 	var net_mat := StandardMaterial3D.new()
 	net_mat.albedo_texture = _volleyball_net_tex
@@ -2871,7 +2884,7 @@ func _build_west_complex_signboards_atlas(py: float) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = 190.0
 	mi.visibility_range_end_margin = 16.0
-	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi.set_meta("no_batch", true)
 	add_child(mi)
 

@@ -319,6 +319,7 @@ var _cold_rings: Array[Dictionary] = []
 var _vfx_events: Array[Dictionary] = []
 
 var _sim_time: float = 0.0
+var _had_active_fx: bool = false
 var _telemetry_emit_accum: float = 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -1617,7 +1618,53 @@ func get_active_draw_call_estimate() -> int:
 # ==============================================================================
 # MAIN SIMULATION LOOP (0 RUNTIME ALLOCATIONS!)
 # ==============================================================================
+func _has_any_active_simulation() -> bool:
+	if _live_obs_active or _ship_cam_active or _last_impact_timer > 0.0:
+		return true
+	if _barge_state != BargeState.INACTIVE:
+		return true
+	if _drone_state != DroneState.INACTIVE or _drone_trail_count > 0:
+		return true
+	if _has_any_pending_launch() or _has_any_active_missile():
+		return true
+	for cap: Dictionary in _caps:
+		if bool(cap["active"]):
+			return true
+	for ring: Dictionary in _cold_rings:
+		if bool(ring["active"]):
+			return true
+	for ev: Dictionary in _vfx_events:
+		if bool(ev["active"]):
+			return true
+	return false
+
+
+func _clear_dynamic_fx_idle_once() -> void:
+	if _parts_mesh != null:
+		_parts_mesh.clear_surfaces()
+	if _parts_mi != null and _parts_mi.visible:
+		_parts_mi.visible = false
+	if _smoke_mesh != null:
+		_smoke_mesh.clear_surfaces()
+	if _smoke_mi != null and _smoke_mi.visible:
+		_smoke_mi.visible = false
+	if _vfx_mesh != null:
+		_vfx_mesh.clear_surfaces()
+	if _vfx_mi != null and _vfx_mi.visible:
+		_vfx_mi.visible = false
+	if _bastion_mm_inst != null and _bastion_mm_inst.visible:
+		_bastion_mm_inst.visible = false
+	if _s400_mm_inst != null and _s400_mm_inst.visible:
+		_s400_mm_inst.visible = false
+
+
 func _process(delta: float) -> void:
+	if not _has_any_active_simulation():
+		if _had_active_fx:
+			_had_active_fx = false
+			_clear_dynamic_fx_idle_once()
+		return
+	_had_active_fx = true
 	var dt := minf(delta, 0.05)
 	_sim_time += dt
 	if _last_impact_timer > 0.0:
