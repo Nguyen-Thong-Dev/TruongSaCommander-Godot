@@ -9,8 +9,8 @@ class_name HumanoidRigHelper
 ##     "monk_elder"   -> res://assets/models/HumanoidMonk.glb   (~1.71m, clean bald head + flowing monk robe & sash)
 ## - Binds PBR materials by GLB surface name (Mat_SkinFace, Mat_Shirt, Mat_Forearm, Mat_Trousers, Mat_Shin, Mat_Shoes,
 ##   Mat_Hair, Mat_Accent, Mat_Extra) with Vertex-AO (vertex_color_use_as_albedo = true) and 3x3 cloth normal tiling.
-## - Supports 12 Vietnamese face textures, 13 faction uniform styles, 9 cached 1-DC 3D uniform gear pieces,
-##   upgraded 1-DC hats + 5 non-clipping female hairstyles, modern STV-380 with 3 FK carry modes, 28 calibrated props,
+## - Supports 12 Vietnamese face textures, 15 faction uniform styles, 10 cached 1-DC 3D uniform gear pieces,
+##   upgraded 1-DC hats (incl. offshore hard hats) + 5 non-clipping female hairstyles, modern STV-380 with 3 FK carry modes, 30 calibrated props,
 ##   and zero-allocation FPS-independent 17-bone procedural animation.
 
 const RIG_PATHS: Dictionary = {
@@ -380,6 +380,11 @@ static func _find_first_mesh_instance(node: Node) -> MeshInstance3D:
 	return null
 
 
+static func _get_rig_layers(rig: Dictionary) -> int:
+	var bm: VisualInstance3D = rig.get("body_mesh") as VisualInstance3D
+	return bm.layers if bm != null else 1
+
+
 # ==============================================================================
 # FACE, SKIN, UNIFORM & HEADGEAR APPEARANCE SYSTEM
 # ==============================================================================
@@ -427,7 +432,7 @@ static func _resolve_skin_color(body_type: String, skin_tone: String, explicit_s
 
 
 static func _get_uniform_tex_info(uniform_style: String, base_col: Color) -> Dictionary:
-	# Returns {tex: filename, tint: Color, rough: float} for all 13 uniform styles + legacy aliases
+	# Returns {tex: filename, tint: Color, rough: float} for all 15 uniform styles + legacy aliases
 	match uniform_style:
 		"ceremonial_white":
 			return {"tex": "uniform_ceremonial_white.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.72}
@@ -441,6 +446,10 @@ static func _get_uniform_tex_info(uniform_style: String, base_col: Color) -> Dic
 			return {"tex": "uniform_air_force.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.76}
 		"coast_guard":
 			return {"tex": "uniform_coast_guard.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.76}
+		"oil_engineer_orange":
+			return {"tex": "uniform_oil_engineer_orange.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.78}
+		"oil_ops_navy":
+			return {"tex": "uniform_oil_ops_navy.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.78}
 		"medical_blouse":
 			return {"tex": "uniform_medical_blouse.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.74}
 		"school_student":
@@ -583,10 +592,14 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 	var m_shirt := _make_cached_mat("shirt_ao_%s_%s" % [uniform_style, _col_key(u_tint)], u_tint, u_tex, true, u_rough, 0.0, true, Vector3.ONE)
 	# Mat_Forearm (bare skin for short sleeves OR matching uniform sleeve fabric)
 	var m_forearm: StandardMaterial3D = m_bare_skin if short_sleeves else m_shirt
-	# Mat_Trousers (3x3 micro-weave cloth normal tiling on trouser fabric + Vertex-AO)
+	# Mat_Trousers (3x3 micro-weave cloth normal tiling on trouser fabric + Vertex-AO; matching coverall legs for oil & camo!)
 	var m_trousers: StandardMaterial3D
 	if uniform_style == "marine_camo":
 		m_trousers = _make_cached_mat("tr_ao_camo", Color(0.92, 0.94, 0.90), "uniform_marine_camo.png", true, 0.86, 0.0, true, Vector3.ONE)
+	elif uniform_style == "oil_engineer_orange":
+		m_trousers = _make_cached_mat("tr_ao_oil_orange", Color(1.0, 1.0, 1.0), "uniform_oil_engineer_orange.png", true, 0.78, 0.0, true, Vector3.ONE)
+	elif uniform_style == "oil_ops_navy":
+		m_trousers = _make_cached_mat("tr_ao_oil_navy", Color(1.0, 1.0, 1.0), "uniform_oil_ops_navy.png", true, 0.78, 0.0, true, Vector3.ONE)
 	elif uniform_style == "monk_robe":
 		m_trousers = _make_cached_mat("tr_ao_monk", Color(0.55, 0.38, 0.22), "trousers_fabric.png", true, 0.90, 0.0, true, cloth_uv3)
 	else:
@@ -643,6 +656,8 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 		gear_col = shirt_col
 	elif gear_type == "vendor_apron":
 		gear_col = spec.get("apron_color", Color(0.22, 0.38, 0.30))
+	elif gear_type == "safety_vest":
+		gear_col = spec.get("vest_color", Color(0.76, 0.94, 0.14))
 	elif gear_type == "school_skirt" or gear_type == "female_skirt":
 		gear_col = spec.get("skirt_color", trousers_col)
 	var rank_code: String = str(spec.get("rank_code", ""))
@@ -687,12 +702,14 @@ static func prebuild_weather_gear(rig: Dictionary, umbrella_color_idx: int, uses
 	rig["weather_gear_built"] = true
 	var is_child_rig := str(rig.get("body_type", "")) == "child"
 
+	var rig_layers := _get_rig_layers(rig)
 	if uses_poncho:
 		var cape_h: Node3D = rig.get("poncho_cape_holder") as Node3D
 		var hood_h: Node3D = rig.get("poncho_hood_holder") as Node3D
 		if cape_h != null:
 			var mi_c := MeshInstance3D.new()
 			mi_c.name = "RainPonchoCape"
+			mi_c.layers = rig_layers
 			mi_c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi_c.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 			mi_c.mesh = _get_or_build_poncho_cape_mesh()
@@ -702,6 +719,7 @@ static func prebuild_weather_gear(rig: Dictionary, umbrella_color_idx: int, uses
 		if hood_h != null:
 			var mi_h := MeshInstance3D.new()
 			mi_h.name = "RainPonchoHood"
+			mi_h.layers = rig_layers
 			mi_h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi_h.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 			mi_h.mesh = _get_or_build_poncho_hood_mesh()
@@ -714,6 +732,7 @@ static func prebuild_weather_gear(rig: Dictionary, umbrella_color_idx: int, uses
 			var cidx := posmod(umbrella_color_idx, UMBRELLA_COLORS.size())
 			var mi_u := MeshInstance3D.new()
 			mi_u.name = "RainUmbrella_%d" % cidx
+			mi_u.layers = rig_layers
 			mi_u.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi_u.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 			mi_u.mesh = _get_or_build_umbrella_mesh(cidx)
@@ -989,6 +1008,7 @@ static func _set_child_backpack(rig: Dictionary, body_col: Color, accent_col: Co
 
 	var mi := MeshInstance3D.new()
 	mi.name = "ChildBackpackMesh"
+	mi.layers = _get_rig_layers(rig)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 	mi.mesh = _get_or_build_backpack_mesh(key, body_col, accent_col, bp_variant)
@@ -1115,6 +1135,7 @@ static func _set_uniform_gear(
 
 	var mi := MeshInstance3D.new()
 	mi.name = "UniformGearMesh_" + (gtype if gtype != "none" else ("rank_" + rcode))
+	mi.layers = _get_rig_layers(rig)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 	mi.mesh = _get_or_build_gear_mesh(cache_key, body_key, gtype, main_col, accent_col, board_style, rcode, is_qncn)
@@ -1373,6 +1394,7 @@ static func _get_or_build_gear_mesh(
 
 	var use_cloth := (
 		gear_type == "marine_rig"
+		or gear_type == "safety_vest"
 		or gear_type == "medical_coat"
 		or gear_type == "ao_dai_panels"
 		or gear_type == "school_skirt"
@@ -1450,6 +1472,63 @@ static func _get_or_build_gear_mesh(
 			_append_box_colored(st, Vector3(rx_rad + 0.038, 0.108, rz_rad + 0.006), Vector3(0.026, 0.038, 0.018), c_dark)
 			if not rank_code.is_empty():
 				_append_marine_chest_rank_patch(st, chest_rz, rank_code, is_qncn)
+
+		"safety_vest":
+			# 1-DC Offshore Hi-Vis Safety Vest hugging chest_rx/chest_rz + 2 horiz & 2 vert silver reflective strips
+			# + chest ID card (+X) + left-shoulder clip-on ATEX UHF radio (-X, matching marine_rig so hands stay free!)
+			var c_vest := main_col if (main_col.get_luminance() > 0.35) else Color(0.76, 0.94, 0.14)
+			var is_orange_vest := (c_vest.r > 0.85 and c_vest.g < 0.65)
+			var c_trim := Color(0.78, 0.96, 0.16) if is_orange_vest else Color(0.96, 0.42, 0.08)
+			var c_refl := Color(0.90, 0.94, 0.98)
+			var c_atex_yel := Color(0.96, 0.78, 0.08)
+			var c_led_grn := Color(0.14, 0.94, 0.36)
+			var c_id_blue := Color(0.10, 0.36, 0.78)
+			var c_id_red := Color(0.86, 0.16, 0.16)
+			# Center front zipper placket
+			_append_box_colored(st, Vector3(0.0, -0.055, -chest_rz - 0.017), Vector3(0.014, 0.255, 0.012), c_dark)
+			# Left & right contoured front vest panels + upper shoulder extensions + shoulder bridges
+			for sx_v: float in [-1.0, 1.0]:
+				_append_box_colored(st, Vector3(sx_v * (chest_rx * 0.41), -0.045, -chest_rz - 0.012), Vector3(chest_rx * 0.78, 0.275, 0.020), c_vest)
+				_append_box_colored(st, Vector3(sx_v * (shld_x * 0.50), 0.105, -chest_rz - 0.006), Vector3(0.064, 0.105, 0.018), c_vest, Vector3(0.18, 0.0, 0.0))
+				_append_box_colored(st, Vector3(sx_v * (shld_x * 0.52), shld_dy + 0.014, 0.004), Vector3(0.064, 0.016, chest_rz * 1.66), c_vest)
+				# Side waist panels hugging ribs cleanly
+				_append_box_colored(st, Vector3(sx_v * (chest_rx + 0.006), -0.095, 0.0), Vector3(0.018, 0.170, chest_rz * 2.02), c_vest)
+				# Contrast hi-vis piping along lower front hem & side hem
+				_append_box_colored(st, Vector3(sx_v * (chest_rx * 0.41), -0.184, -chest_rz - 0.013), Vector3(chest_rx * 0.80, 0.014, 0.022), c_trim)
+				_append_box_colored(st, Vector3(sx_v * (chest_rx + 0.007), -0.182, 0.0), Vector3(0.020, 0.014, chest_rz * 2.04), c_trim)
+			# Full back vest panel + lower back hem piping
+			_append_box_colored(st, Vector3(0.0, -0.025, chest_rz + 0.012), Vector3(chest_rx * 1.54, 0.320, 0.020), c_vest)
+			_append_box_colored(st, Vector3(0.0, -0.184, chest_rz + 0.013), Vector3(chest_rx * 1.56, 0.014, 0.022), c_trim)
+			# 2 Horizontal Retroreflective Silver Strips wrapping front, sides & back cleanly (+4mm proud -> zero z-fighting!)
+			for hy: float in [-0.035, -0.125]:
+				for sx_h: float in [-1.0, 1.0]:
+					_append_box_colored(st, Vector3(sx_h * (chest_rx * 0.42), hy, -chest_rz - 0.023), Vector3(chest_rx * 0.76, 0.034, 0.006), c_refl)
+					_append_box_colored(st, Vector3(sx_h * (chest_rx + 0.016), hy, 0.0), Vector3(0.006, 0.034, chest_rz * 2.06), c_refl)
+				_append_box_colored(st, Vector3(0.0, hy, chest_rz + 0.023), Vector3(chest_rx * 1.54, 0.034, 0.006), c_refl)
+			# 2 Vertical Retroreflective Silver Strips running front chest -> over shoulders -> down back
+			for sx_s: float in [-1.0, 1.0]:
+				_append_box_colored(st, Vector3(sx_s * (shld_x * 0.48), 0.038, -chest_rz - 0.023), Vector3(0.032, 0.165, 0.006), c_refl)
+				_append_box_colored(st, Vector3(sx_s * (shld_x * 0.52), shld_dy + 0.023, 0.004), Vector3(0.032, 0.006, chest_rz * 1.68), c_refl)
+				_append_box_colored(st, Vector3(sx_s * (shld_x * 0.48), 0.038, chest_rz + 0.023), Vector3(0.032, 0.165, 0.006), c_refl)
+			# Clear-sleeved Chest ID Card on right upper chest (+X side)
+			var id_x := chest_rx * 0.48
+			var id_y := 0.045
+			var id_z := -chest_rz - 0.027
+			_append_box_colored(st, Vector3(id_x, id_y, id_z), Vector3(0.056, 0.072, 0.006), c_dark)
+			_append_box_colored(st, Vector3(id_x, id_y, id_z - 0.003), Vector3(0.048, 0.062, 0.004), c_white)
+			_append_box_colored(st, Vector3(id_x, id_y + 0.021, id_z - 0.005), Vector3(0.044, 0.012, 0.002), c_id_blue)
+			_append_box_colored(st, Vector3(id_x - 0.010, id_y + 0.001, id_z - 0.005), Vector3(0.016, 0.020, 0.002), Color(0.24, 0.48, 0.68))
+			_append_box_colored(st, Vector3(id_x, id_y - 0.021, id_z - 0.005), Vector3(0.040, 0.007, 0.002), c_id_red)
+			# Left-shoulder clip-on ATEX UHF Radio (-X side, matching marine_rig placement so hands remain free!)
+			var rx_atex := -chest_rx * 0.62
+			var rz_atex := -chest_rz - 0.030
+			_append_box_colored(st, Vector3(rx_atex, 0.058, rz_atex), Vector3(0.040, 0.088, 0.026), c_atex_yel)
+			_append_box_colored(st, Vector3(rx_atex, 0.058, rz_atex + 0.002), Vector3(0.044, 0.076, 0.020), c_dark)
+			_append_box_colored(st, Vector3(rx_atex, 0.068, rz_atex - 0.014), Vector3(0.028, 0.034, 0.005), c_steel)
+			_append_sphere_colored(st, Vector3(rx_atex + 0.008, 0.104, rz_atex - 0.004), 0.0045, c_led_grn, 6, 5)
+			_append_cyl_colored(st, Vector3(rx_atex - 0.011, 0.152, rz_atex + 0.003), 0.0035, 0.0055, 0.115, c_dark, 6, Vector3(0.12, 0.0, 0.10))
+			_append_box_colored(st, Vector3(rx_atex + 0.034, 0.104, rz_atex + 0.006), Vector3(0.024, 0.034, 0.016), c_dark)
+			_append_box_colored(st, Vector3(rx_atex + 0.034, 0.114, rz_atex - 0.003), Vector3(0.010, 0.008, 0.005), c_id_red)
 
 		"officer_k08", "honor_guard":
 			# Crisp 3D VPA Shoulder Epaulettes (exact rank_code + QNCN stripe) + Raised Brass Belt Buckle (+ Honor Guard kit!)
@@ -1829,6 +1908,7 @@ static func _set_hat(
 
 	var mi := MeshInstance3D.new()
 	mi.name = "HatMesh"
+	mi.layers = _get_rig_layers(rig)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 	mi.mesh = _get_or_build_hat_mesh(cache_key, htype, hat_col, hair_col, hstyle)
@@ -1869,6 +1949,8 @@ static func _get_or_build_hat_mesh(
 	var ds_hat := (hat_type == "boonie_hat" or hat_type == "fisherman_hat" or hat_type == "pith_helmet")
 	if hat_type == "helmet":
 		mat = _make_cached_mat("hat_camo_helm_vc", Color.WHITE, "uniform_marine_camo.png", true, 0.72, 0.08, true)
+	elif hat_type == "hard_hat_white" or hat_type == "hard_hat_yellow" or hat_type == "hard_hat_red":
+		mat = _make_cached_mat("hat_hardhat_vc", Color.WHITE, "", false, 0.28, 0.08, true)
 	elif hat_type == "fisherman_hat" or hat_type == "boonie_hat":
 		mat = _make_cached_mat("hat_cloth_vc_ds", Color.WHITE, "trousers_fabric.png", true, 0.82, 0.0, true, Vector3(3.0, 3.0, 1.0))
 	elif ds_hat:
@@ -2039,6 +2121,68 @@ static func _get_or_build_hat_mesh(
 			_append_cyl_colored(st, Vector3(0.0, 0.008, 0.0), 0.258, 0.258, 0.014, c_rim, 22)
 			_append_box_colored(st, Vector3(-0.088, -0.068, -0.010), Vector3(0.009, 0.135, 0.010), c_red, Vector3(0.0, 0.0, 0.20))
 			_append_box_colored(st, Vector3( 0.088, -0.068, -0.010), Vector3(0.009, 0.135, 0.010), c_red, Vector3(0.0, 0.0, -0.20))
+
+		"hard_hat_white", "hard_hat_yellow", "hard_hat_red":
+			# 1-DC Offshore Industrial Safety Hard Hat (EN 397 / MSA V-Gard style):
+			# Dome shell + top structural ridge + curved front brim + rear nape lip + front hi-vis emblem + 4-pt chinstrap!
+			# Clears eyes (+3.5cm) & female ponytail/hair_bun (rear rim seated at Y >= +0.002m!)
+			var c_shell := Color(0.96, 0.97, 0.99)
+			var c_rim_sh := Color(0.84, 0.87, 0.91)
+			var c_emb_bg := Color(0.10, 0.34, 0.76)
+			var c_emb_fg := c_gold
+			if hat_type == "hard_hat_yellow":
+				c_shell = Color(0.96, 0.78, 0.08)
+				c_rim_sh = Color(0.84, 0.64, 0.04)
+				c_emb_bg = Color(0.10, 0.16, 0.28)
+				c_emb_fg = Color(0.96, 0.44, 0.08)
+			elif hat_type == "hard_hat_red":
+				c_shell = Color(0.86, 0.14, 0.14)
+				c_rim_sh = Color(0.70, 0.10, 0.10)
+				c_emb_bg = c_white
+				c_emb_fg = Color(0.12, 0.74, 0.28)
+			var c_strap := Color(0.14, 0.15, 0.18)
+			var c_hivis := Color(0.84, 0.96, 0.22)
+			# 1. Upper HDPE dome shell & lower cylindrical skirt
+			_append_sphere_colored(st, Vector3(0.0, 0.048, 0.004), 0.116, c_shell, 18, 10)
+			_append_cyl_colored(st, Vector3(0.0, 0.022, 0.004), 0.115, 0.118, 0.044, c_shell, 18)
+			# 2. Iconic top structural spine ridge + tapered front/rear slopes + twin rain-trough flanking ribs
+			_append_box_colored(st, Vector3(0.0, 0.156, 0.002), Vector3(0.030, 0.026, 0.155), c_shell)
+			_append_box_colored(st, Vector3(0.0, 0.132, -0.072), Vector3(0.028, 0.022, 0.068), c_shell, Vector3(0.58, 0.0, 0.0))
+			_append_box_colored(st, Vector3(0.0, 0.132, 0.078), Vector3(0.028, 0.022, 0.068), c_shell, Vector3(-0.58, 0.0, 0.0))
+			for sx_rib: float in [-1.0, 1.0]:
+				_append_box_colored(st, Vector3(sx_rib * 0.042, 0.138, 0.004), Vector3(0.010, 0.014, 0.130), c_rim_sh, Vector3(0.0, 0.0, -sx_rib * 0.34))
+			# 3. Circumferential rain-gutter rim + curved front sun brim (-Z)
+			_append_cyl_colored(st, Vector3(0.0, 0.005, 0.004), 0.118, 0.125, 0.012, c_rim_sh, 20)
+			_append_box_colored(st, Vector3(0.0, 0.007, -0.116), Vector3(0.152, 0.011, 0.058), c_shell, Vector3(0.10, 0.0, 0.0))
+			_append_cyl_colored(st, Vector3(0.0, 0.004, -0.132), 0.076, 0.078, 0.010, c_shell, 16, Vector3(0.08, 0.0, 0.0))
+			# 4. Rear nape rain-drip lip + interior ratchet cradle (kept at Y >= +0.002 -> clears ponytail & hair_bun!)
+			_append_box_colored(st, Vector3(0.0, 0.003, 0.118), Vector3(0.146, 0.012, 0.032), c_rim_sh, Vector3(-0.12, 0.0, 0.0))
+			_append_box_colored(st, Vector3(0.0, 0.004, 0.106), Vector3(0.108, 0.014, 0.014), c_strap)
+			_append_cyl_colored(st, Vector3(0.0, 0.004, 0.115), 0.010, 0.010, 0.008, c_steel, 8, Vector3(PI * 0.5, 0.0, 0.0))
+			# 5. Front Hi-Vis Emblem Shield + Twin Temple Reflective Safety Decals
+			_append_box_colored(st, Vector3(0.0, 0.064, -0.114), Vector3(0.044, 0.034, 0.007), c_hivis, Vector3(-0.26, 0.0, 0.0))
+			_append_box_colored(st, Vector3(0.0, 0.064, -0.116), Vector3(0.034, 0.024, 0.008), c_emb_bg, Vector3(-0.26, 0.0, 0.0))
+			if hat_type == "hard_hat_red":
+				# HSE Safety Cross emblem on red fire/safety hard hat
+				_append_box_colored(st, Vector3(0.0, 0.064, -0.119), Vector3(0.008, 0.018, 0.004), c_emb_fg, Vector3(-0.26, 0.0, 0.0))
+				_append_box_colored(st, Vector3(0.0, 0.064, -0.119), Vector3(0.018, 0.008, 0.004), c_emb_fg, Vector3(-0.26, 0.0, 0.0))
+			else:
+				_append_box_colored(st, Vector3(0.0, 0.066, -0.119), Vector3(0.022, 0.008, 0.004), c_emb_fg, Vector3(-0.26, 0.0, 0.0))
+				_append_box_colored(st, Vector3(0.0, 0.056, -0.117), Vector3(0.016, 0.006, 0.004), c_red, Vector3(-0.26, 0.0, 0.0))
+			for sx_rf: float in [-1.0, 1.0]:
+				_append_box_colored(st, Vector3(sx_rf * 0.116, 0.042, -0.016), Vector3(0.006, 0.016, 0.064), c_hivis, Vector3(0.0, sx_rf * 0.16, -sx_rf * 0.14))
+			# 6. Offshore 4-Point Wind-Safe Chinstrap & Chin Cup hugging cheeks cleanly
+			for sx_cs: float in [-1.0, 1.0]:
+				var anc_f := Vector3(sx_cs * 0.106, 0.002, -0.012)
+				var anc_b := Vector3(sx_cs * 0.106, 0.002, 0.034)
+				var ear_j := Vector3(sx_cs * 0.098, -0.056, 0.002)
+				var jaw_p := Vector3(sx_cs * 0.068, -0.110, -0.026)
+				var chn_p := Vector3(0.0, -0.135, -0.046)
+				_append_tube_segment(st, anc_f, ear_j, 0.0044, c_strap, 5)
+				_append_tube_segment(st, anc_b, ear_j, 0.0044, c_strap, 5)
+				_append_tube_segment(st, ear_j, jaw_p, 0.0048, c_strap, 5)
+				_append_tube_segment(st, jaw_p, chn_p, 0.0048, c_strap, 5)
+			_append_box_colored(st, Vector3(0.0, -0.137, -0.048), Vector3(0.034, 0.014, 0.022), c_strap)
 		_:
 			_append_cyl_colored(st, Vector3(0.0, 0.040, 0.0), 0.104, 0.104, 0.062, c_main, 14)
 
@@ -2214,17 +2358,18 @@ static func _append_curved_hair_shell(
 
 
 # ==============================================================================
-# PROPS: MODERN STV-380 (3 FK MODES) & 28 CALIBRATED HANDHELD / DUAL-HAND PROPS
+# PROPS: MODERN STV-380 (3 FK MODES) & 30 CALIBRATED HANDHELD / DUAL-HAND PROPS
 # ==============================================================================
 static func set_hand_prop(rig: Dictionary, prop_type: String, offhand_prop: String = "") -> void:
 	set_prop(rig, prop_type, offhand_prop)
 
 
-static func _attach_offhand_mesh(l_holder: Node3D, off_type: String) -> void:
+static func _attach_offhand_mesh(l_holder: Node3D, off_type: String, rig_layers: int = 1) -> void:
 	if l_holder == null or off_type.is_empty() or off_type == "none":
 		return
 	var mi := MeshInstance3D.new()
 	mi.name = "PropLMesh_" + off_type
+	mi.layers = rig_layers
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 	match off_type:
@@ -2232,8 +2377,8 @@ static func _attach_offhand_mesh(l_holder: Node3D, off_type: String) -> void:
 			mi.mesh = _get_or_build_prop_mesh("open_book")
 			mi.position = PALM_CENTER_L
 			mi.rotation = Vector3(0.75, 0.0, 0.0)
-		"clipboard":
-			mi.mesh = _get_or_build_prop_mesh("clipboard")
+		"clipboard", "rugged_tablet":
+			mi.mesh = _get_or_build_prop_mesh(off_type)
 			mi.position = PALM_CENTER_L
 			mi.rotation = Vector3(0.85, 0.0, 0.0)
 		"marshalling_wands":
@@ -2293,9 +2438,11 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 	if p == "none" and off_p == "none":
 		return
 
+	var rig_layers := _get_rig_layers(rig)
+
 	# Explicit offhand prop (e.g. set_prop(rig, "pen", "open_book") or set_prop(rig, "stethoscope", "clipboard"))
 	if off_p != "none":
-		_attach_offhand_mesh(l_holder, off_p)
+		_attach_offhand_mesh(l_holder, off_p, rig_layers)
 		l_holder.visible = true
 		rig["offhand_auto_pose"] = "always"
 
@@ -2306,6 +2453,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 		# Guitar mounted cleanly onto CHEST bone with neck angled UP-left (+12.6 deg)!
 		var mi := MeshInstance3D.new()
 		mi.name = "PropMesh_guitar"
+		mi.layers = rig_layers
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 		mi.mesh = _get_or_build_prop_mesh("guitar")
@@ -2320,6 +2468,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 		# Mode 0: HandR patrol carry (walk / run / march -- +Z rail/optics UP & tilted gently forward!)
 		var mi_hand := MeshInstance3D.new()
 		mi_hand.name = "PropMesh_rifle_hand"
+		mi_hand.layers = rig_layers
 		mi_hand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi_hand.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 		mi_hand.mesh = stv_mesh
@@ -2331,6 +2480,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 		if g_holder != null:
 			var mi_guard := MeshInstance3D.new()
 			mi_guard.name = "PropMesh_rifle_guard"
+			mi_guard.layers = rig_layers
 			mi_guard.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi_guard.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 			mi_guard.mesh = stv_mesh
@@ -2341,6 +2491,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 		# Mode 2: ChestAttach back-slung rifle (+1.0cm off back + dark chest sling strap, 1 DC!)
 		var mi_sling := MeshInstance3D.new()
 		mi_sling.name = "PropMesh_rifle_sling"
+		mi_sling.layers = rig_layers
 		mi_sling.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi_sling.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 		mi_sling.mesh = _get_or_build_prop_mesh("rifle_sling")
@@ -2368,7 +2519,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 	if p == "open_book":
 		# Open V-shaped book mounts cleanly on HandL for reading / studying!
 		if off_p == "none":
-			_attach_offhand_mesh(l_holder, "open_book")
+			_attach_offhand_mesh(l_holder, "open_book", rig_layers)
 			l_holder.visible = true
 			rig["offhand_auto_pose"] = "always"
 		return
@@ -2378,6 +2529,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 		var wand_mesh := _get_or_build_prop_mesh("marshalling_wands")
 		var mi_wr := MeshInstance3D.new()
 		mi_wr.name = "PropMesh_marshalling_wand_r"
+		mi_wr.layers = rig_layers
 		mi_wr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi_wr.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 		mi_wr.mesh = wand_mesh
@@ -2385,7 +2537,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 		mi_wr.rotation = Vector3.ZERO
 		r_holder.add_child(mi_wr)
 		if off_p == "none":
-			_attach_offhand_mesh(l_holder, "marshalling_wands")
+			_attach_offhand_mesh(l_holder, "marshalling_wands", rig_layers)
 			l_holder.visible = true
 			rig["offhand_auto_pose"] = "always"
 		return
@@ -2393,6 +2545,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 	if p == "umbrella":
 		var mi_umb := MeshInstance3D.new()
 		mi_umb.name = "PropMesh_umbrella"
+		mi_umb.layers = rig_layers
 		mi_umb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi_umb.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 		mi_umb.mesh = _get_or_build_umbrella_mesh(0)
@@ -2404,6 +2557,7 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 	# Standard HandR prop mounted at exact GLB palm center Vector3(+0.042, +0.058, +0.012)!
 	var mi := MeshInstance3D.new()
 	mi.name = "PropMesh_" + p
+	mi.layers = rig_layers
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
 	mi.mesh = _get_or_build_prop_mesh(p)
@@ -2412,7 +2566,10 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 	match p:
 		"tea_cup", "coffee_cup", "fish_tray", "watering_can", "mail_stamp", "stethoscope":
 			mi.rotation = Vector3(PI * 0.5, 0.0, 0.0)
-		"clipboard":
+		"walkie_talkie":
+			mi.position = Vector3(0.042, 0.062, 0.016)
+			mi.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		"clipboard", "rugged_tablet":
 			mi.rotation = Vector3(0.85, 0.0, 0.0)
 		"book":
 			mi.rotation = Vector3(0.15, 0.0, 0.0)
@@ -2441,11 +2598,11 @@ static func set_prop(rig: Dictionary, prop_type: String, offhand_prop: String = 
 	# Zero-alloc auto-pairing of offhand props for single-string callers ("pen" -> open_book, "stethoscope" -> clipboard)
 	if off_p == "none":
 		if p == "pen":
-			_attach_offhand_mesh(l_holder, "open_book")
+			_attach_offhand_mesh(l_holder, "open_book", rig_layers)
 			l_holder.visible = false
 			rig["offhand_auto_pose"] = "study"
 		elif p == "stethoscope":
-			_attach_offhand_mesh(l_holder, "clipboard")
+			_attach_offhand_mesh(l_holder, "clipboard", rig_layers)
 			l_holder.visible = false
 			rig["offhand_auto_pose"] = "doctor"
 
@@ -2600,6 +2757,90 @@ static func _get_or_build_prop_mesh(prop_type: String) -> ArrayMesh:
 			_append_cyl_colored(st_w, Vector3(0.0, 0.235, 0.0), 0.017, 0.019, 0.295, Color(1.0, 0.42, 0.05), 10)
 			_append_sphere_colored(st_w, Vector3(0.0, 0.382, 0.0), 0.017, Color(1.0, 0.58, 0.14), 10, 6)
 			st_w.commit(mesh)
+
+		"rugged_tablet":
+			# 1-DC Yellow/Black Industrial SCADA Rugged Tablet (0.24 x 0.17 x 0.02m) with glowing cyan/amber chart screen on +Z!
+			var m_tab := _make_cached_mat("p_rugged_tablet_vc", Color.WHITE, "", false, 0.42, 0.10, true)
+			m_tab.metallic_specular = 0.28
+			var st_tab := SurfaceTool.new()
+			st_tab.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st_tab.set_material(m_tab)
+			var c_t_blk := Color(0.10, 0.11, 0.13)
+			var c_t_yel := Color(0.96, 0.78, 0.08)
+			var c_t_scr := Color(0.04, 0.10, 0.15)
+			var c_t_cyn := Color(0.14, 0.94, 1.0)
+			var c_t_amb := Color(1.0, 0.72, 0.12)
+			var c_t_grn := Color(0.18, 0.96, 0.44)
+			# Main ruggedized tablet body (0.24 x 0.17 x 0.02m) centered at Y=+0.075 so bottom rests cleanly in palm!
+			_append_box_colored(st_tab, Vector3(0.0, 0.075, 0.0), Vector3(0.240, 0.170, 0.020), c_t_blk)
+			# 4 heavy-duty yellow rubber corner bumpers + side grip rails
+			for sx_t: float in [-1.0, 1.0]:
+				for sy_t: float in [-1.0, 1.0]:
+					_append_box_colored(st_tab, Vector3(sx_t * 0.106, 0.075 + sy_t * 0.071, 0.0), Vector3(0.032, 0.032, 0.024), c_t_yel)
+				_append_box_colored(st_tab, Vector3(sx_t * 0.117, 0.075, 0.0), Vector3(0.012, 0.102, 0.022), c_t_yel)
+			# Integrated top field carry handle
+			_append_box_colored(st_tab, Vector3(0.0, 0.170, 0.0), Vector3(0.110, 0.012, 0.016), c_t_yel)
+			for hx_t: float in [-0.048, 0.048]:
+				_append_box_colored(st_tab, Vector3(hx_t, 0.161, 0.0), Vector3(0.012, 0.016, 0.016), c_t_blk)
+			# Dark recessed SCADA LCD screen face on +Z (+Z faces operator's eyes, matching clipboard!)
+			_append_box_colored(st_tab, Vector3(0.0, 0.076, 0.0105), Vector3(0.194, 0.128, 0.002), c_t_scr)
+			# Glowing cyan SCADA top status header bar
+			_append_box_colored(st_tab, Vector3(0.0, 0.128, 0.0118), Vector3(0.184, 0.016, 0.0018), c_t_cyn)
+			# Left half: 6-well live production bar chart (alternating glowing cyan & amber bars)
+			var bar_hs: Array[float] = [0.056, 0.072, 0.048, 0.068, 0.080, 0.062]
+			for bi in range(6):
+				var bx := -0.076 + float(bi) * 0.014
+				var bh: float = bar_hs[bi]
+				var bcol := c_t_cyn if (bi % 2 == 0) else c_t_amb
+				_append_box_colored(st_tab, Vector3(bx, 0.026 + bh * 0.5, 0.0118), Vector3(0.009, bh, 0.0018), bcol)
+			# Right half: glowing amber pressure gauge dial + cyan/green SCADA telemetry bars
+			_append_cyl_colored(st_tab, Vector3(0.050, 0.084, 0.0118), 0.024, 0.024, 0.002, c_t_amb, 12, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_cyl_colored(st_tab, Vector3(0.050, 0.084, 0.0128), 0.016, 0.016, 0.0015, c_t_scr, 10, Vector3(PI * 0.5, 0.0, 0.0))
+			_append_box_colored(st_tab, Vector3(0.056, 0.088, 0.0135), Vector3(0.016, 0.003, 0.0015), c_t_cyn, Vector3(0.0, 0.0, 0.45))
+			_append_box_colored(st_tab, Vector3(0.050, 0.045, 0.0118), Vector3(0.068, 0.010, 0.0018), c_t_cyn)
+			_append_box_colored(st_tab, Vector3(0.050, 0.029, 0.0118), Vector3(0.068, 0.009, 0.0018), c_t_grn)
+			# Rear ergonomic hand-strap pad on -Z face
+			_append_box_colored(st_tab, Vector3(0.0, 0.075, -0.011), Vector3(0.128, 0.040, 0.005), Color(0.16, 0.17, 0.19))
+			st_tab.commit(mesh)
+
+		"walkie_talkie":
+			# 1-DC Yellow/Black ATEX Offshore Handheld UHF Radio (upright along +Y, front speaker/LED on +Z!)
+			var m_wt := _make_cached_mat("p_walkie_talkie_vc", Color.WHITE, "", false, 0.44, 0.12, true)
+			m_wt.metallic_specular = 0.24
+			var st_wt := SurfaceTool.new()
+			st_wt.begin(Mesh.PRIMITIVE_TRIANGLES)
+			st_wt.set_material(m_wt)
+			var c_w_yel := Color(0.96, 0.78, 0.08)
+			var c_w_blk := Color(0.10, 0.11, 0.13)
+			var c_w_ptt := Color(0.94, 0.36, 0.08)
+			var c_w_cyn := Color(0.18, 0.88, 0.96)
+			var c_w_led := Color(0.14, 0.98, 0.38)
+			# Main ATEX safety-yellow rugged housing centered around palm grip (0,0,0)
+			_append_box_colored(st_wt, Vector3(0.0, 0.012, 0.0), Vector3(0.056, 0.134, 0.032), c_w_yel)
+			# Black rubberized side bumper rails, bottom battery heel & top control crown
+			for sx_w: float in [-1.0, 1.0]:
+				_append_box_colored(st_wt, Vector3(sx_w * 0.028, 0.008, 0.0), Vector3(0.008, 0.118, 0.035), c_w_blk)
+			_append_box_colored(st_wt, Vector3(0.0, -0.052, 0.0), Vector3(0.058, 0.022, 0.035), c_w_blk)
+			_append_box_colored(st_wt, Vector3(0.0, 0.082, 0.0), Vector3(0.056, 0.014, 0.032), c_w_blk)
+			# Thumb-side orange ATEX Push-To-Talk (PTT) bar on -X side
+			_append_box_colored(st_wt, Vector3(-0.033, 0.026, 0.004), Vector3(0.006, 0.038, 0.016), c_w_ptt)
+			# Front +Z speaker grille recess + metallic steel louver bars
+			_append_box_colored(st_wt, Vector3(0.0, 0.044, 0.0165), Vector3(0.042, 0.044, 0.003), c_w_blk)
+			for gy_w: float in [0.032, 0.044, 0.056]:
+				_append_box_colored(st_wt, Vector3(0.0, gy_w, 0.0185), Vector3(0.034, 0.004, 0.002), c_steel)
+			# Backlit cyan channel readout strip + rugged keypad below speaker
+			_append_box_colored(st_wt, Vector3(0.0, 0.008, 0.0168), Vector3(0.038, 0.016, 0.002), c_w_cyn)
+			_append_box_colored(st_wt, Vector3(0.0, -0.020, 0.0165), Vector3(0.038, 0.032, 0.003), c_dark)
+			# Top-right rotary channel knob + bright active green status LED on top-front corner!
+			_append_cyl_colored(st_wt, Vector3(0.016, 0.097, 0.0), 0.008, 0.009, 0.018, c_dark, 8)
+			_append_sphere_colored(st_wt, Vector3(0.016, 0.084, 0.0155), 0.0052, c_w_led, 8, 6)
+			# Stubby UHF black rubber antenna rising from top-left (-X) with yellow UHF band tip
+			_append_cyl_colored(st_wt, Vector3(-0.016, 0.095, 0.0), 0.0075, 0.009, 0.016, c_w_blk, 8)
+			_append_cyl_colored(st_wt, Vector3(-0.016, 0.142, 0.0), 0.0045, 0.0068, 0.088, c_w_blk, 8)
+			_append_sphere_colored(st_wt, Vector3(-0.016, 0.186, 0.0), 0.0048, c_w_yel, 6, 5)
+			# Rear spring belt clip on -Z face
+			_append_box_colored(st_wt, Vector3(0.0, 0.010, -0.019), Vector3(0.018, 0.072, 0.007), c_dark)
+			st_wt.commit(mesh)
 
 		_:
 			var is_metallic_prop := (
@@ -3104,7 +3345,7 @@ static func apply_pose(
 				arm_r_e = Vector3(0.34 + cb, 0.0, -0.08)
 				fore_r_e = Vector3(1.20 - cb, 0.0, 0.10)
 				hand_r_e = Vector3(0.07, 0.0, 0.04)
-			elif active_prop_name == "clipboard" or active_prop_name == "book":
+			elif active_prop_name == "clipboard" or active_prop_name == "rugged_tablet" or active_prop_name == "book":
 				# Tucked neatly at right hip/side while walking; left arm swings naturally!
 				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
 				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
@@ -3112,6 +3353,15 @@ static func apply_pose(
 				arm_r_e = Vector3(0.14 + s * 0.08 * amp, 0.0, -0.12)
 				fore_r_e = Vector3(0.56, 0.0, 0.18)
 				hand_r_e = Vector3(-0.10, 0.0, 0.08)
+			elif active_prop_name == "walkie_talkie":
+				# Held naturally upright at waist-chest height (antenna vertical); left arm swings freely!
+				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
+				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
+				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
+				var wb := s * 0.03 * amp
+				arm_r_e = Vector3(0.28 + wb, 0.0, -0.10)
+				fore_r_e = Vector3(1.18 - wb, 0.0, 0.12)
+				hand_r_e = Vector3(0.10, 0.0, 0.04)
 			elif active_prop_name == "watering_can":
 				# Held upright down at right side (arm+fore+hand ~= 1.55 rad keeps can upright & spout forward!)
 				arm_l_e = Vector3(-s * swing_arm + 0.02, 0.0, 0.08)
@@ -4334,6 +4584,38 @@ static func apply_pose(
 				thigh_l_e = Vector3(0.02, 0.0, 0.05)
 				thigh_r_e = Vector3(-0.02, 0.0, -0.05)
 				head_e = Vector3(breath * 0.015, sin(t * 0.45) * 0.08, 0.0)
+			elif active_prop_name == "rugged_tablet":
+				# Offshore SCADA Rugged Tablet standby hold: screen angled ~40 deg toward eyes, left hand supporting!
+				var tab_tap := sin(t * 2.6) * 0.03
+				hips_off = Vector3(slow_sway * 0.008, breath * 0.004, 0.0)
+				spine_e = Vector3(-0.04 + breath * 0.010, 0.0, slow_sway * 0.010)
+				chest_e = Vector3(-0.02 + breath * 0.014, 0.0, 0.0)
+				arm_r_e = Vector3(0.34, 0.0, -0.10)
+				fore_r_e = Vector3(1.18 + breath * 0.02, 0.0, 0.20)
+				hand_r_e = Vector3(0.08, 0.0, 0.0)
+				arm_l_e = Vector3(0.36, 0.0, 0.12)
+				fore_l_e = Vector3(1.22 + tab_tap, 0.0, -0.28)
+				hand_l_e = Vector3(0.10 + tab_tap * 1.4, 0.0, -0.04)
+				neck_e = Vector3(-0.10, 0.0, 0.0)
+				head_e = Vector3(-0.16 + breath * 0.012, sin(t * 0.65) * 0.08, 0.0)
+				thigh_l_e = Vector3(0.02, 0.0, 0.05)
+				thigh_r_e = Vector3(-0.02, 0.0, -0.05)
+			elif active_prop_name == "walkie_talkie":
+				# Offshore ATEX Radio Watch standby hold: upright radio at chest with periodic check-in lift toward mouth!
+				var tx_lift := clampf(sin(t * 0.52) * 2.4 - 1.3, 0.0, 1.0)
+				hips_off = Vector3(slow_sway * 0.010, breath * 0.004, 0.0)
+				spine_e = Vector3(-0.02 + breath * 0.010, 0.0, slow_sway * 0.012)
+				chest_e = Vector3(0.01 + breath * 0.014, 0.0, 0.0)
+				arm_r_e = Vector3(lerpf(0.34, 0.68, tx_lift), 0.0, lerpf(-0.10, -0.14, tx_lift))
+				fore_r_e = Vector3(lerpf(1.16, 1.56, tx_lift), 0.0, lerpf(0.14, 0.42, tx_lift))
+				hand_r_e = Vector3(lerpf(0.08, -0.18, tx_lift), 0.0, 0.04)
+				arm_l_e = Vector3(-0.12, 0.0, 0.34)
+				fore_l_e = Vector3(0.70, 0.0, -0.46)
+				hand_l_e = Vector3(0.06, 0.0, -0.08)
+				neck_e = Vector3(lerpf(0.0, -0.06, tx_lift), lerpf(0.0, 0.08, tx_lift), 0.0)
+				head_e = Vector3(lerpf(breath * 0.015, -0.08, tx_lift), sin(t * 0.55) * 0.12, 0.0)
+				thigh_l_e = Vector3(0.03, 0.0, 0.05)
+				thigh_r_e = Vector3(-0.02, 0.0, -0.05)
 			else:
 				# 5 Varied Idle Styles driven deterministically by rig["idle_variant"] (0..4)
 				var ivar: int = int(rig["idle_variant"])

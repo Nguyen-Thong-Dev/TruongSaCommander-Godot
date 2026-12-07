@@ -65,7 +65,7 @@ const PROMO_THANK_YOU_PREFIX := "Báo cáo Thủ trưởng! Tôi vô cùng vinh 
 var npc_id: String = ""
 var display_name: String = "Chiến sĩ Hải quân"
 var role_title: String = "Chiến sĩ"
-var faction_group: String = "military" # military | marine | radar | aviation | fisherman | medical | school | civilian | visitor | cultural | sub_crew
+var faction_group: String = "military" # military | marine | radar | aviation | fisherman | medical | school | civilian | visitor | cultural | sub_crew | oil_gas
 var is_military: bool = true
 var is_child: bool = false
 var is_student: bool = false
@@ -290,6 +290,7 @@ const RAIN_SHELTER_EAVES_CIVILIAN: Array[Vector3] = [
 	Vector3(-174.0, 2.65, -120.0), # Seafood House awning
 	Vector3(-83.0, 2.48, -179.0),  # Truong Sa Town Market Hall roof
 	Vector3(0.0, 2.52, -203.5),    # HQ Command portico
+	Vector3(118.0, 2.48, -223.2),  # Oil & Gas Operations HQ North porch
 ]
 
 const RAIN_SHELTER_EAVES_MILITARY: Array[Vector3] = [
@@ -2351,6 +2352,19 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 			return sname.begins_with("pri_desk_") or sname.begins_with("ms_desk_")
 		"logistics_warehouse":
 			return sname == "logistics_desk" or sname == "crate_check_1" or sname == "crate_check_2" or sname == "forklift_bay"
+		"oil_gas_hq":
+			if sname == "og_director_desk":
+				return npc_id == "og_director"
+			return (
+				sname == "og_scada_1"
+				or sname == "og_scada_2"
+				or sname == "og_geology_desk"
+				or sname == "og_admin_desk"
+				or sname == "og_sandtable_n"
+				or sname == "og_sandtable_w"
+				or sname == "og_core_rack"
+				or sname == "og_scada_wall"
+			)
 		"mainland_terminal":
 			if npc_id == "term_1" or npc_id == "term_2":
 				return sname == "ticket_desk" or sname == "postal_sort" or sname == "board_check"
@@ -2428,6 +2442,36 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		alt_act = "patrol_talk"
 		prop = "clipboard"
 		alt_prop = "clipboard"
+	elif slot_name == "og_director_desk":
+		act = "read_book_2hand"
+		alt_act = "sit_talk"
+		prop = "open_book"
+		alt_prop = "clipboard"
+	elif slot_name == "og_scada_1" or slot_name == "og_scada_2":
+		act = "type_console"
+		alt_act = "sit_talk"
+		prop = "none"
+		alt_prop = "rugged_tablet"
+	elif slot_name == "og_geology_desk" or slot_name == "og_admin_desk":
+		act = "type_console"
+		alt_act = "sit_talk"
+		prop = "none"
+		alt_prop = "clipboard"
+	elif slot_name == "og_sandtable_n" or slot_name == "og_sandtable_w":
+		act = "inspect_sandtable"
+		alt_act = "patrol_talk"
+		prop = "rugged_tablet"
+		alt_prop = "clipboard"
+	elif slot_name == "og_core_rack":
+		act = "examine_med"
+		alt_act = "inspect_cargo"
+		prop = "clipboard"
+		alt_prop = "clipboard"
+	elif slot_name == "og_scada_wall":
+		act = "patrol_talk"
+		alt_act = "inspect_cargo"
+		prop = "walkie_talkie"
+		alt_prop = "rugged_tablet"
 	elif slot_name == "sofa_wife" or slot_name == "sofa_kid" or slot_name == "armchair":
 		act = "drink_tea" if npc_id == "fam_wife" else "sit_talk"
 		alt_act = "sit_chair"
@@ -2603,6 +2647,8 @@ func _get_room_clearance_local_pos() -> Vector3:
 			return Vector3(-4.2, 0.0, 1.40) # Wide open walkway between Living Room & Kitchen/Dining (0 walls!)
 		"logistics_warehouse":
 			return Vector3(0.0, 0.0, 0.50) # Wide open center cargo aisle between pallet racks!
+		"oil_gas_hq":
+			return Vector3(0.0, 0.0, 0.20) # Open central gallery clearing Sandtable & Director Office partition!
 		_:
 			if goal_building_id.begins_with("civilian_house_"):
 				return Vector3(0.0, 0.0, 0.85)
@@ -2785,6 +2831,37 @@ func _build_indoor_slot_waypoints(
 				_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 0.75), floor_y)
 		return _indoor_wp_count > 0
 
+	if bldg_id == "oil_gas_hq":
+		# Route cleanly around DirectorExecutiveDesk, SCADA consoles, Director West doorway (X=3.50, Z=2.25) & Lobby Sandtable!
+		var from_dir := (from_slot == "og_director_desk") or (cur_local.x > 3.55 and cur_local.z > 0.55)
+		var to_dir := (to_slot == "og_director_desk") or (tgt_local.x > 3.55 and tgt_local.z > 0.55)
+		var from_scada_wall := (from_slot == "og_scada_wall") or (cur_local.x < -3.0 and cur_local.z < -3.8)
+		var to_scada_wall := (to_slot == "og_scada_wall") or (tgt_local.x < -3.0 and tgt_local.z < -3.8)
+		if from_scada_wall and not to_scada_wall:
+			_push_indoor_wp_local(room_node, Vector3(-2.50, 0.0, -4.20), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-2.50, 0.0, -2.18), floor_y)
+		if from_dir and not to_dir:
+			if from_slot == "og_director_desk" or cur_local.x > 6.40:
+				_push_indoor_wp_local(room_node, Vector3(8.22, 0.0, 1.95), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(5.20, 0.0, 2.25), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 2.25), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 0.20), floor_y)
+		elif (not from_dir) and to_dir:
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 0.20), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 2.25), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(5.20, 0.0, 2.25), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(8.22, 0.0, 1.95), floor_y)
+		elif cur_local.z < 1.2 and tgt_local.z > 4.2:
+			_push_indoor_wp_local(room_node, Vector3(-2.45, 0.0, 0.40), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-2.45, 0.0, 4.95), floor_y)
+		elif cur_local.z > 4.2 and tgt_local.z < 1.2:
+			_push_indoor_wp_local(room_node, Vector3(-2.45, 0.0, 4.95), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-2.45, 0.0, 0.40), floor_y)
+		if to_scada_wall and not from_scada_wall:
+			_push_indoor_wp_local(room_node, Vector3(-2.50, 0.0, -2.18), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(-2.50, 0.0, -4.20), floor_y)
+		return _indoor_wp_count > 0
+
 	return false
 
 
@@ -2900,6 +2977,24 @@ func _build_indoor_departure_waypoints(bldg_id: String, room_node: Node3D, exit_
 			_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 5.70), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-12.0, 0.0, 5.70), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
+	elif bldg_id == "oil_gas_hq":
+		if cur_local.x > 3.55 and cur_local.z > 0.55:
+			if cur_local.x > 6.40 or _indoor_current_slot_name == "og_director_desk":
+				_push_indoor_wp_local(room_node, Vector3(8.22, 0.0, 1.95), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(5.20, 0.0, 2.25), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 2.25), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(2.35, 0.0, 5.15), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 5.80), floor_y)
+		elif cur_local.z < 1.80:
+			if _indoor_current_slot_name == "og_scada_wall" or (cur_local.x < -3.0 and cur_local.z < -3.8):
+				_push_indoor_wp_local(room_node, Vector3(-2.50, 0.0, -4.20), floor_y)
+				_push_indoor_wp_local(room_node, Vector3(-2.50, 0.0, -2.18), floor_y)
+			var side_x := 2.35 if cur_local.x >= 0.0 else -2.45
+			_push_indoor_wp_local(room_node, Vector3(side_x, 0.0, 0.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(side_x, 0.0, 5.15), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 5.80), floor_y)
+		elif cur_local.z < 5.00:
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 5.80), floor_y)
 
 	var total_len := 0.0
 	var prev_pt := global_position
@@ -4063,6 +4158,16 @@ func respond_area_report() -> String:
 				rep = "Báo cáo lúc %s: Khu vực Chùa Trường Sa Lớn & Nhà Văn Hóa khang trang, quân dân phấn khởi chuẩn bị giao lưu tối nay!" % hr_str
 			"market_vendor":
 				rep = "Báo cáo Thủ Trưởng lúc %s: Chợ Thị Trấn Trường Sa sáng chiều nhộn nhịp, hải sản Âu Tàu, rau xanh vườn đảo và nhu yếu phẩm đất liền luôn đầy đủ (%s)!" % [hr_str, w_vi]
+			"oil_gas":
+				var ogm_rep := get_node_or_null("/root/OilGasManager")
+				if ogm_rep != null and ogm_rep.has_method("get_snapshot"):
+					var og_s: Dictionary = ogm_rep.call("get_snapshot") as Dictionary
+					var og_bopd := roundi(float(og_s.get("daily_bopd_total", 0.0)))
+					var og_fso := float(og_s.get("fso_cargo_pct", 0.0))
+					var og_on := int(og_s.get("online_wells", 0))
+					rep = "Báo cáo Thủ Trưởng lúc %s: Giàn ĐẠI HÙNG-TS đang khai thác %d/6 giếng đạt %d BOPD, kho nổi FSO Trường Sa-01 đạt %.1f%% (%s)!" % [hr_str, og_on, og_bopd, og_fso, w_vi]
+				else:
+					rep = "Báo cáo Thủ Trưởng lúc %s: Chi nhánh Dầu khí Biển Đông duy trì trực SCADA 24/7 kết nối trực tiếp giàn ĐẠI HÙNG-TS (%s)!" % [hr_str, w_vi]
 			_:
 				rep = "Báo cáo Thủ Trưởng lúc %s: Khu vực dân cư & điện mặt trời, nước ngọt RO hoạt động thông suốt (%s)!" % [hr_str, w_vi]
 	else:

@@ -197,6 +197,13 @@ enum CamMode {
 	DECK_WALK = 2,
 }
 
+# Shared v8.4.0 Offshore Oil & Gas navigation contract (Dai Hung-TS & FSO Truong Sa-01)
+const OIL_RIG_CENTER := Vector2(220.0, 2620.0)
+const FSO_CENTER := Vector2(550.0, 2710.0)
+const FSO_SPM_CENTER := Vector2(475.0, 2690.0)
+const OIL_RIG_BOAT_LANDING := Vector3(203.2, 3.35, 2620.0)
+const OIL_RIG_LANDING_XZ := Vector2(203.2, 2620.0)
+
 # Offshore islands & landing points (matching OceanPhysics & Wave 2/3 world atlas 1:1)
 const OFFSHORE_LANDINGS: Array[Dictionary] = [
 	{"name": "Cầu Cảng Kỳ Hạm HQ-179", "anchor": Vector3(419.5, 2.95, 65.0),     "exit": Vector3(416.5, 3.05, 65.0),     "yaw": -PI * 0.5, "radius": 28.0},
@@ -204,6 +211,7 @@ const OFFSHORE_LANDINGS: Array[Dictionary] = [
 	{"name": "Cầu Cảng Đất Liền",       "anchor": Vector3(-64.0, 2.95, 12.0),     "exit": Vector3(-64.0, 3.05, -36.0),    "yaw": 0.0,       "radius": 44.0},
 	{"name": "Cầu Cảng Quân Sự",        "anchor": Vector3(150.0, 2.95, 148.0),    "exit": Vector3(150.0, 3.05, 94.0),     "yaw": PI,        "radius": 38.0},
 	{"name": "Nhà Giàn DK1/15",         "anchor": Vector3(1540.4, 3.35, 1317.5),  "exit": Vector3(1540.4, 3.45, 1317.5),  "yaw": PI * 0.5,  "radius": 38.0},
+	{"name": "Giàn Khoan Đại Hùng-TS",  "anchor": Vector3(203.2, 3.35, 2620.0),   "exit": Vector3(203.2, 3.45, 2620.0),   "yaw": -PI * 0.5, "radius": 58.0},
 	{"name": "Đảo Song Tử Tây",         "anchor": Vector3(-720.0, 3.05, -1586.0), "exit": Vector3(-720.0, 3.05, -1586.0), "yaw": 0.0,       "radius": 44.0},
 	{"name": "Đảo Sinh Tồn",            "anchor": Vector3(1320.0, 3.05, 395.0),   "exit": Vector3(1320.0, 3.05, 395.0),   "yaw": PI,        "radius": 44.0},
 	{"name": "Đảo Nam Yết",             "anchor": Vector3(-1350.0, 3.05, -220.5), "exit": Vector3(-1350.0, 3.05, -220.5), "yaw": 0.0,       "radius": 44.0},
@@ -215,6 +223,8 @@ const OFFSHORE_LANDINGS: Array[Dictionary] = [
 # Obstacle discs for hull anti-grounding (x, z, radius_m matching OceanPhysics 1:1)
 const ISLAND_COLLIDERS: Array[Vector3] = [
 	Vector3(1555.0, 1300.0, 44.0),     # DK1/15
+	Vector3(220.0, 2620.0, 54.0),      # Oil Rig Dai Hung-TS
+	Vector3(550.0, 2710.0, 68.0),      # FSO Truong Sa-01 & SPM
 	Vector3(-720.0, -1650.0, 96.0),    # Song Tu Tay
 	Vector3(1320.0, 340.0, 82.0),      # Sinh Ton
 	Vector3(-1350.0, -280.0, 90.0),    # Nam Yet
@@ -493,6 +503,8 @@ var _cached_missile_sim: Node = null
 var _cached_c4isr: Node = null
 var _cached_ocean_world: Node = null
 var _cached_exercise_dir: Node = null
+var _cached_psv: Node3D = null
+var _psv_lookup_t: float = 0.0
 var _cached_ref_timer: float = 0.0
 
 # Bathymetry cache (updated at 5 Hz -> zero cost)
@@ -636,6 +648,7 @@ func _exit_tree() -> void:
 	_berth_mooring_root = null
 	_sea_boarding_ladder = null
 	_cached_player = null
+	_cached_psv = null
 	_player_ref = null
 	_ship_boat = null
 	_ka27_heli = null
@@ -2270,6 +2283,20 @@ func is_berthed_at_home_pier() -> bool:
 	return absf(wrapf(_yaw - HOME_BERTH_YAW, -PI, PI)) < 0.25
 
 
+func _is_oil_rig_boat_landing_transfer(world_pos: Vector3) -> bool:
+	if world_pos.y < 1.2 or world_pos.y > 6.5:
+		return false
+	if Vector2(world_pos.x, world_pos.z).distance_squared_to(OIL_RIG_LANDING_XZ) > 10.0 * 10.0:
+		return false
+	var ship_xz := Vector2(global_position.x, global_position.z)
+	if ship_xz.distance_squared_to(OIL_RIG_LANDING_XZ) <= 58.0 * 58.0:
+		return true
+	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+	var bow_xz := ship_xz + fwd_xz * 58.0
+	var stern_xz := ship_xz - fwd_xz * 58.0
+	return bow_xz.distance_squared_to(OIL_RIG_LANDING_XZ) <= 52.0 * 52.0 or stern_xz.distance_squared_to(OIL_RIG_LANDING_XZ) <= 52.0 * 52.0
+
+
 func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
 	var near_home_pier: bool = (global_position.distance_squared_to(HOME_BERTH_POS) < 22.0 * 22.0)
 	if near_home_pier:
@@ -2278,6 +2305,8 @@ func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
 		# Strictly prevent the 135m hull box from triggering on dry Outer Frigate Pier away from the gangway foot!
 		if world_pos.x <= 425.5 and world_pos.y >= 1.5:
 			return false
+	if _is_oil_rig_boat_landing_transfer(world_pos):
+		return true
 	var local_p: Vector3 = to_local(world_pos)
 	return (
 		absf(local_p.x) <= BOARDING_HALF_X and
@@ -2295,6 +2324,8 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 		var gw_d2: float = world_pos.distance_squared_to(PIER_GANGWAY_POS)
 		if gw_d2 <= PIER_GANGWAY_RADIUS * PIER_GANGWAY_RADIUS or (world_pos.x <= 425.5 and world_pos.y >= 1.5):
 			return gw_d2
+	if _is_oil_rig_boat_landing_transfer(world_pos):
+		return 16.0
 	# When swimming near hull at sea, enforce minimum effective distance >= 6.0m (d2 >= 36.0)
 	# so HQ-179 NEVER steals [E] from deployed HQ-179-01 speedboat on the water!
 	var local_p: Vector3 = to_local(world_pos)
@@ -2433,10 +2464,17 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 	var landing_label: String = ""
 
 	var ship_xz := Vector2(global_position.x, global_position.z)
+	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+	var bow_xz := ship_xz + fwd_xz * 58.0
+	var stern_xz := ship_xz - fwd_xz * 58.0
 	for ld: Dictionary in OFFSHORE_LANDINGS:
 		var anc: Vector3 = ld["anchor"] as Vector3
-		var dist: float = ship_xz.distance_to(Vector2(anc.x, anc.z))
-		if dist <= float(ld["radius"]):
+		var anc_xz := Vector2(anc.x, anc.z)
+		var dist: float = ship_xz.distance_to(anc_xz)
+		var hit_landing: bool = (dist <= float(ld["radius"]))
+		if not hit_landing and anc_xz.distance_squared_to(OIL_RIG_LANDING_XZ) < 4.0:
+			hit_landing = (bow_xz.distance_to(OIL_RIG_LANDING_XZ) <= 52.0 or stern_xz.distance_to(OIL_RIG_LANDING_XZ) <= 52.0)
+		if hit_landing:
 			exit_pos = ld["exit"] as Vector3
 			exit_yaw = float(ld["yaw"])
 			is_overboard = false
@@ -6086,7 +6124,8 @@ func _step_autopilot(dt: float) -> void:
 		var wp: Vector2 = _ap_waypoints[_ap_wp_idx]
 		var is_last: bool = (_ap_wp_idx == _ap_waypoints.size() - 1)
 		var dist: float = cur.distance_to(wp)
-		if dist < (38.0 if is_last else 52.0):
+		var bow_xz: Vector2 = cur + Vector2(-sin(_yaw), -cos(_yaw)) * 58.0
+		if dist < (38.0 if is_last else 52.0) or (is_last and bow_xz.distance_to(wp) < 38.0):
 			_ap_wp_idx += 1
 			return
 		var cruise: float = clampf(dist / 220.0, 0.25, _ap_speed_frac) if is_last else _ap_speed_frac
@@ -6195,7 +6234,24 @@ func _is_point_marine_obstructed(p: Vector2) -> bool:
 		var dz: float = p.y - c.y
 		if dx * dx + dz * dz < min_r * min_r:
 			return true
+	if p.distance_squared_to(FSO_SPM_CENTER) < 24.0 * 24.0:
+		return true
 	return false
+
+
+func _get_psv_xz(dt: float) -> Vector2:
+	if _cached_psv == null or not is_instance_valid(_cached_psv):
+		_psv_lookup_t -= dt
+		if _psv_lookup_t <= 0.0:
+			_psv_lookup_t = 1.5
+			var tree := get_tree()
+			if tree != null:
+				var node := tree.get_first_node_in_group("psv_supply_vessel")
+				if node is Node3D:
+					_cached_psv = node as Node3D
+	if _cached_psv != null and is_instance_valid(_cached_psv):
+		return Vector2(_cached_psv.global_position.x, _cached_psv.global_position.z)
+	return Vector2(INF, INF)
 
 
 func _clamp_and_resolve_obstacles(pos_xz: Vector2, dt: float = 0.0167) -> Vector2:
@@ -6211,6 +6267,8 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2, dt: float = 0.0167) -> Vector
 	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
 	var pad: float = HULL_COLLISION_PAD
 	var hit_any: bool = false
+	var psv_xz: Vector2 = _get_psv_xz(dt)
+	var has_psv: bool = is_finite(psv_xz.x)
 
 	for _pass: int in range(2):
 		for si: int in range(HULL_COLLISION_STATIONS.size()):
@@ -6267,6 +6325,33 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2, dt: float = 0.0167) -> Vector
 					p.y += nz * push_d
 					st_world.x += nx * push_d
 					st_world.y += nz * push_d
+
+			# I2. FSO SPM CALM Buoy (r = 20.0m) & dynamic PSV supply vessel (r = 34.0m)
+			var spm_dx: float = st_world.x - FSO_SPM_CENTER.x
+			var spm_dz: float = st_world.y - FSO_SPM_CENTER.y
+			var spm_d2: float = spm_dx * spm_dx + spm_dz * spm_dz
+			if spm_d2 < 20.0 * 20.0:
+				var spm_d: float = sqrt(spm_d2)
+				var spm_nx: float = (spm_dx / spm_d) if spm_d > 0.01 else -1.0
+				var spm_nz: float = (spm_dz / spm_d) if spm_d > 0.01 else 0.0
+				var spm_push: float = 20.0 - spm_d
+				p.x += spm_nx * spm_push
+				p.y += spm_nz * spm_push
+				st_world.x += spm_nx * spm_push
+				st_world.y += spm_nz * spm_push
+			if has_psv:
+				var psv_dx: float = st_world.x - psv_xz.x
+				var psv_dz: float = st_world.y - psv_xz.y
+				var psv_d2: float = psv_dx * psv_dx + psv_dz * psv_dz
+				if psv_d2 < 34.0 * 34.0:
+					var psv_d: float = sqrt(psv_d2)
+					var psv_nx: float = (psv_dx / psv_d) if psv_d > 0.01 else 1.0
+					var psv_nz: float = (psv_dz / psv_d) if psv_d > 0.01 else 0.0
+					var psv_push: float = 34.0 - psv_d
+					p.x += psv_nx * psv_push
+					p.y += psv_nz * psv_push
+					st_world.x += psv_nx * psv_push
+					st_world.y += psv_nz * psv_push
 
 			if p.distance_squared_to(before_p) > 0.0001:
 				hit_any = true

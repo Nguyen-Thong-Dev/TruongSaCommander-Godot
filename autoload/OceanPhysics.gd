@@ -16,6 +16,10 @@ const FISHING_QUAY_Y: float = 2.65
 const CHIEF_HOUSE_MIN := Vector2(103.0, -142.0)
 const CHIEF_HOUSE_MAX := Vector2(135.0, -112.0)
 
+## Offshore Oil & Gas Complex (v8.4.0): Dai Hung-TS Platform & FSO Truong Sa-01 Tanker
+const OIL_RIG_CENTER := Vector2(220.0, 2620.0)
+const FSO_CENTER := Vector2(550.0, 2710.0)
+
 ## 6 Incommensurate Gerstner Waves: [dir_x, dir_z, wavelength, steepness, amp_ratio, speed]
 const W_DX: PackedFloat32Array = [0.891, -0.418, 0.276, -0.858, 0.642, -0.194]
 const W_DZ: PackedFloat32Array = [0.454, 0.908, -0.961, -0.514, -0.767, 0.981]
@@ -397,6 +401,7 @@ func sample_vessel_buoyancy_4pt(
 ## Continuous, deterministic seabed depth in positive meters below mean sea level (Y = 0), zero heap allocations.
 ## Models Truong Sa Lon nearshore shelf, dredged Naval/Civilian harbors & Fishing Lock,
 ## 8-slot Satellite Island atolls, Shallow Coral Reef (-1275, -1515), DK1/15 continental shoal (1555, 1315),
+## Offshore Oil & Gas continental shelf (220, 2620)-(550, 2710),
 ## Abyssal Ancient Shipwreck Trench (2260, -2500), and deep South China Sea abyssal plain (420..1250m).
 func sample_seabed_depth(wx: float, wz: float) -> float:
 	var ts_dx := wx - ISLAND_CENTER.x
@@ -503,6 +508,21 @@ func sample_seabed_depth(wx: float, wz: float) -> float:
 			var trench_d := 248.0 - smoothstep(60.0, 240.0, tr_dist) * 46.0 + undul * 2.0
 			depth = lerpf(depth, trench_d, tr_w)
 
+	# 8. Offshore Oil & Gas Continental Shelf: Dai Hung-TS (220, 2620) & FSO Truong Sa-01 (550, 2710) (~62..78m depth)
+	if wx > -440.0 and wx < 1210.0 and wz > 1960.0 and wz < 3370.0:
+		var og_ab_x := FSO_CENTER.x - OIL_RIG_CENTER.x
+		var og_ab_z := FSO_CENTER.y - OIL_RIG_CENTER.y
+		var og_ab_len_sq := og_ab_x * og_ab_x + og_ab_z * og_ab_z
+		var og_t := clampf(((wx - OIL_RIG_CENTER.x) * og_ab_x + (wz - OIL_RIG_CENTER.y) * og_ab_z) / maxf(og_ab_len_sq, 1.0), 0.0, 1.0)
+		var og_dx := wx - (OIL_RIG_CENTER.x + og_ab_x * og_t)
+		var og_dz := wz - (OIL_RIG_CENTER.y + og_ab_z * og_t)
+		var og_dist_sq := og_dx * og_dx + og_dz * og_dz
+		if og_dist_sq < 409600.0:
+			var og_dist := sqrt(og_dist_sq)
+			var og_w := 1.0 - smoothstep(140.0, 620.0, og_dist)
+			var og_d := lerpf(64.0, 72.0, og_t) + smoothstep(0.0, 240.0, og_dist) * 8.0 + undul * 2.0
+			depth = lerpf(depth, minf(depth, og_d), og_w)
+
 	return clampf(depth, 0.0, 1250.0)
 
 
@@ -596,6 +616,9 @@ const OFFSHORE_OBSTACLES_RHIB: Array[Vector4] = [
 	Vector4(3250.0,   2150.0,  98.0 * 0.98,  72.0 * 0.98), # Dao An Bang dry core (North beach approach_xz clear)
 	Vector4(1555.0,   1315.0,  19.5,         19.5),        # DK1/15 Block A R = 19.5m (West boat landing!)
 	Vector4(1555.0,   1285.0,  13.5,         13.5),        # DK1/15 Block B pilings
+	Vector4(220.0,    2620.0,  24.0,         24.0),        # Oil Rig Dai Hung-TS West fender 20.8m + 3.2m clear berth
+	Vector4(475.0,    2690.0,  14.0,         14.0),        # FSO SPM CALM Buoy R = 14.0m
+	Vector4(550.0,    2710.0,  58.0,         58.0),        # FSO Truong Sa-01 R = 58.0m
 ]
 
 const OFFSHORE_OBSTACLES_SMALL: Array[Vector4] = [
@@ -606,6 +629,9 @@ const OFFSHORE_OBSTACLES_SMALL: Array[Vector4] = [
 	Vector4(-2950.0,  1450.0, 147.0, 114.0), # Dao Da Tay + 32m
 	Vector4(3250.0,   2150.0, 130.0, 104.0), # Dao An Bang + 32m
 	Vector4(1555.0,   1305.0,  42.0,  48.0), # DK1/15 Block A+B + ~32m
+	Vector4(220.0,    2620.0,  30.0,  30.0), # Oil Rig Dai Hung-TS R = 30.0m (clamped 34m -> dLand=17.2m < 26m)
+	Vector4(475.0,    2690.0,  14.0,  14.0), # FSO SPM CALM Buoy R = 14.0m
+	Vector4(550.0,    2710.0,  66.0,  66.0), # FSO Truong Sa-01 R = 66.0m
 ]
 
 const OFFSHORE_OBSTACLES_LARGE: Array[Vector4] = [
@@ -616,6 +642,9 @@ const OFFSHORE_OBSTACLES_LARGE: Array[Vector4] = [
 	Vector4(-2950.0,  1450.0, 175.0, 142.0), # Dao Da Tay + 60m
 	Vector4(3250.0,   2150.0, 158.0, 132.0), # Dao An Bang + 60m
 	Vector4(1555.0,   1305.0,  72.0,  78.0), # DK1/15 Block A+B + ~62m
+	Vector4(220.0,    2620.0,  54.0,  54.0), # Oil Rig Dai Hung-TS R = 54.0m (clamped 58m -> West X=162, dLand=41.2m)
+	Vector4(475.0,    2690.0,  20.0,  20.0), # FSO SPM CALM Buoy R = 20.0m
+	Vector4(550.0,    2710.0,  82.0,  82.0), # FSO Truong Sa-01 R = 82.0m
 ]
 
 const LOCK_EXIT_WPS: Array[Vector2] = [
@@ -694,6 +723,8 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 					if el < 0.001:
 						if orx < 25.0 and oc.x > 1400.0 and oc.y > 1000.0:
 							dir_n = Vector2(-1.0, 0.0) # DK1/15 West landing
+						elif oc.distance_squared_to(OIL_RIG_CENTER) < 16.0:
+							dir_n = Vector2(-1.0, 0.0) # Dai Hung-TS West boat landing
 						elif oc.x > 3000.0 and oc.y > 1800.0:
 							dir_n = Vector2(0.0, -1.0) # Dao An Bang North beach
 						elif oc.x > 2500.0 and oc.y < -2000.0:
@@ -772,7 +803,14 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 			var en := Vector2(d.x / orx, d.y / orz)
 			var el := en.length()
 			if el < 1.0:
-				var dir_n := Vector2(0.0, 1.0) if el < 0.001 else (en / el)
+				var dir_n: Vector2
+				if el < 0.001:
+					if oc.distance_squared_to(Vector2(220.0, 2620.0)) < 16.0:
+						dir_n = Vector2(-1.0, 0.0) # Dai Hung-TS West boat landing flank
+					else:
+						dir_n = Vector2(0.0, 1.0)
+				else:
+					dir_n = en / el
 				p = oc + Vector2(dir_n.x * (orx + 4.0), dir_n.y * (orz + 4.0))
 
 	return p

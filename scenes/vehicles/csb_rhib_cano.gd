@@ -72,6 +72,11 @@ const COMMANDER_CAM_LOCAL := Vector3(0.0, 1.72, 1.36)
 const DK1_BLOCK_A_CENTER := Vector2(1555.0, 1315.0)
 const DK1_BLOCK_B_CENTER := Vector2(1555.0, 1285.0)
 const DK1_WEST_LANDING := Vector3(1540.4, 3.35, 1317.5)
+const OIL_RIG_CENTER := Vector2(220.0, 2620.0)
+const FSO_CENTER := Vector2(550.0, 2710.0)
+const FSO_SPM_CENTER := Vector2(475.0, 2690.0)
+const OIL_RIG_BOAT_LANDING := Vector3(203.2, 3.35, 2620.0)
+const OIL_RIG_LANDING_XZ := Vector2(203.2, 2620.0)
 const SONG_TU_TAY_PIER_EXIT := Vector3(-720.0, 3.05, -1586.0)
 const SONG_TU_TAY_APPROACH_XZ := Vector2(-712.2, -1584.0)
 const SINH_TON_PIER_EXIT := Vector3(1320.0, 3.05, 395.0)
@@ -110,7 +115,8 @@ const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
 	{"id": "fishing_lock",  "short": "Âu Tàu",      "name": "Âu Tàu",            "icon": "fish",       "pos_xz": Vector2(-215.0, -75.0),   "dynamic_carrier": false},
 	{"id": "song_tu_tay",   "short": "Song Tử Tây", "name": "Đảo Song Tử Tây",   "icon": "lighthouse", "pos_xz": Vector2(-712.2, -1584.0), "dynamic_carrier": false},
 	{"id": "sinh_ton",      "short": "Sinh Tồn",    "name": "Đảo Sinh Tồn",      "icon": "flag",       "pos_xz": Vector2(1327.8, 397.0),   "dynamic_carrier": false},
-	{"id": "dk1",           "short": "DK1/15",      "name": "Nhà Giàn DK1/15",   "icon": "dk1",        "pos_xz": Vector2(1535.8, 1316.0),  "dynamic_carrier": false},
+	{"id": "dk1",           "short": "DK1/15",      "name": "Nhà Giàn DK1/15",        "icon": "dk1",        "pos_xz": Vector2(1535.8, 1316.0),  "dynamic_carrier": false},
+	{"id": "oil_rig",       "short": "Đại Hùng-TS", "name": "Giàn Khoan Đại Hùng-TS", "icon": "fuel",       "pos_xz": Vector2(196.0, 2620.0),   "dynamic_carrier": false},
 ]
 
 # Cached shared procedural meshes & materials (zero redundant GPU uploads, 0 leaks)
@@ -194,6 +200,8 @@ var _rmb_looking: bool = false
 # Scene Nodes & Visual References
 var _game_state: Node = null
 var _ocean_physics: Node = null
+var _cached_psv: Node3D = null
+var _psv_lookup_t: float = 0.0
 var _hull_root: Node3D = null
 var _hull_collider: CollisionShape3D = null
 var _outboards_mm: MultiMeshInstance3D = null
@@ -295,6 +303,7 @@ func _exit_tree() -> void:
 	_prev_camera = null
 	_game_state = null
 	_ocean_physics = null
+	_cached_psv = null
 	_hull_root = null
 	_hull_collider = null
 	_outboards_mm = null
@@ -1452,7 +1461,8 @@ func _step_gps_autopilot(delta: float) -> void:
 	if _nav_route.is_empty():
 		_gps_autopilot = false
 		return
-	var arrived := _advance_marine_route(delta, 15.0, 11.5, Vector2.ZERO, 15.0)
+	var gps_reach := 4.5 if (_nav_route[_nav_route.size() - 1].distance_squared_to(OIL_RIG_CENTER) < 32.0 * 32.0) else 11.5
+	var arrived := _advance_marine_route(delta, 15.0, gps_reach, Vector2.ZERO, 15.0)
 	if arrived:
 		_gps_autopilot = false
 		_nav_route.clear()
@@ -1633,7 +1643,8 @@ func _step_coxswain_navigation(delta: float) -> void:
 		_finish_coxswain_arrival()
 		return
 
-	var reach_final := 9.5 if _nav_dest_idx == 0 else 10.5
+	var is_oil_rig_dest := (_nav_dest_idx >= 0 and _nav_dest_idx < CHAUFFEUR_DESTINATIONS.size() and str(CHAUFFEUR_DESTINATIONS[_nav_dest_idx].get("id", "")) == "oil_rig")
+	var reach_final := 4.5 if is_oil_rig_dest else (9.5 if _nav_dest_idx == 0 else 10.5)
 	var arrived := _advance_marine_route(delta, COXSWAIN_CRUISE_MPS, reach_final, carrier_vel_xz, max_chase_mps)
 	if arrived:
 		if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
@@ -1882,6 +1893,34 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	if dk_b_dist < 13.5 and dk_b_dist > 0.001:
 		p = DK1_BLOCK_B_CENTER + (dk_b_rel / dk_b_dist) * 13.5
 		collided = true
+
+	# 4b. Oil Rig Dai Hung-TS pilings (R = 24.0m -> X=196, 7.2m off Boat Landing), FSO (R = 62.0m), SPM Buoy (R = 12.0m) & dynamic PSV (R = 14.0m)
+	var rig_rel := p - OIL_RIG_CENTER
+	var rig_dist := rig_rel.length()
+	if rig_dist < 24.0:
+		var rig_n := (rig_rel / rig_dist) if rig_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = OIL_RIG_CENTER + rig_n * 24.0
+		collided = true
+	var fso_rel := p - FSO_CENTER
+	var fso_dist := fso_rel.length()
+	if fso_dist < 62.0:
+		var fso_n := (fso_rel / fso_dist) if fso_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = FSO_CENTER + fso_n * 62.0
+		collided = true
+	var spm_rel := p - FSO_SPM_CENTER
+	var spm_dist := spm_rel.length()
+	if spm_dist < 12.0:
+		var spm_n := (spm_rel / spm_dist) if spm_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = FSO_SPM_CENTER + spm_n * 12.0
+		collided = true
+	var psv_xz := _get_psv_xz()
+	if is_finite(psv_xz.x):
+		var psv_rel := p - psv_xz
+		var psv_dist := psv_rel.length()
+		if psv_dist < 14.0:
+			var psv_n := (psv_rel / psv_dist) if psv_dist > 0.001 else Vector2(-1.0, 0.0)
+			p = psv_xz + psv_n * 14.0
+			collided = true
 
 	# 5. Keep RHIB smoothly outside parent carrier CSB 8002's 80x12.5m hull (port pickup at x = -8.5..-11.0 stays clear!)
 	if _carrier != null and is_instance_valid(_carrier):
@@ -2358,6 +2397,11 @@ func _find_smart_disembark_position() -> Vector3:
 	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0 or pos2.distance_to(DK1_BLOCK_A_CENTER) < 30.0:
 		return DK1_WEST_LANDING
 
+	# 2b. Oil Rig Dai Hung-TS West Boat Landing (< 26m from landing or < 36m from Rig center; bow check covers West chauffeur stop)
+	var rig_bow_xz := pos2 + Vector2(-sin(_yaw), -cos(_yaw)) * 4.0
+	if pos2.distance_to(OIL_RIG_LANDING_XZ) < 26.0 or rig_bow_xz.distance_to(OIL_RIG_LANDING_XZ) < 26.0 or pos2.distance_to(OIL_RIG_CENTER) < 36.0:
+		return OIL_RIG_BOAT_LANDING
+
 	# 3. Truong Sa Harbor Piers (within < 22m of concrete quay edge -> solidly on pier deck!)
 	if _dist_to_rect(pos2, 10.0, 126.0, -12.7, 6.0) < 22.0:
 		return Vector3(clampf(pos2.x, 18.0, 122.0), 3.05, -2.0)
@@ -2428,16 +2472,46 @@ func get_interact_radius() -> float:
 	return 12.0
 
 
+func _get_psv_xz() -> Vector2:
+	if _cached_psv == null or not is_instance_valid(_cached_psv):
+		_psv_lookup_t -= 0.0167
+		if _psv_lookup_t <= 0.0:
+			_psv_lookup_t = 1.5
+			var tree := get_tree()
+			if tree != null:
+				var node := tree.get_first_node_in_group("psv_supply_vessel")
+				if node is Node3D:
+					_cached_psv = node as Node3D
+	if _cached_psv != null and is_instance_valid(_cached_psv):
+		return Vector2(_cached_psv.global_position.x, _cached_psv.global_position.z)
+	return Vector2(INF, INF)
+
+
+func _is_on_oil_rig_landing(world_pos: Vector3) -> bool:
+	return world_pos.y >= 1.2 and world_pos.y <= 6.5 and Vector2(world_pos.x, world_pos.z).distance_squared_to(OIL_RIG_LANDING_XZ) <= 10.0 * 10.0
+
+
 func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
 	if not is_deployed():
 		return false
+	if _is_on_oil_rig_landing(world_pos):
+		var dx := world_pos.x - global_position.x
+		var dz := world_pos.z - global_position.z
+		if dx * dx + dz * dz <= 16.0 * 16.0:
+			return true
 	return world_pos.distance_squared_to(global_position + Vector3(0.0, 0.9, 0.0)) <= 12.0 * 12.0
 
 
 func get_boarding_distance_sq(world_pos: Vector3) -> float:
 	if not is_deployed():
 		return INF
-	return world_pos.distance_squared_to(global_position + Vector3(0.0, 0.9, 0.0))
+	var hull_d2 := world_pos.distance_squared_to(global_position + Vector3(0.0, 0.9, 0.0))
+	if _is_on_oil_rig_landing(world_pos):
+		var dx := world_pos.x - global_position.x
+		var dz := world_pos.z - global_position.z
+		if dx * dx + dz * dz <= 16.0 * 16.0:
+			return minf(hull_d2, 9.0)
+	return hull_d2
 
 
 func enter_vehicle(player: Node3D) -> void:

@@ -118,6 +118,11 @@ class HeadingTapeControl extends Control:
 		0: "N", 45: "NE", 90: "E", 135: "SE",
 		180: "S", 225: "SW", 270: "W", 315: "NW",
 	}
+	const COMPASS_POIS: Array[Dictionary] = [
+		{"pos": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.26, 0.86), "max_dist": 6500.0}, # DK1/15
+		{"pos": Vector2(220.0, 2620.0), "col": Color(1.0, 0.56, 0.20, 0.92), "max_dist": 6500.0},  # Giàn Khoan ĐẠI HÙNG-TS
+		{"pos": Vector2(120.0, -215.0), "col": Color(1.0, 0.72, 0.30, 0.84), "max_dist": 750.0},   # Trụ Sở Dầu Khí Biển Đông
+	]
 
 	var heading_deg: float = 0.0
 	var gps_active: bool = false
@@ -125,24 +130,32 @@ class HeadingTapeControl extends Control:
 	var accent_color: Color = Color(0.36, 0.92, 1.0)
 	var half_fov_deg: float = 55.0
 
+	var _viewer_pos: Vector3 = Vector3.ZERO
 	var _last_drawn_hdg: float = -999.0
 	var _last_drawn_gps: bool = false
 	var _last_drawn_gps_brg: float = -999.0
+	var _last_drawn_pos: Vector2 = Vector2(99999.0, 99999.0)
+	var _poi_diamond: PackedVector2Array = PackedVector2Array()
 
 	func _init() -> void:
 		custom_minimum_size = Vector2(296.0, 44.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_poi_diamond.resize(4)
 
 	func set_heading_and_gps(hdg_deg: float, viewer_pos: Vector3) -> void:
 		heading_deg = fposmod(hdg_deg, 360.0)
+		_viewer_pos = viewer_pos
 		var g_act := (GameState != null and GameState.gps_active)
 		var g_brg := TacticalHUDWidgets.compute_gps_bearing_deg(viewer_pos) if g_act else 0.0
 		gps_active = g_act
 		gps_bearing_deg = g_brg
-		if absf(heading_deg - _last_drawn_hdg) >= 0.25 or gps_active != _last_drawn_gps or (gps_active and absf(gps_bearing_deg - _last_drawn_gps_brg) >= 0.5):
+		var v2 := Vector2(viewer_pos.x, viewer_pos.z)
+		var moved_far := v2.distance_squared_to(_last_drawn_pos) >= 144.0
+		if absf(heading_deg - _last_drawn_hdg) >= 0.25 or gps_active != _last_drawn_gps or (gps_active and absf(gps_bearing_deg - _last_drawn_gps_brg) >= 0.5) or moved_far:
 			_last_drawn_hdg = heading_deg
 			_last_drawn_gps = gps_active
 			_last_drawn_gps_brg = gps_bearing_deg
+			_last_drawn_pos = v2
 			queue_redraw()
 
 	func _draw() -> void:
@@ -189,6 +202,30 @@ class HeadingTapeControl extends Control:
 				elif norm_deg % 30 == 0:
 					var num_s := "%02d" % int(norm_deg / 10)
 					draw_string(font, Vector2(tx - 12.0, 19.0), num_s, HORIZONTAL_ALIGNMENT_CENTER, 24.0, 12, Color(0.64, 0.84, 0.94, 0.72 * edge_fade))
+
+		# Strategic offshore/energy compass bearing pips (DK1/15, Giàn ĐẠI HÙNG-TS, Trụ Sở Dầu Khí)
+		for poi_d in COMPASS_POIS:
+			var p_xz: Vector2 = poi_d["pos"]
+			var dx_p := p_xz.x - _viewer_pos.x
+			var dz_p := p_xz.y - _viewer_pos.z
+			var dist_sq := dx_p * dx_p + dz_p * dz_p
+			var max_d := float(poi_d["max_dist"])
+			if dist_sq < 1225.0 or dist_sq > max_d * max_d:
+				continue
+			var p_brg := fposmod(rad_to_deg(atan2(dx_p, -dz_p)), 360.0)
+			var p_diff := fposmod(p_brg - heading_deg + 180.0, 360.0) - 180.0
+			if absf(p_diff) > half_fov_deg - 2.0:
+				continue
+			var px := cx + p_diff * px_per_deg
+			if px < 12.0 or px > w - 12.0 or absf(px - cx) < 42.0:
+				continue
+			var pcol: Color = poi_d["col"]
+			var py := h - 6.0
+			_poi_diamond[0] = Vector2(px, py - 3.2)
+			_poi_diamond[1] = Vector2(px + 2.8, py)
+			_poi_diamond[2] = Vector2(px, py + 3.2)
+			_poi_diamond[3] = Vector2(px - 2.8, py)
+			draw_colored_polygon(_poi_diamond, pcol)
 
 		# GPS Target Bearing Marker (golden chevron)
 		if gps_active:
@@ -549,14 +586,19 @@ class SurfaceRadarMini extends Control:
 		Color(0.26, 0.95, 0.88),
 		Color(0.46, 0.82, 1.0),
 		Color(1.0, 0.42, 0.22),
+		Color(1.0, 0.56, 0.20),
+		Color(1.0, 0.72, 0.30),
+		Color(0.98, 0.68, 0.28),
+		Color(1.0, 0.64, 0.28),
 	]
-	const CONTACT_RADII: PackedFloat32Array = [4.2, 3.4, 3.0, 3.2, 2.4, 3.4]
-	const CONTACT_LABELS: PackedStringArray = ["TS", "DK1", "571", "182", "", "SAR"]
+	const CONTACT_RADII: PackedFloat32Array = [4.2, 3.4, 3.0, 3.2, 2.4, 3.4, 3.8, 2.8, 3.0, 2.8]
+	const CONTACT_LABELS: PackedStringArray = ["TS", "DK1", "571", "182", "", "SAR", "ĐH", "DKH", "FSO", "PSV"]
 
 	var ship_pos: Vector2 = Vector2(236.5, 58.0)
 	var ship_heading_deg: float = 180.0
 	var sweep_ang: float = 0.0
 	var range_m: float = 2200.0
+	var _psv_ref: Node = null
 	var _contact_positions: PackedVector2Array = PackedVector2Array([
 		Vector2(0.0, -210.0),
 		Vector2(1555.0, 1315.0),
@@ -564,11 +606,18 @@ class SurfaceRadarMini extends Control:
 		Vector2(68.0, 16.5),
 		Vector2(-210.0, -90.0),
 		Vector2(-480.0, 140.0),
+		Vector2(220.0, 2620.0),   # Giàn Khoan ĐẠI HÙNG-TS
+		Vector2(120.0, -215.0),   # Trụ Sở Điều Hành Dầu Khí
+		Vector2(550.0, 2710.0),   # Tàu FSO Trường Sa-01
+		Vector2(391.5, 72.0),     # Tàu PSV Trường Sa-09 (live)
 	])
 
 	func _init() -> void:
 		custom_minimum_size = Vector2(108.0, 108.0)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _exit_tree() -> void:
+		_psv_ref = null
 
 	func _draw() -> void:
 		var r := minf(size.x, size.y) * 0.5 - 3.0
@@ -599,6 +648,15 @@ class SurfaceRadarMini extends Control:
 		var kilo_p: Vector2 = GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
 		_contact_positions[2] = hq561_p
 		_contact_positions[3] = kilo_p
+		if _psv_ref == null or not is_instance_valid(_psv_ref):
+			var tree := get_tree()
+			if tree != null:
+				_psv_ref = tree.get_first_node_in_group("psv_supply_vessel")
+		if _psv_ref != null and is_instance_valid(_psv_ref) and _psv_ref.has_method("get_world_pos"):
+			var psv_v: Variant = _psv_ref.call("get_world_pos")
+			if psv_v is Vector3:
+				var psv3 := psv_v as Vector3
+				_contact_positions[9] = Vector2(psv3.x, psv3.z)
 
 		for i in range(_contact_positions.size()):
 			var wp: Vector2 = _contact_positions[i]

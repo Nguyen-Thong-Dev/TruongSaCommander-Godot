@@ -653,29 +653,31 @@ func _sync_storm_hold_state(emit_notice: bool) -> void:
 
 
 func _poll_bound_aircraft() -> void:
-	# VN-8618 Autonomous DK1/15 Resupply Helicopter
+	# VN-8618 Autonomous DK1/15 & Oil Rig Resupply / Crew Helicopter
 	if _dk1_heli != null and is_instance_valid(_dk1_heli):
 		var vn_pos := (_dk1_heli as Node3D).global_position
 		var vn_alt := maxf(vn_pos.y - 2.66, 0.0)
 		var vn_lbl := str(_dk1_heli.call("get_status_label")) if _dk1_heli.has_method("get_status_label") else "Đậu Sân Đỗ Tiếp Tế"
 		var vn_air := bool(_dk1_heli.call("is_airborne")) if _dk1_heli.has_method("is_airborne") else false
-		var vn_kts := 70.0 if vn_air else 0.0
 		var vn_phase := str(_dk1_heli.call("get_phase")) if _dk1_heli.has_method("get_phase") else "parked_island"
-		if vn_phase == "unloading_dk1" or vn_phase == "landing_island" or vn_phase == "takeoff_island":
+		var vn_kts := float(_dk1_heli.call("get_airspeed_knots")) if _dk1_heli.has_method("get_airspeed_knots") else (70.0 if vn_air else 0.0)
+		if not _dk1_heli.has_method("get_airspeed_knots") and (vn_phase == "unloading_dk1" or vn_phase == "landing_island" or vn_phase == "takeoff_island"):
 			vn_kts = 12.0 if vn_phase != "unloading_dk1" else 0.0
 		var vn_stand := "AIR" if vn_air else "PAD-E2"
 		if vn_phase == "unloading_dk1":
-			vn_stand = "DK1/15"
+			vn_stand = "GIÀN ĐẠI HÙNG-TS" if vn_pos.z > 2000.0 else "DK1/15"
 		update_aircraft_status("vn8618", vn_lbl, vn_stand, vn_pos, vn_alt, vn_kts)
 
 	# EC-225 Commander Helicopter
 	if _ec225 != null and is_instance_valid(_ec225):
 		var ec_pos := (_ec225 as Node3D).global_position
-		var ec_alt := maxf(ec_pos.y - 2.66, 0.0)
+		var ec_mode := int(_ec225.get("_flight_mode"))
+		var ec_alt := 0.0 if ec_mode == 0 else maxf(ec_pos.y - 2.66, 0.0)
 		var ec_lbl := str(_ec225.call("get_status_label")) if _ec225.has_method("get_status_label") else "Sẵn sàng tại Sân đỗ H"
 		var ec_spd_mps := float(_ec225.get("_cur_speed_mps"))
 		var ec_kts := ec_spd_mps * 1.94384
-		var ec_stand := "AIR" if ec_alt > 3.5 else ("DK1/15" if ec_pos.z > 600.0 else "PAD-E1")
+		var ec_pad_stand := "GIÀN ĐẠI HÙNG-TS" if ec_pos.z > 2000.0 else ("DK1/15" if ec_pos.z > 600.0 else "PAD-E1")
+		var ec_stand := ec_pad_stand if (ec_mode == 0 or ec_alt <= 3.5) else "AIR"
 		update_aircraft_status("ec225", ec_lbl, ec_stand, ec_pos, ec_alt, ec_kts)
 
 	# UAV-01 Reconnaissance Drone (zero-alloc in-place fill!)
@@ -735,8 +737,8 @@ func _refresh_derived_status(rec: Dictionary) -> void:
 	elif ph.contains("lăn"):
 		rec["status_short"] = "LĂN ĐÀ"
 		rec["color_tag"] = "amber"
-	elif ph.contains("bốc dỡ") or ph.contains("thả hàng"):
-		rec["status_short"] = "BỐC DỠ DK1"
+	elif ph.contains("bốc dỡ") or ph.contains("thả hàng") or ph.contains("đón/trả") or ph.contains("đón/giao") or ph.contains("tiếp nhận") or ph.contains("đón kíp"):
+		rec["status_short"] = "TẠI GIÀN" if str(rec.get("stand_id", "")).contains("ĐẠI HÙNG") else "BỐC DỠ DK1"
 		rec["color_tag"] = "amber"
 	elif active or ph.contains("tuần") or ph.contains("bay") or ph.contains("điều khiển"):
 		rec["status_short"] = "ĐANG BAY"

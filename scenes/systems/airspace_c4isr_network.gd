@@ -26,6 +26,11 @@ const STAGE_ASSIGNED: String = "ASSIGNED_TO_ACTION"
 const TRACK_BOGEY_AIR: String = "BOGEY-AIR"
 const TRACK_CIVIL_UNID: String = "CIVIL-UNID"
 const TRACK_BOGEY_SEA: String = "BOGEY-SEA"
+const TRACK_RIG_INTRUDER: String = "BOGEY-RIG"
+
+const OIL_RIG_XZ := Vector2(220.0, 2620.0)
+const OIL_RIG_SAFETY_RADIUS_M: float = 500.0
+const OIL_RIG_RADAR_RANGE_M: float = 1200.0
 
 const IFF_UNKNOWN: String = "UNKNOWN"
 const IFF_HOSTILE: String = "HOSTILE"
@@ -444,8 +449,11 @@ func _tick_dynamic_tracks(dt: float) -> void:
 	var ground_rng := _get_ground_radar_range_m()
 	var aewc_rng := _get_aewc_radar_range_m()
 	var poliment_active := _is_poliment_aesa_active()
-	var hq179_xz := _get_hq179_xz() if poliment_active else Vector2.ZERO
+	var hq179_valid := (_hq179_ref != null and is_instance_valid(_hq179_ref) and _hq179_ref is Node3D)
+	var hq179_xz := _get_hq179_xz() if (poliment_active or hq179_valid) else Vector2.ZERO
 	var poliment_r2 := POLIMENT_AESA_RANGE_M * POLIMENT_AESA_RANGE_M
+	var rig_radar_r2 := OIL_RIG_RADAR_RANGE_M * OIL_RIG_RADAR_RANGE_M
+	var csb_valid := (_csb8002_ref != null and is_instance_valid(_csb8002_ref) and _csb8002_ref is Node3D)
 	var csb_pos := _get_csb8002_xz()
 	var drone_c4_live := bool(_defense_status.get("drone_flying", false)) and str(_defense_status.get("drone_route", "")) == "c4isr"
 	var barge_live := bool(_defense_status.get("barge_floating", false))
@@ -495,15 +503,26 @@ func _tick_dynamic_tracks(dt: float) -> void:
 					vel = Vector3(vel.x, 0.0, vel.z).normalized() * spd
 					tr["vel"] = vel
 			elif domain == "SEA" and not retreating:
-				# Prevent sea bogey from ever entering shallow island reef (< 540m from island center)
-				var dx_i := pos.x - ISLAND_REF_XZ.x
-				var dz_i := pos.z - ISLAND_REF_XZ.y
-				var dist_i := sqrt(dx_i * dx_i + dz_i * dz_i)
-				if dist_i < 540.0 and dist_i > 1.0:
-					var tang := Vector2(-dz_i / dist_i, dx_i / dist_i)
-					var spd_s := clampf(float(tr["speed_mps"]), 5.2, 7.0)
-					vel = Vector3(tang.x * spd_s, 0.0, tang.y * spd_s)
-					tr["vel"] = vel
+				if t_type == TRACK_RIG_INTRUDER:
+					# Approach Oil Rig 500m safety zone while never clipping into the steel jacket (< 220m)!
+					var dx_r := pos.x - OIL_RIG_XZ.x
+					var dz_r := pos.z - OIL_RIG_XZ.y
+					var dist_r := sqrt(dx_r * dx_r + dz_r * dz_r)
+					if dist_r < 220.0 and dist_r > 1.0:
+						var tang_r := Vector2(-dz_r / dist_r, dx_r / dist_r)
+						var spd_r := clampf(float(tr["speed_mps"]), 5.0, 6.6)
+						vel = Vector3(tang_r.x * spd_r, 0.0, tang_r.y * spd_r)
+						tr["vel"] = vel
+				else:
+					# Prevent sea bogey from ever entering shallow island reef (< 540m from island center)
+					var dx_i := pos.x - ISLAND_REF_XZ.x
+					var dz_i := pos.z - ISLAND_REF_XZ.y
+					var dist_i := sqrt(dx_i * dx_i + dz_i * dz_i)
+					if dist_i < 540.0 and dist_i > 1.0:
+						var tang := Vector2(-dz_i / dist_i, dx_i / dist_i)
+						var spd_s := clampf(float(tr["speed_mps"]), 5.2, 7.0)
+						vel = Vector3(tang.x * spd_s, 0.0, tang.y * spd_s)
+						tr["vel"] = vel
 
 			pos += vel * dt
 			if domain == "SEA":
@@ -533,33 +552,73 @@ func _tick_dynamic_tracks(dt: float) -> void:
 			sea_vis_pos = pos
 			sea_vis_hdg = float(tr["heading_deg"])
 
-		# Check CSB 8002 physical close intercept & live intercept course update on moving sea bogey
-		if domain == "SEA" and not retreating and assigned_act == "intercept_csb8002":
-			var d_csb := Vector2(pos.x - csb_pos.x, pos.z - csb_pos.y).length()
-			if d_csb <= CSB_INTERCEPT_CLEAR_DIST_M:
-				tr["retreating"] = true
-				tr["iff"] = IFF_CIVIL_SAFE
-				tr["threat_level"] = 0
-				var away := Vector2(rel_x, rel_z).normalized()
-				if away.length_squared() < 0.01:
-					away = Vector2(1.0, 0.0)
-				tr["vel"] = Vector3(away.x * 14.0, 0.0, away.y * 14.0)
-				tr["ttl_s"] = age_s + 22.0
-				var cs_name := str(tr["callsign"])
-				if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == str(tr["id"]):
-					_latest_hq_packet["iff"] = IFF_FRIENDLY
-					_latest_hq_packet["resolved"] = true
-					_latest_hq_packet["summary_vi"] = "%s | CSB 8002 ĐÃ XUA ĐUỔI THÀNH CÔNG %s!" % [str(_latest_hq_packet["packet_id"]), cs_name]
-				needs_snapshot_refresh = true
-				c4isr_announced.emit("[C4ISR · CSB 8002] CSB 8002 đã tiếp cận áp sát & xua đuổi thành công %s rời khỏi vùng biển Trường Sa!" % cs_name)
-			else:
-				var rt_csb := float(tr["retarget_t"]) + dt
-				if rt_csb >= 4.5:
-					rt_csb = 0.0
-					_refresh_csb8002_intercept_course(pos, str(tr["callsign"]))
-				tr["retarget_t"] = rt_csb
+		# Check CSB 8002 / HQ-179 physical close intercept & live intercept course update on moving sea bogeys
+		if domain == "SEA" and not retreating:
+			if t_type == TRACK_RIG_INTRUDER:
+				var d_csb_r := Vector2(pos.x - csb_pos.x, pos.z - csb_pos.y).length() if csb_valid else INF
+				var d_hq_r := Vector2(pos.x - hq179_xz.x, pos.z - hq179_xz.y).length() if hq179_valid else INF
+				if d_csb_r <= CSB_INTERCEPT_CLEAR_DIST_M or d_hq_r <= CSB_INTERCEPT_CLEAR_DIST_M:
+					var by_hq179 := (d_hq_r <= CSB_INTERCEPT_CLEAR_DIST_M and d_hq_r <= d_csb_r)
+					var defender_lbl := "HQ-179 Đinh Tiên Hoàng" if by_hq179 else "CSB 8002"
+					tr["retreating"] = true
+					tr["iff"] = IFF_CIVIL_SAFE
+					tr["threat_level"] = 0
+					var away_r := Vector2(pos.x - OIL_RIG_XZ.x, pos.z - OIL_RIG_XZ.y).normalized()
+					if away_r.length_squared() < 0.01:
+						away_r = Vector2(-1.0, 0.0)
+					tr["vel"] = Vector3(away_r.x * 14.5, 0.0, away_r.y * 14.5)
+					tr["ttl_s"] = age_s + 24.0
+					var cs_r := str(tr["callsign"])
+					if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == str(tr["id"]):
+						_latest_hq_packet["iff"] = IFF_FRIENDLY
+						_latest_hq_packet["resolved"] = true
+						_latest_hq_packet["summary_vi"] = "%s | %s ĐÃ XUA ĐUỔI THÀNH CÔNG %s KHỎI GIÀN ĐẠI HÙNG-TS!" % [str(_latest_hq_packet["packet_id"]), defender_lbl, cs_r]
+					if _game_state != null and _game_state.has_method("add_prestige"):
+						_game_state.call("add_prestige", 4.0)
+					needs_snapshot_refresh = true
+					c4isr_announced.emit("[C4ISR · GIÀN ĐẠI HÙNG-TS] %s đã áp sát & xua đuổi thành công tàu xâm nhập %s khỏi vùng an toàn 500m Giàn Khoan (+4 Uy tín)!" % [defender_lbl, cs_r])
+				elif assigned_act == "intercept_csb8002":
+					var rt_csb_r := float(tr["retarget_t"]) + dt
+					if rt_csb_r >= 4.5:
+						rt_csb_r = 0.0
+						_refresh_csb8002_intercept_course(pos, str(tr["callsign"]))
+					tr["retarget_t"] = rt_csb_r
+				elif assigned_act == "escort_hq179_rig":
+					var rt_hq := float(tr["retarget_t"]) + dt
+					if rt_hq >= 8.0 and d_hq_r > 260.0:
+						rt_hq = 0.0
+						if hq179_valid:
+							if _hq179_ref.has_method("command_goto_world_xz"):
+								_hq179_ref.call("command_goto_world_xz", Vector2(pos.x, pos.z), 0.90)
+							elif _hq179_ref.has_method("start_gps_autopilot"):
+								_hq179_ref.call("start_gps_autopilot", Vector2(pos.x, pos.z), "Bảo Vệ Giàn Đại Hùng-TS")
+					tr["retarget_t"] = rt_hq
+			elif assigned_act == "intercept_csb8002":
+				var d_csb := Vector2(pos.x - csb_pos.x, pos.z - csb_pos.y).length()
+				if d_csb <= CSB_INTERCEPT_CLEAR_DIST_M:
+					tr["retreating"] = true
+					tr["iff"] = IFF_CIVIL_SAFE
+					tr["threat_level"] = 0
+					var away := Vector2(rel_x, rel_z).normalized()
+					if away.length_squared() < 0.01:
+						away = Vector2(1.0, 0.0)
+					tr["vel"] = Vector3(away.x * 14.0, 0.0, away.y * 14.0)
+					tr["ttl_s"] = age_s + 22.0
+					var cs_name := str(tr["callsign"])
+					if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == str(tr["id"]):
+						_latest_hq_packet["iff"] = IFF_FRIENDLY
+						_latest_hq_packet["resolved"] = true
+						_latest_hq_packet["summary_vi"] = "%s | CSB 8002 ĐÃ XUA ĐUỔI THÀNH CÔNG %s!" % [str(_latest_hq_packet["packet_id"]), cs_name]
+					needs_snapshot_refresh = true
+					c4isr_announced.emit("[C4ISR · CSB 8002] CSB 8002 đã tiếp cận áp sát & xua đuổi thành công %s rời khỏi vùng biển Trường Sa!" % cs_name)
+				else:
+					var rt_csb := float(tr["retarget_t"]) + dt
+					if rt_csb >= 4.5:
+						rt_csb = 0.0
+						_refresh_csb8002_intercept_course(pos, str(tr["callsign"]))
+					tr["retarget_t"] = rt_csb
 
-		# Sensor detection check: C-295 AEW&C 8904 (4500m), HQ-179 5P-20K Poliment AESA (3600m mobile!), & Ground Radar (2250m)!
+		# Sensor detection check: C-295 AEW&C 8904 (4500m), HQ-179 5P-20K Poliment AESA (3600m mobile!), Rig Radar (1200m), & Ground Radar (2250m)!
 		if not bool(tr["detected"]):
 			var hit_aewc := aewc_airborne and rng_m <= aewc_rng
 			var hit_ground := rng_m <= ground_rng
@@ -568,10 +627,17 @@ func _tick_dynamic_tracks(dt: float) -> void:
 				var dx_h := pos.x - hq179_xz.x
 				var dz_h := pos.z - hq179_xz.y
 				hit_poliment = (dx_h * dx_h + dz_h * dz_h) <= poliment_r2
-			if hit_aewc or hit_poliment or hit_ground:
+			var hit_rig_radar := false
+			if t_type == TRACK_RIG_INTRUDER:
+				var dx_rr := pos.x - OIL_RIG_XZ.x
+				var dz_rr := pos.z - OIL_RIG_XZ.y
+				hit_rig_radar = (dx_rr * dx_rr + dz_rr * dz_rr) <= rig_radar_r2
+			if hit_aewc or hit_poliment or hit_ground or hit_rig_radar:
 				tr["detected"] = true
 				tr["stage"] = STAGE_DETECTED
-				if hit_poliment and rng_m > ground_rng and not (hit_aewc and rng_m > POLIMENT_AESA_RANGE_M):
+				if hit_rig_radar and not hit_ground:
+					tr["detected_by"] = "RADAR GIÀN ĐẠI HÙNG-TS"
+				elif hit_poliment and rng_m > ground_rng and not (hit_aewc and rng_m > POLIMENT_AESA_RANGE_M):
 					tr["detected_by"] = "HQ-179 5P-20K POLIMENT AESA"
 				elif hit_aewc:
 					tr["detected_by"] = "C-295 AEW&C 8904 (260m)"
@@ -594,13 +660,15 @@ func _tick_organic_spawner(dt: float) -> void:
 	if _count_active_tracks() >= 3:
 		return
 
-	var scen_idx := _organic_cycle_idx % 3
+	var scen_idx := _organic_cycle_idx % 4
 	_organic_cycle_idx += 1
 	var scen_type := TRACK_BOGEY_AIR
 	if scen_idx == 1:
 		scen_type = TRACK_CIVIL_UNID
 	elif scen_idx == 2:
 		scen_type = TRACK_BOGEY_SEA
+	elif scen_idx == 3:
+		scen_type = TRACK_RIG_INTRUDER
 	_spawn_scenario_track(scen_type, false)
 
 
@@ -938,15 +1006,17 @@ func clear_exercise_tracks() -> void:
 
 func trigger_adiz_drill(scenario_type: String = "", announce: bool = true) -> Dictionary:
 	var st := scenario_type.strip_edges().to_upper()
-	if st != TRACK_BOGEY_AIR and st != TRACK_CIVIL_UNID and st != TRACK_BOGEY_SEA:
-		var idx := _drill_cycle_idx % 3
+	if st != TRACK_BOGEY_AIR and st != TRACK_CIVIL_UNID and st != TRACK_BOGEY_SEA and st != TRACK_RIG_INTRUDER:
+		var idx := _drill_cycle_idx % 4
 		_drill_cycle_idx += 1
 		if idx == 0:
 			st = TRACK_BOGEY_AIR
 		elif idx == 1:
 			st = TRACK_BOGEY_SEA
-		else:
+		elif idx == 2:
 			st = TRACK_CIVIL_UNID
+		else:
+			st = TRACK_RIG_INTRUDER
 	var tr := _spawn_scenario_track(st, true, Vector3.INF, false)
 	if tr.is_empty():
 		return {"ok": false, "toast": "[C4ISR] Mạng theo dõi đang quá tải mục tiêu."}
@@ -961,6 +1031,8 @@ func trigger_adiz_drill(scenario_type: String = "", announce: bool = true) -> Di
 		msg = "[DIỄN TẬP ADIZ] Phát hiện mục tiêu bay lạ %s (%s) hướng Bắc · Cự ly %dm · Phương vị %03d° · Nguồn: %s!" % [cs, tid, rng_i, brg_i, det_by]
 	elif st == TRACK_CIVIL_UNID:
 		msg = "[DIỄN TẬP IFF] Phát hiện chuyến bay dân sự chưa khai báo IFF %s (%s) · Cự ly %dm · Cần Hầm P5 / ATC xác minh an toàn!" % [cs, tid, rng_i]
+	elif st == TRACK_RIG_INTRUDER:
+		msg = "[DIỄN TẬP GIÀN KHOAN] Phát hiện tàu lạ %s (%s) xâm nhập vùng an toàn 500m Giàn Đại Hùng-TS! Cử CSB 8002 hoặc HQ-179 Đinh Tiên Hoàng hộ tống!" % [cs, tid]
 	else:
 		msg = "[DIỄN TẬP BIỂN] Phát hiện tàu vỏ sắt lạ %s (%s) tiếp cận ngoài khơi · Cự ly %dm · Phương vị %03d° · Dùng UAV-01 [T] hoặc CSB 8002 / Bastion-P!" % [cs, tid, rng_i, brg_i]
 	if announce:
@@ -1463,13 +1535,60 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 			if _csb8002_ref != null and is_instance_valid(_csb8002_ref) and _csb8002_ref.has_method("start_gps_autopilot"):
 				_csb8002_ref.call("start_gps_autopilot", dst_xz, dst_lbl, false)
 				ok = true
-				msg = "[HQ -> CSB 8002] Đã cài GPS & lệnh CSB 8002 xuất kích ngăn chặn tại (%.0f, %.0f)!" % [dst_xz.x, dst_xz.y]
+				if not tr.is_empty() and str(tr.get("type", "")) == TRACK_RIG_INTRUDER:
+					msg = "[HQ -> CSB 8002] Đã lệnh CSB 8002 cơ động ra Giàn Đại Hùng-TS ngăn chặn tàu xâm nhập %s tại (%.0f, %.0f)!" % [str(tr["callsign"]), dst_xz.x, dst_xz.y]
+				else:
+					msg = "[HQ -> CSB 8002] Đã cài GPS & lệnh CSB 8002 xuất kích ngăn chặn tại (%.0f, %.0f)!" % [dst_xz.x, dst_xz.y]
 			elif _cmd_mgr != null and _cmd_mgr.has_method("issue_fleet_order"):
 				_cmd_mgr.call("issue_fleet_order", "csb8002", "intercept")
 				ok = true
 				msg = "[HQ -> CSB 8002] Đã phát lệnh CSB 8002 xuất kích tuần tra ngăn chặn!"
 			else:
 				msg = "[HQ -> CSB 8002] Không tìm thấy Tàu CSB 8002."
+
+		"escort_hq179_rig":
+			var repelled_rig_cs := ""
+			if not tr.is_empty() and str(tr["domain"]) == "SEA" and (bool(tr["retreating"]) or str(tr["iff"]) == IFF_CIVIL_SAFE):
+				repelled_rig_cs = str(tr["callsign"])
+				tr = {}
+			if tr.is_empty() or str(tr["domain"]) != "SEA":
+				tr = _find_best_track_for_type(TRACK_RIG_INTRUDER)
+			if tr.is_empty():
+				tr = _find_best_track_for_domain("SEA", false)
+			if tr.is_empty() and not repelled_rig_cs.is_empty():
+				msg = "[HQ -> HQ-179] %s đã bị xua đuổi an toàn khỏi vùng an toàn 500m Giàn Đại Hùng-TS!" % repelled_rig_cs
+				if announce:
+					c4isr_announced.emit(msg)
+				return {"ok": false, "action": act, "toast": msg}
+			var rig_dst := OIL_RIG_XZ
+			var rig_lbl := "Bảo Vệ Giàn Đại Hùng-TS"
+			if not tr.is_empty():
+				tr["stage"] = STAGE_ASSIGNED
+				tr["assigned_action"] = "escort_hq179_rig"
+				tr["iff"] = IFF_HOSTILE
+				tr["threat_level"] = 2
+				var tp3: Vector3 = tr["pos"] as Vector3
+				rig_dst = Vector2(tp3.x, tp3.z)
+			if _ocean_phys != null and _ocean_phys.has_method("clamp_marine_destination"):
+				rig_dst = _ocean_phys.call("clamp_marine_destination", rig_dst, false) as Vector2
+			if _game_state != null and _game_state.has_method("set_gps_pin"):
+				_game_state.call("set_gps_pin", rig_lbl, Vector3(rig_dst.x, 2.0, rig_dst.y), "hq179")
+			if _hq179_ref != null and is_instance_valid(_hq179_ref) and _hq179_ref.has_method("start_gps_autopilot"):
+				_hq179_ref.call("start_gps_autopilot", rig_dst, rig_lbl)
+				ok = true
+				msg = "[HQ -> HQ-179] Kỳ hạm HQ-179 Đinh Tiên Hoàng xuất kích bảo vệ vùng an toàn 500m Giàn Đại Hùng-TS (%.0f, %.0f)!" % [rig_dst.x, rig_dst.y]
+			else:
+				var fcm := get_tree().get_first_node_in_group("fleet_command_manager") if is_inside_tree() else null
+				if fcm != null and fcm.has_method("command_formation"):
+					fcm.call("command_formation", "SCREEN_PERIMETER", OIL_RIG_XZ)
+					ok = true
+					msg = "[HQ -> BIÊN ĐỘI] Đã triển khai đội hình SCREEN_PERIMETER bảo vệ Giàn Đại Hùng-TS (220, 2620)!"
+				elif _cmd_mgr != null and _cmd_mgr.has_method("command_fleet_formation"):
+					_cmd_mgr.call("command_fleet_formation", "SCREEN_PERIMETER", OIL_RIG_XZ)
+					ok = true
+					msg = "[HQ -> BIÊN ĐỘI] Đã triển khai đội hình SCREEN_PERIMETER bảo vệ Giàn Đại Hùng-TS (220, 2620)!"
+				else:
+					msg = "[HQ -> HQ-179] Chiến hạm HQ-179 chưa sẵn sàng xuất kích bảo vệ giàn khoan."
 
 		"scramble_aewc":
 			if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
@@ -1745,6 +1864,27 @@ func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom
 			pos = Vector3(x_start, _rng.randf_range(315.0, 375.0), z_corr) if custom_pos == Vector3.INF else custom_pos
 			var spd_c := _rng.randf_range(72.0, 80.0)
 			vel = Vector3(-side * spd_c, 0.0, _rng.randf_range(-6.0, 6.0))
+		TRACK_RIG_INTRUDER:
+			domain = "SEA"
+			callsign = "BOGEY-RIG%d" % _track_seq
+			ttl = 280.0
+			if custom_pos != Vector3.INF:
+				pos = Vector3(custom_pos.x, 0.0, custom_pos.z)
+			else:
+				# Spawn 750-950m off OIL_RIG_XZ (220, 2620), avoiding FSO (550, 2710) ESE sector!
+				var rig_dist := _rng.randf_range(750.0, 950.0)
+				var rig_ang := deg_to_rad(_rng.randf_range(55.0, 335.0))
+				var rig_xz := OIL_RIG_XZ + Vector2(cos(rig_ang), sin(rig_ang)) * rig_dist
+				if _ocean_phys != null and _ocean_phys.has_method("clamp_marine_destination"):
+					rig_xz = _ocean_phys.call("clamp_marine_destination", rig_xz, false) as Vector2
+				pos = Vector3(rig_xz.x, 0.0, rig_xz.y)
+			var to_rig := (OIL_RIG_XZ - Vector2(pos.x, pos.z)).normalized()
+			if to_rig.length_squared() < 0.01:
+				to_rig = Vector2(1.0, 0.0)
+			var tang_r := Vector2(-to_rig.y, to_rig.x) * (0.24 if (_track_seq % 2 == 0) else -0.24)
+			var rig_dir := (to_rig * 0.94 + tang_r).normalized()
+			var spd_r := _rng.randf_range(5.0, 6.6)
+			vel = Vector3(rig_dir.x * spd_r, 0.0, rig_dir.y * spd_r)
 		_:
 			scenario_type = TRACK_BOGEY_SEA
 			domain = "SEA"
@@ -1784,10 +1924,17 @@ func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom
 		var dx_hp := pos.x - hq_xz.x
 		var dz_hp := pos.z - hq_xz.y
 		hit_poliment = (dx_hp * dx_hp + dz_hp * dz_hp) <= (POLIMENT_AESA_RANGE_M * POLIMENT_AESA_RANGE_M)
-	var detected_now := force_detect_now or hit_aewc or hit_poliment or hit_ground
+	var hit_rig_radar := false
+	if scenario_type == TRACK_RIG_INTRUDER:
+		var dx_rr := pos.x - OIL_RIG_XZ.x
+		var dz_rr := pos.z - OIL_RIG_XZ.y
+		hit_rig_radar = (dx_rr * dx_rr + dz_rr * dz_rr) <= (OIL_RIG_RADAR_RANGE_M * OIL_RIG_RADAR_RANGE_M)
+	var detected_now := force_detect_now or hit_aewc or hit_poliment or hit_ground or hit_rig_radar
 
 	var det_src := "CẢNH GIỚI ADIZ"
-	if hit_poliment and not hit_ground and not (hit_aewc and rng_m > POLIMENT_AESA_RANGE_M):
+	if hit_rig_radar and not hit_ground:
+		det_src = "RADAR GIÀN ĐẠI HÙNG-TS"
+	elif hit_poliment and not hit_ground and not (hit_aewc and rng_m > POLIMENT_AESA_RANGE_M):
 		det_src = "HQ-179 5P-20K POLIMENT AESA"
 	elif hit_aewc:
 		det_src = "C-295 AEW&C 8904 (260m)"
@@ -1819,11 +1966,13 @@ func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom
 	slot["packet_id"] = ""
 	slot["assigned_action"] = ""
 	slot["uav_tagged"] = false
-	slot["threat_level"] = 2 if scenario_type == TRACK_BOGEY_AIR else 1
+	slot["threat_level"] = 2 if (scenario_type == TRACK_BOGEY_AIR or scenario_type == TRACK_RIG_INTRUDER) else 1
 	slot["retreating"] = false
 
 	if detected_now:
 		_on_track_newly_detected(slot, announce_detect)
+		if scenario_type == TRACK_RIG_INTRUDER and (not bool(_latest_hq_packet["has_packet"]) or bool(_latest_hq_packet["resolved"])):
+			_auto_relay_track_to_hq(tid)
 	return slot
 
 
@@ -1837,13 +1986,15 @@ func _on_track_newly_detected(tr: Dictionary, announce: bool = true) -> void:
 	var in_c4isr_room := (
 		_interior_mgr != null
 		and bool(_interior_mgr.get("is_inside_interior"))
-		and str(_interior_mgr.get("current_building_id")) in ["aewc_bunker", "hq_command", "radar_ops", "commander_office"]
+		and str(_interior_mgr.get("current_building_id")) in ["aewc_bunker", "hq_command", "radar_ops", "commander_office", "oil_gas_hq"]
 	)
-	if announce and in_c4isr_room:
+	if announce and (in_c4isr_room or t_type == TRACK_RIG_INTRUDER):
 		if t_type == TRACK_BOGEY_AIR:
 			c4isr_announced.emit("[C4ISR · %s] Phát hiện sớm mục tiêu bay ADIZ %s (%dm · %03d°)! Đang chờ Hầm P5 phân loại & truyền về HQ." % [det_by, cs, rng_i, brg_i])
 		elif t_type == TRACK_CIVIL_UNID:
 			c4isr_announced.emit("[C4ISR · %s] Chuyến bay quá cảnh chưa khai báo IFF %s (%dm) -> Cần ATC / Hầm P5 xác minh dân sự!" % [det_by, cs, rng_i])
+		elif t_type == TRACK_RIG_INTRUDER:
+			c4isr_announced.emit("[C4ISR · %s] CẢNH BÁO GIÀN ĐẠI HÙNG-TS! Tàu lạ %s áp sát vùng an toàn 500m giàn khoan! Mở Tablet -> Chỉ Huy cử CSB 8002 hoặc HQ-179!" % [det_by, cs])
 		else:
 			c4isr_announced.emit("[C4ISR · %s] Phát hiện tàu vỏ sắt lạ %s ngoài khơi (%dm · %03d°)! Có thể trinh sát UAV-01 [T] hoặc bàn giao CSB 8002 / Bastion-P." % [det_by, cs, rng_i, brg_i])
 
@@ -2161,18 +2312,45 @@ func _poll_friendly_units_in_place() -> void:
 				_friendly_units[3]["knots"] = float(ut.get("speed_kmh", 0.0)) * 0.539957
 				_friendly_units[3]["active"] = bool(ut.get("active", false))
 				_friendly_units[3]["status"] = str(ut.get("mode", "STANDBY"))
-	# 4: EC-225
+	# 4: EC-225 (supports Pad 0 Truong Sa, Pad 1 DK1/15 & Pad 2 Oil Rig Dai Hung-TS!)
 	if _ec225_ref != null and is_instance_valid(_ec225_ref) and _ec225_ref is Node3D:
 		var ep := (_ec225_ref as Node3D).global_position
+		var ec_pad_v: Variant = _ec225_ref.get("_current_pad")
+		var ec_pad_i := int(ec_pad_v) if ec_pad_v != null else -1
+		var ec_mode_v: Variant = _ec225_ref.get("_flight_mode")
+		var ec_on_rig := (ec_pad_i == 2 or ep.z > 2000.0)
+		var ec_on_dk1 := (not ec_on_rig) and (ec_pad_i == 1 or ep.z > 600.0)
+		var ec_ground_y := 24.50 if ec_on_rig else (17.50 if ec_on_dk1 else 2.66)
+		var ec_air := (int(ec_mode_v) != 0) if ec_mode_v != null else (ep.y > ec_ground_y + 4.0)
 		_friendly_units[4]["pos"] = ep
-		_friendly_units[4]["alt_m"] = maxf(ep.y - 2.66, 0.0)
-		_friendly_units[4]["active"] = ep.y > 8.0
-	# 5: VN-8618
+		_friendly_units[4]["alt_m"] = maxf(ep.y - ec_ground_y, 0.0) if ec_air else 0.0
+		_friendly_units[4]["active"] = ec_air
+		if ec_air:
+			_friendly_units[4]["status"] = "GIÀN ĐẠI HÙNG-TS" if ep.z > 2000.0 else ("DK1/15" if ep.z > 600.0 else "BAY")
+		elif ec_on_rig:
+			_friendly_units[4]["status"] = "GIÀN ĐẠI HÙNG-TS"
+		elif ec_on_dk1:
+			_friendly_units[4]["status"] = "DK1/15"
+		else:
+			_friendly_units[4]["status"] = "TRƯỜNG SA"
+	# 5: VN-8618 (Truong Sa / DK1/15 / Oil Rig Dai Hung-TS resupply & crew rotation helicopter)
 	if _dk1_heli_ref != null and is_instance_valid(_dk1_heli_ref) and _dk1_heli_ref is Node3D:
 		var vp := (_dk1_heli_ref as Node3D).global_position
+		var vn_on_rig := vp.z > 2000.0
+		var vn_on_dk1 := (not vn_on_rig) and vp.z > 600.0
+		var vn_ground_y := 24.50 if vn_on_rig else (17.50 if vn_on_dk1 else 2.66)
+		var vn_air := bool(_dk1_heli_ref.call("is_airborne")) if _dk1_heli_ref.has_method("is_airborne") else (vp.y > vn_ground_y + 4.0)
 		_friendly_units[5]["pos"] = vp
-		_friendly_units[5]["alt_m"] = maxf(vp.y - 2.66, 0.0)
-		_friendly_units[5]["active"] = bool(_dk1_heli_ref.call("is_airborne")) if _dk1_heli_ref.has_method("is_airborne") else (vp.y > 8.0)
+		_friendly_units[5]["alt_m"] = maxf(vp.y - vn_ground_y, 0.0) if vn_air else 0.0
+		_friendly_units[5]["active"] = vn_air
+		if vn_on_rig:
+			_friendly_units[5]["status"] = "GIÀN ĐẠI HÙNG-TS"
+		elif vn_on_dk1:
+			_friendly_units[5]["status"] = "DK1/15"
+		elif vn_air:
+			_friendly_units[5]["status"] = "BAY TIẾP TẾ"
+		else:
+			_friendly_units[5]["status"] = "TRƯỜNG SA"
 	# 6: CSB 8002
 	if _csb8002_ref != null and is_instance_valid(_csb8002_ref) and _csb8002_ref is Node3D:
 		var gp := (_csb8002_ref as Node3D).global_position

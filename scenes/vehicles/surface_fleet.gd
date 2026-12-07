@@ -17,6 +17,8 @@ signal hq561_announcement(msg: String)
 signal fleet_announcement(msg: String)
 
 const DK1_POS := Vector2(1555.0, 1315.0)
+const OIL_RIG_CENTER := Vector2(220.0, 2620.0)
+const FSO_CENTER := Vector2(550.0, 2710.0)
 const HQ561_BERTH := Vector2(-66.0, -24.8)
 const HQ561_BERTH_YAW: float = PI * 0.5  # Facing West (-X): starboard (+X local -> -Z North) kisses Mainland Port fenders z=-31.46!
 const HQ561_CHANNEL_BUOY := Vector2(-120.0, 140.0)
@@ -428,11 +430,22 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 	# Mainland Port Quay & East Express Floating Pier X[-16.9..-9.5], Z[-36.5..-25.0]
 	out = _push_out_rect_2d(out, -110.0 - ship_margin, -16.9 + ship_margin, -48.0 - ship_margin, -32.0 + ship_margin)
 	out = _push_out_rect_2d(out, -16.9 - ship_margin, -9.5 + ship_margin, -36.5 - ship_margin, -25.0 + ship_margin)
-	# 3. DK1/15 pilings
+	# 3. DK1/15 pilings, Offshore Oil Rig Dai Hung-TS & FSO Truong Sa-01
 	var dk_rel := out - DK1_POS
 	var dk_min := 28.0 + ship_margin
-	if dk_rel.length() < dk_min and dk_rel.length() > 0.001:
-		out = DK1_POS + dk_rel.normalized() * dk_min
+	var dk_len := dk_rel.length()
+	if dk_len < dk_min and dk_len > 0.001:
+		out = DK1_POS + (dk_rel / dk_len) * dk_min
+	var rig_rel := out - OIL_RIG_CENTER
+	var rig_min := 36.0 + ship_margin
+	var rig_len := rig_rel.length()
+	if rig_len < rig_min:
+		out = OIL_RIG_CENTER + ((rig_rel / rig_len) if rig_len > 0.001 else Vector2(-1.0, 0.0)) * rig_min
+	var fso_rel := out - FSO_CENTER
+	var fso_min := 56.0 + ship_margin
+	var fso_len := fso_rel.length()
+	if fso_len < fso_min:
+		out = FSO_CENTER + ((fso_rel / fso_len) if fso_len > 0.001 else Vector2(0.0, 1.0)) * fso_min
 	# 4. 3 Satellite Islands (zero heap allocation!)
 	out = _push_out_ellipse_2d(out, SAT_ISLAND_0_POS, SAT_ISLAND_0_RAD.x + ship_margin, SAT_ISLAND_0_RAD.y + ship_margin)
 	out = _push_out_ellipse_2d(out, SAT_ISLAND_1_POS, SAT_ISLAND_1_RAD.x + ship_margin, SAT_ISLAND_1_RAD.y + ship_margin)

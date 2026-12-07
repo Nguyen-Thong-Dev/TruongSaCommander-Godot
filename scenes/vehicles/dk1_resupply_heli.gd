@@ -1,16 +1,16 @@
 extends Node3D
 class_name DK1ResupplyHeli
 
-## V5.0 Wave 6 — Daily Autonomous DK1/15 Naval Resupply Helicopter (VN-8618)
-## Metal iOS 60 FPS Guardrails:
+## V8.4.0 — Daily Autonomous DK1/15 & Offshore Oil Rig DAI HUNG-TS Naval Helicopter (VN-8618)
+## Metal iOS 30/60 FPS Guardrails:
 ## - Built with photorealistic EC225ModelBuilder ("navy_vn8618", < 7 Draw Calls) with Naval Transport Livery
 ##   (White / Naval Blue / Crimson VN-8618 stripe), cast_shadow = OFF, 0 outdoor dynamic lights!
 ## - Dedicated non-colliding Island Pad at (156.0, 2.66, -266.0) (28m East of Commander's EC-225!)
-## - Automatic daily sorties at 09:30 & 15:30 (tracked per day+slot) + on-demand trigger_supply_sortie_now()
-## - 8 realistic phases: parked_island -> spool_up (6s) -> takeoff_island -> cruise_to_dk1 (72m, 36m/s)
-##   -> approach_dk1 (checks player heli <= 18m -> hover-sling at (1566, 25.5, 1315) or land on (1555, 17.5, 1315))
-##   -> unloading_dk1 (22s, delivers 2 strapped crates to DK1 East deck) -> return_to_island (78m, 36m/s)
-##   -> landing_island -> parked_island.
+## - Automatic daily sorties at 09:30 & 15:30 (honors MODE_STORM_HOLD) + on-demand trigger_sortie(dest_id, mission_kind)
+##   supporting DK1/15 ("dk1") & Oil Rig DAI HUNG-TS ("oil_rig") with mission_kind in
+##   ["supply", "crew_change", "rig_medevac", "storm_evac"] (emergency MEDEVAC & Storm Evac bypass storm hold!).
+## - Implements Aircraft Observer Mode contract (get_observer_camera_transform, get_flight_phase,
+##   get_aircraft_world_pos, get_airspeed_knots) with zero per-frame heap allocations.
 ## - Clean 3D spatial rotor audio (max_distance = 360m, skipped headless, nulled in _exit_tree() -> 0 ObjectDB leaks!).
 
 signal radio_announced(msg: String)
@@ -20,10 +20,14 @@ const PAD_TRUONG_SA_SUPPLY := Vector3(156.0, 2.66, -266.0)
 const PAD_DK1 := Vector3(1555.0, 17.5, 1315.0)
 const HOVER_SLING_DK1 := Vector3(1566.0, 25.5, 1315.0)
 const DK1_EAST_DECK_Y: float = 12.0
+const PAD_OIL_RIG := Vector3(220.0, 24.50, 2600.0)
+const HOVER_SLING_OIL_RIG := Vector3(226.5, 34.5, 2592.5)
+const OIL_RIG_HELIDECK_Y: float = 24.50
 
 const PLAYER_HELI_CLEARANCE_M: float = 18.0
 const TAKEOFF_ALT_Y: float = 38.0
 const CRUISE_OUTBOUND_Y: float = 72.0
+const CRUISE_OUTBOUND_RIG_Y: float = 78.0
 const CRUISE_RETURN_Y: float = 78.0
 const CRUISE_SPEED_MPS: float = 36.0
 const SPOOL_UP_DURATION: float = 6.0
@@ -31,8 +35,13 @@ const UNLOADING_DURATION: float = 22.0
 
 const PARKED_YAW_ISLAND: float = -PI * 0.25
 const PARKED_YAW_DK1: float = PI * 0.75
-const HOVER_SLING_YAW: float = 0.0  # Nose North (-Z) -> starboard cargo winch boom (+X = +1.95m) drops cleanly at DK1 local x = +12.95m!
+const PARKED_YAW_OIL_RIG: float = 0.0
+const HOVER_SLING_YAW: float = 0.0  # Nose North (-Z) -> starboard cargo winch boom (+X = +1.95m) drops cleanly!
 const WINCH_BOOM_TIP_LOCAL := Vector3(1.95, 2.58, -0.35)
+const OBS_COCKPIT_LOCAL := Vector3(0.0, 2.24, -3.55)
+const OBS_TAIL_LOCAL := Vector3(0.0, 6.2, 18.5)
+const OBS_PARKED_LOCAL := Vector3(11.5, 4.8, -14.5)
+const OBS_PARKED_FOCUS_LOCAL := Vector3(0.0, 2.1, 0.0)
 const SAMPLE_RATE: int = 22050
 
 var _player_heli: Node3D = null
@@ -40,8 +49,13 @@ var _dk1_platform: Node3D = null
 var _game_state: Node = null
 var _audio_mgr: Node = null
 var _interior_mgr: Node = null
+var _oil_gas_mgr: Node = null
+var _life_events: Node = null
+var _atc_ref: Node = null
 
 var _phase: String = "parked_island"
+var _active_dest_id: String = "dk1"
+var _active_mission_kind: String = "supply"
 var _phase_timer: float = 0.0
 var _anim_t: float = 0.0
 var _deliveries_count: int = 0
@@ -56,6 +70,9 @@ var _cur_yaw: float = PARKED_YAW_ISLAND
 var _cur_pitch: float = 0.0
 var _cur_roll: float = 0.0
 var _vel: Vector3 = Vector3.ZERO
+var _cur_speed_mps: float = 0.0
+var _prev_pos: Vector3 = PAD_TRUONG_SA_SUPPLY
+var _obs_parked_blend: float = 1.0
 var _sling_len: float = 0.0
 
 var _hull_root: Node3D = null
@@ -82,8 +99,11 @@ func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_audio_mgr = get_node_or_null("/root/AudioManager")
 	_interior_mgr = get_node_or_null("/root/InteriorManager")
+	_oil_gas_mgr = get_node_or_null("/root/OilGasManager")
+	_life_events = get_node_or_null("/root/IslandLifeEvents")
 
 	global_position = PAD_TRUONG_SA_SUPPLY
+	_prev_pos = PAD_TRUONG_SA_SUPPLY
 	_cur_yaw = PARKED_YAW_ISLAND
 	_build_visuals()
 	_setup_rotor_audio()
@@ -101,6 +121,9 @@ func _exit_tree() -> void:
 	_game_state = null
 	_audio_mgr = null
 	_interior_mgr = null
+	_oil_gas_mgr = null
+	_life_events = null
+	_atc_ref = null
 	_hull_root = null
 	_parked_col = null
 	_main_rotor = null
@@ -125,15 +148,56 @@ func setup_world_refs(player_heli: Node3D, dk1_platform: Node3D) -> void:
 
 
 func trigger_supply_sortie_now() -> bool:
-	if _phase != "parked_island":
+	return trigger_sortie("dk1", "supply")
+
+
+func trigger_sortie(dest_id: String = "dk1", mission_kind: String = "supply") -> bool:
+	var dest := dest_id.strip_edges().to_lower()
+	if dest != "oil_rig":
+		dest = "dk1"
+	var kind := mission_kind.strip_edges().to_lower()
+	if kind != "supply" and kind != "crew_change" and kind != "rig_medevac" and kind != "storm_evac":
+		kind = "supply"
+	var is_emergency := (kind == "rig_medevac" or kind == "storm_evac")
+	if not is_emergency and _is_storm_hold_active():
+		radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 tạm hoãn cất cánh: Không phận đang TẠM HOÃN DO BÃO (chỉ bay khẩn cấp Cấp Cứu / Sơ Tán Bão)!")
 		return false
+	if _phase != "parked_island":
+		if dest == "oil_rig" or is_emergency:
+			radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đang bận nhiệm vụ (%s), vui lòng chờ trực thăng hạ cánh về sân đỗ!" % get_status_label())
+		return false
+
+	_active_dest_id = dest
+	_active_mission_kind = kind
 	_delivery_done_this_sortie = false
 	_use_hover_sling = false
 	_return_cleared_dk1 = false
 	_sling_len = 0.0
 	_vel = Vector3.ZERO
 	_set_phase("spool_up")
-	radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 chuẩn bị cất cánh tiếp tế Nhà Giàn DK1/15!")
+
+	if dest == "oil_rig":
+		match kind:
+			"crew_change":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 chuẩn bị cất cánh bay THAY CA KỸ SƯ ra Giàn Khoan ĐẠI HÙNG-TS!")
+			"rig_medevac":
+				if _life_events == null or not is_instance_valid(_life_events):
+					_life_events = get_node_or_null("/root/IslandLifeEvents")
+				if _life_events != null and is_instance_valid(_life_events) and _life_events.has_method("mark_oil_medevac_dispatched") and bool(_life_events.get("oil_medevac_active")):
+					_life_events.call("mark_oil_medevac_dispatched")
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] CẤP CỨU MEDEVAC KHẨN! VN-8618 xuất kích xuyên gió ra Giàn Khoan ĐẠI HÙNG-TS đón bệnh nhân!")
+			"storm_evac":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] SƠ TÁN BÃO KHẨN! VN-8618 vượt bão ra Giàn Khoan ĐẠI HÙNG-TS sơ tán kíp kỹ sư!")
+			_:
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 chuẩn bị cất cánh tiếp tế Giàn Khoan ĐẠI HÙNG-TS!")
+	else:
+		match kind:
+			"rig_medevac":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] CẤP CỨU MEDEVAC KHẨN! VN-8618 xuất kích ra Nhà Giàn DK1/15!")
+			"storm_evac":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] SƠ TÁN KHẨN! VN-8618 xuất kích ra Nhà Giàn DK1/15!")
+			_:
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 chuẩn bị cất cánh tiếp tế Nhà Giàn DK1/15!")
 	return true
 
 
@@ -141,25 +205,118 @@ func get_phase() -> String:
 	return _phase
 
 
+func get_active_dest_id() -> String:
+	return _active_dest_id
+
+
+func get_active_mission_kind() -> String:
+	return _active_mission_kind
+
+
 func get_status_label() -> String:
+	var is_rig := (_active_dest_id == "oil_rig")
 	match _phase:
 		"parked_island":
 			return "Đậu Sân Đỗ Tiếp Tế"
 		"spool_up":
+			if is_rig:
+				match _active_mission_kind:
+					"crew_change":
+						return "Khởi Động Thay Ca ĐẠI HÙNG-TS"
+					"rig_medevac":
+						return "Khởi Động Cấp Cứu ĐẠI HÙNG-TS"
+					"storm_evac":
+						return "Khởi Động Sơ Tán Bão Giàn"
+					_:
+						return "Khởi Động Bay ĐẠI HÙNG-TS"
 			return "Khởi Động Cất Cánh"
 		"takeoff_island":
 			return "Cất Cánh Trường Sa"
 		"cruise_to_dk1":
+			if is_rig:
+				match _active_mission_kind:
+					"crew_change":
+						return "Bay Thay Ca ĐẠI HÙNG-TS"
+					"rig_medevac":
+						return "Bay Cấp Cứu ĐẠI HÙNG-TS"
+					"storm_evac":
+						return "Vượt Bão Sơ Tán ĐẠI HÙNG-TS"
+					_:
+						return "Bay Tiếp Tế ĐẠI HÙNG-TS"
 			return "Bay Tiếp Tế DK1/15"
 		"approach_dk1":
+			if is_rig:
+				return "Treo Cẩu Tiếp Cận ĐẠI HÙNG-TS" if _use_hover_sling else "Hạ Cánh Giàn ĐẠI HÙNG-TS"
 			return "Treo Cẩu Tiếp Cận DK1/15" if _use_hover_sling else "Hạ Cánh Nhà Giàn DK1/15"
 		"unloading_dk1":
+			if is_rig:
+				if _use_hover_sling:
+					return "Treo Cẩu Đón/Giao ĐẠI HÙNG-TS"
+				match _active_mission_kind:
+					"crew_change":
+						return "Đón/Trả Ca Kỹ Sư ĐẠI HÙNG-TS"
+					"rig_medevac":
+						return "Tiếp Nhận Cấp Cứu ĐẠI HÙNG-TS"
+					"storm_evac":
+						return "Đón Kíp Sơ Tán ĐẠI HÙNG-TS"
+					_:
+						return "Bốc Dỡ Hàng Tại ĐẠI HÙNG-TS"
 			return "Thả Hàng Treo Cẩu DK1/15" if _use_hover_sling else "Bốc Dỡ Hàng Tại DK1/15"
 		"return_to_island":
+			if is_rig and _active_mission_kind == "rig_medevac":
+				return "Đưa Bệnh Nhân Về Trường Sa"
+			if is_rig and _active_mission_kind == "storm_evac":
+				return "Đưa Kíp Sơ Tán Về Trường Sa"
 			return "Bay Về Trường Sa"
 		"landing_island":
 			return "Hạ Cánh Sân Đỗ Tiếp Tế"
 	return "Đậu Sân Đỗ Tiếp Tế"
+
+
+# ==============================================================================
+# AIRCRAFT OBSERVER CONTRACT (main_world.gd "vn8618" Observer Camera)
+# ==============================================================================
+func get_flight_phase() -> String:
+	if _phase == "parked_island" and _is_storm_hold_active():
+		return "Chờ hết bão (Sân Đỗ Tiếp Tế)"
+	return get_status_label()
+
+
+func get_aircraft_world_pos() -> Vector3:
+	return _hull_root.global_position if _hull_root != null else global_position
+
+
+func get_airspeed_knots() -> float:
+	return _cur_speed_mps * 1.94384
+
+
+func get_observer_camera_transform(mode: String = "tail") -> Transform3D:
+	var xf := _hull_root.global_transform if _hull_root != null else global_transform
+	var basis_ortho := xf.basis.orthonormalized()
+	var origin := xf.origin
+	if mode == "cockpit":
+		var cam_pos := origin + basis_ortho * OBS_COCKPIT_LOCAL
+		var target := origin + basis_ortho * (OBS_COCKPIT_LOCAL + Vector3(0.0, -2.0, -55.0))
+		var up_v := Vector3.UP.lerp(basis_ortho.y, 0.35).normalized()
+		if up_v.length_squared() < 0.001:
+			up_v = Vector3.UP
+		var look_dir := (target - cam_pos).normalized()
+		if look_dir.length_squared() < 0.0001:
+			look_dir = Vector3.FORWARD
+		return Transform3D(Basis.looking_at(look_dir, up_v), cam_pos)
+
+	# Default: front 3/4 view when parked on supply pad, smoothly arcing into tail chase when airborne
+	var s := _obs_parked_blend * _obs_parked_blend * (3.0 - 2.0 * _obs_parked_blend)
+	var arc_x := sin(s * PI) * 8.0
+	var local_cam := OBS_TAIL_LOCAL.lerp(OBS_PARKED_LOCAL, s) + Vector3(arc_x, 0.0, 0.0)
+	var local_focus := Vector3(0.0, 2.4, -0.8).lerp(OBS_PARKED_FOCUS_LOCAL, s)
+	var tail_pos := origin + basis_ortho * local_cam
+	tail_pos.y = maxf(tail_pos.y, 4.2)
+	var focus_pt := origin + basis_ortho * local_focus
+	var chase_dir := (focus_pt - tail_pos).normalized()
+	if chase_dir.length_squared() < 0.0001:
+		chase_dir = Vector3.FORWARD
+	return Transform3D(Basis.looking_at(chase_dir, Vector3.UP), tail_pos)
 
 
 func is_airborne() -> bool:
@@ -180,6 +337,48 @@ func is_player_heli_occupying_dk1(clearance_m: float = PLAYER_HELI_CLEARANCE_M) 
 	var gp := _player_heli.global_position
 	var hdist := Vector2(gp.x - PAD_DK1.x, gp.z - PAD_DK1.z).length()
 	return hdist <= clearance_m
+
+
+func is_player_heli_occupying_dest(clearance_m: float = PLAYER_HELI_CLEARANCE_M) -> bool:
+	if _player_heli == null or not is_instance_valid(_player_heli):
+		return false
+	var pad := _get_active_dest_pad()
+	var gp := _player_heli.global_position
+	var hdist := Vector2(gp.x - pad.x, gp.z - pad.z).length()
+	return hdist <= clearance_m
+
+
+func _get_active_dest_pad() -> Vector3:
+	return PAD_OIL_RIG if _active_dest_id == "oil_rig" else PAD_DK1
+
+
+func _get_active_hover_sling_pos() -> Vector3:
+	return HOVER_SLING_OIL_RIG if _active_dest_id == "oil_rig" else HOVER_SLING_DK1
+
+
+func _get_active_sling_deck_y() -> float:
+	return OIL_RIG_HELIDECK_Y if _active_dest_id == "oil_rig" else DK1_EAST_DECK_Y
+
+
+func _get_active_parked_yaw() -> float:
+	return PARKED_YAW_OIL_RIG if _active_dest_id == "oil_rig" else PARKED_YAW_DK1
+
+
+func _get_active_outbound_alt() -> float:
+	return CRUISE_OUTBOUND_RIG_Y if _active_dest_id == "oil_rig" else CRUISE_OUTBOUND_Y
+
+
+func _is_storm_hold_active() -> bool:
+	if _atc_ref == null or not is_instance_valid(_atc_ref):
+		var tree := get_tree()
+		if tree != null:
+			_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
+	if _atc_ref != null and is_instance_valid(_atc_ref):
+		if str(_atc_ref.get("airspace_mode")) == AirfieldATCController.MODE_STORM_HOLD:
+			return true
+	if _game_state != null and float(_game_state.get("storm_factor")) > 0.60:
+		return true
+	return false
 
 
 # ==============================================================================
@@ -211,6 +410,14 @@ func _process(delta: float) -> void:
 		"landing_island":
 			_tick_landing_island(dt)
 
+	if dt > 0.0001:
+		var step_spd := (global_position - _prev_pos).length() / dt
+		_cur_speed_mps = lerpf(_cur_speed_mps, step_spd, clampf(dt * 6.0, 0.0, 1.0))
+	_prev_pos = global_position
+
+	var want_parked := 1.0 if (_phase == "parked_island" or _phase == "spool_up") else 0.0
+	_obs_parked_blend = move_toward(_obs_parked_blend, want_parked, dt * 0.95)
+
 	_apply_pose()
 	_update_rotors_lights_and_audio(dt)
 
@@ -218,16 +425,18 @@ func _process(delta: float) -> void:
 func _check_automatic_daily_schedule() -> void:
 	if _game_state == null or bool(_game_state.get("cinematic_playing")):
 		return
+	if _is_storm_hold_active():
+		return
 	var tod: float = float(_game_state.get("time_of_day"))
 	var day: int = int(_game_state.get("day_count"))
 	# Morning daily resupply slot: 09:30 (9.50 .. 9.75)
 	if tod >= 9.50 and tod < 9.75 and _last_morning_sortie_day != day:
 		_last_morning_sortie_day = day
-		trigger_supply_sortie_now()
+		trigger_sortie("dk1", "supply")
 	# Afternoon daily resupply slot: 15:30 (15.50 .. 15.75)
 	elif tod >= 15.50 and tod < 15.75 and _last_afternoon_sortie_day != day:
 		_last_afternoon_sortie_day = day
-		trigger_supply_sortie_now()
+		trigger_sortie("dk1", "supply")
 
 
 func _set_phase(new_phase: String) -> void:
@@ -241,7 +450,7 @@ func _set_phase(new_phase: String) -> void:
 		_return_cleared_dk1 = false
 		_update_sling_visual(0.0, false)
 	elif new_phase == "approach_dk1":
-		_use_hover_sling = is_player_heli_occupying_dk1()
+		_use_hover_sling = is_player_heli_occupying_dest()
 	phase_changed.emit(_phase)
 
 
@@ -273,8 +482,9 @@ func _tick_takeoff_island(dt: float) -> void:
 	var climb_spd := 6.8
 	global_position.y = move_toward(global_position.y, TAKEOFF_ALT_Y, climb_spd * dt)
 	var climb_frac := clampf((global_position.y - PAD_TRUONG_SA_SUPPLY.y) / maxf(TAKEOFF_ALT_Y - PAD_TRUONG_SA_SUPPLY.y, 1.0), 0.0, 1.0)
-	var to_dk1 := Vector2(PAD_DK1.x - global_position.x, PAD_DK1.z - global_position.z)
-	var target_yaw := atan2(-to_dk1.x, -to_dk1.y)
+	var dest_pad := _get_active_dest_pad()
+	var to_dest := Vector2(dest_pad.x - global_position.x, dest_pad.z - global_position.z)
+	var target_yaw := atan2(-to_dest.x, -to_dest.y)
 	_cur_yaw = lerp_angle(_cur_yaw, target_yaw, clampf(dt * 1.8, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, -0.06 * climb_frac, clampf(dt * 2.5, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.0, 0.0, 1.0))
@@ -285,12 +495,14 @@ func _tick_takeoff_island(dt: float) -> void:
 func _tick_cruise_to_dk1(dt: float) -> void:
 	_rotor_rpm = 1.0
 	_update_sling_visual(0.0, false)
+	var dest_pad := _get_active_dest_pad()
+	var cruise_y := _get_active_outbound_alt()
 	var cur_xz := Vector2(global_position.x, global_position.z)
-	var dst_xz := Vector2(PAD_DK1.x, PAD_DK1.z)
+	var dst_xz := Vector2(dest_pad.x, dest_pad.z)
 	var to_xz := dst_xz - cur_xz
 	var hdist := to_xz.length()
 
-	var target_pt := Vector3(PAD_DK1.x, CRUISE_OUTBOUND_Y, PAD_DK1.z)
+	var target_pt := Vector3(dest_pad.x, cruise_y, dest_pad.z)
 	var diff := target_pt - global_position
 	var dist := diff.length()
 	var desired_vel := (diff / maxf(dist, 0.001)) * CRUISE_SPEED_MPS
@@ -312,9 +524,10 @@ func _tick_approach_dk1(dt: float) -> void:
 	_rotor_rpm = 1.0
 	_update_sling_visual(0.0, false)
 
-	# [M6] Continuous 2-way safety check: if Commander's EC-225 is within 35m of DK1 pad, yield seamlessly to East hover-sling!
-	_use_hover_sling = is_player_heli_occupying_dk1(35.0)
-	var goal_pos := HOVER_SLING_DK1 if _use_hover_sling else PAD_DK1
+	# Continuous 2-way safety check: if Commander's EC-225 is within 35m of target pad, yield seamlessly to hover-sling!
+	_use_hover_sling = is_player_heli_occupying_dest(35.0)
+	var goal_pos := _get_active_hover_sling_pos() if _use_hover_sling else _get_active_dest_pad()
+	var cruise_y := _get_active_outbound_alt()
 
 	var cur_xz := Vector2(global_position.x, global_position.z)
 	var dst_xz := Vector2(goal_pos.x, goal_pos.z)
@@ -323,7 +536,7 @@ func _tick_approach_dk1(dt: float) -> void:
 
 	if hdist > 5.0:
 		var hold_alt := goal_pos.y + 14.0
-		var target_y := lerpf(hold_alt, CRUISE_OUTBOUND_Y, clampf((hdist - 20.0) / 110.0, 0.0, 1.0))
+		var target_y := lerpf(hold_alt, cruise_y, clampf((hdist - 20.0) / 110.0, 0.0, 1.0))
 		var nav_pt := Vector3(goal_pos.x, target_y, goal_pos.z)
 		var diff := nav_pt - global_position
 		var dist := diff.length()
@@ -339,13 +552,13 @@ func _tick_approach_dk1(dt: float) -> void:
 		var flare := 0.06 if hdist < 32.0 else -0.08
 		_cur_pitch = lerpf(_cur_pitch, flare, clampf(dt * 2.8, 0.0, 1.0))
 	else:
-		# Final vertical descent cleanly onto yellow 'H' or East hover-sling point!
+		# Final vertical descent cleanly onto yellow 'H' or safe hover-sling point!
 		_vel = Vector3.ZERO
 		global_position.x = move_toward(global_position.x, goal_pos.x, 4.2 * dt)
 		global_position.z = move_toward(global_position.z, goal_pos.z, 4.2 * dt)
 		var descent_rate := 4.4 if absf(global_position.y - goal_pos.y) > 4.0 else 2.2
 		global_position.y = move_toward(global_position.y, goal_pos.y, descent_rate * dt)
-		var final_yaw := HOVER_SLING_YAW if _use_hover_sling else PARKED_YAW_DK1
+		var final_yaw := HOVER_SLING_YAW if _use_hover_sling else _get_active_parked_yaw()
 		_cur_yaw = lerp_angle(_cur_yaw, final_yaw, clampf(dt * 3.6, 0.0, 1.0))
 		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
@@ -361,10 +574,13 @@ func _tick_unloading_dk1(dt: float) -> void:
 	_vel = Vector3.ZERO
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	var dest_pad := _get_active_dest_pad()
+	var hover_base := _get_active_hover_sling_pos()
+	var deck_y := _get_active_sling_deck_y()
 
 	if _use_hover_sling:
 		_rotor_rpm = 1.0
-		var hover_pt := HOVER_SLING_DK1 + Vector3(
+		var hover_pt := hover_base + Vector3(
 			sin(_anim_t * 0.85) * 0.08,
 			sin(_anim_t * 1.35) * 0.18,
 			cos(_anim_t * 0.72) * 0.16
@@ -372,8 +588,9 @@ func _tick_unloading_dk1(dt: float) -> void:
 		global_position = global_position.lerp(hover_pt, clampf(dt * 5.0, 0.0, 1.0))
 		_cur_yaw = lerp_angle(_cur_yaw, HOVER_SLING_YAW, clampf(dt * 4.5, 0.0, 1.0))
 
-		# Winch timeline across 22.0s: lower (0..6.5s) -> release cargo on East deck Y=12.0m (6.5s) -> retract (11..19.5s)
-		var max_cable := maxf((global_position.y + WINCH_BOOM_TIP_LOCAL.y) - (DK1_EAST_DECK_Y + 0.84), 12.0)
+		# Winch timeline across 22.0s: lower (0..6.5s) -> release/hoist at deck (6.5s) -> retract (11..19.5s)
+		var min_cable := 8.0 if _active_dest_id == "oil_rig" else 12.0
+		var max_cable := maxf((global_position.y + WINCH_BOOM_TIP_LOCAL.y) - (deck_y + 0.84), min_cable)
 		if _phase_timer < 6.5:
 			var u_dn := clampf(_phase_timer / 6.5, 0.0, 1.0)
 			_sling_len = lerpf(0.0, max_cable, u_dn)
@@ -391,14 +608,17 @@ func _tick_unloading_dk1(dt: float) -> void:
 			_sling_len = 0.0
 			_update_sling_visual(0.0, false)
 	else:
-		# [M6] If Commander's EC-225 enters within 35m of DK1 while VN-8618 is parked on PAD_DK1, immediately lift into East hover-sling (+11m)!
-		if is_player_heli_occupying_dk1(35.0):
+		# If Commander's EC-225 enters within 35m of pad while VN-8618 is parked, immediately lift into hover-sling!
+		if is_player_heli_occupying_dest(35.0):
 			_use_hover_sling = true
 			_rotor_rpm = 1.0
-			radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 cất cánh nhường sàn đáp H DK1/15 cho trực thăng Thủ Trưởng, chuyển sang treo cẩu phía Đông!")
+			if _active_dest_id == "oil_rig":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 cất cánh nhường sàn đáp H ĐẠI HÙNG-TS cho trực thăng Thủ Trưởng, chuyển sang treo cẩu góc Đông Bắc!")
+			else:
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 cất cánh nhường sàn đáp H DK1/15 cho trực thăng Thủ Trưởng, chuyển sang treo cẩu phía Đông!")
 		else:
-			# Landed cleanly on DK1 Helipad H (1555, 17.5, 1315)
-			global_position = PAD_DK1
+			# Landed cleanly on destination Helipad H
+			global_position = dest_pad
 			_update_sling_visual(0.0, false)
 			var target_rpm := 0.65 if _phase_timer < 17.5 else 1.0
 			_rotor_rpm = move_toward(_rotor_rpm, target_rpm, dt * 0.25)
@@ -417,6 +637,17 @@ func _tick_unloading_dk1(dt: float) -> void:
 func _deliver_resupply_cargo() -> void:
 	_delivery_done_this_sortie = true
 	_deliveries_count += 1
+	if _active_dest_id == "oil_rig":
+		match _active_mission_kind:
+			"crew_change":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã bàn giao kíp kỹ sư mới & đón ca nghỉ tại Giàn Khoan ĐẠI HÙNG-TS, chuẩn bị bay về Trường Sa!")
+			"rig_medevac":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã tiếp nhận an toàn bệnh nhân cấp cứu tại Giàn ĐẠI HÙNG-TS, lập tức bay gấp về Bệnh Xá Trường Sa!")
+			"storm_evac":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã đón toàn bộ kíp kỹ sư sơ tán bão lên khoang từ Giàn ĐẠI HÙNG-TS, vượt bão bay về Trường Sa!")
+			_:
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã giao an toàn vật tư kỹ thuật & nhu yếu phẩm tới Giàn Khoan ĐẠI HÙNG-TS!")
+		return
 	if _dk1_platform != null and is_instance_valid(_dk1_platform) and _dk1_platform.has_method("set_resupply_crates_visible"):
 		_dk1_platform.call("set_resupply_crates_visible", true)
 	radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã giao an toàn 2 kiện lương thực, rau xanh & thư đất liền tới Nhà Giàn DK1/15!")
@@ -426,14 +657,15 @@ func _tick_return_to_island(dt: float) -> void:
 	_rotor_rpm = 1.0
 	_update_sling_visual(0.0, false)
 
-	# Step 1: Smooth vertical climb off DK1 pad/sling up to safe departure altitude before cruising NW
+	# Step 1: Smooth vertical climb off pad/sling up to safe departure altitude (56m clears 48m Oil Rig derrick!)
+	var depart_alt := 56.0 if _active_dest_id == "oil_rig" else 48.0
 	if not _return_cleared_dk1:
-		global_position.y = move_toward(global_position.y, 48.0, 7.2 * dt)
+		global_position.y = move_toward(global_position.y, depart_alt, 7.2 * dt)
 		var to_isl := Vector2(PAD_TRUONG_SA_SUPPLY.x - global_position.x, PAD_TRUONG_SA_SUPPLY.z - global_position.z)
 		_cur_yaw = lerp_angle(_cur_yaw, atan2(-to_isl.x, -to_isl.y), clampf(dt * 2.2, 0.0, 1.0))
 		_cur_pitch = lerpf(_cur_pitch, -0.05, clampf(dt * 3.0, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.0, 0.0, 1.0))
-		if global_position.y >= 47.6:
+		if global_position.y >= depart_alt - 0.4:
 			_return_cleared_dk1 = true
 		return
 
@@ -502,8 +734,44 @@ func _tick_landing_island(dt: float) -> void:
 			_cur_yaw = PARKED_YAW_ISLAND
 			_cur_pitch = 0.0
 			_cur_roll = 0.0
-			radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 đã hạ cánh an toàn tại Sân đỗ Tiếp tế Trường Sa!")
-			_set_phase("parked_island")
+			_complete_sortie_at_island()
+
+
+func _complete_sortie_at_island() -> void:
+	var done_dest := _active_dest_id
+	var done_kind := _active_mission_kind
+	_active_dest_id = "dk1"
+	_active_mission_kind = "supply"
+	_set_phase("parked_island")
+
+	if done_dest == "oil_rig":
+		match done_kind:
+			"crew_change":
+				if _oil_gas_mgr == null or not is_instance_valid(_oil_gas_mgr):
+					_oil_gas_mgr = get_node_or_null("/root/OilGasManager")
+				var rot_cnt := _deliveries_count
+				if _oil_gas_mgr != null and is_instance_valid(_oil_gas_mgr):
+					if _oil_gas_mgr.has_method("notify_shift_rotation_completed"):
+						_oil_gas_mgr.call("notify_shift_rotation_completed")
+					else:
+						_oil_gas_mgr.set("shift_rotations_completed", int(_oil_gas_mgr.get("shift_rotations_completed")) + 1)
+					rot_cnt = int(_oil_gas_mgr.get("shift_rotations_completed"))
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 hoàn tất bay THAY CA KỸ SƯ Giàn ĐẠI HÙNG-TS an toàn về Trường Sa (Ca luân phiên #%d)!" % rot_cnt)
+			"rig_medevac":
+				if _life_events == null or not is_instance_valid(_life_events):
+					_life_events = get_node_or_null("/root/IslandLifeEvents")
+				if _life_events != null and is_instance_valid(_life_events):
+					if _life_events.has_method("mark_oil_medevac_dispatched") and not bool(_life_events.get("oil_medevac_dispatched")):
+						_life_events.call("mark_oil_medevac_dispatched")
+					if _life_events.has_method("resolve_oil_medevac"):
+						_life_events.call("resolve_oil_medevac", true)
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã đưa bệnh nhân cấp cứu từ Giàn ĐẠI HÙNG-TS về tới Trường Sa an toàn, bàn giao ngay cho Bệnh Xá Quân Dân Y!")
+			"storm_evac":
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã hoàn tất SƠ TÁN BÃO an toàn toàn bộ kíp kỹ sư Giàn ĐẠI HÙNG-TS về Đảo Trường Sa Lớn!")
+			_:
+				radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 đã hoàn tất tiếp tế Giàn ĐẠI HÙNG-TS và hạ cánh an toàn tại Sân đỗ Trường Sa!")
+	else:
+		radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] Trực thăng VN-8618 đã hạ cánh an toàn tại Sân đỗ Tiếp tế Trường Sa!")
 
 
 func _apply_pose() -> void:
@@ -558,12 +826,13 @@ func _update_rotors_lights_and_audio(dt: float) -> void:
 		var bp := (0.5 + 0.5 * sin(_anim_t * TAU * 1.45)) if lights_on else 0.0
 		_beacon_mat.emission_energy_multiplier = 0.25 + bp * bp * 4.8
 
-	# 3D Spatial Rotor Audio (max_distance = 360m, skipped headless, muted underwater/indoors)
+	# 3D Spatial Rotor Audio (max_distance = 360m, skipped headless, muted underwater/indoors unless observer cam open)
 	if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d) and not _is_headless:
 		var cam := get_viewport().get_camera_3d()
 		var underwater := (cam != null and cam.global_position.y < -1.2)
 		var in_interior := (_interior_mgr != null and _interior_mgr.has_method("is_in_interior") and bool(_interior_mgr.call("is_in_interior")))
-		if underwater or in_interior or _rotor_rpm < 0.04:
+		var obs_open := (_game_state != null and bool(_game_state.get("aircraft_observer_open")))
+		if underwater or (in_interior and not obs_open) or _rotor_rpm < 0.04:
 			_rotor_audio_3d.volume_db = lerpf(_rotor_audio_3d.volume_db, -68.0, clampf(dt * 6.0, 0.0, 1.0))
 		else:
 			var target_db := clampf(-24.0 + _rotor_rpm * 15.5, -45.0, -7.5)

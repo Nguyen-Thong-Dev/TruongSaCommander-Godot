@@ -81,7 +81,7 @@ const DAY1_PROMOTION_SEED_IDS: PackedStringArray = [
 	"uav_tech_2",
 ]
 
-## 6 Paved-Road KamAZ-65224 Logistics Hauling Routes (100% unobstructed aprons & asphalt roads)
+## 9 Paved-Road KamAZ-65224 Logistics Hauling Routes (6 Island + 3 Oil & Gas Fuel Depot Routes — 100% unobstructed aprons & asphalt roads)
 const LOGISTICS_MISSIONS: Array[Dictionary] = [
 	{
 		"id": "haul_port_to_wh",
@@ -191,6 +191,60 @@ const LOGISTICS_MISSIONS: Array[Dictionary] = [
 		"morale_reward": 5.0,
 		"icon": "plane",
 	},
+	{
+		"id": "haul_oil_depot_to_airfield",
+		"title": "Chở Nhiên Liệu Hàng Không: Trạm Dầu Khí -> Sân Bay 09/27",
+		"short_title": "Trạm Dầu Khí -> Sân Bay 09/27",
+		"cargo_label": "Nhiên liệu máy bay & Dầu DO từ Cụm Dầu Khí",
+		"pickup_name": "Trạm Cấp Nhiên Liệu · Trụ Sở Dầu Khí",
+		"pickup_pos": Vector3(132.0, 2.48, -229.0),
+		"dropoff_name": "Khu Kỹ Thuật & Nhiên Liệu Sân Bay 09/27",
+		"dropoff_pos": Vector3(-146.0, 2.52, -286.0),
+		"radius": 12.0,
+		"stock_key": "fuel",
+		"stock_delta": 18,
+		"bonus_stock_key": "building_mat",
+		"bonus_stock_delta": 4,
+		"prestige_reward": 5.0,
+		"morale_reward": 4.0,
+		"icon": "fuel",
+	},
+	{
+		"id": "haul_oil_depot_to_port",
+		"title": "Chở Dầu Diesel Tiếp Tế Ngư Dân: Trạm Dầu Khí -> Âu Tàu",
+		"short_title": "Trạm Dầu Khí -> Trạm Dầu Âu Tàu",
+		"cargo_label": "Dầu DO tiếp tế tàu cá ngư dân & bến cảng",
+		"pickup_name": "Trạm Cấp Nhiên Liệu · Trụ Sở Dầu Khí",
+		"pickup_pos": Vector3(132.0, 2.48, -229.0),
+		"dropoff_name": "Trạm Cấp Dầu & Đá Lạnh Âu Tàu",
+		"dropoff_pos": Vector3(-204.0, 2.65, -124.0),
+		"radius": 12.0,
+		"stock_key": "fuel",
+		"stock_delta": 15,
+		"bonus_stock_key": "water",
+		"bonus_stock_delta": 5,
+		"prestige_reward": 5.0,
+		"morale_reward": 5.0,
+		"icon": "fuel",
+	},
+	{
+		"id": "haul_oil_depot_to_b147",
+		"title": "Chở Dầu DO Khí Tài: Trạm Dầu Khí -> Lữ Đoàn HQĐB 147",
+		"short_title": "Trạm Dầu Khí -> Bãi Xe HQĐB 147",
+		"cargo_label": "Phuy dầu DO phục vụ xe tăng PT-76 & BTR-60PB",
+		"pickup_name": "Trạm Cấp Nhiên Liệu · Trụ Sở Dầu Khí",
+		"pickup_pos": Vector3(132.0, 2.48, -229.0),
+		"dropoff_name": "Bãi Xe Lữ Đoàn HQĐB 147",
+		"dropoff_pos": Vector3(212.0, 2.48, -212.0),
+		"radius": 12.0,
+		"stock_key": "fuel",
+		"stock_delta": 18,
+		"bonus_stock_key": "rations",
+		"bonus_stock_delta": 4,
+		"prestige_reward": 5.0,
+		"morale_reward": 4.0,
+		"icon": "fuel",
+	},
 ]
 
 const STOCK_LABELS_VI: Dictionary = {
@@ -268,6 +322,54 @@ const ROUTINE_DOSSIER_TEMPLATES: Array[Dictionary] = [
 		"summary": "Đề nghị phê duyệt lịch bảo dưỡng hệ thống pin mặt trời, màng lọc nước biển RO và trục quay thấu kính Fresnel Hải Đăng Trường Sa.",
 		"approve_label": "Duyệt Bảo Dưỡng",
 		"defer_label": "Để Sau",
+	},
+	{
+		"kind": "oil_fso_export_clearance",
+		"category": "oil_gas",
+		"icon": "fuel",
+		"badge": "THƯỜNG KỲ · DẦU KHÍ FSO",
+		"title": "Phê Duyệt Xuất Bán Lô Dầu Thô FSO Trường Sa-01",
+		"sender": "Chi Nhánh Dầu Khí Biển Đông · Chị Hoàng Ngọc Lan",
+		"summary": "Đề nghị Thủ Trưởng phê duyệt lệnh xuất bán lô dầu thô từ tàu kho nổi FSO Trường Sa-01 (yêu cầu mức chứa >= 25%) nhằm tăng Quỹ Năng lượng và tiếp dầu cho đảo.",
+		"approve_label": "Duyệt Xuất Dầu FSO",
+		"defer_label": "Để Sau",
+		"pos": Vector3(550.0, 4.0, 2710.0),
+	},
+	{
+		"kind": "oil_fuel_subsidy_transfer",
+		"category": "oil_gas",
+		"icon": "fuel",
+		"badge": "THƯỜNG KỲ · DẦU KHÍ",
+		"title": "Cấp Bù Nhiên Liệu Dầu DO Cho Kho Dự Trữ Đảo",
+		"sender": "KS. Bùi Thanh Hải · Điều Phối Hậu Cần Dầu Khí",
+		"summary": "Đề nghị Thủ Trưởng ký duyệt bơm bổ sung +14% Dầu DO từ Trạm Cấp Dầu Khí vào kho dự trữ chung của Đảo Trường Sa Lớn và hỗ trợ bà con ngư dân (+3 Quân Dân).",
+		"approve_label": "Duyệt Cấp Dầu (+14%)",
+		"defer_label": "Để Sau",
+		"pos": Vector3(132.0, 2.48, -229.0),
+	},
+	{
+		"kind": "oil_rig_crew_rotation",
+		"category": "oil_gas",
+		"icon": "heli",
+		"badge": "THƯỜNG KỲ · ĐỔI CA GIÀN",
+		"title": "Lệnh Bay Đổi Ca Kỹ Sư Giàn Đại Hùng-TS (VN-8618)",
+		"sender": "KS. Nguyễn Thành Công · Giám Đốc Chi Nhánh Dầu Khí",
+		"summary": "Đề nghị điều động trực thăng hải quân VN-8618 bay từ Sân đỗ Trường Sa ra Giàn Đại Hùng-TS thực hiện đổi ca luân phiên cho tổ kỹ sư khoan và cơ điện.",
+		"approve_label": "Duyệt Bay Đổi Ca",
+		"defer_label": "Để Sau",
+		"pos": Vector3(128.0, 2.66, -266.0),
+	},
+	{
+		"kind": "oil_bop_maintenance",
+		"category": "oil_gas",
+		"icon": "oil_rig",
+		"badge": "THƯỜNG KỲ · AN TOÀN HSE",
+		"title": "Bảo Dưỡng Cụm Van Chống Phun Trào BOP & Đầu Giếng",
+		"sender": "KS. Phạm Văn Dũng · Kỹ Sư An Toàn HSE Dầu Khí",
+		"summary": "Đề nghị phê duyệt lịch kiểm định áp suất cụm van chống phun trào BOP trên 6 giếng khai thác WELL-01..06 tại Giàn Đại Hùng-TS (+4 Uy tín).",
+		"approve_label": "Duyệt Bảo Dưỡng BOP",
+		"defer_label": "Để Sau",
+		"pos": Vector3(220.0, 24.50, 2600.0),
 	},
 ]
 
@@ -462,6 +564,13 @@ func _connect_life_event_signals() -> void:
 	if GameState != null and is_instance_valid(GameState):
 		if GameState.has_signal("day_changed") and not GameState.is_connected("day_changed", _on_day_changed):
 			GameState.connect("day_changed", _on_day_changed)
+		if GameState.has_signal("settings_changed") and not GameState.is_connected("settings_changed", _on_life_events_changed):
+			GameState.connect("settings_changed", _on_life_events_changed)
+	if OilGasManager != null and is_instance_valid(OilGasManager):
+		if OilGasManager.has_signal("oil_state_changed") and not OilGasManager.is_connected("oil_state_changed", _on_oil_state_changed):
+			OilGasManager.connect("oil_state_changed", _on_oil_state_changed)
+		if OilGasManager.has_signal("blowout_alert_changed") and not OilGasManager.is_connected("blowout_alert_changed", _on_oil_blowout_alert_changed):
+			OilGasManager.connect("blowout_alert_changed", _on_oil_blowout_alert_changed)
 	_sync_approval_counts_if_changed(true)
 
 
@@ -469,7 +578,15 @@ func _on_life_events_changed() -> void:
 	_sync_approval_counts_if_changed(true)
 
 
+func _on_oil_state_changed() -> void:
+	_sync_approval_counts_if_changed(false)
+
+
 func _on_life_events_stage_changed(_stage: int, _label: String) -> void:
+	_sync_approval_counts_if_changed(true)
+
+
+func _on_oil_blowout_alert_changed(_active: bool, _well_id: String) -> void:
 	_sync_approval_counts_if_changed(true)
 
 
@@ -487,6 +604,13 @@ func _exit_tree() -> void:
 	if GameState != null and is_instance_valid(GameState):
 		if GameState.has_signal("day_changed") and GameState.is_connected("day_changed", _on_day_changed):
 			GameState.disconnect("day_changed", _on_day_changed)
+		if GameState.has_signal("settings_changed") and GameState.is_connected("settings_changed", _on_life_events_changed):
+			GameState.disconnect("settings_changed", _on_life_events_changed)
+	if OilGasManager != null and is_instance_valid(OilGasManager):
+		if OilGasManager.has_signal("oil_state_changed") and OilGasManager.is_connected("oil_state_changed", _on_oil_state_changed):
+			OilGasManager.disconnect("oil_state_changed", _on_oil_state_changed)
+		if OilGasManager.has_signal("blowout_alert_changed") and OilGasManager.is_connected("blowout_alert_changed", _on_oil_blowout_alert_changed):
+			OilGasManager.disconnect("blowout_alert_changed", _on_oil_blowout_alert_changed)
 	_fleet_cmd_mgr = null
 	_c4isr_ref = null
 	_empty_wp_hq179.clear()
@@ -1134,6 +1258,7 @@ func get_fleet_snapshot() -> Dictionary:
 	var dk1_heli_status: String = "Đậu Sân Đỗ Tiếp Tế"
 	var dk1_heli_airborne: bool = false
 	var dk1_heli_supplies_delivered: int = 0
+	var dk1_heli_dest_id: String = "dk1"
 	if _dk1_heli != null and is_instance_valid(_dk1_heli):
 		if _dk1_heli is Node3D:
 			dk1_heli_pos = (_dk1_heli as Node3D).global_position
@@ -1145,6 +1270,10 @@ func get_fleet_snapshot() -> Dictionary:
 			dk1_heli_airborne = bool(_dk1_heli.call("is_airborne"))
 		if _dk1_heli.has_method("get_deliveries_count"):
 			dk1_heli_supplies_delivered = int(_dk1_heli.call("get_deliveries_count"))
+		if _dk1_heli.has_method("get_active_dest_id"):
+			var d_id := str(_dk1_heli.call("get_active_dest_id")).strip_edges()
+			if not d_id.is_empty():
+				dk1_heli_dest_id = d_id
 
 	var c295m_pos: Vector3 = Vector3(90.0, 2.585, -296.0)
 	var c295m_phase: String = "Đậu Sân Đỗ S1"
@@ -1247,6 +1376,13 @@ func get_fleet_snapshot() -> Dictionary:
 			fleet_kilo_target_depth = float(fcs.get("kilo_target_depth", 0.0))
 			fleet_progress_summary = str(fcs.get("progress_summary", "Biên đội sẵn sàng nhận lệnh"))
 
+	var c4isr_tracks: Array = []
+	var c4_net := _resolve_c4isr_network()
+	if c4_net != null and c4_net.has_method("get_active_tracks"):
+		var trk_v: Variant = c4_net.call("get_active_tracks")
+		if trk_v is Array:
+			c4isr_tracks = trk_v as Array
+
 	return {
 		"ssn189_status": str(sub_tel.get("mission_label", "Neo Cầu Cảng 1")),
 		"ssn189_autopilot": bool(sub_tel.get("autopilot_active", false)),
@@ -1284,6 +1420,8 @@ func get_fleet_snapshot() -> Dictionary:
 		"dk1_heli_status": dk1_heli_status,
 		"dk1_heli_airborne": dk1_heli_airborne,
 		"dk1_heli_supplies_delivered": dk1_heli_supplies_delivered,
+		"dk1_heli_dest_id": dk1_heli_dest_id,
+		"c4isr_tracks": c4isr_tracks,
 		"c295m_phase": c295m_phase,
 		"c295m_pos": c295m_pos,
 		"c295m_airborne": c295m_airborne,
@@ -1344,7 +1482,7 @@ func complete_civic_task(task_id: String) -> bool:
 
 
 # ==============================================================================
-# LOGISTICS WAREHOUSE 6-ROUTE KAMAZ-65224 HAULING SYSTEM (REQ #9)
+# LOGISTICS WAREHOUSE 9-ROUTE KAMAZ-65224 HAULING SYSTEM (6 ISLAND + 3 OIL DEPOT)
 # State machine: IDLE -> TO_PICKUP -> TO_DROPOFF -> COMPLETE
 # ==============================================================================
 func get_logistics_missions_catalog() -> Array[Dictionary]:
@@ -1358,27 +1496,46 @@ func _find_logistics_mission_def(mission_id: String) -> Dictionary:
 	return {}
 
 
-func _pick_recommended_logistics_mission_id() -> String:
-	var best_id := str(LOGISTICS_MISSIONS[_logistics_mission_cursor % LOGISTICS_MISSIONS.size()]["id"])
-	if GameState == null:
-		_logistics_mission_cursor += 1
-		return best_id
+func _pick_recommended_logistics_mission_id(force_cycle: bool = false) -> String:
+	var n := LOGISTICS_MISSIONS.size()
+	if n <= 0:
+		return ""
+	var start_cursor := _logistics_mission_cursor % n
+	if force_cycle or GameState == null:
+		var active_idx := -1
+		if not _logistics_active_id.is_empty():
+			for i in range(n):
+				if str(LOGISTICS_MISSIONS[i]["id"]) == _logistics_active_id:
+					active_idx = i
+					break
+		var next_idx := ((active_idx + 1) % n) if active_idx >= 0 else start_cursor
+		for step in range(n):
+			var cand_idx := (next_idx + step) % n
+			var cand_id := str(LOGISTICS_MISSIONS[cand_idx]["id"])
+			if cand_id == _logistics_active_id and n > 1:
+				continue
+			_logistics_mission_cursor = (cand_idx + 1) % n
+			return cand_id
+		_logistics_mission_cursor = (start_cursor + 1) % n
+		return str(LOGISTICS_MISSIONS[start_cursor]["id"])
+	var best_idx := start_cursor
+	var best_id := str(LOGISTICS_MISSIONS[best_idx]["id"])
 	var lowest_val := 101
 	var found_lowest := false
-	var n := LOGISTICS_MISSIONS.size()
 	for offset in range(n):
-		var idx := (_logistics_mission_cursor + offset) % n
+		var idx := (start_cursor + offset) % n
 		var m := LOGISTICS_MISSIONS[idx]
 		var mid := str(m["id"])
-		if mid == _logistics_last_completed_id and n > 1:
+		if n > 1 and (mid == _logistics_last_completed_id or mid == _logistics_active_id):
 			continue
 		var sk := str(m["stock_key"])
 		var sval := GameState.get_warehouse_stock(sk)
 		if not found_lowest or sval < lowest_val:
 			lowest_val = sval
 			best_id = mid
+			best_idx = idx
 			found_lowest = true
-	_logistics_mission_cursor = (_logistics_mission_cursor + 1) % n
+	_logistics_mission_cursor = (best_idx + 1) % n
 	return best_id
 
 
@@ -1430,7 +1587,8 @@ func _clear_logistics_gps_if_ours() -> void:
 func start_logistics_mission(mission_id: String = "") -> Dictionary:
 	var target_id := mission_id.strip_edges()
 	if target_id.is_empty():
-		target_id = _pick_recommended_logistics_mission_id()
+		var is_switching := (_logistics_stage != "IDLE" and not _logistics_active_id.is_empty())
+		target_id = _pick_recommended_logistics_mission_id(is_switching)
 	var m := _find_logistics_mission_def(target_id)
 	if m.is_empty():
 		m = LOGISTICS_MISSIONS[0]
@@ -1711,9 +1869,41 @@ func _has_live_c4isr_urgent_packet() -> bool:
 	return not _is_urgent_deferred("urgent_c4isr", tok)
 
 
+func _is_rig_storm_evac_urgent() -> bool:
+	if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
+		return false
+	if bool(IslandLifeEvents.get("storm_prep_rig_evac")):
+		return false
+	if OilGasManager != null and is_instance_valid(OilGasManager) and bool(OilGasManager.get("rig_evacuated")):
+		return false
+	var st := IslandLifeEvents.storm_stage
+	if st == 1 or st == 2:
+		return true
+	if GameState != null and int(GameState.get("wave_scale_level")) >= 4:
+		return true
+	return false
+
+
+func _is_oil_medevac_urgent() -> bool:
+	if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
+		return false
+	if not bool(IslandLifeEvents.get("oil_medevac_active")):
+		return false
+	if bool(IslandLifeEvents.get("oil_medevac_dispatched")):
+		return false
+	return true
+
+
 func _compute_urgent_count_zero_alloc() -> int:
 	var c := 0
+	if OilGasManager != null and is_instance_valid(OilGasManager):
+		if bool(OilGasManager.get("blowout_alert_active")):
+			if not _deferred_urgent_until.has("urgent_oil_blowout") or not _is_urgent_deferred("urgent_oil_blowout", "blowout_%d" % int(OilGasManager.get("blowout_well_idx"))):
+				c += 1
 	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+		if _is_oil_medevac_urgent():
+			if not _deferred_urgent_until.has("urgent_oil_medevac") or not _is_urgent_deferred("urgent_oil_medevac", "oilmed_%d" % int(IslandLifeEvents.get("oil_medevac_completed_count"))):
+				c += 1
 		if IslandLifeEvents.has_active_medevac():
 			if not _deferred_urgent_until.has("urgent_medevac") or not _is_urgent_deferred("urgent_medevac", "%d_%d" % [IslandLifeEvents.medevac_case_index, IslandLifeEvents.medevac_completed_count]):
 				c += 1
@@ -1727,6 +1917,9 @@ func _compute_urgent_count_zero_alloc() -> int:
 			if not IslandLifeEvents.storm_prep_rescue:
 				if not _deferred_urgent_until.has("urgent_storm_rescue_standby") or not _is_urgent_deferred("urgent_storm_rescue_standby", str(IslandLifeEvents.storm_completed_count)):
 					c += 1
+		if _is_rig_storm_evac_urgent():
+			if not _deferred_urgent_until.has("urgent_storm_rig_evac") or not _is_urgent_deferred("urgent_storm_rig_evac", "rigevac_%d_%d" % [IslandLifeEvents.storm_completed_count, GameState.day_count if GameState != null else 1]):
+				c += 1
 		if _is_offshore_rescue_pending():
 			if not _deferred_urgent_until.has("urgent_offshore_rescue") or not _is_urgent_deferred("urgent_offshore_rescue", "qng918"):
 				c += 1
@@ -1760,6 +1953,57 @@ func get_pending_approvals() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 
 	# ---- TIER 1: LIVE URGENT (ALWAYS PINNED AT TOP) ----
+	# 1-OIL-A. Offshore Oil Rig Wellhead Overpressure / Blowout Alert
+	if OilGasManager != null and is_instance_valid(OilGasManager) and bool(OilGasManager.get("blowout_alert_active")):
+		var b_widx := int(OilGasManager.get("blowout_well_idx"))
+		var b_tok := "blowout_%d" % b_widx
+		if not _is_urgent_deferred("urgent_oil_blowout", b_tok):
+			var well_lbl := "WELL-%02d" % (maxi(b_widx, 0) + 1)
+			result.append({
+				"id": "urgent_oil_blowout",
+				"tier": 1,
+				"urgent": true,
+				"category": "rig_emergency",
+				"icon": "warning",
+				"badge": "KHẨN CẤP · SỰ CỐ GIÀN KHOAN",
+				"title": "Báo Động Áp Suất Cao Đầu Giếng %s · Giàn Đại Hùng-TS" % well_lbl,
+				"sender": "Phòng SCADA Dầu Khí & Kỹ Sư HSE Giàn Khoan",
+				"summary": "Cảm biến SCADA ghi nhận áp suất giếng %s vượt ngưỡng nguy hiểm! Đề nghị Thủ Trưởng duyệt khóa BOP/ESD từ xa hoặc ghim GPS ra Phòng CCR Giàn Đại Hùng-TS trực tiếp khống chế." % well_lbl,
+				"approve_label": "Khóa BOP / ESD Từ Xa",
+				"defer_label": "Tạm Hoãn",
+				"actions": [
+					{"id": "remote_bop_esd", "label": "Khóa BOP / ESD Từ Xa"},
+					{"id": "manual_rig_override", "label": "Ghim GPS Tới CCR Giàn"},
+				],
+				"meta": {"token": b_tok, "well_idx": b_widx, "pos": Vector3(210.0, 19.65, 2629.25)},
+			})
+
+	# 1-OIL-B. Offshore Oil Rig Engineer MEDEVAC Emergency
+	if _is_oil_medevac_urgent():
+		var om_tok := "oilmed_%d" % int(IslandLifeEvents.get("oil_medevac_completed_count"))
+		if not _is_urgent_deferred("urgent_oil_medevac", om_tok):
+			var om_case := str(IslandLifeEvents.get("oil_medevac_case_title"))
+			if om_case.is_empty():
+				om_case = "Kỹ sư Giàn Đại Hùng-TS gặp tai nạn cần đưa gấp về Bệnh Xá"
+			result.append({
+				"id": "urgent_oil_medevac",
+				"tier": 1,
+				"urgent": true,
+				"category": "rig_emergency",
+				"icon": "sos",
+				"badge": "KHẨN CẤP · CẤP CỨU GIÀN",
+				"title": "Cấp Cứu Kỹ Sư Ngoài Giàn Khoan Đại Hùng-TS",
+				"sender": "Trạm Y Tế Giàn Đại Hùng-TS & Phòng SCADA",
+				"summary": "Tình trạng: %s. Đề nghị Thủ Trưởng lệnh trực thăng hải quân VN-8618 bay cấp cứu ngay hoặc ghim GPS tới Bãi đáp H tự lái EC-225!" % om_case,
+				"approve_label": "Điều Trực Thăng VN-8618",
+				"defer_label": "Tạm Hoãn",
+				"actions": [
+					{"id": "dispatch_heli", "label": "Điều Trực Thăng VN-8618"},
+					{"id": "self_fly_ec225", "label": "Ghim GPS Tự Lái EC-225"},
+				],
+				"meta": {"token": om_tok, "case_title": om_case, "pos": Vector3(220.0, 24.50, 2600.0), "helipad_pos": Vector3(128.0, 2.66, -266.0)},
+			})
+
 	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
 		# 1A. C-295M MEDEVAC Airlift
 		if IslandLifeEvents.has_active_medevac():
@@ -1808,6 +2052,8 @@ func get_pending_approvals() -> Array[Dictionary]:
 					var sum_vi := str(pkt.get("summary_vi", "Phát hiện mục tiêu lạ tiếp cận vùng trời/vùng biển Trường Sa."))
 					var primary_act := "handoff_s400"
 					var primary_lbl := "Bàn Giao S-400"
+					var card_badge := "KHẨN CẤP · C4ISR"
+					var card_title := "Báo Cáo Mục Tiêu: %s (%s)" % [cs, dom]
 					var actions_arr: Array[Dictionary] = []
 					if ttype == "CIVIL-UNID":
 						primary_act = "verify_civil_atc"
@@ -1815,6 +2061,15 @@ func get_pending_approvals() -> Array[Dictionary]:
 						actions_arr = [
 							{"id": "verify_civil_atc", "label": "Xác Minh IFF (ATC)"},
 							{"id": "scramble_aewc", "label": "Cất Cánh AEW&C"},
+						]
+					elif ttype == "BOGEY-RIG":
+						primary_act = "intercept_csb8002"
+						primary_lbl = "Cử CSB 8002 Ngăn Chặn"
+						card_badge = "KHẨN CẤP · AN NINH GIÀN KHOAN"
+						card_title = "Tàu Lạ Xâm Nhập Giàn Đại Hùng-TS: %s" % cs
+						actions_arr = [
+							{"id": "intercept_csb8002", "label": "Cử CSB 8002 Ngăn Chặn"},
+							{"id": "escort_hq179_rig", "label": "Cử HQ-179 Hộ Tống Giàn"},
 						]
 					elif dom == "SEA":
 						primary_act = "intercept_csb8002"
@@ -1830,14 +2085,15 @@ func get_pending_approvals() -> Array[Dictionary]:
 							{"id": "handoff_s400", "label": "Bàn Giao S-400"},
 							{"id": "scramble_aewc", "label": "Cất Cánh AEW&C"},
 						]
+					var pkt_pos: Vector3 = pkt.get("pos", Vector3(220.0, 0.0, 2620.0) if ttype == "BOGEY-RIG" else Vector3(0.0, 0.0, -240.0)) as Vector3
 					result.append({
 						"id": "urgent_c4isr",
 						"tier": 1,
 						"urgent": true,
 						"category": "c4isr",
 						"icon": "radar",
-						"badge": "KHẨN CẤP · C4ISR",
-						"title": "Báo Cáo Mục Tiêu: %s (%s)" % [cs, dom],
+						"badge": card_badge,
+						"title": card_title,
 						"sender": "Hầm Cảnh Báo Sớm AEW&C (P5) · %s" % det_by,
 						"summary": sum_vi,
 						"approve_label": primary_lbl,
@@ -1848,6 +2104,8 @@ func get_pending_approvals() -> Array[Dictionary]:
 							"track_id": tid,
 							"domain": dom,
 							"track_type": ttype,
+							"type": ttype,
+							"pos": pkt_pos,
 							"default_action": primary_act,
 						},
 					})
@@ -1905,6 +2163,26 @@ func get_pending_approvals() -> Array[Dictionary]:
 					"meta": {"token": st_tok, "prep_id": "rescue_standby"},
 				})
 
+		# 1C-4. 4th Storm Preparedness / Rough Sea Action: Offshore Oil Rig ESD & Evacuation
+		if _is_rig_storm_evac_urgent():
+			var re_tok := "rigevac_%d_%d" % [IslandLifeEvents.storm_completed_count, GameState.day_count if GameState != null else 1]
+			if not _is_urgent_deferred("urgent_storm_rig_evac", re_tok):
+				result.append({
+					"id": "urgent_storm_rig_evac",
+					"tier": 1,
+					"urgent": true,
+					"category": "rig_emergency",
+					"icon": "storm",
+					"badge": "KHẨN CẤP · SƠ TÁN GIÀN",
+					"title": "Lệnh Khóa ESD & Sơ Tán Kỹ Sư Giàn Đại Hùng-TS",
+					"sender": "Chi Nhánh Dầu Khí & Trạm Khí Tượng Trường Sa",
+					"summary": "Sóng gió cấp cao / bão nhiệt đới đe dọa trực tiếp Giàn Đại Hùng-TS! Đề nghị khóa khẩn cấp ESD, cử trực thăng VN-8618 đón toàn bộ kỹ sư về đảo & điều CSB 8002 ứng trực.",
+					"approve_label": "Khóa ESD & Sơ Tán Giàn",
+					"defer_label": "Tạm Hoãn",
+					"actions": [{"id": "evacuate_oil_rig", "label": "Khóa ESD & Sơ Tán Giàn"}],
+					"meta": {"token": re_tok, "prep_id": "evacuate_oil_rig", "pos": Vector3(220.0, 24.50, 2600.0)},
+				})
+
 		# 1D. Fishing Vessel QNg-918 Offshore Distress Rescue
 		if _is_offshore_rescue_pending() and not _is_urgent_deferred("urgent_offshore_rescue", "qng918"):
 			result.append({
@@ -1951,6 +2229,60 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 		clean_action = "approve"
 
 	# ---- TIER 1 LIVE URGENT HANDLERS ----
+	if clean_id == "urgent_oil_blowout":
+		if OilGasManager == null or not is_instance_valid(OilGasManager):
+			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Hệ thống SCADA Dầu khí chưa sẵn sàng.")
+		var b_widx := int(OilGasManager.get("blowout_well_idx"))
+		var b_tok := "blowout_%d" % b_widx
+		_deferred_urgent_until.erase("urgent_oil_blowout")
+		if clean_action == "manual_rig_override":
+			if GameState != null:
+				GameState.set_gps_pin("CCR Giàn Đại Hùng-TS · Khống Chế Áp Suất", Vector3(210.0, 19.65, 2629.25), "oil_rig")
+			var pin_msg := "[DẦU KHÍ] Đã ghim GPS tới Phòng Điều Khiển CCR Giàn Đại Hùng-TS (210, 2629)! Thủ Trưởng có thể bay EC-225 hoặc chạy xuồng CQ-01 ra trực tiếp xử lý sự cố."
+			command_announced.emit(pin_msg)
+			_deferred_urgent_tokens["urgent_oil_blowout"] = b_tok
+			_deferred_urgent_until["urgent_oil_blowout"] = _approval_elapsed + URGENT_DEFER_COOLDOWN_SEC
+			_sync_approval_counts_if_changed(true)
+			return _approval_result(true, clean_id, "manual_rig_override", 1, pin_msg)
+		if OilGasManager.has_method("resolve_blowout_alert"):
+			OilGasManager.call("resolve_blowout_alert", false)
+		if GameState != null:
+			GameState.add_prestige(5.0)
+			GameState.add_morale(4.0)
+		var bop_msg := "[DẦU KHÍ · SCADA] Đã kích hoạt khóa van chống phun trào BOP / ESD từ xa thành công trên Giàn Đại Hùng-TS (+5 Uy tín · +4 Quân Dân)!"
+		command_announced.emit(bop_msg)
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(true, clean_id, "remote_bop_esd", 1, bop_msg)
+
+	if clean_id == "urgent_oil_medevac":
+		if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
+			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Hệ thống cấp cứu giàn khoan chưa sẵn sàng.")
+		var om_tok := "oilmed_%d" % int(IslandLifeEvents.get("oil_medevac_completed_count"))
+		if clean_action == "self_fly_ec225":
+			_deferred_urgent_until.erase("urgent_oil_medevac")
+			if GameState != null:
+				GameState.set_gps_pin("Bãi Đáp H · EC-225 Cấp Cứu Giàn Khoan", Vector3(128.0, 2.66, -266.0), "helicopter")
+			var fly_msg := "[CẤP CỨU GIÀN KHOAN] Đã ghim GPS tới Bãi Đáp H (128, -266)! Thủ Trưởng có thể lên trực thăng EC-225 tự bay thẳng ra Giàn Đại Hùng-TS đón bệnh nhân."
+			command_announced.emit(fly_msg)
+			_deferred_urgent_tokens["urgent_oil_medevac"] = om_tok
+			_deferred_urgent_until["urgent_oil_medevac"] = _approval_elapsed + URGENT_DEFER_COOLDOWN_SEC
+			_sync_approval_counts_if_changed(true)
+			return _approval_result(true, clean_id, "self_fly_ec225", 1, fly_msg)
+		var dispatched := false
+		if OilGasManager != null and is_instance_valid(OilGasManager) and OilGasManager.has_method("request_crew_heli_sortie"):
+			dispatched = bool(OilGasManager.call("request_crew_heli_sortie", "rig_medevac"))
+		if not dispatched:
+			var busy_om_msg := "[CẤP CỨU GIÀN KHOAN] VN-8618 đang bận bay nhiệm vụ khác hoặc bị thời tiết giữ chân - vui lòng thử lại hoặc tự lái EC-225!"
+			command_announced.emit(busy_om_msg)
+			return _approval_result(false, clean_id, "dispatch_heli", 1, busy_om_msg)
+		_deferred_urgent_until.erase("urgent_oil_medevac")
+		if IslandLifeEvents.has_method("mark_oil_medevac_dispatched"):
+			IslandLifeEvents.call("mark_oil_medevac_dispatched")
+		var go_om_msg := "[CẤP CỨU GIÀN KHOAN] Đã điều trực thăng hải quân VN-8618 cất cánh bay ra Giàn Đại Hùng-TS đón bệnh nhân về Bệnh Xá Trường Sa!"
+		command_announced.emit(go_om_msg)
+		_sync_approval_counts_if_changed(true)
+		return _approval_result(true, clean_id, "dispatch_heli", 1, go_om_msg)
+
 	if clean_id == "urgent_medevac":
 		if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
 			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Hệ thống MEDEVAC chưa sẵn sàng.")
@@ -1982,7 +2314,7 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 		_sync_approval_counts_if_changed(true)
 		return _approval_result(bool(c4_res.get("ok", false)), clean_id, mapped_act, 1, str(c4_res.get("toast", "")))
 
-	if clean_id in ["urgent_storm_shelter_boats", "urgent_storm_brace_roofs", "urgent_storm_rescue_standby", "urgent_storm_prep"]:
+	if clean_id in ["urgent_storm_shelter_boats", "urgent_storm_brace_roofs", "urgent_storm_rescue_standby", "urgent_storm_rig_evac", "urgent_storm_prep"]:
 		if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
 			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Hệ thống ứng phó bão chưa sẵn sàng.")
 		var prep_id := ""
@@ -1992,14 +2324,18 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 			prep_id = "brace_roofs"
 		elif clean_id == "urgent_storm_rescue_standby":
 			prep_id = "rescue_standby"
-		elif clean_action in ["shelter_boats", "brace_roofs", "rescue_standby"]:
+		elif clean_id == "urgent_storm_rig_evac":
+			prep_id = "evacuate_oil_rig"
+		elif clean_action in ["shelter_boats", "brace_roofs", "rescue_standby", "evacuate_oil_rig"]:
 			prep_id = clean_action
 		elif not IslandLifeEvents.storm_prep_boats:
 			prep_id = "shelter_boats"
 		elif not IslandLifeEvents.storm_prep_roofs:
 			prep_id = "brace_roofs"
-		else:
+		elif not IslandLifeEvents.storm_prep_rescue:
 			prep_id = "rescue_standby"
+		else:
+			prep_id = "evacuate_oil_rig"
 		_deferred_urgent_until.erase(clean_id)
 		var storm_msg := IslandLifeEvents.issue_storm_prep_action(prep_id)
 		_sync_approval_counts_if_changed(true)
@@ -2050,6 +2386,24 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 		var busy_msg := "[PHÊ DUYỆT · HẬU CẦN] Xe KamAZ-65224 đang chở hàng tới %s! Hãy hoàn tất dỡ hàng trước khi nhận lệnh điều vận mới." % cur_drop_name
 		command_announced.emit(busy_msg)
 		return _approval_result(false, clean_id, clean_action, 2, busy_msg)
+
+	# Guard FSO export clearance until FSO Truong Sa-01 holds >= 25% crude oil cargo!
+	if kind == "oil_fso_export_clearance":
+		var cur_cargo := float(OilGasManager.get("fso_cargo_pct")) if (OilGasManager != null and is_instance_valid(OilGasManager)) else 0.0
+		if cur_cargo < 25.0:
+			var wait_fso_msg := "[PHÊ DUYỆT · DẦU KHÍ] Tàu kho nổi FSO Trường Sa-01 hiện mới đạt %.1f%% bồn chứa (cần >= 25%% để xuất bán dầu thô)!" % cur_cargo
+			command_announced.emit(wait_fso_msg)
+			return _approval_result(false, clean_id, clean_action, 2, wait_fso_msg)
+
+	# Guard oil rig crew rotation: do NOT consume dossier if VN-8618 is busy or storm-held!
+	if kind == "oil_rig_crew_rotation":
+		var crew_dispatched := false
+		if OilGasManager != null and is_instance_valid(OilGasManager) and OilGasManager.has_method("request_crew_heli_sortie"):
+			crew_dispatched = bool(OilGasManager.call("request_crew_heli_sortie", "crew_change"))
+		if not crew_dispatched:
+			var wait_heli_msg := "[PHÊ DUYỆT · ĐỔI CA GIÀN] VN-8618 đang bận bay nhiệm vụ khác hoặc bị thời tiết giữ chân - chưa thể cất cánh đổi ca, vui lòng thử lại sau!"
+			command_announced.emit(wait_heli_msg)
+			return _approval_result(false, clean_id, clean_action, 2, wait_heli_msg)
 
 	_routine_dossiers.remove_at(found_idx)
 	approvals_completed_count += 1
@@ -2117,6 +2471,33 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 					IslandLifeEvents.complete_civic_situation("lighthouse_check")
 			toast_msg = "[PHÊ DUYỆT · KỸ THUẬT] Đã duyệt bảo dưỡng Trạm Điện Mặt Trời, lọc nước RO & thấu kính Hải Đăng 30m! (Nước RO +8% · +4 Uy tín · +3 Quân Dân)"
 			command_announced.emit(toast_msg)
+		"oil_fso_export_clearance":
+			var exported := false
+			if OilGasManager != null and is_instance_valid(OilGasManager) and OilGasManager.has_method("start_fso_export"):
+				exported = bool(OilGasManager.call("start_fso_export"))
+			if exported:
+				toast_msg = "[PHÊ DUYỆT · DẦU KHÍ] Đã duyệt xuất bán lô dầu thô từ tàu kho nổi FSO Trường Sa-01 (+5 Uy tín · +5 Quân Dân · +12% Dầu DO kho đảo)!"
+			else:
+				toast_msg = "[PHÊ DUYỆT · DẦU KHÍ] Đã chuyển lệnh xuất bán dầu thô sang Phòng Điều độ FSO Trường Sa-01."
+			command_announced.emit(toast_msg)
+		"oil_fuel_subsidy_transfer":
+			if GameState != null:
+				GameState.add_warehouse_stock("fuel", 14)
+				GameState.add_morale(3.0)
+				GameState.add_prestige(2.0)
+			toast_msg = "[PHÊ DUYỆT · DẦU KHÍ] Đã bơm cấp bù +14% Dầu DO từ Cụm Dầu Khí vào kho dự trữ Đảo Trường Sa Lớn (+2 Uy tín · +3 Quân Dân)!"
+			command_announced.emit(toast_msg)
+		"oil_rig_crew_rotation":
+			if GameState != null:
+				GameState.add_prestige(3.0)
+				GameState.add_morale(3.0)
+			toast_msg = "[PHÊ DUYỆT · ĐỔI CA GIÀN] Đã điều trực thăng hải quân VN-8618 bay đổi ca luân phiên kíp kỹ sư Giàn Đại Hùng-TS (+3 Uy tín · +3 Quân Dân)!"
+			command_announced.emit(toast_msg)
+		"oil_bop_maintenance":
+			if OilGasManager != null and is_instance_valid(OilGasManager) and OilGasManager.has_method("perform_bop_maintenance"):
+				OilGasManager.call("perform_bop_maintenance")
+			toast_msg = "[PHÊ DUYỆT · AN TOÀN HSE] Đã hoàn tất kiểm định & bảo dưỡng cụm van chống phun trào BOP 6 giếng tại Giàn Đại Hùng-TS (+4 Uy tín)!"
+			command_announced.emit(toast_msg)
 		_:
 			if GameState != null:
 				GameState.add_prestige(2.0)
@@ -2137,7 +2518,13 @@ func defer_dossier(id: String) -> Dictionary:
 	# Tier 1 live urgent defer -> snooze temporarily for URGENT_DEFER_COOLDOWN_SEC unless event token changes
 	if clean_id.begins_with("urgent_"):
 		var tok := "default"
-		if clean_id == "urgent_medevac" and IslandLifeEvents != null:
+		if clean_id == "urgent_oil_blowout" and OilGasManager != null:
+			tok = "blowout_%d" % int(OilGasManager.get("blowout_well_idx"))
+		elif clean_id == "urgent_oil_medevac" and IslandLifeEvents != null:
+			tok = "oilmed_%d" % int(IslandLifeEvents.get("oil_medevac_completed_count"))
+		elif clean_id == "urgent_storm_rig_evac" and IslandLifeEvents != null:
+			tok = "rigevac_%d_%d" % [IslandLifeEvents.storm_completed_count, GameState.day_count if GameState != null else 1]
+		elif clean_id == "urgent_medevac" and IslandLifeEvents != null:
 			tok = "%d_%d" % [IslandLifeEvents.medevac_case_index, IslandLifeEvents.medevac_completed_count]
 		elif clean_id == "urgent_c4isr":
 			var c4 := _resolve_c4isr_network()
@@ -2209,10 +2596,10 @@ func _seed_initial_routine_dossiers() -> void:
 	_routine_seq = 1
 	_routine_template_cursor = 0
 	_routine_spawn_timer = 0.0
-	# Seed 3 balanced initial routine dossiers (Logistics KamAZ dispatch + Fishing Lock + Readiness)
+	# Seed 3 balanced initial routine dossiers (Logistics KamAZ dispatch + Fishing Lock + Oil & Gas Fuel Subsidy)
 	_append_routine_dossier_by_template_idx(0)
 	_append_routine_dossier_by_template_idx(1)
-	_append_routine_dossier_by_template_idx(3)
+	_append_routine_dossier_by_template_idx(7)
 	_routine_template_cursor = 2
 
 
@@ -2238,12 +2625,16 @@ func _append_routine_dossier_by_template_idx(tpl_idx: int) -> bool:
 	var title_str := str(tpl["title"])
 	var summary_str := str(tpl["summary"])
 	var meta: Dictionary = {"kind": kind}
+	if tpl.has("pos") and tpl["pos"] is Vector3:
+		meta["pos"] = tpl["pos"]
 
 	if kind == "logistics_dispatch":
 		var route_id := _pick_recommended_logistics_mission_id()
 		var route_def := _find_logistics_mission_def(route_id)
 		if not route_def.is_empty():
 			meta["route_id"] = route_id
+			if route_def.has("pickup_pos") and route_def["pickup_pos"] is Vector3:
+				meta["pos"] = route_def["pickup_pos"]
 			title_str = "Lệnh Vận Chuyển KamAZ: %s" % str(route_def["short_title"])
 			summary_str = "Đề nghị Thủ Trưởng Quốc Thông duyệt điều xe KamAZ-65224 chở '%s' từ %s -> %s." % [
 				str(route_def["cargo_label"]),
@@ -2898,6 +3289,20 @@ func _check_auto_promotion_proposals(emit_signals: bool = true) -> int:
 
 
 func _on_day_changed(new_day: int) -> void:
+	# V8.4.0 Daily Fuel Economy Loop: gentle island consumption (-9 fuel) offset by +OilGasManager.get_daily_fuel_feed() (+6..+16 when rig online!)
+	if GameState != null and GameState.has_method("add_warehouse_stock"):
+		var oil_feed := 0
+		if OilGasManager != null and is_instance_valid(OilGasManager) and OilGasManager.has_method("get_daily_fuel_feed"):
+			oil_feed = int(OilGasManager.call("get_daily_fuel_feed"))
+		var net_fuel := oil_feed - 9
+		if net_fuel != 0:
+			GameState.add_warehouse_stock("fuel", net_fuel)
+		var cur_fuel := int(GameState.warehouse_stock.get("fuel", 0)) if GameState.get("warehouse_stock") is Dictionary else 0
+		if oil_feed > 0:
+			command_announced.emit("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -9%% Dầu DO, Cụm Giàn Đại Hùng-TS cấp bù +%d%% (Ròng %+d%% -> Tồn kho %d%%)." % [new_day, oil_feed, net_fuel, cur_fuel])
+		else:
+			command_announced.emit("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -9%% Dầu DO (Giàn Đại Hùng-TS tạm khóa ESD -> Tồn kho %d%%)." % [new_day, cur_fuel])
+
 	if _personnel_records.is_empty():
 		return
 	for npc_id: String in _personnel_order:

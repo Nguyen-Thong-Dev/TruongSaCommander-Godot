@@ -116,6 +116,8 @@ const AVENUE_DOORWAYS_2D: Array[Vector2] = [
 	Vector2( 216.0, -133.0),  Vector2( 216.0, -130.6),  Vector2( 105.0, -192.0),
 	Vector2( 149.4, -192.0),  Vector2(  24.0, -254.0),
 	Vector2(  76.0, -254.0),  Vector2(  76.0, -258.5), Vector2(122.0, -254.0),
+	# v8.4.0 Offshore Oil & Gas Operations HQ doorway & return pos
+	Vector2( 118.0, -222.0),  Vector2( 118.0, -224.4),
 ]
 
 const CONTACT_SHADOW_BENCHES: Array[Array] = [
@@ -1042,6 +1044,9 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	# Keep V7.1.1 Bang Vuong Mini-Garden paved courtyard (86, -192) clear of random trees (centerpiece planted explicitly!)
 	if wx >= 76.0 and wx <= 96.0 and wz >= -201.5 and wz <= -182.5:
 		return false
+	# Keep v8.4.0 Offshore Oil & Gas Operations HQ (oil_gas_hq_exterior.gd) slab, North walkway bevel & fuel skid clear of trees
+	if wx >= 105.5 and wx <= 134.5 and wz >= -227.8 and wz <= -205.0:
+		return false
 	var dx_hp := wx - 128.0
 	var dz_hp := wz + 266.0
 	if dx_hp * dx_hp + dz_hp * dz_hp < 16.0 * 16.0:
@@ -1234,6 +1239,11 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 	if wx >= 135.8 and wx <= 207.5 and wz >= -150.3 and wz <= -146.9:
 		return false
 	if wx >= 135.8 and wx <= 140.7 and wz >= -172.5 and wz <= -147.0:
+		return false
+	# 10. v8.4.0 Offshore Oil & Gas Operations HQ (oil_gas_hq_exterior.gd) slab, North walkway bevel, fuel skid & KamAZ Fuel Pickup lane
+	if wx >= 105.5 and wx <= 134.5 and wz >= -227.8 and wz <= -205.0:
+		return false
+	if wx >= 122.0 and wx <= 140.0 and wz >= -231.5 and wz <= -226.5:
 		return false
 	return true
 

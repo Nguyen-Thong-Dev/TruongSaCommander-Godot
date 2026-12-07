@@ -12,6 +12,8 @@ const PROXIMITY_SCAN_INTERVAL: float = 0.12
 const FISHING_MINIGAME_SCRIPT := preload("res://scenes/minigames/fishing_minigame.gd")
 const VOLLEYBALL_MINIGAME_SCRIPT := preload("res://scenes/minigames/volleyball_minigame.gd")
 const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.gd")
+const OFFSHORE_OIL_RIG_SCENE: PackedScene = preload("res://scenes/world/OffshoreOilRig.tscn")
+const OIL_SCADA_OVERLAY_SCRIPT := preload("res://scenes/ui/oil_gas_scada_overlay.gd")
 
 @onready var _world_env: WorldEnvironment = $WorldEnvironment
 @onready var _sun_light: DirectionalLight3D = $SunLight
@@ -159,11 +161,15 @@ var _exercise_cam_btn_exit: Button = null
 var _suppress_exercise_toasts: bool = false
 var _airfield_expansion: AirfieldExpansionBuilder = null
 var _aewc_bunker_exterior: AEWCBunkerExterior = null
+var _oil_gas_hq_exterior: OilGasHQExterior = null
+var _offshore_oil_rig: OffshoreOilRig = null
+var _fso_tanker: FSOTanker = null
+var _psv_vessel: PSVSupplyVessel = null
 var _offshore_fishing_fleet: Node3D = null
 var _c295_transport: C295TransportAviation = null
 var _c295_aewc: C295AewcAviation = null
 var _aircraft_observer_active: bool = false
-var _observer_aircraft_id: String = "" # "c295m" | "c295_aewc"
+var _observer_aircraft_id: String = "" # "c295m" | "c295_aewc" | "vn8618"
 var _observer_aircraft: Node = null
 var _observer_cam_mode: String = "tail" # "tail" | "cockpit"
 var _aircraft_obs_cam: Camera3D = null
@@ -196,6 +202,13 @@ var _silent_drone_recall: bool = false
 var _sit_chill: SitChillController = null
 var _family_director: FamilyLifeDirector = null
 var _hq_cctv_overlay: HQCCTVOverlay = null
+var _oil_scada_overlay: CanvasLayer = null
+var _scada_saved_vehicle_hud: bool = false
+var _scada_saved_sub_hud: bool = false
+var _scada_saved_csb_hud: bool = false
+var _scada_saved_hq179_hud: bool = false
+var _ec225_carrying_oil_patient: bool = false
+var _deferred_outdoor_env_sync: bool = false
 var _fishing_minigame: Node3D = null
 var _volleyball_minigame: Node3D = null
 var _guitar_minigame: Node3D = null
@@ -279,9 +292,18 @@ func _ready() -> void:
 	else:
 		add_child(_aewc_bunker_exterior)
 
+	_oil_gas_hq_exterior = OilGasHQExterior.new()
+	_oil_gas_hq_exterior.name = "OilGasHQExterior"
+	if _nav_region != null and is_instance_valid(_nav_region):
+		_nav_region.add_child(_oil_gas_hq_exterior)
+	else:
+		add_child(_oil_gas_hq_exterior)
+
+	_setup_offshore_oil_gas_world()
+
 	_build_hardware_occluder()
 	WorldBuilderUtils.merge_island_static_batches(
-		[_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _aewc_bunker_exterior],
+		[_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _aewc_bunker_exterior, _oil_gas_hq_exterior],
 		_nav_region
 	)
 	var fleet_root: Node3D = _fishing_town.get_offshore_fleet_root() if (_fishing_town != null and is_instance_valid(_fishing_town) and _fishing_town.has_method("get_offshore_fleet_root")) else null
@@ -312,6 +334,7 @@ func _ready() -> void:
 	_register_wave6_systems()
 	_setup_sit_chill_controller()
 	_setup_family_life_and_cctv()
+	_setup_oil_gas_scada_overlay()
 	_setup_commander_drone()
 	_setup_minigames()
 	_setup_rain_particles()
@@ -386,6 +409,8 @@ func _exit_tree() -> void:
 			_tablet.board_ship_bridge_requested.disconnect(_command_direct_board_ship)
 		if _tablet.has_signal("exercise_camera_toggle_requested") and _tablet.exercise_camera_toggle_requested.is_connected(_on_tablet_exercise_camera_toggle_requested):
 			_tablet.exercise_camera_toggle_requested.disconnect(_on_tablet_exercise_camera_toggle_requested)
+		if _tablet.has_signal("oil_scada_requested") and _tablet.is_connected("oil_scada_requested", _on_tablet_oil_scada_requested):
+			_tablet.disconnect("oil_scada_requested", _on_tablet_oil_scada_requested)
 	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
 		if _fleet_cmd_mgr.fleet_announcement.is_connected(_on_fleet_command_announced):
 			_fleet_cmd_mgr.fleet_announcement.disconnect(_on_fleet_command_announced)
@@ -453,6 +478,17 @@ func _exit_tree() -> void:
 	_atc_controller = null
 	_airfield_expansion = null
 	_aewc_bunker_exterior = null
+	_oil_gas_hq_exterior = null
+	if _offshore_oil_rig != null and is_instance_valid(_offshore_oil_rig):
+		if _offshore_oil_rig.has_signal("scada_terminal_requested") and _offshore_oil_rig.is_connected("scada_terminal_requested", _on_oil_rig_scada_requested):
+			_offshore_oil_rig.disconnect("scada_terminal_requested", _on_oil_rig_scada_requested)
+	_offshore_oil_rig = null
+	_fso_tanker = null
+	_psv_vessel = null
+	if OilGasManager != null:
+		OilGasManager.crew_heli_dispatch_handler = Callable()
+		if OilGasManager.has_signal("crew_heli_dispatch_requested") and OilGasManager.is_connected("crew_heli_dispatch_requested", _on_oil_crew_heli_dispatch_requested):
+			OilGasManager.disconnect("crew_heli_dispatch_requested", _on_oil_crew_heli_dispatch_requested)
 	_offshore_fishing_fleet = null
 	_missile_sim = null
 	_defense_hud = null
@@ -496,6 +532,18 @@ func _exit_tree() -> void:
 		if _hq_cctv_overlay.is_open:
 			_hq_cctv_overlay.close_cctv()
 	_hq_cctv_overlay = null
+	if _oil_scada_overlay != null and is_instance_valid(_oil_scada_overlay):
+		if _oil_scada_overlay.has_signal("closed") and _oil_scada_overlay.is_connected("closed", _on_oil_scada_closed):
+			_oil_scada_overlay.disconnect("closed", _on_oil_scada_closed)
+		if _oil_scada_overlay.has_method("is_scada_open") and bool(_oil_scada_overlay.call("is_scada_open")):
+			_oil_scada_overlay.call("close_scada")
+	_oil_scada_overlay = null
+	_scada_saved_vehicle_hud = false
+	_scada_saved_sub_hud = false
+	_scada_saved_csb_hud = false
+	_scada_saved_hq179_hud = false
+	_ec225_carrying_oil_patient = false
+	_deferred_outdoor_env_sync = false
 	if _family_director != null and is_instance_valid(_family_director):
 		if _family_director.is_playing:
 			_family_director.cancel_or_skip()
@@ -609,6 +657,9 @@ func _register_interior_context() -> void:
 		_ocean_mesh,
 		_nav_region,
 		_dk1_platform,
+		_offshore_oil_rig,
+		_fso_tanker,
+		_psv_vessel,
 		_open_ocean,
 		_offshore_fishing_fleet,
 		_commander_jeep,
@@ -630,6 +681,7 @@ func _register_interior_context() -> void:
 		_flora,
 		_airfield_expansion,
 		_aewc_bunker_exterior,
+		_oil_gas_hq_exterior,
 		_occluder_inst,
 		_door_markers_mm,
 		_rainbow_mesh,
@@ -710,6 +762,11 @@ func _register_wave6_systems() -> void:
 			SaveManager.call("register_kamaz", _kamaz_truck)
 		if SaveManager.has_method("register_wave6_fleet_refs"):
 			SaveManager.call("register_wave6_fleet_refs", _fleet_cmd_mgr, _exercise_director)
+		if SaveManager.has_method("register_oil_gas_refs"):
+			SaveManager.call("register_oil_gas_refs", _offshore_oil_rig, _fso_tanker, _psv_vessel)
+	if OilGasManager != null:
+		if OilGasManager.has_signal("crew_heli_dispatch_requested") and not OilGasManager.is_connected("crew_heli_dispatch_requested", _on_oil_crew_heli_dispatch_requested):
+			OilGasManager.connect("crew_heli_dispatch_requested", _on_oil_crew_heli_dispatch_requested)
 	if _airfield_uav != null:
 		_airfield_uav.setup_gate_targets(_player, _commander_jeep, _island_traffic)
 		if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and _airfield_uav.has_method("set_kamaz_ref"):
@@ -758,6 +815,168 @@ func _is_hq_cctv_open() -> bool:
 	return _hq_cctv_overlay != null and is_instance_valid(_hq_cctv_overlay) and _hq_cctv_overlay.is_open
 
 
+func _is_oil_scada_open() -> bool:
+	return _oil_scada_overlay != null and is_instance_valid(_oil_scada_overlay) and _oil_scada_overlay.has_method("is_scada_open") and bool(_oil_scada_overlay.call("is_scada_open"))
+
+
+func _close_oil_scada_if_open() -> void:
+	if _is_oil_scada_open():
+		_oil_scada_overlay.call("close_scada")
+
+
+func _setup_offshore_oil_gas_world() -> void:
+	if _offshore_oil_rig == null:
+		var rig_inst := OFFSHORE_OIL_RIG_SCENE.instantiate() as OffshoreOilRig
+		if rig_inst != null:
+			rig_inst.name = "OffshoreOilRig"
+			rig_inst.position = Vector3(220.0, 0.0, 2620.0)
+			add_child(rig_inst)
+			_offshore_oil_rig = rig_inst
+			if _offshore_oil_rig.has_signal("scada_terminal_requested") and not _offshore_oil_rig.is_connected("scada_terminal_requested", _on_oil_rig_scada_requested):
+				_offshore_oil_rig.connect("scada_terminal_requested", _on_oil_rig_scada_requested)
+
+	if _fso_tanker == null:
+		_fso_tanker = FSOTanker.new()
+		_fso_tanker.name = "FSOTanker"
+		_fso_tanker.position = Vector3(550.0, 0.0, 2710.0)
+		add_child(_fso_tanker)
+
+	if _psv_vessel == null:
+		_psv_vessel = PSVSupplyVessel.new()
+		_psv_vessel.name = "PSVSupplyVessel"
+		_psv_vessel.position = Vector3(391.5, 0.0, 72.0)
+		_psv_vessel.rotation.y = PI
+		add_child(_psv_vessel)
+		if not _psv_vessel.is_in_group("psv_supply_vessel"):
+			_psv_vessel.add_to_group("psv_supply_vessel")
+
+	if OilGasManager != null:
+		OilGasManager.crew_heli_dispatch_handler = Callable(self, "_try_dispatch_oil_crew_heli")
+
+
+func _setup_oil_gas_scada_overlay() -> void:
+	if _oil_scada_overlay != null and is_instance_valid(_oil_scada_overlay):
+		return
+	var scada_inst := OIL_SCADA_OVERLAY_SCRIPT.new() as CanvasLayer
+	if scada_inst != null:
+		scada_inst.name = "OilGasSCADAOverlay"
+		scada_inst.layer = 34
+		add_child(scada_inst)
+		_oil_scada_overlay = scada_inst
+		if _oil_scada_overlay.has_signal("closed") and not _oil_scada_overlay.is_connected("closed", _on_oil_scada_closed):
+			_oil_scada_overlay.connect("closed", _on_oil_scada_closed)
+
+
+func _open_oil_scada_overlay(source_label: String = "TRUNG TÂM SCADA") -> void:
+	if _oil_scada_overlay == null or not is_instance_valid(_oil_scada_overlay):
+		return
+	if _is_oil_scada_open():
+		return
+	if GameState.title_screen_open or GameState.cinematic_playing or InteriorManager.is_transitioning or is_any_minigame_active():
+		return
+	if _tablet != null and _tablet.is_tablet_open():
+		_tablet.close_tablet()
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	if _hud != null and is_instance_valid(_hud):
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		if _hud.has_method("close_pet_dog_menu"):
+			_hud.call("close_pet_dog_menu")
+		_hud.close_modal()
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+	_touch_move_cache = Vector2.ZERO
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	GameState.release_mouse_capture()
+	_scada_saved_vehicle_hud = (_vehicle_hud != null and is_instance_valid(_vehicle_hud) and _vehicle_hud.visible)
+	if _scada_saved_vehicle_hud:
+		_vehicle_hud.visible = false
+	_scada_saved_sub_hud = (_sub_hud != null and is_instance_valid(_sub_hud) and _sub_hud.visible)
+	if _scada_saved_sub_hud:
+		_sub_hud.visible = false
+	_scada_saved_csb_hud = (_csb8002_hud != null and is_instance_valid(_csb8002_hud) and _csb8002_hud.visible)
+	if _scada_saved_csb_hud:
+		_csb8002_hud.visible = false
+	_scada_saved_hq179_hud = (_hq179_hud != null and is_instance_valid(_hq179_hud) and _hq179_hud.visible)
+	if _scada_saved_hq179_hud:
+		_hq179_hud.visible = false
+	if _oil_scada_overlay.has_method("open_scada"):
+		_oil_scada_overlay.call("open_scada", source_label)
+
+
+func _on_oil_scada_closed() -> void:
+	var can_restore_hud := (
+		_active_aerial_mode.is_empty()
+		and not _aircraft_observer_active
+		and not _exercise_cam_active
+		and not _defense_live_cam_active
+		and not _is_hq179_cic_live_cam_active()
+		and not _is_binoculars_open()
+		and not GameState.title_screen_open
+		and not GameState.cinematic_playing
+		and not GameState.tablet_open
+		and not GameState.photo_mode_open
+	)
+	if _scada_saved_vehicle_hud:
+		_scada_saved_vehicle_hud = false
+		if can_restore_hud and _active_vehicle != null and _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _hq179 and _vehicle_hud != null and is_instance_valid(_vehicle_hud):
+			_vehicle_hud.visible = true
+	if _scada_saved_sub_hud:
+		_scada_saved_sub_hud = false
+		if can_restore_hud and _active_vehicle == _ssn189 and _sub_hud != null and is_instance_valid(_sub_hud):
+			_sub_hud.visible = true
+	if _scada_saved_csb_hud:
+		_scada_saved_csb_hud = false
+		if can_restore_hud and _active_vehicle == _csb8002 and _csb8002_hud != null and is_instance_valid(_csb8002_hud):
+			_csb8002_hud.visible = true
+	if _scada_saved_hq179_hud:
+		_scada_saved_hq179_hud = false
+		if can_restore_hud and _active_vehicle == _hq179 and _hq179_hud != null and is_instance_valid(_hq179_hud):
+			_hq179_hud.visible = true
+	if is_inside_tree() and _active_vehicle == null and not GameState.title_screen_open and not GameState.cinematic_playing:
+		_scan_timer = PROXIMITY_SCAN_INTERVAL
+		_scan_nearby_interactables()
+
+
+func _on_oil_rig_scada_requested() -> void:
+	_open_oil_scada_overlay("PHÒNG ĐIỀU KHIỂN GIÀN ĐẠI HÙNG-TS")
+
+
+func _on_tablet_oil_scada_requested() -> void:
+	if _tablet != null and _tablet.is_tablet_open():
+		_tablet.close_tablet()
+	_open_oil_scada_overlay("BẢNG SCADA TỪ XA · TABLET CHỈ HUY")
+
+
+func _try_dispatch_oil_crew_heli(mission_kind: String = "crew_change") -> bool:
+	if _dk1_resupply_heli != null and is_instance_valid(_dk1_resupply_heli):
+		if _dk1_resupply_heli.has_method("trigger_sortie"):
+			return bool(_dk1_resupply_heli.call("trigger_sortie", "oil_rig", mission_kind))
+		if _dk1_resupply_heli.has_method("trigger_supply_sortie_now"):
+			return bool(_dk1_resupply_heli.call("trigger_supply_sortie_now"))
+	return false
+
+
+func _on_oil_crew_heli_dispatch_requested(mission_kind: String) -> void:
+	_try_dispatch_oil_crew_heli(mission_kind)
+
+
+func _open_oil_gas_tablet() -> void:
+	if _tablet == null or not is_instance_valid(_tablet):
+		return
+	_open_tablet_tab(2)
+	if _tablet.is_tablet_open() and _tablet.has_method("open_oil_gas_tab"):
+		_tablet.call("open_oil_gas_tab")
+
+
 func _is_family_scene_playing() -> bool:
 	return _family_director != null and is_instance_valid(_family_director) and _family_director.is_playing
 
@@ -765,6 +984,7 @@ func _is_family_scene_playing() -> bool:
 func _on_interior_exiting(_building_id: String) -> void:
 	if _is_hq_cctv_open():
 		_hq_cctv_overlay.close_cctv()
+	_close_oil_scada_if_open()
 	if _is_family_scene_playing():
 		_family_director.cancel_or_skip()
 
@@ -772,7 +992,7 @@ func _on_interior_exiting(_building_id: String) -> void:
 func _on_family_affection_requested(npc: Node, action_id: String) -> void:
 	if _family_director == null or not is_instance_valid(_family_director):
 		return
-	if _is_hq_cctv_open() or _is_family_scene_playing():
+	if _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing():
 		return
 	_family_director.play_affection_scene(npc, action_id)
 
@@ -780,7 +1000,7 @@ func _on_family_affection_requested(npc: Node, action_id: String) -> void:
 func _on_pet_dog_action_requested(dog: Node, action_id: String) -> void:
 	if _family_director == null or not is_instance_valid(_family_director):
 		return
-	if _is_hq_cctv_open() or _is_family_scene_playing():
+	if _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing():
 		return
 	_family_director.play_pet_dog_scene(dog, action_id)
 
@@ -788,7 +1008,7 @@ func _on_pet_dog_action_requested(dog: Node, action_id: String) -> void:
 func _on_sleep_scene_requested(wake_hour: float, wake_msg: String) -> void:
 	if _family_director == null or not is_instance_valid(_family_director):
 		return
-	if _is_hq_cctv_open() or _is_family_scene_playing():
+	if _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing():
 		return
 	var room := InteriorManager.current_room if InteriorManager != null else null
 	_family_director.play_sleep_scene(wake_hour, wake_msg, room)
@@ -1005,6 +1225,7 @@ func _stop_any_active_minigame() -> void:
 
 
 func _prepare_for_minigame() -> void:
+	_close_oil_scada_if_open()
 	_stop_exercise_silently(false)
 	_close_hq179_cic_live_cam_if_active()
 	_hq179_interior_return_to_vehicle = false
@@ -1269,6 +1490,7 @@ func start_cinematic_intro(source: String = "title") -> bool:
 		return false
 
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
 	GameState.cinematic_playing = true
 	_update_storm_spindrift(0.0)
 	GameState.release_mouse_capture()
@@ -1491,6 +1713,8 @@ func _return_to_main_menu() -> void:
 	_cleanup_v604_active_systems(false)
 	_stop_any_active_minigame()
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
+	_ec225_carrying_oil_patient = false
 	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
@@ -1543,9 +1767,15 @@ func dismiss_title_screen() -> void:
 
 func _reset_world_for_new_game() -> void:
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
 	_stop_exercise_silently(true)
 	_canteen_story_idx = 0
+	_ec225_carrying_oil_patient = false
 	GameState.reset_session_for_new_game()
+	if IslandLifeEvents != null:
+		IslandLifeEvents.import_save_dict({"unlocked_diary_ids": ["d01"]})
+	if OilGasManager != null and OilGasManager.has_method("reset_for_new_game"):
+		OilGasManager.reset_for_new_game()
 	if _marine_base != null and is_instance_valid(_marine_base):
 		_marine_base.set("_manual_alert_remaining", 0.0)
 	if IslandCommandManager != null:
@@ -1558,8 +1788,6 @@ func _reset_world_for_new_game() -> void:
 			IslandCommandManager.clear_garrison_order_silent()
 			IslandCommandManager.civic_tasks_changed.emit()
 		_sync_logistics_beacon_from_manager()
-	if IslandLifeEvents != null:
-		IslandLifeEvents.import_save_dict({"unlocked_diary_ids": ["d01"]})
 	if _player != null and is_instance_valid(_player):
 		_player.teleport_to(Vector3(118.0, 2.95, -118.5), 2.799)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
@@ -1642,12 +1870,20 @@ func _reset_world_for_new_game() -> void:
 		else:
 			_hq179_boat.restore_save_state({})
 	_cleanup_v604_active_systems(true)
+	if _psv_vessel != null and is_instance_valid(_psv_vessel):
+		if _psv_vessel.has_method("reset_to_port"):
+			_psv_vessel.call("reset_to_port")
+		elif _psv_vessel.has_method("import_save_dict"):
+			_psv_vessel.call("import_save_dict", {"state": "BERT_PORT"})
 	if _helicopter != null and is_instance_valid(_helicopter):
-		_helicopter.set("_current_pad", 0)
-		_helicopter.set("_flight_mode", 0)
-		_helicopter.set("_cur_speed_mps", 0.0)
-		_helicopter.set("_rotor_rpm", 0.08)
-		_helicopter.global_position = HelicopterEC225.PAD_TRUONG_SA
+		if _helicopter.has_method("restore_to_pad"):
+			_helicopter.call("restore_to_pad", 0)
+		else:
+			_helicopter.set("_current_pad", 0)
+			_helicopter.set("_flight_mode", 0)
+			_helicopter.set("_cur_speed_mps", 0.0)
+			_helicopter.set("_rotor_rpm", 0.08)
+			_helicopter.global_position = HelicopterEC225.PAD_TRUONG_SA
 	if _surface_fleet != null and is_instance_valid(_surface_fleet):
 		if _surface_fleet.has_method("reset_for_session_sync"):
 			_surface_fleet.call("reset_for_session_sync")
@@ -1838,6 +2074,7 @@ func _update_proximity_door_marker(player_pos: Vector3) -> void:
 
 func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array) -> void:
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
 	_on_hud_sprint_toggled(false)
 	_far_island_culled = false
 	_tablet_3d_culled = false
@@ -1936,6 +2173,10 @@ func _on_interior_exited(_building_id: String) -> void:
 	_hud.set_interior_mode(false)
 	if _player != null:
 		_player.suppress_weather_hotkey_g = false
+	if _deferred_outdoor_env_sync:
+		_deferred_outdoor_env_sync = false
+		_applied_gfx_quality = -1
+		_apply_graphics_profile()
 	_sync_atmosphere(true)
 	_update_rain_particles()
 	_update_storm_spindrift(0.0)
@@ -2028,7 +2269,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_exit_aircraft_observer_mode()
 				get_viewport().set_input_as_handled()
 		return
-	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active() or _is_hq_cctv_open() or _is_family_scene_playing():
+	if _is_oil_scada_open():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			_close_oil_scada_if_open()
+			get_viewport().set_input_as_handled()
+		return
+	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active() or _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if not _active_aerial_mode.is_empty():
@@ -2124,7 +2370,7 @@ func _process(delta: float) -> void:
 
 	if _hud != null and is_instance_valid(_hud):
 		var sprinting_now: bool = false
-		if not GameState.cinematic_playing and not GameState.title_screen_open and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open():
+		if not GameState.cinematic_playing and not GameState.title_screen_open and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
 			if _active_vehicle == null:
 				if _player != null and is_instance_valid(_player):
 					sprinting_now = _player.is_sprinting()
@@ -2134,7 +2380,7 @@ func _process(delta: float) -> void:
 				sprinting_now = _csb8002.is_sprinting()
 		_hud.set_sprint_visual_active(sprinting_now)
 
-	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open():
+	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
@@ -2409,6 +2655,8 @@ func _connect_ui_and_player() -> void:
 			_hud.register_sibling_hud(_joystick_customizer)
 		if _hq_cctv_overlay != null:
 			_hud.register_sibling_hud(_hq_cctv_overlay)
+		if _oil_scada_overlay != null:
+			_hud.register_sibling_hud(_oil_scada_overlay)
 
 	# CommanderTablet signals
 	_tablet.tablet_closed.connect(_on_tablet_closed)
@@ -2433,6 +2681,8 @@ func _connect_ui_and_player() -> void:
 		_tablet.return_to_main_menu_requested.connect(_return_to_main_menu)
 	if _tablet.has_signal("play_cinematic_intro_requested") and not _tablet.play_cinematic_intro_requested.is_connected(_on_tablet_play_cinematic_intro):
 		_tablet.play_cinematic_intro_requested.connect(_on_tablet_play_cinematic_intro)
+	if _tablet.has_signal("oil_scada_requested") and not _tablet.is_connected("oil_scada_requested", _on_tablet_oil_scada_requested):
+		_tablet.connect("oil_scada_requested", _on_tablet_oil_scada_requested)
 
 
 func _connect_world_announcements() -> void:
@@ -2621,7 +2871,7 @@ func _on_atc_clearance_issued(msg: String) -> void:
 
 
 func _open_tablet_tab(tab_idx: int) -> void:
-	if GameState.title_screen_open or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _is_hq_cctv_open() or _is_family_scene_playing():
+	if GameState.title_screen_open or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing():
 		return
 	if _defense_hud != null and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open()):
 		return
@@ -2808,6 +3058,7 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	_cleanup_v604_active_systems(false)
 	_stop_any_active_minigame()
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
 	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
@@ -2847,6 +3098,8 @@ func _on_load_requested() -> void:
 	_cleanup_v604_active_systems(true)
 	_stop_any_active_minigame()
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
+	_ec225_carrying_oil_patient = false
 	exit_active_aerial_mode(true)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
@@ -2998,6 +3251,20 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 func _on_heli_flight_completed(_pad_name: String) -> void:
 	if _active_vehicle == _helicopter and _helicopter != null:
 		_vehicle_hud.set_actions(_helicopter.get_action_buttons())
+	if _helicopter != null and is_instance_valid(_helicopter) and IslandLifeEvents != null and bool(IslandLifeEvents.get("oil_medevac_active")):
+		var cur_pad: int = int(_helicopter.get("_current_pad"))
+		if cur_pad == int(HelicopterEC225.PadLocation.OIL_RIG):
+			_ec225_carrying_oil_patient = true
+			if _hud != null:
+				_hud.show_toast("Đã đón kỹ sư bị thương lên EC-225 - Bay về Đảo Trường Sa Lớn để cấp cứu!", 5.6, "warning")
+			if GameState != null:
+				GameState.set_gps_pin("Sân Đỗ Trực Thăng H (Cấp Cứu)", HelicopterEC225.PAD_TRUONG_SA, "helicopter")
+		elif cur_pad == int(HelicopterEC225.PadLocation.TRUONG_SA) and _ec225_carrying_oil_patient:
+			_ec225_carrying_oil_patient = false
+			if IslandLifeEvents.has_method("resolve_oil_medevac"):
+				IslandLifeEvents.call("resolve_oil_medevac", false)
+	elif _ec225_carrying_oil_patient and (IslandLifeEvents == null or not bool(IslandLifeEvents.get("oil_medevac_active"))):
+		_ec225_carrying_oil_patient = false
 
 
 func _on_legacy_order_pressed(order_id: String) -> void:
@@ -3019,7 +3286,7 @@ func _on_legacy_order_pressed(order_id: String) -> void:
 func _scan_nearby_interactables() -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
-	if is_any_minigame_active() or _is_hq_cctv_open() or _is_family_scene_playing():
+	if is_any_minigame_active() or _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing():
 		return
 	if _is_binoculars_open():
 		if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
@@ -3313,6 +3580,18 @@ func _scan_nearby_interactables() -> void:
 				_nearby_door = {}
 				_nearby_npc = ds
 
+	# Check 7 Living Offshore Crew on Oil Rig DAI HUNG-TS (220, 0, 2620)
+	for oc in get_tree().get_nodes_in_group("oil_rig_crew"):
+		if oc is Node3D and is_instance_valid(oc) and (oc as Node3D).is_visible_in_tree():
+			var opos: Vector3 = oc.call("get_interact_world_pos")
+			var orad: float = float(oc.call("get_interact_radius"))
+			var od2 := player_pos.distance_squared_to(opos)
+			if od2 <= orad * orad and od2 < best_dist_sq:
+				best_dist_sq = od2
+				best_node = null
+				_nearby_door = {}
+				_nearby_npc = oc
+
 	# Check Wave 6 Outdoor Fishing, HQ-561 Gifts & Civic Outreach Spots
 	for spot in OUTDOOR_LIFE_SPOTS:
 		if not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "lighthouse_tower" and str(spot.get("id", "")) == "civic_lighthouse":
@@ -3477,7 +3756,7 @@ func _scan_nearby_interactables() -> void:
 
 
 func _handle_interact() -> void:
-	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active() or _is_hq_cctv_open() or _is_family_scene_playing() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
+	if GameState.is_gameplay_input_blocked() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active() or _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing() or (_title_screen != null and _title_screen.is_open) or InteriorManager.is_transitioning or _hud.is_ui_blocking_input():
 		return
 
 	if _sit_chill != null and _sit_chill.is_sitting():
@@ -3660,7 +3939,7 @@ func _handle_interact() -> void:
 
 	if _nearby_target.is_in_group("interactable_stations"):
 		var msg: String = str(_nearby_target.call("trigger_interact"))
-		if not _nearby_target.is_in_group("market_stations") and not _nearby_target.is_in_group("dk1_stations"):
+		if not _nearby_target.is_in_group("market_stations") and not _nearby_target.is_in_group("dk1_stations") and not _nearby_target.is_in_group("oil_rig_stations"):
 			IslandCommandManager.complete_civic_task("inspect_defense")
 		_hud.show_toast(msg)
 		_scan_nearby_interactables()
@@ -3671,6 +3950,8 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		return
 
 	var room_action: String = str(res.get("action", ""))
+	if room_action.is_empty():
+		room_action = str(res.get("room_action", ""))
 	if room_action == "start_guitar_minigame":
 		_start_guitar_minigame(res)
 		return
@@ -3684,6 +3965,21 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 	if room_action == "open_hq_cctv":
 		if _hq_cctv_overlay != null and is_instance_valid(_hq_cctv_overlay):
 			_hq_cctv_overlay.open_cctv(InteriorManager.current_room)
+		return
+	if room_action == "open_oil_scada_terminal":
+		_open_oil_scada_overlay("TRỤ SỞ ĐIỀU HÀNH DẦU KHÍ BIỂN ĐÔNG")
+		return
+	if room_action == "open_oil_gas_tablet":
+		var og_prestige: float = float(res.get("prestige_delta", 0.0))
+		if absf(og_prestige) > 0.001:
+			GameState.add_prestige(og_prestige)
+		var og_morale: float = float(res.get("morale_delta", 0.0))
+		if absf(og_morale) > 0.001:
+			GameState.add_morale(og_morale)
+		var og_toast: String = str(res.get("toast", ""))
+		if not og_toast.is_empty() and _hud != null:
+			_hud.show_toast(og_toast, 5.2)
+		_open_oil_gas_tablet()
 		return
 	if room_action == "open_personnel_panel":
 		_open_personnel_tablet()
@@ -3949,6 +4245,7 @@ func _command_direct_board_ship(ship_id: String) -> void:
 	_exit_aircraft_observer_mode(true)
 	_stop_any_active_minigame()
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
 	exit_active_aerial_mode(true)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
@@ -4514,7 +4811,7 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 func _deploy_commander_drone() -> bool:
 	if _commander_drone == null or not is_instance_valid(_commander_drone):
 		return false
-	if GameState.title_screen_open or InteriorManager.is_transitioning or _defense_live_cam_active or _exercise_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active():
+	if GameState.title_screen_open or InteriorManager.is_transitioning or _defense_live_cam_active or _exercise_cam_active or _aircraft_observer_active or _is_hq179_cic_live_cam_active() or _is_oil_scada_open():
 		return false
 	if _defense_hud != null and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open()):
 		return false
@@ -5153,13 +5450,17 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 	if aid == "c295_aewc" or aid == "aewc" or aid == "8904":
 		aid = "c295_aewc"
 		target = _c295_aewc
+	elif aid == "vn8618" or aid == "dk1_heli" or aid == "oil_heli" or aid == "ec225_supply":
+		aid = "vn8618"
+		target = _dk1_resupply_heli
 	else:
 		aid = "c295m"
 		target = _c295_transport
 
 	if target == null or not is_instance_valid(target) or not target.has_method("get_observer_camera_transform"):
 		if _hud != null:
-			_hud.show_toast("[KHÔNG QUÂN] Không tìm thấy máy bay C-295 để mở Camera quan sát.", 3.8, "warning")
+			var miss_lbl := "trực thăng VN-8618" if aid == "vn8618" else "máy bay C-295"
+			_hud.show_toast("[KHÔNG QUÂN] Không tìm thấy %s để mở Camera quan sát." % miss_lbl, 3.8, "warning")
 		return false
 	if GameState.title_screen_open or InteriorManager.is_transitioning or is_any_minigame_active():
 		return false
@@ -5186,8 +5487,11 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 			_defense_hud.close_hud()
 	if _defense_live_cam_active:
 		_on_defense_live_cam_exited()
+	if _tablet != null and _tablet.is_tablet_open():
+		_tablet.close_tablet()
 	_close_hq179_cic_live_cam_if_active()
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	if _hud != null:
@@ -5265,8 +5569,9 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 	_update_storm_spindrift(0.0)
 
 	if _hud != null:
-		var cs := "C-295 AEW&C 8904" if aid == "c295_aewc" else "C-295M 8901"
-		_hud.show_toast("[CAMERA KHÔNG QUÂN] Đang theo dõi trực tiếp %s · Bấm [V] đổi Đuôi <-> Buồng Lái · [ESC] thoát." % cs, 4.4, "plane")
+		var cs := "C-295 AEW&C 8904" if aid == "c295_aewc" else ("Trực Thăng VN-8618" if aid == "vn8618" else "C-295M 8901")
+		var obs_ico := "helicopter" if aid == "vn8618" else "plane"
+		_hud.show_toast("[CAMERA KHÔNG QUÂN] Đang theo dõi trực tiếp %s · Bấm [V] đổi Đuôi <-> Buồng Lái · [ESC] thoát." % cs, 4.4, obs_ico)
 	return true
 
 
@@ -5408,14 +5713,18 @@ func _refresh_aircraft_observer_hud() -> void:
 	if _observer_aircraft == null or not is_instance_valid(_observer_aircraft):
 		return
 	var is_aewc := (_observer_aircraft_id == "c295_aewc")
-	var callsign := "C-295 AEW&C 8904" if is_aewc else "C-295M 8901"
+	var is_vn8618 := (_observer_aircraft_id == "vn8618")
+	var callsign := "C-295 AEW&C 8904" if is_aewc else ("TRỰC THĂNG VN-8618" if is_vn8618 else "C-295M 8901")
 	var phase_s := str(_observer_aircraft.call("get_flight_phase"))
 	var pos: Vector3 = _observer_aircraft.call("get_aircraft_world_pos") as Vector3
 	var alt_i := roundi(maxf(pos.y - 2.6, 0.0))
 	var kts_i := roundi(float(_observer_aircraft.call("get_airspeed_knots")))
 
 	if _observer_ico != null and UIIcons != null:
-		_observer_ico.texture = UIIcons.get_icon("radar" if is_aewc else "plane", Color(0.36, 0.98, 0.78) if is_aewc else Color(0.42, 0.94, 1.0))
+		if is_vn8618:
+			_observer_ico.texture = UIIcons.get_icon("helicopter", Color(1.0, 0.84, 0.34))
+		else:
+			_observer_ico.texture = UIIcons.get_icon("radar" if is_aewc else "plane", Color(0.36, 0.98, 0.78) if is_aewc else Color(0.42, 0.94, 1.0))
 	if _observer_lbl_title != null:
 		_observer_lbl_title.text = callsign
 	if _observer_lbl_linkt != null:
@@ -5423,6 +5732,24 @@ func _refresh_aircraft_observer_hud() -> void:
 			var on_st := bool(_observer_aircraft.call("is_on_station"))
 			_observer_lbl_linkt.text = "LINK-T ACTIVE" if on_st else "LINK-T STANDBY"
 			_observer_lbl_linkt.add_theme_color_override("font_color", Color(0.28, 1.0, 0.68) if on_st else Color(0.68, 0.88, 0.96))
+		elif is_vn8618:
+			var dest_v: Variant = _observer_aircraft.get("_active_dest_id")
+			var mk_v: Variant = _observer_aircraft.get("_active_mission_kind")
+			var dest_s := str(dest_v) if dest_v != null else ""
+			var mk_s := str(mk_v) if mk_v != null else ""
+			var badge_txt := "TIẾP TẾ ĐẠI HÙNG-TS" if dest_s == "oil_rig" else "TIẾP TẾ DK1 & DẦU KHÍ"
+			var badge_col := Color(1.0, 0.82, 0.34)
+			if mk_s == "rig_medevac":
+				badge_txt = "MEDEVAC GIÀN KHOAN"
+				badge_col = Color(1.0, 0.44, 0.34)
+			elif mk_s == "storm_evac":
+				badge_txt = "DI TẢN BÃO ĐẠI HÙNG-TS"
+				badge_col = Color(1.0, 0.58, 0.24)
+			elif mk_s == "crew_change":
+				badge_txt = "THAY CA GIÀN ĐẠI HÙNG-TS"
+				badge_col = Color(0.36, 0.98, 0.78)
+			_observer_lbl_linkt.text = badge_txt
+			_observer_lbl_linkt.add_theme_color_override("font_color", badge_col)
 		else:
 			var is_med := bool(_observer_aircraft.call("is_medevac_mission"))
 			_observer_lbl_linkt.text = "MEDEVAC ƯU TIÊN" if is_med else "VẬN TẢI ĐẤT LIỀN"
@@ -5644,6 +5971,7 @@ func _on_tablet_exercise_camera_toggle_requested() -> void:
 		_on_defense_live_cam_exited()
 	_close_hq179_cic_live_cam_if_active()
 	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_exercise_director.toggle_exercise_camera()
@@ -5915,7 +6243,7 @@ func get_active_aerial_mode() -> String:
 
 
 func _on_hud_move_changed(move_vec: Vector2) -> void:
-	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or _is_oil_scada_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		_touch_move_cache = Vector2.ZERO
 		return
 	_touch_move_cache = move_vec
@@ -5929,7 +6257,7 @@ func _on_hud_move_changed(move_vec: Vector2) -> void:
 
 
 func _on_hud_sprint_toggled(active: bool) -> void:
-	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or _is_oil_scada_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		active = false
 	if _player != null and is_instance_valid(_player) and _player.has_method("set_touch_sprint"):
 		_player.call("set_touch_sprint", active and _active_vehicle == null)
@@ -5940,7 +6268,7 @@ func _on_hud_sprint_toggled(active: bool) -> void:
 
 
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
-	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or _is_oil_scada_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.apply_orbit_drag(delta_px)
@@ -5953,7 +6281,7 @@ func _on_hud_look_dragged(delta_px: Vector2) -> void:
 
 
 func _on_hud_jump_pressed() -> void:
-	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or _is_oil_scada_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up()
@@ -5963,7 +6291,7 @@ func _on_hud_jump_pressed() -> void:
 
 
 func _on_toggle_camera() -> void:
-	if _is_binoculars_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
+	if _is_binoculars_open() or _is_oil_scada_open() or is_any_minigame_active() or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		return
@@ -6455,6 +6783,7 @@ func _on_defense_toast_requested(msg: String) -> void:
 func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 	if _is_hq_cctv_open():
 		_hq_cctv_overlay.close_cctv()
+	_close_oil_scada_if_open()
 	if _is_family_scene_playing():
 		_family_director.cancel_or_skip()
 	_close_hq179_cic_live_cam_if_active()
@@ -6564,6 +6893,26 @@ func get_defense_fire_control_hud() -> DefenseFireControlHUD:
 	return _defense_hud
 
 
+func get_oil_gas_hq_exterior() -> OilGasHQExterior:
+	return _oil_gas_hq_exterior
+
+
+func get_offshore_oil_rig() -> OffshoreOilRig:
+	return _offshore_oil_rig
+
+
+func get_fso_tanker() -> FSOTanker:
+	return _fso_tanker
+
+
+func get_psv_supply_vessel() -> PSVSupplyVessel:
+	return _psv_vessel
+
+
+func get_oil_scada_overlay() -> CanvasLayer:
+	return _oil_scada_overlay
+
+
 func is_defense_live_cam_active() -> bool:
 	return _defense_live_cam_active
 
@@ -6611,7 +6960,10 @@ func _apply_graphics_profile() -> void:
 			_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			_sun_light.directional_shadow_blend_splits = not is_mobile
 			_sun_light.directional_shadow_max_distance = 110.0
-	if _world_env != null and _world_env.environment != null:
+	var in_interior := (InteriorManager != null and InteriorManager.is_inside_interior)
+	if in_interior:
+		_deferred_outdoor_env_sync = true
+	if _world_env != null and _world_env.environment != null and not in_interior:
 		var env := _world_env.environment
 		var nf := clampf(GameState.night_factor, 0.0, 1.0)
 		if env.sky != null:
@@ -6769,11 +7121,15 @@ func _build_hardware_occluder() -> void:
 		return
 	var verts := PackedVector3Array()
 	var indices := PackedInt32Array()
-	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _aewc_bunker_exterior, _dk1_platform]:
+	for src in [_island, _naval_dockyard, _mainland_port, _fishing_town, _marine_base, _commander_residence, _airfield_uav, _airfield_expansion, _aewc_bunker_exterior, _oil_gas_hq_exterior, _dk1_platform, _offshore_oil_rig]:
 		if src == null:
 			continue
-		for box: AABB in src.occluder_boxes:
-			WorldBuilderUtils.append_occluder_box(verts, indices, box.get_center(), box.size)
+		var boxes_v: Variant = src.call("get_occluder_boxes") if src.has_method("get_occluder_boxes") else src.get("occluder_boxes")
+		if boxes_v is Array:
+			for box_v in (boxes_v as Array):
+				if box_v is AABB:
+					var box := box_v as AABB
+					WorldBuilderUtils.append_occluder_box(verts, indices, box.get_center(), box.size)
 	if verts.size() > 0:
 		var occ := ArrayOccluder3D.new()
 		occ.set_arrays(verts, indices)
@@ -7181,7 +7537,7 @@ func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -
 		_binoculars_overlay.close_binoculars()
 		return true
 
-	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active() or _is_hq_cctv_open() or _is_family_scene_playing():
+	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active() or _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing():
 		return false
 	if (InteriorManager != null and (InteriorManager.is_inside_interior or InteriorManager.is_transitioning)) or _is_camera_inside_ship_interior():
 		if _hud != null:
@@ -7209,6 +7565,8 @@ func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -
 			var d_lh: float = Vector2(_player.global_position.x - LIGHTHOUSE_CENTER_XZ.x, _player.global_position.z - LIGHTHOUSE_CENTER_XZ.y).length()
 			if d_lh <= 10.5 and _player.global_position.y >= LIGHTHOUSE_BALCONY_Y - 2.5:
 				ctx_label = "HẢI ĐĂNG TRƯỜNG SA · 30M"
+			elif Vector2(_player.global_position.x - 220.0, _player.global_position.z - 2620.0).length() <= 64.0 and _player.global_position.y >= 2.8:
+				ctx_label = "GIÀN KHOAN ĐẠI HÙNG-TS"
 			else:
 				ctx_label = "ĐẢO TRƯỜNG SA LỚN"
 	elif _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179):

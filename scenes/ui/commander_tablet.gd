@@ -24,6 +24,7 @@ signal return_to_main_menu_requested
 signal play_cinematic_intro_requested
 signal board_ship_bridge_requested(ship_id: String)
 signal exercise_camera_toggle_requested()
+signal oil_scada_requested()
 
 const TAB_APPROVALS: int = 6
 
@@ -44,6 +45,7 @@ const APPROVAL_FILTER_DEFS: Array[Dictionary] = [
 	{"id": "logistics", "label": "Hậu Cần", "icon": "truck", "tint": Color(1.0, 0.82, 0.34)},
 	{"id": "military", "label": "Quân Sự", "icon": "radar", "tint": Color(0.36, 0.94, 1.0)},
 	{"id": "civic", "label": "Dân Vận", "icon": "heart", "tint": Color(0.52, 0.98, 0.74)},
+	{"id": "oil_gas", "label": "Dầu Khí", "icon": "fuel", "tint": Color(1.0, 0.62, 0.24)},
 ]
 
 const PERSONNEL_UNIT_FILTER_DEFS: Array[Dictionary] = [
@@ -172,6 +174,9 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "an_bang", "icon": "lighthouse", "name": "Đảo An Bang (Hải Đăng Cổ)", "pos": Vector3(3250.0, 2.10, 2096.0), "yaw": PI, "col": Color(1.0, 0.88, 0.36), "tp": true},
 	{"id": "reef", "icon": "swim", "name": "Bãi San Hô Cạn & Cá Rạn", "pos": Vector3(-1275.0, 0.0, -1515.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.86), "tp": false},
 	{"id": "abyss", "icon": "anchor", "name": "Rãnh 250m & Xác Tàu Cổ (-182m)", "pos": Vector3(2260.0, -182.0, -2500.0), "yaw": 0.0, "col": Color(0.86, 0.54, 0.98), "tp": false},
+	{"id": "oil_hq", "icon": "fuel", "name": "Trụ Sở Dầu Khí Biển Đông", "pos": Vector3(120.0, 2.40, -215.0), "tp_pos": Vector3(118.0, 2.68, -224.4), "yaw": PI, "col": Color(1.0, 0.66, 0.24), "tp": true},
+	{"id": "oil_rig", "icon": "dk1", "name": "Giàn Khoan ĐẠI HÙNG-TS", "pos": Vector3(220.0, 24.58, 2620.0), "tp_pos": Vector3(226.5, 24.65, 2606.0), "yaw": 0.45, "col": Color(1.0, 0.56, 0.20), "tp": true},
+	{"id": "fso_tanker", "icon": "ship", "name": "Tàu FSO Trường Sa-01", "pos": Vector3(550.0, 0.0, 2710.0), "yaw": 0.28, "col": Color(0.98, 0.72, 0.30), "tp": false},
 ]
 
 
@@ -188,6 +193,8 @@ class ArchipelagoMapCanvas extends Control:
 		"da_tay": true,
 		"an_bang": true,
 		"plaza": true,
+		"oil_rig": true,
+		"fso_tanker": true,
 	}
 
 	const ROUTE_COLOR_HQ179 := Color(1.0, 0.86, 0.28)
@@ -209,6 +216,7 @@ class ArchipelagoMapCanvas extends Control:
 	var _exercise_dir_ref: Node = null
 	var _jeep_ref: Node3D = null
 	var _kamaz_ref: Node3D = null
+	var _psv_ref: Node = null
 	var _ellipse_fill: PackedVector2Array = PackedVector2Array()
 	var _ellipse_ring: PackedVector2Array = PackedVector2Array()
 	var _island_poly: PackedVector2Array = PackedVector2Array()
@@ -228,6 +236,7 @@ class ArchipelagoMapCanvas extends Control:
 		_exercise_dir_ref = null
 		_jeep_ref = null
 		_kamaz_ref = null
+		_psv_ref = null
 		_ellipse_fill.clear()
 		_ellipse_ring.clear()
 		_island_poly.clear()
@@ -240,8 +249,8 @@ class ArchipelagoMapCanvas extends Control:
 		queue_redraw()
 
 	func set_archipelago_view() -> void:
-		pan_world = Vector2(150.0, -150.0)
-		zoom_px_per_m = 0.040
+		pan_world = Vector2(150.0, 60.0)
+		zoom_px_per_m = 0.036
 		queue_redraw()
 
 	func zoom_by(factor: float) -> void:
@@ -385,6 +394,17 @@ class ArchipelagoMapCanvas extends Control:
 				if v is Node3D and is_instance_valid(v) and (v is KamAZ65224 or v.name == "KamAZ65224"):
 					_kamaz_ref = v as Node3D
 					return _kamaz_ref
+		return null
+
+	func _get_live_psv() -> Node:
+		if _psv_ref != null and is_instance_valid(_psv_ref):
+			return _psv_ref
+		var tree := get_tree()
+		if tree != null:
+			var n := tree.get_first_node_in_group("psv_supply_vessel")
+			if n != null and is_instance_valid(n):
+				_psv_ref = n
+				return _psv_ref
 		return null
 
 	func _get_poi_live_pos(poi: Dictionary) -> Vector3:
@@ -803,15 +823,20 @@ class ArchipelagoMapCanvas extends Control:
 		var dk1_hp_v: Variant = snap.get("dk1_heli_pos", Vector3(156.0, 2.66, -266.0))
 		var dk1_hp2 := Vector2((dk1_hp_v as Vector3).x, (dk1_hp_v as Vector3).z) if dk1_hp_v is Vector3 else (dk1_hp_v as Vector2 if dk1_hp_v is Vector2 else Vector2(156.0, -266.0))
 		var dk1_airborne := bool(snap.get("dk1_heli_airborne", false))
+		var dk1_dest_id := str(snap.get("dk1_heli_dest_id", ""))
+		if dk1_dest_id.is_empty():
+			var dk1_st_lbl := str(snap.get("dk1_heli_status", ""))
+			dk1_dest_id = "oil_rig" if (dk1_st_lbl.contains("ĐẠI HÙNG") or dk1_st_lbl.contains("Giàn")) else "dk1"
+		var dk1_to_rig := (dk1_dest_id == "oil_rig")
 		var dk1_heli_col := Color(0.36, 0.96, 1.0) if dk1_airborne else Color(0.66, 0.86, 1.0)
 		if dk1_airborne:
 			var pad_a := _world_to_screen(156.0, -266.0)
-			var pad_b := _world_to_screen(1555.0, 1315.0)
-			draw_line(pad_a, pad_b, Color(0.36, 0.92, 1.0, 0.34), 1.4, true)
+			var pad_b := _world_to_screen(220.0, 2600.0) if dk1_to_rig else _world_to_screen(1555.0, 1315.0)
+			draw_line(pad_a, pad_b, Color(1.0, 0.72, 0.28, 0.42) if dk1_to_rig else Color(0.36, 0.92, 1.0, 0.34), 1.4, true)
 			var dk1_sc := _world_to_screen(dk1_hp2.x, dk1_hp2.y)
 			if Rect2(Vector2(-24, -24), size + Vector2(48, 48)).has_point(dk1_sc):
 				draw_arc(dk1_sc, 11.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.36, 0.85), 1.6, true)
-		live_units.append(["VN-8618 DK1", dk1_hp2, dk1_heli_col, "helicopter"])
+		live_units.append(["VN-8618 GIÀN" if dk1_to_rig else "VN-8618 DK1", dk1_hp2, dk1_heli_col, "helicopter"])
 		if bool(snap.get("c295m_airborne", false)):
 			var c295m_v: Variant = snap.get("c295m_pos", Vector3(90.0, 2.585, -296.0))
 			var c295m_p2 := Vector2((c295m_v as Vector3).x, (c295m_v as Vector3).z) if c295m_v is Vector3 else Vector2(90.0, -296.0)
@@ -894,6 +919,114 @@ class ArchipelagoMapCanvas extends Control:
 					var route_col := Color(1.0, 0.82, 0.28, 0.90)
 					_draw_dashed_line(k_sc, t_sc, route_col, 2.0, 7.0, 5.0)
 					draw_arc(t_sc, 11.0, 0.0, TAU, 20, route_col, 2.0, true)
+
+		# 4E. Offshore Oil & Gas Complex (Subsea Pipeline, 500m Rig Safety Ring, Live Gas Flare Dot & PSV Vessel)
+		var rig_sc := _world_to_screen(220.0, 2620.0)
+		var spm_sc := _world_to_screen(475.0, 2690.0)
+		var fso_sc := _world_to_screen(550.0, 2710.0)
+		var vis_oil_rect := Rect2(Vector2(-48.0, -48.0), size + Vector2(96.0, 96.0))
+		if vis_oil_rect.has_point(rig_sc) or vis_oil_rect.has_point(fso_sc):
+			_draw_dashed_line(rig_sc, spm_sc, Color(1.0, 0.68, 0.24, 0.68), 1.6, 6.0, 4.0)
+			_draw_dashed_line(spm_sc, fso_sc, Color(0.46, 0.88, 1.0, 0.68), 1.6, 5.0, 4.0)
+			if vis_oil_rect.has_point(spm_sc):
+				draw_circle(spm_sc, 3.2, Color(1.0, 0.84, 0.26, 0.92))
+			var safety_r := 500.0 * zoom_px_per_m
+			if safety_r >= 10.0 and vis_oil_rect.has_point(rig_sc):
+				_draw_dashed_circle(rig_sc, safety_r, Color(1.0, 0.56, 0.22, 0.36), 1.2, 24)
+			# Live Gas Flare status dot at SE Flare Boom tip
+			var oil_mgr := get_node_or_null("/root/OilGasManager")
+			var flare_lit_now := true
+			var blowout_now := false
+			var esd_now := false
+			if oil_mgr != null:
+				esd_now = bool(oil_mgr.get("esd_active")) or bool(oil_mgr.get("rig_evacuated"))
+				blowout_now = bool(oil_mgr.get("blowout_alert_active"))
+				flare_lit_now = bool(oil_mgr.get("flare_lit")) and not esd_now
+			var flare_sc := _world_to_screen(258.0, 2646.0) if zoom_px_per_m >= 0.24 else (rig_sc + Vector2(9.5, -8.5))
+			if vis_oil_rect.has_point(flare_sc):
+				if blowout_now:
+					draw_circle(flare_sc, 8.5, Color(1.0, 0.22, 0.14, 0.32))
+					draw_circle(flare_sc, 4.5, Color(1.0, 0.34, 0.18, 0.98))
+					draw_arc(flare_sc, 8.5, 0.0, TAU, 16, Color(1.0, 0.44, 0.24, 0.92), 1.4, true)
+				elif flare_lit_now:
+					draw_circle(flare_sc, 6.2, Color(1.0, 0.62, 0.14, 0.28))
+					draw_circle(flare_sc, 3.2, Color(1.0, 0.78, 0.24, 0.98))
+				else:
+					draw_circle(flare_sc, 3.2, Color(0.38, 0.46, 0.54, 0.92))
+					draw_arc(flare_sc, 3.8, 0.0, TAU, 12, Color(0.95, 0.36, 0.30, 0.85) if esd_now else Color(0.62, 0.72, 0.80, 0.78), 1.1, true)
+
+		# Live PSV Supply Vessel ("PSV Trường Sa-09") marker via group "psv_supply_vessel"
+		var psv_node := _get_live_psv()
+		var psv_wpos := Vector3(391.5, 0.0, 72.0)
+		var psv_lbl := "PSV-09"
+		var psv_underway := false
+		if psv_node != null and psv_node.has_method("get_world_pos"):
+			var pv: Variant = psv_node.call("get_world_pos")
+			if pv is Vector3 and (pv as Vector3).is_finite():
+				psv_wpos = pv as Vector3
+			if psv_node.has_method("get_status_label"):
+				var st_s := str(psv_node.call("get_status_label"))
+				psv_underway = (not st_s.contains("Neo Bến"))
+		var psv_sc := _world_to_screen(psv_wpos.x, psv_wpos.z)
+		if psv_underway:
+			_draw_dashed_line(psv_sc, rig_sc, Color(1.0, 0.68, 0.26, 0.42), 1.4, 6.0, 5.0)
+		if Rect2(Vector2(-24.0, -24.0), size + Vector2(48.0, 48.0)).has_point(psv_sc):
+			var psv_col := Color(1.0, 0.66, 0.24)
+			draw_circle(psv_sc, 7.2, Color(0.02, 0.08, 0.16, 0.90))
+			draw_arc(psv_sc, 7.2, 0.0, TAU, 16, psv_col, 1.4, true)
+			if UIIcons != null:
+				draw_texture_rect(UIIcons.get_icon("ship", psv_col), Rect2(psv_sc - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), false)
+			if font != null:
+				draw_string(font, psv_sc + Vector2(10.0, 4.0), psv_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, psv_col)
+
+		# 4F. Active C4ISR Oil Rig Intruder Track ("BOGEY-RIG") - Pulsing Red Warning Diamond
+		var c4isr_tracks_v: Variant = snap.get("c4isr_tracks", null)
+		if not (c4isr_tracks_v is Array):
+			var c4_tree := get_tree()
+			if c4_tree != null:
+				var c4_net := c4_tree.get_first_node_in_group("airspace_c4isr_network")
+				if c4_net != null and is_instance_valid(c4_net) and c4_net.has_method("get_active_tracks"):
+					c4isr_tracks_v = c4_net.call("get_active_tracks")
+		if c4isr_tracks_v is Array:
+			var bogey_vis_rect := Rect2(Vector2(-36.0, -36.0), size + Vector2(72.0, 72.0))
+			var pulse := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.008)
+			for tr_v in (c4isr_tracks_v as Array):
+				if not (tr_v is Dictionary):
+					continue
+				var tr := tr_v as Dictionary
+				if not bool(tr.get("active", true)):
+					continue
+				var tr_type := str(tr.get("type", tr.get("ttype", "")))
+				if tr_type != "BOGEY-RIG":
+					continue
+				var tr_pos_v: Variant = tr.get("pos", Vector3.ZERO)
+				var tr_xz := Vector2((tr_pos_v as Vector3).x, (tr_pos_v as Vector3).z) if tr_pos_v is Vector3 else (tr_pos_v as Vector2 if tr_pos_v is Vector2 else Vector2.ZERO)
+				var tr_sc := _world_to_screen(tr_xz.x, tr_xz.y)
+				if not bogey_vis_rect.has_point(tr_sc):
+					continue
+				var outer_r := 11.5 + pulse * 4.5
+				var outer_pts := PackedVector2Array([
+					tr_sc + Vector2(0.0, -outer_r),
+					tr_sc + Vector2(outer_r, 0.0),
+					tr_sc + Vector2(0.0, outer_r),
+					tr_sc + Vector2(-outer_r, 0.0),
+					tr_sc + Vector2(0.0, -outer_r),
+				])
+				draw_polyline(outer_pts, Color(1.0, 0.24, 0.18, 0.42 + 0.48 * pulse), 1.8, true)
+				var inner_r := 8.0
+				var inner_pts := PackedVector2Array([
+					tr_sc + Vector2(0.0, -inner_r),
+					tr_sc + Vector2(inner_r, 0.0),
+					tr_sc + Vector2(0.0, inner_r),
+					tr_sc + Vector2(-inner_r, 0.0),
+				])
+				draw_colored_polygon(inner_pts, Color(0.95, 0.14, 0.12, 0.88))
+				var inner_outline := PackedVector2Array([
+					inner_pts[0], inner_pts[1], inner_pts[2], inner_pts[3], inner_pts[0],
+				])
+				draw_polyline(inner_outline, Color(1.0, 0.88, 0.36, 0.96), 1.6, true)
+				if font != null:
+					draw_string(font, tr_sc + Vector2(12.0, 4.0), "BOGEY-RIG", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.34, 0.26, 0.98))
 
 		# 5. Landmark POIs (Vector UIIcons + clean labels; live tracking for CommanderJeep UAZ-469 & KamAZ-65224!)
 		for poi in MAP_POIS:
@@ -1005,9 +1138,29 @@ var _lbl_log_route_status: Label = null
 var _btn_log_dispatch: Button = null
 var _btn_log_pin_gps: Button = null
 
-# Tab 2 Civic refs
+# Tab 2 Civic & Offshore Oil-Gas Sub-Mode refs (keeps _top_bar strictly at 7 tabs!)
+var _tab_civic_root: Control = null
+var _civic_mode: String = "civic" # "civic" | "oil_gas"
+var _civic_mode_bar: HBoxContainer = null
+var _btn_civic_mode_life: Button = null
+var _btn_civic_mode_oil: Button = null
 var _civic_sc: ScrollContainer = null
 var _civic_list_vb: VBoxContainer = null
+var _oil_gas_sc: ScrollContainer = null
+var _oil_gas_vb: VBoxContainer = null
+var _lbl_oil_rig_status: Label = null
+var _oil_kpi_grid: GridContainer = null
+var _lbl_oil_kpi_bopd: Label = null
+var _lbl_oil_kpi_fso: Label = null
+var _lbl_oil_kpi_fund: Label = null
+var _lbl_oil_kpi_psv: Label = null
+var _lbl_oil_kpi_heli: Label = null
+var _lbl_oil_kpi_wells: Label = null
+var _oil_wells_grid: GridContainer = null
+var _oil_well_cell_lbls: Array[Label] = []
+var _btn_oil_fso_export: Button = null
+var _lbl_oil_feedback: Label = null
+var _oil_refresh_accum: float = 0.0
 
 # Tab 3 Profile & Album refs
 var _profile_sc: ScrollContainer = null
@@ -1154,6 +1307,10 @@ func _ready() -> void:
 	if IslandLifeEvents != null:
 		if not IslandLifeEvents.life_data_changed.is_connected(_on_life_data_changed):
 			IslandLifeEvents.life_data_changed.connect(_on_life_data_changed)
+	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	if oil_mgr != null and oil_mgr.has_signal("oil_state_changed"):
+		if not oil_mgr.is_connected("oil_state_changed", _on_oil_gas_state_changed):
+			oil_mgr.connect("oil_state_changed", _on_oil_gas_state_changed)
 	_sync_approval_counts_from_manager()
 	_apply_safe_area()
 
@@ -1187,6 +1344,10 @@ func _exit_tree() -> void:
 	if IslandLifeEvents != null:
 		if IslandLifeEvents.life_data_changed.is_connected(_on_life_data_changed):
 			IslandLifeEvents.life_data_changed.disconnect(_on_life_data_changed)
+	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	if oil_mgr != null and is_instance_valid(oil_mgr) and oil_mgr.has_signal("oil_state_changed"):
+		if oil_mgr.is_connected("oil_state_changed", _on_oil_gas_state_changed):
+			oil_mgr.disconnect("oil_state_changed", _on_oil_gas_state_changed)
 	_fleet_cmd_ref = null
 	_exercise_dir_ref = null
 	_player_ref = null
@@ -1206,6 +1367,7 @@ func _exit_tree() -> void:
 	_personnel_kpi_lbls.clear()
 	_log_stock_bars.clear()
 	_log_stock_pct_lbls.clear()
+	_oil_well_cell_lbls.clear()
 	_pending_thumb_loads.clear()
 	_photo_thumb_cache.clear()
 	_last_hq179_ka27_btn_tier = -1
@@ -1248,11 +1410,23 @@ func _on_garrison_order_changed(_a: Variant = null, _b: Variant = null, _c: Vari
 func _on_life_data_changed() -> void:
 	_sync_approval_counts_from_manager()
 	if visible and _active_tab == 2:
-		_refresh_civic_tab()
+		if _civic_mode == "oil_gas":
+			_refresh_oil_gas_subpage()
+		else:
+			_refresh_civic_tab()
 	elif visible and _active_tab == 3:
 		_refresh_profile_tab()
 	elif visible and _active_tab == TAB_APPROVALS:
 		_refresh_approvals_tab()
+
+
+func _on_oil_gas_state_changed() -> void:
+	if not visible:
+		return
+	if _active_tab == 2 and _civic_mode == "oil_gas":
+		_refresh_oil_gas_subpage()
+	elif _active_tab == 0 and _map_canvas != null:
+		_map_canvas.queue_redraw()
 
 
 func _on_approvals_changed(pending_count: int, urgent_count: int) -> void:
@@ -1814,7 +1988,7 @@ func show_map_hint(msg: String) -> void:
 func _on_fast_travel_selected_poi() -> void:
 	if _selected_poi.is_empty() or not bool(_selected_poi.get("tp", false)):
 		return
-	var wp: Vector3 = _selected_poi["pos"]
+	var wp: Vector3 = _selected_poi["tp_pos"] as Vector3 if (_selected_poi.has("tp_pos") and _selected_poi["tp_pos"] is Vector3) else (_selected_poi["pos"] as Vector3)
 	var yaw: float = float(_selected_poi.get("yaw", 0.0))
 	var nm: String = str(_selected_poi.get("name", ""))
 	var pid := str(_selected_poi.get("id", ""))
@@ -3439,14 +3613,54 @@ func _refresh_fleet_command_card(s: Dictionary) -> void:
 
 
 # ==============================================================================
-# TAB 3 — DÂN VẬN & ĐỜI SỐNG
+# TAB 2 — DÂN VẬN & ĐỜI SỐNG (+ SUB-MODE: DẦU KHÍ BIỂN ĐÔNG)
 # ==============================================================================
 func _build_tab_civic(parent: Control) -> Control:
+	_tab_civic_root = Control.new()
+	_tab_civic_root.name = "TabCivicRoot"
+	_tab_civic_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(_tab_civic_root)
+
+	var civic_outer_vb := VBoxContainer.new()
+	civic_outer_vb.name = "TabCivicOuterVBox"
+	civic_outer_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	civic_outer_vb.add_theme_constant_override("separation", 6)
+	_tab_civic_root.add_child(civic_outer_vb)
+
+	# Sleek 2-button Segmented Mode Bar mirroring Tab 1 (_cmd_mode_bar) — keeps top bar strictly at 7 tabs!
+	_civic_mode_bar = HBoxContainer.new()
+	_civic_mode_bar.name = "CivicModeBar"
+	_civic_mode_bar.add_theme_constant_override("separation", 6)
+	civic_outer_vb.add_child(_civic_mode_bar)
+
+	_btn_civic_mode_life = _make_btn("Dân Vận & Đời Sống", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "clipboard", Color(0.55, 0.96, 0.78))
+	_btn_civic_mode_life.name = "BtnCivicModeLife"
+	_btn_civic_mode_life.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_civic_mode_life.clip_text = true
+	_btn_civic_mode_life.add_theme_font_size_override("font_size", 13)
+	_btn_civic_mode_life.pressed.connect(func() -> void: set_civic_mode("civic"))
+	_civic_mode_bar.add_child(_btn_civic_mode_life)
+
+	_btn_civic_mode_oil = _make_btn("Dầu Khí Biển Đông", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "fuel", Color(1.0, 0.66, 0.24))
+	_btn_civic_mode_oil.name = "BtnCivicModeOilGas"
+	_btn_civic_mode_oil.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_civic_mode_oil.clip_text = true
+	_btn_civic_mode_oil.add_theme_font_size_override("font_size", 13)
+	_btn_civic_mode_oil.pressed.connect(func() -> void: set_civic_mode("oil_gas"))
+	_civic_mode_bar.add_child(_btn_civic_mode_oil)
+
+	var civic_content_stack := Control.new()
+	civic_content_stack.name = "CivicContentStack"
+	civic_content_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	civic_content_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	civic_outer_vb.add_child(civic_content_stack)
+
 	var sc := ScrollContainer.new()
+	sc.name = "TabCivicLifeScroll"
 	sc.scroll_deadzone = 18
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	parent.add_child(sc)
+	civic_content_stack.add_child(sc)
 	_civic_sc = sc
 
 	_civic_list_vb = VBoxContainer.new()
@@ -3454,7 +3668,389 @@ func _build_tab_civic(parent: Control) -> Control:
 	_civic_list_vb.add_theme_constant_override("separation", 8)
 	sc.add_child(_civic_list_vb)
 	TouchScrollGuard.install(sc)
-	return sc
+
+	_build_oil_gas_subpage(civic_content_stack)
+	_sync_civic_mode_visuals()
+	return _tab_civic_root
+
+
+func set_civic_mode(mode: String) -> void:
+	var norm := "oil_gas" if mode == "oil_gas" else "civic"
+	if _civic_mode == norm:
+		if norm == "oil_gas" and visible and _active_tab == 2:
+			_refresh_oil_gas_subpage()
+		return
+	_civic_mode = norm
+	_sync_civic_mode_visuals()
+	if _civic_mode == "oil_gas":
+		_refresh_oil_gas_subpage()
+	else:
+		_refresh_civic_tab()
+
+
+func open_oil_gas_tab() -> void:
+	_civic_mode = "oil_gas"
+	_sync_civic_mode_visuals()
+	open_tablet(2)
+
+
+func _sync_civic_mode_visuals() -> void:
+	var is_oil := (_civic_mode == "oil_gas")
+	if _civic_sc != null:
+		_civic_sc.visible = not is_oil
+	if _oil_gas_sc != null:
+		_oil_gas_sc.visible = is_oil
+	if _btn_civic_mode_life != null:
+		var st_l := _style_btn_compact_active if not is_oil else _style_btn_compact
+		_btn_civic_mode_life.add_theme_stylebox_override("normal", st_l)
+		_btn_civic_mode_life.add_theme_stylebox_override("hover", st_l)
+		_btn_civic_mode_life.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if not is_oil else Color(0.86, 0.94, 1.0))
+	if _btn_civic_mode_oil != null:
+		var st_o := _style_btn_compact_gold if is_oil else _style_btn_compact
+		_btn_civic_mode_oil.add_theme_stylebox_override("normal", st_o)
+		_btn_civic_mode_oil.add_theme_stylebox_override("hover", st_o)
+		_btn_civic_mode_oil.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_oil else Color(0.86, 0.94, 1.0))
+
+
+func _build_oil_gas_subpage(parent: Control) -> void:
+	var sc := ScrollContainer.new()
+	sc.name = "TabOilGasScroll"
+	sc.scroll_deadzone = 18
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.visible = false
+	parent.add_child(sc)
+	_oil_gas_sc = sc
+
+	_oil_gas_vb = VBoxContainer.new()
+	_oil_gas_vb.name = "TabOilGasVBox"
+	_oil_gas_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_oil_gas_vb.add_theme_constant_override("separation", 8)
+	sc.add_child(_oil_gas_vb)
+
+	# 1. KPI Summary Card (BOPD, FSO %, Quỹ Năng Lượng, PSV, EC-225, Trạng thái 6 giếng)
+	var kpi_card := PanelContainer.new()
+	kpi_card.name = "CardOilGasKPI"
+	kpi_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kpi_card.add_theme_stylebox_override("panel", _style_card)
+	_oil_gas_vb.add_child(kpi_card)
+
+	var kpi_vb := VBoxContainer.new()
+	kpi_vb.add_theme_constant_override("separation", 6)
+	kpi_card.add_child(kpi_vb)
+
+	var hdr := _wrap_icon_label(UIIcons.make_icon_label("fuel", "KHAI THÁC DẦU KHÍ BIỂN ĐÔNG · GIÀN ĐẠI HÙNG-TS & FSO TRƯỜNG SA-01", 13, Color(1.0, 0.84, 0.34), Color(1.0, 0.64, 0.24), 17))
+	kpi_vb.add_child(hdr)
+
+	_lbl_oil_rig_status = Label.new()
+	_lbl_oil_rig_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_oil_rig_status.add_theme_font_size_override("font_size", 12)
+	_lbl_oil_rig_status.add_theme_color_override("font_color", Color(0.52, 0.98, 0.74))
+	_lbl_oil_rig_status.text = "Trạng thái giàn: AN TOÀN · Đuốc khí: BẬT · Cấp nhiên liệu đảo: +14/ngày"
+	kpi_vb.add_child(_lbl_oil_rig_status)
+
+	_oil_kpi_grid = GridContainer.new()
+	_oil_kpi_grid.columns = 3
+	_oil_kpi_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_oil_kpi_grid.add_theme_constant_override("h_separation", 6)
+	_oil_kpi_grid.add_theme_constant_override("v_separation", 6)
+	kpi_vb.add_child(_oil_kpi_grid)
+
+	_lbl_oil_kpi_bopd = _make_bda_cell(_oil_kpi_grid, "Sản lượng (BOPD)", "7,425 BOPD", Color(0.42, 0.95, 1.0))
+	_lbl_oil_kpi_fso = _make_bda_cell(_oil_kpi_grid, "Khoang FSO", "38.0% (0 chuyến)", Color(1.0, 0.84, 0.34))
+	_lbl_oil_kpi_fund = _make_bda_cell(_oil_kpi_grid, "Quỹ Năng Lượng", "12.5 tỷ VND", Color(0.46, 0.98, 0.72))
+	_lbl_oil_kpi_psv = _make_bda_cell(_oil_kpi_grid, "Tàu PSV-09", "Neo Bến Dầu Khí", Color(1.0, 0.72, 0.32))
+	_lbl_oil_kpi_heli = _make_bda_cell(_oil_kpi_grid, "EC-225 Thay Ca", "0 lượt luân chuyển", Color(0.56, 0.94, 1.0))
+	_lbl_oil_kpi_wells = _make_bda_cell(_oil_kpi_grid, "Trạng thái 6 giếng", "6/6 Hoạt động", Color(0.46, 0.98, 0.72))
+
+	# 2. Quick Operations & Tactical Actions Card
+	var ops_card := PanelContainer.new()
+	ops_card.name = "CardOilGasOps"
+	ops_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ops_card.add_theme_stylebox_override("panel", _style_card)
+	_oil_gas_vb.add_child(ops_card)
+
+	var ops_vb := VBoxContainer.new()
+	ops_vb.add_theme_constant_override("separation", 6)
+	ops_card.add_child(ops_vb)
+
+	var ops_hdr := _wrap_icon_label(UIIcons.make_icon_label("chart", "ĐIỀU HÀNH NHANH · SCADA, XUẤT DẦU FSO, HẬU CẦN & GIÁM SÁT BAY", 13, Color(0.54, 0.94, 1.0), Color(0.46, 0.92, 1.0), 16))
+	ops_vb.add_child(ops_hdr)
+
+	var ops_flow := HFlowContainer.new()
+	ops_flow.add_theme_constant_override("h_separation", 6)
+	ops_flow.add_theme_constant_override("v_separation", 6)
+	ops_vb.add_child(ops_flow)
+
+	var b_scada := _make_btn("Mở Bảng SCADA", Vector2(158, 42), _style_btn_gold, Color(1.0, 0.96, 0.74), "chart", Color(1.0, 0.84, 0.34))
+	b_scada.name = "BtnTabOpenSCADA"
+	b_scada.pressed.connect(func() -> void:
+		close_tablet()
+		oil_scada_requested.emit()
+	)
+	ops_flow.add_child(b_scada)
+
+	_btn_oil_fso_export = _make_btn("Xuất Dầu FSO", Vector2(142, 42), _style_btn_active, Color(0.95, 0.99, 1.0), "ship", Color(1.0, 0.84, 0.36))
+	_btn_oil_fso_export.name = "BtnTabFSOExport"
+	_btn_oil_fso_export.pressed.connect(func() -> void:
+		var oil_mgr := get_node_or_null("/root/OilGasManager")
+		if oil_mgr != null and oil_mgr.has_method("start_fso_export"):
+			var ok := bool(oil_mgr.call("start_fso_export"))
+			if _lbl_oil_feedback != null:
+				_lbl_oil_feedback.visible = true
+				if ok:
+					_lbl_oil_feedback.text = "[FSO] Đã xuất bán dầu thô FSO Trường Sa-01 (+5 Uy tín, +5 Quân Dân, +12 Nhiên liệu kho đảo)!"
+					_lbl_oil_feedback.add_theme_color_override("font_color", Color(0.46, 1.0, 0.72))
+				else:
+					_lbl_oil_feedback.text = "[FSO] Khoang FSO cần đạt tối thiểu 25% trữ lượng trước khi xuất dầu thô."
+					_lbl_oil_feedback.add_theme_color_override("font_color", Color(1.0, 0.82, 0.34))
+			_refresh_oil_gas_subpage()
+	)
+	ops_flow.add_child(_btn_oil_fso_export)
+
+	var b_psv := _make_btn("Điều PSV", Vector2(120, 42), _style_btn, Color(0.95, 0.99, 1.0), "boat", Color(1.0, 0.68, 0.28))
+	b_psv.name = "BtnTabDispatchPSV"
+	b_psv.pressed.connect(func() -> void:
+		var oil_mgr := get_node_or_null("/root/OilGasManager")
+		if oil_mgr != null and oil_mgr.has_method("request_psv_dispatch"):
+			oil_mgr.call("request_psv_dispatch")
+		if _lbl_oil_feedback != null:
+			_lbl_oil_feedback.visible = true
+			_lbl_oil_feedback.text = "[PSV-09] Đã lệnh tàu PSV Trường Sa-09 xuất bến vận chuyển vật tư ra Giàn ĐẠI HÙNG-TS."
+			_lbl_oil_feedback.add_theme_color_override("font_color", Color(1.0, 0.84, 0.38))
+		_refresh_oil_gas_subpage()
+	)
+	ops_flow.add_child(b_psv)
+
+	var b_heli := _make_btn("Gọi EC-225 Thay Ca", Vector2(168, 42), _style_btn, Color(0.95, 0.99, 1.0), "helicopter", Color(0.46, 0.94, 1.0))
+	b_heli.name = "BtnTabHeliCrew"
+	b_heli.pressed.connect(func() -> void:
+		var oil_mgr := get_node_or_null("/root/OilGasManager")
+		var dispatched := false
+		if oil_mgr != null and oil_mgr.has_method("request_crew_heli_sortie"):
+			dispatched = bool(oil_mgr.call("request_crew_heli_sortie", "crew_change"))
+		if _lbl_oil_feedback != null:
+			_lbl_oil_feedback.visible = true
+			if dispatched:
+				_lbl_oil_feedback.text = "[VN-8618] Đã lệnh trực thăng EC-225 cất cánh bay thay ca kỹ sư Giàn ĐẠI HÙNG-TS."
+				_lbl_oil_feedback.add_theme_color_override("font_color", Color(0.52, 0.96, 1.0))
+			else:
+				_lbl_oil_feedback.text = "[VN-8618] VN-8618 đang bận bay hoặc bị bão giữ chân!"
+				_lbl_oil_feedback.add_theme_color_override("font_color", Color(1.0, 0.72, 0.30))
+		_refresh_oil_gas_subpage()
+	)
+	ops_flow.add_child(b_heli)
+
+	var b_gps_rig := _make_btn("Ghim GPS Giàn Khoan", Vector2(174, 42), _style_btn_gold, Color(1.0, 0.94, 0.58), "gps", Color(1.0, 0.86, 0.36))
+	b_gps_rig.name = "BtnTabGPSOilRig"
+	b_gps_rig.pressed.connect(func() -> void:
+		GameState.set_gps_pin("Giàn Khoan ĐẠI HÙNG-TS", Vector3(220.0, 24.50, 2620.0), "fuel")
+		close_tablet()
+	)
+	ops_flow.add_child(b_gps_rig)
+
+	var b_gps_hq := _make_btn("Ghim GPS Trụ Sở Dầu Khí", Vector2(194, 42), _style_btn, Color(0.95, 0.99, 1.0), "gps", Color(1.0, 0.72, 0.30))
+	b_gps_hq.name = "BtnTabGPSOilHQ"
+	b_gps_hq.pressed.connect(func() -> void:
+		GameState.set_gps_pin("Trụ Sở Điều Hành Dầu Khí Biển Đông", Vector3(120.0, 2.40, -215.0), "fuel")
+		close_tablet()
+	)
+	ops_flow.add_child(b_gps_hq)
+
+	var b_cam_vn := _make_btn("Camera Quan Sát VN-8618", Vector2(198, 42), _style_btn_active, Color(0.95, 0.99, 1.0), "camera", Color(0.48, 0.95, 1.0))
+	b_cam_vn.name = "BtnTabObsVN8618"
+	b_cam_vn.pressed.connect(func() -> void:
+		close_tablet()
+		aircraft_observer_requested.emit("vn8618")
+	)
+	ops_flow.add_child(b_cam_vn)
+
+	var fuel_routes := [
+		["BtnTabKamAZAirfield", "KamAZ Jet-A1 Sân Bay", "haul_oil_depot_to_airfield", 172.0],
+		["BtnTabKamAZPort", "KamAZ Diesel Âu Tàu", "haul_oil_depot_to_port", 168.0],
+		["BtnTabKamAZB147", "KamAZ Lữ Đoàn 147", "haul_oil_depot_to_b147", 162.0],
+	]
+	for fr in fuel_routes:
+		var fr_name: String = str(fr[0])
+		var fr_lbl: String = str(fr[1])
+		var fr_id: String = str(fr[2])
+		var fr_w: float = float(fr[3])
+		var b_fuel := _make_btn(fr_lbl, Vector2(fr_w, 42), _style_btn, Color(0.96, 0.99, 1.0), "truck", Color(1.0, 0.76, 0.30))
+		b_fuel.name = fr_name
+		b_fuel.pressed.connect(func() -> void:
+			if IslandCommandManager != null and IslandCommandManager.has_method("start_logistics_mission"):
+				var res: Dictionary = IslandCommandManager.start_logistics_mission(fr_id)
+				if _lbl_oil_feedback != null:
+					_lbl_oil_feedback.visible = true
+					_lbl_oil_feedback.text = str(res.get("toast", "[KAMAZ] Đã giao tuyến vận tải nhiên liệu: %s." % fr_lbl))
+					_lbl_oil_feedback.add_theme_color_override("font_color", Color(1.0, 0.86, 0.38))
+		)
+		ops_flow.add_child(b_fuel)
+
+	_lbl_oil_feedback = Label.new()
+	_lbl_oil_feedback.name = "LblOilGasFeedback"
+	_lbl_oil_feedback.visible = false
+	_lbl_oil_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_oil_feedback.add_theme_font_size_override("font_size", 12)
+	_lbl_oil_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+	ops_vb.add_child(_lbl_oil_feedback)
+
+	# 3. Live 6-Well Telemetry Overview Card (WELL-01..06)
+	var wells_card := PanelContainer.new()
+	wells_card.name = "CardOilGasWellsOverview"
+	wells_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wells_card.add_theme_stylebox_override("panel", _style_card)
+	_oil_gas_vb.add_child(wells_card)
+
+	var wvb := VBoxContainer.new()
+	wvb.add_theme_constant_override("separation", 6)
+	wells_card.add_child(wvb)
+
+	var whdr := _wrap_icon_label(UIIcons.make_icon_label("radar", "GIÁM SÁT TỨC THÌ 6 GIẾNG KHOAN (Mở Bảng SCADA để chỉnh van choke & ESD)", 12, Color(0.76, 0.92, 1.0), Color(0.46, 0.92, 1.0), 15))
+	wvb.add_child(whdr)
+
+	_oil_wells_grid = GridContainer.new()
+	_oil_wells_grid.columns = 3
+	_oil_wells_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_oil_wells_grid.add_theme_constant_override("h_separation", 6)
+	_oil_wells_grid.add_theme_constant_override("v_separation", 6)
+	wvb.add_child(_oil_wells_grid)
+
+	_oil_well_cell_lbls.clear()
+	for wi: int in range(6):
+		var wl := _make_bda_cell(_oil_wells_grid, "WELL-%02d" % (wi + 1), "75% · 1,200 b/d · 2,300 PSI", Color(0.46, 0.98, 0.72))
+		wl.add_theme_font_size_override("font_size", 12)
+		_oil_well_cell_lbls.append(wl)
+
+	_apply_scroll_pass_filters(_oil_gas_vb)
+	TouchScrollGuard.install(sc)
+	TouchScrollGuard.refresh_children(sc)
+
+
+func _fmt_oil_int_comma(v: int) -> String:
+	var neg := v < 0
+	var s := str(absi(v))
+	var n := s.length()
+	if n <= 3:
+		return ("-" + s) if neg else s
+	var out := ""
+	var rem := n % 3
+	if rem > 0:
+		out = s.substr(0, rem)
+	var idx := rem
+	while idx < n:
+		if not out.is_empty():
+			out += ","
+		out += s.substr(idx, 3)
+		idx += 3
+	return ("-" + out) if neg else out
+
+
+func _refresh_oil_gas_subpage() -> void:
+	var oil_mgr := get_node_or_null("/root/OilGasManager")
+	if oil_mgr == null or not oil_mgr.has_method("get_snapshot"):
+		return
+	var snap_v: Variant = oil_mgr.call("get_snapshot")
+	if not (snap_v is Dictionary):
+		return
+	var snap := snap_v as Dictionary
+
+	var total_bopd := float(snap.get("daily_bopd_total", 0.0))
+	var fso_pct := float(snap.get("fso_cargo_pct", 0.0))
+	var fso_off := bool(snap.get("fso_offloading", false))
+	var exports_n := int(snap.get("exports_completed", 0))
+	var fund_bn := float(snap.get("energy_fund_bn_vnd", 0.0))
+	var online_cnt := int(snap.get("online_wells", 0))
+	var overp_cnt := int(snap.get("overpressure_wells", 0))
+	var esd_on := bool(snap.get("esd_active", false))
+	var evac_on := bool(snap.get("rig_evacuated", false))
+	var bo_on := bool(snap.get("blowout_alert_active", false))
+	var bo_id := str(snap.get("blowout_well_id", ""))
+	var flare_on := bool(snap.get("flare_lit", false)) and not (esd_on or evac_on)
+	var fuel_feed := int(snap.get("daily_fuel_feed", 0))
+	var shifts_n := int(snap.get("shift_rotations_completed", 0))
+
+	var psv_txt := str(snap.get("psv_status", "Neo Bến Dầu Khí"))
+	var tree := get_tree()
+	if tree != null:
+		var psv := tree.get_first_node_in_group("psv_supply_vessel")
+		if psv != null and is_instance_valid(psv) and psv.has_method("get_status_label"):
+			psv_txt = str(psv.call("get_status_label"))
+
+	if _lbl_oil_rig_status != null:
+		var st_str := "AN TOÀN"
+		var st_col := Color(0.52, 0.98, 0.74)
+		if evac_on:
+			st_str = "SƠ TÁN BÃO (ESD KHÓA)"
+			st_col = Color(1.0, 0.44, 0.34)
+		elif esd_on:
+			st_str = "ESD ĐÓNG GIẾNG"
+			st_col = Color(1.0, 0.44, 0.34)
+		elif bo_on:
+			st_str = "BÁO ĐỘNG QUÁ ÁP (%s)" % bo_id
+			st_col = Color(1.0, 0.38, 0.28)
+		elif overp_cnt > 0:
+			st_str = "CẢNH BÁO ÁP CAO (%d giếng)" % overp_cnt
+			st_col = Color(1.0, 0.82, 0.30)
+		_lbl_oil_rig_status.text = "Trạng thái giàn: %s · Đuốc khí: %s · Cấp nhiên liệu đảo: +%d/ngày" % [
+			st_str,
+			"BẬT" if flare_on else "TẮT",
+			fuel_feed,
+		]
+		_lbl_oil_rig_status.add_theme_color_override("font_color", st_col)
+
+	if _lbl_oil_kpi_bopd != null:
+		_lbl_oil_kpi_bopd.text = "%s BOPD" % _fmt_oil_int_comma(roundi(total_bopd))
+	if _lbl_oil_kpi_fso != null:
+		_lbl_oil_kpi_fso.text = ("Đang xuất dầu..." if fso_off else "%.1f%% (%d chuyến)" % [fso_pct, exports_n])
+	if _lbl_oil_kpi_fund != null:
+		_lbl_oil_kpi_fund.text = "%.1f tỷ VND" % fund_bn
+	if _lbl_oil_kpi_psv != null:
+		_lbl_oil_kpi_psv.text = psv_txt
+	if _lbl_oil_kpi_heli != null:
+		var heli_phase := ""
+		if IslandCommandManager != null:
+			var fsnap := IslandCommandManager.get_fleet_snapshot()
+			if bool(fsnap.get("dk1_heli_airborne", false)):
+				heli_phase = "Đang bay · "
+		_lbl_oil_kpi_heli.text = "%s%d ca thay" % [heli_phase, shifts_n]
+	if _lbl_oil_kpi_wells != null:
+		if esd_on or evac_on:
+			_lbl_oil_kpi_wells.text = "0/6 (ESD Đóng)"
+			_lbl_oil_kpi_wells.add_theme_color_override("font_color", Color(1.0, 0.44, 0.36))
+		elif overp_cnt > 0 or bo_on:
+			_lbl_oil_kpi_wells.text = "%d/6 Mở · %d Quá áp" % [online_cnt, maxi(overp_cnt, 1 if bo_on else 0)]
+			_lbl_oil_kpi_wells.add_theme_color_override("font_color", Color(1.0, 0.42, 0.30))
+		else:
+			_lbl_oil_kpi_wells.text = "%d/6 Hoạt động" % online_cnt
+			_lbl_oil_kpi_wells.add_theme_color_override("font_color", Color(0.46, 0.98, 0.72))
+
+	if _btn_oil_fso_export != null:
+		var can_exp := (fso_pct >= 25.0 and not fso_off)
+		_btn_oil_fso_export.text = "Đang Xuất FSO..." if fso_off else "Xuất Dầu FSO (%.0f%%)" % fso_pct
+		var est := _style_btn_gold if can_exp else _style_btn
+		_btn_oil_fso_export.add_theme_stylebox_override("normal", est)
+		_btn_oil_fso_export.add_theme_stylebox_override("hover", est)
+
+	var wells_v: Variant = snap.get("wells", [])
+	var wells_arr: Array = wells_v as Array if wells_v is Array else []
+	for i: int in range(mini(_oil_well_cell_lbls.size(), wells_arr.size())):
+		if not (wells_arr[i] is Dictionary):
+			continue
+		var w := wells_arr[i] as Dictionary
+		var ch := int(w.get("choke_pct", 0))
+		var psi := float(w.get("pressure_psi", 1800.0))
+		var bopd := float(w.get("output_bopd", 0.0))
+		var wst := str(w.get("status", "ONLINE"))
+		var wcol := Color(0.46, 0.98, 0.72)
+		if wst == "OVERPRESSURE" or psi >= 3000.0:
+			wcol = Color(1.0, 0.38, 0.30)
+		elif wst == "SHUT_IN" or ch <= 0 or esd_on or evac_on:
+			wcol = Color(0.64, 0.74, 0.82)
+		elif psi >= 2750.0:
+			wcol = Color(1.0, 0.82, 0.30)
+		_oil_well_cell_lbls[i].text = "%d%% · %s b/d · %s PSI" % [ch, _fmt_oil_int_comma(roundi(bopd)), _fmt_oil_int_comma(roundi(psi))]
+		_oil_well_cell_lbls[i].add_theme_color_override("font_color", wcol)
 
 
 func _refresh_civic_tab() -> void:
@@ -3496,7 +4092,7 @@ func _refresh_civic_tab() -> void:
 			s_row.add_child(b_storm)
 		else:
 			var b_boats := _make_btn(
-				("Đã gọi 6 tàu cá vào Âu Tàu" if IslandLifeEvents.storm_prep_boats else "1. Gọi 6 tàu cá vào Âu Tàu"),
+				("Đã gọi 4 tàu cá vào Âu Tàu" if IslandLifeEvents.storm_prep_boats else "1. Gọi 4 tàu cá vào Âu Tàu"),
 				Vector2(220, 44),
 				_style_btn_active if IslandLifeEvents.storm_prep_boats else _style_btn_gold,
 				Color(0.95, 0.99, 1.0),
@@ -3527,6 +4123,18 @@ func _refresh_civic_tab() -> void:
 			)
 			b_resc.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("rescue_standby"))
 			s_row.add_child(b_resc)
+
+			var rig_evac_done: bool = bool(IslandLifeEvents.get("storm_prep_rig_evac"))
+			var b_rig_evac := _make_btn(
+				("Đã sơ tán & khóa ESD Giàn ĐẠI HÙNG-TS" if rig_evac_done else "4. Sơ tán & Khóa ESD Giàn ĐẠI HÙNG-TS"),
+				Vector2(275, 44),
+				_style_btn_active if rig_evac_done else _style_btn_gold,
+				Color(0.95, 0.99, 1.0),
+				"check" if rig_evac_done else "fuel",
+				Color(0.45, 0.98, 0.68) if rig_evac_done else Color(1.0, 0.90, 0.45)
+			)
+			b_rig_evac.pressed.connect(func() -> void: IslandLifeEvents.issue_storm_prep_action("evacuate_oil_rig"))
+			s_row.add_child(b_rig_evac)
 
 		# ======================================================================
 		# SECTION 2: HQ-561 MAINLAND GIFTS & LETTERS CHAIN (4 PARCELS)
@@ -4281,6 +4889,7 @@ func _make_bda_cell(parent: GridContainer, caption: String, init_val: String, va
 	var val := Label.new()
 	val.text = init_val
 	val.clip_text = true
+	val.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	val.add_theme_font_size_override("font_size", 14)
 	val.add_theme_color_override("font_color", val_col)
 	vb.add_child(val)
@@ -4538,7 +5147,7 @@ func _sync_approval_filter_buttons() -> void:
 		if is_sel:
 			if str(fid) == "urgent":
 				st = _style_btn_compact_danger
-			elif str(fid) == "personnel" or str(fid) == "logistics":
+			elif str(fid) == "personnel" or str(fid) == "logistics" or str(fid) == "oil_gas":
 				st = _style_btn_compact_gold
 			elif str(fid) == "military":
 				st = _style_btn_compact_cyan
@@ -4554,10 +5163,17 @@ func _dossier_matches_filter(d: Dictionary, filter_id: String) -> bool:
 	if filter_id == "all":
 		return true
 	var is_urg := bool(d.get("urgent", false)) or int(d.get("tier", 2)) == 1
-	if filter_id == "urgent":
-		return is_urg
 	var cat := str(d.get("category", "")).to_lower()
 	var did := str(d.get("id", "")).to_lower()
+	var meta_v: Variant = d.get("meta")
+	var meta: Dictionary = meta_v as Dictionary if meta_v is Dictionary else {}
+	var ttype := str(meta.get("track_type", meta.get("ttype", d.get("ttype", "")))).to_upper()
+	var is_rig_urgent := (
+		did in ["urgent_oil_blowout", "urgent_oil_medevac", "urgent_storm_rig_evac"]
+		or (did == "urgent_c4isr" and ttype == "BOGEY-RIG")
+	)
+	if filter_id == "urgent":
+		return is_urg or is_rig_urgent
 	match filter_id:
 		"personnel":
 			return cat == "personnel"
@@ -4567,6 +5183,8 @@ func _dossier_matches_filter(d: Dictionary, filter_id: String) -> bool:
 			return cat in ["c4isr", "defense"] or did in ["urgent_storm_brace_roofs", "urgent_storm_rescue_standby"]
 		"civic":
 			return cat in ["medevac", "storm", "rescue", "clinic", "berth", "fishing_lock"]
+		"oil_gas":
+			return cat in ["oil_gas", "offshore_energy", "fso_offload", "rig_emergency"] or is_rig_urgent
 	return true
 
 
@@ -4576,6 +5194,7 @@ func _resolve_dossier_gps_target(d: Dictionary) -> Dictionary:
 	var did := str(d.get("id", ""))
 	var cat := str(d.get("category", "")).to_lower()
 	var kind := str(meta.get("kind", cat)).to_lower()
+	var ttype := str(meta.get("track_type", meta.get("ttype", d.get("ttype", "")))).to_upper()
 
 	if meta.has("pos") and meta["pos"] is Vector3:
 		return {
@@ -4606,7 +5225,15 @@ func _resolve_dossier_gps_target(d: Dictionary) -> Dictionary:
 		"urgent_medevac":
 			return {"has_pos": true, "pos": Vector3(76.0, 2.65, -242.0), "label": "Nhà Ga Hàng Không · MEDEVAC C-295M", "icon": "sos"}
 		"urgent_c4isr":
+			if ttype == "BOGEY-RIG":
+				return {"has_pos": true, "pos": Vector3(220.0, 24.50, 2620.0), "label": "Giàn Khoan ĐẠI HÙNG-TS · Báo Động BOGEY-RIG", "icon": "radar"}
 			return {"has_pos": true, "pos": Vector3(-20.0, 2.65, -361.0), "label": "Hầm Chỉ Huy Cảnh Báo Sớm AEW&C (P5)", "icon": "radar"}
+		"urgent_oil_blowout":
+			return {"has_pos": true, "pos": Vector3(220.0, 24.50, 2620.0), "label": "Giàn Khoan ĐẠI HÙNG-TS · Sự Cố Quá Áp BOP", "icon": "warning"}
+		"urgent_oil_medevac":
+			return {"has_pos": true, "pos": Vector3(220.0, 24.50, 2620.0), "label": "Giàn Khoan ĐẠI HÙNG-TS · Cấp Cứu Kỹ Sư", "icon": "sos"}
+		"urgent_storm_rig_evac":
+			return {"has_pos": true, "pos": Vector3(220.0, 24.50, 2620.0), "label": "Giàn Khoan ĐẠI HÙNG-TS · Sơ Tán Bão", "icon": "storm"}
 		"urgent_storm_shelter_boats":
 			return {"has_pos": true, "pos": Vector3(-174.0, 2.80, -120.2), "label": "Âu Tàu Ngư Dân Tránh Bão", "icon": "storm"}
 		"urgent_storm_brace_roofs":
@@ -4627,6 +5254,12 @@ func _resolve_dossier_gps_target(d: Dictionary) -> Dictionary:
 			return {"has_pos": true, "pos": Vector3(-134.8, 2.62, -168.0), "label": "Trạm Y Tế Quân Dân Y", "icon": "clinic"}
 		"infra_maintenance", "infra":
 			return {"has_pos": true, "pos": Vector3(216.0, 2.65, -130.6), "label": "Hải Đăng Trường Sa 30m", "icon": "lighthouse"}
+		"oil_hq", "oil_gas", "oil_fuel_subsidy_transfer":
+			return {"has_pos": true, "pos": Vector3(120.0, 2.40, -215.0), "label": "Trụ Sở Điều Hành Dầu Khí Biển Đông", "icon": "fuel"}
+		"oil_rig", "offshore_energy", "rig_emergency", "oil_rig_crew_rotation", "oil_bop_maintenance":
+			return {"has_pos": true, "pos": Vector3(220.0, 24.50, 2620.0), "label": "Giàn Khoan ĐẠI HÙNG-TS", "icon": "fuel"}
+		"fso_tanker", "fso_offload", "oil_fso_export_clearance":
+			return {"has_pos": true, "pos": Vector3(550.0, 0.0, 2710.0), "label": "Tàu FSO Trường Sa-01", "icon": "ship"}
 
 	return {"has_pos": false}
 
@@ -5055,7 +5688,13 @@ func select_tab(idx: int) -> void:
 				_refresh_personnel_tab()
 			else:
 				_refresh_command_tab()
-		2: _refresh_civic_tab()
+		2:
+			_oil_refresh_accum = 0.0
+			_sync_civic_mode_visuals()
+			if _civic_mode == "oil_gas":
+				_refresh_oil_gas_subpage()
+			else:
+				_refresh_civic_tab()
 		3: _refresh_profile_tab()
 		4: _refresh_settings_tab()
 		5:
@@ -5095,6 +5734,11 @@ func _process(delta: float) -> void:
 		if _cmd_refresh_accum >= 1.0:
 			_cmd_refresh_accum = 0.0
 			_refresh_command_tab()
+	elif _active_tab == 2 and _civic_mode == "oil_gas":
+		_oil_refresh_accum += delta
+		if _oil_refresh_accum >= 1.0:
+			_oil_refresh_accum = 0.0
+			_refresh_oil_gas_subpage()
 	elif _active_tab == 3 and not _pending_thumb_loads.is_empty():
 		var item: Dictionary = _pending_thumb_loads.pop_front()
 		var fpath: String = str(item.get("path", ""))
@@ -5298,6 +5942,20 @@ func _apply_safe_area() -> void:
 	if _btn_cmd_mode_personnel != null:
 		_btn_cmd_mode_personnel.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
 		_btn_cmd_mode_personnel.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+	if _civic_mode_bar != null:
+		_civic_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
+	if _btn_civic_mode_life != null:
+		_btn_civic_mode_life.text = "Dân Vận" if ultra_compact else "Dân Vận & Đời Sống"
+		_btn_civic_mode_life.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+		_btn_civic_mode_life.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+	if _btn_civic_mode_oil != null:
+		_btn_civic_mode_oil.text = "Dầu Khí" if ultra_compact else "Dầu Khí Biển Đông"
+		_btn_civic_mode_oil.custom_minimum_size = Vector2(0, 36 if ultra_compact else 40)
+		_btn_civic_mode_oil.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+	if _oil_kpi_grid != null:
+		_oil_kpi_grid.columns = 2 if ultra_compact else 3
+	if _oil_wells_grid != null:
+		_oil_wells_grid.columns = 2 if ultra_compact else 3
 	for puid in _personnel_unit_btns.keys():
 		var pub := _personnel_unit_btns[puid] as Button
 		if pub != null:

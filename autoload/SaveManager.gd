@@ -1,20 +1,21 @@
 extends Node
 
-## Wave 6 Comprehensive JSON Save/Load Manager (Autoload: SaveManager)
+## Wave 6 / V8.4.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v8)
 ## Saves and restores complete island world state at `user://truongsa_save.json`:
 ## - Clock, Day, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
-## - Player exterior position & yaw (safe even if saved indoors!)
-## - CommanderJeep UAZ-469 position & yaw
-## - Fleet & Vessels: SSN-189 (pos/yaw/depth/autopilot), CQ-01, HQ-561, EC-225 Pad (safely ignores legacy V3 hq015_* keys!)
+## - Player exterior position & yaw (safe even if saved indoors or on Oil Rig DAI HUNG-TS!)
+## - CommanderJeep UAZ-469 & KamAZ-65224 position & yaw
+## - Fleet & Vessels: SSN-189, CQ-01, HQ-561, CSB-8002, HQ-179, EC-225 Pad (0/1/2), PSV Truong Sa-09
+## - OilGasManager offshore oil & gas state (6 wells, FSO cargo, energy fund, ESD/blowout, exports)
 ## - IslandCommandManager garrison orders & civic tasks
-## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, 32-entry Nhật Ký Thủ Trưởng)
+## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, Nhật Ký Thủ Trưởng)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
 
 signal save_completed(ok: bool, reason: String)
 signal load_completed(ok: bool)
 
 const SAVE_PATH: String = "user://truongsa_save.json"
-const SAVE_SCHEMA_VERSION: int = 7
+const SAVE_SCHEMA_VERSION: int = 8
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -35,6 +36,9 @@ var _living_ai: Node = null
 var _marine_base: Node = null
 var _fleet_cmd_mgr: Node = null
 var _exercise_director: Node = null
+var _oil_rig: Node = null
+var _fso_tanker: Node = null
+var _psv_vessel: Node = null
 var last_loaded_active_vehicle: String = ""
 
 
@@ -55,6 +59,9 @@ func _exit_tree() -> void:
 	_marine_base = null
 	_fleet_cmd_mgr = null
 	_exercise_director = null
+	_oil_rig = null
+	_fso_tanker = null
+	_psv_vessel = null
 
 
 func register_world_refs(
@@ -121,6 +128,24 @@ func register_hq179_refs(hq179: Node, hq179_boat: Node = null) -> void:
 func register_wave6_fleet_refs(fleet_cmd_mgr: Node, exercise_director: Node) -> void:
 	_fleet_cmd_mgr = fleet_cmd_mgr
 	_exercise_director = exercise_director
+
+
+func register_oil_gas_refs(rig: Node, fso: Node = null, psv: Node = null) -> void:
+	_oil_rig = rig
+	_fso_tanker = fso
+	_psv_vessel = psv
+
+
+func _resolve_psv_node() -> Node:
+	if _psv_vessel != null and is_instance_valid(_psv_vessel):
+		return _psv_vessel
+	var tree := get_tree()
+	if tree != null:
+		var psv := tree.get_first_node_in_group("psv_supply_vessel")
+		if psv != null and is_instance_valid(psv):
+			_psv_vessel = psv
+			return _psv_vessel
+	return null
 
 
 func _cleanup_active_exercise_and_fleet() -> void:
@@ -258,8 +283,16 @@ func save_game(reason: String = "manual") -> bool:
 		p_pos = Vector3(106.0, 3.05, -7.5)
 		p_yaw = PI
 	elif is_instance_valid(_helicopter) and _helicopter.has_method("is_player_controlling") and bool(_helicopter.call("is_player_controlling")):
-		p_pos = Vector3(128.0, 2.85, -252.0)
-		p_yaw = 0.0
+		var heli_pad := int(_helicopter.get("_current_pad"))
+		if heli_pad == 2:
+			p_pos = Vector3(226.5, 24.58, 2606.0)
+			p_yaw = 0.0
+		elif heli_pad == 1:
+			p_pos = Vector3(1561.0, 17.58, 1320.5)
+			p_yaw = 0.0
+		else:
+			p_pos = Vector3(128.0, 2.85, -252.0)
+			p_yaw = 0.0
 	elif is_instance_valid(_jeep) and (
 		(_jeep.has_method("is_player_controlling") and bool(_jeep.call("is_player_controlling")))
 		or (_jeep.has_method("is_chauffeur_mode") and bool(_jeep.call("is_chauffeur_mode")))
@@ -389,6 +422,11 @@ func save_game(reason: String = "manual") -> bool:
 		var hq179_boat_st: Variant = _hq179_boat.call("export_save_dict")
 		if hq179_boat_st is Dictionary:
 			vessels_dict["hq179_boat"] = hq179_boat_st
+	var psv_save := _resolve_psv_node()
+	if is_instance_valid(psv_save) and psv_save.has_method("export_save_dict"):
+		var psv_st: Variant = psv_save.call("export_save_dict")
+		if psv_st is Dictionary:
+			vessels_dict["psv_supply"] = psv_st
 
 	var cmd_mgr_dict: Dictionary = {}
 	if IslandCommandManager != null and IslandCommandManager.has_method("serialize_state"):
@@ -459,6 +497,7 @@ func save_game(reason: String = "manual") -> bool:
 		"jeep": jeep_dict,
 		"kamaz": kamaz_dict,
 		"vessels": vessels_dict,
+		"oil_gas": OilGasManager.serialize_state() if (OilGasManager != null and OilGasManager.has_method("serialize_state")) else {},
 		"command_mgr": cmd_mgr_dict,
 		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
 	}
@@ -769,12 +808,27 @@ func load_game() -> bool:
 				_surface_fleet.call("restore_fleet_save_state", sf)
 			_surface_fleet.set("_hq561_urgent_timer", float(sf.get("hq561_urgent", 0.0)))
 
-		if is_instance_valid(_helicopter) and vd.has("ec225_pad"):
-			var pad_i := int(vd.get("ec225_pad", 0))
-			_helicopter.set("_current_pad", pad_i)
-			_helicopter.global_position = HelicopterEC225.PAD_DK1 if pad_i == 1 else HelicopterEC225.PAD_TRUONG_SA
-	elif is_instance_valid(_cq_boat) and _cq_boat.has_method("restore_save_state"):
-		_cq_boat.call("restore_save_state", {})
+		if is_instance_valid(_helicopter):
+			var pad_i := clampi(int(vd.get("ec225_pad", 0)), 0, 2) if vd.has("ec225_pad") else 0
+			if _helicopter.has_method("restore_to_pad"):
+				_helicopter.call("restore_to_pad", pad_i)
+			else:
+				_helicopter.set("_current_pad", pad_i)
+				if pad_i == 2:
+					_helicopter.global_position = Vector3(220.0, 24.50, 2600.0)
+				elif pad_i == 1:
+					_helicopter.global_position = HelicopterEC225.PAD_DK1
+				else:
+					_helicopter.global_position = HelicopterEC225.PAD_TRUONG_SA
+	else:
+		if is_instance_valid(_cq_boat) and _cq_boat.has_method("restore_save_state"):
+			_cq_boat.call("restore_save_state", {})
+		if is_instance_valid(_helicopter):
+			if _helicopter.has_method("restore_to_pad"):
+				_helicopter.call("restore_to_pad", 0)
+			else:
+				_helicopter.set("_current_pad", 0)
+				_helicopter.global_position = HelicopterEC225.PAD_TRUONG_SA
 
 	if is_instance_valid(_fishing_town) and _fishing_town.has_method("reset_fleet_for_session"):
 		_fishing_town.call("reset_fleet_for_session")
@@ -892,6 +946,28 @@ func load_game() -> bool:
 	var le_v: Variant = d.get("life_events")
 	if IslandLifeEvents != null:
 		IslandLifeEvents.import_save_dict(le_v as Dictionary if le_v is Dictionary else {})
+
+	# 7. OilGasManager & PSVSupplyVessel (V8.4.0 Schema v8 — 100% backwards-compatible with v1-v7 saves!)
+	var og_v: Variant = d.get("oil_gas")
+	if OilGasManager != null:
+		if og_v is Dictionary and not (og_v as Dictionary).is_empty():
+			if OilGasManager.has_method("deserialize_state"):
+				OilGasManager.call("deserialize_state", og_v as Dictionary)
+		elif OilGasManager.has_method("reset_for_new_game"):
+			OilGasManager.call("reset_for_new_game")
+
+	var psv_load := _resolve_psv_node()
+	if is_instance_valid(psv_load) and psv_load.has_method("import_save_dict"):
+		var psv_data: Dictionary = {}
+		if vv is Dictionary and (vv as Dictionary).get("psv_supply") is Dictionary:
+			psv_data = (vv as Dictionary)["psv_supply"] as Dictionary
+		elif d.get("vehicles") is Dictionary and (d["vehicles"] as Dictionary).get("psv_supply") is Dictionary:
+			psv_data = (d["vehicles"] as Dictionary)["psv_supply"] as Dictionary
+		elif d.get("psv_supply") is Dictionary:
+			psv_data = d["psv_supply"] as Dictionary
+		if psv_data.is_empty():
+			psv_data = {"state": "BERT_PORT"}
+		psv_load.call("import_save_dict", psv_data)
 
 	_gameplay_started = true
 	load_completed.emit(true)
@@ -1040,6 +1116,10 @@ func _is_trapped_in_dry_core_for_swim(raw_pos: Vector3) -> bool:
 	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 20.0 or p2.distance_to(Vector2(1555.0, 1285.0)) <= 13.0:
 		return true
 
+	# Offshore Oil Rig DAI HUNG-TS steel jacket piling footprint
+	if absf(wx - 220.0) <= 18.0 and absf(wz - 2620.0) <= 15.0:
+		return true
+
 	return false
 
 
@@ -1047,6 +1127,8 @@ func _nearest_safe_harbor_pier(raw_pos: Vector3) -> Vector3:
 	if not is_finite(raw_pos.x) or not is_finite(raw_pos.z):
 		return Vector3(118.0, 2.95, -118.5)
 	var p2 := Vector2(raw_pos.x, raw_pos.z)
+	if p2.distance_to(Vector2(220.0, 2620.0)) <= 240.0:
+		return Vector3(203.2, 3.35, 2620.0)
 	if p2.distance_to(Vector2(1555.0, 1315.0)) <= 180.0:
 		return Vector3(1555.0, 12.15, 1322.5)
 	if p2.distance_to(Vector2(433.0, 65.0)) <= 130.0:
@@ -1080,6 +1162,10 @@ func _resolve_safe_exterior_pos(raw_pos: Vector3, is_swimming: bool = false) -> 
 	# 1. Valid DK1/15 boat-landing, stairs, working deck, helipad & Block-B position ([M11] y >= 2.8m!)
 	var dk1_dist := p2.distance_to(Vector2(1555.0, 1300.0))
 	if dk1_dist <= 56.0 and raw_pos.y >= 2.8 and raw_pos.y <= 24.0:
+		return raw_pos
+
+	# 1B. Valid Offshore Oil Rig DAI HUNG-TS decks (Boat Landing Y=3.2m, Production Y=12m, Main/CCR Y=18m, North Helideck Y=24.5m)
+	if raw_pos.distance_to(Vector3(220.0, raw_pos.y, 2620.0)) <= 64.0 and raw_pos.y >= 2.8 and raw_pos.y <= 32.0:
 		return raw_pos
 
 	# 2. Valid Truong Sa Lon island plateau

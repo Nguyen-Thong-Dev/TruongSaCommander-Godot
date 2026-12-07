@@ -38,11 +38,16 @@ const BERTH_YAW: float = PI  # Local -Z (bow) points South (+Z) straight out to 
 const PIER_INTERACT_POS := Vector3(224.2, 2.85, 58.0)
 const PIER_EXIT_POS := Vector3(224.8, 2.95, 56.2)
 const DK1_CENTER := Vector2(1555.0, 1315.0)
+const OIL_RIG_CENTER := Vector2(220.0, 2620.0)
+const FSO_CENTER := Vector2(550.0, 2710.0)
+const FSO_SPM_CENTER := Vector2(475.0, 2690.0)
 const RESCUE_BOAT_XZ := Vector2(-480.0, 140.0)
 const DRAFT_M: float = 3.4
 const HALF_BEAM_M: float = 6.25
 const OVERBOARD_SIDE_OFFSET: float = HALF_BEAM_M + 2.8
 const DK1_WEST_LANDING := Vector3(1540.4, 3.35, 1317.5)
+const OIL_RIG_BOAT_LANDING := Vector3(203.2, 3.35, 2620.0)
+const OIL_RIG_LANDING_XZ := Vector2(203.2, 2620.0)
 const SONG_TU_TAY_PIER_EXIT := Vector3(-720.0, 3.05, -1586.0)
 const SONG_TU_TAY_APPROACH_XZ := Vector2(-712.2, -1584.0)
 const SINH_TON_PIER_EXIT := Vector3(1320.0, 3.05, 395.0)
@@ -185,6 +190,8 @@ var _audio_mgr: Node = null
 var _life_events: Node = null
 var _hud_ref: Node = null
 var _player_ref: Node3D = null
+var _cached_psv: Node3D = null
+var _psv_lookup_t: float = 0.0
 var _sar_heli: CSBSarHeli = null
 var _cached_missile_sim: Node = null
 var _cached_exercise_dir: Node = null
@@ -489,6 +496,7 @@ func _exit_tree() -> void:
 	_splash_pool.clear()
 	_model_root = null
 	_bridge_interior_mi = null
+	_cached_psv = null
 	_bridge_controls_group = null
 	_lower_interior_group = null
 	_deck_crew_group = null
@@ -2222,11 +2230,50 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 	if dk_dist < 52.0 and dk_dist > 0.001:
 		p = DK1_CENTER + (dk_rel / dk_dist) * 52.0
 
+	# Oil Rig Dai Hung-TS steel jacket pilings (r = 52.0m), FSO Truong Sa-01 (r = 66.0m), SPM Buoy (r = 20.0m) & dynamic PSV (r = 34.0m)
+	var rig_rel := p - OIL_RIG_CENTER
+	var rig_dist := rig_rel.length()
+	if rig_dist < 52.0:
+		var rig_n := (rig_rel / rig_dist) if rig_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = OIL_RIG_CENTER + rig_n * 52.0
+	var fso_rel := p - FSO_CENTER
+	var fso_dist := fso_rel.length()
+	if fso_dist < 66.0:
+		var fso_n := (fso_rel / fso_dist) if fso_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = FSO_CENTER + fso_n * 66.0
+	var spm_rel := p - FSO_SPM_CENTER
+	var spm_dist := spm_rel.length()
+	if spm_dist < 20.0:
+		var spm_n := (spm_rel / spm_dist) if spm_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = FSO_SPM_CENTER + spm_n * 20.0
+	var psv_xz := _get_psv_xz()
+	if is_finite(psv_xz.x):
+		var psv_rel := p - psv_xz
+		var psv_dist := psv_rel.length()
+		if psv_dist < 34.0:
+			var psv_n := (psv_rel / psv_dist) if psv_dist > 0.001 else Vector2(-1.0, 0.0)
+			p = psv_xz + psv_n * 34.0
+
 	# World outer patrol radius (Wave 2 13.6 km ocean envelope)
 	var r := p.length()
 	if r > 6800.0:
 		p = p * (6800.0 / r)
 	return p
+
+
+func _get_psv_xz() -> Vector2:
+	if _cached_psv == null or not is_instance_valid(_cached_psv):
+		_psv_lookup_t -= 0.0167
+		if _psv_lookup_t <= 0.0:
+			_psv_lookup_t = 1.5
+			var tree := get_tree()
+			if tree != null:
+				var node := tree.get_first_node_in_group("psv_supply_vessel")
+				if node is Node3D:
+					_cached_psv = node as Node3D
+	if _cached_psv != null and is_instance_valid(_cached_psv):
+		return Vector2(_cached_psv.global_position.x, _cached_psv.global_position.z)
+	return Vector2(INF, INF)
 
 
 func _push_out_ellipse(p: Vector2, ic: Vector2, irx: float, irz: float) -> Vector2:
@@ -4178,10 +4225,22 @@ func get_interact_radius() -> float:
 	return 18.0
 
 
+func _is_oil_rig_boat_landing_transfer(world_pos: Vector3) -> bool:
+	if world_pos.y < 1.2 or world_pos.y > 6.5:
+		return false
+	if Vector2(world_pos.x, world_pos.z).distance_squared_to(OIL_RIG_LANDING_XZ) > 10.0 * 10.0:
+		return false
+	var pos2 := Vector2(global_position.x, global_position.z)
+	var bow_xz := pos2 + Vector2(-sin(_yaw), -cos(_yaw)) * 32.0
+	return pos2.distance_to(OIL_RIG_LANDING_XZ) <= 54.0 or bow_xz.distance_to(OIL_RIG_LANDING_XZ) <= 42.0
+
+
 ## [H5] Hull-box boarding check: Finger Pier 3 gangway OR anywhere alongside the 90m Damen OPV hull (including swimmers)!
 func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
 	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
 	if dist_berth < 26.0 and world_pos.distance_squared_to(PIER_INTERACT_POS) <= 18.0 * 18.0:
+		return true
+	if _is_oil_rig_boat_landing_transfer(world_pos):
 		return true
 	var local_p := to_local(world_pos)
 	if absf(local_p.x) <= 14.5 and absf(local_p.z) <= 44.0 and local_p.y >= -8.0 and local_p.y <= 18.0:
@@ -4193,6 +4252,8 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
 	if dist_berth < 26.0 and world_pos.distance_squared_to(PIER_INTERACT_POS) <= 18.0 * 18.0:
 		return minf(world_pos.distance_squared_to(PIER_INTERACT_POS), 2.0)
+	if _is_oil_rig_boat_landing_transfer(world_pos):
+		return 16.0
 	var local_p := to_local(world_pos)
 	if absf(local_p.x) <= 14.5 and absf(local_p.z) <= 44.0 and local_p.y >= -8.0 and local_p.y <= 18.0:
 		return 1.8
@@ -4317,6 +4378,10 @@ func _find_smart_disembark_position() -> Vector3:
 	# 2. DK1/15 West Boat Landing (< 22m)
 	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0:
 		return DK1_WEST_LANDING
+
+	# 2b. Oil Rig Dai Hung-TS West Boat Landing (< 54m midship or < 42m bow clears 52m push-out!)
+	if pos2.distance_to(OIL_RIG_LANDING_XZ) < 54.0 or bow_xz.distance_to(OIL_RIG_LANDING_XZ) < 42.0:
+		return OIL_RIG_BOAT_LANDING
 
 	# 3. Truong Sa Harbor Piers (< 22m)
 	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 22.0:
@@ -5127,10 +5192,11 @@ func _execute_onboard_interact() -> void:
 			var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
 			var hdg: int = int(round(fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0))) % 360
 			var dk1_nm: float = pos2.distance_to(DK1_CENTER) / 1852.0
+			var rig_nm: float = pos2.distance_to(OIL_RIG_CENTER) / 1852.0
 			var kts: float = absf(_speed_mps) * MPS_TO_KNOTS
 			vessel_announcement.emit(
-				"[HẢI ĐỒ IBS] CSB 8002 | Tọa độ (%.0f, %.0f) · Hướng %03d° · %.1f kt | Cách DK1/15: %.2f hải lý" % [
-					pos2.x, pos2.y, hdg, kts, dk1_nm
+				"[HẢI ĐỒ IBS] CSB 8002 | Tọa độ (%.0f, %.0f) · Hướng %03d° · %.1f kt | DK1/15: %.2f HL · Đại Hùng-TS: %.2f HL" % [
+					pos2.x, pos2.y, hdg, kts, dk1_nm, rig_nm
 				]
 			)
 			if _hud_ref != null and is_instance_valid(_hud_ref) and _hud_ref.has_signal("tablet_requested"):

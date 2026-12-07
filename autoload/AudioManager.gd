@@ -106,6 +106,8 @@ var _wav_family_affection_chime: AudioStreamWAV = null
 var _wav_promotion_fanfare: AudioStreamWAV = null
 var _wav_cctv_switch: AudioStreamWAV = null
 var _wav_sleep_night_crickets: AudioStreamWAV = null
+var _wav_oil_esd_alarm: AudioStreamWAV = null
+var _wav_oil_valve_click: AudioStreamWAV = null
 
 # Lazy 5-Movement Heroic Symphonic Soundtrack & Cinematic Stingers (0 MB at startup, 0 MB after stop!)
 var _cinematic_wavs: Array[AudioStreamWAV] = [null, null, null, null, null]
@@ -165,6 +167,7 @@ var _sub_ref: Node = null
 
 var _guitar_boost_timer: float = 0.0
 var _last_siren_msec: int = -10000
+var _last_oil_esd_msec: int = -10000
 var _step_rng := RandomNumberGenerator.new()
 var _amb_rng := RandomNumberGenerator.new()
 var _is_headless: bool = false
@@ -287,6 +290,8 @@ func _exit_tree() -> void:
 	_wav_promotion_fanfare = null
 	_wav_cctv_switch = null
 	_wav_sleep_night_crickets = null
+	_wav_oil_esd_alarm = null
+	_wav_oil_valve_click = null
 	_ship_interior_active = false
 	_ship_interior_zone = "ops"
 
@@ -437,6 +442,8 @@ func _synthesize_all_streams() -> void:
 	_wav_promotion_fanfare = _gen_promotion_fanfare_wav()
 	_wav_cctv_switch = _gen_cctv_switch_wav()
 	_wav_sleep_night_crickets = _gen_sleep_night_crickets_wav()
+	_wav_oil_esd_alarm = _gen_oil_esd_alarm_wav(1.30)
+	_wav_oil_valve_click = _gen_oil_valve_click_wav(0.18)
 
 
 func _start_ambient_loops() -> void:
@@ -607,7 +614,7 @@ func _resolve_indoor_profile(bldg_id: String) -> String:
 	match bldg_id:
 		"submarine_interior":
 			return "sub"
-		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "air_terminal", "aewc_bunker", "marine_barracks", "uav_ops", "bastion_ops", "s400_ops_nw", "s400_ops_ne":
+		"hq_command", "commander_office", "radar_ops", "meteo_station", "mainland_terminal", "air_terminal", "aewc_bunker", "marine_barracks", "uav_ops", "bastion_ops", "s400_ops_nw", "s400_ops_ne", "oil_gas_hq":
 			return "ops"
 		"town_cafe", "seafood_house":
 			return "cafe"
@@ -1200,6 +1207,22 @@ func play_sleep_night_crickets() -> void:
 	if _wav_sleep_night_crickets == null or _is_headless:
 		return
 	_play_cue(_wav_sleep_night_crickets, -12.0, true, 1.0)
+
+
+func play_oil_esd_alarm() -> void:
+	if _wav_oil_esd_alarm == null or _is_headless:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _last_oil_esd_msec < 450:
+		return
+	_last_oil_esd_msec = now
+	_play_cue(_wav_oil_esd_alarm, -5.0, false, 1.0)
+
+
+func play_oil_valve_click() -> void:
+	if _wav_oil_valve_click == null or _is_headless:
+		return
+	_play_cue(_wav_oil_valve_click, -8.5, true, _step_rng.randf_range(0.96, 1.04))
 
 
 # ==============================================================================
@@ -4698,5 +4721,105 @@ func _gen_sleep_night_crickets_wav() -> AudioStreamWAV:
 		var lullaby := (sin(TAU * 261.63 * t) * 0.12 + sin(TAU * 392.00 * t) * 0.09) * exp(-t * 0.75)
 
 		out[i] = clampf((cr_a + cr_b + breeze_lp * 0.36 + lullaby) * macro_env, -0.78, 0.78)
+
+	return _pack_pcm_wav(out, false)
+
+
+# ==============================================================================
+# V8.4.0 OFFSHORE OIL & GAS PROCEDURAL CUES (ESD KLAXON & CHOKE VALVE LATCH)
+# ==============================================================================
+func _gen_oil_esd_alarm_wav(duration: float = 1.30) -> AudioStreamWAV:
+	# Distinct industrial dual-tone offshore Emergency Shut-Down (ESD) klaxon (22050 Hz mono PCM)
+	var n := int(duration * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var ph1 := 0.0
+	var ph2 := 0.0
+	var ph_sub := 0.0
+	var lp := 0.0
+
+	# 3 urgent offshore platform ESD klaxon pulses across 1.30s
+	var pulses: Array[Vector2] = [
+		Vector2(0.00, 0.34),
+		Vector2(0.44, 0.34),
+		Vector2(0.88, 0.36),
+	]
+
+	for i in range(n):
+		var t := float(i) * dt
+		var tail_fade := clampf((duration - t) / 0.06, 0.0, 1.0)
+		var pulse_env := 0.0
+		var shift := 0.0
+		for pi in range(pulses.size()):
+			var p := pulses[pi]
+			var lt := t - p.x
+			if lt >= 0.0 and lt < p.y:
+				var u := lt / p.y
+				var att := minf(lt / 0.010, 1.0)
+				var rel := minf((p.y - lt) / 0.028, 1.0)
+				pulse_env = maxf(pulse_env, att * rel)
+				# Slight industrial pneumatic horn pitch-step mid-pulse
+				shift = 1.0 if u > 0.42 else 0.0
+				break
+
+		var f1 := 615.0 + 48.0 * shift + 4.0 * sin(TAU * 14.0 * t)
+		var f2 := 822.0 + 62.0 * shift
+		ph1 += TAU * f1 * dt
+		ph2 += TAU * f2 * dt
+		ph_sub += TAU * 308.0 * dt
+
+		var horn_a := sin(ph1) * 0.44 + sin(ph1 * 2.0) * 0.24 + sin(ph1 * 3.0) * 0.14
+		var horn_b := sin(ph2) * 0.38 + sin(ph2 * 2.0) * 0.18 + sin(ph2 * 3.0) * 0.10
+		var body := sin(ph_sub) * 0.16
+		var raw := (horn_a + horn_b + body) * pulse_env
+		# Subtle metallic rig deck resonance tail between bursts
+		lp += (raw - lp) * 0.18
+		var mix := raw * 0.78 + lp * 0.22
+		out[i] = clampf(tanh(mix * 1.45) * 0.84 * tail_fade, -0.88, 0.88)
+
+	return _pack_pcm_wav(out, false)
+
+
+func _gen_oil_valve_click_wav(duration: float = 0.18) -> AudioStreamWAV:
+	# Crisp heavy steel choke-valve detent latch click + brief pneumatic release (22050 Hz mono PCM)
+	var n := int(duration * float(SAMPLE_RATE))
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 84002
+	var lp_hi := 0.0
+	var lp_lo := 0.0
+
+	for i in range(n):
+		var t := float(i) * dt
+		var acc := 0.0
+
+		# Stage 1 (0..18ms): Heavy metallic valve detent clack
+		if t < 0.018:
+			var env1 := minf(t / 0.0012, 1.0) * exp(-t * 210.0)
+			var thud := sin(TAU * 285.0 * t) * 0.48 + sin(TAU * 740.0 * t) * 0.28
+			var ping := sin(TAU * 1720.0 * t) * 0.42 + sin(TAU * 3140.0 * t) * 0.26
+			acc += (thud + ping) * env1 * 0.92
+
+		# Stage 2 (22..72ms): Secondary spring latch lock snap
+		if t >= 0.022 and t < 0.072:
+			var lt := t - 0.022
+			var env2 := minf(lt / 0.0015, 1.0) * exp(-lt * 115.0)
+			var snap := sin(TAU * 2260.0 * lt) * 0.48 + sin(TAU * 3680.0 * lt) * 0.28 + sin(TAU * 920.0 * lt) * 0.24
+			acc += snap * env2 * 0.74
+
+		# Stage 3 (12..165ms): Brief band-limited pneumatic bleed hiss
+		if t >= 0.012:
+			var ht := t - 0.012
+			var h_env := minf(ht / 0.006, 1.0) * exp(-ht * 24.0)
+			var w := rng.randf_range(-1.0, 1.0)
+			lp_hi += (w - lp_hi) * 0.64
+			lp_lo += (w - lp_lo) * 0.16
+			acc += (lp_hi - lp_lo) * h_env * 0.34
+
+		var tail_fade := clampf((duration - t) / 0.025, 0.0, 1.0)
+		out[i] = clampf(tanh(acc * 1.15) * 0.85 * tail_fade, -0.88, 0.88)
 
 	return _pack_pcm_wav(out, false)

@@ -1,7 +1,7 @@
 extends Node
 
 ## V8.2.0 — Zero-Emoji Procedural Vector Tactical Navy Icon Atlas (Autoload: UIIcons)
-## Generates & caches ~99 crisp 48x48 anti-aliased RGBA8 maritime/military vector ImageTextures
+## Generates & caches ~100 crisp 48x48 anti-aliased RGBA8 maritime/military vector ImageTextures
 ## so iPhone Metal builds NEVER render missing-glyph tofu boxes. Zero external assets, zero leaks.
 
 const ICON_RES: int = 48
@@ -89,7 +89,7 @@ func make_icon_label(icon_id: String, text: String, font_size: int = 13, color: 
 func resolve_icon_id(raw_id: String) -> String:
 	var k := raw_id.strip_edges().to_lower()
 	match k:
-		"vessel", "ferry", "hq561":
+		"vessel", "ferry", "hq561", "hq179", "flagship", "frigate":
 			return "ship"
 		"sub", "kilo", "ssn189":
 			return "submarine"
@@ -177,6 +177,8 @@ func resolve_icon_id(raw_id: String) -> String:
 			return "promotion"
 		"hug", "affection", "embrace", "family_hug":
 			return "hug"
+		"oil_rig", "rig", "derrick", "oil_gas", "offshore_rig":
+			return "oil_rig"
 		"":
 			return "gps"
 	# Fallback if non-ASCII legacy emoji came from an old save file
@@ -261,6 +263,8 @@ func infer_icon_from_text(msg: String) -> String:
 		return "pagoda"
 	if lo.contains("hải đăng"):
 		return "lighthouse"
+	if lo.contains("giàn khoan") or lo.contains("đại hùng") or lo.contains("dầu khí") or lo.contains("scada"):
+		return "oil_rig"
 	if lo.contains("dk1") or lo.contains("nhà giàn"):
 		return "dk1"
 	if lo.contains("lữ đoàn") or lo.contains("hqđb") or lo.contains("doanh trại"):
@@ -703,6 +707,25 @@ func _draw_icon_geometry(img: Image, id: String) -> void:
 			_aa_line(img, Vector2(31, 13), Vector2(42, 16), 1.5, 0.82)
 			_aa_line(img, Vector2(17, 12), Vector2(6, 9), 1.6, 0.9)
 			_aa_line(img, Vector2(17, 13), Vector2(6, 16), 1.5, 0.82)
+		"oil_rig":
+			# Offshore oil production platform: tapered derrick tower, flare boom, deck & battered jacket legs
+			_aa_rrect(img, 24.0, 28.0, 13.0, 2.4, 1.0, 1.0)
+			_aa_line(img, Vector2(18.5, 26.0), Vector2(22.0, 8.5), 1.6, 1.0)
+			_aa_line(img, Vector2(29.5, 26.0), Vector2(26.0, 8.5), 1.6, 1.0)
+			_aa_rrect(img, 24.0, 8.0, 3.4, 1.4, 0.8, 1.0)
+			_aa_line(img, Vector2(19.6, 22.0), Vector2(27.8, 16.0), 1.0, 0.88)
+			_aa_line(img, Vector2(28.4, 22.0), Vector2(20.2, 16.0), 1.0, 0.88)
+			_aa_line(img, Vector2(20.6, 15.0), Vector2(26.6, 10.8), 0.95, 0.84)
+			_aa_line(img, Vector2(27.4, 15.0), Vector2(21.4, 10.8), 0.95, 0.84)
+			_aa_line(img, Vector2(33.5, 26.0), Vector2(41.5, 17.5), 1.4, 0.94)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(42.5, 11.0), Vector2(44.8, 15.0), Vector2(42.5, 17.2), Vector2(40.2, 15.0),
+			]), 1.0)
+			_aa_line(img, Vector2(14.5, 30.2), Vector2(11.5, 39.8), 1.8, 0.94)
+			_aa_line(img, Vector2(33.5, 30.2), Vector2(36.5, 39.8), 1.8, 0.94)
+			_aa_line(img, Vector2(13.6, 33.0), Vector2(35.2, 38.2), 1.1, 0.78)
+			_aa_line(img, Vector2(34.4, 33.0), Vector2(12.8, 38.2), 1.1, 0.78)
+			_aa_wave(img, 41.0, 6.0, 42.0, 1.5, 1.3, 0.85)
 		"dk1":
 			# Offshore DK1 steel rig on ocean stilts + helipad
 			_aa_rrect(img, 24, 19, 15, 5.0, 1.5, 1.0)

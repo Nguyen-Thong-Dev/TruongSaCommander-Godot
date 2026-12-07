@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scenes/interiors/oil_gas_hq_interior.gd" id="1_oilhq"]
+
+[node name="OilGasHQInterior" type="Node3D"]
+script = ExtResource("1_oilhq")

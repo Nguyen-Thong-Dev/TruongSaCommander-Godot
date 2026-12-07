@@ -5,7 +5,7 @@ extends Node
 ## 2. HQ-571 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 11 Town Families, Fishermen, DK1/15)
 ## 3. 10 Organic Civic Outreach & Civil-Military Aviation Situations ("Sổ Dân Vận", incl. C-295M Airlift & MEDEVAC!)
 ## 4. Relaxing Island Life (Cafe Wonder Clues, Cultural Night Guitar, Pier/Lock Fishing)
-## 5. 32-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4!)
+## 5. 35-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4, incl. 3 Oil & Gas Milestones!)
 
 signal life_event_announced(msg: String)
 signal storm_stage_changed(stage: int, label: String)
@@ -39,6 +39,12 @@ const MEDEVAC_CASES: Array[Dictionary] = [
 	{"patient": "Ngư dân Lê Văn Phước (Tàu cá KH-90156)", "condition": "tai biến giảm áp lặn sâu"},
 ]
 
+const OIL_MEDEVAC_CASES: Array[Dictionary] = [
+	{"patient": "KS. Đặng Văn Khải (Giàn Đại Hùng-TS)", "condition": "chấn thương sàn khoan cần đưa gấp về Bệnh Xá"},
+	{"patient": "KS. Nguyễn Minh Tuấn (Giàn Đại Hùng-TS)", "condition": "bỏng hơi áp suất cao tại tầng công nghệ"},
+	{"patient": "KS. Trần Quang Vũ (Giàn Đại Hùng-TS)", "condition": "ngất do sốc nhiệt buồng tua-bin giàn khoan"},
+]
+
 const STORM_STAGE_NAMES: PackedStringArray = [
 	"Bình yên",
 	"Giai đoạn 1: Trạm Khí Tượng Cảnh Báo Bão!",
@@ -55,7 +61,7 @@ const WONDER_CLUES: PackedStringArray = [
 	"[QUÁN NƯỚC] \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
 ]
 
-## 32-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
+## 35-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
 const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Gia Đình Quốc Thông", "text": "06:45 sáng, Chỉ Huy Trưởng Quốc Thông cùng vợ Phương Anh và hai con Quốc Minh, Minh Anh đứng trên hiên gỗ Nhà Công Vụ nhìn ra tàu ngầm Kilo 636 HQ-182 Hà Nội neo uy nghi giữa nắng vàng Trường Sa."},
 	{"id": "d02", "title": "02. Lễ Chào Cờ Dưới Cột Mốc Chủ Quyền", "text": "Toàn quân dân trang nghiêm chào Quốc kỳ giữa gió biển. Lời thề giữ biển khắc sâu trong tim mỗi người lính đảo."},
@@ -89,6 +95,9 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d30", "title": "30. Kỷ Niệm Chương Chỉ Huy Trưởng Quốc Thông", "text": "Ghi dấu hành trình gắn bó trọn vẹn của Chỉ Huy Trưởng Quốc Thông cùng gia đình Phương Anh, Quốc Minh và Minh Anh nơi đầu sóng ngọn gió — Trường Sa mãi là quê hương thân thương trong trái tim mỗi người Việt Nam!"},
 	{"id": "d31", "title": "31. Cầu Hàng Không C-295M Chở Quà & Báo Xuân Đất Liền", "text": "Cánh quạt đôi C-295M 8901 hạ cánh êm ái xuống Đường băng 09/27 Trường Sa, mang theo nhu yếu phẩm, thuốc men và những số báo xuân ấm áp từ đất liền."},
 	{"id": "d32", "title": "32. Chuyến Bay Cấp Cứu Đường Không MEDEVAC Giữa Trùng Khơi", "text": "Hiệp đồng thần tốc giữa Trạm Y Tế Quân Dân Y, Nhà Ga Hàng Không và kíp bay C-295M 8901 đưa ngư dân gặp nạn về đất liền điều trị kịp thời — mệnh lệnh từ trái tim người lính đảo!"},
+	{"id": "d33", "title": "33. Chuyến Xuất Bán Dầu Thô Đầu Tiên Từ FSO Trường Sa-01", "text": "Lô dầu thô đầu tiên từ Cụm Giàn Đại Hùng-TS qua tàu kho nổi FSO Trường Sa-01 được xuất bán thành công, đóng góp nguồn lực năng lượng và tiếp thêm nhiên liệu ổn định cho toàn đảo Trường Sa Lớn!"},
+	{"id": "d34", "title": "34. Khống Chế Thành Công Sự Cố Áp Suất Giàn Đại Hùng-TS", "text": "Phối hợp chặt chẽ giữa Phòng SCADA, đội kỹ sư HSE và hệ thống van chống phun trào BOP đã kịp thời khống chế áp suất đầu giếng, bảo vệ an toàn tuyệt đối cho Giàn Đại Hùng-TS và môi trường Biển Đông!"},
+	{"id": "d35", "title": "35. Lệnh Khóa ESD & Sơ Tán An Toàn Kíp Kỹ Sư Trước Bão Lớn", "text": "Trước cơn sóng dữ Biển Đông, lệnh khóa khẩn cấp ESD và chuyến bay sơ tán khẩn cấp đưa toàn bộ kỹ sư từ Giàn Đại Hùng-TS về Đảo Trường Sa Lớn an toàn tuyệt đối — tính mạng con người là trên hết!"},
 ]
 
 # --- 4-Stage Tropical Storm State ---
@@ -97,7 +106,19 @@ var storm_timer: float = 0.0
 var storm_prep_boats: bool = false
 var storm_prep_roofs: bool = false
 var storm_prep_rescue: bool = false
+var storm_prep_rig_evac: bool = false
 var storm_completed_count: int = 0
+
+# --- V8.4.0 Offshore Oil Rig Emergencies State ---
+var oil_medevac_active: bool = false
+var oil_medevac_case_title: String = ""
+var oil_medevac_completed_count: int = 0
+var oil_medevac_dispatched: bool = false
+var _oil_medevac_case_idx: int = 0
+var _oil_emergency_cooldown: float = 210.0
+var _oil_emergency_cycle: int = 0
+var _oil_blowout_was_active: bool = false
+var _standalone_rig_evac_rewarded_day: int = -1
 
 # --- HQ-561 4-Parcel Mainland Gift Chain ---
 var gift_chain_active: bool = false
@@ -146,12 +167,49 @@ var _last_gift_pickup_day: int = -1
 func _ready() -> void:
 	if GameState != null and not GameState.wonder_discovered.is_connected(_on_wonder_unlocked):
 		GameState.wonder_discovered.connect(_on_wonder_unlocked)
+	_connect_oil_gas_signals()
 
 
 func _exit_tree() -> void:
 	if GameState != null and GameState.wonder_discovered.is_connected(_on_wonder_unlocked):
 		GameState.wonder_discovered.disconnect(_on_wonder_unlocked)
+	_disconnect_oil_gas_signals()
 	_fishing_town = null
+
+
+func _connect_oil_gas_signals() -> void:
+	if OilGasManager == null:
+		return
+	if OilGasManager.has_signal("fso_export_completed") and not OilGasManager.is_connected("fso_export_completed", _on_fso_export_completed):
+		OilGasManager.connect("fso_export_completed", _on_fso_export_completed)
+	if OilGasManager.has_signal("blowout_alert_changed") and not OilGasManager.is_connected("blowout_alert_changed", _on_blowout_alert_changed):
+		OilGasManager.connect("blowout_alert_changed", _on_blowout_alert_changed)
+
+
+func _disconnect_oil_gas_signals() -> void:
+	if OilGasManager == null:
+		return
+	if OilGasManager.has_signal("fso_export_completed") and OilGasManager.is_connected("fso_export_completed", _on_fso_export_completed):
+		OilGasManager.disconnect("fso_export_completed", _on_fso_export_completed)
+	if OilGasManager.has_signal("blowout_alert_changed") and OilGasManager.is_connected("blowout_alert_changed", _on_blowout_alert_changed):
+		OilGasManager.disconnect("blowout_alert_changed", _on_blowout_alert_changed)
+
+
+func _on_fso_export_completed(bn_vnd: float, total_exports: int) -> void:
+	unlock_diary("d33")
+	life_event_announced.emit("[DẦU KHÍ] FSO Trường Sa-01 hoàn tất chuyến xuất bán dầu thô #%d (+%.1f tỷ VNĐ, +12 Nhiên liệu kho đảo)!" % [total_exports, bn_vnd])
+	life_data_changed.emit()
+
+
+func _on_blowout_alert_changed(active: bool, well_id: String) -> void:
+	if active:
+		_oil_blowout_was_active = true
+		life_event_announced.emit("[CẢNH BÁO DẦU KHÍ] Áp suất đầu giếng %s trên Giàn Đại Hùng-TS vượt ngưỡng nguy hiểm! Mở Tablet -> Chỉ Huy để khóa BOP/ESD hoặc trực tiếp xử lý tại CCR!" % well_id)
+	elif _oil_blowout_was_active:
+		_oil_blowout_was_active = false
+		unlock_diary("d34")
+		life_event_announced.emit("[DẦU KHÍ] Đã khống chế an toàn sự cố áp suất giếng %s trên Giàn Đại Hùng-TS!" % well_id)
+	life_data_changed.emit()
 
 
 func register_fishing_town(node: Node) -> void:
@@ -185,12 +243,31 @@ func _process(delta: float) -> void:
 				start_or_trigger_medevac_event(true)
 
 	if storm_stage == 0:
+		# V8.4.0 Organic Offshore Oil Rig Emergency Clock (gentle 5-min cooldown, zero per-frame allocations!)
+		if (
+			GameState != null
+			and not bool(GameState.get("title_screen_open"))
+			and not oil_medevac_active
+			and OilGasManager != null
+			and not bool(OilGasManager.get("esd_active"))
+			and not bool(OilGasManager.get("rig_evacuated"))
+			and not bool(OilGasManager.get("blowout_alert_active"))
+		):
+			_oil_emergency_cooldown -= delta
+			if _oil_emergency_cooldown <= 0.0:
+				_oil_emergency_cooldown = 300.0
+				if (_oil_emergency_cycle % 2) == 0:
+					if OilGasManager.has_method("trigger_blowout_alert"):
+						OilGasManager.call("trigger_blowout_alert", -1)
+				else:
+					trigger_oil_medevac()
+				_oil_emergency_cycle += 1
 		return
 
 	storm_timer -= delta
 	if storm_stage == 1:
-		# Stage 1 Warning -> transitions to Stage 2 once at least 1 prep starts or timer expires
-		if storm_prep_boats and storm_prep_roofs and storm_prep_rescue:
+		# Stage 1 Warning -> transitions to Stage 2 once all 4 preps finish or timer expires
+		if storm_prep_boats and storm_prep_roofs and storm_prep_rescue and storm_prep_rig_evac:
 			_enter_storm_stage(2)
 		elif storm_timer <= 0.0:
 			_enter_storm_stage(2)
@@ -220,20 +297,22 @@ func start_tropical_storm_event() -> String:
 	storm_prep_boats = false
 	storm_prep_roofs = false
 	storm_prep_rescue = false
+	storm_prep_rig_evac = (OilGasManager != null and is_instance_valid(OilGasManager) and bool(OilGasManager.get("rig_evacuated")))
 	unlock_diary("d18")
 	_enter_storm_stage(1)
-	return "[THỜI TIẾT] TRẠM KHÍ TƯỢNG BÁO BÃO KHẨN: Bão nhiệt đới hướng vào Trường Sa! Hãy mở Tablet -> Dân Vận để triển khai 3 lệnh ứng phó!"
+	return "[THỜI TIẾT] TRẠM KHÍ TƯỢNG BÁO BÃO KHẨN: Bão nhiệt đới hướng vào Trường Sa! Hãy mở Tablet -> Dân Vận / Chỉ Huy để triển khai 4 lệnh ứng phó (gồm Sơ tán Giàn Đại Hùng-TS)!"
 
 
 func _enter_storm_stage(st: int) -> void:
 	storm_stage = st
 	match st:
 		1:
+			storm_prep_rig_evac = (OilGasManager != null and is_instance_valid(OilGasManager) and bool(OilGasManager.get("rig_evacuated")))
 			storm_timer = 35.0
 			GameState.set_weather("rain", false)
 			if AudioManager != null:
 				AudioManager.play_ship_horn()
-			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 1/4 — CẢNH BÁO BÃO: Gọi 4 tàu cá vào Âu Tàu, điều HQĐB 147 chằng mái nhà & cử tàu trực cứu hộ!")
+			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 1/4 — CẢNH BÁO BÃO: Gọi 4 tàu cá vào Âu Tàu, HQĐB 147 chằng mái nhà, cử CSB 8002 cứu hộ & Sơ tán Giàn Đại Hùng-TS!")
 		2:
 			storm_timer = 14.0
 			GameState.set_weather("rain", false)
@@ -251,16 +330,20 @@ func _enter_storm_stage(st: int) -> void:
 			var bonus_ok := storm_prep_boats and storm_prep_roofs and storm_prep_rescue
 			var p_add := 12.0 if bonus_ok else 7.0
 			var m_add := 15.0 if bonus_ok else 9.0
+			if storm_prep_rig_evac:
+				p_add += 4.0
+				m_add += 4.0
 			GameState.add_prestige(p_add)
 			GameState.add_morale(m_add)
 			unlock_diary("d20")
-			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 4/4 — BÃO TAN CẦU VỒNG RỰC RỠ! Toàn đảo an toàn tuyệt đối (+%.0f Uy tín, +%.0f Tình Quân Dân)!" % [p_add, m_add])
+			var rig_tag := " (bao gồm thưởng an toàn Giàn Đại Hùng-TS)" if storm_prep_rig_evac else ""
+			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 4/4 — BÃO TAN CẦU VỒNG RỰC RỠ! Toàn đảo an toàn tuyệt đối%s (+%.0f Uy tín, +%.0f Tình Quân Dân)!" % [rig_tag, p_add, m_add])
 	storm_stage_changed.emit(storm_stage, STORM_STAGE_NAMES[clampi(storm_stage, 0, STORM_STAGE_NAMES.size() - 1)])
 	life_data_changed.emit()
 
 
 func issue_storm_prep_action(prep_id: String) -> String:
-	if storm_stage == 0:
+	if storm_stage == 0 and prep_id != "evacuate_oil_rig":
 		start_tropical_storm_event()
 	var msg := ""
 	match prep_id:
@@ -280,14 +363,125 @@ func issue_storm_prep_action(prep_id: String) -> String:
 			IslandCommandManager.issue_fleet_order("csb8002", "rescue")
 			IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_patrol")
 			msg = "[CỨU HỘ] Đã cử Tàu Cảnh Sát Biển CSB 8002 & Trực Thăng SAR xuất kích ứng trực cứu hộ vùng biển Trường Sa!"
+		"evacuate_oil_rig":
+			var was_done := storm_prep_rig_evac
+			storm_prep_rig_evac = true
+			if OilGasManager != null:
+				OilGasManager.set("rig_evacuated", true)
+				if OilGasManager.has_method("trigger_esd_shut_in"):
+					OilGasManager.call("trigger_esd_shut_in", true)
+				if OilGasManager.has_method("request_crew_heli_sortie"):
+					OilGasManager.call("request_crew_heli_sortie", "storm_evac")
+			if IslandCommandManager != null and IslandCommandManager.has_method("issue_fleet_order"):
+				IslandCommandManager.call("issue_fleet_order", "csb8002", "rescue")
+			unlock_diary("d35")
+			if storm_stage == 0 and not was_done:
+				var cur_day := GameState.day_count if GameState != null else 1
+				if _standalone_rig_evac_rewarded_day != cur_day:
+					_standalone_rig_evac_rewarded_day = cur_day
+					if GameState != null:
+						GameState.add_prestige(4.0)
+						GameState.add_morale(4.0)
+				msg = "[DẦU KHÍ · BÃO] Đã kích hoạt khóa khẩn cấp ESD, sơ tán kíp kỹ sư Giàn Đại Hùng-TS bằng trực thăng VN-8618 & điều CSB 8002 ứng trực biển động (+4 Uy tín · +4 QĐ)!"
+			else:
+				msg = "[DẦU KHÍ · BÃO] Đã khóa khẩn cấp ESD Giàn Đại Hùng-TS, điều trực thăng VN-8618 sơ tán toàn bộ kỹ sư & cử CSB 8002 ứng trực bảo vệ giàn!"
 	if storm_prep_boats and storm_prep_roofs and storm_prep_rescue:
 		unlock_diary("d19")
-		if storm_stage == 1:
+		if storm_stage == 1 and storm_prep_rig_evac:
 			_enter_storm_stage(2)
 	life_data_changed.emit()
 	if not msg.is_empty():
 		life_event_announced.emit(msg)
 	return msg
+
+
+func get_storm_prep_summary() -> Dictionary:
+	return {
+		"storm_stage": storm_stage,
+		"storm_prep_boats": storm_prep_boats,
+		"storm_prep_roofs": storm_prep_roofs,
+		"storm_prep_rescue": storm_prep_rescue,
+		"storm_prep_rig_evac": storm_prep_rig_evac,
+		"completed_count": int(storm_prep_boats) + int(storm_prep_roofs) + int(storm_prep_rescue) + int(storm_prep_rig_evac),
+		"total_count": 4,
+	}
+
+
+# ==============================================================================
+# 1B. V8.4.0 OFFSHORE OIL RIG MEDEVAC EMERGENCY
+# ==============================================================================
+func trigger_oil_medevac(custom_title: String = "") -> Dictionary:
+	if oil_medevac_active:
+		return {
+			"ok": true,
+			"already_active": true,
+			"case_title": oil_medevac_case_title,
+			"toast": "[CẤP CỨU GIÀN KHOAN] Đang chờ triển khai cấp cứu: %s!" % oil_medevac_case_title,
+		}
+	if not custom_title.strip_edges().is_empty():
+		oil_medevac_case_title = custom_title.strip_edges()
+	else:
+		var c: Dictionary = OIL_MEDEVAC_CASES[_oil_medevac_case_idx % OIL_MEDEVAC_CASES.size()]
+		oil_medevac_case_title = "%s - %s" % [str(c["patient"]), str(c["condition"])]
+	oil_medevac_active = true
+	oil_medevac_dispatched = false
+	var msg := "[CẤP CỨU GIÀN KHOAN] %s! Mở Tablet -> Chỉ Huy để điều trực thăng VN-8618 hoặc đích thân lái EC-225 ra Giàn Đại Hùng-TS!" % oil_medevac_case_title
+	medevac_stage_changed.emit(MedevacStage.WAITING_TRANSFER, "oil_rig_medevac")
+	life_event_announced.emit(msg)
+	life_data_changed.emit()
+	return {
+		"ok": true,
+		"already_active": false,
+		"case_title": oil_medevac_case_title,
+		"toast": msg,
+	}
+
+
+func mark_oil_medevac_dispatched() -> void:
+	oil_medevac_dispatched = true
+	life_data_changed.emit()
+
+
+func resolve_oil_medevac(by_heli: bool = true) -> Dictionary:
+	if not oil_medevac_active:
+		return {
+			"ok": false,
+			"already_resolved": true,
+			"case_title": oil_medevac_case_title,
+			"toast": "",
+		}
+	var resolved_title := oil_medevac_case_title
+	oil_medevac_active = false
+	oil_medevac_dispatched = false
+	oil_medevac_completed_count += 1
+	_oil_medevac_case_idx += 1
+	var p_delta := 6.0 if by_heli else 8.0
+	var m_delta := 8.0 if by_heli else 10.0
+	if GameState != null:
+		GameState.add_prestige(p_delta)
+		GameState.add_morale(m_delta)
+	var msg := ""
+	if by_heli:
+		msg = "[CẤP CỨU GIÀN KHOAN] Trực thăng hải quân VN-8618 đã hoàn tất cấp cứu (%s) về Bệnh Xá Trường Sa an toàn (+%.0f Uy tín · +%.0f Quân Dân)!" % [resolved_title, p_delta, m_delta]
+	else:
+		msg = "[CẤP CỨU GIÀN KHOAN] Thủ Trưởng đích thân lái trực thăng EC-225 đón cấp cứu an toàn (%s) (+%.0f Uy tín · +%.0f Quân Dân)!" % [resolved_title, p_delta, m_delta]
+	medevac_stage_changed.emit(MedevacStage.AIRBORNE_COMPLETE, "oil_rig_medevac_resolved")
+	life_event_announced.emit(msg)
+	life_data_changed.emit()
+	return {
+		"ok": true,
+		"already_resolved": false,
+		"by_heli": by_heli,
+		"dispatched_sortie": false,
+		"case_title": resolved_title,
+		"prestige_delta": p_delta,
+		"morale_delta": m_delta,
+		"toast": msg,
+	}
+
+
+func reset_for_new_game() -> void:
+	import_save_dict({})
 
 
 # ==============================================================================
@@ -684,7 +878,7 @@ func perform_pier_fishing() -> String:
 
 
 # ==============================================================================
-# 5. 32-ENTRY NHẬT KÝ THỦ TRƯỞNG
+# 5. 35-ENTRY NHẬT KÝ THỦ TRƯỞNG
 # ==============================================================================
 func unlock_diary(diary_id: String) -> void:
 	if diary_id.is_empty() or unlocked_diary_ids.has(diary_id):
@@ -735,6 +929,7 @@ func export_save_dict() -> Dictionary:
 		"medevac_confirmed_source": medevac_confirmed_source,
 		"last_medevac_auto_day": _last_medevac_auto_day,
 		"last_medevac_drill_day": _last_medevac_drill_day,
+		"oil_medevac_completed_count": oil_medevac_completed_count,
 	}
 
 
@@ -752,7 +947,17 @@ func import_save_dict(d: Dictionary) -> void:
 	storm_prep_boats = false
 	storm_prep_roofs = false
 	storm_prep_rescue = false
+	storm_prep_rig_evac = false
 	storm_completed_count = 0
+	oil_medevac_active = false
+	oil_medevac_case_title = ""
+	oil_medevac_completed_count = 0
+	oil_medevac_dispatched = false
+	_oil_medevac_case_idx = 0
+	_oil_emergency_cooldown = 210.0
+	_oil_emergency_cycle = 0
+	_oil_blowout_was_active = false
+	_standalone_rig_evac_rewarded_day = -1
 	gift_chain_active = false
 	_last_gift_pickup_day = -1
 	fish_caught_count = 0
@@ -795,6 +1000,7 @@ func import_save_dict(d: Dictionary) -> void:
 	medevac_confirmed_source = str(d.get("medevac_confirmed_source", ""))
 	_last_medevac_auto_day = int(d.get("last_medevac_auto_day", -1))
 	_last_medevac_drill_day = int(d.get("last_medevac_drill_day", -1))
+	oil_medevac_completed_count = maxi(0, int(d.get("oil_medevac_completed_count", 0)))
 	for item in bag_copy:
 		if item is Dictionary:
 			var fd := item as Dictionary

@@ -589,6 +589,7 @@ func _compute_schedule_int_key(hr: float) -> int:
 	var fam_k := _get_family_slot_key(hr)            # 0..20 (5 bits)
 	var alert_bit := 1 if _combat_alert_active else 0
 	var c295_bit := 1 if _is_c295m_terminal_rush() else 0
+	var rig_evac_bit := 1 if (OilGasManager != null and bool(OilGasManager.rig_evacuated)) else 0
 	return (
 		phase_idx
 		| (radar_shift << 4)
@@ -598,6 +599,7 @@ func _compute_schedule_int_key(hr: float) -> int:
 		| (fam_k << 11)
 		| (alert_bit << 16)
 		| (c295_bit << 17)
+		| (rig_evac_bit << 18)
 	)
 
 
@@ -610,7 +612,8 @@ func _compute_schedule_key(hr: float) -> String:
 	var fam_k := _get_family_slot_key(hr)
 	var alert_tag := "A1" if _combat_alert_active else "A0"
 	var c295_tag := "C1" if _is_c295m_terminal_rush() else "C0"
-	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, _garrison_order]
+	var evac_tag := "E1" if (OilGasManager != null and bool(OilGasManager.rig_evacuated)) else "E0"
+	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, evac_tag, _garrison_order]
 
 
 func _get_time_phase_idx(hr: float) -> int:
@@ -1271,6 +1274,10 @@ func _resolve_goal_for_npc(
 		var mkt_goal := _resolve_market_shopper_goal(id, mkt_s, radar_shift, guard_shift)
 		if not mkt_goal.is_empty():
 			return mkt_goal
+
+	# 0f. V8.4.0 8 OIL & GAS OPERATIONS STAFF (oil_gas — civilian branch HQ, Fuel Skid, Helipad H & offshore rotation!)
+	if grp == "oil_gas":
+		return _resolve_oil_gas_staff_goal(id, phase)
 
 	# 0. KILO 636 HQ-182 HA NOI SUBMARINE CREW — 5 Dedicated Crew Staffing All 5 Compartments 24/7!
 	if grp == "sub_crew":
@@ -2631,6 +2638,135 @@ func _vball(team: int, slot_idx: int) -> Dictionary:
 	}
 
 
+func _resolve_oil_gas_staff_goal(id: String, phase: String) -> Dictionary:
+	var og_door := _get_door_return_pos("oil_gas_hq")
+	var h8_door := _get_door_return_pos("civilian_house_8")
+	var h9_door := _get_door_return_pos("civilian_house_9")
+	var h10_door := _get_door_return_pos("civilian_house_10")
+	var h11_door := _get_door_return_pos("civilian_house_11")
+	var rig_evac := (OilGasManager != null and bool(OilGasManager.get("rig_evacuated")))
+	# Safe NavMesh staging points: Fuel Skid (130, 2.48, -225), Helipad H edge (122..124.5, 2.66, -260..-258.5), Naval Port PSV apron (256..264, 2.85, -6..-8)
+	match id:
+		"og_director":
+			match phase:
+				"dawn_jog":
+					return _outdoor(Vector3(115.0, 2.48, -226.5), PI, "patrol_talk", "idle", "clipboard", 1.8)
+				"flag_ceremony":
+					return _plaza_ceremony(-10.5, -124.0)
+				"noon_lunch":
+					return _indoor("oil_gas_hq", "og_director_desk", "drink_tea", "sit_talk", "tea_cup", "open_book", og_door)
+				"afternoon_drill":
+					return _indoor("oil_gas_hq", "og_sandtable_n", "inspect_sandtable", "patrol_talk", "clipboard", "rugged_tablet", og_door)
+				"sports_sunset":
+					return _outdoor(Vector3(122.0, 2.48, -226.5), PI, "talk_pair", "patrol_talk", "clipboard", 2.2)
+				"night_watch":
+					# Distinct from mstu_2 ("sleep") and og_fso_admin ("watch_tv") in civilian_house_8
+					return _indoor("civilian_house_8", "sofa_tea", "read_book_2hand", "sit_talk", "open_book", "tea_cup", h8_door)
+				_:
+					return _indoor("oil_gas_hq", "og_director_desk", "read_book_2hand", "sit_talk", "open_book", "tea_cup", og_door)
+		"og_scada_chief":
+			match phase:
+				"dawn_jog":
+					return _outdoor(Vector3(122.4, 2.48, -225.8), -0.45, "inspect_cargo", "patrol_talk", "rugged_tablet", 1.4)
+				"noon_lunch":
+					return _indoor("civilian_house_8", "eat_dinner", "eat_meal", "sit_talk", "none", "tea_cup", h8_door)
+				"sports_sunset":
+					return _outdoor(Vector3(114.0, 2.48, -226.5), PI, "talk_pair", "idle", "rugged_tablet", 2.0)
+				_:
+					return _indoor("oil_gas_hq", "og_scada_1", "type_console", "sit_talk", "none", "rugged_tablet", og_door)
+		"og_geologist":
+			match phase:
+				"dawn_jog", "flag_ceremony":
+					return _outdoor(Vector3(116.5, 2.48, -227.5), PI, "patrol_talk", "idle", "clipboard", 2.0)
+				"hq561_morning":
+					return _indoor("oil_gas_hq", "og_core_rack", "examine_med", "patrol_talk", "clipboard", "clipboard", og_door)
+				"noon_lunch":
+					return _indoor("civilian_house_9", "eat_dinner", "eat_meal", "sit_talk", "none", "tea_cup", h9_door)
+				"sports_sunset":
+					return _outdoor(Vector3(125.0, 2.48, -227.0), PI, "talk_pair", "wave", "clipboard", 2.2)
+				"cultural_night":
+					return _indoor("oil_gas_hq", "og_geology_desk", "read_book_2hand", "sit_talk", "open_book", "clipboard", og_door)
+				"night_watch":
+					# Distinct from mstu_3 ("sleep") in civilian_house_9
+					return _indoor("civilian_house_9", "sofa_tea", "read_book_2hand", "sit_talk", "open_book", "tea_cup", h9_door)
+				_:
+					return _indoor("oil_gas_hq", "og_geology_desk", "type_console", "sit_talk", "none", "open_book", og_door)
+		"og_hse":
+			match phase:
+				"dawn_jog", "flag_ceremony", "fleet_return", "sports_sunset":
+					# 3.67m separated from og_logistics (128.4, -225.2) on clear Fuel Transfer apron
+					return _outdoor(Vector3(131.6, 2.48, -223.4), -0.5, "inspect_cargo", "patrol_talk", "walkie_talkie", 1.1)
+				"morning_work":
+					return _outdoor(Vector3(256.0, 2.85, -6.0), -PI * 0.5, "inspect_cargo", "patrol_talk", "walkie_talkie", 2.2)
+				"noon_lunch":
+					return _indoor("civilian_house_9", "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", h9_door)
+				_:
+					return _indoor("oil_gas_hq", "og_scada_wall", "patrol_talk", "inspect_cargo", "walkie_talkie", "rugged_tablet", og_door)
+		"og_drill_rot":
+			match phase:
+				"dawn_jog", "flag_ceremony", "sports_sunset":
+					return _indoor("oil_gas_hq", "og_sandtable_n", "inspect_sandtable", "patrol_talk", "clipboard", "rugged_tablet", og_door)
+				"morning_work", "fleet_return":
+					return _outdoor(Vector3(122.0, 2.66, -260.0), -0.78, "patrol_talk", "wave", "rugged_tablet", 1.2)
+				"hq561_morning", "noon_lunch", "afternoon_drill":
+					if rig_evac:
+						if phase == "afternoon_drill":
+							# Avoid collision with og_director on og_sandtable_n during afternoon_drill
+							return _indoor("oil_gas_hq", "og_scada_2", "type_console", "sit_talk", "none", "rugged_tablet", og_door)
+						return _indoor("oil_gas_hq", "og_sandtable_n", "inspect_sandtable", "patrol_talk", "clipboard", "rugged_tablet", og_door)
+					return {"mode": "offshore", "pos": Vector3(122.0, 2.66, -260.0), "activity": "idle", "prop": "none"}
+				"cultural_night":
+					return _indoor("oil_gas_hq", "og_scada_2", "type_console", "sit_talk", "none", "rugged_tablet", og_door)
+				_:
+					# Distinct from mstu_4 ("sleep") in civilian_house_10
+					return _indoor("civilian_house_10", "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", h10_door)
+		"og_mech_rot":
+			match phase:
+				"dawn_jog", "flag_ceremony":
+					return _outdoor(Vector3(264.0, 2.85, -8.0), -PI * 0.5, "repair_weld", "inspect_cargo", "wrench", 1.8)
+				"morning_work":
+					return _indoor("oil_gas_hq", "og_sandtable_w", "inspect_sandtable", "patrol_talk", "wrench", "clipboard", og_door)
+				"hq561_morning":
+					return _outdoor(Vector3(124.5, 2.66, -258.5), -0.65, "patrol_talk", "idle", "wrench", 1.2)
+				"noon_lunch":
+					return _indoor("civilian_house_10", "eat_dinner", "eat_meal", "sit_talk", "none", "tea_cup", h10_door)
+				"afternoon_drill", "fleet_return", "sports_sunset":
+					if rig_evac:
+						return _indoor("oil_gas_hq", "og_sandtable_w", "inspect_sandtable", "patrol_talk", "wrench", "clipboard", og_door)
+					return {"mode": "offshore", "pos": Vector3(124.5, 2.66, -258.5), "activity": "idle", "prop": "none"}
+				"cultural_night":
+					return _outdoor(Vector3(264.0, 2.85, -8.0), -PI * 0.5, "inspect_cargo", "patrol_talk", "wrench", 1.6)
+				_:
+					return _indoor("oil_gas_hq", "og_scada_2", "type_console", "sit_talk", "none", "rugged_tablet", og_door)
+		"og_logistics":
+			match phase:
+				"dawn_jog", "flag_ceremony", "morning_work", "fleet_return", "sports_sunset":
+					# 3.67m separated from og_hse (131.6, -223.4) facing KamAZ fuel pickup lane
+					return _outdoor(Vector3(128.4, 2.48, -225.2), -0.35, "inspect_cargo", "patrol_talk", "clipboard", 1.2)
+				"hq561_morning":
+					return _indoor("oil_gas_hq", "og_sandtable_w", "inspect_sandtable", "patrol_talk", "clipboard", "clipboard", og_door)
+				"noon_lunch":
+					# Distinct from mkt_drinks ("eat_dinner") in civilian_house_11
+					return _indoor("civilian_house_11", "eat_dinner_2", "eat_meal", "sit_talk", "none", "tea_cup", h11_door)
+				"night_watch":
+					# Distinct from mkt_drinks ("watch_tv" 21:00-21:45 & "sleep" 21:45-05:15) in civilian_house_11
+					return _indoor("civilian_house_11", "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "none", h11_door)
+				_:
+					return _indoor("oil_gas_hq", "og_core_rack", "examine_med", "patrol_talk", "clipboard", "clipboard", og_door)
+		_: # og_fso_admin
+			match phase:
+				"dawn_jog":
+					return _outdoor(Vector3(117.0, 2.48, -226.5), PI, "talk_pair", "idle", "clipboard", 1.8)
+				"noon_lunch":
+					return _indoor("civilian_house_8", "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", h8_door)
+				"sports_sunset":
+					return _outdoor(Vector3(112.0, 2.48, -225.5), PI, "talk_pair", "wave", "clipboard", 2.0)
+				"night_watch":
+					return _indoor("civilian_house_8", "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", h8_door)
+				_:
+					return _indoor("oil_gas_hq", "og_admin_desk", "type_console", "sit_talk", "none", "tea_cup", og_door)
+
+
 func _resolve_radar_bunker_shift(id: String, radar_shift: int) -> Dictionary:
 	var my_shift := 2
 	if id.begins_with("radar_s1"):
@@ -2751,6 +2887,15 @@ func _spawn_all_56_npcs() -> void:
 	var pal_vendor_veggie := _make_palette("casual_polo", Color(0.36, 0.62, 0.42), Color(0.20, 0.24, 0.28), Color(0.88, 0.76, 0.32), "fisherman_hat", Color(0.88, 0.79, 0.56), true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "hair_bun", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.20, 0.48, 0.26))
 	var pal_vendor_drinks := _make_palette("casual_polo", Color(0.90, 0.84, 0.64), Color(0.24, 0.28, 0.34), Color(0.76, 0.22, 0.20), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "vendor_apron", "", "male_tanned", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.68, 0.18, 0.18))
 	var pal_canteen_owner := _make_palette("casual_polo", Color(0.90, 0.52, 0.44), Color(0.20, 0.26, 0.36), Color(0.94, 0.82, 0.38), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "ponytail", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.18, 0.46, 0.38))
+
+	# V8.4.0 Oil & Gas Branch & Offshore Rig Rotational Crew Palettes (Wave 1 oil_ops_navy / oil_engineer_orange + hard_hat_* + safety_vest!)
+	var pal_og_ops_white := _make_palette("oil_ops_navy", Color(0.11, 0.20, 0.34), Color(0.08, 0.14, 0.24), Color(0.94, 0.74, 0.16), "hard_hat_white", Color(0.95, 0.96, 0.98), false, false, "male_adult", "fair", Color(0.14, 0.28, 0.48), "none", "", "male_fair")
+	var pal_og_ops_fem_hat := _make_palette("oil_ops_navy", Color(0.11, 0.20, 0.34), Color(0.08, 0.14, 0.24), Color(0.94, 0.74, 0.16), "hard_hat_white", Color(0.95, 0.96, 0.98), false, false, "female_adult", "fair", Color(0.14, 0.28, 0.48), "none", "hair_bun", "female_fair")
+	var pal_og_hse_red := _make_palette("oil_engineer_orange", Color(0.88, 0.36, 0.10), Color(0.76, 0.30, 0.08), Color(0.95, 0.96, 0.98), "hard_hat_red", Color(0.86, 0.18, 0.16), false, false, "male_adult", "tanned", Color(0.82, 0.34, 0.10), "safety_vest", "", "male_tanned")
+	var pal_og_drill_yel := _make_palette("oil_engineer_orange", Color(0.88, 0.36, 0.10), Color(0.76, 0.30, 0.08), Color(0.95, 0.96, 0.98), "hard_hat_yellow", Color(0.95, 0.76, 0.14), false, false, "male_adult", "tanned", Color(0.82, 0.34, 0.10), "safety_vest", "", "male_tanned")
+	var pal_og_mech_yel := _make_palette("oil_engineer_orange", Color(0.88, 0.36, 0.10), Color(0.76, 0.30, 0.08), Color(0.95, 0.96, 0.98), "hard_hat_yellow", Color(0.95, 0.76, 0.14), false, false, "male_adult", "medium", Color(0.82, 0.34, 0.10), "none", "", "male_medium")
+	var pal_og_log_yel := _make_palette("oil_ops_navy", Color(0.11, 0.20, 0.34), Color(0.08, 0.14, 0.24), Color(0.94, 0.74, 0.16), "hard_hat_yellow", Color(0.95, 0.76, 0.14), false, false, "male_adult", "medium", Color(0.14, 0.28, 0.48), "safety_vest", "", "male_medium")
+	var pal_og_fso_fem := _make_palette("oil_ops_navy", Color(0.11, 0.20, 0.34), Color(0.08, 0.14, 0.24), Color(0.94, 0.74, 0.16), "none", Color.WHITE, false, false, "female_adult", "medium", Color(0.14, 0.28, 0.48), "none", "ponytail", "female_medium")
 
 	var roster: Array[Dictionary] = [
 		# --- 1. Command & Staff (7 Continuous 24/7 HQ Staff + Logistics + Personnel Officer) ---
@@ -2875,6 +3020,16 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "fam_wife", "name": "Phương Anh", "role": "Vợ Thủ Trưởng Quốc Thông", "group": "commander_family", "military": false, "child": false, "is_student": false, "body_type": "female_adult", "home": "commander_home", "work": "commander_home", "slot": "cook", "appearance": pal_fam_wife, "area_report": "Nhà Công Vụ Chỉ Huy Trưởng luôn ấm cúng gọn gàng, Quốc Minh và Minh Anh chăm ngoan học giỏi chờ bố Quốc Thông về ăn cơm!", "dialogues": PackedStringArray(["Anh Quốc Thông ơi, công việc trên đảo bận rộn nhưng anh nhớ ăn uống đầy đủ và nghỉ trưa nhé!", "Sáng nay em đi chợ mua được cá mú tươi từ Âu Tàu với rau xanh vườn đảo, trưa anh về sớm ăn cơm với hai con nhé!", "Chiều nay hai mẹ con ra sân bóng chuyền cổ vũ Quốc Minh, anh Quốc Thông xong việc ghé xem với cả nhà nha anh ơi!"])},
 		{"id": "fam_son", "name": "Quốc Minh", "role": "Con trai · Học sinh Lớp 7 THCS", "group": "commander_family", "military": false, "child": false, "is_student": true, "school_level": "middle", "body_type": "teen_male", "home": "commander_home", "work": "school", "slot": "ms_desk_1", "appearance": pal_fam_son_sch, "school_appearance": pal_fam_son_sch, "casual_appearance": pal_fam_son_cas, "area_report": "Con học lớp 7 thầy Quân vui lắm bố ơi, chiều nay con được các chú Lữ đoàn 147 rủ đánh bóng chuyền 3v3 đấy ạ!", "dialogues": PackedStringArray(["Bố ơi! Hôm nay thầy Quân khen con thuộc hết tên các đảo trong quần đảo Trường Sa đấy ạ!", "Bố Quốc Thông ơi, chiều nay bố rảnh nhớ ra sân bóng chuyền ven biển xem con đập bóng nhé!", "Tối con làm xong bài tập Toán rồi sẽ cùng em Minh Anh ra phòng khách xem thời sự VTV1 với bố mẹ ạ!"])},
 		{"id": "fam_daughter", "name": "Minh Anh", "role": "Con gái · Học sinh Lớp 3 Tiểu học", "group": "commander_family", "military": false, "child": true, "is_student": true, "school_level": "primary", "body_type": "child", "home": "commander_home", "work": "school", "slot": "pri_desk_7", "appearance": pal_fam_dau_sch, "school_appearance": pal_fam_dau_sch, "casual_appearance": pal_fam_dau_cas, "area_report": "Ở lớp Tiểu học con học ngoan lắm bố ơi, chiều nào con cũng đi cùng mẹ Phương Anh cổ vũ anh Quốc Minh!", "dialogues": PackedStringArray(["Bố ơi! Con vẽ bức tranh bố Quốc Thông đứng bên Cột Mốc Chủ Quyền tặng bố treo ở phòng khách đấy ạ!", "Bố ơi chiều nay bố nắm tay con đi dạo ven biển với mẹ và anh Quốc Minh nhé!", "Con yêu bố Quốc Thông nhất trên đảo Trường Sa luôn ạ!"])},
+
+		# --- 14. V8.4.0 8 Civilian Oil & Gas Branch & Rotational Offshore Rig Engineers (+8 -> 103 Total; Military Roster Stays Strictly 48!) ---
+		{"id": "og_director", "name": "KS. Nguyễn Thành Công", "role": "Giám đốc Chi nhánh Dầu khí", "group": "oil_gas", "military": false, "home": "civilian_house_8", "work": "oil_gas_hq", "slot": "og_director_desk", "appearance": pal_og_ops_white, "area_report": "Trụ sở Điều hành Dầu khí Biển Đông giám sát 24/7 cụm Giàn Đại Hùng-TS, tàu kho nổi FSO Trường Sa-01 và tuyến cấp nhiên liệu cho toàn đảo!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cụm Giàn Đại Hùng-TS và tàu kho nổi FSO Trường Sa-01 đang vận hành an toàn, duy trì nguồn nhiên liệu ổn định cho toàn đảo!", "Mọi lệnh điều chỉnh van choke, khóa khẩn cấp ESD hay xuất bán dầu thô FSO đều đồng bộ trực tiếp về Phòng SCADA Trụ sở Dầu khí!", "Cảm ơn Thủ Trưởng và Quân Cảng luôn bảo đảm hộ tống an toàn cho tàu tiếp tế PSV Trường Sa-09 và trực thăng đổi ca EC-225!"])},
+		{"id": "og_scada_chief", "name": "KS. Trần Minh Quân", "role": "Kỹ sư trưởng SCADA", "group": "oil_gas", "military": false, "home": "civilian_house_8", "work": "oil_gas_hq", "slot": "og_scada_1", "appearance": pal_og_ops_white, "area_report": "Hệ thống SCADA 6 giếng khai thác WELL-01 đến WELL-06 truyền thông số áp suất PSI, nhiệt độ và lưu lượng BOPD trực tiếp từng giây!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Bảng SCADA 6 giếng WELL-01..06 cập nhật theo thời gian thực, áp suất đầu giếng và van chống phun trào BOP đều trong ngưỡng xanh!", "Thủ Trưởng có thể kiểm tra trực tiếp màn hình SCADA tại Trụ sở Dầu khí hoặc ra Phòng Điều khiển Trung tâm trên Giàn Đại Hùng-TS!", "Kênh vô tuyến giám sát từ xa luôn kết nối liên tục với bến phao SPM và tàu kho nổi FSO Trường Sa-01!"])},
+		{"id": "og_geologist", "name": "KS. Lê Thị Thu Hà", "role": "Kỹ sư Địa chất Dầu khí", "group": "oil_gas", "military": false, "body_type": "female_adult", "home": "civilian_house_9", "work": "oil_gas_hq", "slot": "og_geology_desk", "appearance": pal_og_ops_fem_hat, "area_report": "Phòng Địa chất & Mẫu lõi đang phân tích tầng chứa dầu khí thềm lục địa Trường Sa, chất lượng dầu thô ngọt hàm lượng lưu huỳnh rất thấp!", "dialogues": PackedStringArray(["Chào Thủ Trưởng! Các mẫu lõi địa chất mới lấy từ tầng chứa Mỏ Đại Hùng-TS cho chất lượng dầu thô rất tốt, ít lưu huỳnh!", "Em đang đối chiếu dữ liệu áp suất vỉa cùng Phòng SCADA để giữ khai thác bền vững và an toàn tối đa cho cả 6 giếng ạ!", "Mời Thủ Trưởng ghé Phòng Thí nghiệm Địa chất xem các mẫu lõi đá trầm tích lấy từ độ sâu hơn 2.400 mét dưới đáy biển!"])},
+		{"id": "og_hse", "name": "KS. Phạm Văn Dũng", "role": "Kỹ sư An toàn HSE", "group": "oil_gas", "military": false, "home": "civilian_house_9", "work": "oil_gas_hq", "slot": "og_scada_wall", "appearance": pal_og_hse_red, "area_report": "Công tác an toàn phòng chống cháy nổ HSE tại Bến cấp nhiên liệu Dầu khí, Quân Cảng PSV và Giàn Đại Hùng-TS duy trì nghiêm ngặt cấp độ cao nhất!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hệ thống khóa khẩn cấp ESD, van chống phun trào BOP và quy trình sơ tán giàn khi có bão lớn luôn kiểm tra định kỳ!", "Tôi vừa kiểm tra đồng hồ áp suất tại Trạm Cấp Dầu Khí để xe KamAZ-65224 bơm tiếp nhiên liệu an toàn cho Sân bay, Quân Cảng và Lữ đoàn 147!", "An toàn tính mạng kỹ sư và môi trường Biển Đông luôn là nguyên tắc số một của đội ngũ HSE chúng tôi!"])},
+		{"id": "og_drill_rot", "name": "KS. Võ Hoàng Long", "role": "Kỹ sư Khoan ca luân phiên", "group": "oil_gas", "military": false, "home": "civilian_house_10", "work": "oil_gas_hq", "slot": "og_sandtable_n", "appearance": pal_og_drill_yel, "area_report": "Tổ kỹ sư khoan luân phiên đổi ca giữa Đảo Trường Sa Lớn và Giàn Đại Hùng-TS qua trực thăng EC-225 tại Bãi đáp H!", "dialogues": PackedStringArray(["Chào Thủ Trưởng! Đến giờ đổi ca là anh em tôi mang đồ bảo hộ ra Bãi đáp H đón chuyến bay EC-225 ra Giàn Đại Hùng-TS!", "Ngoài giàn sóng gió mạnh nhưng nhìn về phía Đảo Trường Sa Lớn sáng đèn là anh em kỹ sư thấy vững dạ vô cùng!", "Hệ thống cần khoan, tháp đuốc khí đồng hành và 6 đầu giếng ngoài giàn đều được tổ ca trước bàn giao gọn gàng 100%!"])},
+		{"id": "og_mech_rot", "name": "KS. Đỗ Quốc Bảo", "role": "Kỹ sư Cơ điện Giàn khoan", "group": "oil_gas", "military": false, "home": "civilian_house_10", "work": "oil_gas_hq", "slot": "og_sandtable_w", "appearance": pal_og_mech_yel, "area_report": "Đội Cơ điện bảo dưỡng tua-bin phát điện, bơm cao áp, cẩu giàn khoan và phối hợp tiếp nhận vật tư từ tàu PSV Trường Sa-09!", "dialogues": PackedStringArray(["Chào Thủ Trưởng! Tôi vừa kiểm tra thiết bị phụ tùng trên cầu cảng tàu PSV Trường Sa-09 chuẩn bị chở ra bảo dưỡng cụm van BOP ngoài giàn!", "Tua-bin phát điện và bơm cao áp trên Giàn Đại Hùng-TS chịu hơi muối biển nên tổ cơ điện bảo dưỡng định kỳ cực kỳ cẩn thận!", "Mỗi khi tàu PSV cập bến kỹ thuật giàn hay trực thăng đổi ca hạ cánh, anh em cơ điện đều có mặt hỗ trợ kịp thời!"])},
+		{"id": "og_logistics", "name": "KS. Bùi Thanh Hải", "role": "Điều phối Hậu cần Dầu khí", "group": "oil_gas", "military": false, "home": "civilian_house_11", "work": "oil_gas_hq", "slot": "og_core_rack", "appearance": pal_og_log_yel, "area_report": "Trạm Bơm & Điều phối Hậu cần Dầu khí bảo đảm cung cấp nhiên liệu ổn định cho xe KamAZ-65224 vận chuyển tới Sân bay, Quân Cảng và Lữ đoàn 147!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Các bồn chứa nhiên liệu tại Trụ sở Dầu khí luôn sẵn sàng cấp dầu cho 3 tuyến xe KamAZ-65224 phục vụ toàn đảo!", "Vật tư khoan, hóa phẩm và đồ bảo hộ cho Giàn Đại Hùng-TS đã đóng kiện gọn gàng chờ tàu PSV Trường Sa-09 vận chuyển ra khơi!", "Nhờ nguồn nhiên liệu tại chỗ từ Cụm Dầu khí mà kho dự trữ nhiên liệu Đảo Trường Sa Lớn luôn giữ cân bằng vững chắc!"])},
+		{"id": "og_fso_admin", "name": "Chị Hoàng Ngọc Lan", "role": "Chuyên viên Tổng hợp & Xuất dầu FSO", "group": "oil_gas", "military": false, "body_type": "female_adult", "home": "civilian_house_8", "work": "oil_gas_hq", "slot": "og_admin_desk", "appearance": pal_og_fso_fem, "area_report": "Bộ phận Tổng hợp theo dõi mức chứa tàu kho nổi FSO Trường Sa-01, lập hồ sơ xuất bán dầu thô và điều tiết Quỹ Năng lượng Biển Đông!", "dialogues": PackedStringArray(["Chào Thủ Trưởng! Em đang theo dõi mức chứa bồn tàu kho nổi FSO Trường Sa-01 và chuẩn bị hồ sơ phê duyệt xuất bán dầu thô!", "Khi tồn kho FSO đạt trên 25%, Thủ Trưởng có thể phê duyệt xuất dầu trực tiếp trên Máy tính bảng Chỉ huy để tăng ngân sách và uy tín toàn đảo!", "Mọi chứng từ cấp bù nhiên liệu cho đảo và lịch luân chuyển kỹ sư ra giàn đều được cập nhật đầy đủ trên bàn điều phối ạ!"])},
 	]
 
 	var group_extra_lines: Dictionary = {
@@ -2961,6 +3116,11 @@ func _spawn_all_56_npcs() -> void:
 		"commander_family": PackedStringArray([
 			"Ở Trường Sa cả gia đình mình quây quần bên nhau thế này thật ấm áp và hạnh phúc!",
 			"Gió biển chiều Trường Sa mát lành, nghe tiếng sóng vỗ bờ thấy lòng bình yên quá!",
+		]),
+		"oil_gas": PackedStringArray([
+			"Ngọn đuốc trên Giàn Đại Hùng-TS sáng rực giữa Biển Đông là niềm tự hào của anh em ngành Dầu khí Trường Sa!",
+			"Nguồn nhiên liệu ổn định từ Cụm Dầu khí giúp tàu thuyền, máy bay và doanh trại trên đảo luôn vững vàng!",
+			"Cảm ơn Thủ Trưởng cùng lực lượng Hải quân và Cảnh sát biển luôn bảo vệ an toàn vùng biển quanh giàn khoan!",
 		]),
 	}
 

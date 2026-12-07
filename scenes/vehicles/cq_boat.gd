@@ -19,10 +19,15 @@ const BERTH_YAW: float = -PI * 0.25
 const PIER_INTERACT_POS := Vector3(106.0, 2.85, -9.5)
 const PIER_EXIT_POS := Vector3(106.0, 3.05, -7.5)
 const DK1_CENTER := Vector2(1555.0, 1315.0)
+const OIL_RIG_CENTER := Vector2(220.0, 2620.0)
+const FSO_CENTER := Vector2(550.0, 2710.0)
+const FSO_SPM_CENTER := Vector2(475.0, 2690.0)
 const DRAFT_M: float = 0.8
 const HALF_BEAM_M: float = 1.4
 const OVERBOARD_SIDE_OFFSET: float = HALF_BEAM_M + 2.8
 const DK1_WEST_LANDING := Vector3(1540.4, 3.35, 1317.5)
+const OIL_RIG_BOAT_LANDING := Vector3(203.2, 3.35, 2620.0)
+const OIL_RIG_LANDING_XZ := Vector2(203.2, 2620.0)
 const SONG_TU_TAY_PIER_EXIT := Vector3(-720.0, 3.05, -1586.0)
 const SONG_TU_TAY_APPROACH_XZ := Vector2(-712.2, -1584.0)
 const SINH_TON_PIER_EXIT := Vector3(1320.0, 3.05, 395.0)
@@ -122,6 +127,8 @@ var _dash_gauge_mat: StandardMaterial3D = null
 var _chase_pivot: Node3D = null
 var _chase_cam: Camera3D = null
 var _cabin_cam: Camera3D = null
+var _cached_psv: Node3D = null
+var _psv_lookup_t: float = 0.0
 
 # Preallocated reusable action button list (zero allocations)
 var _action_buttons: Array[Dictionary] = [
@@ -546,6 +553,7 @@ func _exit_tree() -> void:
 	_chase_cam = null
 	_cabin_cam = null
 	_player_ref = null
+	_cached_psv = null
 	_game_state = null
 	_ocean_physics = null
 	_gps_route.clear()
@@ -789,7 +797,7 @@ func _step_gps_autopilot(delta: float) -> void:
 	var to_wp := wp - cur
 	var dist := to_wp.length()
 	var is_last := (_gps_wp_idx >= _gps_route.size() - 1)
-	var reach_r := 14.0 if is_last else 22.0
+	var reach_r := 4.5 if (is_last and wp.distance_squared_to(OIL_RIG_CENTER) < 42.0 * 42.0) else (14.0 if is_last else 22.0)
 	if dist < reach_r:
 		_gps_wp_idx += 1
 		if _gps_wp_idx >= _gps_route.size():
@@ -1016,6 +1024,35 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 		p = dk_b_center + (dk_b_rel / dk_b_dist) * 14.5
 		collided = true
 
+	# 3b. Keep clear of Oil Rig Dai Hung-TS pilings (R = 24.0m -> X=196, 7.2m off Boat Landing),
+	# FSO Truong Sa-01 (R = 62.0m), SPM Buoy (R = 12.0m), and dynamic PSV supply vessel (R = 22.0m)
+	var rig_rel := p - OIL_RIG_CENTER
+	var rig_dist := rig_rel.length()
+	if rig_dist < 24.0:
+		var rig_n := (rig_rel / rig_dist) if rig_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = OIL_RIG_CENTER + rig_n * 24.0
+		collided = true
+	var fso_rel := p - FSO_CENTER
+	var fso_dist := fso_rel.length()
+	if fso_dist < 62.0:
+		var fso_n := (fso_rel / fso_dist) if fso_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = FSO_CENTER + fso_n * 62.0
+		collided = true
+	var spm_rel := p - FSO_SPM_CENTER
+	var spm_dist := spm_rel.length()
+	if spm_dist < 12.0:
+		var spm_n := (spm_rel / spm_dist) if spm_dist > 0.001 else Vector2(-1.0, 0.0)
+		p = FSO_SPM_CENTER + spm_n * 12.0
+		collided = true
+	var psv_xz := _get_psv_xz()
+	if is_finite(psv_xz.x):
+		var psv_rel := p - psv_xz
+		var psv_dist := psv_rel.length()
+		if psv_dist < 22.0:
+			var psv_n := (psv_rel / psv_dist) if psv_dist > 0.001 else Vector2(-1.0, 0.0)
+			p = psv_xz + psv_n * 22.0
+			collided = true
+
 	# 4. Soft outer world boundary (Wave 2 small-craft 5200m archipelago radius)
 	var world_r := p.length()
 	if world_r > 5200.0:
@@ -1037,6 +1074,21 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 			var r_c := Vector2(cos(_yaw), -sin(_yaw))
 			_hydro.world_vel_xz = f_c * _hydro.surge_mps + r_c * _hydro.sway_mps
 	return p
+
+
+func _get_psv_xz() -> Vector2:
+	if _cached_psv == null or not is_instance_valid(_cached_psv):
+		_psv_lookup_t -= 0.0167
+		if _psv_lookup_t <= 0.0:
+			_psv_lookup_t = 1.5
+			var tree := get_tree()
+			if tree != null:
+				var node := tree.get_first_node_in_group("psv_supply_vessel")
+				if node is Node3D:
+					_cached_psv = node as Node3D
+	if _cached_psv != null and is_instance_valid(_cached_psv):
+		return Vector2(_cached_psv.global_position.x, _cached_psv.global_position.z)
+	return Vector2(INF, INF)
 
 
 func _push_out_rect(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> Vector2:
@@ -1270,12 +1322,21 @@ func get_interact_radius() -> float:
 	return 12.0
 
 
-## [H5] Allow boarding CQ-01 from either pier berth OR anywhere within 12m around its live hull (e.g. swimming)!
+func _is_on_oil_rig_landing(world_pos: Vector3) -> bool:
+	return world_pos.y >= 1.2 and world_pos.y <= 6.5 and Vector2(world_pos.x, world_pos.z).distance_squared_to(OIL_RIG_LANDING_XZ) <= 10.0 * 10.0
+
+
+## [H5] Allow boarding CQ-01 from pier berth, Oil Rig Boat Landing (<= 22m), OR anywhere within 12m around its live hull (e.g. swimming)!
 func is_player_in_boarding_zone(world_pos: Vector3) -> bool:
 	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
 	if dist_berth < 16.0 and world_pos.distance_squared_to(PIER_INTERACT_POS) <= 12.0 * 12.0:
 		return true
 	var hull_ref := global_position + Vector3(0.0, 1.0, 0.0)
+	if _is_on_oil_rig_landing(world_pos):
+		var dx := world_pos.x - global_position.x
+		var dz := world_pos.z - global_position.z
+		if dx * dx + dz * dz <= 22.0 * 22.0:
+			return true
 	return world_pos.distance_squared_to(hull_ref) <= 12.0 * 12.0
 
 
@@ -1284,6 +1345,11 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 	var dist_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
 	if dist_berth < 16.0:
 		return minf(world_pos.distance_squared_to(PIER_INTERACT_POS), hull_d2)
+	if _is_on_oil_rig_landing(world_pos):
+		var dx := world_pos.x - global_position.x
+		var dz := world_pos.z - global_position.z
+		if dx * dx + dz * dz <= 22.0 * 22.0:
+			return minf(hull_d2, 9.0)
 	return hull_d2
 
 
@@ -1354,6 +1420,10 @@ func _find_smart_disembark_position() -> Vector3:
 	# 2. DK1/15 West Boat Landing (< 22m from landing or < 30m from Block A)
 	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0 or pos2.distance_to(DK1_CENTER) < 30.0:
 		return DK1_WEST_LANDING
+
+	# 2b. Oil Rig Dai Hung-TS West Boat Landing (< 26m from landing or < 36m from Rig center)
+	if pos2.distance_to(OIL_RIG_LANDING_XZ) < 26.0 or pos2.distance_to(OIL_RIG_CENTER) < 36.0:
+		return OIL_RIG_BOAT_LANDING
 
 	# 3. Truong Sa Harbor Piers (< 22m)
 	if pos2.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 22.0:

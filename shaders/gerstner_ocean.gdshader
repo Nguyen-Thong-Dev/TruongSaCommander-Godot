@@ -554,6 +554,23 @@ void fragment() {
 			dk1_thick = smoothstep(0.38, 0.85, dk_env) * smoothstep(0.24, 0.74, foam_thick_tex) * 0.88;
 		}
 
+		// Offshore Oil Rig Dai Hung-TS (220.0, 2620.0) 4 battered steel jacket legs (+/-15.29m X, +/-12.60m Z at waterline) 3-layer aerated surf
+		float rig_sub = 0.0;
+		float rig_lace = 0.0;
+		float rig_thick = 0.0;
+		vec2 rig_rel = abs(v_world_pos.xz - vec2(220.0, 2620.0));
+		if (rig_rel.x < 38.0 && rig_rel.y < 36.0) {
+			float rig_leg_d = length(rig_rel - vec2(15.29, 12.60));
+			float rig_ring = 1.0 - smoothstep(1.4, 6.8, rig_leg_d);
+			float rig_wide = 1.0 - smoothstep(1.2, 10.2, rig_leg_d);
+			float rig_pulse = 0.5 + 0.5 * sin(rig_leg_d * 2.4 - u_time * 3.1 + foam_lace_tex * 3.0);
+			float rig_env = rig_ring * rig_pulse;
+			float rig_erode = mix(0.74, 0.18, rig_env);
+			rig_sub = rig_wide * (0.45 + 0.55 * foam_sub_tex) * (0.55 + 0.45 * rig_pulse) * 0.88;
+			rig_lace = smoothstep(rig_erode, rig_erode + 0.16, foam_lace_tex) * smoothstep(0.06, 0.25, rig_env) * 0.90;
+			rig_thick = smoothstep(0.38, 0.85, rig_env) * smoothstep(0.24, 0.74, foam_thick_tex) * 0.90;
+		}
+
 		// Jacobian Breaking Wave Crest Foam + Leeward Trailing (0.2..6.65m Force-12 14m swells, deep blue troughs)
 		float calm_wave_damp = smoothstep(0.18, 0.56, u_wave_height);
 		float high_wave_boost = smoothstep(1.25, 6.20, u_wave_height);
@@ -630,20 +647,24 @@ void fragment() {
 		float wake_lace = smoothstep(wake_erode, wake_erode + 0.16, foam_lace_tex) * smoothstep(0.05, 0.24, wake_raw) * 0.86;
 		float wake_thick = smoothstep(0.36, 0.86, wake_raw) * smoothstep(0.24, 0.74, foam_thick_tex) * 0.88;
 
+		float platform_sub = max(dk1_sub, rig_sub);
+		float platform_lace = max(dk1_lace, rig_lace);
+		float platform_thick = max(dk1_thick, rig_thick);
+
 		float total_sub_foam = clamp(
-			max(max(max(contact_sub * 0.88, shore_sub * 0.92), coral_sub), max(sat_sub * 0.86, dk1_sub * 0.90))
+			max(max(max(contact_sub * 0.88, shore_sub * 0.92), coral_sub), max(sat_sub * 0.86, platform_sub * 0.90))
 			+ wc_sub * 0.82 + langmuir_sub * 0.55 + wake_sub * 0.88,
 			0.0,
 			0.92
 		);
 		float foam_lace_mask = clamp(
-			max(max(max(contact_lace * 0.90, shore_lace * 0.90), coral_lace), max(sat_lace * 0.86, dk1_lace * 0.90))
+			max(max(max(contact_lace * 0.90, shore_lace * 0.90), coral_lace), max(sat_lace * 0.86, platform_lace * 0.90))
 			+ wc_lace * 0.86 + langmuir_lace * 0.78 + wake_lace * 0.88,
 			0.0,
 			0.90
 		);
 		float foam_thick_mask = clamp(
-			max(max(max(contact_thick * 0.88, shore_thick * 0.88), coral_thick), max(sat_thick * 0.84, dk1_thick * 0.88))
+			max(max(max(contact_thick * 0.88, shore_thick * 0.88), coral_thick), max(sat_thick * 0.84, platform_thick * 0.88))
 			+ wc_thick * 0.90 + wake_thick * 0.88,
 			0.0,
 			0.92

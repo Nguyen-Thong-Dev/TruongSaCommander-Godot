@@ -44,6 +44,7 @@ const SAFE_RECOVERY_NODES: Array[Vector3] = [
 	Vector3(225.65, 2.60, -214.20), # Marine Base 147 Motor Pool Bay 1
 	Vector3(172.0,  2.54, -196.0),  # Marine Base 147 Internal Parade Avenue
 	Vector3(145.0,  2.54, -196.0),  # Marine Base 147 West Gate Approach
+	Vector3(132.0,  2.48, -229.0),  # Oil & Gas HQ Fuel Depot Apron
 	Vector3( 72.5,  2.54, -175.5),  # East Spine South Bypass
 	Vector3( 44.8,  2.56, -124.0),  # Logistics Warehouse Apron
 	Vector3( 56.0,  2.56, -152.0),  # Central Plaza East Avenue
@@ -1024,6 +1025,9 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 		return true
 	# 6. Marine Brigade 147 Paved Base & Motor Pool
 	if px >= 147.0 and px <= 248.0 and pz >= -247.0 and pz <= -149.0:
+		return true
+	# 7. Oil & Gas HQ Concrete Apron & Fuel Loading Lane
+	if px >= 106.0 and px <= 142.0 and pz >= -236.0 and pz <= -206.0:
 		return true
 	return false
 

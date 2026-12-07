@@ -2,10 +2,11 @@ extends Node3D
 class_name HelicopterEC225
 
 ## Rideable EC-225 Super Puma Naval Helicopter parked on Helipad H (128.0, 2.66, -266.0).
-## Implements Shared Vehicle Contract (group "interactable_vehicles", radius 10.0) with 2 authentic
+## Implements Shared Vehicle Contract (group "interactable_vehicles", radius 10.0) with 3-pad
 ## passenger-commander flight modes:
-## - "heli_tour_island": 45-second 360-degree scenic orbit at 55m altitude over Dao Truong Sa Lon
-## - "heli_fly_dk1": Bidirectional ocean flight between Helipad H (128, 2.66, -266) <-> DK1/15 (1555, 17.5, 1315)
+## - "heli_tour_island": 45-second 360-degree scenic orbit over Truong Sa Lon / DK1/15 / Oil Rig DAI HUNG-TS
+## - "heli_fly_dk1": Ocean flight to/from Nha Gian DK1/15 (1555, 17.5, 1315)
+## - "heli_fly_oil_rig": Ocean flight to/from Oil Rig DAI HUNG-TS (220, 24.50, 2600) (48s at 78m)
 ## - "skip_flight": Safely completes current flight leg immediately onto destination helipad
 ## - "cam": Toggles scenic exterior orbit camera <-> cockpit/cabin panoramic camera (right-half touch look)
 ## Zero dynamic lights (emissive nav lights & strobes only), zero per-frame allocations.
@@ -16,6 +17,7 @@ signal flight_completed(pad_name: String)
 enum PadLocation {
 	TRUONG_SA,
 	DK1_PLATFORM,
+	OIL_RIG,
 }
 
 enum FlightMode {
@@ -23,18 +25,24 @@ enum FlightMode {
 	TOUR_ISLAND,
 	FLY_TO_DK1,
 	FLY_TO_TRUONG_SA,
+	FLY_TO_OIL_RIG,
 }
 
 const PAD_TRUONG_SA := Vector3(128.0, 2.66, -266.0)
 const PAD_DK1 := Vector3(1555.0, 17.5, 1315.0)
+const PAD_OIL_RIG := Vector3(220.0, 24.50, 2600.0)
+const OIL_RIG_POS := Vector3(220.0, 0.0, 2620.0)
 const DISEMBARK_TRUONG_SA := Vector3(122.0, 2.74, -260.5)
 const DISEMBARK_DK1 := Vector3(1561.0, 17.58, 1320.5)
+const DISEMBARK_OIL_RIG := Vector3(226.5, 24.58, 2606.0)
 
 const INTERACT_RADIUS: float = 10.0
 const TOUR_DURATION_SEC: float = 45.0
 const TOUR_ALTITUDE: float = 55.0
 const DK1_LEG_DURATION_SEC: float = 42.0
 const DK1_CRUISE_ALTITUDE: float = 72.0
+const OIL_RIG_LEG_DURATION_SEC: float = 48.0
+const OIL_RIG_CRUISE_ALTITUDE: float = 78.0
 
 var _hull_root: Node3D = null
 var _hull_collider_shape: CollisionShape3D = null
@@ -61,6 +69,7 @@ var _flight_duration: float = 0.0
 var _flight_start_pos: Vector3 = PAD_TRUONG_SA
 var _flight_dest_pos: Vector3 = PAD_TRUONG_SA
 var _flight_dest_pad: PadLocation = PadLocation.TRUONG_SA
+var _flight_cruise_alt: float = DK1_CRUISE_ALTITUDE
 
 var _cur_yaw: float = -PI * 0.25  # Parked facing NW toward island skyline
 var _cur_pitch: float = 0.0
@@ -92,6 +101,23 @@ func _ready() -> void:
 	_apply_pose()
 
 
+func _exit_tree() -> void:
+	_player_ref = null
+	_game_state = null
+	_hull_root = null
+	_hull_collider_shape = null
+	_main_rotor = null
+	_tail_rotor = null
+	_rotor_blur_disc = null
+	_rotor_blur_mat = null
+	_strobe_mat = null
+	_beacon_mat = null
+	_orbit_pivot = null
+	_orbit_cam = null
+	_cabin_pivot = null
+	_cabin_cam = null
+
+
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	_anim_t += dt
@@ -101,8 +127,8 @@ func _process(delta: float) -> void:
 			_tick_parked(dt)
 		FlightMode.TOUR_ISLAND:
 			_tick_tour_island(dt)
-		FlightMode.FLY_TO_DK1, FlightMode.FLY_TO_TRUONG_SA:
-			_tick_dk1_transfer(dt)
+		FlightMode.FLY_TO_DK1, FlightMode.FLY_TO_TRUONG_SA, FlightMode.FLY_TO_OIL_RIG:
+			_tick_pad_transfer(dt)
 
 	if dt > 0.0001:
 		var step_vel := (global_position - _prev_pos) / dt
@@ -163,6 +189,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			trigger_action("heli_tour_island")
 		elif event.keycode == KEY_2:
 			trigger_action("heli_fly_dk1")
+		elif event.keycode == KEY_3:
+			trigger_action("heli_fly_oil_rig")
 		elif event.keycode == KEY_K or event.keycode == KEY_SPACE:
 			if _flight_mode != FlightMode.PARKED:
 				trigger_action("skip_flight")
@@ -172,9 +200,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 # SHARED VEHICLE CONTRACT (Group: "interactable_vehicles")
 # ==============================================================================
 func get_interact_prompt() -> String:
-	if _current_pad == PadLocation.DK1_PLATFORM:
-		return "[E] Lên trực thăng EC-225 (Nhà Giàn DK1/15)"
-	return "[E] Lên trực thăng EC-225 (Sân đỗ Trường Sa)"
+	match _current_pad:
+		PadLocation.DK1_PLATFORM:
+			return "[E] Lên trực thăng EC-225 (Nhà Giàn DK1/15)"
+		PadLocation.OIL_RIG:
+			return "[E] Lên trực thăng EC-225 (Giàn Khoan ĐẠI HÙNG-TS)"
+		_:
+			return "[E] Lên trực thăng EC-225 (Sân đỗ Trường Sa)"
 
 
 func get_interact_world_pos() -> Vector3:
@@ -192,7 +224,7 @@ func enter_vehicle(player: Node3D) -> void:
 	if _hull_collider_shape != null:
 		_hull_collider_shape.disabled = true
 	_activate_current_camera()
-	var loc_name := "Nhà Giàn DK1/15" if _current_pad == PadLocation.DK1_PLATFORM else "Đảo Trường Sa Lớn"
+	var loc_name := "Đảo Trường Sa Lớn" if _current_pad == PadLocation.TRUONG_SA else _get_pad_display_name(_current_pad)
 	flight_announcement.emit("Đã lên EC-225 Super Puma tại %s · Chọn hành trình bay!" % loc_name)
 
 
@@ -210,9 +242,7 @@ func exit_vehicle() -> Vector3:
 		_cabin_cam.current = false
 	if _hull_collider_shape != null:
 		_hull_collider_shape.disabled = false
-	if _current_pad == PadLocation.DK1_PLATFORM:
-		return DISEMBARK_DK1
-	return DISEMBARK_TRUONG_SA
+	return _get_disembark_pos(_current_pad)
 
 
 func is_player_controlling() -> bool:
@@ -239,14 +269,17 @@ func get_hud_telemetry() -> String:
 	var alt_m := int(round(maxf(global_position.y - 2.66, 0.0)))
 	match _flight_mode:
 		FlightMode.PARKED:
-			var pad_lbl := "Nhà Giàn DK1/15" if _current_pad == PadLocation.DK1_PLATFORM else "Sân đỗ Trường Sa"
-			return "EC-225 · %s · %d kt · %dm" % [pad_lbl, kts, alt_m]
+			return "EC-225 · %s · %d kt · %dm" % [_get_pad_display_name(_current_pad), kts, alt_m]
 		FlightMode.TOUR_ISLAND:
 			var rem := int(ceil(maxf(_flight_duration - _flight_elapsed, 0.0)))
-			return "EC-225 · Bay ngắm đảo (%ds) · %d kt · %dm" % [rem, kts, alt_m]
+			var tour_lbl := "Giàn Đại Hùng" if _current_pad == PadLocation.OIL_RIG else ("DK1/15" if _current_pad == PadLocation.DK1_PLATFORM else "đảo")
+			return "EC-225 · Bay ngắm %s (%ds) · %d kt · %dm" % [tour_lbl, rem, kts, alt_m]
 		FlightMode.FLY_TO_DK1:
 			var dist_km := global_position.distance_to(PAD_DK1) / 1000.0
 			return "EC-225 · Bay Nhà Giàn DK1 (%.1fkm) · %d kt · %dm" % [dist_km, kts, alt_m]
+		FlightMode.FLY_TO_OIL_RIG:
+			var dist_km := global_position.distance_to(PAD_OIL_RIG) / 1000.0
+			return "EC-225 · Bay Giàn Đại Hùng (%.1fkm) · %d kt · %dm" % [dist_km, kts, alt_m]
 		FlightMode.FLY_TO_TRUONG_SA:
 			var dist_km := global_position.distance_to(PAD_TRUONG_SA) / 1000.0
 			return "EC-225 · Bay về Trường Sa (%.1fkm) · %d kt · %dm" % [dist_km, kts, alt_m]
@@ -254,10 +287,13 @@ func get_hud_telemetry() -> String:
 
 
 func get_action_buttons() -> Array[Dictionary]:
-	var dk1_label := "Bay Nhà Giàn DK1" if _current_pad == PadLocation.TRUONG_SA else "Bay về Trường Sa"
+	var tour_label := "Bay ngắm Giàn (45s)" if _current_pad == PadLocation.OIL_RIG else ("Bay ngắm DK1 (45s)" if _current_pad == PadLocation.DK1_PLATFORM else "Bay ngắm đảo (45s)")
+	var dk1_label := "Bay về Trường Sa" if _current_pad == PadLocation.DK1_PLATFORM else "Bay Nhà Giàn DK1"
+	var rig_label := "Bay về Trường Sa" if _current_pad == PadLocation.OIL_RIG else "Bay Giàn Đại Hùng"
 	return [
-		{"id": "heli_tour_island", "label": "Bay ngắm đảo (45s)"},
+		{"id": "heli_tour_island", "label": tour_label},
 		{"id": "heli_fly_dk1", "label": dk1_label},
+		{"id": "heli_fly_oil_rig", "label": rig_label},
 		{"id": "skip_flight", "label": "Bỏ qua nhanh"},
 		{"id": "cam", "label": "Góc nhìn"},
 	]
@@ -269,6 +305,8 @@ func trigger_action(action_id: String) -> void:
 			start_island_tour()
 		"heli_fly_dk1":
 			start_dk1_transfer()
+		"heli_fly_oil_rig":
+			start_oil_rig_transfer()
 		"skip_flight":
 			if _flight_mode != FlightMode.PARKED:
 				_complete_flight_immediately()
@@ -279,82 +317,205 @@ func trigger_action(action_id: String) -> void:
 
 
 # ==============================================================================
-# FLIGHT MODE ORCHESTRATION
+# FLIGHT MODE ORCHESTRATION (3-PAD NETWORK: TRUONG SA / DK1/15 / OIL RIG)
 # ==============================================================================
+func _get_pad_pos(pad: PadLocation) -> Vector3:
+	match pad:
+		PadLocation.DK1_PLATFORM:
+			return PAD_DK1
+		PadLocation.OIL_RIG:
+			return PAD_OIL_RIG
+		_:
+			return PAD_TRUONG_SA
+
+
+func _get_disembark_pos(pad: PadLocation) -> Vector3:
+	match pad:
+		PadLocation.DK1_PLATFORM:
+			return DISEMBARK_DK1
+		PadLocation.OIL_RIG:
+			return DISEMBARK_OIL_RIG
+		_:
+			return DISEMBARK_TRUONG_SA
+
+
+func _get_pad_parked_yaw(pad: PadLocation) -> float:
+	match pad:
+		PadLocation.DK1_PLATFORM:
+			return PI * 0.75
+		PadLocation.OIL_RIG:
+			return 0.0
+		_:
+			return -PI * 0.25
+
+
+func _get_pad_display_name(pad: PadLocation) -> String:
+	match pad:
+		PadLocation.DK1_PLATFORM:
+			return "Nhà Giàn DK1/15"
+		PadLocation.OIL_RIG:
+			return "Giàn Khoan ĐẠI HÙNG-TS"
+		_:
+			return "Sân đỗ Trường Sa"
+
+
+func _get_pad_short_name(pad: PadLocation) -> String:
+	match pad:
+		PadLocation.DK1_PLATFORM:
+			return "DK1/15"
+		PadLocation.OIL_RIG:
+			return "ĐẠI HÙNG-TS"
+		_:
+			return "Sân đỗ H"
+
+
+func restore_to_pad(pad_i: int) -> void:
+	var clamped := clampi(pad_i, 0, int(PadLocation.OIL_RIG))
+	match clamped:
+		1:
+			_current_pad = PadLocation.DK1_PLATFORM
+		2:
+			_current_pad = PadLocation.OIL_RIG
+		_:
+			_current_pad = PadLocation.TRUONG_SA
+	var target_pos := _get_pad_pos(_current_pad)
+	_flight_mode = FlightMode.PARKED
+	_flight_elapsed = 0.0
+	_flight_duration = 0.0
+	_flight_start_pos = target_pos
+	_flight_dest_pos = target_pos
+	_flight_dest_pad = _current_pad
+	_flight_cruise_alt = OIL_RIG_CRUISE_ALTITUDE if _current_pad == PadLocation.OIL_RIG else DK1_CRUISE_ALTITUDE
+	_cur_speed_mps = 0.0
+	_cur_pitch = 0.0
+	_cur_roll = 0.0
+	_cur_yaw = _get_pad_parked_yaw(_current_pad)
+	_rotor_rpm = 0.42 if _player_controlling else 0.08
+	global_position = target_pos
+	_prev_pos = target_pos
+	_apply_pose()
+	if _rotor_blur_disc != null:
+		_rotor_blur_disc.visible = false
+
+
 func start_island_tour() -> void:
 	if _flight_mode != FlightMode.PARKED:
 		return
 	_flight_mode = FlightMode.TOUR_ISLAND
 	_flight_elapsed = 0.0
 	_flight_duration = TOUR_DURATION_SEC
-	_flight_start_pos = PAD_DK1 if _current_pad == PadLocation.DK1_PLATFORM else PAD_TRUONG_SA
+	_flight_start_pos = _get_pad_pos(_current_pad)
 	_flight_dest_pos = _flight_start_pos
 	_flight_dest_pad = _current_pad
-	var msg := (
-		"EC-225 cất cánh bay vòng ngắm Nhà Giàn DK1/15 (45s)!"
-		if _current_pad == PadLocation.DK1_PLATFORM
-		else "EC-225 cất cánh bay vòng ngắm toàn cảnh Đảo Trường Sa Lớn (45s)!"
-	)
+	var msg := "EC-225 cất cánh bay vòng ngắm toàn cảnh Đảo Trường Sa Lớn (45s)!"
+	if _current_pad == PadLocation.DK1_PLATFORM:
+		msg = "EC-225 cất cánh bay vòng ngắm Nhà Giàn DK1/15 (45s)!"
+	elif _current_pad == PadLocation.OIL_RIG:
+		msg = "EC-225 cất cánh bay vòng ngắm Giàn Khoan ĐẠI HÙNG-TS & FSO Trường Sa-01 (45s)!"
 	flight_announcement.emit(msg)
 
 
-func start_dk1_transfer() -> void:
-	if _flight_mode != FlightMode.PARKED:
+func start_pad_transfer(dest_pad: PadLocation) -> void:
+	if _flight_mode != FlightMode.PARKED or dest_pad == _current_pad:
 		return
+	var involves_rig := (_current_pad == PadLocation.OIL_RIG or dest_pad == PadLocation.OIL_RIG)
 	_flight_elapsed = 0.0
-	_flight_duration = DK1_LEG_DURATION_SEC
-	if _current_pad == PadLocation.TRUONG_SA:
-		_flight_mode = FlightMode.FLY_TO_DK1
-		_flight_start_pos = PAD_TRUONG_SA
-		_flight_dest_pos = PAD_DK1
-		_flight_dest_pad = PadLocation.DK1_PLATFORM
-		flight_announcement.emit("EC-225 cất cánh bay ra Nhà Giàn DK1/15 ngoài khơi!")
+	_flight_duration = OIL_RIG_LEG_DURATION_SEC if involves_rig else DK1_LEG_DURATION_SEC
+	_flight_cruise_alt = OIL_RIG_CRUISE_ALTITUDE if involves_rig else DK1_CRUISE_ALTITUDE
+	_flight_start_pos = _get_pad_pos(_current_pad)
+	_flight_dest_pos = _get_pad_pos(dest_pad)
+	_flight_dest_pad = dest_pad
+	match dest_pad:
+		PadLocation.DK1_PLATFORM:
+			_flight_mode = FlightMode.FLY_TO_DK1
+			flight_announcement.emit("EC-225 cất cánh bay ra Nhà Giàn DK1/15 ngoài khơi!")
+		PadLocation.OIL_RIG:
+			_flight_mode = FlightMode.FLY_TO_OIL_RIG
+			flight_announcement.emit("EC-225 cất cánh bay ra Giàn Khoan ĐẠI HÙNG-TS ngoài khơi (48s)!")
+		_:
+			_flight_mode = FlightMode.FLY_TO_TRUONG_SA
+			flight_announcement.emit("EC-225 cất cánh rời %s bay về Đảo Trường Sa Lớn!" % _get_pad_display_name(_current_pad))
+
+
+func start_dk1_transfer() -> void:
+	if _current_pad == PadLocation.DK1_PLATFORM:
+		start_pad_transfer(PadLocation.TRUONG_SA)
 	else:
-		_flight_mode = FlightMode.FLY_TO_TRUONG_SA
-		_flight_start_pos = PAD_DK1
-		_flight_dest_pos = PAD_TRUONG_SA
-		_flight_dest_pad = PadLocation.TRUONG_SA
-		flight_announcement.emit("EC-225 cất cánh rời Nhà Giàn DK1/15 bay về Đảo Trường Sa Lớn!")
+		start_pad_transfer(PadLocation.DK1_PLATFORM)
+
+
+func start_oil_rig_transfer() -> void:
+	if _current_pad == PadLocation.OIL_RIG:
+		start_pad_transfer(PadLocation.TRUONG_SA)
+	else:
+		start_pad_transfer(PadLocation.OIL_RIG)
+
+
+func _resolve_vn8618_safe_pad_pos(pad: PadLocation, base_pos: Vector3) -> Vector3:
+	if (pad == PadLocation.DK1_PLATFORM or pad == PadLocation.OIL_RIG) and get_parent() != null:
+		var sup_heli := get_parent().get_node_or_null("DK1ResupplyHeli") as Node3D
+		if sup_heli != null and is_instance_valid(sup_heli):
+			var sup_d := Vector2(sup_heli.global_position.x - base_pos.x, sup_heli.global_position.z - base_pos.z).length()
+			if sup_d < 10.5 and absf(sup_heli.global_position.y - base_pos.y) < 7.5:
+				if pad == PadLocation.OIL_RIG:
+					return Vector3(base_pos.x - 4.2, maxf(base_pos.y + 10.5, 35.0), base_pos.z - 4.2)
+				return Vector3(base_pos.x - 4.2, maxf(base_pos.y + 10.5, 28.0), base_pos.z)
+	return base_pos
 
 
 func _complete_flight_immediately() -> void:
 	_current_pad = _flight_dest_pad
-	global_position = _flight_dest_pos
-	_prev_pos = _flight_dest_pos
+	var safe_pos := _resolve_vn8618_safe_pad_pos(_current_pad, _flight_dest_pos)
+	var holding_offset := safe_pos.distance_squared_to(_flight_dest_pos) > 0.25
+	global_position = safe_pos
+	_prev_pos = safe_pos
 	_flight_mode = FlightMode.PARKED
 	_flight_elapsed = 0.0
 	_cur_pitch = 0.0
 	_cur_roll = 0.0
 	_cur_speed_mps = 0.0
-	_cur_yaw = -PI * 0.25 if _current_pad == PadLocation.TRUONG_SA else PI * 0.75
-	_rotor_rpm = 0.42 if _player_controlling else 0.12
-	var pad_name := "Nhà Giàn DK1/15" if _current_pad == PadLocation.DK1_PLATFORM else "Sân đỗ Trường Sa"
+	_cur_yaw = _get_pad_parked_yaw(_current_pad)
+	_rotor_rpm = 0.90 if holding_offset else (0.42 if _player_controlling else 0.12)
+	var pad_name := _get_pad_display_name(_current_pad)
 	flight_completed.emit(pad_name)
-	flight_announcement.emit("EC-225 đã hạ cánh an toàn tại %s!" % pad_name)
+	if holding_offset:
+		flight_announcement.emit("EC-225 đang treo chờ VN-8618 nhường sàn đáp tại %s!" % pad_name)
+	else:
+		flight_announcement.emit("EC-225 đã hạ cánh an toàn tại %s!" % pad_name)
 
 
 func prepare_for_commander() -> void:
+	if not _player_controlling and _flight_mode == FlightMode.PARKED and _current_pad != PadLocation.TRUONG_SA:
+		restore_to_pad(int(PadLocation.TRUONG_SA))
 	_rotor_rpm = maxf(_rotor_rpm, 0.62)
-	if not _player_controlling and _flight_mode == FlightMode.PARKED and _current_pad == PadLocation.DK1_PLATFORM:
-		_current_pad = PadLocation.TRUONG_SA
-		global_position = PAD_TRUONG_SA
-		_prev_pos = PAD_TRUONG_SA
 	flight_announcement.emit("Trực thăng EC-225 đã khởi động cánh quạt tại Sân đỗ H (128, -266), sẵn sàng đón Thủ Trưởng!")
 
 
 func get_status_label() -> String:
 	match _flight_mode:
-		FlightMode.TOUR_ISLAND: return "Đang bay ngắm đảo"
-		FlightMode.FLY_TO_DK1: return "Đang bay ra DK1/15"
-		FlightMode.FLY_TO_TRUONG_SA: return "Đang bay về Trường Sa"
-		_: return "Sẵn sàng tại %s" % ("DK1/15" if _current_pad == PadLocation.DK1_PLATFORM else "Sân đỗ H")
+		FlightMode.TOUR_ISLAND:
+			if _current_pad == PadLocation.OIL_RIG:
+				return "Đang bay ngắm Giàn"
+			if _current_pad == PadLocation.DK1_PLATFORM:
+				return "Đang bay ngắm DK1"
+			return "Đang bay ngắm đảo"
+		FlightMode.FLY_TO_DK1:
+			return "Đang bay ra DK1/15"
+		FlightMode.FLY_TO_OIL_RIG:
+			return "Đang bay ra ĐẠI HÙNG-TS"
+		FlightMode.FLY_TO_TRUONG_SA:
+			return "Đang bay về Trường Sa"
+		_:
+			return "Sẵn sàng tại %s" % _get_pad_short_name(_current_pad)
 
 
 func _tick_parked(dt: float) -> void:
-	var pad_pos := PAD_DK1 if _current_pad == PadLocation.DK1_PLATFORM else PAD_TRUONG_SA
-	global_position = global_position.lerp(pad_pos, clampf(dt * 5.0, 0.0, 1.0))
-	var target_rpm := 0.45 if _player_controlling else 0.08
-	_rotor_rpm = move_toward(_rotor_rpm, target_rpm, dt * 0.28)
+	var pad_pos := _get_pad_pos(_current_pad)
+	var safe_pos := _resolve_vn8618_safe_pad_pos(_current_pad, pad_pos)
+	var holding_offset := safe_pos.distance_squared_to(pad_pos) > 0.25
+	global_position = global_position.lerp(safe_pos, clampf(dt * 5.0, 0.0, 1.0))
+	var target_rpm := 0.92 if holding_offset else (0.45 if _player_controlling else 0.08)
+	_rotor_rpm = move_toward(_rotor_rpm, target_rpm, dt * (0.55 if holding_offset else 0.28))
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 
@@ -409,26 +570,35 @@ func _tick_tour_island(dt: float) -> void:
 		var horiz_u := clampf(u * 1.45, 0.0, 1.0)
 		var horiz_s := smoothstep(0.0, 1.0, horiz_u)
 		var vert_s := smoothstep(0.20, 1.0, u)
+		var dest_safe := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
 		var target_pos := Vector3(
-			lerpf(hover_start.x, _flight_dest_pos.x, horiz_s),
-			lerpf(hover_start.y, _flight_dest_pos.y, vert_s),
-			lerpf(hover_start.z, _flight_dest_pos.z, horiz_s)
+			lerpf(hover_start.x, dest_safe.x, horiz_s),
+			lerpf(hover_start.y, dest_safe.y, vert_s),
+			lerpf(hover_start.z, dest_safe.z, horiz_s)
 		)
 		var flare_pitch := sin(u * PI) * 0.09
 		_cur_pitch = lerpf(_cur_pitch, flare_pitch, clampf(dt * 3.5, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))
-		_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.25, clampf(dt * 1.8, 0.0, 1.0))
+		_cur_yaw = lerp_angle(_cur_yaw, _get_pad_parked_yaw(_flight_dest_pad), clampf(dt * 1.8, 0.0, 1.0))
 		global_position = global_position.lerp(target_pos, clampf(dt * 6.0, 0.0, 1.0))
 
 
 func _sample_tour_orbit_pos(u: float) -> Vector3:
 	if _current_pad == PadLocation.DK1_PLATFORM:
-		# Scenic 360 orbit around offshore Nha Gian DK1/15 at Y = 55m
+		# Scenic 360 orbit around offshore Nha Gian DK1/15 at Y = 57.5m
 		var ang := u * TAU - PI * 0.5
 		return Vector3(
 			PAD_DK1.x + cos(ang) * 145.0,
 			PAD_DK1.y + 40.0,
 			PAD_DK1.z + sin(ang) * 145.0
+		)
+	if _current_pad == PadLocation.OIL_RIG:
+		# Scenic 360 orbit around Oil Rig DAI HUNG-TS & FSO Truong Sa-01 well above 48m Derrick (Y = 66m)
+		var ang := -PI * 0.5 - u * TAU
+		return Vector3(
+			OIL_RIG_POS.x + cos(ang) * 165.0,
+			66.0,
+			OIL_RIG_POS.z + sin(ang) * 165.0
 		)
 	# Wide scenic elliptical 360 orbit starting/ending smoothly right above Helipad H (128, 55, -266)
 	# Sweeps over Runway 09/27, West Town & Fishing Lock, South Naval Pier (SSN-189), Lighthouse, Pagoda & Marine Base!
@@ -450,7 +620,7 @@ func _sample_tour_orbit_pos(u: float) -> Vector3:
 	return Vector3(px, TOUR_ALTITUDE, pz)
 
 
-func _tick_dk1_transfer(dt: float) -> void:
+func _tick_pad_transfer(dt: float) -> void:
 	_flight_elapsed += dt
 	if _flight_elapsed >= _flight_duration:
 		_complete_flight_immediately()
@@ -463,6 +633,7 @@ func _tick_dk1_transfer(dt: float) -> void:
 
 	var leg_vec := _flight_dest_pos - _flight_start_pos
 	var leg_yaw := atan2(-leg_vec.x, -leg_vec.z)
+	var cruise_alt := _flight_cruise_alt
 
 	if t < spool_end:
 		_rotor_rpm = move_toward(_rotor_rpm, 1.0, dt * 0.38)
@@ -473,19 +644,19 @@ func _tick_dk1_transfer(dt: float) -> void:
 		# Vertical liftoff & smooth yaw alignment toward destination across the sea
 		_rotor_rpm = 1.0
 		var u := smoothstep(spool_end, climb_end, t)
-		var climb_top := Vector3(_flight_start_pos.x, DK1_CRUISE_ALTITUDE, _flight_start_pos.z)
+		var climb_top := Vector3(_flight_start_pos.x, cruise_alt, _flight_start_pos.z)
 		global_position = _flight_start_pos.lerp(climb_top, u)
 		_cur_yaw = lerp_angle(_cur_yaw, leg_yaw, clampf(dt * 2.2, 0.0, 1.0))
 		_cur_pitch = lerpf(_cur_pitch, -0.05 * u, clampf(dt * 3.0, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.0, 0.0, 1.0))
 	elif t < cruise_end:
-		# High-speed forward ocean cruise at Y = 72m with graceful slight coastal arc
+		# High-speed forward ocean cruise at 72m/78m with graceful slight coastal arc
 		_rotor_rpm = 1.0
 		var u := (t - climb_end) / (cruise_end - climb_end)
 		var s := smoothstep(0.0, 1.0, u)
 		var p_lin := Vector3(
 			lerpf(_flight_start_pos.x, _flight_dest_pos.x, s),
-			DK1_CRUISE_ALTITUDE + sin(u * PI) * 14.0,
+			cruise_alt + sin(u * PI) * 14.0,
 			lerpf(_flight_start_pos.z, _flight_dest_pos.z, s)
 		)
 		# Gentle lateral scenic curve over open ocean
@@ -501,22 +672,16 @@ func _tick_dk1_transfer(dt: float) -> void:
 		_cur_roll = lerpf(_cur_roll, 0.08 * cos(u * PI), clampf(dt * 2.5, 0.0, 1.0))
 		global_position = target_pos
 	else:
-		# [M6] Smooth hover arrest & vertical landing right onto target Helipad H (2-way anti-overlap guard with VN-8618!)
+		# Smooth hover arrest & vertical landing right onto target Helipad H (2-way anti-overlap guard with VN-8618 on DK1 & Oil Rig!)
 		_rotor_rpm = 1.0
 		var u := smoothstep(cruise_end, _flight_duration, t)
-		var land_target := _flight_dest_pos
-		if _flight_dest_pad == PadLocation.DK1_PLATFORM and get_parent() != null:
-			var sup_heli := get_parent().get_node_or_null("DK1ResupplyHeli") as Node3D
-			if sup_heli != null and is_instance_valid(sup_heli):
-				var sup_d := Vector2(sup_heli.global_position.x - PAD_DK1.x, sup_heli.global_position.z - PAD_DK1.z).length()
-				if sup_d < 9.5 and absf(sup_heli.global_position.y - PAD_DK1.y) < 7.0:
-					land_target = Vector3(_flight_dest_pos.x - 4.2, maxf(_flight_dest_pos.y, 28.0), _flight_dest_pos.z)
-		var hover_top := Vector3(land_target.x, DK1_CRUISE_ALTITUDE, land_target.z)
+		var land_target := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
+		var hover_top := Vector3(land_target.x, cruise_alt, land_target.z)
 		global_position = hover_top.lerp(land_target, u)
 		var flare := sin(u * PI) * 0.10
 		_cur_pitch = lerpf(_cur_pitch, flare, clampf(dt * 3.2, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))
-		var land_yaw := PI * 0.75 if _flight_dest_pad == PadLocation.DK1_PLATFORM else -PI * 0.25
+		var land_yaw := _get_pad_parked_yaw(_flight_dest_pad)
 		_cur_yaw = lerp_angle(_cur_yaw, land_yaw, clampf(dt * 1.8, 0.0, 1.0))
 
 
@@ -573,7 +738,7 @@ func _setup_cameras() -> void:
 	_orbit_cam.name = "ScenicOrbitCamera"
 	_orbit_cam.fov = 66.0
 	_orbit_cam.near = 0.25
-	_orbit_cam.far = 9000.0
+	_orbit_cam.far = 11000.0
 	_orbit_cam.current = false
 	_orbit_pivot.add_child(_orbit_cam)
 
@@ -586,7 +751,7 @@ func _setup_cameras() -> void:
 	_cabin_cam.name = "CabinViewCamera"
 	_cabin_cam.fov = 74.0
 	_cabin_cam.near = 0.15
-	_cabin_cam.far = 9000.0
+	_cabin_cam.far = 11000.0
 	_cabin_cam.current = false
 	_cabin_pivot.add_child(_cabin_cam)
 

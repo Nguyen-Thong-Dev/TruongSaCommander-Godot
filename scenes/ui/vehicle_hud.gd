@@ -795,7 +795,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		if aid.is_empty() or aid == "cam":
 			continue
 		var ico := _action_id_to_icon(aid)
-		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "hoist" or aid == "cargo_op") else _style_btn
+		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "heli_fly_oil_rig" or aid == "hoist" or aid == "cargo_op") else _style_btn
 		var min_w := 96.0 if drive_mode else 108.0
 		var ico_tint := Color(0.68, 0.94, 1.0)
 		if aid == "gps_auto":
@@ -809,6 +809,8 @@ func set_actions(actions: Array[Dictionary]) -> void:
 			ico_tint = Color(1.0, 0.90, 0.42)
 		elif aid == "cargo_op":
 			min_w = 116.0
+			ico_tint = Color(1.0, 0.90, 0.42)
+		elif aid == "heli_fly_dk1" or aid == "heli_fly_oil_rig":
 			ico_tint = Color(1.0, 0.90, 0.42)
 		elif aid == "beacon" and (_vehicle_kind == "cq" or _vehicle_kind == "rhib"):
 			min_w = 84.0
@@ -1003,6 +1005,8 @@ func _action_id_to_icon(aid: String) -> String:
 			return "helicopter"
 		"heli_fly_dk1":
 			return "dk1"
+		"heli_fly_oil_rig":
+			return "fuel"
 		"skip_flight":
 			return "fast_forward"
 		"sonar_ping":

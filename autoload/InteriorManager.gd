@@ -1,9 +1,9 @@
 extends Node
 
 ## Wave 3 Interior Streaming & Isolation Manager (Autoload: InteriorManager)
-## Manages all 35 walkable building & vessel interiors on Dao Truong Sa Lon, SSN-189 & HQ-179:
+## Manages all 36 walkable building & vessel interiors on Dao Truong Sa Lon, SSN-189 & HQ-179:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
-## - Standard isolation for rooms #2, #4..20, #22 (`uav_barracks`), #26 (`air_terminal`), #27 (`aewc_bunker`), #28 (`lighthouse_tower`), #30 (`logistics_warehouse`) & #31..35 (`civilian_house_7..11`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
+## - Standard isolation for rooms #2, #4..20, #22 (`uav_barracks`), #26 (`air_terminal`), #27 (`aewc_bunker`), #28 (`lighthouse_tower`), #30 (`logistics_warehouse`), #31..35 (`civilian_house_7..11`) & #36 (`oil_gas_hq`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
 ## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), #3 (`hq_command`), `bastion_ops`, `s400_ops_nw`, `s400_ops_ne` & #29 (`hq179_interior`):
 ##   keeps real island, ocean, sky, moving HQ-179, traffic, boats, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
 ##   while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
@@ -18,7 +18,7 @@ const FADE_DURATION: float = 0.25
 const INTERIOR_STAGE_POS := Vector3(0.0, -180.0, 0.0)
 const DOOR_INTERACT_RADIUS: float = 3.4
 
-## Scene registry mapping all 35 building_ids to their packed interior scenes
+## Scene registry mapping all 36 building_ids to their packed interior scenes
 const BUILDING_SCENES: Dictionary = {
 	"commander_home": "res://scenes/interiors/CommanderHomeInterior.tscn",
 	"commander_office": "res://scenes/interiors/CommanderOfficeInterior.tscn",
@@ -55,6 +55,7 @@ const BUILDING_SCENES: Dictionary = {
 	"lighthouse_tower": "res://scenes/interiors/LighthouseInterior.tscn",
 	"hq179_interior": "res://scenes/interiors/HQ179Interior.tscn",
 	"logistics_warehouse": "res://scenes/interiors/logistics_warehouse_interior.tscn",
+	"oil_gas_hq": "res://scenes/interiors/OilGasHQInterior.tscn",
 }
 
 ## Legacy exterior return fallbacks for rooms retired from EXTERIOR_DOORS (kept in BUILDING_SCENES for legacy saves & QA)
@@ -66,7 +67,7 @@ const LEGACY_DOOR_FALLBACKS: Dictionary = {
 	},
 }
 
-## Verified 34 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
+## Verified 35 Exterior Door Catalog - every door & return coordinate clears wall colliders >= 1.0m
 const EXTERIOR_DOORS: Array[Dictionary] = [
 	{
 		"id": "commander_home",
@@ -376,6 +377,15 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"return_yaw": 0.0,
 		"radius": 3.4,
 	},
+	{
+		"id": "oil_gas_hq",
+		"name": "Trụ Sở Điều Hành Dầu Khí Biển Đông",
+		"prompt": "[E] Vào Trụ Sở Điều Hành Dầu Khí Biển Đông",
+		"door_pos": Vector3(118.0, 2.48, -222.0),
+		"return_pos": Vector3(118.0, 2.48, -224.4),
+		"return_yaw": 0.0,
+		"radius": 3.4,
+	},
 ]
 
 var is_transitioning: bool = false
@@ -406,6 +416,8 @@ var _saved_cam_cull_mask: int = 1048575
 var _stage_node: Node3D = null
 
 var _standard_isolation_active: bool = false
+var _standard_cam_env_applied: bool = false
+var _saved_standard_cam_env: Environment = null
 var _live_layer_isolation_active: bool = false
 var _external_uav_pilot_view: bool = false
 var _ext_view_used_standard_restore: bool = false
@@ -449,6 +461,8 @@ func _exit_tree() -> void:
 	pending_spawn_tag = ""
 	_saved_room_world_env = null
 	_saved_room_environment = null
+	_standard_cam_env_applied = false
+	_saved_standard_cam_env = null
 	_saved_door_markers_node = null
 	_live_layer_npcs.clear()
 	_uav_live_muted_nodes.clear()
@@ -529,6 +543,10 @@ func set_external_uav_pilot_view(active: bool) -> void:
 					_saved_room_environment = rwe.environment
 					rwe.environment = null
 				current_room.visible = false
+			if _standard_cam_env_applied:
+				var ext_cam_std := _find_player_camera()
+				if ext_cam_std != null:
+					ext_cam_std.environment = null
 			_set_exterior_isolated(false)
 			_set_door_markers_muted(true)
 			if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
@@ -554,6 +572,11 @@ func set_external_uav_pilot_view(active: bool) -> void:
 				if current_room != null and is_instance_valid(current_room):
 					current_room.visible = true
 				var cam_std := _find_player_camera()
+				if _standard_cam_env_applied and _saved_standard_cam_env != null:
+					if _outdoor_env != null and is_instance_valid(_outdoor_env):
+						_outdoor_env.environment = _saved_standard_cam_env
+					if cam_std != null:
+						cam_std.environment = _saved_standard_cam_env
 				if cam_std != null:
 					cam_std.current = true
 					cam_std.make_current()
@@ -681,6 +704,7 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 	var ok := _mount_room(resolved_building_id)
 	if not ok:
 		pending_spawn_tag = ""
+		_clear_standard_cam_env()
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
 		_ensure_commander_jeep_visible()
@@ -751,6 +775,7 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 	var ok := _mount_room(resolved_target_id)
 	if not ok:
 		pending_spawn_tag = ""
+		_clear_standard_cam_env()
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
 		_ensure_commander_jeep_visible()
@@ -861,6 +886,7 @@ func enter_building_with_swap(building_id: String, on_black: Callable, fallback_
 		_set_exterior_isolated(true)
 	var ok := _mount_room(building_id)
 	if not ok:
+		_clear_standard_cam_env()
 		_apply_live_layer_isolation(false, null)
 		_set_exterior_isolated(false)
 		_ensure_commander_jeep_visible()
@@ -982,7 +1008,22 @@ func _mount_room(building_id: String) -> bool:
 	current_building_id = building_id
 	current_room = room
 	if _uses_live_layer_isolation(building_id):
+		_clear_standard_cam_env()
 		_apply_live_layer_isolation(true, room)
+	elif room.has_method("get_camera_environment"):
+		var std_env: Environment = room.call("get_camera_environment") as Environment
+		if std_env != null:
+			if _outdoor_env != null and is_instance_valid(_outdoor_env):
+				_outdoor_env.environment = std_env
+			var std_cam := _find_player_camera()
+			if std_cam != null:
+				std_cam.environment = std_env
+			_standard_cam_env_applied = true
+			_saved_standard_cam_env = std_env
+		else:
+			_clear_standard_cam_env()
+	else:
+		_clear_standard_cam_env()
 	InteriorVisualUtils.sync_atmosphere()
 	if room.has_method("get_building_name"):
 		current_building_name = str(room.call("get_building_name"))
@@ -1007,7 +1048,20 @@ func _mount_room(building_id: String) -> bool:
 	return true
 
 
+func _clear_standard_cam_env() -> void:
+	if _standard_cam_env_applied:
+		var cam := _find_player_camera()
+		if cam != null:
+			cam.environment = null
+		if _standard_isolation_active and _outdoor_env != null and is_instance_valid(_outdoor_env):
+			if _outdoor_env.environment == _saved_standard_cam_env:
+				_outdoor_env.environment = null
+		_standard_cam_env_applied = false
+	_saved_standard_cam_env = null
+
+
 func _unmount_current_room() -> void:
+	_clear_standard_cam_env()
 	if current_room != null and is_instance_valid(current_room):
 		var parent := current_room.get_parent()
 		if parent != null:
@@ -1089,7 +1143,7 @@ func _set_exterior_isolated(isolated: bool) -> void:
 		if _outdoor_sun != null and is_instance_valid(_outdoor_sun):
 			_outdoor_sun.visible = false
 		if _outdoor_env != null and is_instance_valid(_outdoor_env):
-			if _outdoor_env.environment != null:
+			if _outdoor_env.environment != null and _outdoor_env.environment != _saved_standard_cam_env:
 				_saved_outdoor_environment = _outdoor_env.environment
 			_outdoor_env.environment = null
 	else:
@@ -1113,8 +1167,8 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 		var is_ops_feed := _is_live_ops_room(current_building_id)
 		var is_hq_cctv := (current_building_id == "hq_command")
 		var is_hq179_cic := (current_building_id == "hq179_interior")
-		# For hq_command 8-channel CCTV wall: KEEP CommanderJeep, KamAZ65224, IslandTraffic, CQBoat & IslandStreetLife visible!
-		# Only mute OpenOceanWorld, DK1Platform & DoorThresholdMarkers to save DC/VRAM.
+		# For hq_command 8-channel CCTV wall: KEEP CommanderJeep, KamAZ65224, IslandTraffic, CQBoat, PSVSupplyVessel & IslandStreetLife visible!
+		# Only mute distant offshore clusters (OpenOceanWorld, DK1Platform, OffshoreOilRig, FSOTanker) & DoorThresholdMarkers to save DC/VRAM.
 		# For shore live ops rooms (uav_ops / bastion_ops / s400_ops_nw / s400_ops_ne): mute subpixel/far-off exterior subtrees invisible on 384x240 wall feed.
 		# For hq179_interior: HQ-179 operates across open ocean & Da Lon range, so KEEP OpenOceanWorld (all 6 offshore islands) & DK1Platform visible!
 		# For commander_home: keep CQBoat, OpenOceanWorld, DK1Platform & IslandStreetLife visible through port windows; only hide DoorThresholdMarkers!
@@ -1123,7 +1177,7 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 			if node == null or not is_instance_valid(node):
 				continue
 			if is_hq_cctv:
-				if node.name in ["OpenOceanWorld", "DK1Platform", "DoorThresholdMarkers"]:
+				if node.name in ["OpenOceanWorld", "DK1Platform", "OffshoreOilRig", "FSOTanker", "DoorThresholdMarkers"]:
 					targets.append(node)
 			elif is_hq179_cic:
 				if node.name in ["CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
@@ -1133,7 +1187,7 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 					if sl != null:
 						targets.append(sl)
 			elif is_ops_feed:
-				if node.name in ["OpenOceanWorld", "DK1Platform", "CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
+				if node.name in ["OpenOceanWorld", "DK1Platform", "OffshoreOilRig", "FSOTanker", "PSVSupplyVessel", "CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":
 					var sl := node.get_node_or_null("IslandStreetLife") as Node3D
