@@ -134,8 +134,8 @@ var _rhib_state: int = RhibState.STOWED_ON_DAVIT
 var _drive_mode: int = DriveMode.PARKED_WATER
 var _davit_timer: float = 0.0
 var _idle_phys_accum: float = 0.0
-var _hoist_start_world_pos: Vector3 = Vector3.ZERO
-var _hoist_start_yaw: float = 0.0
+var _hoist_start_local_pos: Vector3 = Vector3.ZERO
+var _hoist_start_local_yaw: float = 0.0
 var _hoist_davit_retracted: bool = false
 
 # Control & Navigation State
@@ -1112,8 +1112,12 @@ func request_hoist_to_davit() -> bool:
 	_rhib_state = RhibState.HOISTING
 	_davit_timer = 0.0
 	_hoist_davit_retracted = false
-	_hoist_start_world_pos = global_position
-	_hoist_start_yaw = _yaw
+	if _carrier != null and is_instance_valid(_carrier):
+		_hoist_start_local_pos = _carrier.global_transform.affine_inverse() * global_position
+		_hoist_start_local_yaw = wrapf(_yaw - _carrier.global_rotation.y, -PI, PI)
+	else:
+		_hoist_start_local_pos = OUTBOARD_LOCAL_POS
+		_hoist_start_local_yaw = 0.0
 	_speed_mps = 0.0
 	_steer_angle = 0.0
 	_active_throttle = 0.0
@@ -1258,8 +1262,10 @@ func _step_davit_animation(delta: float) -> void:
 		var stowed_w := xform * STOWED_LOCAL_POS
 		if u < 0.55:
 			var s := _smoothstep01(u / 0.55)
-			global_position = _hoist_start_world_pos.lerp(outboard_w, s)
-			_yaw = lerp_angle(_hoist_start_yaw, carrier_yaw, s)
+			# [H3] Interpolate in carrier-local space so moving CSB 8002 NEVER drags RHIB through hull!
+			var cur_local := _hoist_start_local_pos.lerp(OUTBOARD_LOCAL_POS, s)
+			global_position = xform * cur_local
+			_yaw = lerp_angle(carrier_yaw + _hoist_start_local_yaw, carrier_yaw, s)
 			rotation = Vector3(0.0, _yaw, 0.0)
 			if _hull_root != null:
 				_hull_root.rotation = _hull_root.rotation.lerp(Vector3.ZERO, clampf(delta * 8.0, 0.0, 1.0))
@@ -1540,10 +1546,12 @@ func _pick_carrier_bypass_end_z(c_loc: Vector3, carrier_vel_xz: Vector2) -> floa
 	var bow_clear := true
 	var stern_clear := true
 	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
-		var bow_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", bow_xz, true, true)
-		var stern_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", stern_xz, true, true)
-		bow_clear = bow_clamped.distance_to(bow_xz) < 4.5
-		stern_clear = stern_clamped.distance_to(stern_xz) < 4.5
+		if bow_xz.length() <= 5150.0:
+			var bow_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", bow_xz, true, true)
+			bow_clear = bow_clamped.distance_to(bow_xz) < 4.5
+		if stern_xz.length() <= 5150.0:
+			var stern_clamped: Vector2 = _ocean_physics.call("clamp_marine_destination", stern_xz, true, true)
+			stern_clear = stern_clamped.distance_to(stern_xz) < 4.5
 	if bow_clear and not stern_clear:
 		return -52.0
 	if stern_clear and not bow_clear:
@@ -1957,11 +1965,28 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 		collided = true
 	var psv_xz := _get_psv_xz()
 	if is_finite(psv_xz.x):
+		# Capsule push-out for 62.0m x 13.5m PSV hull (seg_half=24.25m, half_beam=6.75m + 2.4m RHIB margin = 9.15m)
+		var psv_fwd := Vector2(0.0, -1.0)
+		if _cached_psv != null and is_instance_valid(_cached_psv):
+			var psv_b := -_cached_psv.global_transform.basis.z
+			var pf2 := Vector2(psv_b.x, psv_b.z)
+			if pf2.length_squared() > 1e-6:
+				psv_fwd = pf2.normalized()
 		var psv_rel := p - psv_xz
-		var psv_dist := psv_rel.length()
-		if psv_dist < 14.0:
-			var psv_n := (psv_rel / psv_dist) if psv_dist > 0.001 else Vector2(-1.0, 0.0)
-			p = psv_xz + psv_n * 14.0
+		var psv_proj := clampf(psv_rel.dot(psv_fwd), -24.25, 24.25)
+		var psv_closest := psv_xz + psv_fwd * psv_proj
+		var psv_diff := p - psv_closest
+		var psv_dist := psv_diff.length()
+		if psv_dist < 9.15:
+			var psv_n := (psv_diff / psv_dist) if psv_dist > 0.001 else Vector2(-psv_fwd.y, psv_fwd.x)
+			p = psv_closest + psv_n * 9.20
+			collided = true
+
+	# Shared ship-to-ship collision avoidance via OceanPhysics Contract #1 (keeps port davit pickup x=-8.5..-11.0 clear!)
+	if _ocean_physics != null and _ocean_physics.has_method("push_out_other_ships"):
+		var ship_p: Vector2 = _ocean_physics.push_out_other_ships("csb_rhib", p, 1.85)
+		if ship_p.distance_squared_to(p) > 0.0001:
+			p = ship_p
 			collided = true
 
 	# 5. Keep RHIB smoothly outside parent carrier CSB 8002's 80x12.5m hull (port pickup at x = -8.5..-11.0 stays clear!)
@@ -1973,10 +1998,10 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 			p = Vector2(w3.x, w3.z)
 			collided = true
 
-	# 6. Soft archipelago world boundary (Wave 2 small-craft 5200m radius)
+	# 6. [H4] Outer archipelago world boundary raised to 6800m matching carrier CSB 8002 deep ocean envelope
 	var world_r := p.length()
-	if world_r > 5200.0:
-		p = p * (5200.0 / world_r)
+	if world_r > 6800.0:
+		p = p * (6800.0 / world_r)
 		collided = true
 
 	if collided or p.distance_squared_to(next_xz) > 0.002:
@@ -2337,11 +2362,19 @@ func _start_player_gps_autopilot(target_xz: Vector2, label: String) -> void:
 
 func _plan_shallow_route(target_xz: Vector2) -> void:
 	var cur := Vector2(global_position.x, global_position.z)
+	var clamped_outer := target_xz.limit_length(6800.0)
 	var route: Array[Vector2] = []
-	if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
-		route = _ocean_physics.call("build_safe_marine_route", cur, target_xz, true, true)
+	if clamped_outer.length() > 5150.0:
+		# [H4] Allow RHIB to pursue CSB 8002 all the way out to 6800m deep open ocean without 5200m clamp truncation
+		if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route") and cur.length() <= 5150.0:
+			route = _ocean_physics.call("build_safe_marine_route", cur, clamped_outer.limit_length(5150.0), true, true)
+			route.append(clamped_outer)
+		else:
+			route = [clamped_outer]
+	elif _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
+		route = _ocean_physics.call("build_safe_marine_route", cur, clamped_outer, true, true)
 	if route.is_empty():
-		route = [target_xz]
+		route = [clamped_outer]
 	# If approaching moving CSB 8002 from its starboard side, insert bow/stern bypass before final port pickup
 	if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
 		var approach_from := route[route.size() - 2] if route.size() >= 2 else cur
@@ -2365,7 +2398,10 @@ func _get_carrier_pickup_xz() -> Vector2:
 	if _carrier != null and is_instance_valid(_carrier):
 		var p3 := _carrier.to_global(CARRIER_PICKUP_LOCAL)
 		return Vector2(p3.x, p3.z)
-	return Vector2(247.5, 49.8)
+	# Derive Pier 3 East fallback directly from CSB8002Vessel.BERTH_POS (236.5, 0.0, 58.0) & BERTH_YAW (PI) -> (247.5, 49.8)
+	var fb_xf := Transform3D(Basis(Vector3.UP, CSB8002Vessel.BERTH_YAW), CSB8002Vessel.BERTH_POS)
+	var fb_p3 := fb_xf * CARRIER_PICKUP_LOCAL
+	return Vector2(fb_p3.x, fb_p3.z)
 
 
 func get_active_destination_index() -> int:
@@ -2449,9 +2485,18 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(clampf(pos2.x, 18.0, 122.0), 3.05, -2.0)
 	if _dist_to_rect(pos2, 126.0, 250.0, -10.0, 6.0) < 22.0:
 		return Vector3(clampf(pos2.x, 130.0, 244.0), 3.05, -2.0)
+	# [M1] Zone B Heavy Technical Apron [250..354, -14..14] (clears Maintenance Hangar [268..314, -13.5..4.5]!)
+	if _dist_to_rect(pos2, 250.0, 354.0, -14.0, 14.0) < 22.0:
+		var zb_x := clampf(pos2.x, 254.0, 350.0)
+		if pos2.y < -12.0:
+			if zb_x > 265.0 and zb_x < 317.0:
+				zb_x = 262.0 if zb_x < 291.0 else 320.0
+			return Vector3(zb_x, 3.05, -9.0)
+		return Vector3(zb_x, 3.05, 9.5)
 	if _dist_to_rect(pos2, 142.0, 158.0, 6.0, 100.0) < 22.0:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
-	if pos2.x <= 228.5 and _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 22.0:
+	# [M1] Allow both West and East Finger Pier 3 disembarks cleanly
+	if _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 22.0:
 		return Vector3(218.0, 3.05, clampf(pos2.y, 12.0, 102.0))
 	if _dist_to_rect(pos2, 402.0, 420.0, -10.0, 150.0) < 22.0 and (pos2.x >= 394.0 or pos2.y >= 115.0 or pos2.y <= -6.0):
 		return Vector3(415.0, 3.05, clampf(pos2.y, 4.0, 142.0))
@@ -2610,6 +2655,13 @@ func exit_vehicle() -> Vector3:
 		_prev_camera.current = true
 	_prev_camera = null
 	if _last_exit_was_overboard:
+		# [H2] Immediately brake overboard exit speed <= 2.0 m/s so RHIB stays beside swimming Commander!
+		_speed_mps = clampf(_speed_mps, -2.0, 2.0)
+		if _hydro != null:
+			_hydro.surge_mps = _speed_mps
+			_hydro.sway_mps = 0.0
+			_hydro.yaw_rate = 0.0
+			_hydro.world_vel_xz = Vector2(-sin(_yaw), -cos(_yaw)) * _speed_mps
 		if exiting_player != null and is_instance_valid(exiting_player) and exiting_player.has_method("prepare_overboard_swim"):
 			exiting_player.call("prepare_overboard_swim")
 		call_deferred("_announce_overboard_if_parked")

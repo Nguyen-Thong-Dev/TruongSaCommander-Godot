@@ -179,6 +179,20 @@ var _snap_garrison_timer: float = 0.0
 var _snap_dk1_visible: bool = true
 var _snap_jeep_valid: bool = false
 var _snap_jeep_transform: Transform3D = Transform3D.IDENTITY
+var _act1_prev_hq_pos2: Vector2 = HQ571_START_XZ
+var _cinematic_adiz_track_id: String = ""
+
+## Deferred interior/player restore when stop_cinematic() fires mid-InteriorManager transition
+var _pending_interior_restore: bool = false
+var _pending_restore_token: int = 0
+var _pending_restore_target_id: String = ""
+var _pending_restore_ext_pos: Vector3 = Vector3.ZERO
+var _pending_restore_ext_yaw: float = 0.0
+var _pending_restore_player_pos: Vector3 = Vector3.ZERO
+var _pending_restore_player_yaw: float = 0.0
+var _pending_restore_player_active: bool = true
+var _pending_restore_player_visible: bool = true
+var _pending_restore_prev_cam: Camera3D = null
 
 
 func _ready() -> void:
@@ -189,10 +203,14 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_pending_interior_restore = false
+	_pending_restore_prev_cam = null
 	if _is_playing:
 		stop_cinematic()
 	else:
 		_destroy_bow_actors()
+	_pending_interior_restore = false
+	_pending_restore_prev_cam = null
 	if _camera != null and is_instance_valid(_camera):
 		_camera.current = false
 		_camera.environment = null
@@ -262,6 +280,8 @@ func start_cinematic(source: String = "title") -> void:
 		stop_cinematic()
 	if InteriorManager != null and InteriorManager.is_transitioning:
 		return
+	if _pending_interior_restore:
+		_complete_pending_interior_restore()
 
 	_ensure_camera()
 	_session_token += 1
@@ -279,6 +299,7 @@ func start_cinematic(source: String = "title") -> void:
 	_finale_fade_emitted = false
 	_s400_demo_fired = false
 	_cinematic_adiz_triggered = false
+	_cinematic_adiz_track_id = ""
 	_cinematic_missile_triggered = false
 	_stinger_fired.fill(0)
 
@@ -321,7 +342,6 @@ func stop_cinematic() -> void:
 	_session_token += 1
 	_is_playing = false
 	_is_paused = false
-	set_process(false)
 
 	var finished_source := _source
 	_audio_stop_score(0.5)
@@ -330,6 +350,7 @@ func stop_cinematic() -> void:
 	# Clean up temporary combat/missile/ADIZ demos and restore complete snapshot
 	_cleanup_cinematic_demos()
 	_restore_world_snapshot()
+	set_process(_pending_interior_restore)
 
 	finale_shown.emit(false)
 	subtitle_changed.emit("", "", "", false)
@@ -417,6 +438,14 @@ func get_total_duration() -> float:
 # ==============================================================================
 
 func _process(delta: float) -> void:
+	if _pending_interior_restore:
+		if InteriorManager == null or not InteriorManager.is_transitioning:
+			_complete_pending_interior_restore()
+		if not _is_playing:
+			if not _pending_interior_restore:
+				set_process(false)
+			return
+
 	if not _is_playing:
 		return
 
@@ -796,10 +825,16 @@ func _eval_s400_launch_camera(shot: Dictionary, u: float) -> void:
 		var m_arr_v: Variant = _missile_sim.get("_missiles")
 		if m_arr_v is Array:
 			var m_arr := m_arr_v as Array
-			for i: int in range(2, m_arr.size()):
+			for i: int in range(10, m_arr.size()):
 				var mv: Variant = m_arr[i]
-				if mv is Dictionary and bool((mv as Dictionary).get("active", false)):
-					var mpos: Vector3 = (mv as Dictionary).get("pos", _scratch_look) as Vector3
+				if mv is Dictionary:
+					var md := mv as Dictionary
+					if not bool(md.get("active", false)):
+						continue
+					var mkind := str(md.get("kind", md.get("system", md.get("profile", "")))).to_lower()
+					if not mkind.is_empty() and mkind != "s400":
+						continue
+					var mpos: Vector3 = md.get("pos", _scratch_look) as Vector3
 					var clamped_m := Vector3(
 						clampf(mpos.x, -380.0, -80.0),
 						clampf(mpos.y, 10.0, 130.0),
@@ -966,7 +1001,7 @@ func _destroy_bow_actors() -> void:
 
 func _tick_act1_hq571_and_actors(dt: float) -> void:
 	var prog := clampf(_elapsed / 16.0, 0.0, 1.0)
-	_apply_act1_hq571_transform(prog, false)
+	_apply_act1_hq571_transform(prog, false, dt)
 
 	# Spin HQ-571 radar bar & keep bow actors naturally conversing
 	if _surface_fleet != null and is_instance_valid(_surface_fleet):
@@ -977,13 +1012,13 @@ func _tick_act1_hq571_and_actors(dt: float) -> void:
 	_bow_actor_phase += dt
 	if not _bow_actor_1_rig.is_empty():
 		var act1_mode := "talk_pair" if _elapsed >= 5.0 else "idle"
-		HumanoidRigHelper.apply_pose(_bow_actor_1_rig, act1_mode, _bow_actor_phase * 1.05, 1.0, clampf(dt * 8.0, 0.08, 1.0), 0.0, 0.25, -0.04)
+		HumanoidRigHelper.apply_pose(_bow_actor_1_rig, act1_mode, _bow_actor_phase * 1.05, 1.0, clampf(dt * 8.0, 0.08, 1.0), 0.0, 0.25, -0.04, 0.0, 0.46, dt)
 	if not _bow_actor_2_rig.is_empty():
 		var act2_mode := "talk_pair" if _elapsed < 5.2 else "idle"
-		HumanoidRigHelper.apply_pose(_bow_actor_2_rig, act2_mode, _bow_actor_phase * 1.12 + 1.4, 1.0, clampf(dt * 8.0, 0.08, 1.0), 0.0, -0.25, -0.02)
+		HumanoidRigHelper.apply_pose(_bow_actor_2_rig, act2_mode, _bow_actor_phase * 1.12 + 1.4, 1.0, clampf(dt * 8.0, 0.08, 1.0), 0.0, -0.25, -0.02, 0.0, 0.46, dt)
 
 
-func _apply_act1_hq571_transform(prog: float, immediate: bool) -> void:
+func _apply_act1_hq571_transform(prog: float, immediate: bool, dt: float = 0.0) -> void:
 	var root := _get_hq571_root_node()
 	var hull := _get_hq571_hull_node()
 	if root == null or hull == null:
@@ -1008,25 +1043,33 @@ func _apply_act1_hq571_transform(prog: float, immediate: bool) -> void:
 	hull.rotation.x = lerpf(hull.rotation.x, target_pitch, alpha)
 	hull.rotation.z = lerpf(hull.rotation.z, target_roll, alpha)
 
-	# Keep wake ribbon alive while HQ-571 glides toward Mainland Port
+	# Feed live CurvedWakeTrail while HQ-571 glides North toward Mainland Port (stern at +33.2m along +Z)
 	if _surface_fleet != null and is_instance_valid(_surface_fleet):
 		_surface_fleet.set("_hq561_pos", _scratch_hq_pos2)
 		_surface_fleet.set("_hq561_last_pos", _scratch_hq_pos2)
 		_surface_fleet.set("_hq561_yaw", ship_yaw)
 		var wake_n: Variant = _surface_fleet.get("_hq561_wake")
-		var wake_m: Variant = _surface_fleet.get("_hq561_wake_mat")
-		if wake_n is MeshInstance3D and is_instance_valid(wake_n) and wake_m is StandardMaterial3D:
-			(wake_n as MeshInstance3D).visible = true
-			(wake_m as StandardMaterial3D).albedo_color.a = 0.56
-			(wake_n as MeshInstance3D).scale = Vector3(1.02, 1.0, 0.96)
+		if wake_n != null and is_instance_valid(wake_n):
+			if immediate or dt <= 0.0001:
+				_act1_prev_hq_pos2 = _scratch_hq_pos2
+				if wake_n.has_method("clear_trail"):
+					wake_n.call("clear_trail")
+			elif wake_n.has_method("update_trail"):
+				var wake_spd := clampf(_scratch_hq_pos2.distance_to(_act1_prev_hq_pos2) / maxf(dt, 0.001), 4.5, 14.0)
+				_act1_prev_hq_pos2 = _scratch_hq_pos2
+				var stern_xz := Vector2(_scratch_hq_pos2.x, _scratch_hq_pos2.y + 33.2)
+				wake_n.call("update_trail", dt, stern_xz, Vector2(0.0, -1.0), Vector2(1.0, 0.0), wake_spd, 0.0, 0.85, true)
 
 
 func _release_hq571_from_act1() -> void:
-	# Keep HQ-571 gracefully at (-66, 20) or parked until stop_cinematic() restores original snapshot
+	# Clear cinematic Act 1 CurvedWakeTrail cleanly until stop_cinematic() restores original snapshot
 	if _surface_fleet != null and is_instance_valid(_surface_fleet):
 		var wake_n: Variant = _surface_fleet.get("_hq561_wake")
-		if wake_n is MeshInstance3D and is_instance_valid(wake_n):
-			(wake_n as MeshInstance3D).visible = false
+		if wake_n != null and is_instance_valid(wake_n):
+			if wake_n.has_method("clear_trail"):
+				wake_n.call("clear_trail")
+			elif wake_n is Node3D:
+				(wake_n as Node3D).visible = false
 
 
 # ==============================================================================
@@ -1053,10 +1096,17 @@ func _trigger_act6b_bunker_adiz_drill() -> void:
 	if _c4isr_network == null or not is_instance_valid(_c4isr_network):
 		return
 	_cinematic_adiz_triggered = true
+	var tid := ""
 	if _c4isr_network.has_method("trigger_adiz_drill"):
-		_c4isr_network.call("trigger_adiz_drill", "BOGEY-AIR", false)
+		var res_v: Variant = _c4isr_network.call("trigger_adiz_drill", "BOGEY-AIR", false)
+		if res_v is Dictionary:
+			tid = str((res_v as Dictionary).get("track_id", ""))
+	if not tid.is_empty():
+		_cinematic_adiz_track_id = tid
+		if _c4isr_network.has_method("mark_track_cinematic"):
+			_c4isr_network.call("mark_track_cinematic", tid)
 	if _c4isr_network.has_method("classify_track_at_bunker"):
-		_c4isr_network.call("classify_track_at_bunker", "", "HOSTILE")
+		_c4isr_network.call("classify_track_at_bunker", tid, "HOSTILE")
 
 
 func _trigger_act6c_radar_pre_elevate() -> void:
@@ -1075,7 +1125,14 @@ func _trigger_act6c_push_hq_packet() -> void:
 		return
 	_cinematic_adiz_triggered = true
 	if _c4isr_network.has_method("push_intel_packet_to_hq"):
-		_c4isr_network.call("push_intel_packet_to_hq", "", false, true)
+		var pkt_res_v: Variant = _c4isr_network.call("push_intel_packet_to_hq", _cinematic_adiz_track_id, false, true)
+		if pkt_res_v is Dictionary:
+			var pr := pkt_res_v as Dictionary
+			var pkt_tid := str(pr.get("track_id", ""))
+			if not pkt_tid.is_empty() and (bool(pr.get("auto_spawned", false)) or pkt_tid == _cinematic_adiz_track_id):
+				_cinematic_adiz_track_id = pkt_tid
+				if _c4isr_network.has_method("mark_track_cinematic"):
+					_c4isr_network.call("mark_track_cinematic", pkt_tid)
 
 
 func _prepare_act7_missile_launchers(is_jump: bool) -> void:
@@ -1113,8 +1170,9 @@ func _cleanup_cinematic_demos() -> void:
 			_missile_sim.call("reset_active_engagements", true)
 	if _cinematic_adiz_triggered:
 		_cinematic_adiz_triggered = false
-		if _c4isr_network != null and is_instance_valid(_c4isr_network) and _c4isr_network.has_method("reset_network"):
-			_c4isr_network.call("reset_network")
+		_cinematic_adiz_track_id = ""
+		if _c4isr_network != null and is_instance_valid(_c4isr_network) and _c4isr_network.has_method("clear_cinematic_tracks"):
+			_c4isr_network.call("clear_cinematic_tracks")
 	if _marine_base != null and is_instance_valid(_marine_base):
 		if _marine_base.has_method("set_site_combat_override"):
 			_marine_base.call("set_site_combat_override", "s400_nw", false)
@@ -1348,8 +1406,11 @@ func _restore_world_snapshot() -> void:
 		return
 	_has_snapshot = false
 
-	# 1. Exit any cinematic interior cleanly first
-	_ensure_interior_state("")
+	var mid_transition := (InteriorManager != null and InteriorManager.is_transitioning)
+
+	# 1. Exit any cinematic interior cleanly first (or defer if mid-InteriorManager transition!)
+	if not mid_transition:
+		_ensure_interior_state("")
 
 	# 2. Release cinematic camera
 	if _camera != null and is_instance_valid(_camera):
@@ -1401,8 +1462,11 @@ func _restore_world_snapshot() -> void:
 		if gw_v is Node3D and is_instance_valid(gw_v):
 			(gw_v as Node3D).visible = (_snap_hq_gangway > 0.01)
 		var wake_v: Variant = _surface_fleet.get("_hq561_wake")
-		if wake_v is Node3D and is_instance_valid(wake_v) and is_berthed_snap:
-			(wake_v as Node3D).visible = false
+		if wake_v != null and is_instance_valid(wake_v):
+			if wake_v.has_method("clear_trail"):
+				wake_v.call("clear_trail")
+			elif wake_v is Node3D and is_berthed_snap:
+				(wake_v as Node3D).visible = false
 		_surface_fleet.set_process(_snap_fleet_processing)
 
 	# 5. Restore Aviation & UAV timers
@@ -1472,26 +1536,83 @@ func _restore_world_snapshot() -> void:
 	_snap_jeep_valid = false
 
 	# 8. Restore original Interior (if player was indoors) & Player transform/visibility/camera
-	if _snap_was_inside_interior and not _snap_interior_building_id.is_empty():
-		_ensure_interior_state(_snap_interior_building_id)
+	# If stop_cinematic() occurred mid-InteriorManager transition, defer interior + player restore cleanly until transition ends!
+	if mid_transition or (InteriorManager != null and InteriorManager.is_transitioning):
+		_pending_interior_restore = true
+		_pending_restore_token = _session_token
+		_pending_restore_target_id = _snap_interior_building_id if _snap_was_inside_interior else ""
+		_pending_restore_ext_pos = _snap_interior_ext_pos
+		_pending_restore_ext_yaw = _snap_interior_ext_yaw
+		_pending_restore_player_pos = _snap_player_pos
+		_pending_restore_player_yaw = _snap_player_yaw
+		_pending_restore_player_active = _snap_player_active
+		_pending_restore_player_visible = _snap_player_visible
+		_pending_restore_prev_cam = _snap_prev_camera
+		_snap_prev_camera = null
+		return
+
+	_finalize_interior_and_player_restore(
+		_snap_interior_building_id if _snap_was_inside_interior else "",
+		_snap_interior_ext_pos,
+		_snap_interior_ext_yaw,
+		_snap_player_pos,
+		_snap_player_yaw,
+		_snap_player_active,
+		_snap_player_visible,
+		_snap_prev_camera
+	)
+	_snap_prev_camera = null
+
+
+func _complete_pending_interior_restore() -> void:
+	if not _pending_interior_restore:
+		return
+	var tok := _pending_restore_token
+	var target_id := _pending_restore_target_id
+	var ext_pos := _pending_restore_ext_pos
+	var ext_yaw := _pending_restore_ext_yaw
+	var p_pos := _pending_restore_player_pos
+	var p_yaw := _pending_restore_player_yaw
+	var p_act := _pending_restore_player_active
+	var p_vis := _pending_restore_player_visible
+	var p_cam := _pending_restore_prev_cam
+	_pending_interior_restore = false
+	_pending_restore_prev_cam = null
+	if tok != _session_token:
+		return
+	_ensure_interior_state("")
+	_finalize_interior_and_player_restore(target_id, ext_pos, ext_yaw, p_pos, p_yaw, p_act, p_vis, p_cam)
+
+
+func _finalize_interior_and_player_restore(
+	target_interior_id: String,
+	ext_pos: Vector3,
+	ext_yaw: float,
+	player_pos: Vector3,
+	player_yaw: float,
+	player_active: bool,
+	player_visible: bool,
+	prev_cam: Camera3D
+) -> void:
+	if not target_interior_id.is_empty():
+		_ensure_interior_state(target_interior_id)
 		if InteriorManager != null:
-			InteriorManager.saved_exterior_pos = _snap_interior_ext_pos
-			InteriorManager.saved_exterior_yaw = _snap_interior_ext_yaw
+			InteriorManager.saved_exterior_pos = ext_pos
+			InteriorManager.saved_exterior_yaw = ext_yaw
 
 	if _player != null and is_instance_valid(_player):
 		if _player.has_method("teleport_to"):
-			_player.call("teleport_to", _snap_player_pos, _snap_player_yaw)
+			_player.call("teleport_to", player_pos, player_yaw)
 		else:
-			_player.global_position = _snap_player_pos
-			_player.rotation.y = _snap_player_yaw
+			_player.global_position = player_pos
+			_player.rotation.y = player_yaw
 		if _player.has_method("set_player_active"):
-			_player.call("set_player_active", _snap_player_active)
-		_player.visible = _snap_player_visible
+			_player.call("set_player_active", player_active)
+		_player.visible = player_visible
 
-	if not _snap_player_active and _snap_prev_camera != null and is_instance_valid(_snap_prev_camera):
-		_snap_prev_camera.current = true
-		_snap_prev_camera.make_current()
-	_snap_prev_camera = null
+	if not player_active and prev_cam != null and is_instance_valid(prev_cam):
+		prev_cam.current = true
+		prev_cam.make_current()
 
 	# 9. Sync atmosphere & far-island detail culling cleanly
 	if _main_world != null and is_instance_valid(_main_world):
@@ -1916,7 +2037,7 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"start": 71.0, "end": 77.4, "speaker": "Kíp Điều Khiển UAV-01", "role": "Tiểu Đoàn Trinh Sát UAV", "is_military": true,
-			"line": "UAV-01 đang tuần tra bầu trời Trường Sa ở độ cao 71 mét, truyền hình ảnh quang điện tử trực tiếp về sở chỉ huy!",
+			"line": "UAV-01 đang tuần tra bầu trời Trường Sa ở độ cao 160 mét, truyền hình ảnh quang điện tử trực tiếp về sở chỉ huy!",
 		},
 		# Act 6
 		{

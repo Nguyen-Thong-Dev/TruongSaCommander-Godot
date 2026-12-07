@@ -41,30 +41,58 @@ const HORN_RING_DURATION := 0.95
 
 # Verified wide paved road & pier recovery anchors across Truong Sa Lon
 const SAFE_RECOVERY_NODES: Array[Vector3] = [
-	Vector3(225.65, 2.60, -214.20), # Marine Base 147 Motor Pool Bay 1
-	Vector3(172.0,  2.54, -196.0),  # Marine Base 147 Internal Parade Avenue
-	Vector3(145.0,  2.54, -196.0),  # Marine Base 147 West Gate Approach
-	Vector3(132.0,  2.48, -229.0),  # Oil & Gas HQ Fuel Depot Apron
-	Vector3( 72.5,  2.54, -175.5),  # East Spine South Bypass
-	Vector3( 44.8,  2.56, -124.0),  # Logistics Warehouse Apron
-	Vector3( 56.0,  2.56, -152.0),  # Central Plaza East Avenue
-	Vector3( 24.0,  2.56, -196.0),  # Central Plaza North Spine
-	Vector3( 24.0,  2.56, -261.0),  # Airfield South Service Road
-	Vector3( 76.0,  2.56, -240.0),  # Air Terminal Forecourt
-	Vector3(-56.0,  2.56, -196.0),  # Plaza West Spine
-	Vector3(-142.0, 2.54, -196.0),  # Town Main Crossroads
-	Vector3(-142.0, 2.54, -224.0),  # Primary-Middle School Gate Road
-	Vector3(-198.0, 2.54, -218.0),  # Cultural Hall Road
-	Vector3(-124.0, 2.54, -155.0),  # Medical Clinic Apron
-	Vector3(-174.0, 2.54, -146.0),  # Fishing Lock Promenade
-	Vector3(-24.0,  2.56,  -72.0),  # Mainland Port Causeway
-	Vector3(-34.0,  2.90,  -38.5),  # Mainland Port Quay
-	Vector3( 14.0,  2.56,  -72.0),  # South Naval Causeway
-	Vector3( 42.0,  2.90,   -2.0),  # Main Naval Pier 1
-	Vector3(180.0,  2.90,   -2.0),  # Naval Dockyard Technical Apron
-	Vector3(259.0,  2.90,   -2.0),  # Zone B Heavy Apron (clear of dockyard building)
-	Vector3(382.0,  3.00,   -3.0),  # FlagshipApproachTrestle Mid
-	Vector3(411.0,  3.00,   42.0),  # OuterFrigatePier Mid
+	Vector3(225.65, 2.60, -214.20), # 0:  Marine Base 147 Motor Pool Bay 1
+	Vector3(172.0,  2.54, -196.0),  # 1:  Marine Base 147 Internal Parade Avenue
+	Vector3(145.0,  2.54, -196.0),  # 2:  Marine Base 147 West Gate Approach
+	Vector3(132.0,  2.48, -229.0),  # 3:  Oil & Gas HQ Fuel Depot Apron
+	Vector3( 72.5,  2.54, -175.5),  # 4:  East Spine South Bypass
+	Vector3( 44.8,  2.56, -124.0),  # 5:  Logistics Warehouse Apron
+	Vector3( 56.0,  2.56, -152.0),  # 6:  Central Plaza East Avenue
+	Vector3( 24.0,  2.56, -196.0),  # 7:  Central Plaza North Spine
+	Vector3( 24.0,  2.56, -261.0),  # 8:  Airfield South Service Road
+	Vector3( 76.0,  2.56, -240.0),  # 9:  Air Terminal Forecourt
+	Vector3(-56.0,  2.56, -196.0),  # 10: Plaza West Spine
+	Vector3(-142.0, 2.54, -196.0),  # 11: Town Main Crossroads
+	Vector3(-142.0, 2.54, -224.0),  # 12: Primary-Middle School Gate Road
+	Vector3(-198.0, 2.54, -218.0),  # 13: Cultural Hall Road
+	Vector3(-124.0, 2.54, -155.0),  # 14: Medical Clinic Apron
+	Vector3(-174.0, 2.54, -146.0),  # 15: Fishing Lock Promenade
+	Vector3(-24.0,  2.56,  -72.0),  # 16: Mainland Port Causeway
+	Vector3(-34.0,  2.90,  -38.5),  # 17: Mainland Port Quay
+	Vector3( 14.0,  2.56,  -72.0),  # 18: South Naval Causeway
+	Vector3( 42.0,  2.90,   -2.0),  # 19: Main Naval Pier 1
+	Vector3(180.0,  2.90,   -2.0),  # 20: Naval Dockyard Technical Apron
+	Vector3(259.0,  2.90,   -2.0),  # 21: Zone B Heavy Apron (clear of dockyard building)
+	Vector3(382.0,  3.00,   -3.0),  # 22: FlagshipApproachTrestle Mid
+	Vector3(411.0,  3.00,   42.0),  # 23: OuterFrigatePier Mid
+]
+
+# Road-segment tangent yaw (+Z forward) paired 1:1 with SAFE_RECOVERY_NODES so recovery always aligns along road/pier!
+const SAFE_RECOVERY_YAWS: PackedFloat32Array = [
+	-PI * 0.5,  # 0:  Bay 1 -> West out of bay
+	-PI * 0.5,  # 1:  E-W Marine Base Parade Ave
+	-PI * 0.5,  # 2:  E-W Marine Base West Gate
+	-PI * 0.5,  # 3:  E-W North Corridor
+	-1.08,      # 4:  SW-NE East Spine Bypass
+	 PI * 0.5,  # 5:  E-W Logistics Warehouse Apron
+	 0.0,       # 6:  N-S Plaza East Avenue
+	-PI * 0.5,  # 7:  E-W Plaza North Spine
+	-PI * 0.5,  # 8:  E-W Airfield South Service Road
+	 PI,        # 9:  N-S Air Terminal Forecourt
+	-PI * 0.5,  # 10: E-W Plaza West Spine
+	-PI * 0.5,  # 11: E-W Town Main Crossroads
+	 0.0,       # 12: N-S School Gate Road
+	-PI * 0.5,  # 13: E-W Cultural Hall Road
+	 PI * 0.5,  # 14: E-W Medical Clinic Apron
+	 PI * 0.5,  # 15: E-W Fishing Lock Promenade
+	 0.0,       # 16: N-S Mainland Port Causeway
+	 PI * 0.5,  # 17: E-W Mainland Port Quay (parallel to waterfront edge)
+	 0.0,       # 18: N-S South Naval Causeway
+	 PI * 0.5,  # 19: E-W Main Naval Pier 1
+	 PI * 0.5,  # 20: E-W Naval Dockyard Apron
+	 PI * 0.5,  # 21: E-W Zone B Heavy Apron
+	 PI * 0.5,  # 22: E-W FlagshipApproachTrestle
+	 0.0,       # 23: N-S OuterFrigatePier
 ]
 
 @export var interact_radius: float = 6.2
@@ -1550,11 +1578,16 @@ func _recover_to_nearest_safe_road(reason: String) -> void:
 	var ref_pos := global_position if global_position.is_finite() else SPAWN_POS
 	var safe_idx := _find_nearest_safe_road_node(ref_pos)
 	var safe_node := SAFE_RECOVERY_NODES[safe_idx]
-	var safe_yaw := SPAWN_YAW
-	if global_transform.basis.is_finite():
+	# Align yaw strictly along the road/pier segment direction (choosing closest +/-PI direction except Bay 1)
+	var seg_yaw := SAFE_RECOVERY_YAWS[safe_idx] if safe_idx < SAFE_RECOVERY_YAWS.size() else SPAWN_YAW
+	var safe_yaw := seg_yaw
+	if safe_idx != 0 and global_transform.basis.is_finite():
 		var fwd := global_transform.basis.z
 		if fwd.x * fwd.x + fwd.z * fwd.z > 0.01:
-			safe_yaw = atan2(fwd.x, fwd.z)
+			var cur_yaw := atan2(fwd.x, fwd.z)
+			var opp_yaw := wrapf(seg_yaw + PI, -PI, PI)
+			if absf(angle_difference(cur_yaw, opp_yaw)) < absf(angle_difference(cur_yaw, seg_yaw)):
+				safe_yaw = opp_yaw
 
 	var in_interior := _interior_frozen or (InteriorManager != null and InteriorManager.is_inside_interior)
 	freeze = false
@@ -1630,7 +1663,7 @@ func _apply_active_camera() -> void:
 func _find_safe_disembark_position() -> Vector3:
 	if not global_position.is_finite():
 		return SPAWN_POS + Vector3(0.0, 0.25, 4.8)
-	# Local +Z-forward offsets: driver left (+X), passenger right (-X), mid-sides, rear (-Z), front (+Z)
+	# Local +Z-forward offsets: driver left (+X), passenger right (-X), mid-sides, rear (-Z), front (+Z) + diagonal fallbacks
 	var candidates: Array[Vector3] = [
 		Vector3( 2.45, 0.45,  2.55),
 		Vector3(-2.45, 0.45,  2.55),
@@ -1638,6 +1671,10 @@ func _find_safe_disembark_position() -> Vector3:
 		Vector3(-2.55, 0.45,  0.00),
 		Vector3( 0.00, 0.45, -4.95),
 		Vector3( 0.00, 0.45,  5.10),
+		Vector3( 2.75, 0.45, -3.40),
+		Vector3(-2.75, 0.45, -3.40),
+		Vector3( 2.75, 0.45,  4.20),
+		Vector3(-2.75, 0.45,  4.20),
 	]
 	var space_state: PhysicsDirectSpaceState3D = null
 	var world := get_world_3d()
@@ -1654,6 +1691,7 @@ func _find_safe_disembark_position() -> Vector3:
 		ray_q.exclude = _ray_exclude
 		_disembark_ray_query = ray_q
 
+	# Run wall, ground, dry-land (y >= 1.5) & headroom raycasts on ALL disembark candidates
 	for local_off in candidates:
 		var world_pt := to_global(local_off)
 		if space_state != null:
@@ -1661,13 +1699,13 @@ func _find_safe_disembark_position() -> Vector3:
 			ray_q.to = Vector3(world_pt.x, truck_mid.y, world_pt.z)
 			if not space_state.intersect_ray(ray_q).is_empty():
 				continue
-			ray_q.from = Vector3(world_pt.x, global_position.y + 1.80, world_pt.z)
-			ray_q.to = Vector3(world_pt.x, global_position.y - 2.60, world_pt.z)
+			ray_q.from = Vector3(world_pt.x, global_position.y + 2.00, world_pt.z)
+			ray_q.to = Vector3(world_pt.x, global_position.y - 3.00, world_pt.z)
 			var hit := space_state.intersect_ray(ray_q)
 			if not hit.is_empty():
 				var hit_pos: Vector3 = hit["position"]
 				var hit_norm: Vector3 = hit.get("normal", Vector3.UP)
-				if hit_pos.y >= 1.2 and hit_norm.y > 0.70 and absf(hit_pos.y - global_position.y) <= 1.30:
+				if hit_pos.is_finite() and hit_pos.y >= 1.5 and hit_norm.y > 0.65 and absf(hit_pos.y - global_position.y) <= 1.45:
 					ray_q.from = hit_pos + Vector3(0.0, 0.25, 0.0)
 					ray_q.to = hit_pos + Vector3(0.0, 1.95, 0.0)
 					if space_state.intersect_ray(ray_q).is_empty():
@@ -1676,16 +1714,48 @@ func _find_safe_disembark_position() -> Vector3:
 			var ground_y := 2.52
 			if _ocean_physics != null and _ocean_physics.has_method("sample_truong_sa_terrain_y"):
 				ground_y = float(_ocean_physics.call("sample_truong_sa_terrain_y", world_pt.x, world_pt.z))
-			if ground_y >= 1.6:
+			if ground_y >= 1.5:
 				return Vector3(world_pt.x, maxf(ground_y, global_position.y) + 0.15, world_pt.z)
 
+	# Secondary fallback: flat front/rear raycasts with strict wall, ground, dry-land (y >= 1.5) & headroom checks
 	var fwd_flat := Vector3(global_transform.basis.z.x, 0.0, global_transform.basis.z.z)
 	if fwd_flat.length_squared() > 0.001:
 		fwd_flat = fwd_flat.normalized()
 	else:
 		fwd_flat = Vector3.LEFT
-	var front_pt := global_position + fwd_flat * 4.8
-	return Vector3(front_pt.x, maxf(global_position.y + 0.20, 2.66), front_pt.z)
+	if space_state != null:
+		for signed_dist: float in [5.2, -5.2]:
+			var probe_pt := global_position + fwd_flat * signed_dist
+			ray_q.from = truck_mid
+			ray_q.to = Vector3(probe_pt.x, truck_mid.y, probe_pt.z)
+			if not space_state.intersect_ray(ray_q).is_empty():
+				continue
+			ray_q.from = Vector3(probe_pt.x, global_position.y + 2.40, probe_pt.z)
+			ray_q.to = Vector3(probe_pt.x, global_position.y - 3.20, probe_pt.z)
+			var f_hit := space_state.intersect_ray(ray_q)
+			if not f_hit.is_empty():
+				var f_pos: Vector3 = f_hit["position"]
+				var f_norm: Vector3 = f_hit.get("normal", Vector3.UP)
+				if f_pos.is_finite() and f_pos.y >= 1.5 and f_norm.y > 0.65:
+					ray_q.from = f_pos + Vector3(0.0, 0.25, 0.0)
+					ray_q.to = f_pos + Vector3(0.0, 1.95, 0.0)
+					if space_state.intersect_ray(ray_q).is_empty():
+						return Vector3(f_pos.x, f_pos.y + 0.18, f_pos.z)
+
+		# Cab roof fallback ONLY when truck is upright on dry land (y >= 1.5) & roof headroom is clear!
+		if global_position.y >= 1.5 and global_transform.basis.y.y > 0.65:
+			var roof_pt := global_position + fwd_flat * 1.40 + Vector3(0.0, 3.05, 0.0)
+			if roof_pt.is_finite():
+				ray_q.from = roof_pt + Vector3(0.0, 0.15, 0.0)
+				ray_q.to = roof_pt + Vector3(0.0, 1.85, 0.0)
+				if space_state.intersect_ray(ray_q).is_empty():
+					return roof_pt
+
+	# Final guaranteed dry-land fallback: nearest safe paved road/pier anchor (never drops into water or walls!)
+	var safe_idx := _find_nearest_safe_road_node(global_position)
+	var safe_node := SAFE_RECOVERY_NODES[safe_idx]
+	var safe_y := _sample_ground_restore_y(safe_node.x, safe_node.y, safe_node.z, maxf(safe_node.y, 1.65))
+	return Vector3(safe_node.x, maxf(safe_y, 1.65) + 0.18, safe_node.z)
 
 
 func _execute_default_cargo_op() -> void:
@@ -1979,9 +2049,17 @@ func exit_vehicle() -> Vector3:
 	_touch_gas_pedal = 0.0
 	_touch_brake_pedal = 0.0
 	engine_force = 0.0
-	brake = PARKED_BRAKE_FORCE
+	brake = HANDBRAKE_FORCE
 	steering = 0.0
 	_steer_current = 0.0
+	_is_braking_visual = true
+	_is_reversing = false
+	_gear_label = "P"
+	if linear_velocity.length_squared() < 1.0:
+		linear_velocity = Vector3.ZERO
+	else:
+		linear_velocity *= 0.15
+	angular_velocity *= 0.15
 	_parked_still_timer = 0.0
 	_prev_parked_y = global_position.y
 

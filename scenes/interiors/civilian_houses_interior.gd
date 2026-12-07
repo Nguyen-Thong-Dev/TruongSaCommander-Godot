@@ -772,7 +772,7 @@ func _build_guest_house() -> void:
 
 
 # ==============================================================================
-# VARIANTS 2..7: 6 NHA DAN THI TRAN ("civilian_house_1..6", 11m x 9m x 3.4m)
+# VARIANTS 2..12: 11 NHA DAN THI TRAN ("civilian_house_1..11", 11m x 9m x 3.4m)
 # ==============================================================================
 func _build_civilian_house(prof: Dictionary) -> void:
 	var room_w := 11.0
@@ -891,7 +891,7 @@ func _build_civilian_house(prof: Dictionary) -> void:
 		"street/poster_truong_sa_1.png", m_wood_l, 0.05
 	)
 
-	# Only 2 elder-family houses (house 3 Chu Hai & house 5 Anh Tuan) get a compact, tasteful wall-mounted light-wood ancestral shelf!
+	# 4 elder-family houses (house 3 Chu Hai, house 5 Anh Tuan, house 8 Co Mai & house 11 Bac Phuc) get a compact, tasteful wall-mounted light-wood ancestral shelf!
 	if bool(prof.get("elder_shelf", false)):
 		_build_elder_wall_shelf(
 			Vector3((-hw + 0.01) * m, 2.15, -2.95),
@@ -1616,7 +1616,7 @@ func _build_chair(pos: Vector3, yaw: float, m_wood: Material, m_seat: Material) 
 	n.position = pos
 	n.rotation.y = yaw
 	_room_root.add_child(n)
-	_add_box_to(n, Vector3(0.0, 0.44, 0.0), Vector3(0.46, 0.06, 0.46), m_seat, true, true)
+	_add_box_to(n, Vector3(0.0, 0.44, 0.0), Vector3(0.46, 0.06, 0.46), m_seat, false, true)
 	# Backrest uprights + top rail + vertical slats
 	_add_box_to(n, Vector3(-0.19, 0.74, 0.20), Vector3(0.05, 0.58, 0.05), m_wood, false, true)
 	_add_box_to(n, Vector3( 0.19, 0.74, 0.20), Vector3(0.05, 0.58, 0.05), m_wood, false, true)

@@ -33,6 +33,8 @@ const NPC_SOFT_SEP_DIST: float = 1.08
 
 const JEEP_HALF_LEN: float = 2.05
 const JEEP_HALF_WIDTH: float = 1.05
+const KAMAZ_HALF_LEN: float = 3.90
+const KAMAZ_HALF_WIDTH: float = 1.35
 
 const VEHICLE_MIN_SPEED_MPS: float = 1.2
 const VEHICLE_CORRIDOR_AHEAD_M: float = 14.0
@@ -440,6 +442,7 @@ var _npcs: Array[IslandNPC] = []
 var _npc_count: int = 0
 var _player: Node3D = null
 var _jeep: Node3D = null
+var _kamaz: Node3D = null
 var _traffic: Node3D = null
 var _c295_transport: Node3D = null
 var _c295_aewc: Node3D = null
@@ -509,6 +512,7 @@ func _exit_tree() -> void:
 
 	_player = null
 	_jeep = null
+	_kamaz = null
 	_traffic = null
 	_c295_transport = null
 	_c295_aewc = null
@@ -588,7 +592,7 @@ func _ensure_buffers_allocated(min_npcs: int) -> void:
 		_cl_member_pos.resize(CLUSTER_FLAT_SLOTS)
 
 	if _veh_buf.is_empty():
-		for _i in range(4):
+		for _i in range(5):
 			_veh_buf.append({
 				"pos": Vector3.ZERO,
 				"fwd": Vector3(0.0, 0.0, -1.0),
@@ -666,6 +670,10 @@ func bind_world_refs(ctx: Dictionary) -> void:
 		_disconnect_jeep()
 		_jeep = ctx.get("jeep") as Node3D
 		_connect_jeep()
+	if ctx.has("kamaz") or ctx.has("kamaz_truck"):
+		_disconnect_kamaz()
+		_kamaz = (ctx.get("kamaz_truck") if ctx.has("kamaz_truck") else ctx.get("kamaz")) as Node3D
+		_connect_kamaz()
 	if ctx.has("traffic"):
 		_disconnect_traffic()
 		_traffic = ctx.get("traffic") as Node3D
@@ -814,13 +822,17 @@ func _ensure_autoloads_connected() -> void:
 		if _life_events.has_signal("rainbow_visibility_changed") and not _life_events.is_connected("rainbow_visibility_changed", on_rainbow_visibility_changed):
 			_life_events.connect("rainbow_visibility_changed", on_rainbow_visibility_changed)
 	_connect_jeep()
+	_connect_kamaz()
 	_connect_traffic()
 	_connect_missile_sim()
 	_connect_c295()
-	if _surface_fleet == null:
-		var root_sc := get_tree().current_scene
-		if root_sc != null:
+	var root_sc := get_tree().current_scene
+	if root_sc != null:
+		if _surface_fleet == null:
 			_surface_fleet = root_sc.get_node_or_null("SurfaceFleet") as Node3D
+		if _kamaz == null:
+			_kamaz = root_sc.get_node_or_null("KamAZ65224") as Node3D
+			_connect_kamaz()
 
 
 func _connect_jeep() -> void:
@@ -833,6 +845,18 @@ func _disconnect_jeep() -> void:
 	if _jeep != null and is_instance_valid(_jeep):
 		if _jeep.has_signal("horn_honked") and _jeep.is_connected("horn_honked", _on_jeep_horn_honked):
 			_jeep.disconnect("horn_honked", _on_jeep_horn_honked)
+
+
+func _connect_kamaz() -> void:
+	if _kamaz != null and is_instance_valid(_kamaz):
+		if _kamaz.has_signal("horn_honked") and not _kamaz.is_connected("horn_honked", _on_kamaz_horn_honked):
+			_kamaz.connect("horn_honked", _on_kamaz_horn_honked)
+
+
+func _disconnect_kamaz() -> void:
+	if _kamaz != null and is_instance_valid(_kamaz):
+		if _kamaz.has_signal("horn_honked") and _kamaz.is_connected("horn_honked", _on_kamaz_horn_honked):
+			_kamaz.disconnect("horn_honked", _on_kamaz_horn_honked)
 
 
 func _connect_traffic() -> void:
@@ -877,6 +901,7 @@ func _disconnect_c295() -> void:
 
 func _disconnect_all_signals() -> void:
 	_disconnect_jeep()
+	_disconnect_kamaz()
 	_disconnect_traffic()
 	_disconnect_missile_sim()
 	_disconnect_c295()
@@ -1218,6 +1243,36 @@ func _tick_vehicle_evasion() -> void:
 		j_slot["is_jeep"] = true
 		veh_count += 1
 
+	# Lazily discover KamAZ-65224 if added after NPCBrainDirector._ready(), then append into _veh_buf (LOCAL +Z FORWARD!)
+	if _kamaz == null and is_inside_tree():
+		var root_sc := get_tree().current_scene
+		if root_sc != null:
+			_kamaz = root_sc.get_node_or_null("KamAZ65224") as Node3D
+			_connect_kamaz()
+	if veh_count < _veh_buf.size() and _kamaz != null and is_instance_valid(_kamaz) and _kamaz.visible and _kamaz.is_inside_tree():
+		var k_fwd := _kamaz.global_transform.basis.z
+		k_fwd.y = 0.0
+		var kf_sq := k_fwd.length_squared()
+		if kf_sq > 0.0001:
+			k_fwd /= sqrt(kf_sq)
+		else:
+			k_fwd = Vector3(0.0, 0.0, 1.0)
+		var k_vel := Vector3.ZERO
+		if _kamaz is RigidBody3D:
+			k_vel = (_kamaz as RigidBody3D).linear_velocity
+		var k_spd := sqrt(k_vel.x * k_vel.x + k_vel.z * k_vel.z)
+		var k_travel_fwd := k_fwd
+		if k_spd > 0.6 and (k_vel.x * k_fwd.x + k_vel.z * k_fwd.z) < -0.5:
+			k_travel_fwd = -k_fwd
+		var k_slot: Dictionary = _veh_buf[veh_count]
+		k_slot["pos"] = _kamaz.global_position
+		k_slot["fwd"] = k_travel_fwd
+		k_slot["speed"] = k_spd
+		k_slot["half_len"] = KAMAZ_HALF_LEN
+		k_slot["half_width"] = KAMAZ_HALF_WIDTH
+		k_slot["is_jeep"] = false
+		veh_count += 1
+
 	var ref_pos := _get_observer_pos()
 	for vi in range(veh_count):
 		var v: Dictionary = _veh_buf[vi]
@@ -1357,6 +1412,28 @@ func _on_jeep_horn_honked(world_pos: Vector3, radius: float) -> void:
 		var pose := "salute" if npc.is_military else "wave"
 		var delay := _human_delay(npc._rng_seed, 11) * 0.65
 		npc.apply_brain_reflex("vehicle_evade", 85, 3.0, Vector3.INF, world_pos, pose, "", delay)
+
+
+func _on_kamaz_horn_honked(world_pos: Vector3, _radius: float) -> void:
+	if _npc_count <= 0 or _is_cinematic_playing() or _is_title_screen_open():
+		return
+	var k_fwd := Vector3(0.0, 0.0, 1.0)
+	if _kamaz != null and is_instance_valid(_kamaz):
+		k_fwd = _kamaz.global_transform.basis.z
+		k_fwd.y = 0.0
+		var kf_sq := k_fwd.length_squared()
+		if kf_sq > 0.0001:
+			k_fwd /= sqrt(kf_sq)
+		else:
+			k_fwd = Vector3(0.0, 0.0, 1.0)
+		if _kamaz is RigidBody3D:
+			var k_vel := (_kamaz as RigidBody3D).linear_velocity
+			var k_spd := sqrt(k_vel.x * k_vel.x + k_vel.z * k_vel.z)
+			if k_spd > 0.6 and (k_vel.x * k_fwd.x + k_vel.z * k_fwd.z) < -0.5:
+				k_fwd = -k_fwd
+	var ref_pos := _get_observer_pos()
+	# Heavy 6x6 truck horn: clear full KamAZ corridor via P100 curb sidestep instead of saluting in the road!
+	_trigger_corridor_evade(world_pos, k_fwd, KAMAZ_HALF_LEN, KAMAZ_HALF_WIDTH, false, true, ref_pos)
 
 
 func _on_traffic_horn_honked(world_pos: Vector3, fwd_dir: Vector3, half_width: float, _speed_mps: float) -> void:
@@ -2112,9 +2189,9 @@ func _discover_outdoor_seats_once() -> void:
 		if spos.y < -10.0 or spos.y > 12.0:
 			continue
 		var stype: String = str(n3.get_meta("seat_type", "stone_bench"))
-		# Skip offshore DK1 bench and Market Tea Stools (facing North straight into solid veranda table collider;
-		# South stools stay reserved for Commander while LivingIslandAI staffs the North market stools!)
-		if stype == "dk1_tea_bench" or stype == "market_tea_stool" or spos.x < -340.0 or spos.x > 340.0 or spos.z < -460.0 or spos.z > 40.0:
+		# Skip offshore DK1 bench, Market Tea Stools, and scheduled Open-Air Canteen chairs
+		# (canteen chairs are managed by LivingIslandAI + Commander sit anchors; prevents double-booking!)
+		if stype == "dk1_tea_bench" or stype == "market_tea_stool" or stype == "canteen_chair" or spos.x < -340.0 or spos.x > 340.0 or spos.z < -460.0 or spos.z > 40.0:
 			continue
 		var syaw: float = float(n3.get_meta("yaw", n3.global_rotation.y))
 		var sh: float = float(n3.get_meta("seat_height", 0.49))
@@ -2180,11 +2257,18 @@ func _tick_seat_reservations() -> void:
 					if was_close:
 						var fwd_x := -sin(syaw)
 						var fwd_z := -cos(syaw)
-						var side_sign := 1.0 if ((occ._rng_seed % 2) == 0) else -1.0
-						var right_x := cos(syaw) * side_sign
-						var right_z := -sin(syaw) * side_sign
-						var clear_raw := Vector3(spos.x + fwd_x * 1.15 + right_x * 1.10, spos.y, spos.z + fwd_z * 1.15 + right_z * 1.10)
+						var bench_rx := cos(syaw)
+						var bench_rz := -sin(syaw)
+						var player_lat := dx * bench_rx + dz * bench_rz
+						var side_sign := (-1.0 if player_lat > 0.0 else 1.0) if absf(player_lat) > 0.15 else (1.0 if ((occ._rng_seed % 2) == 0) else -1.0)
+						var lat_dist := 1.10 + 0.65
+						var clear_raw := Vector3(spos.x + fwd_x * 1.15 + bench_rx * (side_sign * lat_dist), spos.y, spos.z + fwd_z * 1.15 + bench_rz * (side_sign * lat_dist))
 						var clear_pos := occ.snap_point_to_navmesh(clear_raw)
+						if Vector2(clear_pos.x - ppos.x, clear_pos.z - ppos.z).length_squared() < 1.25 * 1.25:
+							var alt_raw := Vector3(spos.x + fwd_x * 1.15 - bench_rx * (side_sign * lat_dist), spos.y, spos.z + fwd_z * 1.15 - bench_rz * (side_sign * lat_dist))
+							var alt_pos := occ.snap_point_to_navmesh(alt_raw)
+							if Vector2(alt_pos.x - ppos.x, alt_pos.z - ppos.z).length_squared() > Vector2(clear_pos.x - ppos.x, clear_pos.z - ppos.z).length_squared():
+								clear_pos = alt_pos
 						var bark := ""
 						if occ.faction_group == "commander_family":
 							bark = _pick_from_pool(BARK_SEAT_YIELD_FAMILY_WIFE if occ.npc_id == "fam_wife" else BARK_SEAT_YIELD_FAMILY_KIDS, occ._rng_seed)
@@ -2406,7 +2490,7 @@ func _try_start_utility_micro(idx: int, npc: IslandNPC) -> bool:
 		if _is_hq571_near_port():
 			var d_port_sq := Vector2(npos.x - MAINLAND_PORT_CENTER.x, npos.z - MAINLAND_PORT_CENTER.z).length_squared()
 			if d_port_sq <= UTILITY_WATCH_ACTIVITY_M * UTILITY_WATCH_ACTIVITY_M:
-				var spot_p := PORT_WATCH_SPOTS[absi(npc._rng_seed) % PORT_WATCH_SPOTS.size()]
+				var spot_p := _pick_spread_watch_spot(PORT_WATCH_SPOTS, idx, npc)
 				var ship_xz := _get_hq571_pos_xz()
 				var look_ship := Vector3(ship_xz.x, 5.5, ship_xz.y)
 				var w_dist_p := Vector2(spot_p.x - npos.x, spot_p.z - npos.z).length()
@@ -2418,7 +2502,7 @@ func _try_start_utility_micro(idx: int, npc: IslandNPC) -> bool:
 		if _is_c295_at_stand1():
 			var d_air_sq := Vector2(npos.x - C295_STAND1_LOOK.x, npos.z - C295_STAND1_LOOK.z).length_squared()
 			if d_air_sq <= UTILITY_WATCH_ACTIVITY_M * UTILITY_WATCH_ACTIVITY_M:
-				var spot_a := AIRFIELD_WATCH_SPOTS[absi(npc._rng_seed) % AIRFIELD_WATCH_SPOTS.size()]
+				var spot_a := _pick_spread_watch_spot(AIRFIELD_WATCH_SPOTS, idx, npc)
 				var w_dist_a := Vector2(spot_a.x - npos.x, spot_a.z - npos.z).length()
 				var dur_a := 10.5 + float(npc._rng_seed % 5) + w_dist_a * 0.50
 				if npc.apply_brain_reflex("utility_micro", 36, dur_a, spot_a, C295_STAND1_LOOK, "watch_sky", "", _human_delay(npc._rng_seed, 15) * 0.5):
@@ -2474,6 +2558,41 @@ func _try_start_utility_micro(idx: int, npc: IslandNPC) -> bool:
 		_npc_utility_cd[idx] = 18.0 + float(npc._rng_seed % 8)
 		return true
 	return false
+
+
+func _pick_spread_watch_spot(spots: PackedVector3Array, npc_idx: int, npc: IslandNPC) -> Vector3:
+	var n_spots := spots.size()
+	if n_spots <= 0:
+		return npc.global_position
+	var start_i := absi(npc._rng_seed) % n_spots
+	var check_p := (_player != null and is_instance_valid(_player) and not _is_player_strictly_indoors())
+	var ppos := _player.global_position if check_p else Vector3.ZERO
+	var best_i := start_i
+	var best_occ := 999
+	for off in range(n_spots):
+		var si := (start_i + off) % n_spots
+		var sp := spots[si]
+		var occ := 0
+		var near_n := _query_nearby_indices(Vector2(sp.x, sp.z), 1.65, _query_idx_buf)
+		for ni in range(near_n):
+			if _query_idx_buf[ni] != npc_idx:
+				occ += 1
+		if check_p:
+			var dpx := sp.x - ppos.x
+			var dpz := sp.z - ppos.z
+			if dpx * dpx + dpz * dpz < 2.2 * 2.2:
+				occ += 3
+		if occ < best_occ:
+			best_occ = occ
+			best_i = si
+			if occ == 0:
+				break
+	var base_sp := spots[best_i]
+	var lat_x := (float(npc._rng_seed % 5) - 2.0) * 0.65
+	if best_occ > 0:
+		var push_sign := 1.0 if ((npc._rng_seed + best_occ) % 2 == 0) else -1.0
+		lat_x = clampf(lat_x + push_sign * (0.85 * float(mini(best_occ, 2))), -2.4, 2.4)
+	return npc.snap_point_to_navmesh(Vector3(base_sp.x + lat_x, base_sp.y, base_sp.z))
 
 
 # ==============================================================================

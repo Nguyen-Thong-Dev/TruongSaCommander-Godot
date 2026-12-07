@@ -2152,7 +2152,8 @@ func _build_comp4_crew_and_captain_cabin() -> void:
 	InteriorVisualUtils.add_cyl(mess, Vector3(-0.34, 0.94, 0.05), 0.065, 0.070, 0.26, WorldBuilderUtils.get_mat("stainless"), false, false, 10)
 	InteriorVisualUtils.add_cyl(mess, Vector3( 0.18, 0.87, -0.14), 0.042, 0.038, 0.10, m_ceramic, false, false, 8)
 	InteriorVisualUtils.add_cyl(mess, Vector3( 0.36, 0.87,  0.14), 0.042, 0.038, 0.10, m_ceramic, false, false, 8)
-	_register_slot("crew_mess_bench", "read_book", Vector3(0.42, 0.0, 14.31), PI, 0.52)
+	# Seated opposite duty_petty_officer (+0.42, Z=14.31, PI) on the South Crew Mess bench (-0.42, Z=15.79, 0.0)
+	_register_slot("crew_mess_bench", "read_book", Vector3(-0.42, 0.0, 15.79), 0.0, 0.52)
 
 	# --------------------------------------------------------------------------
 	# WOOD-TRIMMED PARTITION BULKHEAD WITH WIDE OPEN ARCHWAY (Z = +17.80)

@@ -137,8 +137,8 @@ var _boat_state: int = BoatState.STOWED_IN_BAY
 var _drive_mode: int = DriveMode.PARKED_WATER
 var _launch_timer: float = 0.0
 var _idle_phys_accum: float = 0.0
-var _recover_start_world_pos: Vector3 = Vector3.ZERO
-var _recover_start_yaw: float = PI
+var _recover_start_local_pos: Vector3 = Vector3.ZERO
+var _recover_start_local_yaw: float = 0.0
 var _recover_davit_retracted: bool = false
 
 # Control & Navigation State
@@ -1031,8 +1031,13 @@ func request_recover_to_bay() -> bool:
 	_boat_state = BoatState.RECOVERING
 	_launch_timer = 0.0
 	_recover_davit_retracted = false
-	_recover_start_world_pos = global_position
-	_recover_start_yaw = _yaw
+	if _carrier != null and is_instance_valid(_carrier):
+		var xform_r := _get_carrier_hull_xform()
+		_recover_start_local_pos = xform_r.affine_inverse() * global_position
+		_recover_start_local_yaw = wrapf(_yaw - _carrier.global_rotation.y, -PI, PI)
+	else:
+		_recover_start_local_pos = _outboard_local_pos
+		_recover_start_local_yaw = 0.0
 	_speed_mps = 0.0
 	_steer_angle = 0.0
 	_active_throttle = 0.0
@@ -1188,10 +1193,13 @@ func _step_bay_animation(delta: float) -> void:
 		var stowed_w := xform * _stowed_local_pos
 		if u < 0.55:
 			var s := _smoothstep01(u / 0.55)
-			var start_q := Quaternion(Basis(Vector3.UP, _recover_start_yaw))
+			# [H3] Interpolate in carrier-local coordinates so moving HQ-179 NEVER drags boat through hull!
+			var cur_local := _recover_start_local_pos.lerp(_outboard_local_pos, s)
+			var start_world_yaw := carrier_yaw + _recover_start_local_yaw
+			var start_q := Quaternion(Basis(Vector3.UP, start_world_yaw))
 			var lift_basis := Basis(start_q.slerp(hull_q, s)).orthonormalized()
-			global_transform = Transform3D(lift_basis, _recover_start_world_pos.lerp(outboard_w, s))
-			_yaw = lerp_angle(_recover_start_yaw, carrier_yaw, s)
+			global_transform = Transform3D(lift_basis, xform * cur_local)
+			_yaw = lerp_angle(start_world_yaw, carrier_yaw, s)
 			if _hull_root != null:
 				_hull_root.rotation = _hull_root.rotation.lerp(Vector3.ZERO, clampf(delta * 8.0, 0.0, 1.0))
 		else:
@@ -1803,11 +1811,28 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 		collided = true
 	var psv_xz := _get_psv_xz()
 	if is_finite(psv_xz.x):
+		# Capsule push-out for 62.0m x 13.5m PSV hull (seg_half=24.25m, half_beam=6.75m + 2.4m boat margin = 9.15m)
+		var psv_fwd := Vector2(0.0, -1.0)
+		if _cached_psv != null and is_instance_valid(_cached_psv):
+			var psv_b := -_cached_psv.global_transform.basis.z
+			var pf2 := Vector2(psv_b.x, psv_b.z)
+			if pf2.length_squared() > 1e-6:
+				psv_fwd = pf2.normalized()
 		var psv_rel := p - psv_xz
-		var psv_dist := psv_rel.length()
-		if psv_dist < 14.0:
-			var psv_n := (psv_rel / psv_dist) if psv_dist > 0.001 else Vector2(-1.0, 0.0)
-			p = psv_xz + psv_n * 14.0
+		var psv_proj := clampf(psv_rel.dot(psv_fwd), -24.25, 24.25)
+		var psv_closest := psv_xz + psv_fwd * psv_proj
+		var psv_diff := p - psv_closest
+		var psv_dist := psv_diff.length()
+		if psv_dist < 9.15:
+			var psv_n := (psv_diff / psv_dist) if psv_dist > 0.001 else Vector2(-psv_fwd.y, psv_fwd.x)
+			p = psv_closest + psv_n * 9.20
+			collided = true
+
+	# Shared ship-to-ship collision avoidance via OceanPhysics Contract #1 (keeps port bay pickup x=-11.4 clear!)
+	if _ocean_physics != null and _ocean_physics.has_method("push_out_other_ships"):
+		var ship_p: Vector2 = _ocean_physics.push_out_other_ships("hq179_boat", p, 2.2)
+		if ship_p.distance_squared_to(p) > 0.0001:
+			p = ship_p
 			collided = true
 
 	# Parent Carrier HQ-179 135m x 16.4m hull (keeps port boat bay pickup at x = -11.4..-14.2 clear!)
@@ -2265,6 +2290,14 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(clampf(pos2.x, 18.0, 122.0), 3.05, -2.0)
 	if _dist_to_rect(pos2, 126.0, 250.0, -10.0, 6.0) < 22.0:
 		return Vector3(clampf(pos2.x, 130.0, 244.0), 3.05, -2.0)
+	# Zone B Heavy Technical Apron [250..354, -14..14] (clears Maintenance Hangar [268..314, -13.5..4.5]!)
+	if _dist_to_rect(pos2, 250.0, 354.0, -14.0, 14.0) < 22.0:
+		var zb_x := clampf(pos2.x, 254.0, 350.0)
+		if pos2.y < -12.0:
+			if zb_x > 265.0 and zb_x < 317.0:
+				zb_x = 262.0 if zb_x < 291.0 else 320.0
+			return Vector3(zb_x, 3.05, -9.0)
+		return Vector3(zb_x, 3.05, 9.5)
 	if _dist_to_rect(pos2, 142.0, 158.0, 6.0, 100.0) < 22.0:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
 	if _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 22.0:
@@ -2417,6 +2450,13 @@ func exit_vehicle() -> Vector3:
 		_prev_camera.current = true
 	_prev_camera = null
 	if _last_exit_was_overboard:
+		# [H2] Immediately brake overboard exit speed <= 2.0 m/s so boat stays beside swimming Commander!
+		_speed_mps = clampf(_speed_mps, -2.0, 2.0)
+		if _hydro != null:
+			_hydro.surge_mps = _speed_mps
+			_hydro.sway_mps = 0.0
+			_hydro.yaw_rate = 0.0
+			_hydro.world_vel_xz = Vector2(-sin(_yaw), -cos(_yaw)) * _speed_mps
 		if exiting_player != null and is_instance_valid(exiting_player) and exiting_player.has_method("prepare_overboard_swim"):
 			exiting_player.call("prepare_overboard_swim")
 		call_deferred("_announce_overboard_if_parked")

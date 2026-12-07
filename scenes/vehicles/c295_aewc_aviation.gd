@@ -69,12 +69,13 @@ const CLIMB_TO_ORBIT_PTS: Array[Vector3] = [
 
 ## West approach vectoring points safely clear of island & lower airspace before RWY 09 Final (-1280, 120, -326)
 const DESCEND_VECTOR_PTS: Array[Vector3] = [
-	Vector3(-1780.0, 152.0, -680.0),
+	Vector3(-1780.0, 165.0, -680.0),
 	Vector3(-1680.0, 134.0, -326.0),
 	Vector3(-1280.0, 120.0, -326.0),
 ]
 
-const HOLD_ORBIT_CENTER := Vector3(-1600.0, 122.0, -646.0)
+const HOLD_ORBIT_ALT_Y: float = 165.0
+const HOLD_ORBIT_CENTER := Vector3(-1600.0, 165.0, -646.0)
 const HOLD_ORBIT_RADIUS: float = 320.0
 const PARKED_OBS_CAM_LOCAL := Vector3(13.0, 6.2, -21.0)
 const PARKED_OBS_FOCUS_LOCAL := Vector3(0.0, 3.6, 0.0)
@@ -140,6 +141,7 @@ var _telem_dict: Dictionary = {
 func _ready() -> void:
 	add_to_group("c295_aewc")
 	add_to_group("c295_aircraft")
+	add_to_group("airfield_aircraft")
 	_game_state = get_node_or_null("/root/GameState")
 	_build_aircraft_visuals()
 	_aircraft_root.position = STAND2_POS
@@ -249,13 +251,18 @@ func recall_to_base(emit_radio: bool = true) -> bool:
 		_waiting_atc = false
 		_has_landing_clearance = had_lock
 		_speed = 0.0
+		_set_phase(Phase.TAXI_IN_STAND2)
 		if _aircraft_root != null and _aircraft_root.position.x >= 136.0:
-			_set_phase(Phase.TAXI_IN_STAND2)
-			_sub_stage = 0 if absf(angle_difference(_cur_yaw, STAND2_YAW)) > 0.12 else 1
+			if _aircraft_root.position.z >= -316.0 and absf(angle_difference(_cur_yaw, STAND2_YAW)) <= 0.25:
+				_sub_stage = 1
+			else:
+				_sub_stage = 0
 		else:
-			_set_phase(Phase.LANDING_ROLLOUT)
+			# Turn smoothly East in place & taxi nose-first back to Stand 2 turnoff (zero backwards moonwalk!)
+			_sub_stage = 2
+		flight_phase_changed.emit(get_flight_phase())
 		if emit_radio:
-			radio_announced.emit("[AEW&C 8904] Hủy lệnh cất cánh ĐB 09 -> Rời đường băng lăn về Nhà vòm S2!")
+			radio_announced.emit("[AEW&C 8904] Hủy lệnh cất cánh ĐB 09 -> Quay đầu rời đường băng về Nhà vòm S2!")
 		return true
 	return false
 
@@ -342,7 +349,7 @@ func get_flight_phase() -> String:
 		Phase.LANDING_ROLLOUT:
 			return "Tiếp đất giảm tốc ĐB 09"
 		Phase.TAXI_IN_STAND2:
-			return "Lăn lùi vào Nhà vòm S2"
+			return "Quay đầu trên ĐB 09 về Nhà vòm S2" if _sub_stage == 2 else "Lăn lùi vào Nhà vòm S2"
 	return "AEW&C 8904"
 
 
@@ -806,7 +813,7 @@ func _tick_descend_approach(dt: float) -> void:
 		_aircraft_root.position = pos
 		return
 
-	# Sub-stage 1: West Holding Orbit while Runway 09/27 is occupied by CASA-212 or C-295M
+	# Sub-stage 1: West Holding Orbit at 165m (45m above C-295M 120m holding orbit) while RWY 09/27 is occupied
 	if _sub_stage == 1:
 		_prop_rpm_norm = 0.84
 		_speed = move_toward(_speed, 68.0, 8.0 * dt)
@@ -814,15 +821,15 @@ func _tick_descend_approach(dt: float) -> void:
 		_hold_orbit_angle = wrapf(_hold_orbit_angle + omega * dt, -PI, PI)
 		var hx := HOLD_ORBIT_CENTER.x + cos(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
 		var hz := HOLD_ORBIT_CENTER.z + sin(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
-		var to_h := Vector3(hx, 122.0, hz) - pos
+		var to_h := Vector3(hx, HOLD_ORBIT_ALT_Y, hz) - pos
 		var desired_yaw_h := atan2(-to_h.x, -to_h.z)
 		var yaw_err_h := angle_difference(_cur_yaw, desired_yaw_h)
 		_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err_h, -0.56 * dt, 0.56 * dt), -PI, PI)
 		_cur_roll = lerpf(_cur_roll, clampf(yaw_err_h * 0.70, -deg_to_rad(23.0), deg_to_rad(23.0)), clampf(dt * 2.4, 0.0, 1.0))
-		_cur_pitch = lerpf(_cur_pitch, clampf((122.0 - pos.y) * 0.015, -deg_to_rad(7.0), deg_to_rad(7.0)), clampf(dt * 2.4, 0.0, 1.0))
+		_cur_pitch = lerpf(_cur_pitch, clampf((HOLD_ORBIT_ALT_Y - pos.y) * 0.015, -deg_to_rad(7.0), deg_to_rad(7.0)), clampf(dt * 2.4, 0.0, 1.0))
 		var fwd_h := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
 		pos += fwd_h * _speed * dt
-		pos.y = clampf(pos.y, 105.0, 145.0)
+		pos.y = clampf(pos.y, HOLD_ORBIT_ALT_Y - 15.0, HOLD_ORBIT_ALT_Y + 18.0)
 		_aircraft_root.position = pos
 
 		_clearance_retry_t -= dt
@@ -916,6 +923,37 @@ func _tick_landing_rollout(dt: float) -> void:
 
 func _tick_taxi_in_stand2(dt: float) -> void:
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.54, dt * 0.24)
+
+	# Sub-stage 2: Ground recall while on Runway 09 -> pivot smoothly East (-PI/2) first, then taxi forward nose-first to Stand 2 turnoff!
+	if _sub_stage == 2:
+		var pos_r := _aircraft_root.position
+		var east_yaw := -PI * 0.5
+		var yaw_err_r := angle_difference(_cur_yaw, east_yaw)
+		if absf(yaw_err_r) > 0.14:
+			# Pivot cleanly in place before advancing East (explicit turn direction near 180 deg prevents stall)
+			var turn_dir := -1.0 if absf(yaw_err_r) > 2.9 else signf(yaw_err_r)
+			_speed = move_toward(_speed, 0.0, dt * 7.5)
+			var max_step := 0.95 * dt
+			var step_ang := turn_dir * minf(absf(yaw_err_r), max_step)
+			_cur_yaw = wrapf(_cur_yaw + step_ang, -PI, PI)
+			pos_r.y = lerpf(pos_r.y, RWY_Y, clampf(dt * 5.0, 0.0, 1.0))
+			pos_r.z = lerpf(pos_r.z, RWY_Z, clampf(dt * 3.0, 0.0, 1.0))
+		else:
+			_cur_yaw = lerp_angle(_cur_yaw, east_yaw, clampf(dt * 5.0, 0.0, 1.0))
+			var rem_e := maxf(RWY_S2_TURNOFF.x - pos_r.x, 0.0)
+			var target_e_spd := clampf(rem_e * 0.65, 2.5, 12.5)
+			_speed = move_toward(_speed, target_e_spd, 6.8 * dt)
+			pos_r.x += _speed * dt
+			pos_r.y = RWY_Y
+			pos_r.z = lerpf(pos_r.z, RWY_Z, clampf(dt * 5.5, 0.0, 1.0))
+		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+		_aircraft_root.position = pos_r
+		if pos_r.x >= RWY_S2_TURNOFF.x - 1.0:
+			_aircraft_root.position = RWY_S2_TURNOFF
+			_sub_stage = 0
+			flight_phase_changed.emit(get_flight_phase())
+		return
 
 	# Sub-stage 0: Smooth 90-deg left pivot on Runway at (142, -326) from East (-PI/2) -> North (0.0)
 	# (+10.87m min clearance from Stand 2 Shelter walls at every angle!)

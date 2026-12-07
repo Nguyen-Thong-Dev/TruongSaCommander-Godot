@@ -813,11 +813,11 @@ func _run_verify_wave2() -> void:
 	check.call(_world._hud._hud_mode == "foot" and _world._hud._explore_layer.visible, "ExplorationHUD restored after stand-up")
 	check.call(serr < 0.08, "Stand-up lands +0.75m directly in front of stone bench (err=%.3fm)" % serr)
 
-	# 2. Indoor Sit & Chill (commander_home, commander_office, town_cafe)
+	# 2. Indoor Sit & Chill (commander_home, commander_office)
 	var indoor_cases: Array[Dictionary] = [
-		{"bid": "commander_home", "slot": "sit_tea", "h": 0.535, "prop": "tea_cup", "anim": "drink_tea"},
+		{"bid": "commander_home", "slot": "sit_tea", "h": 0.535, "prop": "none", "anim": "sit_watch_tv"},
 		{"bid": "commander_office", "slot": "commander_chair", "h": 0.585, "prop": "clipboard", "anim": "read_book"},
-		{"bid": "town_cafe", "slot": "table_1", "h": 0.445, "prop": "coffee_cup", "anim": "drink_tea"},
+		{"bid": "commander_home", "slot": "dining_commander", "h": 0.505, "prop": "none", "anim": "sit_idle"},
 	]
 	for ic in indoor_cases:
 		var bid: String = ic["bid"]

@@ -2468,7 +2468,7 @@ func _build_chair(pos: Vector3, yaw: float, m_frame: Material, m_seat: Material,
 	n.position = pos
 	n.rotation.y = yaw
 	_room_root.add_child(n)
-	_add_box_to(n, Vector3(0.0, 0.44, 0.0), Vector3(0.46, 0.06, 0.46), m_seat, true, cast_shadow)
+	_add_box_to(n, Vector3(0.0, 0.44, 0.0), Vector3(0.46, 0.06, 0.46), m_seat, false, cast_shadow)
 	_add_box_to(n, Vector3(0.0, 0.74, 0.20), Vector3(0.44, 0.56, 0.06), m_frame, false, cast_shadow)
 	for lx: float in [-0.19, 0.19]:
 		for lz: float in [-0.19, 0.19]:
@@ -2476,7 +2476,7 @@ func _build_chair(pos: Vector3, yaw: float, m_frame: Material, m_seat: Material,
 
 
 func _build_stool(pos: Vector3, m_leg: Material, m_top: Material, cast_shadow: bool = true) -> void:
-	_add_cylinder(pos + Vector3(0.0, 0.42, 0.0), 0.19, 0.19, 0.05, m_top, true, cast_shadow)
+	_add_cylinder(pos + Vector3(0.0, 0.42, 0.0), 0.19, 0.19, 0.05, m_top, false, cast_shadow)
 	for lx: float in [-0.12, 0.12]:
 		for lz: float in [-0.12, 0.12]:
 			_add_box(pos + Vector3(lx, 0.20, lz), Vector3(0.04, 0.40, 0.04), m_leg, false, cast_shadow)

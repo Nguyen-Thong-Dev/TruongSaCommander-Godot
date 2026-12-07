@@ -420,9 +420,12 @@ func _ready() -> void:
 	_set_moored_at_berth(true)
 	_sync_lod_visibility()
 	_sync_transform_and_wake(0.016)
+	_sync_ocean_ship_footprint()
 
 
 func _exit_tree() -> void:
+	if _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
+		_ocean_physics.unregister_ship_footprint("csb8002")
 	if _binoculars_active:
 		set_binoculars_view(false)
 	_touch_sprint_active = false
@@ -1908,6 +1911,7 @@ func _physics_process(delta: float) -> void:
 		_step_manual_dynamics(dt, throttle, steer_in)
 
 	_sync_transform_and_wake(dt)
+	_sync_ocean_ship_footprint()
 
 	if dt > 0.0001:
 		_world_vel = (global_position - _prev_world_pos) / dt
@@ -2275,14 +2279,14 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 		p = OIL_RIG_CENTER + rig_n * 52.0
 	var fso_rel := p - FSO_CENTER
 	var fso_dist := fso_rel.length()
-	if fso_dist < 66.0:
+	if fso_dist < 61.0:
 		var fso_n := (fso_rel / fso_dist) if fso_dist > 0.001 else Vector2(-1.0, 0.0)
-		p = FSO_CENTER + fso_n * 66.0
+		p = FSO_CENTER + fso_n * 61.0
 	var spm_rel := p - FSO_SPM_CENTER
 	var spm_dist := spm_rel.length()
-	if spm_dist < 20.0:
+	if spm_dist < 15.5:
 		var spm_n := (spm_rel / spm_dist) if spm_dist > 0.001 else Vector2(-1.0, 0.0)
-		p = FSO_SPM_CENTER + spm_n * 20.0
+		p = FSO_SPM_CENTER + spm_n * 15.5
 	var psv_xz := _get_psv_xz()
 	if is_finite(psv_xz.x):
 		var psv_rel := p - psv_xz
@@ -2290,6 +2294,10 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 		if psv_dist < 34.0:
 			var psv_n := (psv_rel / psv_dist) if psv_dist > 0.001 else Vector2(-1.0, 0.0)
 			p = psv_xz + psv_n * 34.0
+
+	# Shared ship-to-ship collision avoidance via OceanPhysics Contract #1
+	if not _is_moored_at_berth and _ocean_physics != null and _ocean_physics.has_method("push_out_other_ships"):
+		p = _ocean_physics.push_out_other_ships("csb8002", p, HALF_BEAM_M + 0.55)
 
 	# World outer patrol radius (Wave 2 13.6 km ocean envelope)
 	var r := p.length()
@@ -3519,6 +3527,7 @@ func _update_weapons_and_aim(dt: float) -> void:
 			smi.visible = false
 			continue
 		var pos: Vector3 = sh["pos"] as Vector3
+		var prev_pos_76 := pos
 		var vel: Vector3 = sh["vel"] as Vector3
 		vel.y -= GUN76_GRAVITY * dt
 		pos += vel * dt
@@ -3531,14 +3540,20 @@ func _update_weapons_and_aim(dt: float) -> void:
 		var hit_76 := false
 		var hit_shore_76 := false
 		var hit_pos_76 := pos
-		var dl_dx := pos.x - 2850.0
-		var dl_dz := pos.z + 2450.0
-		if dl_dx * dl_dx + dl_dz * dl_dz < 420.0 * 420.0:
-			var ty_dl := RuggedTrainingIslandBuilder.sample_da_lon_height(dl_dx, dl_dz)
-			if ty_dl > 0.4 and pos.y <= ty_dl + 1.4:
+		var mid76_x := (prev_pos_76.x + pos.x) * 0.5
+		var mid76_y := (prev_pos_76.y + pos.y) * 0.5
+		var mid76_z := (prev_pos_76.z + pos.z) * 0.5
+		var ty_mid76 := _sample_shell_island_terrain_y(mid76_x, mid76_z)
+		if ty_mid76 > 0.35 and mid76_y <= ty_mid76 + 1.4:
+			hit_76 = true
+			hit_shore_76 = true
+			hit_pos_76 = Vector3(mid76_x, maxf(ty_mid76, mid76_y), mid76_z)
+		else:
+			var ty_76 := _sample_shell_island_terrain_y(pos.x, pos.z)
+			if ty_76 > 0.35 and pos.y <= ty_76 + 1.4:
 				hit_76 = true
 				hit_shore_76 = true
-				hit_pos_76 = Vector3(pos.x, maxf(ty_dl, pos.y), pos.z)
+				hit_pos_76 = Vector3(pos.x, maxf(ty_76, pos.y), pos.z)
 		if not hit_76:
 			var wave_y := 0.0
 			if _ocean_physics != null and _ocean_physics.has_method("sample_wave_height"):
@@ -3629,13 +3644,21 @@ func _update_weapons_and_aim(dt: float) -> void:
 					continue
 
 		var hit_23 := false
+		var hit_shore_23 := false
 		var hit_pos_23 := pos
-		var dl23_x := pos.x - 2850.0
-		var dl23_z := pos.z + 2450.0
-		if dl23_x * dl23_x + dl23_z * dl23_z < 420.0 * 420.0:
-			var ty_23 := RuggedTrainingIslandBuilder.sample_da_lon_height(dl23_x, dl23_z)
-			if ty_23 > 0.4 and pos.y <= ty_23 + 1.0:
+		var mid23_x := (prev_pos.x + pos.x) * 0.5
+		var mid23_y := (prev_pos.y + pos.y) * 0.5
+		var mid23_z := (prev_pos.z + pos.z) * 0.5
+		var ty_mid23 := _sample_shell_island_terrain_y(mid23_x, mid23_z)
+		if ty_mid23 > 0.35 and mid23_y <= ty_mid23 + 1.0:
+			hit_23 = true
+			hit_shore_23 = true
+			hit_pos_23 = Vector3(mid23_x, maxf(ty_mid23, mid23_y), mid23_z)
+		else:
+			var ty_23 := _sample_shell_island_terrain_y(pos.x, pos.z)
+			if ty_23 > 0.35 and pos.y <= ty_23 + 1.0:
 				hit_23 = true
+				hit_shore_23 = true
 				hit_pos_23 = Vector3(pos.x, maxf(ty_23, pos.y), pos.z)
 		if not hit_23:
 			var wave_y := 0.0
@@ -3648,6 +3671,10 @@ func _update_weapons_and_aim(dt: float) -> void:
 		if hit_23:
 			entry["active"] = false
 			mi.visible = false
+			if hit_shore_23:
+				var msim_23s := _resolve_missile_sim()
+				if msim_23s != null and msim_23s.has_method("spawn_shore_or_water_impact"):
+					msim_23s.call("spawn_shore_or_water_impact", hit_pos_23, true, 0.42)
 			var ex_23 := _resolve_exercise_dir()
 			if ex_23 != null and ex_23.has_method("is_exercise_active") and bool(ex_23.call("is_exercise_active")) and ex_23.has_method("register_weapon_hit"):
 				ex_23.call("register_weapon_hit", hit_pos_23, 24.0, 14.0, "Pháo 23mm Đôi", "CSB 8002")
@@ -4425,7 +4452,9 @@ func _find_smart_disembark_position() -> Vector3:
 	var pos2 := Vector2(global_position.x, global_position.z)
 
 	# 1. All 6 Offshore Island Landing Piers / Beaches (< 28m for large ships, supporting both broadside & bow-in approaches!)
-	var bow_xz := pos2 + Vector2(-sin(_yaw), -cos(_yaw)) * 32.0
+	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+	var bow_xz := pos2 + fwd_xz * 32.0
+	var stern_xz := pos2 - fwd_xz * 32.0
 	if _dist_to_rect(pos2, -725.3, -714.7, -1604.1, -1578.1) < 28.0 or pos2.distance_to(SONG_TU_TAY_APPROACH_XZ) < 28.0 or bow_xz.distance_to(SONG_TU_TAY_APPROACH_XZ) < 22.0:
 		return SONG_TU_TAY_PIER_EXIT
 	if _dist_to_rect(pos2, 1314.7, 1325.3, 377.0, 403.0) < 28.0 or pos2.distance_to(SINH_TON_APPROACH_XZ) < 28.0 or bow_xz.distance_to(SINH_TON_APPROACH_XZ) < 22.0:
@@ -4439,8 +4468,9 @@ func _find_smart_disembark_position() -> Vector3:
 	if pos2.distance_to(Vector2(AN_BANG_LANDING_EXIT.x, AN_BANG_LANDING_EXIT.z)) < 28.0 or pos2.distance_to(AN_BANG_APPROACH_XZ) < 28.0 or bow_xz.distance_to(AN_BANG_APPROACH_XZ) < 22.0:
 		return AN_BANG_LANDING_EXIT
 
-	# 2. DK1/15 West Boat Landing (< 22m)
-	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0:
+	# 2. DK1/15 West Boat Landing (<= 45m checking center, bow & stern to clear 52m DK1 piling push-out!)
+	var dk1_xz := Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)
+	if minf(pos2.distance_to(dk1_xz), minf(bow_xz.distance_to(dk1_xz), stern_xz.distance_to(dk1_xz))) <= 45.0:
 		return DK1_WEST_LANDING
 
 	# 2b. Oil Rig Dai Hung-TS West Boat Landing (< 54m midship or < 42m bow clears 52m push-out!)
@@ -5567,6 +5597,7 @@ func restore_save_state(data: Dictionary) -> void:
 		_sync_lod_visibility()
 		_refresh_active_camera_and_lights()
 		_sync_transform_and_wake(0.016)
+		_sync_ocean_ship_footprint()
 		return
 
 	var pv: Variant = data.get("pos")
@@ -5637,6 +5668,59 @@ func restore_save_state(data: Dictionary) -> void:
 	_sync_lod_visibility()
 	_refresh_active_camera_and_lights()
 	_sync_transform_and_wake(0.016)
+	_sync_ocean_ship_footprint()
+
+
+func _sync_ocean_ship_footprint() -> void:
+	if _ocean_physics != null and _ocean_physics.has_method("register_ship_footprint"):
+		_ocean_physics.register_ship_footprint(
+			"csb8002",
+			Vector2(global_position.x, global_position.z),
+			Vector2(-sin(_yaw), -cos(_yaw)),
+			40.0,
+			HALF_BEAM_M
+		)
+
+
+func _sample_shell_island_terrain_y(wx: float, wz: float) -> float:
+	# 1. Truong Sa Lon
+	var ts_dz := wz + 240.0
+	if wx * wx + ts_dz * ts_dz < 440.0 * 440.0 and _ocean_physics != null:
+		var ts_y := float(_ocean_physics.sample_truong_sa_terrain_y(wx, wz))
+		if ts_y > 0.35:
+			return ts_y
+	# 2. Dao Da Lon (2850, -2450)
+	var dl_x := wx - 2850.0
+	var dl_z := wz + 2450.0
+	if dl_x * dl_x + dl_z * dl_z < 260.0 * 260.0:
+		var dl_y := RuggedTrainingIslandBuilder.sample_da_lon_height(dl_x, dl_z)
+		if dl_y > 0.35:
+			return dl_y
+	# 3. Dao Da Tay (-2950, 1450)
+	var dt_x := wx + 2950.0
+	var dt_z := wz - 1450.0
+	if dt_x * dt_x + dt_z * dt_z < 180.0 * 180.0:
+		var dt_y := RuggedTrainingIslandBuilder.sample_da_tay_height(dt_x, dt_z)
+		if dt_y > 0.35:
+			return dt_y
+	# 4. Dao An Bang (3250, 2150)
+	var ab_x := wx - 3250.0
+	var ab_z := wz - 2150.0
+	if ab_x * ab_x + ab_z * ab_z < 160.0 * 160.0:
+		var ab_y := RuggedTrainingIslandBuilder.sample_an_bang_height(ab_x, ab_z)
+		if ab_y > 0.35:
+			return ab_y
+	# 5. Satellite islands (Song Tu Tay, Sinh Ton, Nam Yet: SAT_ISLAND_MASKS[0..2])
+	if _ocean_physics != null:
+		for i_sat in range(3):
+			var sm: Vector4 = _ocean_physics.SAT_ISLAND_MASKS[i_sat]
+			if sm.z <= 1.0 or sm.w <= 1.0:
+				continue
+			var ex := (wx - sm.x) / sm.z
+			var ez := (wz - sm.y) / sm.w
+			if ex * ex + ez * ez <= 1.02:
+				return 2.65
+	return -100.0
 
 
 func import_save_dict(data: Dictionary) -> void:

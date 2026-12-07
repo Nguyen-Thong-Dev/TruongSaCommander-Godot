@@ -278,7 +278,7 @@ func request_takeoff_clearance(callsign: String) -> bool:
 
 	# Military lockdown restricts civilian departures while allowing military sorties
 	if airspace_mode == MODE_MILITARY_LOCKDOWN and not _is_military_callsign(cs):
-		_enqueue_unique(cs, "TAKEOFF", 0)
+		_enqueue_unique(cs, "TAKEOFF", 0, true)
 		return false
 
 	if runway_locked_by.is_empty():
@@ -372,6 +372,8 @@ func set_airspace_mode(mode: String, emit_notice: bool = true) -> void:
 		_storm_hold_active = false
 		if airspace_mode != m:
 			airspace_mode = m
+			if airspace_mode == MODE_MILITARY_LOCKDOWN:
+				_downgrade_non_military_queue_for_lockdown()
 			airspace_mode_changed.emit(airspace_mode)
 			if emit_notice:
 				atc_clearance_issued.emit("[ATC 09/27] Chuyển chế độ không phận -> %s." % get_airspace_mode_label_vi(airspace_mode))
@@ -647,6 +649,8 @@ func _sync_storm_hold_state(emit_notice: bool) -> void:
 		_storm_hold_active = false
 		if airspace_mode == MODE_STORM_HOLD:
 			airspace_mode = _user_airspace_mode
+			if airspace_mode == MODE_MILITARY_LOCKDOWN:
+				_downgrade_non_military_queue_for_lockdown()
 			airspace_mode_changed.emit(airspace_mode)
 			if emit_notice:
 				atc_clearance_issued.emit("[ATC 09/27] Bão đã tan: Khôi phục không phận -> %s." % get_airspace_mode_label_vi(airspace_mode))
@@ -777,10 +781,24 @@ func _is_military_callsign(cs: String) -> bool:
 	return false
 
 
-func _enqueue_unique(callsign: String, purpose: String, priority: int) -> void:
+func _downgrade_non_military_queue_for_lockdown() -> void:
+	for i in range(_runway_queue.size()):
+		var entry: Dictionary = _runway_queue[i]
+		if str(entry.get("purpose", "")) != "TAKEOFF":
+			continue
+		var cs := str(entry.get("callsign", ""))
+		if not _is_military_callsign(cs):
+			entry["priority"] = 0
+
+
+func _enqueue_unique(callsign: String, purpose: String, priority: int, allow_downgrade: bool = false) -> void:
+	if allow_downgrade and priority < 0:
+		_remove_from_queue(callsign)
+		return
 	for i in range(_runway_queue.size()):
 		if str(_runway_queue[i].get("callsign", "")) == callsign:
-			if priority > int(_runway_queue[i].get("priority", 0)):
+			var cur_prio := int(_runway_queue[i].get("priority", 0))
+			if allow_downgrade or priority > cur_prio:
 				_runway_queue[i]["priority"] = priority
 				_runway_queue[i]["purpose"] = purpose
 			return
@@ -802,6 +820,8 @@ func _has_higher_or_equal_queue_turn(callsign: String, priority: int) -> bool:
 		var cs := str(entry.get("callsign", ""))
 		if cs == callsign:
 			return true
+		if airspace_mode == MODE_MILITARY_LOCKDOWN and str(entry.get("purpose", "")) == "TAKEOFF" and not _is_military_callsign(cs):
+			continue
 		if int(entry.get("priority", 0)) >= priority:
 			return false
 	return true

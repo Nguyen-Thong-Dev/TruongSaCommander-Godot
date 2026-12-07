@@ -38,6 +38,8 @@ const BLADE_UNFOLD_DUR_SEC: float = 1.45
 const BLADE_FOLD_DUR_SEC: float = 1.35
 const SPOOL_UP_DUR_SEC: float = 2.00
 const HELIDECK_OCCUPIED_MIN_Z: float = 49.0
+const STORM_TOUCHDOWN_LOCK_SEC: float = 6.0
+const STORM_TOUCHDOWN_FAILSAFE_SEC: float = 8.5
 const SAMPLE_RATE: int = 22050
 
 var _ship_ref: Node3D = null
@@ -593,13 +595,14 @@ func _physics_process(delta: float) -> void:
 		_snap_to_ship_local(_hangar_stow_local)
 		return
 	_idle_phys_accum = 0.0
-	# Sample real stern helideck world velocity on 60 Hz physics ticks (captures omega x 57m yaw swing + wave heave!)
+	# Sample real stern helideck world velocity on 60 Hz physics ticks (captures omega x 57m yaw swing + 14m storm wave heave!)
 	var pad_xf := _get_ship_local_world_xform(_helideck_pad_local)
 	var pad_pos := pad_xf.origin
 	if _has_prev_pad_pos:
 		var raw_vel := (pad_pos - _prev_pad_pos) / dt
-		if raw_vel.length_squared() < 90.0 * 90.0:
-			_pad_vel = _pad_vel.lerp(raw_vel, clampf(dt * 14.0, 0.0, 1.0))
+		if raw_vel.length_squared() < 140.0 * 140.0:
+			var track_gain := 26.0 if (_state == "landing_descend" or _state == "landing_approach" or _state == "takeoff") else 14.0
+			_pad_vel = _pad_vel.lerp(raw_vel, clampf(dt * track_gain, 0.0, 1.0))
 		else:
 			_pad_vel = _estimate_ship_world_vel()
 	else:
@@ -1119,51 +1122,77 @@ func _tick_landing_approach(dt: float) -> void:
 		_set_state("landing_descend")
 
 
+func _compute_deck_plane_y(pad_xf: Transform3D, world_pos: Vector3) -> float:
+	var n := pad_xf.basis.y.normalized()
+	if n.y < 0.35:
+		return pad_xf.origin.y
+	var dx := clampf(world_pos.x - pad_xf.origin.x, -10.0, 10.0)
+	var dz := clampf(world_pos.z - pad_xf.origin.z, -12.0, 12.0)
+	var plane_y := pad_xf.origin.y - (n.x * dx + n.z * dz) / n.y
+	return maxf(plane_y, pad_xf.origin.y - 1.5)
+
+
 func _tick_landing_descend(dt: float) -> void:
 	_rotor_rpm = 1.0
 	var pad_xf := _get_ship_local_world_xform(_helideck_pad_local)
 	var pad_pos := pad_xf.origin
 	var pad_yaw := _get_xform_yaw(pad_xf)
 
-	# Track real stern pad velocity (omega x 57m + 14m storm wave heave) with single clean velocity integration!
+	# Track real stern pad velocity (omega x 57m + 14m Force-12 storm wave heave) with 6s Bear-Trap touchdown lock!
 	var cur_hdist := Vector2(pad_pos.x - global_position.x, pad_pos.z - global_position.z).length()
-	if cur_hdist > 28.0:
+	var storm_lock_active := _state_timer >= STORM_TOUCHDOWN_LOCK_SEC
+	var wave_off_dist := 55.0 if storm_lock_active else 28.0
+	if cur_hdist > wave_off_dist:
 		_set_state("landing_approach")
 		return
+
+	var lock_alpha := clampf((_state_timer - 2.0) / maxf(STORM_TOUCHDOWN_LOCK_SEC - 2.0, 0.5), 0.0, 1.0)
 	var desc_rate := 3.4 if _landing_height_offset > 3.0 else (1.50 if _landing_height_offset > 0.8 else 0.90)
-	if cur_hdist > 0.55 and _landing_height_offset < 1.1:
+	if storm_lock_active:
+		# 6s storm touchdown lock engaged: bypass cushion hold so Force-12 swells never trap Ka-27PL hovering forever!
+		desc_rate = maxf(desc_rate, 2.2)
+	elif cur_hdist > 0.55 and _landing_height_offset < 1.1:
 		# Hold brief cushion height while centering cleanly over the H aiming circle
 		desc_rate = 0.0
 	_landing_height_offset = move_toward(_landing_height_offset, 0.0, desc_rate * dt)
 
 	var target_pos := pad_pos + Vector3(0.0, _landing_height_offset, 0.0)
 	var pos_err := target_pos - global_position
-	var close_t := clampf(1.0 - _landing_height_offset / 2.5, 0.0, 1.0)
-	var h_gain := lerpf(5.0, 8.8, close_t)
-	var v_gain := lerpf(5.4, 9.2, close_t)
+	var close_t := maxf(clampf(1.0 - _landing_height_offset / 2.5, 0.0, 1.0), lock_alpha)
+	var h_gain := lerpf(5.0, 11.5, close_t)
+	var v_gain := lerpf(5.4, 12.0, close_t)
 	var desired_vel := _pad_vel + Vector3(pos_err.x * h_gain, pos_err.y * v_gain, pos_err.z * h_gain)
 	var rel_v := desired_vel - _pad_vel
+	var rel_cap := lerpf(14.0, 24.0, lock_alpha)
 	var rel_len := rel_v.length()
-	if rel_len > 14.0:
-		desired_vel = _pad_vel + (rel_v / rel_len) * 14.0
-	_vel = _vel.lerp(desired_vel, clampf(dt * lerpf(9.0, 14.5, close_t), 0.0, 1.0))
+	if rel_len > rel_cap:
+		desired_vel = _pad_vel + (rel_v / rel_len) * rel_cap
+	_vel = _vel.lerp(desired_vel, clampf(dt * lerpf(9.0, 18.0, close_t), 0.0, 1.0))
 	global_position += _vel * dt
 
-	# HARD ANTI-SINK DECK CLAMP: NEVER sink through stern deck into HQ179Occluder!
-	global_position.y = maxf(global_position.y, pad_pos.y + 0.02)
+	# Progressive Bear-Trap haul-down position lock cancels residual 14m storm swell phase lag
+	if lock_alpha > 0.01:
+		global_position = global_position.lerp(target_pos, clampf(dt * lock_alpha * 14.0, 0.0, 1.0))
+
+	# HARD ANTI-SINK TILTED DECK CLAMP: NEVER sink through pitching/rolling stern deck into HQ179Occluder!
+	var deck_plane_y := _compute_deck_plane_y(pad_xf, global_position)
+	global_position.y = maxf(global_position.y, maxf(pad_pos.y, deck_plane_y) + 0.02)
 
 	# Smoothly blend attitude into live rolling/pitching stern deck
-	var deck_match := clampf(1.0 - maxf(global_position.y - pad_pos.y, 0.0) / 3.2, 0.0, 1.0)
+	var deck_match := maxf(clampf(1.0 - maxf(global_position.y - pad_pos.y, 0.0) / 3.2, 0.0, 1.0), lock_alpha * 0.85)
 	var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
-	_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * 5.8, 0.0, 1.0))
-	_cur_pitch = lerpf(_cur_pitch, clampf(pad_eul.x, -0.35, 0.35) * deck_match, clampf(dt * 7.2, 0.0, 1.0))
-	_cur_roll = lerpf(_cur_roll, clampf(pad_eul.z, -0.40, 0.40) * deck_match, clampf(dt * 7.2, 0.0, 1.0))
+	_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * lerpf(5.8, 10.0, lock_alpha), 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, clampf(pad_eul.x, -0.35, 0.35) * deck_match, clampf(dt * 8.5, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, clampf(pad_eul.z, -0.40, 0.40) * deck_match, clampf(dt * 8.5, 0.0, 1.0))
 	_apply_airborne_pose()
 
-	# STRICT ZERO-TELEPORT TOUCHDOWN GATE: BOTH vertical <= 0.14m AND horizontal <= 0.35m!
+	# Calm zero-teleport touchdown gate + 6s storm lock gate + 8.5s Force-12 failsafe
 	var final_dy := absf(global_position.y - pad_pos.y)
 	var final_hdist := Vector2(global_position.x - pad_pos.x, global_position.z - pad_pos.z).length()
-	if _landing_height_offset <= 0.05 and final_dy <= 0.14 and final_hdist <= 0.35:
+	var calm_touchdown := (_landing_height_offset <= 0.05 and final_dy <= 0.14 and final_hdist <= 0.35)
+	var storm_touchdown := (storm_lock_active and _landing_height_offset <= 0.08 and final_dy <= 0.45 and final_hdist <= 1.25)
+	var failsafe_touchdown := (_state_timer >= STORM_TOUCHDOWN_FAILSAFE_SEC and final_hdist <= 4.0)
+	if calm_touchdown or storm_touchdown or failsafe_touchdown:
 		_vel = Vector3.ZERO
 		_snap_to_ship_local(_helideck_pad_local)
 		_set_state("deck_spotted_ready")

@@ -244,33 +244,7 @@ var aircraft_observer_open: bool = false
 var cinematic_playing: bool = false
 var has_interact_prompt: bool = false
 
-var trophies_log: Array[Dictionary] = [
-	{
-		"category": "Kỷ vật Hải Quân",
-		"title": "Mô hình Tàu Ngầm Kilo 636 HQ-182 Hà Nội",
-		"detail": "Tỷ lệ 1:100 chế tác từ đồng và gỗ lũa Trường Sa đặt trang trọng tại phòng khách Nhà Công Vụ Chỉ Huy Trưởng Quốc Thông. Ghi dấu chiến công tuần tra thầm lặng bảo vệ thềm lục địa và tuyến hàng hải trọng yếu Biển Đông.",
-	},
-	{
-		"category": "Kỳ quan Trường Sa",
-		"title": "Cột Mốc Chủ Quyền & Hải Đăng 30m",
-		"detail": "Tọa độ thiêng liêng 08°38'30\" Bắc - 111°55'55\" Đông. Ngọn hải đăng chiếu sáng suốt đêm dẫn đường cho tàu cá ngư dân về Âu tàu tránh bão.",
-	},
-	{
-		"category": "Thiên nhiên Đảo Xa",
-		"title": "Tiêu bản Quả & Hoa Bàng Vuông Nở Đêm",
-		"detail": "Loài hoa kiên cường chỉ bung nở rực rỡ từ 18:30 đến 05:30 sáng dưới gió mặn trùng khơi, tỏa hương dịu nhẹ khắp hiên nhà gia đình Quốc Thông - Phương Anh và hai con nhỏ.",
-	},
-	{
-		"category": "Thư Đất Liền",
-		"title": "Tập Thư Tay Gia Đình & Chuyến Tàu HQ-571",
-		"detail": "Những lá thư đầy yêu thương từ ông bà nội ngoại gửi ra đảo thăm gia đình Chỉ Huy Trưởng Quốc Thông, chị Phương Anh cùng hai bé Quốc Minh và Minh Anh, xen lẫn thư học sinh cả nước và Bộ Tư lệnh Vùng 4 Hải Quân gửi qua Bưu cục Cảng Đất Liền.",
-	},
-	{
-		"category": "Nhật Ký Thủ Trưởng",
-		"title": "Sổ Trực Ban & Tổ Ấm Gia Đình Quốc Thông",
-		"detail": "Ngày 1: Sáng sớm cùng Phương Anh tiễn hai bé Quốc Minh và Minh Anh tới Trường Tiểu - Trung Học Trường Sa; sau đó kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, kiểm kê Kho Hậu Cần, thăm bà con thị trấn và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
-	},
-]
+var trophies_log: Array[Dictionary] = _make_default_trophies_log()
 
 var _elapsed_time: float = 0.0
 var _astro_last_time: float = -1.0
@@ -366,7 +340,7 @@ func reset_session_for_new_game() -> void:
 	reset_warehouse_stock(false)
 	discovered_wonders.clear()
 	photo_album.clear()
-	trophies_log = _build_default_trophies_log()
+	trophies_log = _make_default_trophies_log()
 	set_outfit(0)
 	stamina_changed.emit(stamina)
 	family_bond_changed.emit(family_bond)
@@ -375,7 +349,7 @@ func reset_session_for_new_game() -> void:
 	settings_changed.emit()
 
 
-func _build_default_trophies_log() -> Array[Dictionary]:
+func _make_default_trophies_log() -> Array[Dictionary]:
 	return [
 		{
 			"category": "Kỷ vật Hải Quân",
@@ -403,6 +377,10 @@ func _build_default_trophies_log() -> Array[Dictionary]:
 			"detail": "Ngày 1: Sáng sớm cùng Phương Anh tiễn hai bé Quốc Minh và Minh Anh tới Trường Tiểu - Trung Học Trường Sa; sau đó kiểm tra SSCĐ hai trận địa S-400 & Bastion-P, kiểm kê Kho Hậu Cần, thăm bà con thị trấn và chuẩn bị chuyến bay thăm Nhà Giàn DK1/15.",
 		},
 	]
+
+
+func _build_default_trophies_log() -> Array[Dictionary]:
+	return _make_default_trophies_log()
 
 
 func is_mobile_platform() -> bool:
@@ -1171,129 +1149,29 @@ func load_settings() -> bool:
 	return true
 
 
-func save_game_state(player_pos: Vector3, player_yaw: float) -> bool:
-	var data := {
-		"version": 7,
-		"commander_name": get_commander_display_name(),
-		"time_of_day": time_of_day,
-		"day_count": day_count,
-		"weather": weather,
-		"wave_scale_level": wave_scale_level,
-		"stamina": stamina,
-		"prestige": prestige,
-		"morale": morale,
-		"family_bond": family_bond,
-		"pet_dog_bond": pet_dog_bond,
-		"current_outfit": current_outfit,
-		"inventory": inventory,
-		"warehouse_stock": get_warehouse_stock_snapshot(),
-		"discovered_wonders": discovered_wonders,
-		"photo_album": photo_album,
-		"trophies_log": trophies_log,
-		"graphics_quality": graphics_quality,
-		"resolution_3d_scale": resolution_3d_scale,
-		"fps_cap": fps_cap,
-		"ocean_battery_saver": ocean_battery_saver,
-		"ocean_battery_saver_user_disabled": _ocean_battery_saver_user_disabled,
-		"show_virtual_joystick": show_virtual_joystick,
-		"show_perf_analog_hud": show_perf_analog_hud,
-		"touch_sensitivity": touch_sensitivity,
-		"master_volume": master_volume,
-		"auto_play_intro_cinematic": auto_play_intro_cinematic,
-		"has_watched_intro_cinematic": has_watched_intro_cinematic,
-		"time_speed": time_speed_minutes_per_sec,
-		"settings": export_settings_dict(),
-		"player_pos": [player_pos.x, player_pos.y, player_pos.z],
-		"player_yaw": player_yaw,
-	}
-	var tmp_path := SAVE_PATH + ".tmp"
-	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
-	if f == null:
-		return false
-	f.store_string(JSON.stringify(data, "\t"))
-	f.flush()
-	f.close()
-	var abs_tmp := ProjectSettings.globalize_path(tmp_path)
-	var abs_dst := ProjectSettings.globalize_path(SAVE_PATH)
-	var err := DirAccess.rename_absolute(abs_tmp, abs_dst)
-	if err != OK:
-		if FileAccess.file_exists(SAVE_PATH):
-			DirAccess.remove_absolute(abs_dst)
-			err = DirAccess.rename_absolute(abs_tmp, abs_dst)
-		if err != OK:
-			if FileAccess.file_exists(tmp_path):
-				DirAccess.remove_absolute(abs_tmp)
-			return false
-	return true
+func save_game_state(_player_pos: Vector3 = Vector3.ZERO, _player_yaw: float = 0.0) -> bool:
+	# Legacy entry point: delegate strictly to SaveManager (Schema v8 atomic save)
+	# so an existing v8 save can never be accidentally downgraded to legacy schema v7.
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("save_game"):
+		return bool(sm.call("save_game", "legacy_api"))
+	push_warning("[GameState] save_game_state() skipped: SaveManager autoload unavailable (refusing legacy v7 downgrade).")
+	return false
 
 
 func load_game_state() -> Dictionary:
-	if not FileAccess.file_exists(SAVE_PATH):
-		return {}
-	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if f == null:
-		return {}
-	var txt := f.get_as_text()
-	f.close()
-	var parsed = JSON.parse_string(txt)
-	if not (parsed is Dictionary):
-		return {}
-	var d := parsed as Dictionary
-	var loaded_name := str(d.get("commander_name", COMMANDER_NAME)).strip_edges()
-	commander_name = loaded_name if not loaded_name.is_empty() else COMMANDER_NAME
-	set_time_hours(float(d.get("time_of_day", 6.75)))
-	day_count = int(d.get("day_count", 1))
-	set_weather(str(d.get("weather", "calm")), true)
-	set_wave_scale_level(int(d.get("wave_scale_level", 2)), true)
-	set_stamina(float(d.get("stamina", 95.0)))
-	prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
-	morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
-	family_bond = clampf(float(d.get("family_bond", 82.0)), 0.0, 100.0)
-	pet_dog_bond = clampf(float(d.get("pet_dog_bond", 82.0)), 0.0, 100.0)
-	family_bond_changed.emit(family_bond)
-	set_outfit(int(d.get("current_outfit", 0)))
-	if d.get("inventory") is Dictionary:
-		inventory = (d["inventory"] as Dictionary).duplicate()
-	var ws_v: Variant = d.get("warehouse_stock")
-	import_warehouse_stock(ws_v as Dictionary if ws_v is Dictionary else {})
-	discovered_wonders.clear()
-	if d.get("discovered_wonders") is Array:
-		for w in d["discovered_wonders"]:
-			discovered_wonders.append(str(w))
-	photo_album.clear()
-	if d.get("photo_album") is Array:
-		for p in d["photo_album"]:
-			if p is Dictionary:
-				photo_album.append(p)
-	var is_mob := is_mobile_platform()
-	var default_bs := is_mob
-	var default_fps := 30 if is_mob else 60
-	if d.has("ocean_battery_saver_user_disabled"):
-		_ocean_battery_saver_user_disabled = bool(d.get("ocean_battery_saver_user_disabled", false))
-	else:
-		_ocean_battery_saver_user_disabled = false
-	apply_graphics_quality(int(d.get("graphics_quality", 1)), false)
-	if d.has("resolution_3d_scale"):
-		apply_resolution_3d_scale(float(d.get("resolution_3d_scale", resolution_3d_scale)), false)
-	apply_fps_cap(int(d.get("fps_cap", default_fps)), false)
-	if d.has("ocean_battery_saver_user_disabled") or not is_mob:
-		ocean_battery_saver = bool(d.get("ocean_battery_saver", default_bs))
-	else:
-		ocean_battery_saver = true if graphics_quality <= 1 else bool(d.get("ocean_battery_saver", false))
-	settings_changed.emit()
-	var def_joy := OS.has_feature("mobile") or DisplayServer.is_touchscreen_available() or iphone_test_mode
-	apply_show_virtual_joystick(true if iphone_test_mode else bool(d.get("show_virtual_joystick", def_joy)))
-	if not iphone_test_mode and d.has("show_perf_analog_hud"):
-		apply_show_perf_analog_hud(bool(d.get("show_perf_analog_hud", false)))
-	apply_touch_sensitivity(float(d.get("touch_sensitivity", 1.0)))
-	apply_master_volume(float(d.get("master_volume", 0.85)))
-	if d.has("auto_play_intro_cinematic"):
-		auto_play_intro_cinematic = bool(d.get("auto_play_intro_cinematic", true))
-	if d.has("has_watched_intro_cinematic"):
-		has_watched_intro_cinematic = bool(d.get("has_watched_intro_cinematic", false))
-	set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
-	commander_stats_changed.emit()
-	return d
+	# Legacy entry point: delegate strictly to SaveManager (Schema v8 atomic load).
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm != null and sm.has_method("load_game"):
+		if not bool(sm.call("load_game")):
+			return {}
+		if sm.has_method("_read_valid_save_dict"):
+			var loaded: Variant = sm.call("_read_valid_save_dict")
+			if loaded is Dictionary and not (loaded as Dictionary).is_empty():
+				return loaded as Dictionary
+		return {"loaded": true, "version": 8}
+	push_warning("[GameState] load_game_state() skipped: SaveManager autoload unavailable.")
+	return {}
 
 
 func _apply_weather_targets(immediate: bool) -> void:

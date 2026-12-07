@@ -18,17 +18,17 @@ signal phase_changed(phase: String)
 
 const PAD_TRUONG_SA_SUPPLY := Vector3(156.0, 2.66, -266.0)
 const PAD_DK1 := Vector3(1555.0, 17.5, 1315.0)
-const HOVER_SLING_DK1 := Vector3(1566.0, 25.5, 1315.0)
+const HOVER_SLING_DK1 := Vector3(1582.0, 40.0, 1315.0) # +27.0m XZ & +22.5m vertical clearance from EC-225 on DK1 (zero hover-sway boundary flip!)
 const DK1_EAST_DECK_Y: float = 12.0
 const PAD_OIL_RIG := Vector3(220.0, 24.50, 2600.0)
-const HOVER_SLING_OIL_RIG := Vector3(226.5, 34.5, 2592.5)
+const HOVER_SLING_OIL_RIG := Vector3(241.0, 47.0, 2582.0) # +27.6m XZ & +22.5m vertical clearance from EC-225 on Oil Rig (zero hover-sway boundary flip!)
 const OIL_RIG_HELIDECK_Y: float = 24.50
 
-const PLAYER_HELI_CLEARANCE_M: float = 18.0
-const TAKEOFF_ALT_Y: float = 38.0
-const CRUISE_OUTBOUND_Y: float = 72.0
-const CRUISE_OUTBOUND_RIG_Y: float = 78.0
-const CRUISE_RETURN_Y: float = 78.0
+const PLAYER_HELI_CLEARANCE_M: float = 26.0
+const TAKEOFF_ALT_Y: float = 42.0
+const CRUISE_OUTBOUND_Y: float = 105.0 # >= 27m above EC-225 DK1 cruise (70..78m)
+const CRUISE_OUTBOUND_RIG_Y: float = 112.0 # >= 28m above EC-225 Oil Rig cruise (76..84m)
+const CRUISE_RETURN_Y: float = 118.0 # >= 34m above EC-225 cruise, >= 37m below UAV-01 (155..165m)
 const CRUISE_SPEED_MPS: float = 36.0
 const SPOOL_UP_DURATION: float = 6.0
 const UNLOADING_DURATION: float = 22.0
@@ -60,6 +60,7 @@ var _phase_timer: float = 0.0
 var _anim_t: float = 0.0
 var _deliveries_count: int = 0
 var _delivery_done_this_sortie: bool = false
+var _pallet_dropped: bool = false
 var _use_hover_sling: bool = false
 var _last_morning_sortie_day: int = -1
 var _last_afternoon_sortie_day: int = -1
@@ -170,6 +171,7 @@ func trigger_sortie(dest_id: String = "dk1", mission_kind: String = "supply") ->
 	_active_dest_id = dest
 	_active_mission_kind = kind
 	_delivery_done_this_sortie = false
+	_pallet_dropped = false
 	_use_hover_sling = false
 	_return_cleared_dk1 = false
 	_sling_len = 0.0
@@ -585,18 +587,26 @@ func _tick_unloading_dk1(dt: float) -> void:
 			sin(_anim_t * 1.35) * 0.18,
 			cos(_anim_t * 0.72) * 0.16
 		)
-		global_position = global_position.lerp(hover_pt, clampf(dt * 5.0, 0.0, 1.0))
+		if global_position.distance_squared_to(hover_pt) > 0.36:
+			global_position = global_position.move_toward(hover_pt, 12.0 * dt)
+		else:
+			global_position = global_position.lerp(hover_pt, clampf(dt * 5.0, 0.0, 1.0))
 		_cur_yaw = lerp_angle(_cur_yaw, HOVER_SLING_YAW, clampf(dt * 4.5, 0.0, 1.0))
 
 		# Winch timeline across 22.0s: lower (0..6.5s) -> release/hoist at deck (6.5s) -> retract (11..19.5s)
-		var min_cable := 8.0 if _active_dest_id == "oil_rig" else 12.0
+		# Per-sortie _pallet_dropped guard guarantees cargo pallet is NEVER shown or dropped twice!
+		var min_cable := 12.0 if _active_dest_id == "oil_rig" else 16.0
 		var max_cable := maxf((global_position.y + WINCH_BOOM_TIP_LOCAL.y) - (deck_y + 0.84), min_cable)
-		if _phase_timer < 6.5:
+		var near_hover := global_position.distance_to(hover_base) <= 4.0
+		if not near_hover:
+			_sling_len = move_toward(_sling_len, 0.0, 8.0 * dt)
+			_update_sling_visual(_sling_len, false)
+		elif _phase_timer < 6.5:
 			var u_dn := clampf(_phase_timer / 6.5, 0.0, 1.0)
 			_sling_len = lerpf(0.0, max_cable, u_dn)
-			_update_sling_visual(_sling_len, true)
+			_update_sling_visual(_sling_len, not _pallet_dropped)
 		elif _phase_timer < 11.0:
-			if not _delivery_done_this_sortie:
+			if not _pallet_dropped and not _delivery_done_this_sortie:
 				_deliver_resupply_cargo()
 			_sling_len = max_cable
 			_update_sling_visual(_sling_len, false)
@@ -622,11 +632,11 @@ func _tick_unloading_dk1(dt: float) -> void:
 			_update_sling_visual(0.0, false)
 			var target_rpm := 0.65 if _phase_timer < 17.5 else 1.0
 			_rotor_rpm = move_toward(_rotor_rpm, target_rpm, dt * 0.25)
-			if _phase_timer >= 4.0 and not _delivery_done_this_sortie:
+			if _phase_timer >= 4.0 and not _pallet_dropped and not _delivery_done_this_sortie:
 				_deliver_resupply_cargo()
 
 	if _phase_timer >= UNLOADING_DURATION:
-		if not _delivery_done_this_sortie:
+		if not _pallet_dropped and not _delivery_done_this_sortie:
 			_deliver_resupply_cargo()
 		_rotor_rpm = 1.0
 		_sling_len = 0.0
@@ -635,6 +645,9 @@ func _tick_unloading_dk1(dt: float) -> void:
 
 
 func _deliver_resupply_cargo() -> void:
+	if _pallet_dropped or _delivery_done_this_sortie:
+		return
+	_pallet_dropped = true
 	_delivery_done_this_sortie = true
 	_deliveries_count += 1
 	if _active_dest_id == "oil_rig":
@@ -742,6 +755,8 @@ func _complete_sortie_at_island() -> void:
 	var done_kind := _active_mission_kind
 	_active_dest_id = "dk1"
 	_active_mission_kind = "supply"
+	_pallet_dropped = false
+	_delivery_done_this_sortie = false
 	_set_phase("parked_island")
 
 	if done_dest == "oil_rig":

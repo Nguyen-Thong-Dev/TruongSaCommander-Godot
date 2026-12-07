@@ -2,9 +2,9 @@ extends Node3D
 class_name Casa212Aviation
 
 ## Autonomous CASA-212 Maritime Patrol Aircraft operating continuously on Truong Sa Runway 09/27 (z = -326.0).
-## Cycle: Parked Apron (16, 2.57, -294) -> West Taxiway -> Runway 09 Threshold (-158, 2.60, -326)
+## Cycle: Parked Apron (16, 2.57, -294) -> West Taxiway (Hold-Short Z = -298.0) -> Runway 09 Threshold (-158, 2.60, -326)
 ## -> Straight East Takeoff -> Climb to 95m -> Wide Scenic Archipelago Patrol Orbit
-## -> Straight Final Approach Axis 09 -> Flare & Touchdown -> Decelerate -> East Taxiway -> Apron.
+## -> Straight Final Approach Axis 09 -> Flare & Touchdown -> STOL Decelerate -> West Taxiway -> Apron.
 ## Zero dynamic lights (emissive nav strobes + additive night landing beam), zero per-frame allocations.
 
 signal flight_phase_changed(phase_name: String)
@@ -28,7 +28,10 @@ const RWY_Z: float = -326.0
 const RWY_Y: float = 2.60
 const APRON_Y: float = 2.57
 const RWY09_THRESH := Vector3(-158.0, 2.60, -326.0)
+const WEST_HOLD_SHORT_Z: float = -298.0
+const WEST_HOLD_SHORT_POS := Vector3(-46.0, 2.57, -298.0)
 const CRUISE_ALT: float = 95.0
+const GO_AROUND_ALT: float = 135.0
 
 ## Pre-allocated taxi routes (zero alloc at runtime)
 const TAXI_OUT_PTS: Array[Vector3] = [
@@ -43,12 +46,21 @@ const TAXI_OUT_PTS: Array[Vector3] = [
 	Vector3(-158.0, 2.60, -326.0),
 ]
 
+## Vacate Runway 09 via West Taxiway (X = -46.0) -> zero head-on conflict with C-295M holding short on East Taxiway (+52.0)!
 const TAXI_IN_PTS: Array[Vector3] = [
-	Vector3(52.0, 2.60, -326.0),
-	Vector3(52.0, 2.59, -318.0),
-	Vector3(52.0, 2.57, -298.0),
-	Vector3(46.0, 2.57, -294.0),
+	Vector3(-46.0, 2.60, -326.0),
+	Vector3(-46.0, 2.59, -318.0),
+	Vector3(-46.0, 2.57, -298.0),
+	Vector3(-40.0, 2.57, -294.0),
 	Vector3(16.0, 2.57, -294.0),
+]
+
+## Offset denied-landing go-around holding pattern North of RWY 09 glide slope (Z = -450..-520, Y = 135m)
+const GO_AROUND_PTS: Array[Vector3] = [
+	Vector3(-940.0, 135.0, -450.0),
+	Vector3(-1200.0, 135.0, -450.0),
+	Vector3(-1300.0, 135.0, -520.0),
+	Vector3(-900.0, 135.0, -520.0),
 ]
 
 ## Smooth scenic archipelago patrol orbit waypoints at Y = 95m ending dead-aligned on Runway 09 Final (-1080, 95, -326)
@@ -87,11 +99,14 @@ var _anim_t: float = 0.0
 var _has_takeoff_clearance: bool = false
 var _has_landing_clearance: bool = false
 var _waiting_atc: bool = false
+var _go_around_holding: bool = false
+var _go_around_idx: int = 0
 var _clearance_retry_t: float = 0.0
 var _telem_accum: float = 0.0
 
 
 func _ready() -> void:
+	add_to_group("airfield_aircraft")
 	_game_state = get_node_or_null("/root/GameState")
 	_build_aircraft_visuals()
 	_aircraft_root.position = APRON_STAND
@@ -196,7 +211,7 @@ func get_flight_phase() -> String:
 		Phase.CLIMB_OUT:
 			return "Lấy độ cao tuần tra"
 		Phase.PATROL_ORBIT:
-			return "Tuần thám quần đảo (95m)"
+			return "Bay chờ vòng lượn (135m)" if _go_around_holding else "Tuần thám quần đảo (95m)"
 		Phase.FINAL_APPROACH:
 			return "Tiếp cận hạ cánh 09"
 		Phase.LANDING_ROLLOUT:
@@ -214,7 +229,13 @@ func get_airspeed_knots() -> float:
 	return _speed * 1.94384
 
 
+func _is_cinematic_playing() -> bool:
+	return _game_state != null and bool(_game_state.get("cinematic_playing"))
+
+
 func force_recon_sortie() -> bool:
+	if _is_cinematic_playing():
+		return false
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
 		return false
 	if _game_state != null and _game_state.has_method("trigger_radar_long_scan"):
@@ -236,6 +257,9 @@ func _set_phase(next_phase: Phase) -> void:
 	_phase = next_phase
 	_phase_t = 0.0
 	_wp_idx = 0
+	if next_phase != Phase.PATROL_ORBIT:
+		_go_around_holding = false
+		_go_around_idx = 0
 	if _hull_collider != null:
 		_hull_collider.disabled = (_phase != Phase.PARKED_APRON)
 	if _atc != null:
@@ -262,6 +286,10 @@ func _tick_parked(dt: float) -> void:
 	_cur_yaw = lerp_angle(_cur_yaw, PI * 0.5, clampf(dt * 3.0, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	if _is_cinematic_playing():
+		_phase_t = maxf(_phase_t - dt, 0.0)
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.14, dt * 0.22)
+		return
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
 		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.14, dt * 0.22)
 		return
@@ -277,9 +305,13 @@ func _tick_parked(dt: float) -> void:
 
 
 func _tick_taxi_out(dt: float) -> void:
+	if _is_cinematic_playing():
+		_speed = move_toward(_speed, 0.0, dt * 6.5)
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.28, dt * 0.25)
+		return
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.65, dt * 0.35)
-	# Hold cleanly at West Hold-Short (Z ~ -309, just South of Stop Bar Z=-311.25) until ATC grants Runway 09 clearance!
-	if _atc != null and not _has_takeoff_clearance and _wp_idx == 3 and _aircraft_root.position.z <= -308.0:
+	# Hold cleanly at West Hold-Short (Z = -298.0, pulled >= 4m South so nose stays clear of Stop Bar Z=-311.25 & Fuel Tanker lane!)
+	if _atc != null and not _has_takeoff_clearance and (_wp_idx == 2 or _wp_idx == 3) and _aircraft_root.position.z <= WEST_HOLD_SHORT_Z + 0.5:
 		_clearance_retry_t -= dt
 		if _clearance_retry_t <= 0.0:
 			_clearance_retry_t = 1.0
@@ -290,6 +322,10 @@ func _tick_taxi_out(dt: float) -> void:
 				_waiting_atc = true
 		if not _has_takeoff_clearance:
 			_speed = move_toward(_speed, 0.0, dt * 6.5)
+			var hold_pos := _aircraft_root.position.lerp(WEST_HOLD_SHORT_POS, clampf(dt * 3.5, 0.0, 1.0))
+			hold_pos.z = maxf(hold_pos.z, WEST_HOLD_SHORT_Z)
+			_aircraft_root.position = hold_pos
+			_cur_yaw = lerp_angle(_cur_yaw, 0.0, clampf(dt * 3.5, 0.0, 1.0))
 			return
 
 	var finished := _follow_ground_waypoints(TAXI_OUT_PTS, 9.2, 1.45, dt)
@@ -305,6 +341,10 @@ func _tick_lineup_hold(dt: float) -> void:
 	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 3.2, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	if _is_cinematic_playing():
+		_phase_t = 0.0
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.45, dt * 0.25)
+		return
 	if _atc != null and not _has_takeoff_clearance:
 		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.68, dt * 0.25)
 		_clearance_retry_t -= dt
@@ -374,26 +414,63 @@ func _tick_climb_out(dt: float) -> void:
 func _tick_patrol_orbit(dt: float) -> void:
 	_prop_rpm_norm = 0.95
 	_speed = move_toward(_speed, 62.0, 5.0 * dt)
+	var pos := _aircraft_root.position
+
+	# Denied-landing go-around orbit offset North of RWY 09 glide slope (Z = -450..-520, Y = 135m)
+	if _go_around_holding:
+		var g_target := GO_AROUND_PTS[_go_around_idx]
+		var g_to := g_target - pos
+		if Vector2(g_to.x, g_to.z).length() < 60.0:
+			_go_around_idx = (_go_around_idx + 1) % GO_AROUND_PTS.size()
+			g_target = GO_AROUND_PTS[_go_around_idx]
+			g_to = g_target - pos
+
+		var g_yaw := atan2(-g_to.x, -g_to.z)
+		var g_err := angle_difference(_cur_yaw, g_yaw)
+		var g_max_turn := 0.48 * dt
+		_cur_yaw = wrapf(_cur_yaw + clampf(g_err, -g_max_turn, g_max_turn), -PI, PI)
+		_cur_roll = lerpf(_cur_roll, clampf(-g_err * 0.72, -deg_to_rad(24.0), deg_to_rad(24.0)), clampf(dt * 2.4, 0.0, 1.0))
+		var g_pitch := clampf((GO_AROUND_ALT - pos.y) * 0.018, -deg_to_rad(8.0), deg_to_rad(10.0))
+		_cur_pitch = lerpf(_cur_pitch, g_pitch, clampf(dt * 2.5, 0.0, 1.0))
+
+		var g_fwd := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
+		pos += g_fwd * _speed * dt
+		pos.y = clampf(pos.y, CRUISE_ALT - 10.0, GO_AROUND_ALT + 15.0)
+		_aircraft_root.position = pos
+
+		_clearance_retry_t -= dt
+		if _clearance_retry_t <= 0.0:
+			_clearance_retry_t = 1.5
+			if _atc == null or _atc.request_landing_clearance(CALLSIGN):
+				_has_landing_clearance = true
+				_go_around_holding = false
+				_wp_idx = PATROL_PTS.size() - 1
+				flight_phase_changed.emit(get_flight_phase())
+		return
+
 	if _wp_idx >= PATROL_PTS.size():
 		_set_phase(Phase.FINAL_APPROACH)
 		return
 
 	var target := PATROL_PTS[_wp_idx]
-	var pos := _aircraft_root.position
 	var to_t := target - pos
 	var horiz_dist := Vector2(to_t.x, to_t.z).length()
 	if horiz_dist < 52.0:
 		_wp_idx += 1
 		if _wp_idx >= PATROL_PTS.size():
-			if _atc != null:
-				if _atc.request_landing_clearance(CALLSIGN):
-					_has_landing_clearance = true
-					_set_phase(Phase.FINAL_APPROACH)
-				else:
-					# Hold pattern smoothly until Runway 09 clears!
-					_wp_idx = maxi(0, PATROL_PTS.size() - 3)
+			if _has_landing_clearance or _atc == null:
+				_has_landing_clearance = true
+				_set_phase(Phase.FINAL_APPROACH)
 				return
-			_set_phase(Phase.FINAL_APPROACH)
+			if _atc.request_landing_clearance(CALLSIGN):
+				_has_landing_clearance = true
+				_set_phase(Phase.FINAL_APPROACH)
+			else:
+				# Offset denied-landing go-around clear of RWY 09 glide slope (Z = -450, Y = 135m)!
+				_go_around_holding = true
+				_go_around_idx = 0
+				_clearance_retry_t = 1.5
+				flight_phase_changed.emit(get_flight_phase())
 			return
 		target = PATROL_PTS[_wp_idx]
 		to_t = target - pos
@@ -413,7 +490,7 @@ func _tick_patrol_orbit(dt: float) -> void:
 
 	var fwd := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
 	pos += fwd * _speed * dt
-	pos.y = clampf(pos.y, CRUISE_ALT - 15.0, CRUISE_ALT + 15.0)
+	pos.y = clampf(pos.y, CRUISE_ALT - 15.0, GO_AROUND_ALT + 15.0)
 	_aircraft_root.position = pos
 
 
@@ -421,10 +498,10 @@ func _tick_final_approach(dt: float) -> void:
 	_prop_rpm_norm = 0.80
 	var pos := _aircraft_root.position
 	# Strictly aligned straight along Runway 09 extended centerline (z = -326.0, heading East +X)
-	var touch_x := -122.0
+	var touch_x := -128.0
 	var rem_x := touch_x - pos.x
 
-	# Smooth glide speed reduction from 56 -> 36 m/s
+	# Smooth glide speed reduction from 56 -> 35 m/s
 	var approach_t := clampf((pos.x - (-1080.0)) / (touch_x - (-1080.0)), 0.0, 1.0)
 	var target_spd := lerpf(56.0, 35.0, approach_t)
 	_speed = move_toward(_speed, target_spd, 8.0 * dt)
@@ -432,7 +509,7 @@ func _tick_final_approach(dt: float) -> void:
 	pos.x += _speed * dt
 	pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 2.6, 0.0, 1.0))
 
-	# Smooth 3.5 deg glide slope + gentle landing flare over Runway 09 threshold (-170..-122)
+	# Smooth 3.5 deg glide slope + gentle landing flare over Runway 09 threshold (-170..-128)
 	var glide_y := RWY_Y + maxf(rem_x, 0.0) * 0.096
 	if rem_x < 56.0:
 		# Smooth aerodynamic flare arrest
@@ -457,11 +534,11 @@ func _tick_final_approach(dt: float) -> void:
 func _tick_landing_rollout(dt: float) -> void:
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.58, dt * 0.30)
 	var pos := _aircraft_root.position
-	# Smooth braking along Runway 09 centerline straight toward East Taxiway exit (x = +52.0)
-	var exit_x := 52.0
+	# Smooth STOL braking along Runway 09 centerline straight to West Taxiway exit (x = -46.0)
+	var exit_x := -46.0
 	var rem := maxf(exit_x - pos.x, 0.0)
-	var desired_spd := clampf(sqrt(rem * 9.5), 7.5, 36.0)
-	_speed = move_toward(_speed, desired_spd, 11.5 * dt)
+	var desired_spd := clampf(sqrt(rem * 12.0), 7.2, 35.0)
+	_speed = move_toward(_speed, desired_spd, 13.5 * dt)
 	pos.x += _speed * dt
 	pos.y = RWY_Y
 	pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 6.0, 0.0, 1.0))
@@ -477,7 +554,7 @@ func _tick_landing_rollout(dt: float) -> void:
 
 func _tick_taxi_in(dt: float) -> void:
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.52, dt * 0.20)
-	# Release Runway 09/27 lock as soon as CASA-212 vacates onto East Taxiway South of Runway edge (Z >= -314.0)!
+	# Release Runway 09/27 lock as soon as CASA-212 vacates onto West Taxiway South of Runway edge (Z >= -314.0)!
 	if _has_landing_clearance and _atc != null and _aircraft_root.position.z >= -314.0:
 		_has_landing_clearance = false
 		_atc.release_runway(CALLSIGN)

@@ -41,14 +41,14 @@ enum UAVState {
 
 const UAV01_HANGAR_POS := Vector3(-116.0, GROUND_Y, -274.5)
 const UAV01_HANGAR_YAW: float = PI
-const UAV01_LAUNCH_POS := Vector3(-80.0, 48.0, -318.0)
-const UAV01_LAUNCH_YAW: float = PI * 0.5 # Heading East (+X) along Runway 09/27
+const UAV01_LAUNCH_POS := Vector3(-116.0, 155.0, -240.0) # Clear of Runway 09/27 centerline (-326) & rotorcraft altitudes
+const UAV01_LAUNCH_YAW: float = PI * 0.5 # Heading East (+X) parallel to Runway 09/27
 const UAV01_LAUNCH_SPEED_MPS: float = 28.0
-const UAV01_ORBIT_CENTER := Vector3(0.0, 71.0, -180.0)
+const UAV01_ORBIT_CENTER := Vector3(0.0, 160.0, -180.0)
 const UAV01_ORBIT_RX: float = 210.0
 const UAV01_ORBIT_RZ: float = 165.0
-const UAV01_ALTITUDE_M: float = 71.0
-const UAV01_ALT_WAVE_M: float = 4.2 # Gentle wave strictly inside Y = 66.8..75.2m
+const UAV01_ALTITUDE_M: float = 160.0
+const UAV01_ALT_WAVE_M: float = 4.5 # Gentle wave strictly inside Y = 155.5..164.5m (clear of RWY 09/27 & helis)
 const UAV01_CRUISE_SPEED_MPS: float = 31.0 # 111.6 km/h
 const UAV01_MIN_SPEED_MPS: float = 16.0
 const UAV01_MAX_SPEED_MPS: float = 48.0
@@ -242,8 +242,11 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	var was_piloting := _pilot_session_active
 	_pilot_session_active = false
 	_rmb_dragging = false
+	if was_piloting and _game_state != null and _game_state.has_method("release_mouse_capture"):
+		_game_state.call("release_mouse_capture")
 	if is_instance_valid(_uav_tpp_cam):
 		_uav_tpp_cam.current = false
 	if is_instance_valid(_uav_eoir_cam):
@@ -426,13 +429,22 @@ func exit_uav_manual_control() -> void:
 	_touch_vert_in = 0.0
 	_pending_look_delta_px = Vector2.ZERO
 
+	if _game_state != null and _game_state.has_method("release_mouse_capture"):
+		_game_state.call("release_mouse_capture")
+
 	if _uav_tpp_cam != null:
 		_uav_tpp_cam.current = false
 	if _uav_eoir_cam != null:
 		_uav_eoir_cam.current = false
 		_uav_eoir_cam.environment = null
 
-	if _uav01_state != UAVState.STANDBY:
+	if _is_uav01_grounded_condition():
+		_uav01_state = UAVState.STANDBY
+		_flight_mode = "manual"
+		_post_manual_patrol_timer = 0.0
+		_uav01_active = false
+		_reset_wingtip_trails()
+	elif _uav01_state != UAVState.STANDBY:
 		_uav01_state = UAVState.RETURN_TO_ORBIT
 		_flight_mode = "rth"
 		_post_manual_patrol_timer = 180.0
@@ -612,6 +624,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if _is_input_blocked():
 		_rmb_dragging = false
+		return
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -866,6 +880,17 @@ func _sync_gate_barriers(dt: float, force_update: bool) -> void:
 
 func _is_uav01_patrol_hour(hour: float) -> bool:
 	return (hour >= 5.5 and hour < 12.0) or (hour >= 12.75 and hour < 22.5)
+
+
+func _is_uav01_grounded_condition() -> bool:
+	if _game_state == null:
+		return false
+	# Ground during cinematic EXCEPT when Cinematic Act 5B explicitly commands UAV-01 airborne via _post_manual_patrol_timer!
+	if bool(_game_state.get("cinematic_playing")) and _post_manual_patrol_timer <= 0.0:
+		return true
+	var sf := float(_game_state.get("storm_factor"))
+	var wlvl := int(_game_state.get("wave_scale_level"))
+	return sf > 0.60 or wlvl >= 6
 
 
 func _fov_for_zoom(z: float) -> float:
@@ -1277,12 +1302,14 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 				_uav01_state = UAVState.MANUAL_PILOT
 				_step_uav01_manual_pilot(dt)
 	else:
-		if force_snap:
+		var in_cine_uav := (_game_state != null and bool(_game_state.get("cinematic_playing")) and _post_manual_patrol_timer > 0.0)
+		if force_snap and not in_cine_uav:
 			_post_manual_patrol_timer = 0.0
 		elif _post_manual_patrol_timer > 0.0:
 			_post_manual_patrol_timer = maxf(0.0, _post_manual_patrol_timer - dt)
 
-		var want_patrol := _is_uav01_patrol_hour(cur_hour) or (_post_manual_patrol_timer > 0.0)
+		var grounded := _is_uav01_grounded_condition()
+		var want_patrol := (not grounded) and (_is_uav01_patrol_hour(cur_hour) or (_post_manual_patrol_timer > 0.0))
 		if force_snap:
 			if want_patrol:
 				_uav01_state = UAVState.AUTO_PATROL
@@ -1293,7 +1320,11 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 				_uav01_state = UAVState.STANDBY
 				_reset_wingtip_trails()
 		else:
-			if _uav01_state == UAVState.RETURN_TO_ORBIT:
+			if grounded:
+				if _uav01_state != UAVState.STANDBY:
+					_uav01_state = UAVState.STANDBY
+					_reset_wingtip_trails()
+			elif _uav01_state == UAVState.RETURN_TO_ORBIT:
 				_step_uav01_return_to_orbit(dt)
 			elif want_patrol:
 				if _uav01_state == UAVState.STANDBY:

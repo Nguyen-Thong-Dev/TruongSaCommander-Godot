@@ -215,16 +215,16 @@ const OFFSHORE_LANDINGS: Array[Dictionary] = [
 	{"name": "Đảo Song Tử Tây",         "anchor": Vector3(-720.0, 3.05, -1586.0), "exit": Vector3(-720.0, 3.05, -1586.0), "yaw": 0.0,       "radius": 44.0},
 	{"name": "Đảo Sinh Tồn",            "anchor": Vector3(1320.0, 3.05, 395.0),   "exit": Vector3(1320.0, 3.05, 395.0),   "yaw": PI,        "radius": 44.0},
 	{"name": "Đảo Nam Yết",             "anchor": Vector3(-1350.0, 3.05, -220.5), "exit": Vector3(-1350.0, 3.05, -220.5), "yaw": 0.0,       "radius": 44.0},
-	{"name": "Đảo Đá Lớn",              "anchor": Vector3(2734.0, 2.35, -2374.0), "exit": Vector3(2742.0, 2.55, -2380.0), "yaw": PI * 0.25, "radius": 46.0},
-	{"name": "Đảo Đá Tây",              "anchor": Vector3(-2950.0, 2.15, 1512.0), "exit": Vector3(-2950.0, 2.35, 1498.0), "yaw": 0.0,       "radius": 46.0},
-	{"name": "Đảo An Bang",             "anchor": Vector3(3250.0, 2.10, 2096.0),  "exit": Vector3(3250.0, 2.35, 2110.0),  "yaw": PI,        "radius": 46.0},
+	{"name": "Đảo Đá Lớn",              "anchor": Vector3(2734.0, 2.35, -2374.0), "exit": Vector3(2742.0, 2.55, -2380.0), "yaw": PI * 0.25, "radius": 78.0},
+	{"name": "Đảo Đá Tây",              "anchor": Vector3(-2950.0, 2.15, 1512.0), "exit": Vector3(-2950.0, 2.35, 1498.0), "yaw": 0.0,       "radius": 78.0},
+	{"name": "Đảo An Bang",             "anchor": Vector3(3250.0, 2.10, 2096.0),  "exit": Vector3(3250.0, 2.35, 2110.0),  "yaw": PI,        "radius": 78.0},
 ]
 
 # Obstacle discs for hull anti-grounding (x, z, radius_m matching OceanPhysics 1:1)
 const ISLAND_COLLIDERS: Array[Vector3] = [
 	Vector3(1555.0, 1300.0, 44.0),     # DK1/15
 	Vector3(220.0, 2620.0, 54.0),      # Oil Rig Dai Hung-TS
-	Vector3(550.0, 2710.0, 68.0),      # FSO Truong Sa-01 & SPM
+	Vector3(550.0, 2710.0, 52.0),      # FSO Truong Sa-01 (+10m pad = 62.0m; SPM 14.5m -> 76.5m < 77.62m dist, 0 overlap!)
 	Vector3(-720.0, -1650.0, 96.0),    # Song Tu Tay
 	Vector3(1320.0, 340.0, 82.0),      # Sinh Ton
 	Vector3(-1350.0, -280.0, 90.0),    # Nam Yet
@@ -342,6 +342,8 @@ var _kb_rudder_active: bool = false
 var _sm_heave: float = 0.0
 var _sm_pitch: float = 0.0
 var _sm_roll: float = 0.0
+var _is_moored_at_berth: bool = true
+var _buoyancy_blend: float = 0.12
 var _prev_bow_wave_y: float = 0.0
 var _bow_slam_factor: float = 0.0
 var _slam_cooldown: float = 0.0
@@ -534,6 +536,8 @@ func _ready() -> void:
 	global_position = HOME_BERTH_POS
 	_yaw = HOME_BERTH_YAW
 	rotation = Vector3(0.0, _yaw, 0.0)
+	_is_moored_at_berth = true
+	_buoyancy_blend = 0.12
 
 	_init_hydrodynamics()
 	_build_visual_hierarchy()
@@ -545,6 +549,7 @@ func _ready() -> void:
 	_init_audio()
 	_spawn_ka27_helicopter()
 	_init_telemetry_dict()
+	_sync_ocean_ship_footprint()
 
 	set_process(true)
 	set_physics_process(true)
@@ -553,6 +558,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if OceanPhysics != null and OceanPhysics.has_method("unregister_ship_footprint"):
+		OceanPhysics.unregister_ship_footprint("hq179")
 	if _binoculars_active:
 		set_binoculars_view(false)
 	_is_controlled = false
@@ -1376,8 +1383,9 @@ func _build_bridge_crew_and_details() -> void:
 
 		var rig: Dictionary = HumanoidRigHelper.build_character_rig(holder, false, "male_adult")
 		if not rig.is_empty():
+			rig["is_military"] = true
 			HumanoidRigHelper.apply_appearance(rig, sp["appearance"] as Dictionary)
-			HumanoidRigHelper.apply_pose(rig, "idle", float(sp["phase"]), 0.0, 1.0)
+			HumanoidRigHelper.apply_pose(rig, "idle", float(sp["phase"]), 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.46, 0.016)
 			# Cull bridge officers aggressively outside bridge (<= 22m) so exterior close-up HQ-179 stays <= 32 DC!
 			_set_subtree_visibility_range(holder, 22.0)
 			_bridge_watch_rigs.append({
@@ -1442,6 +1450,7 @@ func _update_bridge_watch_officers(dt: float) -> void:
 	_bridge_watch_accum += dt
 	if _bridge_watch_accum < 0.055:
 		return
+	var step_dt: float = _bridge_watch_accum
 	_bridge_watch_accum = 0.0
 
 	var rud: float = _hydro.get_rudder_norm() if _hydro != null else _rudder_cmd
@@ -1455,7 +1464,7 @@ func _update_bridge_watch_officers(dt: float) -> void:
 		var role_id: String = String(entry["role"])
 		var t_off: float = _bridge_watch_anim_t + float(entry["phase"])
 		if role_id == "helmsman":
-			HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, rud * 0.42, -0.04, rud * 0.65)
+			HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, rud * 0.42, -0.04, rud * 0.65, 0.46, step_dt)
 			# Standing helm-wheel grip overlay (zero heap allocs!)
 			var skel: Skeleton3D = rig["skeleton"] as Skeleton3D
 			var bone_ids: PackedInt32Array = rig["bone_ids"] as PackedInt32Array
@@ -1470,11 +1479,11 @@ func _update_bridge_watch_officers(dt: float) -> void:
 			var cyc: float = fmod(t_off, 18.0)
 			if cyc > 13.5:
 				var look_y: float = sin(t_off * 0.55) * 0.48
-				HumanoidRigHelper.apply_pose(rig, "watch_sky", t_off, 1.0, blend, 0.0, look_y, 0.04)
+				HumanoidRigHelper.apply_pose(rig, "watch_sky", t_off, 1.0, blend, 0.0, look_y, 0.04, 0.0, 0.46, step_dt)
 			else:
 				var scan_y: float = sin(t_off * 0.46) * 0.52
 				var scan_p: float = -0.12 + sin(t_off * 0.72) * 0.09
-				HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, scan_y, scan_p)
+				HumanoidRigHelper.apply_pose(rig, "idle", t_off, 1.0, blend, 0.0, scan_y, scan_p, 0.0, 0.46, step_dt)
 
 
 static func _blend_watch_bone(
@@ -2491,8 +2500,8 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 	for ld: Dictionary in OFFSHORE_LANDINGS:
 		var anc: Vector3 = ld["anchor"] as Vector3
 		var anc_xz := Vector2(anc.x, anc.z)
-		var dist: float = ship_xz.distance_to(anc_xz)
-		var hit_landing: bool = (dist <= float(ld["radius"]))
+		var min_dist: float = minf(ship_xz.distance_to(anc_xz), minf(bow_xz.distance_to(anc_xz), stern_xz.distance_to(anc_xz)))
+		var hit_landing: bool = (min_dist <= float(ld["radius"]))
 		if not hit_landing and anc_xz.distance_squared_to(OIL_RIG_LANDING_XZ) < 4.0:
 			hit_landing = (bow_xz.distance_to(OIL_RIG_LANDING_XZ) <= 52.0 or stern_xz.distance_to(OIL_RIG_LANDING_XZ) <= 52.0)
 		if hit_landing:
@@ -2524,10 +2533,20 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 		stop_autopilot()
 		_eot_norm = 0.0
 		_rudder_cmd = 0.0
+		# [H2] Immediately brake residual surge/sway below 3.5 kt so 5,400t hull never coasts 200m+ away from swimmer!
+		if _hydro != null:
+			_hydro.surge_mps = clampf(_hydro.surge_mps, -1.8, 1.8)
+			_hydro.sway_mps = 0.0
+			_hydro.yaw_rate = 0.0
+			var brake_fwd := Vector2(-sin(_yaw), -cos(_yaw))
+			_hydro.world_vel_xz = brake_fwd * _hydro.surge_mps
+			_world_vel = Vector3(_hydro.world_vel_xz.x, 0.0, _hydro.world_vel_xz.y)
+		else:
+			_world_vel = Vector3.ZERO
 		if _player_ref != null and is_instance_valid(_player_ref) and _player_ref.has_method("prepare_overboard_swim"):
 			_player_ref.call("prepare_overboard_swim")
 		if not force:
-			announcement_requested.emit("[HQ-179] Thủ Trưởng nhảy xuống biển ngoài khơi! Tàu đang giảm tốc dừng tại chỗ; bơi lại gần mạn tàu nhấn [E] để leo lên.")
+			announcement_requested.emit("[HQ-179] Thủ Trưởng nhảy xuống biển ngoài khơi! Tàu đã phanh giảm tốc dừng tại chỗ; bơi lại gần mạn tàu nhấn [E] để leo lên.")
 	else:
 		if not force and not landing_label.is_empty():
 			announcement_requested.emit("[HQ-179] Rời kỳ hạm HQ-179 lên %s." % landing_label)
@@ -3605,18 +3624,23 @@ func fire_130mm_gun(target_pos: Vector3 = Vector3.INF) -> bool:
 		dir_xz = world_dir.normalized() if world_dir.length_squared() > 0.001 else (-_hull_root.global_basis.z)
 	var shell_vel: Vector3 = dir_xz * v0 + Vector3(0.0, vy, 0.0)
 
-	# Allocate pooled shell slot (zero heap alloc!)
+	# [M8] Verify a free pooled shell slot BEFORE consuming ammo, triggering recoil/flash, or playing fire SFX!
+	var chosen_shell: Dictionary = {}
 	for sh: Dictionary in _shells_pool:
 		if not bool(sh["active"]):
-			sh["active"] = true
-			sh["pos"] = muzzle_w
-			sh["prev_pos"] = muzzle_w
-			sh["vel"] = shell_vel
-			sh["age"] = 0.0
-			sh["max_age"] = flight_t + 1.8
-			sh["target_shore"] = is_shore_tgt
-			sh["target_id"] = tgt_id
+			chosen_shell = sh
 			break
+	if chosen_shell.is_empty():
+		return false
+
+	chosen_shell["active"] = true
+	chosen_shell["pos"] = muzzle_w
+	chosen_shell["prev_pos"] = muzzle_w
+	chosen_shell["vel"] = shell_vel
+	chosen_shell["age"] = 0.0
+	chosen_shell["max_age"] = flight_t + 1.8
+	chosen_shell["target_shore"] = is_shore_tgt
+	chosen_shell["target_id"] = tgt_id
 
 	_gun130_recoil = 1.0
 	_gun130_flash_t = 0.16
@@ -3929,6 +3953,8 @@ func reset_for_session() -> void:
 	_sm_heave = 0.0
 	_sm_pitch = 0.0
 	_sm_roll = 0.0
+	_is_moored_at_berth = true
+	_buoyancy_blend = 0.12
 	_bow_slam_factor = 0.0
 	_slam_cooldown = 0.0
 	_boil_scroll = 0.0
@@ -3936,6 +3962,7 @@ func reset_for_session() -> void:
 	global_position = HOME_BERTH_POS
 	_yaw = HOME_BERTH_YAW
 	rotation = Vector3(0.0, _yaw, 0.0)
+	_sync_ocean_ship_footprint()
 	if _hull_root != null and is_instance_valid(_hull_root):
 		_hull_root.position = Vector3.ZERO
 		_hull_root.rotation = Vector3.ZERO
@@ -4134,6 +4161,9 @@ func import_save_dict(d: Dictionary) -> void:
 	if _wake_trail != null and _wake_trail.has_method("clear_trail"):
 		_wake_trail.call("clear_trail")
 	_update_boarding_attachments()
+	_is_moored_at_berth = is_berthed_at_home_pier()
+	_buoyancy_blend = 0.12 if _is_moored_at_berth else 1.0
+	_sync_ocean_ship_footprint()
 
 
 func get_save_state() -> Dictionary:
@@ -4398,6 +4428,10 @@ func _physics_process(delta: float) -> void:
 		else:
 			_eot_norm = move_toward(_eot_norm, 0.0, 1.5 * dt)
 			_rudder_cmd = move_toward(_rudder_cmd, 0.0, 2.0 * dt)
+	elif not _is_controlled and _hydro != null and absf(_eot_norm) <= 0.02:
+		# Unoccupied at sea: swiftly damp residual surge so HQ-179 holds station beside swimming Commander
+		_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 2.4 * dt)
+		_hydro.sway_mps = move_toward(_hydro.sway_mps, 0.0, 3.0 * dt)
 
 	# 3-DOF CODAG Ship Hydrodynamics (0 heap allocs! Skip hydro velocity while RTH thrusters align offshore or slide laterally)
 	var skip_hydro: bool = rth_thruster_tick or (_autopilot_mode == "rth" and (_rth_stage >= 2 or (_rth_stage == 1 and _rth_stage1_aligning)))
@@ -4432,6 +4466,7 @@ func _physics_process(delta: float) -> void:
 			_hydro.world_vel_xz = Vector2.ZERO
 	rotation = Vector3(0.0, _yaw, 0.0)
 	_world_vel = (global_position - prev_pos) / dt
+	_sync_ocean_ship_footprint()
 
 	# 4-Point Gerstner wave buoyancy & 2-phase hydrodynamic heel
 	_update_buoyancy_and_bow_slam(dt)
@@ -4501,6 +4536,10 @@ func _process(delta: float) -> void:
 
 
 func _update_buoyancy_and_bow_slam(dt: float) -> void:
+	_is_moored_at_berth = is_berthed_at_home_pier()
+	var target_blend: float = 0.12 if _is_moored_at_berth else 1.0
+	_buoyancy_blend = move_toward(_buoyancy_blend, target_blend, dt * 0.85)
+
 	var t: float = OceanPhysics.ocean_time if OceanPhysics != null else (float(Time.get_ticks_msec()) * 0.001)
 	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
 	var right_xz := Vector2(cos(_yaw), -sin(_yaw))
@@ -4513,15 +4552,15 @@ func _update_buoyancy_and_bow_slam(dt: float) -> void:
 			Vector2(global_position.x, global_position.z),
 			fwd_xz, right_xz, HALF_LEN_BUOY, HALF_BEAM_BUOY, t
 		)
-		heave = b.x
-		wave_pitch = b.y * 0.72
-		wave_roll = b.z * 0.78
+		heave = b.x * _buoyancy_blend
+		wave_pitch = b.y * 0.72 * _buoyancy_blend
+		wave_roll = b.z * 0.78 * _buoyancy_blend
 		bow_wave_y = b.w
 
 	var spd_mps: float = _hydro.surge_mps if _hydro != null else 0.0
 	var speed_ratio: float = clampf(spd_mps / 15.2, -0.4, 1.0)
-	var trim_pitch: float = deg_to_rad(speed_ratio * 0.55)
-	var hydro_heel: float = _hydro.target_turn_heel_rad if _hydro != null else 0.0
+	var trim_pitch: float = deg_to_rad(speed_ratio * 0.55) * _buoyancy_blend
+	var hydro_heel: float = (_hydro.target_turn_heel_rad if _hydro != null else 0.0) * _buoyancy_blend
 
 	var k: float = 1.0 - exp(-4.8 * dt)
 	_sm_heave = lerpf(_sm_heave, heave, k)
@@ -4532,7 +4571,7 @@ func _update_buoyancy_and_bow_slam(dt: float) -> void:
 		_hull_root.position = Vector3(0.0, _sm_heave, 0.0)
 		_hull_root.rotation = Vector3(_sm_pitch, 0.0, _sm_roll)
 
-	# Bow Slam factor for ShipBowWaveVFX 2-tier spray in rough / 14m storm seas
+	# Bow Slam factor for ShipBowWaveVFX 2-tier spray in rough / 14m storm seas (suppressed while berthed!)
 	if _slam_cooldown > 0.0:
 		_slam_cooldown = maxf(0.0, _slam_cooldown - dt)
 
@@ -4544,9 +4583,9 @@ func _update_buoyancy_and_bow_slam(dt: float) -> void:
 		maxf(0.0, bow_wave_y - 0.75) * 0.42 * spd_norm_s + maxf(0.0, wave_rise_rate - 0.85) * 0.28 * spd_norm_s,
 		0.0,
 		1.8
-	)
+	) * (0.0 if _is_moored_at_berth else _buoyancy_blend)
 	_bow_slam_factor = lerpf(_bow_slam_factor, base_slam, minf(1.0, 4.0 * dt))
-	if _slam_cooldown <= 0.0 and spd_mps >= 0.0 and bow_wave_y > 1.35 and (wave_rise_rate > 1.45 or fwd_spd > 6.5):
+	if not _is_moored_at_berth and _slam_cooldown <= 0.0 and spd_mps >= 0.0 and bow_wave_y > 1.35 and (wave_rise_rate > 1.45 or fwd_spd > 6.5):
 		_bow_slam_factor = maxf(_bow_slam_factor, clampf(0.85 + (bow_wave_y - 1.2) * 0.35, 0.85, 2.0))
 		_slam_cooldown = 1.45
 
@@ -4703,25 +4742,22 @@ func _update_weapons_and_vfx(dt: float) -> void:
 		var hit_shore: bool = false
 		var hit: bool = false
 		var hit_pos: Vector3 = pos
-		# Check Dao Da Lon real terrain height using LOCAL coordinates (d_dl_x, d_dl_z)!
-		var d_dl_x: float = pos.x - 2850.0
-		var d_dl_z: float = pos.z + 2450.0
-		if d_dl_x * d_dl_x + d_dl_z * d_dl_z < 420.0 * 420.0:
-			var prev_p: Vector3 = sh["prev_pos"] as Vector3
-			var mid_x: float = (prev_p.x + pos.x) * 0.5
-			var mid_y: float = (prev_p.y + pos.y) * 0.5
-			var mid_z: float = (prev_p.z + pos.z) * 0.5
-			var mid_ty: float = RuggedTrainingIslandBuilder.sample_da_lon_height(mid_x - 2850.0, mid_z + 2450.0)
-			if mid_ty > 0.4 and mid_y <= mid_ty + 1.2:
+		# [M8] Check Truong Sa + all 6 offshore satellite/rugged island terrain heights (midpoint + endpoint)
+		var prev_p: Vector3 = sh["prev_pos"] as Vector3
+		var mid_x: float = (prev_p.x + pos.x) * 0.5
+		var mid_y: float = (prev_p.y + pos.y) * 0.5
+		var mid_z: float = (prev_p.z + pos.z) * 0.5
+		var mid_ty: float = _sample_shell_island_terrain_y(mid_x, mid_z)
+		if mid_ty > 0.35 and mid_y <= mid_ty + 1.2:
+			hit = true
+			hit_shore = true
+			hit_pos = Vector3(mid_x, maxf(mid_ty, mid_y), mid_z)
+		else:
+			var terrain_y: float = _sample_shell_island_terrain_y(pos.x, pos.z)
+			if terrain_y > 0.35 and pos.y <= terrain_y + 1.2:
 				hit = true
 				hit_shore = true
-				hit_pos = Vector3(mid_x, maxf(mid_ty, mid_y), mid_z)
-			else:
-				var terrain_y: float = RuggedTrainingIslandBuilder.sample_da_lon_height(d_dl_x, d_dl_z)
-				if terrain_y > 0.4 and pos.y <= terrain_y + 1.2:
-					hit = true
-					hit_shore = true
-					hit_pos = Vector3(pos.x, maxf(terrain_y, pos.y), pos.z)
+				hit_pos = Vector3(pos.x, maxf(terrain_y, pos.y), pos.z)
 		if not hit:
 			var wy: float = OceanPhysics.sample_wave_height(pos.x, pos.z) if OceanPhysics != null else 0.0
 			if pos.y <= wy or age >= float(sh["max_age"]):
@@ -4823,12 +4859,15 @@ func _update_weapons_and_vfx(dt: float) -> void:
 						AudioManager.play_missile_explosion()
 					var ex_tp: Node = _resolve_exercise_dir()
 					var ex_tp_hit: bool = false
-					if ex_tp != null and ex_tp.has_method("is_exercise_active") and bool(ex_tp.call("is_exercise_active")) and ex_tp.has_method("register_weapon_hit"):
-						ex_tp_hit = bool(ex_tp.call("register_weapon_hit", p, 36.0, 95.0, "Ngư lôi Paket-NK 324mm", "HQ-179 Đinh Tiên Hoàng"))
-					if not ex_tp_hit:
-						var sea_hit: bool = _apply_non_exercise_sea_hit(p, 42.0, "Ngư lôi Paket-NK 324mm", tp_tid)
-						if not sea_hit:
-							announcement_requested.emit("[HQ-179] Ngư lôi Paket-NK 324mm đánh trúng mục tiêu mặt nước!")
+					if ex_tp != null and ex_tp.has_method("is_exercise_active") and bool(ex_tp.call("is_exercise_active")):
+						if ex_tp.has_method("report_weapon_impact"):
+							ex_tp_hit = bool(ex_tp.call("report_weapon_impact", p, 36.0, 95.0, "Ngư lôi Paket-NK 324mm", "HQ-179 Đinh Tiên Hoàng"))
+						elif ex_tp.has_method("register_weapon_hit"):
+							ex_tp_hit = bool(ex_tp.call("register_weapon_hit", p, 36.0, 95.0, "Ngư lôi Paket-NK 324mm", "HQ-179 Đinh Tiên Hoàng"))
+					if ex_tp_hit:
+						announcement_requested.emit("[HQ-179] Ngư lôi Paket-NK 324mm đánh trúng mục tiêu mặt nước!")
+					else:
+						_apply_non_exercise_sea_hit(p, 42.0, "Ngư lôi Paket-NK 324mm", tp_tid)
 					continue
 				var to_t := Vector3(steer_txz.x - p.x, 0.0, steer_txz.y - p.z)
 				var dist_t: float = to_t.length()
@@ -6421,15 +6460,15 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2, dt: float = 0.0167) -> Vector
 					st_world.x += nx * push_d
 					st_world.y += nz * push_d
 
-			# I2. FSO SPM CALM Buoy (r = 20.0m) & dynamic PSV supply vessel (r = 34.0m)
+			# I2. FSO SPM CALM Buoy (r = 14.5m -> 62.0 + 14.5 = 76.5m < 77.62m FSO-SPM dist, 0 overlap!) & dynamic PSV supply vessel (r = 34.0m)
 			var spm_dx: float = st_world.x - FSO_SPM_CENTER.x
 			var spm_dz: float = st_world.y - FSO_SPM_CENTER.y
 			var spm_d2: float = spm_dx * spm_dx + spm_dz * spm_dz
-			if spm_d2 < 20.0 * 20.0:
+			if spm_d2 < 14.5 * 14.5:
 				var spm_d: float = sqrt(spm_d2)
 				var spm_nx: float = (spm_dx / spm_d) if spm_d > 0.01 else -1.0
 				var spm_nz: float = (spm_dz / spm_d) if spm_d > 0.01 else 0.0
-				var spm_push: float = 20.0 - spm_d
+				var spm_push: float = 14.5 - spm_d
 				p.x += spm_nx * spm_push
 				p.y += spm_nz * spm_push
 				st_world.x += spm_nx * spm_push
@@ -6447,6 +6486,13 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2, dt: float = 0.0167) -> Vector
 					p.y += psv_nz * psv_push
 					st_world.x += psv_nx * psv_push
 					st_world.y += psv_nz * psv_push
+
+			# I3. Shared ship-to-ship collision avoidance via OceanPhysics Contract #1
+			if not _is_moored_at_berth and OceanPhysics != null and OceanPhysics.has_method("push_out_other_ships"):
+				var ship_pushed: Vector2 = OceanPhysics.push_out_other_ships("hq179", st_world, HULL_COLLISION_PAD)
+				if ship_pushed.distance_squared_to(st_world) > 0.0001:
+					p += ship_pushed - st_world
+					st_world = ship_pushed
 
 			if p.distance_squared_to(before_p) > 0.0001:
 				hit_any = true
@@ -6906,6 +6952,59 @@ func _lookup_live_target_vel(target_id: String) -> Vector3:
 		if _cached_c4isr.has_method("get_track_live_vel"):
 			return _cached_c4isr.call("get_track_live_vel", target_id) as Vector3
 	return Vector3.ZERO
+
+
+func _sync_ocean_ship_footprint() -> void:
+	if OceanPhysics != null and OceanPhysics.has_method("register_ship_footprint"):
+		OceanPhysics.register_ship_footprint(
+			"hq179",
+			Vector2(global_position.x, global_position.z),
+			Vector2(-sin(_yaw), -cos(_yaw)),
+			67.5,
+			8.2
+		)
+
+
+func _sample_shell_island_terrain_y(wx: float, wz: float) -> float:
+	# 1. Truong Sa Lon
+	var ts_dx: float = wx
+	var ts_dz: float = wz + 240.0
+	if ts_dx * ts_dx + ts_dz * ts_dz < 440.0 * 440.0 and OceanPhysics != null:
+		var ts_y: float = OceanPhysics.sample_truong_sa_terrain_y(wx, wz)
+		if ts_y > 0.35:
+			return ts_y
+	# 2. Dao Da Lon (2850, -2450)
+	var dl_x: float = wx - 2850.0
+	var dl_z: float = wz + 2450.0
+	if dl_x * dl_x + dl_z * dl_z < 260.0 * 260.0:
+		var dl_y: float = RuggedTrainingIslandBuilder.sample_da_lon_height(dl_x, dl_z)
+		if dl_y > 0.35:
+			return dl_y
+	# 3. Dao Da Tay (-2950, 1450)
+	var dt_x: float = wx + 2950.0
+	var dt_z: float = wz - 1450.0
+	if dt_x * dt_x + dt_z * dt_z < 180.0 * 180.0:
+		var dt_y: float = RuggedTrainingIslandBuilder.sample_da_tay_height(dt_x, dt_z)
+		if dt_y > 0.35:
+			return dt_y
+	# 4. Dao An Bang (3250, 2150)
+	var ab_x: float = wx - 3250.0
+	var ab_z: float = wz - 2150.0
+	if ab_x * ab_x + ab_z * ab_z < 160.0 * 160.0:
+		var ab_y: float = RuggedTrainingIslandBuilder.sample_an_bang_height(ab_x, ab_z)
+		if ab_y > 0.35:
+			return ab_y
+	# 5. Satellite islands (Song Tu Tay, Sinh Ton, Nam Yet: SAT_ISLAND_MASKS[0..2])
+	if OceanPhysics != null:
+		for i_sat: int in range(3):
+			var sm: Vector4 = OceanPhysics.SAT_ISLAND_MASKS[i_sat]
+			if sm.z <= 1.0 or sm.w <= 1.0:
+				continue
+			var ex: float = (wx - sm.x) / sm.z
+			var ez: float = (wz - sm.y) / sm.w
+			if ex * ex + ez * ez <= 1.02:
+				return 2.65
+	return -100.0
 
 
 func _is_point_inside_any_island(wx: float, wz: float) -> bool:

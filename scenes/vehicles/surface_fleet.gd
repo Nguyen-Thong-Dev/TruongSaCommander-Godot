@@ -37,9 +37,9 @@ const CHANNEL_STAGE_MPS: float = 1.80        # 3.5 kt approaching staging point
 const LATERAL_BERTH_MAX_MPS: float = 1.15    # 0.8-1.2 m/s sideways thruster berthing
 const LATERAL_UNBERTH_MPS: float = 1.05      # 0.8-1.2 m/s sideways thruster unberthing
 
-const OFFSHORE_PATROL_CENTER := Vector2(-60.0, 550.0)
+const OFFSHORE_PATROL_CENTER := Vector2(-90.0, 625.0)
 const OFFSHORE_PATROL_RX: float = 220.0
-const OFFSHORE_PATROL_RZ: float = 130.0      # Spans z in [420.0 .. 680.0]
+const OFFSHORE_PATROL_RZ: float = 115.0      # Spans X[-310..130], Z[510..740] (strictly 80m south of Express!)
 
 const LUT_SAMPLES: int = 32
 const HQ561_STERN_WAKE_Z: float = 33.2        # 68.0m hull (bow -34.0, stern +34.0) -> transom wake anchor
@@ -55,9 +55,9 @@ const EXPRESS_BERTH_YAW: float = PI * 0.5     # Facing West (-X): bow/stern X[-2
 const EXPRESS_STAGE_POS := Vector2(-19.5, 3.0)
 const EXPRESS_DEPART_STAGE_POS := Vector2(-20.0, 5.0)
 const EXPRESS_ENTRY_WAYPOINT := Vector2(-38.0, 125.0)
-const EXPRESS_PATROL_CENTER := Vector2(95.0, 410.0)
-const EXPRESS_PATROL_RX: float = 230.0
-const EXPRESS_PATROL_RZ: float = 115.0        # Scenic South-East offshore loop Z in [295..525]
+const EXPRESS_PATROL_CENTER := Vector2(130.0, 345.0)
+const EXPRESS_PATROL_RX: float = 185.0
+const EXPRESS_PATROL_RZ: float = 85.0         # Spans X[-55..315], Z[260..430] (clears HQ-571 >= 80m & PSV X>=365!)
 const EXPRESS_CRUISE_MPS: float = 9.45        # ~18.4 kt brisk express passenger ferry cruise
 const EXPRESS_APPROACH_MPS: float = 6.20      # ~12.0 kt harbor approach
 const EXPRESS_STAGE_MPS: float = 2.40         # ~4.7 kt inner harbor alignment
@@ -98,8 +98,8 @@ var _hq561_phase: String = "offshore_cruise"  # "offshore_cruise", "channel_appr
 var _hq561_gangway_deploy: float = 0.0
 var _hq561_buoyancy_blend: float = 1.0
 var _hq561_yaw: float = -PI * 0.5
-var _hq561_pos: Vector2 = Vector2(-60.0, 680.0)
-var _hq561_last_pos: Vector2 = Vector2(-60.0, 680.0)
+var _hq561_pos: Vector2 = Vector2(-90.0, 740.0)
+var _hq561_last_pos: Vector2 = Vector2(-90.0, 740.0)
 var _hq561_speed: float = CRUISE_PATROL_MPS
 var _hq561_urgent_timer: float = 0.0          # Preserved exact variable name for SaveManager.gd!
 
@@ -112,7 +112,7 @@ var _hq561_roll_rad: float = 0.0
 var _hq561_prev_yaw: float = -PI * 0.5
 var _hq561_yaw_rate_smooth: float = 0.0
 var _hq561_turn_heel: float = 0.0
-var _hq561_prev_wake_pos: Vector2 = Vector2(-60.0, 680.0)
+var _hq561_prev_wake_pos: Vector2 = Vector2(-90.0, 740.0)
 var _idle_proc_accum: float = 0.0
 
 # Continuous 5-phase maritime navigation state (zero runtime allocations in _process!)
@@ -153,8 +153,8 @@ var _express_nav_mat: StandardMaterial3D = null
 var _express_mooring_mat: StandardMaterial3D = null
 var _express_last_night_factor: float = -1.0
 var _express_phase: String = "offshore_cruise"
-var _express_pos: Vector2 = Vector2(95.0, 525.0)
-var _express_last_pos: Vector2 = Vector2(95.0, 525.0)
+var _express_pos: Vector2 = Vector2(130.0, 430.0)
+var _express_last_pos: Vector2 = Vector2(130.0, 430.0)
 var _express_yaw: float = -PI * 0.5
 var _express_speed: float = EXPRESS_CRUISE_MPS
 var _express_buoyancy_blend: float = 1.0
@@ -166,7 +166,7 @@ var _express_roll_rad: float = 0.0
 var _express_prev_yaw: float = -PI * 0.5
 var _express_yaw_rate_smooth: float = 0.0
 var _express_turn_heel: float = 0.0
-var _express_prev_wake_pos: Vector2 = Vector2(95.0, 525.0)
+var _express_prev_wake_pos: Vector2 = Vector2(130.0, 430.0)
 var _express_last_clock_h: float = -1.0
 var _express_patrol_angle: float = 1.25
 var _express_approach_has_leg0: bool = false
@@ -205,6 +205,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
+		_ocean_physics.unregister_ship_footprint("hq571")
+		_ocean_physics.unregister_ship_footprint("truong_sa_express")
 	if _hq561_wake != null and is_instance_valid(_hq561_wake):
 		_hq561_wake.clear_trail()
 	_hq561_wake = null
@@ -296,7 +299,7 @@ func get_fleet_world_positions() -> Dictionary:
 		"hq377": Vector2(166.5, 52.0),
 		"hq378": Vector2(201.5, 52.0),
 		"hq375": Vector2(303.0, 58.0),
-		"csb8002": Vector2(236.5, 58.0),
+		"csb8002": Vector2(CSB8002Vessel.BERTH_POS.x, CSB8002Vessel.BERTH_POS.z),
 		"csb8002_mode": "standby",
 	}
 
@@ -429,7 +432,7 @@ func _push_out_ellipse_2d(p: Vector2, center: Vector2, rx: float, rz: float) -> 
 	return p
 
 
-func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: bool = true) -> Vector2:
+func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: bool = true, self_ship_id: String = "") -> Vector2:
 	var out := p
 	# 1. Main Truong Sa island shelf
 	if check_main_shelf and _ocean_physics != null and _ocean_physics.get_normalized_island_t(out.x, out.y) < 1.28:
@@ -472,6 +475,9 @@ func _avoid_marine_obstacles(p: Vector2, ship_margin: float, check_main_shelf: b
 	out = _push_out_ellipse_2d(out, SAT_ISLAND_0_POS, SAT_ISLAND_0_RAD.x + ship_margin, SAT_ISLAND_0_RAD.y + ship_margin)
 	out = _push_out_ellipse_2d(out, SAT_ISLAND_1_POS, SAT_ISLAND_1_RAD.x + ship_margin, SAT_ISLAND_1_RAD.y + ship_margin)
 	out = _push_out_ellipse_2d(out, SAT_ISLAND_2_POS, SAT_ISLAND_2_RAD.x + ship_margin, SAT_ISLAND_2_RAD.y + ship_margin)
+	# 5. Dynamic two-way ship-to-ship avoidance via OceanPhysics Contract #1
+	if not self_ship_id.is_empty() and _ocean_physics != null and _ocean_physics.has_method("push_out_other_ships"):
+		out = _ocean_physics.push_out_other_ships(self_ship_id, out, maxf(6.5, ship_margin * 0.42))
 	return out
 
 
@@ -779,7 +785,7 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 					var desired_yaw := atan2(-to_t.x, -to_t.y) if to_t.length_squared() > 1.0 else _hq561_yaw
 					_hq561_yaw = _step_angle(_hq561_yaw, desired_yaw, 0.24 * delta)
 					var fwd2 := Vector2(-sin(_hq561_yaw), -cos(_hq561_yaw))
-					_hq561_pos += fwd2 * (_hq561_speed * delta)
+					_hq561_pos = _avoid_marine_obstacles(_hq561_pos + fwd2 * (_hq561_speed * delta), 34.0, true, "hq571")
 					target_buoy = 1.0
 
 			"channel_approach":
@@ -905,6 +911,14 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 					target_buoy = 1.0
 
 	_hq561_last_pos = _hq561_pos
+	if _ocean_physics != null and _ocean_physics.has_method("register_ship_footprint"):
+		_ocean_physics.register_ship_footprint(
+			"hq571",
+			_hq561_pos,
+			Vector2(-sin(_hq561_yaw), -cos(_hq561_yaw)),
+			34.0,
+			6.3
+		)
 	var is_berthed := (_hq561_phase == "berthed")
 	var is_stowing_at_berth := (_hq561_phase == "departing" and _depart_stage == 0)
 	var is_moored_locked := is_berthed or is_stowing_at_berth
@@ -1828,13 +1842,17 @@ func _update_express_ferry(delta: float, immediate: bool) -> void:
 					var desired_yaw := atan2(-to_t.x, -to_t.y) if to_t.length_squared() > 1.0 else _express_yaw
 					_express_yaw = _step_angle(_express_yaw, desired_yaw, 0.36 * delta)
 					var fwd_step := Vector2(-sin(_express_yaw), -cos(_express_yaw))
-					_express_pos = _avoid_marine_obstacles(_express_pos + fwd_step * (_express_speed * delta), 16.0, true)
+					_express_pos = _avoid_marine_obstacles(_express_pos + fwd_step * (_express_speed * delta), 16.0, true, "truong_sa_express")
 					target_buoy = 1.0
 
 			"channel_approach":
 				if hq_yield:
 					_express_phase = "offshore_cruise"
-					_express_patrol_angle = PI * 0.5
+					# Compute abort patrol angle from live position relative to ellipse center (never cuts across Pier 1!)
+					_express_patrol_angle = atan2(
+						(_express_pos.y - EXPRESS_PATROL_CENTER.y) / EXPRESS_PATROL_RZ,
+						(_express_pos.x - EXPRESS_PATROL_CENTER.x) / EXPRESS_PATROL_RX
+					)
 				else:
 					var rem_dist := (_exp_sp0_len - _express_approach_dist) + _exp_sp1_len if (_express_approach_has_leg0 and not _express_approach_on_leg1) else (_exp_sp1_len - _express_approach_dist)
 					var target_spd := EXPRESS_CRUISE_MPS
@@ -1941,6 +1959,14 @@ func _update_express_ferry(delta: float, immediate: bool) -> void:
 					target_buoy = 1.0
 
 	_express_last_pos = _express_pos
+	if _ocean_physics != null and _ocean_physics.has_method("register_ship_footprint"):
+		_ocean_physics.register_ship_footprint(
+			"truong_sa_express",
+			_express_pos,
+			Vector2(-sin(_express_yaw), -cos(_express_yaw)),
+			10.0,
+			2.8
+		)
 	var is_berthed := (_express_phase == "berthed")
 	var is_stowing := (_express_phase == "departing" and _express_depart_stage == 0)
 	var is_moored := is_berthed or is_stowing

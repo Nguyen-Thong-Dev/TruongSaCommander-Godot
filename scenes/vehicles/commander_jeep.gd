@@ -1791,9 +1791,9 @@ func _sense_ai_obstacles_and_npcs(fwd_dir: Vector3) -> void:
 			npc_ahead = true
 			if d < 3.8 and dot_f > 0.84:
 				npc_immediate = true
+				break
 			elif d < 6.2:
 				npc_very_close = true
-			break
 
 	if npc_immediate:
 		_ai_emergency_stop = true
@@ -1807,14 +1807,13 @@ func _sense_ai_obstacles_and_npcs(fwd_dir: Vector3) -> void:
 
 
 func _beep_orderly_horn() -> void:
-	if AudioManager != null and AudioManager.has_method("play_jeep_horn"):
-		AudioManager.call("play_jeep_horn")
 	_horn_ring_timer = 0.0
 	if _horn_ring_mesh != null:
 		_horn_ring_mesh.visible = true
 		_horn_ring_mesh.scale = Vector3(1.4, 1.0, 1.4)
 	if _horn_ring_mat != null:
 		_horn_ring_mat.set_shader_parameter("alpha_scale", 1.0)
+	horn_honked.emit(global_position, HORN_RADIUS)
 	var tree := get_tree()
 	if tree != null:
 		tree.call_group("island_npcs", "on_commander_horn", global_position, HORN_RADIUS)
@@ -2366,7 +2365,7 @@ func get_safe_fast_travel_pos() -> Vector3:
 func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vector3:
 	if not global_position.is_finite():
 		return SPAWN_POS + Vector3(0.0, 0.25, 2.2)
-	# Candidate offsets in local +Z-forward Jeep space: driver left (+X), passenger right (-X), rear (-Z), front (+Z)
+	# Candidate offsets in local +Z-forward Jeep space: sides, rear, front & extended diagonal fallbacks
 	var candidates: Array[Vector3]
 	if prefer_passenger_side:
 		candidates = [
@@ -2374,6 +2373,10 @@ func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vecto
 			Vector3( 2.15, 0.35,  0.15),
 			Vector3( 0.0,  0.35, -3.20),
 			Vector3( 0.0,  0.35,  3.20),
+			Vector3(-2.25, 0.35, -2.50),
+			Vector3( 2.25, 0.35, -2.50),
+			Vector3(-2.25, 0.35,  2.50),
+			Vector3( 2.25, 0.35,  2.50),
 		]
 	else:
 		candidates = [
@@ -2381,6 +2384,10 @@ func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vecto
 			Vector3(-2.15, 0.35,  0.15),
 			Vector3( 0.0,  0.35, -3.20),
 			Vector3( 0.0,  0.35,  3.20),
+			Vector3( 2.25, 0.35, -2.50),
+			Vector3(-2.25, 0.35, -2.50),
+			Vector3( 2.25, 0.35,  2.50),
+			Vector3(-2.25, 0.35,  2.50),
 		]
 	var space_state: PhysicsDirectSpaceState3D = null
 	var world := get_world_3d()
@@ -2396,21 +2403,22 @@ func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vecto
 			_ai_ray_exclude = [get_rid()]
 		ray_q.exclude = _ai_ray_exclude
 		_disembark_ray_query = ray_q
+
+	# Run wall, ground, dry-land (y >= 1.5) & headroom raycasts on ALL perimeter candidates
 	for local_off in candidates:
 		var world_pt := to_global(local_off)
 		if space_state != null:
 			ray_q.from = jeep_mid
 			ray_q.to = Vector3(world_pt.x, jeep_mid.y, world_pt.z)
-			var h_hit := space_state.intersect_ray(ray_q)
-			if not h_hit.is_empty():
+			if not space_state.intersect_ray(ray_q).is_empty():
 				continue
-			ray_q.from = Vector3(world_pt.x, global_position.y + 1.45, world_pt.z)
-			ray_q.to = Vector3(world_pt.x, global_position.y - 2.6, world_pt.z)
+			ray_q.from = Vector3(world_pt.x, global_position.y + 1.80, world_pt.z)
+			ray_q.to = Vector3(world_pt.x, global_position.y - 3.0, world_pt.z)
 			var hit := space_state.intersect_ray(ray_q)
 			if not hit.is_empty():
 				var hit_pos: Vector3 = hit["position"]
 				var hit_norm: Vector3 = hit.get("normal", Vector3.UP)
-				if hit_pos.y >= 1.2 and hit_norm.y > 0.70 and absf(hit_pos.y - global_position.y) <= 1.15:
+				if hit_pos.is_finite() and hit_pos.y >= 1.5 and hit_norm.y > 0.65 and absf(hit_pos.y - global_position.y) <= 1.35:
 					ray_q.from = hit_pos + Vector3(0.0, 0.25, 0.0)
 					ray_q.to = hit_pos + Vector3(0.0, 1.95, 0.0)
 					if space_state.intersect_ray(ray_q).is_empty():
@@ -2419,44 +2427,63 @@ func _find_safe_disembark_position(prefer_passenger_side: bool = false) -> Vecto
 			var ground_y: float = 2.40
 			if _ocean_physics != null and _ocean_physics.has_method("sample_truong_sa_terrain_y"):
 				ground_y = float(_ocean_physics.call("sample_truong_sa_terrain_y", world_pt.x, world_pt.z))
-			if ground_y >= 1.6:
+			if ground_y >= 1.5:
 				return Vector3(world_pt.x, maxf(ground_y, global_position.y) + 0.15, world_pt.z)
 
-	# All 4 side/rear/front rays blocked -> place Commander safely right in front / on hood (NEVER teleport back to Home!)
+	# Secondary fallback: flat front/rear clear-wall raycasts with strict dry-land (y >= 1.5) & headroom checks
 	var fwd_flat := Vector3(global_transform.basis.z.x, 0.0, global_transform.basis.z.z)
 	if fwd_flat.length_squared() > 0.001:
 		fwd_flat = fwd_flat.normalized()
 	else:
 		fwd_flat = Vector3.BACK
-	var front_pt := global_position + fwd_flat * 2.8
 	if space_state != null:
-		# Horizontal wall/fence check from jeep_mid to front_pt before accepting front_pt; if blocked, fall through to safe hood_pt!
-		ray_q.from = jeep_mid
-		ray_q.to = Vector3(front_pt.x, jeep_mid.y, front_pt.z)
-		if space_state.intersect_ray(ray_q).is_empty():
-			ray_q.from = Vector3(front_pt.x, global_position.y + 2.2, front_pt.z)
-			ray_q.to = Vector3(front_pt.x, global_position.y - 3.0, front_pt.z)
+		for signed_dist: float in [2.8, -3.4]:
+			var probe_pt := global_position + fwd_flat * signed_dist
+			ray_q.from = jeep_mid
+			ray_q.to = Vector3(probe_pt.x, jeep_mid.y, probe_pt.z)
+			if not space_state.intersect_ray(ray_q).is_empty():
+				continue
+			ray_q.from = Vector3(probe_pt.x, global_position.y + 2.2, probe_pt.z)
+			ray_q.to = Vector3(probe_pt.x, global_position.y - 3.2, probe_pt.z)
 			var f_hit := space_state.intersect_ray(ray_q)
 			if not f_hit.is_empty():
 				var f_pos: Vector3 = f_hit["position"]
 				var f_norm: Vector3 = f_hit.get("normal", Vector3.UP)
-				if f_pos.is_finite() and f_pos.y >= 1.2 and f_norm.y > 0.65:
+				if f_pos.is_finite() and f_pos.y >= 1.5 and f_norm.y > 0.65:
 					ray_q.from = f_pos + Vector3(0.0, 0.25, 0.0)
 					ray_q.to = f_pos + Vector3(0.0, 1.95, 0.0)
 					if space_state.intersect_ray(ray_q).is_empty():
 						return Vector3(f_pos.x, f_pos.y + 0.18, f_pos.z)
-		# Even front bumper is tight against a wall -> stand cleanly on top of Jeep hood!
-		var hood_pt := global_position + fwd_flat * 1.15 + Vector3(0.0, 1.48, 0.0)
-		if hood_pt.is_finite():
-			return hood_pt
-	return Vector3(front_pt.x, maxf(global_position.y + 0.25, 2.65), front_pt.z)
+
+		# Roof/hood fallback ONLY when vehicle is upright on dry land (y >= 1.5) AND roof headroom is clear!
+		if global_position.y >= 1.5 and global_transform.basis.y.y > 0.65:
+			var roof_pt := global_position + Vector3(0.0, 1.95, 0.0)
+			if roof_pt.is_finite():
+				ray_q.from = roof_pt + Vector3(0.0, 0.15, 0.0)
+				ray_q.to = roof_pt + Vector3(0.0, 1.85, 0.0)
+				if space_state.intersect_ray(ray_q).is_empty():
+					return roof_pt
+
+	# Final guaranteed dry-land fallback: nearest paved road graph node (never drops into water or walls!)
+	var safe_idx := _find_nearest_road_node(global_position)
+	var safe_node := ROAD_GRAPH_NODES[safe_idx]
+	if space_state != null:
+		ray_q.from = Vector3(safe_node.x, safe_node.y + 3.0, safe_node.z)
+		ray_q.to = Vector3(safe_node.x, -1.0, safe_node.z)
+		var r_hit := space_state.intersect_ray(ray_q)
+		if not r_hit.is_empty():
+			var r_pos: Vector3 = r_hit["position"]
+			var r_norm: Vector3 = r_hit.get("normal", Vector3.UP)
+			if r_pos.is_finite() and r_pos.y >= 1.5 and r_norm.y > 0.65:
+				return Vector3(r_pos.x, r_pos.y + 0.18, r_pos.z)
+	return Vector3(safe_node.x, maxf(safe_node.y, 1.65) + 0.18, safe_node.z)
 
 
 # ==============================================================================
 # ORDERLY CALL & CHAUFFEUR MODE PUBLIC API
 # ==============================================================================
 
-func _resolve_orderly_land_pos(raw_pos: Vector3, check_live_height: bool, snap_navmesh: bool = true) -> Vector3:
+func _resolve_orderly_land_pos(raw_pos: Vector3, check_live_height: bool, snap_navmesh: bool = true, exempt_mainland_port: bool = false) -> Vector3:
 	if not raw_pos.is_finite():
 		return Vector3.INF
 	if _ocean_physics == null or not _ocean_physics.has_method("get_normalized_island_t"):
@@ -2466,7 +2493,7 @@ func _resolve_orderly_land_pos(raw_pos: Vector3, check_live_height: bool, snap_n
 		return Vector3.INF
 	if check_live_height and raw_pos.y < 2.0:
 		return Vector3.INF
-	if island_t <= 1.15:
+	if island_t <= 1.15 or exempt_mainland_port:
 		return raw_pos
 
 	# Player or target is on Military Piers 1/2/3, Zone B Dockyard, HQ-179 Flagship Pier, Mainland Port or Fishing Quays (island_t in (1.15, 2.60])!
@@ -2488,12 +2515,12 @@ func _resolve_orderly_land_pos(raw_pos: Vector3, check_live_height: bool, snap_n
 	return entry_pos
 
 
-func _resolve_orderly_land_target(raw_pos: Vector3, check_live_height: bool) -> Dictionary:
-	var resolved_pos := _resolve_orderly_land_pos(raw_pos, check_live_height, true)
+func _resolve_orderly_land_target(raw_pos: Vector3, check_live_height: bool, exempt_mainland_port: bool = false) -> Dictionary:
+	var resolved_pos := _resolve_orderly_land_pos(raw_pos, check_live_height, true, exempt_mainland_port)
 	if not resolved_pos.is_finite():
 		return {"valid": false, "pos": raw_pos, "redirected": false}
 	var redirected := false
-	if _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
+	if not exempt_mainland_port and _ocean_physics != null and _ocean_physics.has_method("get_normalized_island_t"):
 		redirected = float(_ocean_physics.call("get_normalized_island_t", raw_pos.x, raw_pos.z)) > 1.15
 	return {"valid": true, "pos": resolved_pos, "redirected": redirected}
 
@@ -2603,6 +2630,7 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 	_cabin_look_pitch = -0.04
 	_cam_idle_timer = 0.0
 	_is_cabin_cam = false
+	_action_buttons[1]["label"] = "Cabin (V)"
 	_stuck_check_pos = global_position
 	_summon_progress_anchor = global_position
 	_stuck_timer = 0.0
@@ -2640,7 +2668,12 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: int = -1) -> bool:
 	if not is_chauffeur_mode():
 		return false
-	var resolved := _resolve_orderly_land_target(world_pos, false)
+	var is_explicit_mainland_port := (
+		dest_idx >= 0
+		and dest_idx < CHAUFFEUR_DESTINATIONS.size()
+		and str(CHAUFFEUR_DESTINATIONS[dest_idx].get("id", "")) == "mainland_port"
+	)
+	var resolved := _resolve_orderly_land_target(world_pos, false, is_explicit_mainland_port)
 	if not bool(resolved["valid"]):
 		orderly_announcement.emit("[CÔNG VỤ] Công vụ Hùng: 'Điểm GPS ngoài đảo xa, em không thể lái xe ra biển thưa Thủ Trưởng!'")
 		return false
@@ -2769,6 +2802,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_driver_player = player
 	_is_controlled = true
 	_is_cabin_cam = false
+	_action_buttons[1]["label"] = "Cabin (V)"
 	_touch_move = Vector2.ZERO
 	_touch_steer = 0.0
 	_touch_gas_pedal = 0.0
@@ -2815,9 +2849,17 @@ func exit_vehicle() -> Vector3:
 	_ai_path_idx = 0
 	_ai_dest_idx = -1
 	engine_force = 0.0
-	brake = 85.0
+	brake = HANDBRAKE_FORCE
 	steering = 0.0
 	_steer_current = 0.0
+	_is_braking_visual = true
+	_is_reversing = false
+	_gear_label = "P"
+	if linear_velocity.length_squared() < 1.0:
+		linear_velocity = Vector3.ZERO
+	else:
+		linear_velocity *= 0.15
+	angular_velocity *= 0.15
 	_parked_still_timer = 0.0
 	_prev_parked_y = global_position.y
 

@@ -1699,7 +1699,7 @@ func _update_dockyard_crew(dt: float) -> void:
 		w["look_yaw_cur"] = cur_ly
 		w["look_pitch_cur"] = cur_lp
 
-		HumanoidRigHelper.apply_pose(rig, target_act, t_val, 0.0, pose_blend, 0.0, cur_ly, cur_lp)
+		HumanoidRigHelper.apply_pose(rig, target_act, t_val, 0.0, pose_blend, 0.0, cur_ly, cur_lp, 0.0, 0.46, step_dt)
 		if rig.get("active_prop", "none") != "rifle":
 			var prop_h := rig.get("prop_holder") as Node3D
 			if prop_h != null:

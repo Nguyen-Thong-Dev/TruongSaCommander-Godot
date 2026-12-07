@@ -40,9 +40,12 @@ const INTERACT_RADIUS: float = 10.0
 const TOUR_DURATION_SEC: float = 45.0
 const TOUR_ALTITUDE: float = 55.0
 const DK1_LEG_DURATION_SEC: float = 42.0
-const DK1_CRUISE_ALTITUDE: float = 72.0
+const DK1_CRUISE_ALTITUDE: float = 70.0
 const OIL_RIG_LEG_DURATION_SEC: float = 48.0
-const OIL_RIG_CRUISE_ALTITUDE: float = 78.0
+const OIL_RIG_CRUISE_ALTITUDE: float = 76.0
+const SLING_HOVER_MIN_XZ_M: float = 22.0
+const SLING_HOVER_MIN_Y_M: float = 18.0
+const MAX_DISEMBARK_DECK_HEIGHT_M: float = 2.5
 
 var _hull_root: Node3D = null
 var _hull_collider_shape: CollisionShape3D = null
@@ -70,6 +73,9 @@ var _flight_start_pos: Vector3 = PAD_TRUONG_SA
 var _flight_dest_pos: Vector3 = PAD_TRUONG_SA
 var _flight_dest_pad: PadLocation = PadLocation.TRUONG_SA
 var _flight_cruise_alt: float = DK1_CRUISE_ALTITUDE
+var _smooth_land_target: Vector3 = PAD_TRUONG_SA
+var _descent_start_pos: Vector3 = PAD_TRUONG_SA
+var _in_descent_phase: bool = false
 
 var _cur_yaw: float = -PI * 0.25  # Parked facing NW toward island skyline
 var _cur_pitch: float = 0.0
@@ -228,10 +234,37 @@ func enter_vehicle(player: Node3D) -> void:
 	flight_announcement.emit("Đã lên EC-225 Super Puma tại %s · Chọn hành trình bay!" % loc_name)
 
 
-func exit_vehicle() -> Vector3:
-	# If disembarking mid-flight, safely complete the flight onto destination helipad first!
+func _get_height_above_deck() -> float:
+	var deck_pos := _get_pad_pos(_current_pad)
+	if _flight_mode != FlightMode.PARKED:
+		var dest_pos := _get_pad_pos(_flight_dest_pad)
+		if global_position.distance_squared_to(dest_pos) < global_position.distance_squared_to(deck_pos):
+			deck_pos = dest_pos
+	return global_position.y - deck_pos.y
+
+
+func exit_vehicle(force: bool = false) -> Vector3:
+	if not force:
+		var height_above_deck := _get_height_above_deck()
+		if height_above_deck > MAX_DISEMBARK_DECK_HEIGHT_M:
+			if _flight_mode != FlightMode.PARKED:
+				flight_announcement.emit(
+					"Không thể rời trực thăng ở độ cao %.1fm! Hãy chờ hạ cánh hoặc bấm [Bỏ qua nhanh]." % height_above_deck
+				)
+			else:
+				flight_announcement.emit(
+					"Không thể rời trực thăng khi đang treo cao %.1fm chờ VN-8618 nhường sàn đáp!" % height_above_deck
+				)
+			return Vector3.INF
 	if _flight_mode != FlightMode.PARKED:
 		_complete_flight_immediately()
+		if not force:
+			var post_height := global_position.y - _get_pad_pos(_current_pad).y
+			if post_height > MAX_DISEMBARK_DECK_HEIGHT_M:
+				flight_announcement.emit(
+					"Không thể rời trực thăng khi đang treo cao %.1fm chờ VN-8618 nhường sàn đáp!" % post_height
+				)
+				return Vector3.INF
 	_player_controlling = false
 	_rmb_looking = false
 	GameState.release_mouse_capture()
@@ -385,6 +418,9 @@ func restore_to_pad(pad_i: int) -> void:
 	_flight_start_pos = target_pos
 	_flight_dest_pos = target_pos
 	_flight_dest_pad = _current_pad
+	_smooth_land_target = target_pos
+	_descent_start_pos = target_pos
+	_in_descent_phase = false
 	_flight_cruise_alt = OIL_RIG_CRUISE_ALTITUDE if _current_pad == PadLocation.OIL_RIG else DK1_CRUISE_ALTITUDE
 	_cur_speed_mps = 0.0
 	_cur_pitch = 0.0
@@ -407,6 +443,9 @@ func start_island_tour() -> void:
 	_flight_start_pos = _get_pad_pos(_current_pad)
 	_flight_dest_pos = _flight_start_pos
 	_flight_dest_pad = _current_pad
+	_smooth_land_target = _flight_dest_pos
+	_descent_start_pos = _flight_start_pos
+	_in_descent_phase = false
 	var msg := "EC-225 cất cánh bay vòng ngắm toàn cảnh Đảo Trường Sa Lớn (45s)!"
 	if _current_pad == PadLocation.DK1_PLATFORM:
 		msg = "EC-225 cất cánh bay vòng ngắm Nhà Giàn DK1/15 (45s)!"
@@ -425,6 +464,9 @@ func start_pad_transfer(dest_pad: PadLocation) -> void:
 	_flight_start_pos = _get_pad_pos(_current_pad)
 	_flight_dest_pos = _get_pad_pos(dest_pad)
 	_flight_dest_pad = dest_pad
+	_smooth_land_target = _flight_dest_pos
+	_descent_start_pos = _flight_start_pos
+	_in_descent_phase = false
 	match dest_pad:
 		PadLocation.DK1_PLATFORM:
 			_flight_mode = FlightMode.FLY_TO_DK1
@@ -455,11 +497,15 @@ func _resolve_vn8618_safe_pad_pos(pad: PadLocation, base_pos: Vector3) -> Vector
 	if (pad == PadLocation.DK1_PLATFORM or pad == PadLocation.OIL_RIG) and get_parent() != null:
 		var sup_heli := get_parent().get_node_or_null("DK1ResupplyHeli") as Node3D
 		if sup_heli != null and is_instance_valid(sup_heli):
-			var sup_d := Vector2(sup_heli.global_position.x - base_pos.x, sup_heli.global_position.z - base_pos.z).length()
-			if sup_d < 10.5 and absf(sup_heli.global_position.y - base_pos.y) < 7.5:
+			var sup_pos := sup_heli.global_position
+			var sup_d := Vector2(sup_pos.x - base_pos.x, sup_pos.z - base_pos.z).length()
+			if sup_d < SLING_HOVER_MIN_XZ_M and absf(sup_pos.y - base_pos.y) < SLING_HOVER_MIN_Y_M:
+				var safe_y := maxf(base_pos.y + SLING_HOVER_MIN_Y_M, sup_pos.y + SLING_HOVER_MIN_Y_M)
 				if pad == PadLocation.OIL_RIG:
-					return Vector3(base_pos.x - 4.2, maxf(base_pos.y + 10.5, 35.0), base_pos.z - 4.2)
-				return Vector3(base_pos.x - 4.2, maxf(base_pos.y + 10.5, 28.0), base_pos.z)
+					# Offset SW (-18m, -16m -> 24.08m XZ, >= 20m Y) clear of VN-8618 NE hover-sling & derrick!
+					return Vector3(base_pos.x - 18.0, safe_y, base_pos.z - 16.0)
+				# Offset West (-24m XZ, >= 20m Y) clear of VN-8618 East hover-sling!
+				return Vector3(base_pos.x - SLING_HOVER_MIN_XZ_M, safe_y, base_pos.z)
 	return base_pos
 
 
@@ -469,6 +515,9 @@ func _complete_flight_immediately() -> void:
 	var holding_offset := safe_pos.distance_squared_to(_flight_dest_pos) > 0.25
 	global_position = safe_pos
 	_prev_pos = safe_pos
+	_smooth_land_target = safe_pos
+	_descent_start_pos = safe_pos
+	_in_descent_phase = false
 	_flight_mode = FlightMode.PARKED
 	_flight_elapsed = 0.0
 	_cur_pitch = 0.0
@@ -513,7 +562,10 @@ func _tick_parked(dt: float) -> void:
 	var pad_pos := _get_pad_pos(_current_pad)
 	var safe_pos := _resolve_vn8618_safe_pad_pos(_current_pad, pad_pos)
 	var holding_offset := safe_pos.distance_squared_to(pad_pos) > 0.25
-	global_position = global_position.lerp(safe_pos, clampf(dt * 5.0, 0.0, 1.0))
+	if global_position.distance_squared_to(safe_pos) > 0.25:
+		global_position = global_position.move_toward(safe_pos, 10.5 * dt)
+	else:
+		global_position = global_position.lerp(safe_pos, clampf(dt * 5.0, 0.0, 1.0))
 	var target_rpm := 0.92 if holding_offset else (0.45 if _player_controlling else 0.08)
 	_rotor_rpm = move_toward(_rotor_rpm, target_rpm, dt * (0.55 if holding_offset else 0.28))
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
@@ -563,7 +615,7 @@ func _tick_tour_island(dt: float) -> void:
 		_cur_roll = lerpf(_cur_roll, 0.22, clampf(dt * 2.2, 0.0, 1.0))
 		global_position = global_position.lerp(pos_now, clampf(dt * 5.0, 0.0, 1.0))
 	else:
-		# Phase 4: Smooth hover flare & vertical touchdown onto Helipad H
+		# Phase 4: Smooth hover flare & vertical touchdown onto Helipad H (smooth slew, zero lateral snap!)
 		_rotor_rpm = 1.0
 		var u := smoothstep(orbit_end, land_end, t)
 		var hover_start := _sample_tour_orbit_pos(1.0)
@@ -571,16 +623,17 @@ func _tick_tour_island(dt: float) -> void:
 		var horiz_s := smoothstep(0.0, 1.0, horiz_u)
 		var vert_s := smoothstep(0.20, 1.0, u)
 		var dest_safe := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
+		_smooth_land_target = _smooth_land_target.move_toward(dest_safe, 12.0 * dt)
 		var target_pos := Vector3(
-			lerpf(hover_start.x, dest_safe.x, horiz_s),
-			lerpf(hover_start.y, dest_safe.y, vert_s),
-			lerpf(hover_start.z, dest_safe.z, horiz_s)
+			lerpf(hover_start.x, _smooth_land_target.x, horiz_s),
+			lerpf(hover_start.y, _smooth_land_target.y, vert_s),
+			lerpf(hover_start.z, _smooth_land_target.z, horiz_s)
 		)
 		var flare_pitch := sin(u * PI) * 0.09
 		_cur_pitch = lerpf(_cur_pitch, flare_pitch, clampf(dt * 3.5, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))
 		_cur_yaw = lerp_angle(_cur_yaw, _get_pad_parked_yaw(_flight_dest_pad), clampf(dt * 1.8, 0.0, 1.0))
-		global_position = global_position.lerp(target_pos, clampf(dt * 6.0, 0.0, 1.0))
+		global_position = global_position.lerp(target_pos, clampf(dt * 4.8, 0.0, 1.0))
 
 
 func _sample_tour_orbit_pos(u: float) -> Vector3:
@@ -650,14 +703,19 @@ func _tick_pad_transfer(dt: float) -> void:
 		_cur_pitch = lerpf(_cur_pitch, -0.05 * u, clampf(dt * 3.0, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.0, 0.0, 1.0))
 	elif t < cruise_end:
-		# High-speed forward ocean cruise at 72m/78m with graceful slight coastal arc
+		# High-speed forward ocean cruise at 70..78m (DK1) / 76..84m (Oil Rig) (>= 25m below VN-8618 105..118m!)
 		_rotor_rpm = 1.0
 		var u := (t - climb_end) / (cruise_end - climb_end)
 		var s := smoothstep(0.0, 1.0, u)
+		var desired_land := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
+		if u > 0.65:
+			_smooth_land_target = _smooth_land_target.move_toward(desired_land, 14.0 * dt)
+		else:
+			_smooth_land_target = _flight_dest_pos
 		var p_lin := Vector3(
-			lerpf(_flight_start_pos.x, _flight_dest_pos.x, s),
-			cruise_alt + sin(u * PI) * 14.0,
-			lerpf(_flight_start_pos.z, _flight_dest_pos.z, s)
+			lerpf(_flight_start_pos.x, _smooth_land_target.x, s),
+			cruise_alt + sin(u * PI) * 8.0,
+			lerpf(_flight_start_pos.z, _smooth_land_target.z, s)
 		)
 		# Gentle lateral scenic curve over open ocean
 		var perp := Vector3(-leg_vec.z, 0.0, leg_vec.x).normalized()
@@ -672,12 +730,21 @@ func _tick_pad_transfer(dt: float) -> void:
 		_cur_roll = lerpf(_cur_roll, 0.08 * cos(u * PI), clampf(dt * 2.5, 0.0, 1.0))
 		global_position = target_pos
 	else:
-		# Smooth hover arrest & vertical landing right onto target Helipad H (2-way anti-overlap guard with VN-8618 on DK1 & Oil Rig!)
+		# Smooth hover arrest & vertical landing onto target Helipad H (smooth lateral slew, ZERO frame-1 teleport snap!)
 		_rotor_rpm = 1.0
+		if not _in_descent_phase:
+			_in_descent_phase = true
+			_descent_start_pos = global_position
 		var u := smoothstep(cruise_end, _flight_duration, t)
-		var land_target := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
-		var hover_top := Vector3(land_target.x, cruise_alt, land_target.z)
-		global_position = hover_top.lerp(land_target, u)
+		var desired_land := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
+		_smooth_land_target = _smooth_land_target.move_toward(desired_land, 12.0 * dt)
+		var desired_pos := Vector3(
+			lerpf(_descent_start_pos.x, _smooth_land_target.x, u),
+			lerpf(_descent_start_pos.y, _smooth_land_target.y, u),
+			lerpf(_descent_start_pos.z, _smooth_land_target.z, u)
+		)
+		var step_spd := maxf(18.0, global_position.distance_to(desired_pos) * 5.0)
+		global_position = global_position.move_toward(desired_pos, step_spd * dt)
 		var flare := sin(u * PI) * 0.10
 		_cur_pitch = lerpf(_cur_pitch, flare, clampf(dt * 3.2, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))

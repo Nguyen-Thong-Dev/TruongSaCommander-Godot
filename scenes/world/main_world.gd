@@ -810,6 +810,7 @@ func _register_wave6_systems() -> void:
 		_living_ai.bind_brain_world_refs({
 			"player": _player,
 			"jeep": _commander_jeep,
+			"kamaz": _kamaz_truck,
 			"traffic": _island_traffic,
 			"c295_transport": _c295_transport,
 			"c295_aewc": _c295_aewc,
@@ -4870,6 +4871,8 @@ func _exit_active_vehicle(force: bool = false) -> bool:
 			exit_pos = res_v as Vector3
 		else:
 			exit_pos = Vector3.INF
+	elif _active_vehicle == _helicopter:
+		exit_pos = _helicopter.exit_vehicle(force)
 	else:
 		exit_pos = _active_vehicle.call("exit_vehicle")
 	if not exit_pos.is_finite():

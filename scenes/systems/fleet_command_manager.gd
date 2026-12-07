@@ -886,17 +886,20 @@ func _apply_formation_stations(force_reissue: bool) -> bool:
 	match _active_formation:
 		FORMATION_LINE_AHEAD:
 			st_csb = _clamp_marine_xz(hq_xz - hq_fwd * LINE_AHEAD_SPACING_M + lead_xz)
+			st_csb = _ensure_min_separation(st_csb, hq_xz, -hq_fwd, 1.0)
 			st_kilo = _clamp_marine_xz(hq_xz - hq_fwd * (LINE_AHEAD_SPACING_M * 2.0) + lead_xz)
-			st_kilo = _ensure_min_separation(st_kilo, st_csb, -hq_fwd, 1.0)
+			st_kilo = _ensure_min_separation_multi(st_kilo, [hq_xz, st_csb], -hq_fwd)
 		FORMATION_ECHELON:
 			var ech_dir := (hq_right - hq_fwd).normalized()
 			st_csb = _clamp_marine_xz(hq_xz + ech_dir * ECHELON_SPACING_M + lead_xz)
+			st_csb = _ensure_min_separation(st_csb, hq_xz, ech_dir, 1.0)
 			st_kilo = _clamp_marine_xz(hq_xz + ech_dir * (ECHELON_SPACING_M * 2.0) + lead_xz)
-			st_kilo = _ensure_min_separation(st_kilo, st_csb, ech_dir, 1.0)
+			st_kilo = _ensure_min_separation_multi(st_kilo, [hq_xz, st_csb], ech_dir)
 		FORMATION_ESCORT_FLAGSHIP:
 			st_csb = _clamp_marine_xz(hq_xz - hq_right * ESCORT_BEAM_M - hq_fwd * ESCORT_AFT_M + lead_xz)
+			st_csb = _ensure_min_separation(st_csb, hq_xz, -hq_right, 1.0)
 			st_kilo = _clamp_marine_xz(hq_xz + hq_right * ESCORT_BEAM_M - hq_fwd * ESCORT_AFT_M + lead_xz)
-			st_kilo = _ensure_min_separation(st_kilo, st_csb, hq_right, 1.0)
+			st_kilo = _ensure_min_separation_multi(st_kilo, [hq_xz, st_csb], hq_right)
 		FORMATION_SCREEN_PERIMETER:
 			if not _formation_anchor_xz.is_finite():
 				_formation_anchor_xz = _resolve_screen_anchor_xz(Vector2.INF)
@@ -905,8 +908,7 @@ func _apply_formation_stations(force_reissue: bool) -> bool:
 			st_csb = _clamp_marine_xz(anc + Vector2(0.8660254, 0.5) * SCREEN_RADIUS_M)
 			st_kilo = _clamp_marine_xz(anc + Vector2(-0.8660254, 0.5) * SCREEN_RADIUS_M)
 			st_csb = _ensure_min_separation(st_csb, st_hq, Vector2(0.8660254, 0.5), 1.0)
-			st_kilo = _ensure_min_separation(st_kilo, st_hq, Vector2(-0.8660254, 0.5), 1.0)
-			st_kilo = _ensure_min_separation(st_kilo, st_csb, Vector2(-1.0, 0.0), 1.0)
+			st_kilo = _ensure_min_separation_multi(st_kilo, [st_hq, st_csb], Vector2(-0.8660254, 0.5))
 		_:
 			return false
 
@@ -1404,7 +1406,55 @@ func _ensure_min_separation(pt: Vector2, other: Vector2, pref_dir: Vector2, dir_
 	var push_dir := diff.normalized() if d > 1.0 else (pref_dir.normalized() * dir_sign)
 	if push_dir.length_squared() < 0.01:
 		push_dir = Vector2(dir_sign, 0.0)
-	return _clamp_marine_xz(other + push_dir * (PAIR_MIN_SEP_M + 20.0))
+	var sep_r := PAIR_MIN_SEP_M + 20.0
+	var best := _clamp_marine_xz(other + push_dir * sep_r)
+	if best.distance_to(other) >= PAIR_MIN_SEP_M:
+		return best
+	# Coastal fallback: probe perpendicular & opposite arcs so escorts never collapse onto HQ-179 near an island!
+	var perp_l := Vector2(-push_dir.y, push_dir.x)
+	var best_d := best.distance_to(other)
+	for alt_dir: Vector2 in [perp_l, -perp_l, -push_dir]:
+		var cand := _clamp_marine_xz(other + alt_dir * sep_r)
+		var cd := cand.distance_to(other)
+		if cd >= PAIR_MIN_SEP_M:
+			return cand
+		if cd > best_d:
+			best = cand
+			best_d = cd
+	return best
+
+
+func _ensure_min_separation_multi(pt: Vector2, others: Array[Vector2], pref_dir: Vector2) -> Vector2:
+	var valid_others: Array[Vector2] = []
+	for o: Vector2 in others:
+		if o.is_finite():
+			valid_others.append(o)
+	if valid_others.is_empty():
+		return pt
+	var min_d := INF
+	for o: Vector2 in valid_others:
+		min_d = minf(min_d, pt.distance_to(o))
+	if min_d >= PAIR_MIN_SEP_M:
+		return pt
+	var base_dir := pref_dir.normalized() if pref_dir.length_squared() > 0.01 else Vector2(1.0, 0.0)
+	var best := pt
+	var best_min_d := min_d
+	var sep_r := PAIR_MIN_SEP_M + 25.0
+	for anchor: Vector2 in valid_others:
+		for step_i: int in range(8):
+			var ang := float(step_i) * (PI * 0.25)
+			var dir := base_dir.rotated(ang)
+			for mult: float in [1.0, 1.55]:
+				var cand := _clamp_marine_xz(anchor + dir * (sep_r * mult))
+				var c_min := INF
+				for o: Vector2 in valid_others:
+					c_min = minf(c_min, cand.distance_to(o))
+				if c_min >= PAIR_MIN_SEP_M:
+					return cand
+				if c_min > best_min_d:
+					best_min_d = c_min
+					best = cand
+	return best
 
 
 func _dispatch_ship_goto(ship_id: String, target_xz: Vector2, label: String) -> void:

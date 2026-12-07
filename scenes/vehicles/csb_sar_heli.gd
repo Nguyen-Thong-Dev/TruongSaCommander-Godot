@@ -22,6 +22,8 @@ const TAKEOFF_CLIMB_M: float = 18.0
 const RESCUE_HOVER_Y: float = 18.0
 const RESCUE_BASKET_SEA_Y: float = 2.0
 const CRUISE_SPEED_MPS: float = 42.0
+const STORM_TOUCHDOWN_LOCK_SEC: float = 6.0
+const STORM_TOUCHDOWN_FAILSAFE_SEC: float = 8.5
 const SAMPLE_RATE: int = 22050
 
 var _ship_ref: Node3D = null
@@ -51,6 +53,7 @@ var _cur_roll: float = 0.0
 var _vel: Vector3 = Vector3.ZERO
 var _prev_pad_pos: Vector3 = Vector3.ZERO
 var _has_prev_pad_pos: bool = false
+var _pad_vel: Vector3 = Vector3.ZERO
 var _landing_height_offset: float = 12.0
 var _takeoff_height_offset: float = 0.0
 var _takeoff_base_yaw: float = 0.0
@@ -253,6 +256,7 @@ func restore_save_state(data: Dictionary) -> void:
 	_patrol_report_timer = 0.0
 	_rescue_resolved_this_sortie = false
 	_has_prev_pad_pos = false
+	_pad_vel = Vector3.ZERO
 	_landing_height_offset = 12.0
 	_takeoff_height_offset = 0.0
 	_retract_hoist_immediate()
@@ -313,6 +317,29 @@ func restore_save_state(data: Dictionary) -> void:
 # ==============================================================================
 # FLIGHT STATE MACHINE & KINEMATICS
 # ==============================================================================
+func _physics_process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	if dt <= 0.0:
+		return
+	# Sample real 60 Hz stern helideck velocity (captures ship surge + omega x 29.5m yaw swing + pitch/roll heave!)
+	var pad_xf := _get_ship_pad_world_xform()
+	var pad_pos := pad_xf.origin
+	if _has_prev_pad_pos:
+		var raw_vel := (pad_pos - _prev_pad_pos) / dt
+		if raw_vel.length_squared() < 120.0 * 120.0:
+			var track_gain := 24.0 if (_state == "landing" or _state == "returning" or _state == "takeoff") else 14.0
+			_pad_vel = _pad_vel.lerp(raw_vel, clampf(dt * track_gain, 0.0, 1.0))
+		else:
+			_pad_vel = _estimate_ship_world_vel()
+	else:
+		_pad_vel = _estimate_ship_world_vel()
+		_has_prev_pad_pos = true
+	_prev_pad_pos = pad_pos
+
+	if _state == "parked" or _state == "spool_up":
+		_snap_to_ship_pad()
+
+
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	_anim_t += dt
@@ -346,12 +373,14 @@ func _set_state(new_state: String) -> void:
 	_state_timer = 0.0
 	if new_state == "takeoff":
 		var pad_xf := _get_ship_pad_world_xform()
+		var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
 		_takeoff_height_offset = 0.0
 		_takeoff_base_yaw = _get_pad_world_yaw(pad_xf)
 		_cur_yaw = _takeoff_base_yaw
-		_cur_pitch = 0.0
-		_cur_roll = 0.0
+		_cur_pitch = clampf(pad_eul.x, -0.35, 0.35)
+		_cur_roll = clampf(pad_eul.z, -0.40, 0.40)
 		global_position = pad_xf.origin
+		_vel = _pad_vel
 		_apply_airborne_pose()
 	elif new_state == "patrol":
 		_patrol_report_timer = 18.0
@@ -409,22 +438,45 @@ func _tick_spool_up(dt: float) -> void:
 		_set_state("takeoff")
 
 
+func _compute_deck_plane_y(pad_xf: Transform3D, world_pos: Vector3) -> float:
+	var n := pad_xf.basis.y.normalized()
+	if n.y < 0.35:
+		return pad_xf.origin.y
+	var dx := clampf(world_pos.x - pad_xf.origin.x, -10.0, 10.0)
+	var dz := clampf(world_pos.z - pad_xf.origin.z, -11.0, 11.0)
+	var plane_y := pad_xf.origin.y - (n.x * dx + n.z * dz) / n.y
+	return maxf(plane_y, pad_xf.origin.y - 1.5)
+
+
 func _tick_takeoff(dt: float) -> void:
 	_rotor_rpm = 1.0
 	var pad_xf := _get_ship_pad_world_xform()
-	var ship_vel := _estimate_ship_world_vel()
-	global_position += Vector3(ship_vel.x, 0.0, ship_vel.z) * dt
+	var pad_pos := pad_xf.origin
 	var climb_rate := 5.6
 	_takeoff_height_offset = move_toward(_takeoff_height_offset, TAKEOFF_CLIMB_M, climb_rate * dt)
-	var target_pos := pad_xf.origin + Vector3(0.0, _takeoff_height_offset, 0.0)
-	global_position = global_position.lerp(target_pos, clampf(dt * 8.0, 0.0, 1.0))
+	var target_pos := pad_pos + Vector3(0.0, _takeoff_height_offset, 0.0)
 
-	_cur_yaw = lerp_angle(_cur_yaw, _get_pad_world_yaw(pad_xf), clampf(dt * 2.5, 0.0, 1.0))
-	_cur_pitch = lerpf(_cur_pitch, -0.04, clampf(dt * 3.0, 0.0, 1.0))
-	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))
+	# Track real stern lever-arm pad velocity (omega x 29.5m + pitch/roll heave) & blend out deck pitch/roll smoothly
+	var pos_err := target_pos - global_position
+	var desired_vel := _pad_vel + Vector3(pos_err.x * 4.8, pos_err.y * 5.4, pos_err.z * 4.8)
+	var rel_v := desired_vel - _pad_vel
+	var rel_len := rel_v.length()
+	if rel_len > 16.0:
+		desired_vel = _pad_vel + (rel_v / rel_len) * 16.0
+	_vel = _vel.lerp(desired_vel, clampf(dt * 8.5, 0.0, 1.0))
+	global_position += _vel * dt
+	# Anti-sink tilted flight-deck plane Y clamp during storm swell liftoff
+	var deck_plane_y := _compute_deck_plane_y(pad_xf, global_position)
+	global_position.y = maxf(global_position.y, maxf(pad_pos.y, deck_plane_y) + 0.02)
+
+	var deck_match := clampf(1.0 - _takeoff_height_offset / 4.5, 0.0, 1.0)
+	var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
+	_cur_yaw = lerp_angle(_cur_yaw, _get_pad_world_yaw(pad_xf), clampf(dt * 2.8, 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, lerpf(-0.04, clampf(pad_eul.x, -0.35, 0.35), deck_match), clampf(dt * 4.5, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, clampf(pad_eul.z, -0.40, 0.40) * deck_match, clampf(dt * 4.5, 0.0, 1.0))
 	_apply_airborne_pose()
 
-	if _takeoff_height_offset >= TAKEOFF_CLIMB_M - 0.15:
+	if _takeoff_height_offset >= TAKEOFF_CLIMB_M - 0.15 and (global_position.y - pad_pos.y) >= TAKEOFF_CLIMB_M - 1.5:
 		if _pending_mission == "rescue":
 			_set_state("rescue_outbound")
 			heli_announcement.emit("[CỨU HỘ] Trực thăng SAR CSB 8002 đã cất cánh khỏi sàn đáp, đang bay nhanh tới %s!" % _rescue_target_label)
@@ -585,12 +637,6 @@ func _tick_returning(dt: float) -> void:
 	_update_hoist_visual(0.0)
 	var pad_xf := _get_ship_pad_world_xform()
 	var pad_pos := pad_xf.origin
-	# Read smooth physics-tick ship velocity directly (eliminates 120Hz ProMotion frame-diff jitter!)
-	var pad_vel := _estimate_ship_world_vel()
-	if pad_vel.length() > 35.0:
-		pad_vel = Vector3.ZERO
-	_prev_pad_pos = pad_pos
-	_has_prev_pad_pos = true
 
 	var hover_goal := pad_pos + Vector3(0.0, 12.0, 0.0)
 	var cur_xz := Vector2(global_position.x, global_position.z)
@@ -598,18 +644,23 @@ func _tick_returning(dt: float) -> void:
 	var to_xz := goal_xz - cur_xz
 	var hdist := to_xz.length()
 
-	var cruise_y := lerpf(hover_goal.y, 48.0, clampf((hdist - 35.0) / 145.0, 0.0, 1.0))
+	var cruise_y := lerpf(hover_goal.y, maxf(pad_pos.y + 42.0, 48.0), clampf((hdist - 35.0) / 145.0, 0.0, 1.0))
 	var nav_goal := Vector3(hover_goal.x, cruise_y, hover_goal.z)
 	var diff := nav_goal - global_position
 	var dist := diff.length()
 
-	# Critically damped approach + live moving helideck velocity feedforward (zero overshoot!)
+	# Critically damped approach + live stern lever-arm pad velocity feedforward (zero overshoot!)
 	var approach_spd := clampf(dist * 1.15, 0.0, CRUISE_SPEED_MPS + 8.0)
-	var desired_vel := (diff / maxf(dist, 0.001)) * approach_spd + Vector3(pad_vel.x, 0.0, pad_vel.z) * clampf(1.0 - hdist / 140.0, 0.0, 1.0)
-	_vel = _vel.lerp(desired_vel, clampf(dt * 4.5, 0.0, 1.0))
+	var ff_w := clampf(1.0 - hdist / 150.0, 0.0, 1.0)
+	var desired_vel := (diff / maxf(dist, 0.001)) * approach_spd + _pad_vel * ff_w
+	_vel = _vel.lerp(desired_vel, clampf(dt * (6.0 if hdist < 22.0 else 4.5), 0.0, 1.0))
 	global_position += _vel * dt
 	if hdist < 14.0:
 		global_position = global_position.lerp(hover_goal, clampf(dt * 3.5, 0.0, 1.0))
+	if hdist < 35.0:
+		# Anti-sink flight-deck clearance clamp above pitching stern & superstructure
+		var deck_plane_y := _compute_deck_plane_y(pad_xf, global_position)
+		global_position.y = maxf(global_position.y, maxf(pad_pos.y, deck_plane_y) + 3.5)
 
 	var pad_yaw := _get_pad_world_yaw(pad_xf)
 	if hdist > 18.0:
@@ -633,20 +684,51 @@ func _tick_landing(dt: float) -> void:
 	_rotor_rpm = 1.0
 	_update_hoist_visual(0.0)
 	var pad_xf := _get_ship_pad_world_xform()
-	var ship_vel := _estimate_ship_world_vel()
-	global_position += Vector3(ship_vel.x, 0.0, ship_vel.z) * dt
+	var pad_pos := pad_xf.origin
+	var pad_yaw := _get_pad_world_yaw(pad_xf)
+
+	var lock_alpha := clampf((_state_timer - 2.0) / maxf(STORM_TOUCHDOWN_LOCK_SEC - 2.0, 0.5), 0.0, 1.0)
 	var descent_rate := 3.2 if _landing_height_offset > 3.0 else 1.75
+	if _state_timer >= STORM_TOUCHDOWN_LOCK_SEC:
+		descent_rate = maxf(descent_rate, 2.2)
 	_landing_height_offset = move_toward(_landing_height_offset, 0.0, descent_rate * dt)
 
-	var target_pos := pad_xf.origin + Vector3(0.0, _landing_height_offset, 0.0)
-	global_position = global_position.lerp(target_pos, clampf(dt * 8.5, 0.0, 1.0))
-	var pad_yaw := _get_pad_world_yaw(pad_xf)
-	_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * 4.5, 0.0, 1.0))
-	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.5, 0.0, 1.0))
-	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+	# Full 3D stern lever-arm deck velocity tracking + progressive storm touchdown lock
+	var target_pos := pad_pos + Vector3(0.0, _landing_height_offset, 0.0)
+	var pos_err := target_pos - global_position
+	var close_t := maxf(clampf(1.0 - _landing_height_offset / 2.5, 0.0, 1.0), lock_alpha)
+	var h_gain := lerpf(5.2, 11.0, close_t)
+	var v_gain := lerpf(5.5, 11.5, close_t)
+	var desired_vel := _pad_vel + Vector3(pos_err.x * h_gain, pos_err.y * v_gain, pos_err.z * h_gain)
+	var rel_v := desired_vel - _pad_vel
+	var rel_cap := lerpf(14.0, 22.0, lock_alpha)
+	var rel_len := rel_v.length()
+	if rel_len > rel_cap:
+		desired_vel = _pad_vel + (rel_v / rel_len) * rel_cap
+	_vel = _vel.lerp(desired_vel, clampf(dt * lerpf(9.0, 17.0, close_t), 0.0, 1.0))
+	global_position += _vel * dt
+	if lock_alpha > 0.01:
+		global_position = global_position.lerp(target_pos, clampf(dt * lock_alpha * 14.0, 0.0, 1.0))
+
+	# Anti-sink flight-deck plane Y clamp (never clips through pitching/rolling CSB 8002 stern deck!)
+	var deck_plane_y := _compute_deck_plane_y(pad_xf, global_position)
+	global_position.y = maxf(global_position.y, maxf(pad_pos.y, deck_plane_y) + 0.02)
+
+	# Track stern lever-arm pitch/roll smoothly onto moving flight deck
+	var deck_match := maxf(clampf(1.0 - maxf(global_position.y - pad_pos.y, 0.0) / 3.5, 0.0, 1.0), lock_alpha * 0.85)
+	var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
+	_cur_yaw = lerp_angle(_cur_yaw, pad_yaw, clampf(dt * lerpf(4.8, 9.5, lock_alpha), 0.0, 1.0))
+	_cur_pitch = lerpf(_cur_pitch, clampf(pad_eul.x, -0.35, 0.35) * deck_match, clampf(dt * 8.0, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, clampf(pad_eul.z, -0.40, 0.40) * deck_match, clampf(dt * 8.0, 0.0, 1.0))
 	_apply_airborne_pose()
 
-	if _landing_height_offset <= 0.05:
+	var final_dy := absf(global_position.y - pad_pos.y)
+	var final_hdist := Vector2(global_position.x - pad_pos.x, global_position.z - pad_pos.z).length()
+	var calm_ok := (_landing_height_offset <= 0.05 and final_dy <= 0.18 and final_hdist <= 0.45)
+	var storm_ok := (_state_timer >= STORM_TOUCHDOWN_LOCK_SEC and _landing_height_offset <= 0.08 and final_dy <= 0.45 and final_hdist <= 1.25)
+	var failsafe_ok := (_state_timer >= STORM_TOUCHDOWN_FAILSAFE_SEC and final_hdist <= 4.0)
+	if calm_ok or storm_ok or failsafe_ok:
+		_vel = Vector3.ZERO
 		_snap_to_ship_pad()
 		_set_state("parked")
 		heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 đã hạ cánh an toàn lên sàn đáp chữ H đuôi tàu!")
@@ -714,12 +796,12 @@ func _update_rotors_lights_and_audio(dt: float) -> void:
 		var bp := (0.5 + 0.5 * sin(_anim_t * TAU * 1.5)) if active_lights else 0.0
 		_beacon_mat.emission_energy_multiplier = 0.25 + bp * bp * 4.8
 
-	# Emissive searchlight cone active during patrol, rescue, and approach (brighter at night/rescue!)
+	# Emissive searchlight cone gated strictly on night_factor > 0.25 during patrol, rescue, and approach (0 dynamic lights!)
 	if _searchlight_cone != null:
-		var show_cone := (_state == "patrol" or _state == "rescue_outbound" or _state == "rescue_hover" or _state == "returning")
+		var nf: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
+		var show_cone := (nf > 0.25) and (_state == "patrol" or _state == "rescue_outbound" or _state == "rescue_hover" or _state == "returning")
 		_searchlight_cone.visible = show_cone
 		if show_cone and _searchlight_mat != null:
-			var nf: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
 			var rescue_boost := 0.14 if (_state == "rescue_hover" or _state == "rescue_outbound") else 0.0
 			var a := clampf(0.14 + nf * 0.18 + rescue_boost, 0.12, 0.38)
 			_searchlight_mat.set_shader_parameter("beam_color", Color(0.95, 0.98, 1.0, a))

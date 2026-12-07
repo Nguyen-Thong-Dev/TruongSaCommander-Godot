@@ -594,6 +594,11 @@ var _ico_subtitle: TextureRect = null
 var _lbl_subtitle: Label = null
 var _photo_flash_rect: ColorRect = null
 var _photo_flash_alpha: float = 0.0
+var _bunk_sleep_fade_rect: ColorRect = null
+var _bunk_sleep_phase: int = 0
+var _bunk_sleep_timer: float = 0.0
+var _bunk_sleep_target_hr: float = 6.0
+var _bunk_sleep_toast: String = ""
 var _minigame_hidden: bool = false
 
 # V3.0 Wave 2 — Minimalist Sit & Chill Bar + Chauffeur Mode HUD (Safe-Area & Zero Overlap!)
@@ -763,6 +768,9 @@ func _exit_tree() -> void:
 	_active_pet_dog = null
 	_family_btn_row = null
 	_pet_dog_panel = null
+	_bunk_sleep_phase = 0
+	_bunk_sleep_timer = 0.0
+	_bunk_sleep_fade_rect = null
 	_tablet_badge_panel = null
 	_lbl_tablet_badge = null
 	_tr_vbox = null
@@ -1310,6 +1318,14 @@ func _build_ui_tree() -> void:
 	_photo_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_photo_flash_rect.visible = false
 	_toast_layer.add_child(_photo_flash_rect)
+
+	_bunk_sleep_fade_rect = ColorRect.new()
+	_bunk_sleep_fade_rect.name = "BunkSleepFadeOverlay"
+	_bunk_sleep_fade_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bunk_sleep_fade_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	_bunk_sleep_fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bunk_sleep_fade_rect.visible = false
+	_toast_layer.add_child(_bunk_sleep_fade_rect)
 
 	_toast_safe_root = Control.new()
 	_toast_safe_root.name = "ToastSafeRoot"
@@ -2200,7 +2216,7 @@ func _sync_layer_visibility() -> void:
 		_chauffeur_layer.visible = (_hud_mode == "chauffeur") and not hide_chrome
 	if _toast_layer != null:
 		var hide_toast_global := GameState != null and (GameState.title_screen_open or GameState.cinematic_playing)
-		_toast_layer.visible = visible and not hide_toast_global and not _minigame_hidden and not _defense_console_open and not _binoculars_open
+		_toast_layer.visible = (_bunk_sleep_phase > 0) or (visible and not hide_toast_global and not _minigame_hidden and not _defense_console_open and not _binoculars_open)
 
 
 func _on_hud_visibility_changed() -> void:
@@ -2550,6 +2566,34 @@ func trigger_photo_flash() -> void:
 	_photo_flash_rect.visible = true
 
 
+func _start_bunk_sleep_transition(hr: float, tmsg: String) -> void:
+	if _bunk_sleep_fade_rect == null or _bunk_sleep_phase != 0:
+		_commit_bunk_sleep(hr, tmsg)
+		return
+	_bunk_sleep_target_hr = hr
+	_bunk_sleep_toast = tmsg
+	_bunk_sleep_phase = 1
+	_bunk_sleep_timer = 0.0
+	_bunk_sleep_fade_rect.color = Color(0.0, 0.0, 0.0, 0.0)
+	_bunk_sleep_fade_rect.visible = true
+	if _toast_layer != null:
+		_toast_layer.visible = true
+	if AudioManager != null and AudioManager.has_method("play_family_affection_chime"):
+		AudioManager.call("play_family_affection_chime")
+
+
+func _commit_bunk_sleep(hr: float, tmsg: String) -> void:
+	if GameState != null and GameState.has_method("advance_time_with_sleep"):
+		GameState.call("advance_time_with_sleep", hr)
+	elif GameState != null:
+		GameState.set_time_hours(hr)
+	if GameState != null:
+		GameState.set_stamina(100.0)
+	if SaveManager != null:
+		SaveManager.auto_save("sleep")
+	show_toast(tmsg + " (Đã tự động lưu!)", 4.4, "save")
+
+
 func _hide_toast_immediately() -> void:
 	_subtitle_time_left = 0.0
 	_subtitle_enter_t = 1.0
@@ -2843,20 +2887,16 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				var b := _make_btn(str(ch["label"]), Vector2(0, 46), _style_modal_btn, Color(0.94, 0.98, 1.0), "clock", Color(0.55, 0.92, 1.0))
 				b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 				b.pressed.connect(func() -> void:
-					if InteriorManager != null and InteriorManager.current_building_id == "commander_home":
+					var cur_bldg := InteriorManager.current_building_id if InteriorManager != null else ""
+					if cur_bldg == "commander_home":
 						close_modal()
 						sleep_scene_requested.emit(hr, tmsg)
 						return
-					if GameState != null and GameState.has_method("advance_time_with_sleep"):
-						GameState.call("advance_time_with_sleep", hr)
-					elif GameState != null:
-						GameState.set_time_hours(hr)
-					if GameState != null:
-						GameState.set_stamina(100.0)
-					if SaveManager != null:
-						SaveManager.auto_save("sleep")
 					close_modal()
-					show_toast(tmsg + " (Đã tự động lưu!)", 4.4, "save")
+					if cur_bldg == "submarine_interior" or cur_bldg == "hq179_interior" or cur_bldg == "guest_house" or cur_bldg == "marine_barracks" or not cur_bldg.is_empty():
+						_start_bunk_sleep_transition(hr, tmsg)
+					else:
+						_commit_bunk_sleep(hr, tmsg)
 				)
 				_modal_body_vbox.add_child(b)
 		"outfit_picker":
@@ -3256,6 +3296,25 @@ func _process(delta: float) -> void:
 		if _photo_flash_alpha <= 0.001:
 			_photo_flash_rect.visible = false
 
+	if _bunk_sleep_phase > 0 and _bunk_sleep_fade_rect != null:
+		var fade_step := minf(delta, 0.05)
+		_bunk_sleep_timer += fade_step
+		if _bunk_sleep_phase == 1:
+			var a_in := clampf(_bunk_sleep_timer / 0.25, 0.0, 1.0)
+			_bunk_sleep_fade_rect.color.a = a_in
+			if _bunk_sleep_timer >= 0.25:
+				_commit_bunk_sleep(_bunk_sleep_target_hr, _bunk_sleep_toast)
+				_bunk_sleep_phase = 2
+				_bunk_sleep_timer = 0.0
+		elif _bunk_sleep_phase == 2:
+			var a_out := clampf(1.0 - (_bunk_sleep_timer / 0.25), 0.0, 1.0)
+			_bunk_sleep_fade_rect.color.a = a_out
+			if _bunk_sleep_timer >= 0.25:
+				_bunk_sleep_phase = 0
+				_bunk_sleep_timer = 0.0
+				_bunk_sleep_fade_rect.visible = false
+				_update_joystick_visibility()
+
 	if _minimap != null and explore_active:
 		_minimap.pulse_t += delta
 		var cam := get_viewport().get_camera_3d()
@@ -3290,7 +3349,7 @@ func _process(delta: float) -> void:
 
 	if _toast_layer != null:
 		var hide_toast_global := GameState != null and (GameState.title_screen_open or GameState.cinematic_playing)
-		var want_toast_layer := visible and not hide_toast_global and not _minigame_hidden and not _defense_console_open and not _binoculars_open
+		var want_toast_layer := (_bunk_sleep_phase > 0) or (visible and not hide_toast_global and not _minigame_hidden and not _defense_console_open and not _binoculars_open)
 		if _toast_layer.visible != want_toast_layer:
 			_toast_layer.visible = want_toast_layer
 

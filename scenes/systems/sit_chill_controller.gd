@@ -3,7 +3,7 @@ class_name SitChillController
 
 ## V3.0 Wave 2 — Self-Contained Sit & Chill Controller (Metal iOS 60 FPS):
 ## - Detects outdoor stone benches (group "sittable_anchors") & supported indoor ActivitySlots:
-##   commander_home/sit_tea, commander_office/commander_chair, town_cafe/table_1..3
+##   commander_home/sit_tea, commander_home/dining_commander, commander_office/commander_chair
 ## - Smoothly transitions into a Cinematic Chill Orbit Camera (~0.11 rad/s scenic orbit)
 ##   with free touch/mouse drag override (pauses auto-orbit 3.5s then resumes smoothly)
 ## - Regenerates GameState.stamina at +12.0/s (clamped to 100.0)
@@ -65,29 +65,6 @@ const INDOOR_SEAT_CATALOG: Dictionary = {
 			"activity": "read_book",
 			"prop": "clipboard",
 			"status": "Đang ngồi bàn làm việc xem sổ lệnh · Hồi Thể Lực...",
-		},
-	},
-	"town_cafe": {
-		"table_1": {
-			"seat_name": "Bàn Cà Phê Quán Nước",
-			"seat_height": 0.445,
-			"activity": "drink_tea",
-			"prop": "coffee_cup",
-			"status": "Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
-		},
-		"table_2": {
-			"seat_name": "Bàn Cà Phê Quán Nước",
-			"seat_height": 0.445,
-			"activity": "drink_tea",
-			"prop": "coffee_cup",
-			"status": "Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
-		},
-		"table_3": {
-			"seat_name": "Bàn Cà Phê Quán Nước",
-			"seat_height": 0.445,
-			"activity": "drink_tea",
-			"prop": "coffee_cup",
-			"status": "Đang nhâm nhi cà phê đá nghe bà con trò chuyện · Hồi Thể Lực...",
 		},
 	},
 }
@@ -240,24 +217,6 @@ func _find_nearest_outdoor_seat(player_pos: Vector3) -> Dictionary:
 	return best_seat
 
 
-func _find_npc_occupying_seat(seat_pos: Vector3, radius: float = 0.75) -> Node3D:
-	var tree := get_tree()
-	if tree == null:
-		return null
-	var r2 := radius * radius
-	for npc in tree.get_nodes_in_group("island_npcs"):
-		if npc == null or not is_instance_valid(npc) or not (npc is Node3D):
-			continue
-		if not bool(npc.get("_staged_indoors")):
-			continue
-		var n3 := npc as Node3D
-		var dx := n3.global_position.x - seat_pos.x
-		var dz := n3.global_position.z - seat_pos.z
-		if (dx * dx + dz * dz) < r2:
-			return n3
-	return null
-
-
 func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 	if InteriorManager == null or not InteriorManager.is_in_interior():
 		return {}
@@ -272,8 +231,6 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 	var slots: Array = room.call("get_activity_slots")
 	var best_free_seat: Dictionary = {}
 	var best_free_d2 := INF
-	var best_occ_seat: Dictionary = {}
-	var best_occ_d2 := INF
 	var max_r2 := DETECT_HORIZ_RADIUS * DETECT_HORIZ_RADIUS
 
 	var seen_slots: Dictionary = {}
@@ -302,13 +259,12 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 		var dx := player_pos.x - seat_pos.x
 		var dz := player_pos.z - seat_pos.z
 		var d2 := dx * dx + dz * dz
-		if d2 <= max_r2:
+		if d2 <= max_r2 and d2 < best_free_d2:
 			var slot_h := float(entry.get("seat_height", float(spec["seat_height"])))
 			if slot_h <= 0.05:
 				slot_h = float(spec["seat_height"])
 			var seat_name := str(spec["seat_name"])
 			var prompt_txt := str(spec.get("prompt", "[E] Ngồi Nghỉ / Tận Hưởng (%s)" % seat_name))
-			var occ_npc := _find_npc_occupying_seat(seat_pos, 0.75) if bid == "town_cafe" else null
 			var cand := {
 				"node": marker,
 				"building_id": bid,
@@ -333,14 +289,8 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 				cand["cam_arm"] = float(spec["cam_arm"])
 			if spec.has("cam_pivot_offset"):
 				cand["cam_pivot_offset"] = spec["cam_pivot_offset"]
-			if occ_npc == null:
-				if d2 < best_free_d2:
-					best_free_d2 = d2
-					best_free_seat = cand
-			else:
-				if d2 < best_occ_d2:
-					best_occ_d2 = d2
-					best_occ_seat = cand
+			best_free_d2 = d2
+			best_free_seat = cand
 
 	# Fallback for catalog indoor seats that define room-local pos/rot_y directly
 	for sname_k in allowed_slots.keys():
@@ -385,7 +335,7 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 				cand_fb["cam_pivot_offset"] = spec_fb["cam_pivot_offset"]
 			best_free_d2 = d2_f
 			best_free_seat = cand_fb
-	return best_free_seat if not best_free_seat.is_empty() else best_occ_seat
+	return best_free_seat
 
 
 func sit_on_anchor(seat_data: Dictionary) -> bool:
@@ -419,15 +369,6 @@ func sit_on_anchor(seat_data: Dictionary) -> bool:
 			_blend_start_xform = _prev_camera.global_transform
 		else:
 			_blend_start_xform = Transform3D(Basis(Vector3.UP, seat_yaw), seat_pos + Vector3(0.0, 1.5, 0.0))
-
-	if is_indoor and str(seat_data.get("building_id", "")) == "town_cafe":
-		# If a resident is seated at this cafe stool (< 0.75m), politely invite them to the opposite stool!
-		var occ_npc := _find_npc_occupying_seat(seat_pos, 0.75)
-		if occ_npc != null:
-			var opp_pos := seat_pos + Vector3(0.0, 0.0, -1.36)
-			occ_npc.global_position = opp_pos
-			occ_npc.rotation.y = PI
-			occ_npc.set("_indoor_slot_yaw", PI)
 
 	if _player.has_method("enter_sit_chill"):
 		_player.call("enter_sit_chill", seat_pos, seat_yaw, seat_height, activity, prop_id)
@@ -532,7 +473,7 @@ func _compute_safe_stand_pos() -> Vector3:
 	var right := Vector3(cos(seat_yaw), 0.0, -sin(seat_yaw)).normalized()
 
 	# Primary candidate is ALWAYS exact +0.75m directly in front of the seat along facing direction!
-	# Secondary candidates only activate if a desk/table collider sits directly ahead (e.g., commander_office / town_cafe).
+	# Secondary candidates only activate if a desk/table collider sits directly ahead (e.g., commander_office).
 	var candidates: Array[Vector3] = [
 		seat_pos + fwd * STAND_UP_FORWARD_OFFSET,
 		seat_pos + fwd * 0.62,

@@ -101,6 +101,8 @@ var _touch_gas_pedal: float = 0.0
 var _touch_brake_pedal: float = 0.0
 var _orbit_yaw: float = 0.0
 var _orbit_pitch: float = -0.18
+var _cabin_look_yaw: float = 0.0
+var _cabin_look_pitch: float = -0.04
 var _cam_idle_timer: float = 0.0
 var _cam_follow_yaw: float = BERTH_YAW
 var _rmb_looking: bool = false
@@ -1102,8 +1104,9 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	var p := next_xz
 	var collided := false
 
-	# 1. Keep clear of Truong Sa dry island & shallow tetrapod armor rim (t < 1.115)
-	if _ocean_physics != null:
+	# 1. Keep clear of Truong Sa dry island & shallow tetrapod armor rim (t < 1.115; preserve dredged SW Fishing Lock basin!)
+	var in_lock := p.x >= -278.0 and p.x <= -155.0 and p.y >= -115.5 and p.y <= -49.0
+	if _ocean_physics != null and not in_lock:
 		var island_t: float = _ocean_physics.get_normalized_island_t(p.x, p.y)
 		if island_t < 1.115:
 			var island_c: Vector2 = _ocean_physics.ISLAND_CENTER
@@ -1139,8 +1142,14 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, -113.5, -13.4, -51.5, -28.5)
 	p = _push_out_rect(p, -20.4, -6.0, -40.0, -21.5)
 	p = _push_out_rect(p, -32.5, -15.5, -112.0, -45.0)
-	# SW Fishing Lock Breakwaters [-285..-148, -138..-42]
-	p = _push_out_rect(p, -295.0, -141.0, -142.0, -34.0)
+	# [M1] SW Fishing Lock 7-piece split breakwaters & quays (26m West mouth open at x=-285, z in [-88.5..-67.5]!)
+	p = _push_out_rect(p, -281.5, -242.5, -141.5, -124.5)
+	p = _push_out_rect(p, -293.5, -276.5, -141.5, -88.5)
+	p = _push_out_rect(p, -293.5, -276.5, -67.5, -45.5)
+	p = _push_out_rect(p, -293.5, -139.5, -50.5, -33.5)
+	p = _push_out_rect(p, -156.5, -139.5, -120.5, -45.5)
+	p = _push_out_rect(p, -247.5, -145.5, -140.5, -115.5)
+	p = _push_out_rect(p, -214.8, -205.2, -118.0, -72.5)
 
 	# 2b. Keep clear of all 6 Offshore Islands (oval shorelines + 14m shallow reef margin, zero-alloc const table!)
 	for isl: Vector4 in SAT_ISLAND_ELLIPSES:
@@ -1190,11 +1199,28 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 		collided = true
 	var psv_xz := _get_psv_xz()
 	if is_finite(psv_xz.x):
+		# Capsule push-out for 62.0m x 13.5m PSV hull (seg_half=24.25m, half_beam=6.75m + 2.4m CQ-01 margin = 9.15m)
+		var psv_fwd := Vector2(0.0, -1.0)
+		if _cached_psv != null and is_instance_valid(_cached_psv):
+			var psv_b := -_cached_psv.global_transform.basis.z
+			var pf2 := Vector2(psv_b.x, psv_b.z)
+			if pf2.length_squared() > 1e-6:
+				psv_fwd = pf2.normalized()
 		var psv_rel := p - psv_xz
-		var psv_dist := psv_rel.length()
-		if psv_dist < 22.0:
-			var psv_n := (psv_rel / psv_dist) if psv_dist > 0.001 else Vector2(-1.0, 0.0)
-			p = psv_xz + psv_n * 22.0
+		var psv_proj := clampf(psv_rel.dot(psv_fwd), -24.25, 24.25)
+		var psv_closest := psv_xz + psv_fwd * psv_proj
+		var psv_diff := p - psv_closest
+		var psv_dist := psv_diff.length()
+		if psv_dist < 9.15:
+			var psv_n := (psv_diff / psv_dist) if psv_dist > 0.001 else Vector2(-psv_fwd.y, psv_fwd.x)
+			p = psv_closest + psv_n * 9.20
+			collided = true
+
+	# Shared ship-to-ship collision avoidance via OceanPhysics Contract #1
+	if _ocean_physics != null and _ocean_physics.has_method("push_out_other_ships"):
+		var ship_p: Vector2 = _ocean_physics.push_out_other_ships("cq_boat", p, 2.2)
+		if ship_p.distance_squared_to(p) > 0.0001:
+			p = ship_p
 			collided = true
 
 	# 4. Soft outer world boundary (Wave 2 small-craft 5200m archipelago radius)
@@ -1422,7 +1448,10 @@ func _update_cameras(delta: float) -> void:
 		if absf(kb_cam) > 0.01:
 			_cam_idle_timer = 0.0
 			is_user_looking = true
-			_orbit_yaw = wrapf(_orbit_yaw - kb_cam * 2.0 * delta, -PI, PI)
+			if _camera_mode == 1:
+				_cabin_look_yaw = clampf(_cabin_look_yaw - kb_cam * 2.0 * delta, -1.35, 1.35)
+			else:
+				_orbit_yaw = wrapf(_orbit_yaw - kb_cam * 2.0 * delta, -PI, PI)
 	if is_user_looking or _camera_mode != 0:
 		_cam_idle_timer = 0.0
 	elif _is_controlling:
@@ -1437,6 +1466,9 @@ func _update_cameras(delta: float) -> void:
 	var yaw_lag := angle_difference(_yaw, _cam_follow_yaw)
 	_chase_pivot.rotation.y = wrapf(yaw_lag + _orbit_yaw, -PI, PI)
 	_chase_pivot.rotation.x = clampf(_orbit_pitch, -0.58, 0.28)
+	# [L3] Apply interactive look yaw/pitch directly to Cabin View camera when _camera_mode == 1
+	if _cabin_cam != null and is_instance_valid(_cabin_cam):
+		_cabin_cam.rotation = Vector3(_cabin_look_pitch, _cabin_look_yaw, 0.0)
 
 
 # ==============================================================================
@@ -1499,6 +1531,8 @@ func enter_vehicle(player: Node3D) -> void:
 	_touch_brake_pedal = 0.0
 	_orbit_yaw = 0.0
 	_orbit_pitch = -0.18
+	_cabin_look_yaw = 0.0
+	_cabin_look_pitch = -0.04
 	_cam_idle_timer = 0.0
 	_cam_follow_yaw = _yaw
 	if _hull_collider != null:
@@ -1528,6 +1562,13 @@ func exit_vehicle() -> Vector3:
 
 	var disembark_pos := _find_smart_disembark_position()
 	if _last_exit_was_overboard:
+		# [H2] Immediately brake overboard exit speed <= 2.0 m/s so CQ-01 stays beside swimming Commander!
+		_speed_mps = clampf(_speed_mps, -2.0, 2.0)
+		if _hydro != null:
+			_hydro.surge_mps = _speed_mps
+			_hydro.sway_mps = 0.0
+			_hydro.yaw_rate = 0.0
+			_hydro.world_vel_xz = Vector2(-sin(_yaw), -cos(_yaw)) * _speed_mps
 		if exiting_player != null and is_instance_valid(exiting_player) and exiting_player.has_method("prepare_overboard_swim"):
 			exiting_player.call("prepare_overboard_swim")
 		boat_announcement.emit("[Xuồng CQ-01] Thủ Trưởng nhảy xuống biển bơi tự do! Bơi lại gần xuồng và nhấn [E] để leo lên xuồng.")
@@ -1567,6 +1608,14 @@ func _find_smart_disembark_position() -> Vector3:
 		return Vector3(clampf(pos2.x, 18.0, 122.0), 3.05, -2.0)
 	if _dist_to_rect(pos2, 126.0, 250.0, -10.0, 6.0) < 22.0:
 		return Vector3(clampf(pos2.x, 130.0, 244.0), 3.05, -2.0)
+	# [M1] Zone B Heavy Technical Apron [250..354, -14..14] (clears Maintenance Hangar [268..314, -13.5..4.5]!)
+	if _dist_to_rect(pos2, 250.0, 354.0, -14.0, 14.0) < 22.0:
+		var zb_x := clampf(pos2.x, 254.0, 350.0)
+		if pos2.y < -12.0:
+			if zb_x > 265.0 and zb_x < 317.0:
+				zb_x = 262.0 if zb_x < 291.0 else 320.0
+			return Vector3(zb_x, 3.05, -9.0)
+		return Vector3(zb_x, 3.05, 9.5)
 	if _dist_to_rect(pos2, 142.0, 158.0, 6.0, 100.0) < 22.0:
 		return Vector3(150.0, 3.05, clampf(pos2.y, 12.0, 94.0))
 	if _dist_to_rect(pos2, 210.0, 226.0, 6.0, 108.0) < 22.0:
@@ -1621,8 +1670,12 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 	_touch_move = move_vec.limit_length(1.0)
 	if look_delta.length_squared() > 0.0001:
 		_cam_idle_timer = 0.0
-		_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * 0.0055, -PI, PI)
-		_orbit_pitch = clampf(_orbit_pitch - look_delta.y * 0.0045, -0.58, 0.28)
+		if _camera_mode == 1:
+			_cabin_look_yaw = clampf(_cabin_look_yaw - look_delta.x * 0.0048, -1.35, 1.35)
+			_cabin_look_pitch = clampf(_cabin_look_pitch - look_delta.y * 0.0040, -0.48, 0.42)
+		else:
+			_orbit_yaw = wrapf(_orbit_yaw - look_delta.x * 0.0055, -PI, PI)
+			_orbit_pitch = clampf(_orbit_pitch - look_delta.y * 0.0045, -0.58, 0.28)
 
 
 func set_touch_pedal(gas: float, brake: float) -> void:

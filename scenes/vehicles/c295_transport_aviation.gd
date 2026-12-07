@@ -89,7 +89,8 @@ const MAINLAND_ARC_PTS: Array[Vector3] = [
 	Vector3(-1250.0, 115.0, -326.0),
 ]
 
-const HOLD_ORBIT_CENTER := Vector3(-1560.0, 118.0, -646.0)
+const HOLD_ORBIT_ALT_Y: float = 120.0
+const HOLD_ORBIT_CENTER := Vector3(-1560.0, 120.0, -646.0)
 const HOLD_ORBIT_RADIUS: float = 320.0
 const PARKED_OBS_CAM_LOCAL := Vector3(13.0, 6.2, -21.0)
 const PARKED_OBS_FOCUS_LOCAL := Vector3(0.0, 3.6, 0.0)
@@ -141,6 +142,7 @@ var _last_afternoon_sortie_day: int = -1
 func _ready() -> void:
 	add_to_group("c295_transport")
 	add_to_group("c295_aircraft")
+	add_to_group("airfield_aircraft")
 	_game_state = get_node_or_null("/root/GameState")
 	_build_aircraft_visuals()
 	_aircraft_root.position = STAND1_POS
@@ -437,8 +439,12 @@ func _process(delta: float) -> void:
 		_push_atc_telemetry()
 
 
+func _is_cinematic_playing() -> bool:
+	return _game_state != null and bool(_game_state.get("cinematic_playing"))
+
+
 func _check_automatic_daily_schedule() -> void:
-	if _game_state == null:
+	if _game_state == null or _is_cinematic_playing():
 		return
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
 		return
@@ -558,6 +564,10 @@ func _tick_close_ramp_start(dt: float) -> void:
 	_cur_yaw = lerp_angle(_cur_yaw, STAND1_YAW, clampf(dt * 3.5, 0.0, 1.0))
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	if _is_cinematic_playing():
+		_phase_t = maxf(_phase_t - dt, 0.0)
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.18, dt * 0.25)
+		return
 	# Spool twin 6-blade PW127G props smoothly as GSE retracts and rear ramp closes
 	var target_rpm := clampf(0.18 + (_phase_t / RAMP_PREP_DURATION_SEC) * 0.50, 0.18, 0.68)
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, target_rpm, dt * 0.32)
@@ -566,6 +576,11 @@ func _tick_close_ramp_start(dt: float) -> void:
 
 
 func _tick_taxi_out_rwy09(dt: float) -> void:
+	if _is_cinematic_playing():
+		_phase_t = maxf(_phase_t - dt, 0.0)
+		_speed = move_toward(_speed, 0.0, dt * 6.5)
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.32, dt * 0.25)
+		return
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.66, dt * 0.30)
 
 	# Sub-stage 0: Smooth 2-stage pushback / power-back clear of Docking Pole, GPU & Stand 1 GSE
@@ -608,6 +623,11 @@ func _tick_taxi_out_rwy09(dt: float) -> void:
 
 
 func _tick_hold_short(dt: float) -> void:
+	if _is_cinematic_playing():
+		_phase_t = maxf(_phase_t - dt, 0.0)
+		_speed = move_toward(_speed, 0.0, dt * 6.5)
+		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.36, dt * 0.25)
+		return
 	# Sub-stage 0: Stop behind East Hold-Short Stop Bar (Z = -311.25) and wait for ATC Runway 09 clearance
 	if _sub_stage == 0:
 		_speed = move_toward(_speed, 0.0, dt * 6.5)
@@ -694,23 +714,23 @@ func _tick_mainland_climb_out(dt: float) -> void:
 	_prop_rpm_norm = 0.96
 	var pos := _aircraft_root.position
 
-	# Holding orbit West of Runway 09 if another aircraft currently occupies Runway 09/27
+	# Holding orbit West of Runway 09 at 120m (45m below C-295 AEW&C 165m holding orbit)
 	if _holding_for_landing:
 		_speed = move_toward(_speed, 68.0, 8.0 * dt)
 		var omega := _speed / HOLD_ORBIT_RADIUS
 		_hold_orbit_angle = wrapf(_hold_orbit_angle + omega * dt, -PI, PI)
 		var tx := HOLD_ORBIT_CENTER.x + cos(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
 		var tz := HOLD_ORBIT_CENTER.z + sin(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
-		var target_h := Vector3(tx, 118.0, tz)
+		var target_h := Vector3(tx, HOLD_ORBIT_ALT_Y, tz)
 		var to_h := target_h - pos
 		var desired_yaw_h := atan2(-to_h.x, -to_h.z)
 		var yaw_err_h := angle_difference(_cur_yaw, desired_yaw_h)
 		_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err_h, -0.58 * dt, 0.58 * dt), -PI, PI)
 		_cur_roll = lerpf(_cur_roll, clampf(yaw_err_h * 0.72, -deg_to_rad(24.0), deg_to_rad(24.0)), clampf(dt * 2.5, 0.0, 1.0))
-		_cur_pitch = lerpf(_cur_pitch, clampf((118.0 - pos.y) * 0.015, -deg_to_rad(7.0), deg_to_rad(7.0)), clampf(dt * 2.5, 0.0, 1.0))
+		_cur_pitch = lerpf(_cur_pitch, clampf((HOLD_ORBIT_ALT_Y - pos.y) * 0.015, -deg_to_rad(7.0), deg_to_rad(7.0)), clampf(dt * 2.5, 0.0, 1.0))
 		var fwd_h := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
 		pos += fwd_h * _speed * dt
-		pos.y = clampf(pos.y, 100.0, 140.0)
+		pos.y = clampf(pos.y, HOLD_ORBIT_ALT_Y - 15.0, HOLD_ORBIT_ALT_Y + 15.0)
 		_aircraft_root.position = pos
 
 		_clearance_retry_t -= dt

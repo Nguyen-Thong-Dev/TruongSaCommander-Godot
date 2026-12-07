@@ -102,8 +102,10 @@ var _sam_handoff_count: int = 0
 var _cached_clock_min: int = -1
 var _cached_clock_str: String = "06:45"
 
-## Pooled lightweight 3D steel-hull intruder vessel (0 idle DC, 1 active DC, 0 lights, cast_shadow OFF!)
+## Pooled lightweight 3D steel-hull intruder vessels (2 pooled meshes sharing 1 ArrayMesh & mat; 0 idle DC, 0 lights, cast_shadow OFF!)
+const SEA_BOGEY_POOL_SIZE: int = 2
 var _sea_bogey_mi: MeshInstance3D = null
+var _sea_bogey_meshes: Array[MeshInstance3D] = []
 var _sea_bogey_mat: StandardMaterial3D = null
 
 
@@ -124,8 +126,10 @@ func _exit_tree() -> void:
 	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
 		if _missile_sim_ref.missile_impacted.is_connected(_on_missile_impacted):
 			_missile_sim_ref.missile_impacted.disconnect(_on_missile_impacted)
-	if _sea_bogey_mi != null and is_instance_valid(_sea_bogey_mi):
-		_sea_bogey_mi.mesh = null
+	for mi: MeshInstance3D in _sea_bogey_meshes:
+		if mi != null and is_instance_valid(mi):
+			mi.mesh = null
+	_sea_bogey_meshes.clear()
 	_sea_bogey_mi = null
 	_sea_bogey_mat = null
 	_game_state = null
@@ -220,9 +224,37 @@ func reset_network() -> void:
 	_organic_cycle_idx = 0
 	_drill_cycle_idx = 0
 	_reset_latest_hq_packet()
-	if _sea_bogey_mi != null and is_instance_valid(_sea_bogey_mi):
-		_sea_bogey_mi.visible = false
+	for mi: MeshInstance3D in _sea_bogey_meshes:
+		if mi != null and is_instance_valid(mi):
+			mi.visible = false
 	_refresh_c4isr_snapshot(0.0)
+
+
+func mark_track_cinematic(track_id: String) -> void:
+	if track_id.is_empty():
+		return
+	var tr := _find_track_by_id(track_id)
+	if not tr.is_empty():
+		tr["is_cinematic"] = true
+
+
+func clear_cinematic_tracks() -> void:
+	var cleared_any := false
+	var reset_hq_pkt := false
+	var latest_tid := str(_latest_hq_packet.get("track_id", ""))
+	for i: int in range(_track_pool.size()):
+		var tr: Dictionary = _track_pool[i]
+		if bool(tr["active"]) and bool(tr.get("is_cinematic", false)):
+			var tid := str(tr["id"])
+			if bool(_latest_hq_packet["has_packet"]) and latest_tid == tid:
+				reset_hq_pkt = true
+			_retire_track_cleanly(tr, false)
+			cleared_any = true
+	if reset_hq_pkt:
+		_reset_latest_hq_packet()
+		_hq_banner_timer = 0.0
+	if cleared_any or reset_hq_pkt:
+		_refresh_c4isr_snapshot(0.0)
 
 
 func _init_preallocated_pools() -> void:
@@ -295,6 +327,7 @@ func _init_preallocated_pools() -> void:
 			"threat_level": 1,
 			"retreating": false,
 			"is_exercise": false,
+			"is_cinematic": false,
 			"hp_ratio": 1.0,
 		}
 		_track_pool.append(slot)
@@ -395,6 +428,7 @@ func _clear_track_slot(tr: Dictionary) -> void:
 	tr["threat_level"] = 1
 	tr["retreating"] = false
 	tr["is_exercise"] = false
+	tr["is_cinematic"] = false
 	tr["hp_ratio"] = 1.0
 
 
@@ -457,9 +491,14 @@ func _tick_dynamic_tracks(dt: float) -> void:
 	var csb_pos := _get_csb8002_xz()
 	var drone_c4_live := bool(_defense_status.get("drone_flying", false)) and str(_defense_status.get("drone_route", "")) == "c4isr"
 	var barge_live := bool(_defense_status.get("barge_floating", false))
-	var show_sea_visual := false
-	var sea_vis_pos := Vector3.ZERO
-	var sea_vis_hdg := 0.0
+	var sea0_active := false
+	var sea0_score: int = -1
+	var sea0_pos := Vector3.ZERO
+	var sea0_hdg := 0.0
+	var sea1_active := false
+	var sea1_score: int = -1
+	var sea1_pos := Vector3.ZERO
+	var sea1_hdg := 0.0
 	var needs_snapshot_refresh := false
 
 	for i: int in range(_track_pool.size()):
@@ -546,11 +585,28 @@ func _tick_dynamic_tracks(dt: float) -> void:
 			_retire_track_cleanly(tr, false)
 			continue
 
-		# Track primary active BOGEY-SEA for pooled 3D steel-hull intruder mesh (hidden when Bastion barge replaces it)
-		if domain == "SEA" and not show_sea_visual and not (assigned_act == "handoff_bastion" and barge_live):
-			show_sea_visual = true
-			sea_vis_pos = pos
-			sea_vis_hdg = float(tr["heading_deg"])
+		# Prioritize highest-threat active (non-retreating) sea bogeys across 2 pooled meshes so a retreating bogey never steals a mesh!
+		if domain == "SEA" and not (assigned_act == "handoff_bastion" and barge_live):
+			var prio_score: int = (1000 if not retreating else 0) + int(tr["threat_level"]) * 100
+			if t_type == TRACK_RIG_INTRUDER and not retreating:
+				prio_score += 50
+			prio_score -= mini(int(rng_m * 0.01), 49)
+			var hdg_now := float(tr["heading_deg"])
+			if not sea0_active or prio_score > sea0_score:
+				if sea0_active:
+					sea1_active = true
+					sea1_score = sea0_score
+					sea1_pos = sea0_pos
+					sea1_hdg = sea0_hdg
+				sea0_active = true
+				sea0_score = prio_score
+				sea0_pos = pos
+				sea0_hdg = hdg_now
+			elif not sea1_active or prio_score > sea1_score:
+				sea1_active = true
+				sea1_score = prio_score
+				sea1_pos = pos
+				sea1_hdg = hdg_now
 
 		# Check CSB 8002 / HQ-179 physical close intercept & live intercept course update on moving sea bogeys
 		if domain == "SEA" and not retreating:
@@ -647,7 +703,7 @@ func _tick_dynamic_tracks(dt: float) -> void:
 					tr["detected_by"] = "HQ-179 5P-20K POLIMENT AESA"
 				_on_track_newly_detected(tr)
 
-	_update_pooled_sea_bogey_visual(show_sea_visual, sea_vis_pos, sea_vis_hdg)
+	_update_pooled_sea_bogey_visuals(sea0_active, sea0_pos, sea0_hdg, sea1_active, sea1_pos, sea1_hdg)
 	if needs_snapshot_refresh:
 		_refresh_c4isr_snapshot(0.0)
 
@@ -778,10 +834,12 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 		rwy_status = _atc_ref.get_runway_status_vi()
 
 	# 5. Keep latest HQ packet live position/range synced with its live track if still active
+	var pkt_track_active := false
 	if bool(_latest_hq_packet["has_packet"]):
 		var p_tid := str(_latest_hq_packet["track_id"])
 		var ptr := _find_track_by_id(p_tid)
 		if not ptr.is_empty():
+			pkt_track_active = bool(ptr["active"]) and not bool(ptr["retreating"])
 			_latest_hq_packet["pos"] = ptr["pos"]
 			_latest_hq_packet["alt_m"] = ptr["alt_m"]
 			_latest_hq_packet["heading_deg"] = ptr["heading_deg"]
@@ -828,7 +886,12 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 	_snapshot["unknown_count"] = unknown_cnt
 	_snapshot["civil_safe_count"] = civil_cnt
 	_snapshot["hq_packets_sent"] = _hq_packets_sent
-	_snapshot["hq_banner_active"] = bool(_latest_hq_packet["has_packet"]) and (_hq_banner_timer > 0.0 or _active_tracks_view.size() > 0)
+	var has_unresolved_hq_pkt := (
+		bool(_latest_hq_packet["has_packet"])
+		and not bool(_latest_hq_packet["resolved"])
+		and pkt_track_active
+	)
+	_snapshot["hq_banner_active"] = has_unresolved_hq_pkt and (_hq_banner_timer > 0.0 or _active_tracks_view.size() > 0)
 	_snapshot["uav_tags_count"] = _uav_tags_count
 
 
@@ -1170,6 +1233,7 @@ func push_intel_packet_to_hq(track_id: String = "", auto_classify_civil: bool = 
 		"ok": true,
 		"packet_id": pkt_id,
 		"track_id": tid,
+		"auto_spawned": auto_spawned,
 		"packet": emit_pkt,
 		"toast": toast,
 	}
@@ -2134,6 +2198,8 @@ func _on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vec
 		if is_air_msl:
 			var sam_lbl := "9M96D" if sys == "9m96d" else "9M96E2"
 			c4isr_announced.emit("[HQ-179 REDUT · C4ISR] ĐÁNH CHẶN THÀNH CÔNG! Tên lửa %s hạ gục %s ở độ cao %.0fm -> Khôi phục vùng trời Trường Sa an toàn!" % [sam_lbl, cs, maxf(impact_pos.y, 0.0)])
+		elif sys == "klub_s":
+			c4isr_announced.emit("[KILO 636 KLUB-S · C4ISR] TRÚNG ĐÍCH! Kilo 636 Klub-S tiêu diệt %s (cột nước 32m) -> Khôi phục vùng biển Trường Sa an toàn!" % cs)
 		elif sys == "kalibr":
 			c4isr_announced.emit("[HQ-179 UKSK · C4ISR] TRÚNG ĐÍCH! Kalibr-NK tiêu diệt %s -> Khôi phục vùng biển Trường Sa an toàn!" % cs)
 		else:
@@ -2559,17 +2625,28 @@ func _build_pooled_sea_bogey_visual() -> void:
 
 	var mesh := st.commit()
 	mesh.surface_set_material(0, _sea_bogey_mat)
-	_sea_bogey_mi = MeshInstance3D.new()
-	_sea_bogey_mi.name = "C4ISRSeaBogeyPooled"
-	_sea_bogey_mi.mesh = mesh
-	_sea_bogey_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_sea_bogey_mi.layers = 1
-	_sea_bogey_mi.visible = false
-	add_child(_sea_bogey_mi)
+	_sea_bogey_meshes.clear()
+	for idx: int in range(SEA_BOGEY_POOL_SIZE):
+		var mi := MeshInstance3D.new()
+		mi.name = "C4ISRSeaBogeyPooled" if idx == 0 else ("C4ISRSeaBogeyPooled_%d" % idx)
+		mi.mesh = mesh
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.layers = 1
+		mi.visible = false
+		add_child(mi)
+		_sea_bogey_meshes.append(mi)
+	_sea_bogey_mi = _sea_bogey_meshes[0] if not _sea_bogey_meshes.is_empty() else null
 
 
 func _update_pooled_sea_bogey_visual(active: bool, pos: Vector3, heading_deg: float) -> void:
-	if _sea_bogey_mi == null or not is_instance_valid(_sea_bogey_mi):
+	_update_pooled_sea_bogey_visuals(active, pos, heading_deg, false, Vector3.ZERO, 0.0)
+
+
+func _update_pooled_sea_bogey_visuals(
+	active0: bool, pos0: Vector3, hdg0: float,
+	active1: bool, pos1: Vector3, hdg1: float
+) -> void:
+	if _sea_bogey_meshes.is_empty():
 		return
 	var hide_indoors := false
 	if (
@@ -2580,17 +2657,25 @@ func _update_pooled_sea_bogey_visual(active: bool, pos: Vector3, heading_deg: fl
 		var bid := str(_interior_mgr.get("current_building_id"))
 		if bid != "uav_ops" and bid != "bastion_ops" and bid != "s400_ops_nw" and bid != "s400_ops_ne" and bid != "commander_home":
 			hide_indoors = true
-	if not active or hide_indoors:
-		if _sea_bogey_mi.visible:
-			_sea_bogey_mi.visible = false
+	_sync_sea_bogey_slot(_sea_bogey_meshes[0], active0 and not hide_indoors, pos0, hdg0)
+	if _sea_bogey_meshes.size() > 1:
+		_sync_sea_bogey_slot(_sea_bogey_meshes[1], active1 and not hide_indoors, pos1, hdg1)
+
+
+func _sync_sea_bogey_slot(mi: MeshInstance3D, show_slot: bool, pos: Vector3, heading_deg: float) -> void:
+	if mi == null or not is_instance_valid(mi):
+		return
+	if not show_slot:
+		if mi.visible:
+			mi.visible = false
 		return
 	var wy := 0.0
 	if _ocean_phys != null and _ocean_phys.has_method("sample_wave_height"):
 		wy = float(_ocean_phys.call("sample_wave_height", pos.x, pos.z))
-	_sea_bogey_mi.global_position = Vector3(pos.x, wy, pos.z)
-	_sea_bogey_mi.rotation = Vector3(0.0, -deg_to_rad(heading_deg), 0.0)
-	if not _sea_bogey_mi.visible:
-		_sea_bogey_mi.visible = true
+	mi.global_position = Vector3(pos.x, wy, pos.z)
+	mi.rotation = Vector3(0.0, -deg_to_rad(heading_deg), 0.0)
+	if not mi.visible:
+		mi.visible = true
 
 
 static func _append_vc_box(st: SurfaceTool, center: Vector3, sz: Vector3, col: Color) -> void:

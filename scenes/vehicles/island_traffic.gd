@@ -20,6 +20,9 @@ const JEEP_YIELD_LATERAL_MAX := 3.6
 const TRUCK_YIELD_AHEAD_MIN := -2.5
 const TRUCK_YIELD_AHEAD_MAX := 14.5
 const TRUCK_YIELD_LATERAL_MAX := 4.2
+const AIRCRAFT_YIELD_AHEAD_MIN := -3.0
+const AIRCRAFT_YIELD_AHEAD_MAX := 18.0
+const AIRCRAFT_YIELD_LATERAL_MAX := 11.0
 const YIELD_CHECK_INTERVAL := 1.0 / 15.0 # 15 Hz traffic yield checks
 const TARGET_CACHE_RETRY_INTERVAL := 1.0
 const NPC_YIELD_HORN_DELAY := 1.2
@@ -646,6 +649,8 @@ func register_yield_vehicle(veh: Node3D) -> void:
 func _classify_vehicle_yield_tier(n3: Node3D) -> int:
 	if n3 == null:
 		return 0
+	if n3.is_in_group("airfield_aircraft") or n3.has_method("get_aircraft_world_pos"):
+		return 3
 	if n3 is KamAZ65224 or n3.name == "KamAZ65224" or n3.name.contains("KamAZ") or n3.name.contains("Kamaz"):
 		return 2
 	if n3 is VehicleBody3D or n3 is CommanderJeep or n3.name == "CommanderJeep":
@@ -665,20 +670,24 @@ func _refresh_yield_targets() -> void:
 	var has_jeep := false
 	var has_kamaz := false
 	var npc_count := 0
-	for grp: String in ["player", "island_npcs", "interactable_vehicles"]:
+	var aircraft_count := 0
+	for grp: String in ["player", "island_npcs", "interactable_vehicles", "airfield_aircraft"]:
 		var is_npc_grp: bool = (grp == "island_npcs")
+		var is_aircraft_grp: bool = (grp == "airfield_aircraft")
 		var nodes := tree.get_nodes_in_group(grp)
 		for n in nodes:
 			if n is Node3D and is_instance_valid(n):
 				var n3 := n as Node3D
 				if _yield_targets.has(n3):
 					continue
-				var veh_tier := _classify_vehicle_yield_tier(n3)
+				var veh_tier := 3 if is_aircraft_grp else _classify_vehicle_yield_tier(n3)
 				if grp == "player":
 					has_player = true
 				elif is_npc_grp:
 					npc_count += 1
-				if veh_tier == 2:
+				if veh_tier == 3:
+					aircraft_count += 1
+				elif veh_tier == 2:
 					has_kamaz = true
 				elif veh_tier == 1:
 					has_jeep = true
@@ -724,7 +733,7 @@ func _refresh_yield_targets() -> void:
 				_yield_target_is_jeep.append(2)
 
 	if has_player and has_jeep and npc_count > 0:
-		if has_kamaz or _target_refresh_retries >= 6:
+		if (has_kamaz and aircraft_count > 0) or _target_refresh_retries >= 6:
 			_targets_cached = true
 		else:
 			_target_refresh_retries += 1
@@ -753,6 +762,23 @@ func _should_yield_ahead(pf: PathFollow3D, half_len: float, half_width: float) -
 		if target == null or not is_instance_valid(target):
 			continue
 		var veh_tier := int(_yield_target_is_jeep[i]) if i < is_jeep_size else 0
+		if veh_tier == 3:
+			# Yield cleanly to every parked or taxiing airfield aircraft (CASA-212, C-295M, C-295 AEW&C)
+			var apos: Vector3 = target.call("get_aircraft_world_pos") as Vector3 if target.has_method("get_aircraft_world_pos") else target.global_position
+			if not apos.is_finite():
+				continue
+			var adiff := apos - v_pos
+			if absf(adiff.y) > 5.0:
+				continue
+			adiff.y = 0.0
+			var a_ahead := adiff.dot(fwd)
+			var a_bumper := a_ahead - half_len
+			if a_bumper >= AIRCRAFT_YIELD_AHEAD_MIN and a_bumper <= AIRCRAFT_YIELD_AHEAD_MAX:
+				var a_lat := absf(adiff.dot(right))
+				if a_lat <= AIRCRAFT_YIELD_LATERAL_MAX:
+					hit_other = true
+					break
+			continue
 		if veh_tier > 0:
 			# Always yield to all VehicleBody3D nodes (CommanderJeep & KamAZ65224) even if hidden during interior visit!
 			var jpos := target.global_position

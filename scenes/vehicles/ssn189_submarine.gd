@@ -263,6 +263,7 @@ func _ready() -> void:
 	_build_cameras()
 	_set_moored_at_berth(true)
 	_sync_transform_and_wake(0.016)
+	_sync_ocean_ship_footprint()
 
 
 func _build_hull_and_subsystems() -> void:
@@ -393,6 +394,8 @@ void fragment() {
 
 
 func _exit_tree() -> void:
+	if _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
+		_ocean_physics.unregister_ship_footprint("kilo636")
 	_is_controlling = false
 	_is_walking_interior = false
 	if _rmb_looking:
@@ -734,9 +737,11 @@ func _physics_process(delta: float) -> void:
 		_rmb_looking = false
 		GameState.release_mouse_capture()
 
-	# Cast off mooring ropes & retract gangway the instant player engages propulsion or dive!
+	# [H7] Cast off mooring ropes & retract gangway ONLY on intentional player throttle/dive (clamp idle-moored _target_depth = 0.0!)
 	if _is_moored_at_berth and not autopilot_mission:
-		if absf(throttle) > 0.02 or _target_depth > 0.5:
+		if not _is_controlling and not _is_walking_interior:
+			_target_depth = 0.0
+		if absf(throttle) > 0.02 or (_is_controlling and _target_depth > 0.5):
 			_set_moored_at_berth(false)
 			submarine_announcement.emit("Tháo dây neo & thu cầu lên tàu — Kilo 636 HQ-182 Hà Nội rời cầu cảng!")
 
@@ -747,6 +752,7 @@ func _physics_process(delta: float) -> void:
 
 	_step_ballast_and_propulsion(delta, throttle)
 	_sync_transform_and_wake(delta)
+	_sync_ocean_ship_footprint()
 	_update_subsystems(delta, throttle)
 	_update_weapons(delta)
 	_update_cameras(delta)
@@ -1099,34 +1105,51 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 			var push_n := norm_e / el
 			p = Vector2(isl.x + push_n.x * isl.z, isl.y + push_n.y * isl.w)
 
-	# 3. Keep clear of DK1/15 offshore pilings (radius 48m around (1555, 1315))
-	var dk_rel := p - DK1_CENTER
-	var dk_dist := dk_rel.length()
-	if dk_dist < 48.0 and dk_dist > 0.001:
-		p = DK1_CENTER + (dk_rel / dk_dist) * 48.0
-
-	# 3b. Keep clear of Oil Rig Dai Hung-TS pilings using 3 hull stations (-30, 0, +30m, r=46.0m -> zero bow clip!),
-	# FSO Truong Sa-01 (r=66.0m), SPM Buoy (r=20.0m), and dynamic PSV supply vessel (r=34.0m)
+	# 3. [C17] Upgrade Pier 1, DK1/15, Oil Rig, SPM, FSO & Ship-to-Ship obstacle push-out to 3 hull stations [-30, 0, +30]
+	# Eliminates 7m DK1 piling & 50m FSO hull bow penetration and prevents Pier 1 concrete bow clipping!
 	var fwd_sub := Vector2(-sin(_yaw), -cos(_yaw))
+	var check_ships := (not _is_moored_at_berth) and (_current_depth < 12.0) and (_ocean_physics != null and _ocean_physics.has_method("push_out_other_ships"))
 	for si in range(3):
 		var st_off := fwd_sub * (float(si - 1) * 30.0)
+		# Main Naval Pier 1 [10..126, -10..6] with 7.5m station margin (BERTH_POS z=16.5 stays 3.0m clear!)
 		var st_p := p + st_off
+		var pier1_pushed := _push_out_rect(st_p, 4.5, 131.5, -15.5, 13.5)
+		if pier1_pushed.distance_squared_to(st_p) > 0.0001:
+			p += pier1_pushed - st_p
+		# DK1/15 offshore pilings (r = 48.0m across all 3 hull stations -> 0 piling penetration!)
+		st_p = p + st_off
+		var dk_rel := st_p - DK1_CENTER
+		var dk_dist := dk_rel.length()
+		if dk_dist < 48.0:
+			var dk_n := (dk_rel / dk_dist) if dk_dist > 0.001 else Vector2(-1.0, 0.0)
+			p += (DK1_CENTER + dk_n * 48.0) - st_p
+		# Oil Rig Dai Hung-TS pilings (r = 46.0m across all 3 hull stations)
+		st_p = p + st_off
 		var rig_rel := st_p - OIL_RIG_CENTER
 		var rig_dist := rig_rel.length()
 		if rig_dist < 46.0:
 			var rig_n := (rig_rel / rig_dist) if rig_dist > 0.001 else Vector2(-1.0, 0.0)
 			p += (OIL_RIG_CENTER + rig_n * 46.0) - st_p
+		# FSO SPM CALM Buoy (r = 15.5m; 15.5 + 61.0 = 76.5m < 77.62m FSO-SPM dist, 0 overlap!)
 		st_p = p + st_off
 		var spm_rel := st_p - FSO_SPM_CENTER
 		var spm_dist := spm_rel.length()
-		if spm_dist < 20.0:
+		if spm_dist < 15.5:
 			var spm_n := (spm_rel / spm_dist) if spm_dist > 0.001 else Vector2(-1.0, 0.0)
-			p += (FSO_SPM_CENTER + spm_n * 20.0) - st_p
-	var fso_rel := p - FSO_CENTER
-	var fso_dist := fso_rel.length()
-	if fso_dist < 66.0:
-		var fso_n := (fso_rel / fso_dist) if fso_dist > 0.001 else Vector2(-1.0, 0.0)
-		p = FSO_CENTER + fso_n * 66.0
+			p += (FSO_SPM_CENTER + spm_n * 15.5) - st_p
+		# FSO Truong Sa-01 hull (r = 61.0m across all 3 hull stations -> 0 bow penetration & 0 SPM overlap!)
+		st_p = p + st_off
+		var fso_rel := st_p - FSO_CENTER
+		var fso_dist := fso_rel.length()
+		if fso_dist < 61.0:
+			var fso_n := (fso_rel / fso_dist) if fso_dist > 0.001 else Vector2(-1.0, 0.0)
+			p += (FSO_CENTER + fso_n * 61.0) - st_p
+		# Shared ship-to-ship collision avoidance via OceanPhysics Contract #1
+		if check_ships:
+			st_p = p + st_off
+			var ship_pushed: Vector2 = _ocean_physics.push_out_other_ships("kilo636", st_p, HALF_BEAM_M + 0.65)
+			if ship_pushed.distance_squared_to(st_p) > 0.0001:
+				p += ship_pushed - st_p
 	var psv_xz := _get_psv_xz()
 	if is_finite(psv_xz.x):
 		var psv_rel := p - psv_xz
@@ -1154,6 +1177,22 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 			var right2 := Vector2(cos(_yaw), -sin(_yaw))
 			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
 	return p
+
+
+func _sync_ocean_ship_footprint() -> void:
+	if _ocean_physics == null:
+		return
+	if _current_depth >= 12.0:
+		if _ocean_physics.has_method("unregister_ship_footprint"):
+			_ocean_physics.unregister_ship_footprint("kilo636")
+	elif _ocean_physics.has_method("register_ship_footprint"):
+		_ocean_physics.register_ship_footprint(
+			"kilo636",
+			Vector2(global_position.x, global_position.z),
+			Vector2(-sin(_yaw), -cos(_yaw)),
+			36.9,
+			HALF_BEAM_M
+		)
 
 
 func _get_psv_xz() -> Vector2:
@@ -1843,6 +1882,7 @@ func restore_autopilot_state(st: Dictionary) -> void:
 		_set_moored_at_berth(false)
 		_buoyancy_blend = 1.0
 	_sync_transform_and_wake(0.016)
+	_sync_ocean_ship_footprint()
 
 
 func import_save_dict(data: Dictionary) -> void:
@@ -1888,12 +1928,19 @@ func set_target_depth(depth_m: float) -> void:
 	if autopilot_mission:
 		autopilot_mission = false
 		_ap_phase = 0
+	if _is_moored_at_berth and not _is_controlling:
+		_target_depth = 0.0
+		return
 	_target_depth = clampf(depth_m, 0.0, MAX_DEPTH_M)
 	if _target_depth > 0.5 and _is_moored_at_berth:
 		_set_moored_at_berth(false)
 
 
 func set_ai_target_depth(depth_m: float) -> void:
+	# [H7] Keep idle-moored submarine strictly surfaced (_target_depth = 0.0) at Pier 1 until underway!
+	if _is_moored_at_berth and not autopilot_mission and absf(_speed_mps) <= 0.35 and not _use_throttle_override:
+		_target_depth = 0.0
+		return
 	# Store desired tactical depth directly without truncating in shallow harbor water;
 	# _step_ballast_and_propulsion() dynamically enforces real-time seabed clearance each tick ([HIGH-10])
 	_target_depth = clampf(depth_m, 0.0, MAX_DEPTH_M)
@@ -2066,6 +2113,10 @@ func _is_shore_target(target_pos: Vector3, target_id: String = "", target_kind: 
 
 
 func launch_vls() -> void:
+	# [M10] Naval harbor safety interlock: never launch live cruise missiles while tied to Main Pier 1!
+	if _is_moored_at_berth:
+		submarine_announcement.emit("[AN TOÀN QUÂN CẢNG] Kilo 636 HQ-182 đang neo Cầu Cảng 1 — hãy rời bến ra vùng biển thoáng trước khi phóng tên lửa Klub-S!")
+		return
 	# [MEDIUM-9] Klub-S missile launch requires surfaced or periscope depth (<= 22m) so manual launches always score real BDA!
 	if _current_depth > 22.0:
 		submarine_announcement.emit("[Kilo 636] Đang ở độ sâu -%.0fm! Hãy nổi lên độ sâu <= 22m để phóng tên lửa hành trình Klub-S (3M-54E)!" % _current_depth)
@@ -2127,6 +2178,10 @@ func launch_vls() -> void:
 
 
 func launch_torpedo() -> void:
+	# [M10] Naval harbor safety interlock: never launch 533mm torpedoes while tied to Main Pier 1!
+	if _is_moored_at_berth:
+		submarine_announcement.emit("[AN TOÀN QUÂN CẢNG] Kilo 636 HQ-182 đang neo Cầu Cảng 1 — hãy rời bến ra vùng biển thoáng trước khi phóng ngư lôi 533mm!")
+		return
 	var entry := _torp_pool[_torp_next_idx]
 	var slot := _torp_next_idx
 	_torp_next_idx = (_torp_next_idx + 1) % _torp_pool.size()
@@ -2169,7 +2224,7 @@ func launch_torpedo() -> void:
 
 
 func ai_fire_weapon_at(target_pos: Vector3, target_id: String = "", target_kind: String = "") -> bool:
-	if not target_pos.is_finite() or _ai_weapon_cd > 0.0:
+	if _is_moored_at_berth or not target_pos.is_finite() or _ai_weapon_cd > 0.0:
 		return false
 
 	var is_shore := _is_shore_target(target_pos, target_id, target_kind)
@@ -2392,6 +2447,14 @@ func exit_vehicle(force: bool = false) -> Vector3:
 		_ap_route_id = "patrol"
 		_ap_mission_label = "Giữ Vị Trí Nổi"
 		_target_depth = 0.0
+		# [H2] Immediately brake residual surge/sway so Kilo 636 never coasts far away from swimming Commander!
+		_speed_mps = clampf(_speed_mps, -1.8, 1.8)
+		if _hydro != null:
+			_hydro.surge_mps = _speed_mps
+			_hydro.sway_mps = 0.0
+			_hydro.yaw_rate = 0.0
+			var brake_fwd := Vector2(-sin(_yaw), -cos(_yaw))
+			_hydro.world_vel_xz = brake_fwd * _hydro.surge_mps
 		if exiting_player != null and is_instance_valid(exiting_player) and exiting_player.has_method("prepare_overboard_swim"):
 			exiting_player.call("prepare_overboard_swim")
 		submarine_announcement.emit("[HẠM ĐỘI] Thủ Trưởng mở nắp hầm Kilo 636 HQ-182 xuống biển bơi tự do! Bơi lại gần thân tàu và nhấn [E] để leo lên tàu.")
@@ -2403,7 +2466,9 @@ func _find_smart_disembark_position() -> Vector3:
 	var pos2 := Vector2(global_position.x, global_position.z)
 
 	# 1. All 6 Offshore Island Landing Piers / Beaches (< 28m for large vessels, supporting broadside & bow-in approaches!)
-	var bow_xz := pos2 + Vector2(-sin(_yaw), -cos(_yaw)) * 30.0
+	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+	var bow_xz := pos2 + fwd_xz * 30.0
+	var stern_xz := pos2 - fwd_xz * 30.0
 	if _dist_to_rect(pos2, -725.3, -714.7, -1604.1, -1578.1) < 28.0 or pos2.distance_to(SONG_TU_TAY_APPROACH_XZ) < 28.0 or bow_xz.distance_to(SONG_TU_TAY_APPROACH_XZ) < 22.0:
 		return SONG_TU_TAY_PIER_EXIT
 	if _dist_to_rect(pos2, 1314.7, 1325.3, 377.0, 403.0) < 28.0 or pos2.distance_to(SINH_TON_APPROACH_XZ) < 28.0 or bow_xz.distance_to(SINH_TON_APPROACH_XZ) < 22.0:
@@ -2417,8 +2482,9 @@ func _find_smart_disembark_position() -> Vector3:
 	if pos2.distance_to(Vector2(AN_BANG_LANDING_EXIT.x, AN_BANG_LANDING_EXIT.z)) < 28.0 or pos2.distance_to(AN_BANG_APPROACH_XZ) < 28.0 or bow_xz.distance_to(AN_BANG_APPROACH_XZ) < 22.0:
 		return AN_BANG_LANDING_EXIT
 
-	# 2. DK1/15 West Boat Landing (< 22m)
-	if pos2.distance_to(Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)) < 22.0:
+	# 2. DK1/15 West Boat Landing (<= 45m checking center, bow & stern to clear 48m DK1 piling push-out!)
+	var dk1_xz := Vector2(DK1_WEST_LANDING.x, DK1_WEST_LANDING.z)
+	if minf(pos2.distance_to(dk1_xz), minf(bow_xz.distance_to(dk1_xz), stern_xz.distance_to(dk1_xz))) <= 45.0:
 		return DK1_WEST_LANDING
 
 	# 2b. Oil Rig Dai Hung-TS West Boat Landing (< 54m midship or < 42m bow clears 3-station 46m push-out!)

@@ -75,6 +75,87 @@ var wind_dir: Vector2 = Vector2(0.891, 0.454)
 var wind_uv_phase: Vector2 = Vector2.ZERO
 var _base_wind_angle: float = 0.471299
 
+## Shared live ship-to-ship collision footprint registry (Contract #1, zero per-frame alloc on update)
+var _ship_footprints: Dictionary = {}
+
+
+func _exit_tree() -> void:
+	_ship_footprints.clear()
+
+
+## Registers or updates an active vessel's 2D capsule footprint on the XZ sea plane.
+func register_ship_footprint(ship_id: String, center_xz: Vector2, fwd_xz: Vector2, half_len: float, half_beam: float) -> void:
+	if ship_id.is_empty() or not center_xz.is_finite():
+		return
+	var norm_fwd := Vector2(0.0, -1.0)
+	if fwd_xz.is_finite() and fwd_xz.length_squared() > 1e-6:
+		norm_fwd = fwd_xz.normalized()
+	var hl := maxf(half_len, 0.5)
+	var hb := maxf(half_beam, 0.5)
+	if _ship_footprints.has(ship_id):
+		var entry: Dictionary = _ship_footprints[ship_id]
+		entry["center"] = center_xz
+		entry["fwd"] = norm_fwd
+		entry["half_len"] = hl
+		entry["half_beam"] = hb
+	else:
+		_ship_footprints[ship_id] = {
+			"center": center_xz,
+			"fwd": norm_fwd,
+			"half_len": hl,
+			"half_beam": hb,
+		}
+
+
+## Removes a vessel's footprint from the active registry (must be called in vessel _exit_tree()).
+func unregister_ship_footprint(ship_id: String) -> void:
+	if ship_id.is_empty():
+		return
+	_ship_footprints.erase(ship_id)
+
+
+## Resolves capsule/circle separation for a hull station against all other registered active ships.
+func push_out_other_ships(self_id: String, pos_xz: Vector2, self_radius: float) -> Vector2:
+	if _ship_footprints.is_empty() or not pos_xz.is_finite():
+		return pos_xz
+	var p := pos_xz
+	var rad := maxf(self_radius, 0.5)
+	for _pass in range(2):
+		var pushed_any := false
+		for sid_v: Variant in _ship_footprints.keys():
+			var sid := str(sid_v)
+			if sid == self_id:
+				continue
+			var entry: Dictionary = _ship_footprints[sid_v]
+			var oc: Vector2 = entry["center"] as Vector2
+			var fwd: Vector2 = entry["fwd"] as Vector2
+			var hl: float = float(entry["half_len"])
+			var hb: float = float(entry["half_beam"])
+			var min_sep := hb + rad
+			# Fast broadphase rejection before capsule projection
+			var max_reach := hl + rad + 1.0
+			if absf(p.x - oc.x) > max_reach or absf(p.y - oc.y) > max_reach:
+				continue
+			var seg_half := maxf(0.0, hl - hb)
+			var rel := p - oc
+			var proj := clampf(rel.dot(fwd), -seg_half, seg_half)
+			var closest := oc + fwd * proj
+			var diff := p - closest
+			var d_sq := diff.length_squared()
+			if d_sq < min_sep * min_sep:
+				var push_n: Vector2
+				if d_sq > 1e-6:
+					push_n = diff / sqrt(d_sq)
+				else:
+					push_n = Vector2(-fwd.y, fwd.x)
+					if push_n.length_squared() < 1e-6:
+						push_n = Vector2(1.0, 0.0)
+				p = closest + push_n * (min_sep + 0.05)
+				pushed_any = true
+		if not pushed_any:
+			break
+	return p
+
 
 func _ready() -> void:
 	_base_wind_angle = atan2(0.454, 0.891)
@@ -551,11 +632,12 @@ func sample_seabed_depth(wx: float, wz: float) -> float:
 
 		if wx <= -124.0 and wz >= -142.0 and wz <= -18.0:
 			var lk_dx := maxf(maxf(-285.0 - wx, wx - (-148.0)), 0.0)
-			var lk_dz := maxf(maxf(-118.0 - wz, wz - (-42.0)), 0.0)
+			var lk_dz := maxf(maxf(-120.0 - wz, wz - (-42.0)), 0.0)
 			var lk_d2 := lk_dx * lk_dx + lk_dz * lk_dz
 			if lk_d2 < 576.0:
 				var lk_mask := 1.0 - smoothstep(0.0, 22.0, sqrt(lk_d2))
-				var lock_depth := 5.0 + smoothstep(-115.0, -45.0, wz) * 1.2 + micro_u * 0.20
+				# Align SW Fishing Lock dredged seabed depth strictly to 3.6m matching sample_truong_sa_terrain_y()
+				var lock_depth := 3.6
 				depth = lerpf(depth, lock_depth, lk_mask)
 
 	# 4..7. Offshore Satellite Islands, Coral Reef, DK1/15 & Abyssal Trench (all strictly beyond R >= 840m from origin!)
@@ -750,8 +832,7 @@ const OFFSHORE_OBSTACLES_SMALL: Array[Vector4] = [
 	Vector4(3250.0,   2150.0, 130.0, 104.0), # Dao An Bang + 32m
 	Vector4(1555.0,   1305.0,  42.0,  48.0), # DK1/15 Block A+B + ~32m
 	Vector4(220.0,    2620.0,  30.0,  30.0), # Oil Rig Dai Hung-TS R = 30.0m (clamped 34m -> dLand=17.2m < 26m)
-	Vector4(475.0,    2690.0,  14.0,  14.0), # FSO SPM CALM Buoy R = 14.0m
-	Vector4(550.0,    2710.0,  66.0,  66.0), # FSO Truong Sa-01 R = 66.0m
+	Vector4(542.0,    2708.0,  88.0,  70.0), # Combined FSO Truong Sa-01 + SPM CALM Buoy envelope (zero overlap/hawser trap)
 ]
 
 const OFFSHORE_OBSTACLES_LARGE: Array[Vector4] = [
@@ -763,8 +844,7 @@ const OFFSHORE_OBSTACLES_LARGE: Array[Vector4] = [
 	Vector4(3250.0,   2150.0, 158.0, 132.0), # Dao An Bang + 60m
 	Vector4(1555.0,   1305.0,  72.0,  78.0), # DK1/15 Block A+B + ~62m
 	Vector4(220.0,    2620.0,  54.0,  54.0), # Oil Rig Dai Hung-TS R = 54.0m (clamped 58m -> West X=162, dLand=41.2m)
-	Vector4(475.0,    2690.0,  20.0,  20.0), # FSO SPM CALM Buoy R = 20.0m
-	Vector4(550.0,    2710.0,  82.0,  82.0), # FSO Truong Sa-01 R = 82.0m
+	Vector4(544.0,    2708.0, 104.0,  86.0), # Combined FSO Truong Sa-01 + SPM CALM Buoy envelope (zero overlap/hawser trap)
 ]
 
 const LOCK_EXIT_WPS: Array[Vector2] = [
@@ -1050,17 +1130,20 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 	else:
 		route.append(goal_xz)
 
-	# 3. Offshore Tangent Bypass around all 6 Offshore Islands & DK1/15 (2 passes for clean clearance)
+	# 3. Offshore Tangent Bypass around all 6 Offshore Islands, DK1/15, Oil Rig & FSO/SPM (2 passes for clean clearance)
 	var obstacles := _get_offshore_obstacles(small_mode, is_shallow_rhib)
-	for _pass in range(2):
+	for pass_i in range(2):
 		var refined: Array[Vector2] = []
 		var prev := from_xz
 		for nxt in route:
-			var detour := _find_offshore_detour(prev, nxt, obstacles, is_shallow_rhib)
+			var safe_nxt := nxt
+			if pass_i == 1 and not is_marine_point_clear(safe_nxt, small_mode, is_shallow_rhib):
+				safe_nxt = clamp_marine_destination(safe_nxt, small_mode, is_shallow_rhib)
+			var detour := _find_offshore_detour(prev, safe_nxt, obstacles, is_shallow_rhib, small_mode)
 			if detour != Vector2.INF:
 				refined.append(detour)
-			refined.append(nxt)
-			prev = nxt
+			refined.append(safe_nxt)
+			prev = safe_nxt
 		route = refined
 
 	# 4. Deduplicate near-coincident consecutive waypoints
@@ -1110,7 +1193,91 @@ func _polyline_length(start_p: Vector2, mid: Array[Vector2], end_p: Vector2) -> 
 	return total
 
 
-func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Vector4], is_shallow_rhib: bool = false) -> Vector2:
+## Returns true iff `pt` lies in safe navigable water outside all offshore obstacles, Truong Sa island shelf,
+## and solid port/breakwater structures for the requested vessel class.
+func is_marine_point_clear(pt: Vector2, is_small_boat: bool = false, is_shallow_rhib: bool = false) -> bool:
+	if not pt.is_finite():
+		return false
+	var obstacles := _get_offshore_obstacles(is_small_boat, is_shallow_rhib)
+	for obs: Vector4 in obstacles:
+		var dx := (pt.x - obs.x) / maxf(obs.z, 0.1)
+		var dz := (pt.y - obs.y) / maxf(obs.w, 0.1)
+		if dx * dx + dz * dz < 0.985 * 0.985:
+			return false
+	if is_shallow_rhib:
+		if not _is_inside_fishing_lock_basin(pt) and get_normalized_island_t(pt.x, pt.y) < 1.090:
+			return false
+		if _point_in_rect_xz(pt, 7.6, 252.4, -14.8, 8.4):
+			return false
+		if _point_in_rect_xz(pt, 139.6, 174.5, 6.0, 102.5):
+			return false
+		if _point_in_rect_xz(pt, 193.5, 228.5, 6.0, 110.5):
+			return false
+		if _point_in_rect_xz(pt, 247.6, 356.5, -16.5, 16.5):
+			return false
+		if _point_in_rect_xz(pt, 289.5, 316.5, 14.0, 98.5):
+			return false
+		if _point_in_rect_xz(pt, 343.5, 364.5, -16.5, 126.5):
+			return false
+		if _point_in_rect_xz(pt, 319.5, 364.5, 107.5, 126.5):
+			return false
+		if _point_in_rect_xz(pt, 351.6, 404.4, -12.4, 6.4):
+			return false
+		if _point_in_rect_xz(pt, 399.6, 422.4, -12.4, 152.4):
+			return false
+		if _point_in_rect_xz(pt, 3.5, 24.5, -110.5, -7.5):
+			return false
+		if _point_in_rect_xz(pt, -112.4, -14.5, -50.4, -29.6):
+			return false
+		if _point_in_rect_xz(pt, -19.3, -7.1, -38.9, -22.6):
+			return false
+		if _point_in_rect_xz(pt, -76.4, -35.6, -58.4, -47.0):
+			return false
+		if _point_in_rect_xz(pt, -31.4, -16.6, -110.4, -46.0):
+			return false
+		if _point_in_rect_xz(pt, -281.5, -242.5, -141.5, -124.5):
+			return false
+		if _point_in_rect_xz(pt, -293.5, -276.5, -141.5, -88.5):
+			return false
+		if _point_in_rect_xz(pt, -293.5, -276.5, -67.5, -45.5):
+			return false
+		if _point_in_rect_xz(pt, -293.5, -139.5, -50.5, -33.5):
+			return false
+		if _point_in_rect_xz(pt, -156.5, -139.5, -120.5, -45.5):
+			return false
+		if _point_in_rect_xz(pt, -247.5, -145.5, -140.5, -115.5):
+			return false
+		if _point_in_rect_xz(pt, -214.8, -205.2, -118.0, -72.5):
+			return false
+		if _point_in_rect_xz(pt, -726.8, -713.2, -1604.5, -1577.2):
+			return false
+		if _point_in_rect_xz(pt, 1313.2, 1326.8, 376.5, 404.2):
+			return false
+		if _point_in_rect_xz(pt, -1356.8, -1343.2, -239.0, -211.5):
+			return false
+		return true
+
+	# Small-boat North-of-Pier CQ Cove stays navigable while still respecting dry island shoreline
+	var in_north_cove := is_small_boat and pt.x >= 18.0 and pt.x <= 402.0 and pt.y >= -95.0 and pt.y <= -12.0
+	if in_north_cove:
+		return get_normalized_island_t(pt.x, pt.y) >= 1.095
+	var min_t := 1.12 if is_small_boat else 1.16
+	if get_normalized_island_t(pt.x, pt.y) < min_t:
+		return false
+	var pad := 12.0 if is_small_boat else 22.0
+	var port_max_x := 424.0 if is_small_boat else 442.0
+	if _point_in_rect_xz(pt, 4.0 - pad, port_max_x + pad, -16.0 - pad, 152.0 + pad):
+		return false
+	if _point_in_rect_xz(pt, -296.0 - pad, 24.0 + pad, -142.0 - pad, -16.0 + pad):
+		return false
+	return true
+
+
+static func _point_in_rect_xz(p: Vector2, x0: float, x1: float, z0: float, z1: float) -> bool:
+	return p.x > x0 and p.x < x1 and p.y > z0 and p.y < z1
+
+
+func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Vector4], is_shallow_rhib: bool = false, is_small_boat: bool = false) -> Vector2:
 	var ab := b - a
 	var ab_len_sq := ab.length_squared()
 	if ab_len_sq < 4.0:
@@ -1131,5 +1298,15 @@ func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Vector4], is
 			var perp := Vector2(-ab.y, ab.x).normalized()
 			if rel.length() > 1.0 and rel.dot(perp) < 0.0:
 				perp = -perp
-			return oc + perp * (r_max + clear_pad)
+			# Validate detour candidate against ALL obstacles and Truong Sa complex before accepting
+			var base_r := r_max + clear_pad
+			for step_i in range(3):
+				var try_r := base_r + float(step_i) * 36.0
+				var cand_pos := oc + perp * try_r
+				if is_marine_point_clear(cand_pos, is_small_boat, is_shallow_rhib):
+					return cand_pos
+				var cand_neg := oc - perp * try_r
+				if is_marine_point_clear(cand_neg, is_small_boat, is_shallow_rhib):
+					return cand_neg
+			return clamp_marine_destination(oc + perp * base_r, is_small_boat, is_shallow_rhib)
 	return Vector2.INF

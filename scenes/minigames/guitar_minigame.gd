@@ -1338,7 +1338,7 @@ func _update_player_guitar_pose(dt: float) -> void:
 	var beat_phase := (_song_time / BEAT_SEC) * TAU
 	_guitar_anim_time += dt * (1.35 + _strum_burst * 4.4)
 	var blend_a := clampf(dt * 14.0, 0.0, 1.0)
-	_apply_seated_guitar_pose(_player_rig, beat_phase, blend_a, _strum_burst, _active_fret_chord)
+	_apply_seated_guitar_pose(_player_rig, beat_phase, blend_a, _strum_burst, _active_fret_chord, dt)
 
 
 func _apply_seated_guitar_pose(
@@ -1346,14 +1346,15 @@ func _apply_seated_guitar_pose(
 	beat_phase: float,
 	blend_a: float,
 	strum_burst: float,
-	fret_chord: int
+	fret_chord: int,
+	dt: float = -1.0
 ) -> void:
 	if rig.is_empty():
 		return
 	var gaze_yaw := sin(beat_phase * 0.25) * 0.16
 	var gaze_pitch := -0.05 + sin(beat_phase) * 0.045
 	# Base sculpted guitar cradle & upper-body performance pose from HumanoidRigHelper
-	HumanoidRigHelper.apply_pose(rig, "play_guitar", _guitar_anim_time, 1.0, blend_a, 0.0, gaze_yaw, gaze_pitch)
+	HumanoidRigHelper.apply_pose(rig, "play_guitar", _guitar_anim_time, 1.0, blend_a, 0.0, gaze_yaw, gaze_pitch, 0.0, 0.46, dt)
 
 	var skel := rig.get("skeleton", null) as Skeleton3D
 	if skel == null:
@@ -1449,13 +1450,13 @@ func _update_audience_animation(dt: float) -> void:
 		var sway_t := beat_rad * 0.5 + po
 		if should_stand:
 			# Standing ovation: joyfully waving & clapping in rhythm!
-			HumanoidRigHelper.apply_pose(rig, "wave", sway_t * 0.45, 1.0, blend_a, 0.0, sin(sway_t) * 0.12, 0.14)
+			HumanoidRigHelper.apply_pose(rig, "wave", sway_t * 0.45, 1.0, blend_a, 0.0, sin(sway_t) * 0.12, 0.14, 0.0, 0.46, dt)
 		elif _hype_pct >= 42.0 or _audience_cheer_burst > 0.25:
 			# Warm enthusiastic seated swaying & lively clapping gestures
-			HumanoidRigHelper.apply_pose(rig, "sit_talk", sway_t * 0.85, 1.0, blend_a, 0.0, sin(sway_t) * 0.14, 0.12, 0.0, 0.47)
+			HumanoidRigHelper.apply_pose(rig, "sit_talk", sway_t * 0.85, 1.0, blend_a, 0.0, sin(sway_t) * 0.14, 0.12, 0.0, 0.47, dt)
 		else:
 			# Cozy attentive seated swaying on the 88 BPM pulse
-			HumanoidRigHelper.apply_pose(rig, "sit_chair", sway_t * 0.65, 1.0, blend_a, 0.0, sin(sway_t) * 0.12, 0.10, 0.0, 0.47)
+			HumanoidRigHelper.apply_pose(rig, "sit_chair", sway_t * 0.65, 1.0, blend_a, 0.0, sin(sway_t) * 0.12, 0.10, 0.0, 0.47, dt)
 
 
 func _update_stage_camera_and_lighting(dt: float) -> void:

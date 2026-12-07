@@ -1070,7 +1070,11 @@ func _desired_spring_length() -> float:
 	if _binoculars_active or not is_third_person:
 		return 0.0
 	if InteriorManager.is_indoors:
-		return 0.0 if InteriorManager.current_building_id == "submarine_interior" else 1.35
+		if InteriorManager.current_building_id == "submarine_interior":
+			return 0.0
+		if InteriorManager.current_building_id == "hq179_interior":
+			return 0.95
+		return 1.35
 	return tpp_arm_length
 
 

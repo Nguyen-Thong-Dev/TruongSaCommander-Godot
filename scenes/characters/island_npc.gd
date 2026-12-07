@@ -31,6 +31,20 @@ const NPC_SOFT_SEP_DIST: float = 1.08
 const INDOOR_WALK_SPEED: float = 1.05
 const INDOOR_CHAT_DIST_SQ: float = 2.2 * 2.2
 const BRIGADE_WEST_GATE_PODIUM := Vector3(151.05, 2.78, -198.35)
+const OUTDOOR_CANTEEN_CENTER := Vector3(-218.5, 2.52, -198.0)
+const OUTDOOR_CANTEEN_STAND_FALLBACK := Vector3(-223.4, 2.52, -193.4)
+const OUTDOOR_CANTEEN_SEATS: Array[Dictionary] = [
+	{"pos": Vector3(-221.82, 2.52, -200.10), "yaw": PI * 0.50},
+	{"pos": Vector3(-222.70, 2.52, -199.28), "yaw": PI * 0.28},
+	{"pos": Vector3(-221.82, 2.52, -195.80), "yaw": PI * 0.50},
+	{"pos": Vector3(-222.70, 2.52, -196.62), "yaw": PI * 0.72},
+	{"pos": Vector3(-218.90, 2.52, -196.62), "yaw": PI * 0.68},
+	{"pos": Vector3(-218.90, 2.52, -194.98), "yaw": PI * 0.32},
+	{"pos": Vector3(-215.10, 2.52, -196.62), "yaw": PI * 0.68},
+	{"pos": Vector3(-215.10, 2.52, -194.98), "yaw": PI * 0.32},
+	{"pos": Vector3(-222.70, 2.52, -200.92), "yaw": PI * 0.70},
+	{"pos": Vector3(-218.02, 2.52, -195.80), "yaw": PI * 0.50},
+]
 
 const INDOOR_FAMILY_CHAT_LINES: PackedStringArray = [
 	"Nước trà vừa pha thơm lắm, ngồi xuống nghỉ tay chút đi!",
@@ -513,6 +527,92 @@ func _is_exact_podium_post(pos: Vector3) -> bool:
 	if npc_id == "hq_guard_1" or npc_id == "hq_guard_2":
 		return true
 	return pos.distance_squared_to(BRIGADE_WEST_GATE_PODIUM) < 0.25
+
+
+func _is_outdoor_canteen_seat(pos: Vector3) -> bool:
+	var dx := pos.x - OUTDOOR_CANTEEN_CENTER.x
+	var dz := pos.z - OUTDOOR_CANTEEN_CENTER.z
+	return (dx * dx + dz * dz) <= 10.0 * 10.0
+
+
+func _try_yield_occupied_canteen_seat() -> bool:
+	if _player_ref == null or not is_instance_valid(_player_ref) or InteriorManager.is_inside_interior:
+		return false
+	if not _is_outdoor_canteen_seat(goal_pos):
+		return false
+	if not bool(_player_ref.get("is_sitting_chill")):
+		return false
+	var ppos := _player_ref.global_position
+	if absf(ppos.y - goal_pos.y) >= 1.8:
+		return false
+	var pdx := ppos.x - goal_pos.x
+	var pdz := ppos.z - goal_pos.z
+	if pdx * pdx + pdz * pdz > 0.85 * 0.85:
+		return false
+
+	# Commander is sitting within 0.85m of our scheduled canteen seat -> yield cleanly to nearest adjacent open seat!
+	var best_idx := -1
+	var best_d2 := 1e12
+	for s_idx in range(OUTDOOR_CANTEEN_SEATS.size()):
+		var seat_dict: Dictionary = OUTDOOR_CANTEEN_SEATS[s_idx]
+		var spos: Vector3 = seat_dict["pos"] as Vector3
+		var spx := spos.x - ppos.x
+		var spz := spos.z - ppos.z
+		if spx * spx + spz * spz < 1.15 * 1.15:
+			continue
+		var occupied := false
+		for pi in range(_peer_npcs.size()):
+			var peer := _peer_npcs[pi]
+			if peer == self or peer == null or not is_instance_valid(peer):
+				continue
+			if peer._staged_indoors or peer._indoor_state != 0:
+				continue
+			var n_dx := peer.global_position.x - spos.x
+			var n_dz := peer.global_position.z - spos.z
+			if n_dx * n_dx + n_dz * n_dz < 0.78 * 0.78:
+				occupied = true
+				break
+			if peer.goal_mode == "outdoor_spot" and peer._current_slot_is_seated:
+				var g_dx := peer.goal_pos.x - spos.x
+				var g_dz := peer.goal_pos.z - spos.z
+				if g_dx * g_dx + g_dz * g_dz < 0.78 * 0.78:
+					occupied = true
+					break
+		if occupied:
+			continue
+		var adx := spos.x - goal_pos.x
+		var adz := spos.z - goal_pos.z
+		var ad2 := adx * adx + adz * adz
+		if ad2 < best_d2:
+			best_d2 = ad2
+			best_idx = s_idx
+
+	if best_idx >= 0:
+		var chosen: Dictionary = OUTDOOR_CANTEEN_SEATS[best_idx]
+		var cpos: Vector3 = chosen["pos"] as Vector3
+		var cyaw: float = float(chosen["yaw"])
+		goal_pos = cpos
+		goal_yaw = cyaw
+		_saved_outdoor_pos = cpos
+		_saved_outdoor_yaw = cyaw
+		_current_slot_is_seated = true
+		_current_seat_height = 0.46
+	else:
+		var stand_pos := _snap_to_navmesh(OUTDOOR_CANTEEN_STAND_FALLBACK)
+		goal_pos = stand_pos
+		goal_yaw = atan2(-(OUTDOOR_CANTEEN_CENTER.x - stand_pos.x), -(OUTDOOR_CANTEEN_CENTER.z - stand_pos.z))
+		_saved_outdoor_pos = goal_pos
+		_saved_outdoor_yaw = goal_yaw
+		goal_activity = "idle"
+		goal_alt_activity = "patrol_talk"
+		_current_slot_is_seated = false
+		_current_seat_height = 0.46
+
+	_is_phys_stationary = false
+	_using_micro_subtarget = false
+	if _nav_agent != null:
+		_nav_agent.target_position = goal_pos
+	return true
 
 
 func on_weather_changed(weather_name: String, immediate: bool = false) -> void:
@@ -1334,6 +1434,10 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 	if goal_mode != "offshore" and goal_building_id != "submarine_interior" and not (goal_mode == "outdoor_spot" and _is_exact_exercise_station(goal_activity)) and not is_outdoor_seat and not is_podium_post:
 		goal_pos = _snap_to_navmesh(goal_pos)
 
+	if not _staged_indoors and is_outdoor_seat:
+		if _try_yield_occupied_canteen_seat():
+			is_outdoor_seat = _current_slot_is_seated
+
 	if not _staged_indoors:
 		_current_slot_is_seated = is_outdoor_seat
 		_current_seat_height = goal_seat_h if is_outdoor_seat else 0.46
@@ -1773,10 +1877,10 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 	var used_fallback_slot := false
 	var same_slot_count := 0
 
-	# 1. Exact preferred slot name match (prefer unclaimed so 2 NPCs never sit in the same chair!)
+	# 1. Exact preferred slot name match (prefer unclaimed so 2 NPCs never sit or sleep in the same slot!)
 	for entry in activity_slots:
 		if str(entry.get("name", "")) == goal_slot_name:
-			if not _is_indoor_slot_claimed(goal_slot_name) or goal_activity == "sleep_lie":
+			if not _is_indoor_slot_claimed(goal_slot_name):
 				chosen_slot = entry
 			break
 
@@ -2424,10 +2528,6 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 			if npc_id == "fam_daughter":
 				return sname == "armchair" or sname == "sofa_kid" or sname == "dining_daughter"
 			return sname == "armchair" or sname == "sofa_kid"
-		"town_cafe":
-			if npc_id == "cafe_owner":
-				return sname == "barista" or sname == "serve_table_1" or sname == "serve_table_3" or sname == "counter_chat"
-			return sname.begins_with("table_") or sname == "counter_chat"
 		"medical_clinic":
 			if faction_group == "medical":
 				if npc_id == "med_doc" or npc_id == "med_doc_2":
@@ -2496,12 +2596,7 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 	var prop := "none"
 	var alt_prop := "none"
 
-	if slot_name == "serve_table_1" or slot_name == "serve_table_3":
-		act = "talk_pair"
-		alt_act = "idle"
-		prop = "tea_cup"
-		alt_prop = "tea_cup"
-	elif slot_name == "bookcase_browse" or slot_name == "bookshelf_browse" or slot_name == "showcase_view":
+	if slot_name == "bookcase_browse" or slot_name == "bookshelf_browse" or slot_name == "showcase_view":
 		act = "patrol_talk"
 		alt_act = "idle"
 		prop = "open_book"
@@ -2607,7 +2702,7 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		alt_act = "idle"
 		prop = "tea_cup"
 		alt_prop = "clipboard"
-	elif slot_name == "tea_table_stand" or slot_name == "lounge_stand" or slot_name == "counter_chat" or slot_name == "window_observe" or slot_name == "desk_log":
+	elif slot_name == "tea_table_stand" or slot_name == "lounge_stand" or slot_name == "window_observe" or slot_name == "desk_log":
 		act = "idle"
 		alt_act = "patrol_talk"
 		prop = "tea_cup" if slot_name == "tea_table_stand" else ("clipboard" if is_military else "none")
@@ -2624,11 +2719,6 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 				alt_act = "patrol_talk"
 				prop = "clipboard"
 				alt_prop = "clipboard"
-			"barista":
-				act = "cook_stir_2hand"
-				alt_act = "talk_pair"
-				prop = "tea_cup"
-				alt_prop = "tea_cup"
 			"postal_sort":
 				act = "sort_mail"
 				alt_act = "patrol_talk"
@@ -2731,8 +2821,6 @@ func _get_room_clearance_local_pos() -> Vector3:
 			return Vector3(0.0, 0.0, 0.30)
 		"guest_house":
 			return Vector3(0.0, 0.0, 0.80)
-		"town_cafe":
-			return Vector3(0.0, 0.0, 0.50)
 		"medical_clinic":
 			return Vector3(0.0, 0.0, 0.35)
 		"seafood_house":
@@ -3527,6 +3615,15 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 					rotation.y = lerp_angle(rotation.y, atan2(py_dx, py_dz), clampf(delta * 5.5, 0.0, 1.0))
 					return
 
+	if is_exact_seat and dist_t <= 2.4:
+		if _try_yield_occupied_canteen_seat():
+			target_now = goal_pos
+			dx_t = target_now.x - global_position.x
+			dz_t = target_now.z - global_position.z
+			dist_t = sqrt(dx_t * dx_t + dz_t * dz_t)
+			is_exact_seat = _current_slot_is_seated
+			arrive_r = 1.05 if (is_exact_exercise or is_exact_seat or is_exact_podium) else (0.55 if (not shelter_override and goal_mode == "outdoor_loop") else 0.85)
+
 	if dist_t <= arrive_r:
 		_moving_speed = 0.0
 		_cached_horiz_vel = Vector2.ZERO
@@ -3864,9 +3961,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		target_prop = "none"
 	elif _staged_indoors and _moving_speed > 0.15:
 		target_anim = "walk"
-		if npc_id == "cafe_owner" and (_indoor_target_slot_name == "serve_table_1" or _indoor_target_slot_name == "serve_table_3"):
-			target_prop = "tea_cup"
-		elif base_prop == "clipboard" or base_prop == "book" or base_prop == "fish_tray" or base_prop == "stethoscope" or base_prop == "tea_cup":
+		if base_prop == "clipboard" or base_prop == "book" or base_prop == "fish_tray" or base_prop == "stethoscope" or base_prop == "tea_cup":
 			target_prop = base_prop
 		else:
 			target_prop = "none"
