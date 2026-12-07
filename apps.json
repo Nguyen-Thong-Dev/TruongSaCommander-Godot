@@ -21,12 +21,20 @@
       "tintColor": "#0ea5e9",
       "category": "games",
       "screenshots": [],
-      "version": "8.4.0",
-      "versionDate": "2026-12-07T13:44:35Z",
-      "versionDescription": "Bản dựng tự động v8.4.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
-      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v8.4.0/TruongSaCommander-8.4.0.ipa",
-      "size": 46272999,
+      "version": "8.4.1",
+      "versionDate": "2026-12-07T15:53:40Z",
+      "versionDescription": "Bản dựng tự động v8.4.1 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
+      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v8.4.1/TruongSaCommander-8.4.1.ipa",
+      "size": 46316858,
       "versions": [
+        {
+          "version": "8.4.1",
+          "date": "2026-12-07T15:53:40Z",
+          "localizedDescription": "Bản dựng tự động v8.4.1 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
+          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v8.4.1/TruongSaCommander-8.4.1.ipa",
+          "size": 46316858,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "8.4.0",
           "date": "2026-12-07T13:44:35Z",
