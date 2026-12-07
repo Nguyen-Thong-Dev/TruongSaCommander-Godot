@@ -1120,7 +1120,7 @@ func _setup_camera_environment_and_lights() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.06
 	env.tonemap_white = 6.0
-	env.glow_enabled = true
+	env.glow_enabled = false
 	env.glow_normalized = true
 	env.glow_intensity = 0.28
 	env.glow_bloom = 0.05

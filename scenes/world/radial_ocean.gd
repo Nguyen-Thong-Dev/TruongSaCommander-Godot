@@ -16,9 +16,13 @@ var _shader_fast: Shader = null
 var _using_fast_shader: bool = false
 var _ocean_normal_tex: Texture2D = null
 var _foam_tex: Texture2D = null
+var _hull_cutout_active: float = 0.0
+var _hull_cutout_pose: Vector4 = Vector4(433.0, 65.0, 0.0, 1.0)
+var _hull_cutout_box: Vector4 = Vector4(5.4, 34.0, 44.0, -14.0)
 
 
 func _ready() -> void:
+	add_to_group("radial_ocean")
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	extra_cull_margin = 160.0
 	mesh = _build_radial_grid_mesh()
@@ -49,6 +53,26 @@ func sync_satellite_island_masks() -> void:
 	_ocean_mat.set_shader_parameter("u_sat_islands", OceanPhysics.SAT_ISLAND_MASKS)
 
 
+func set_hull_cutout(
+	active: bool,
+	world_xz: Vector2 = Vector2.ZERO,
+	fwd_xz: Vector2 = Vector2(0.0, 1.0),
+	half_w: float = 5.4,
+	fwd_len: float = 34.0,
+	aft_len: float = 44.0,
+	depress_y: float = -14.0
+) -> void:
+	_hull_cutout_active = 1.0 if active else 0.0
+	if active:
+		var f := fwd_xz.normalized() if fwd_xz.length_squared() > 1e-6 else Vector2(0.0, 1.0)
+		_hull_cutout_pose = Vector4(world_xz.x, world_xz.y, f.x, f.y)
+		_hull_cutout_box = Vector4(half_w, fwd_len, aft_len, depress_y)
+	if _ocean_mat != null:
+		_ocean_mat.set_shader_parameter("u_hull_cutout_active", _hull_cutout_active)
+		_ocean_mat.set_shader_parameter("u_hull_cutout_pose", _hull_cutout_pose)
+		_ocean_mat.set_shader_parameter("u_hull_cutout_box", _hull_cutout_box)
+
+
 func sync_shader_variant() -> void:
 	if _ocean_mat == null:
 		return
@@ -59,6 +83,9 @@ func sync_shader_variant() -> void:
 	_ocean_mat.shader = _shader_fast if _using_fast_shader else _shader_full
 	_ocean_mat.set_shader_parameter("u_ocean_normal", _ocean_normal_tex)
 	_ocean_mat.set_shader_parameter("u_foam_tex", _foam_tex)
+	_ocean_mat.set_shader_parameter("u_hull_cutout_active", _hull_cutout_active)
+	_ocean_mat.set_shader_parameter("u_hull_cutout_pose", _hull_cutout_pose)
+	_ocean_mat.set_shader_parameter("u_hull_cutout_box", _hull_cutout_box)
 	sync_satellite_island_masks()
 	_sync_uniforms()
 
@@ -101,6 +128,9 @@ func _sync_uniforms() -> void:
 	_ocean_mat.set_shader_parameter("u_aux_dir", GameState.aux_dir)
 	_ocean_mat.set_shader_parameter("u_aux_speed", GameState.aux_speed)
 	_ocean_mat.set_shader_parameter("u_battery_saver", 1.0 if GameState.ocean_battery_saver else 0.0)
+	_ocean_mat.set_shader_parameter("u_hull_cutout_active", _hull_cutout_active)
+	_ocean_mat.set_shader_parameter("u_hull_cutout_pose", _hull_cutout_pose)
+	_ocean_mat.set_shader_parameter("u_hull_cutout_box", _hull_cutout_box)
 
 
 func _build_radial_grid_mesh() -> ArrayMesh:

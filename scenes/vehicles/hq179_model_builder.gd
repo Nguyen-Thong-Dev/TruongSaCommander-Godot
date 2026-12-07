@@ -602,7 +602,7 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 		"hangar_door_out_stbd": Vector3( 3.95, 5.40, 48.00),
 		"hangar_door_in_port": Vector3(-3.85, 5.40, 46.50),
 		"hangar_door_in_stbd": Vector3( 3.85, 5.40, 46.50),
-		"interior_hatch_hangar": Vector3(0.0, 5.40, 34.60),
+		"interior_hatch_hangar": Vector3(2.60, 5.40, 34.60),
 		"interior_hatch_bridge": Vector3(0.0, 12.60, -6.70),
 		"interior_hatch": Vector3(6.35, 5.40, -6.00),
 	}
@@ -648,6 +648,7 @@ static func build_hq179_vessel(parent: Node3D) -> Dictionary:
 		"stairs": stairs,
 		"interact_points": interact_points,
 		"occluder": occluder,
+		"occluder_node": occluder,
 	}
 
 
@@ -1153,14 +1154,12 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 				var out_hint := Vector3(side_sign, -0.35 if ri <= 1 else (0.15 if ri == 5 else 0.0), 0.0)
 				_st_quad_outward(st, p00, p10, p11, p01, col, out_hint)
 
-		# Close Main Deck top strip from centerline to sheer (keeping VLS recesses & bow flare crisp!)
+		# Close Main Deck top strip from exterior wall margin to sheer (leaves enclosed Deck 01 cavity open for S4/S5 stairs!)
 		for si: int in range(n_st - 1):
 			var d0_out := _station_point(stations[si],     6, side_sign)
 			var d1_out := _station_point(stations[si + 1], 6, side_sign)
-			var d0_in := Vector3(0.0, d0_out.y, d0_out.z)
-			var d1_in := Vector3(0.0, d1_out.y, d1_out.z)
 			var dcol := c_helideck if d0_out.z >= 47.0 else c_deck
-			_st_quad_outward(st, d0_in, d1_in, d1_out, d0_out, dcol, Vector3.UP)
+			_emit_main_deck_strip_with_openings(st, d0_out, d1_out, side_sign, dcol)
 
 	# Transom Stern Plate (+67.50) closing all rows cleanly
 	var st_last: Array = stations[n_st - 1]
@@ -1221,11 +1220,22 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 	# --------------------------------------------------------------------------
 	# D. FORWARD STEALTH SUPERSTRUCTURE, HOLLOW PANORAMIC BRIDGE, 2-FLIGHT STAIRS & 01-LEVEL GALLERIES
 	# --------------------------------------------------------------------------
-	# Main lower superstructure stealth block (Y = 5.40..12.60, z = -15.4..+10.6, sloping tumblehome sides!)
-	# Ends cleanly at z = +10.60 so Port Boat-Bay Observation Balcony forward entry (z = 10.70..11.95) is 100% open!
-	_build_stealth_frustum(st, Vector3(0.0, 5.40, -2.40), Vector2(11.40, 26.00), Vector2(9.90, 24.00), 7.20, c_grey, c_grey_hi)
+	# Main lower superstructure stealth block (Y = 5.40..12.60, z = -15.40..+10.60, sloping tumblehome sides!)
+	# Ends cleanly at z = +10.60 so Port Boat-Bay Observation Balcony forward entry (z = 10.70..11.95) is 100% open.
+	# Starboard (+X) face is split cleanly around Portal 2 doorway (Z in [-6.60..-5.40], Y in [5.40..7.50])
+	# and Captain's Cabin Porthole (Z in [-11.80..-9.80], Y in [6.65..7.55]). Top face opens S1 stairwell inside
+	# Mast Pedestal footprint (X in [-1.20..+1.20], Z in [-5.45..+1.50]), Aft (+Z) opens buried Deck 01 passage,
+	# and buried bottom (-Y) face is omitted so S4/S5 stair sightlines remain 100% clear!
+	_build_fwd_superstructure_with_cutouts(st, c_grey, c_grey_hi, c_grey_sh, c_mullion, c_deck, c_warn_yellow)
 	# Forward sloped stealth glacis shielding base of bridge (z = -15.70..-12.50, Y = 5.40..9.20)
-	_build_stealth_frustum(st, Vector3(0.0, 5.40, -14.10), Vector2(11.10, 3.20), Vector2(9.80, 2.00), 3.80, c_grey_hi, c_grey)
+	# Buried aft (+Z), full top (+Y) and bottom (-Y) faces omitted so neither Deck 01 Captain's Wardroom
+	# nor Deck 02 CIC (Z = -13.80) is ever intruded upon; only the narrow exterior top ledge is emitted below!
+	_build_stealth_frustum_shell(st, Vector3(0.0, 5.40, -14.10), Vector2(11.10, 3.20), Vector2(9.80, 2.00), 3.80, c_grey_hi, c_grey, false, true, true, true, false, false)
+	# Narrow exterior glacis top ledge at Y = 9.20 strictly forward of superstructure -Z skin (Z in [-15.10..-14.85])
+	_st_quad_outward(st,
+		Vector3(-4.90, 9.20, -14.85), Vector3(-4.90, 9.20, -15.10),
+		Vector3( 4.90, 9.20, -15.10), Vector3( 4.90, 9.20, -14.85),
+		c_grey_hi, Vector3.UP)
 
 	# THIN HOLLOW BRIDGE COAMING WALLS (Y = 12.60..13.55) — NEVER fills interior floor!
 	# Front reverse-raked coaming wall (x in [-4.88..+4.88], outer z = -12.14 -> -12.28, inner z = -11.96)
@@ -1302,8 +1312,27 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 
 	# Bridge roof canopy overhanging forward for reverse-raked stealth glass (Y = 15.18..15.68)
 	_build_stealth_frustum(st, Vector3(0.0, 15.18, -9.20), Vector2(10.30, 7.00), Vector2(9.50, 6.40), 0.50, c_grey_hi, c_deck)
-	# Aft bridge enclosure wall (z = -6.10, Y = 12.60..15.30) separating bridge from pyramidal mast base
-	_st_box(st, Vector3(0.0, 13.95, -6.10), Vector3(9.60, 2.70, 0.36), c_grey_sh)
+	# Portal 1: Split Aft Bridge Enclosure Wall (Z = -6.10, Y = 12.60..15.30, X in [-4.80..+4.80])
+	# Wall cut edges sit 2cm outside the dark-steel tunnel lining (0 Z-fighting!) leaving clean 1.30m x 2.15m doorway
+	# at X in [-0.65..+0.65], Y in [12.60..14.75] into Mast Pedestal!
+	_st_box(st, Vector3(-2.735, 13.95, -6.10), Vector3(4.13, 2.70, 0.36), c_grey_sh)
+	_st_box(st, Vector3( 2.735, 13.95, -6.10), Vector3(4.13, 2.70, 0.36), c_grey_sh)
+	_st_box(st, Vector3( 0.000, 15.035, -6.10), Vector3(1.34, 0.53, 0.36), c_grey_sh)
+	# Portal 1 Covered Steel Doorway Tunnel bridging Aft Bridge Wall (Z = -6.26) into Sloped Mast Pedestal (Z = -4.94)
+	# Floor stops cleanly at Z = -5.45 so Stairway S1 descending from Z = -5.40 into Deck 02 CIC is 100% clear!
+	_st_box(st, Vector3( 0.00, 12.625, -5.865), Vector3(1.48, 0.05, 0.83), c_deck)
+	_st_box(st, Vector3( 0.00, 12.668, -6.24),  Vector3(1.28, 0.014, 0.10), c_warn_yellow)
+	_st_box(st, Vector3( 0.00, 14.805, -5.60),  Vector3(1.48, 0.11, 1.32), c_grey_sh)
+	_st_box(st, Vector3(-0.70, 13.675, -5.60),  Vector3(0.10, 2.15, 1.32), c_mullion)
+	_st_box(st, Vector3( 0.70, 13.675, -5.60),  Vector3(0.10, 2.15, 1.32), c_mullion)
+	# Seal 0.46m step-down void beneath Stair S1 top steps (Y in [12.14..12.60], Z in [-5.45..-4.94]) + front riser apron
+	_st_box(st, Vector3(-0.70, 12.37,  -5.18),  Vector3(0.10, 0.46, 0.48), c_mullion)
+	_st_box(st, Vector3( 0.70, 12.37,  -5.18),  Vector3(0.10, 0.46, 0.48), c_mullion)
+	_st_box(st, Vector3( 0.00, 12.37,  -5.46),  Vector3(1.48, 0.46, 0.08), c_mullion)
+	# Crisp Bridge-side steel doorway trim framing X in [-0.65..+0.65], Y in [12.60..14.75] (strictly forward of -6.28)
+	_st_box(st, Vector3(-0.695, 13.675, -6.305), Vector3(0.09, 2.15, 0.05), c_mullion)
+	_st_box(st, Vector3( 0.695, 13.675, -6.305), Vector3(0.09, 2.15, 0.05), c_mullion)
+	_st_box(st, Vector3( 0.000, 14.795, -6.305), Vector3(1.48, 0.09, 0.05), c_mullion)
 	# Reverse-raked forward windshield mullions (center x = 0 REMOVED -> wide 3.70m unobstructed panoramic bow view!)
 	var mullion_xs: Array[float] = [-4.85, -3.45, -1.85, 1.85, 3.45, 4.85]
 	for mx: float in mullion_xs:
@@ -1430,8 +1459,11 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 	# --------------------------------------------------------------------------
 	# E. ICONIC PROJECT 22350 INTEGRATED PYRAMIDAL RADAR MAST (5P-20K POLIMENT AESA!)
 	# --------------------------------------------------------------------------
-	# Base pedestal rising from superstructure deck Y = 12.60 up to Y = 15.80 (z = -5.6..+4.6)
-	_build_stealth_frustum(st, Vector3(0.0, 12.60, -0.50), Vector2(8.60, 10.00), Vector2(7.30, 8.40), 3.20, c_grey, c_grey_hi)
+	# Base pedestal rising from superstructure deck Y = 12.60 up to Y = 15.80 (z = -5.50..+4.50)
+	# Front (-Z) face split cleanly around Portal 1 doorway (X in [-0.65..+0.65], Y in [12.60..14.75]) and
+	# buried bottom (-Y) face omitted so Bridge <-> Deck 02 CIC Stairway S1 is 100% open!
+	_build_stealth_frustum_shell(st, Vector3(0.0, 12.60, -0.50), Vector2(8.60, 10.00), Vector2(7.30, 8.40), 3.20, c_grey, c_grey_hi, true, true, false, true, true, false)
+	_emit_frustum_z_face_with_opening(st, 12.60, 15.80, -5.50, -4.70, -4.30, 4.30, -3.65, 3.65, -0.65, 0.65, 12.60, 14.75, c_grey, Vector3(0.0, 0.25, -1.0))
 	# Main faceted tapered stealth pyramid tower rising from Y = 15.80 to Y = 29.85!
 	_build_stealth_frustum(st, Vector3(0.0, 15.80, -0.50), Vector2(7.00, 7.60), Vector2(4.20, 4.50), 8.20, c_grey_hi, c_grey)
 	_build_stealth_frustum(st, Vector3(0.0, 24.00, -0.50), Vector2(4.10, 4.40), Vector2(2.35, 2.45), 5.85, c_grey, c_grey_hi)
@@ -1466,9 +1498,13 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 	# --------------------------------------------------------------------------
 	# Midship stealth hull superstructure block (z = +10.6..+21.4, Y = 5.40..11.46, leaving Port Boat Bay & Balcony OPEN!)
 	# Starboard side runs solid to x = +5.75; Port side steps INWARD to x = -3.05 leaving recessed Boat-Bay Balcony x in [-4.60..-3.05]!
-	_build_stealth_frustum(st, Vector3(1.35, 5.40, 16.00), Vector2(8.80, 10.80), Vector2(7.80, 10.20), 6.06, c_grey, c_grey_hi)
-	# Seamless inboard superstructure spine closeout between fwd superstructure & midship block (leaves Port Balcony entry OPEN!)
-	_st_box(st, Vector3(0.95, 8.43, 10.45), Vector3(7.90, 6.06, 1.80), c_grey)
+	# Buried internal Deck 01 passage faces (-Z/+Z within X in [-2.50..+4.65], Y in [5.40..9.00]) and bottom (-Y) opened seamlessly!
+	_build_stealth_frustum_shell(st, Vector3(1.35, 5.40, 16.00), Vector2(8.80, 10.80), Vector2(7.80, 10.20), 6.06, c_grey, c_grey_hi, false, true, false, true, true, false)
+	_emit_frustum_z_face_with_opening(st, 5.40, 11.46, 10.60, 10.90, -3.05, 5.75, -2.55, 5.25, -2.50, 4.65, 5.40, 9.00, c_grey, Vector3(0.0, 0.15, -1.0))
+	_emit_frustum_z_face_with_opening(st, 5.40, 11.46, 21.40, 21.10, -3.05, 5.75, -2.55, 5.25, -2.50, 4.65, 5.40, 9.00, c_grey, Vector3(0.0, 0.15,  1.0))
+	# Seamless inboard superstructure spine closeouts at Z = +10.45 & Z = +21.40 (hollow U-shells, 1.5cm below roof -> 0 Z-fight & 0 internal blocking!)
+	_build_spine_closeout_shell(st, Vector3(0.95, 8.422, 10.45), Vector3(7.90, 6.045, 1.80), c_grey, c_grey_hi)
+	_build_spine_closeout_shell(st, Vector3(0.95, 8.422, 21.40), Vector3(7.90, 6.045, 0.90), c_grey, c_grey_hi)
 	# Flush Boat Bay floor (Y = 5.40) + full-span overhead ceiling slab (x = -7.25..-2.95, Y = 9.36..9.92) covering Boat Bay & Balcony
 	_st_box(st, Vector3(-5.20, 5.36, 16.00), Vector3(4.30, 0.08, 10.80), c_deck)
 	_st_box(st, Vector3(-5.10, 9.64, 16.00), Vector3(4.30, 0.56, 10.80), c_grey_hi)
@@ -1485,7 +1521,11 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 	_st_box(st, Vector3(-3.16, 6.48, 16.00), Vector3(0.24, 0.62, 0.52), c_mullion)
 	_st_box(st, Vector3(-3.26, 6.48, 16.00), Vector3(0.05, 0.48, 0.40), c_vls_frame)
 	# Midship aft block behind boat bay (starts cleanly at z = +21.40 -> +32.80, Y = 5.40..11.46)
-	_build_stealth_frustum(st, Vector3(0.0, 5.40, 27.10), Vector2(11.40, 11.40), Vector2(10.00, 10.80), 6.06, c_grey, c_grey_hi)
+	# Front (-Z) opens buried Sickbay->Berthing passage (X in [-2.50..+4.65], Y in [5.40..9.00], Port Boat Bay aft wall stays solid!);
+	# Aft (+Z) opens Portal 3 Hangar doorway (X in [+1.95..+3.25], Y in [5.40..7.55]); buried bottom (-Y) omitted!
+	_build_stealth_frustum_shell(st, Vector3(0.0, 5.40, 27.10), Vector2(11.40, 11.40), Vector2(10.00, 10.80), 6.06, c_grey, c_grey_hi, false, true, false, true, true, false)
+	_emit_frustum_z_face_with_opening(st, 5.40, 11.46, 21.40, 21.70, -5.70, 5.70, -5.00, 5.00, -2.50, 4.65, 5.40, 9.00, c_grey, Vector3(0.0, 0.15, -1.0))
+	_emit_frustum_z_face_with_opening(st, 5.40, 11.46, 32.80, 32.50, -5.70, 5.70, -5.00, 5.00,  1.95, 3.25, 5.40, 7.55, c_grey, Vector3(0.0, 0.15,  1.0))
 
 	# Sloped Stealth Exhaust Funnel Casing & Aft Secondary Pyramidal Mast (z = +13.5..+25.5)
 	_build_stealth_frustum(st, Vector3(0.0, 11.45, 16.20), Vector2(7.60, 9.80), Vector2(5.40, 7.60), 4.80, c_grey_hi, c_grey)
@@ -1548,8 +1588,22 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 	_st_box(st, Vector3(0.0, 10.72, 40.60), Vector3(8.98, 0.06, 13.75), c_hangar_int)
 	# Rolled shutter drum cassette tucked inside aft lintel (Y = 10.78..11.04)
 	_st_cyl(st, Vector3(0.0, 10.86, 47.20), 0.22, 0.22, 7.56, c_mullion, 8, Vector3(0.0, 0.0, PI * 0.5))
-	# Forward hangar interior bulkhead (inner face z = 33.70) & hangar deck floor (Y = 5.42)
-	_st_box(st, Vector3(0.0, 8.08, 33.40), Vector3(9.10, 5.36, 0.60), c_hangar_int)
+	# Forward hangar interior bulkhead (inner face z = 33.70, Z in [33.10..33.70]) split cleanly around Portal 3
+	# Cut edges sit 2cm outside dark-steel jamb lining (0 Z-fighting!) leaving clean X in [+1.95..+3.25], Y in [5.46..7.55]
+	_st_box(st, Vector3(-1.31, 8.08,  33.40), Vector3(6.48, 5.36, 0.60), c_hangar_int)
+	_st_box(st, Vector3( 3.91, 8.08,  33.40), Vector3(1.28, 5.36, 0.60), c_hangar_int)
+	_st_box(st, Vector3( 2.60, 9.165, 33.40), Vector3(1.34, 3.19, 0.60), c_hangar_int)
+	# Portal 3 Dark-Steel Watertight Doorway Frame Tunnel bridging Crew Berthing (Z = 32.38) to Hangar (Z = 33.72)
+	_st_box(st, Vector3(1.90, 6.485, 33.05), Vector3(0.10, 2.13, 1.34), c_mullion)
+	_st_box(st, Vector3(3.30, 6.485, 33.05), Vector3(0.10, 2.13, 1.34), c_mullion)
+	_st_box(st, Vector3(2.60, 7.600, 33.05), Vector3(1.50, 0.10, 1.34), c_mullion)
+	_st_box(st, Vector3(2.60, 5.430, 33.05), Vector3(1.50, 0.06, 1.34), c_deck)
+	_st_box(st, Vector3(2.60, 5.468, 33.70), Vector3(1.30, 0.016, 0.14), c_warn_yellow)
+	# Hangar-side doorway trim & compartment sign bracket framing Portal 3 (X = +2.60, strictly aft of Z = 33.72)
+	_st_box(st, Vector3(1.905, 6.475, 33.76), Vector3(0.09, 2.15, 0.08), c_mullion)
+	_st_box(st, Vector3(3.295, 6.475, 33.76), Vector3(0.09, 2.15, 0.08), c_mullion)
+	_st_box(st, Vector3(2.600, 7.600, 33.76), Vector3(1.48, 0.10, 0.08), c_mullion)
+	_st_box(st, Vector3(2.600, 7.78, 33.75), Vector3(1.06, 0.22, 0.10), c_mullion)
 	_st_box(st, Vector3(0.0, 5.42, 40.60), Vector3(8.98, 0.06, 13.80), c_helideck)
 	for rx: float in [-0.68, 0.68]:
 		_st_box(st, Vector3(rx, 5.455, 44.50), Vector3(0.10, 0.025, 19.00), c_steel_lt)
@@ -1629,19 +1683,9 @@ static func _get_or_build_hull_mesh() -> ArrayMesh:
 	for ti_s: int in range(9):
 		var tx: float = -3.20 + float(ti_s) * 0.80
 		_st_box(st, Vector3(tx, 5.455, 47.25), Vector3(0.48, 0.014, 0.18), c_warn_yellow if (ti_s % 2 == 0) else c_boottop)
-	_st_box(st, Vector3(0.0, 5.455, 34.25), Vector3(1.85, 0.014, 0.14), c_warn_yellow)
+	_st_box(st, Vector3(2.60, 5.455, 34.25), Vector3(1.50, 0.014, 0.14), c_warn_yellow)
 
-	# 8) Forward Watertight Bulkhead Door at z = 33.85 leading straight into #29 hq179_interior!
-	_st_box(st, Vector3(0.0, 6.48, 33.76), Vector3(1.38, 2.16, 0.16), c_mullion)
-	_st_box(st, Vector3(0.0, 7.68, 33.80), Vector3(1.06, 0.22, 0.14), c_mullion)  # Compartment sign bracket backing
-	_st_box(st, Vector3(0.0, 6.48, 33.83), Vector3(1.10, 1.92, 0.10), c_grey_hi)
-	_st_box(st, Vector3(0.0, 5.49, 33.88), Vector3(1.36, 0.14, 0.18), c_warn_yellow)
-	_st_box(st, Vector3(0.0, 6.48, 33.90), Vector3(0.32, 0.05, 0.05), c_steel_lt)
-	_st_box(st, Vector3(0.0, 6.48, 33.90), Vector3(0.05, 0.32, 0.05), c_steel_lt)
-	_st_cyl(st, Vector3(0.0, 6.48, 33.89), 0.16, 0.16, 0.04, c_steel_lt, 10, Vector3(PI * 0.5, 0.0, 0.0))
-	for dl_x: float in [-0.48, 0.48]:
-		for dl_y: float in [5.95, 7.00]:
-			_st_box(st, Vector3(dl_x, dl_y, 33.88), Vector3(0.09, 0.05, 0.06), c_brass)
+	# (Old decorative closed bulkhead door at (0, 6.48, 33.83) removed -> replaced by real open Portal 3 at X = +2.60!)
 
 	# Stern Helideck Angled Safety Perimeter Netting (port, starboard, and stern transom!)
 	for sx: float in [-1.0, 1.0]:
@@ -1984,6 +2028,12 @@ static func _get_or_build_glass_mesh() -> ArrayMesh:
 		Vector3(-4.68, 6.36, 19.90), Vector3(-4.68, 6.36, 12.10),
 		c_bridge_g, Vector3(-1.0, 0.0, 0.0))
 
+	# Captain's Cabin Starboard Porthole Window glass (Z in [-11.80..-9.80], Y in [6.65..7.55], recessed 6cm inside tumblehome skin!)
+	_st_quad_outward(st,
+		Vector3(5.510, 6.65, -9.80), Vector3(5.510, 6.65, -11.80),
+		Vector3(5.416, 7.55, -11.80), Vector3(5.416, 7.55, -9.80),
+		c_bridge_g, Vector3(1.0, 0.10, 0.0))
+
 	# Aft Hangar Flight-Control Booth Observation Window overlooking stern helideck
 	_st_quad_outward(st,
 		Vector3(-1.45, 11.75, 46.92), Vector3(-1.45, 12.65, 47.08),
@@ -2035,8 +2085,8 @@ static func _get_or_build_emissive_mesh() -> ArrayMesh:
 	for sx: float in [-1.0, 1.0]:
 		for lz_led: float in [35.50, 38.80, 42.10, 45.40]:
 			_st_box(st, Vector3(sx * 2.85, 10.67, lz_led), Vector3(0.24, 0.04, 2.08), c_white)
-	# Illuminated compartment sign above forward hangar watertight door (z = 33.85 -> #29 hq179_interior)
-	_st_box(st, Vector3(0.0, 7.68, 33.88), Vector3(0.96, 0.16, 0.05), c_green)
+	# Illuminated compartment sign above Portal 3 hangar watertight doorway (X = +2.60, Z = 33.82 -> Deck 01 Berthing)
+	_st_box(st, Vector3(2.60, 7.78, 33.82), Vector3(0.96, 0.16, 0.05), c_green)
 	# 01-Level Observation Gallery Searchlight Lens Faces & Boat-Bay Overhead LED / Davit Console Indicators
 	for sx: float in [-1.0, 1.0]:
 		for slz: float in [8.50, 28.50]:
@@ -2310,7 +2360,7 @@ static func _get_or_build_eot_lever_mesh() -> ArrayMesh:
 
 
 # ==============================================================================
-# 5. HARDWARE ARRAY OCCLUDER (STRICTLY INSIDE SOLID HULL & SUPERSTRUCTURE CORES)
+# 5. HARDWARE ARRAY OCCLUDER (HOLLOW PERIMETER SLABS - NEVER CULLS 5-DECK INTERIOR!)
 # ==============================================================================
 
 static func _get_or_build_occluder() -> ArrayOccluder3D:
@@ -2318,21 +2368,60 @@ static func _get_or_build_occluder() -> ArrayOccluder3D:
 		return _cached_occluder
 	var verts := PackedVector3Array()
 	var indices := PackedInt32Array()
-	# Solid hull volume blocks (strictly inside outer tumblehome hull skin)
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 0.70, -45.50), Vector3(6.80, 8.60, 14.00))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 0.55, -24.00), Vector3(11.80, 8.80, 26.00))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 0.55,  14.00), Vector3(13.60, 8.80, 48.00))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 1.30,  51.00), Vector3(10.80, 7.20, 24.00))
-	# Solid forward superstructure, pyramidal mast core & midship funnel
-	# Strictly inside solid cores so Bridge, 01-Level Galleries, Boat-Bay Balcony & Hangar Interior are NEVER occluded!
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 8.95, -2.40), Vector3(9.20, 6.80, 22.40))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 19.80, -0.50), Vector3(4.20, 13.00, 4.40))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(1.25, 8.40, 16.00), Vector3(6.60, 5.50, 9.40))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 8.40, 27.10), Vector3(9.20, 5.50, 10.40))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 13.70, 16.20), Vector3(5.00, 4.30, 7.00))
-	# Hangar roof & forward bulkhead occluders strictly inside solid slabs (leaves hollow hangar bay 100% open!)
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 11.12, 40.15), Vector3(9.20, 0.52, 13.80))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 8.05, 33.35), Vector3(8.40, 4.80, 0.36))
+
+	# 1. Solid Bow & Stern Extreme Hull Cores (strictly inside hull lines & outside 5-deck interior Z in [-43.0..+44.0])
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0,  1.65, -49.00), Vector3(4.20, 6.10,  8.00))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0,  2.10,  54.00), Vector3(9.00, 5.40, 14.00))
+	# Solid lower-bow hull under Deck -01 Ammo/VLS (strictly below Y = 2.05 and forward of Deck -02 CODAG Z = -6.00!)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, -0.35, -38.75), Vector3(6.80, 3.70,  9.50))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, -0.35, -20.75), Vector3(10.60, 3.70, 26.50))
+
+	# 2. Hollow Hull Perimeter Slabs (Keel bottom + Port/Starboard 0.25m outer skin + Fwd/Aft lower bulkheads)
+	# Strictly outside Deck -01 (max |X| = 5.20) & Deck -02 (Y >= -1.60), strictly inside outer hull tumblehome/bilge!
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, -3.15,  17.00), Vector3(6.60, 0.40, 50.00))
+	for sx: float in [-1.0, 1.0]:
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(sx * 6.45, 1.56,  10.25), Vector3(0.25, 6.72, 68.50))
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(sx * 5.75, 3.32, -30.00), Vector3(0.25, 3.20, 12.00))
+		WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(sx * 4.95, 3.32, -39.75), Vector3(0.25, 3.20,  7.50))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 3.32, -43.80), Vector3(9.40, 3.20, 0.25))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 1.66,  44.80), Vector3(11.60, 6.52, 0.25))
+	# Thin deck slabs strictly above Deck -01 ceiling (Y = 5.10) under VLS deck & Hangar floor (never touches S4/S5!)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 5.24, -29.50), Vector3(9.40, 0.20, 26.50))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 5.24,  39.25), Vector3(10.00, 0.20, 10.50))
+
+	# 3. Hollow Forward Superstructure Perimeter Slabs (never fills Deck 02 or Deck 01; leaves Porthole & Portal 2 open!)
+	# Port continuous outer wall slab (X in [-4.95..-4.75], Z in [-14.30..+9.50], strictly inside sloped frustum)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-4.85, 8.85, -2.40), Vector3(0.20, 6.70, 23.80))
+	# Starboard wall slabs split cleanly around Porthole (Z in [-11.80..-9.80], Y in [6.65..7.55]) & Portal 2 (Z in [-6.60..-5.40], Y in [5.40..7.50])
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 4.85, 9.95,  -2.40), Vector3(0.20, 4.50, 23.80))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 4.85, 6.60,   2.40), Vector3(0.20, 2.20, 15.20))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 4.85, 6.60,  -8.20), Vector3(0.20, 2.20,  2.80))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 4.85, 6.60, -13.40), Vector3(0.20, 2.20,  2.80))
+	# Forward front wall slabs (strictly forward of Captain's Wardroom -14.50 & CIC -13.80, inside sloped face)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 7.15, -14.72), Vector3(9.60, 3.30,  0.20))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 10.50, -14.15), Vector3(9.20, 3.40,  0.20))
+	# Superstructure roof slabs (Y = 12.35, strictly above Deck 02 ceiling 12.15, leaving S1 stairwell Z in [-5.45..+1.50] open!)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 12.35, -10.15), Vector3(9.40, 0.25,  7.70))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 12.35,   5.65), Vector3(9.40, 0.25,  7.30))
+
+	# 4. Hollow Midship (Sickbay) & Midship Aft (Crew Berthing) Perimeter Slabs
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-2.46,  8.30, 16.00), Vector3(0.20, 5.40, 10.20))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 4.85,  8.40, 16.00), Vector3(0.20, 5.60, 10.20))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 1.25, 11.20, 16.00), Vector3(7.20, 0.25, 10.00))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-4.85,  8.40, 27.10), Vector3(0.20, 5.60, 10.20))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 4.85,  8.40, 27.10), Vector3(0.20, 5.60, 10.20))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 11.20, 27.10), Vector3(9.60, 0.25, 10.20))
+
+	# 5. Upper Non-Walkable Cores (Pyramidal Mast strictly above pedestal Y >= 16.00 + Stealth Funnel Y >= 11.55)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 19.80, -0.50), Vector3(4.20, 7.60, 4.60))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 26.50, -0.50), Vector3(2.20, 5.80, 2.30))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 13.70, 16.20), Vector3(5.00, 4.30, 7.00))
+
+	# 6. Hangar Roof & Split Forward Bulkhead Slabs (leaves hollow hangar bay AND Portal 3 X in [+1.95..+3.25] 100% open!)
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 0.00, 11.12, 40.15), Vector3(9.20, 0.52, 13.80))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(-1.25,  8.05, 33.40), Vector3(6.10, 4.90,  0.36))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 3.85,  8.05, 33.40), Vector3(0.90, 4.90,  0.36))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3( 2.60,  9.10, 33.40), Vector3(1.60, 2.80,  0.36))
 
 	var occ := ArrayOccluder3D.new()
 	occ.set_arrays(verts, indices)
@@ -2547,6 +2636,24 @@ static func _build_stealth_frustum(
 	col_side: Color,
 	col_top: Color
 ) -> void:
+	_build_stealth_frustum_shell(st, base_center, base_xz, top_xz, height, col_side, col_top, true, true, true, true, true, true)
+
+
+static func _build_stealth_frustum_shell(
+	st: SurfaceTool,
+	base_center: Vector3,
+	base_xz: Vector2,
+	top_xz: Vector2,
+	height: float,
+	col_side: Color,
+	col_top: Color,
+	emit_pos_z: bool,
+	emit_pos_x: bool,
+	emit_neg_z: bool,
+	emit_neg_x: bool,
+	emit_top: bool,
+	emit_bot: bool
+) -> void:
 	var hbx: float = base_xz.x * 0.5; var hbz: float = base_xz.y * 0.5
 	var htx: float = top_xz.x * 0.5;  var htz: float = top_xz.y * 0.5
 	var yb: float = base_center.y
@@ -2563,12 +2670,251 @@ static func _build_stealth_frustum(
 	var t2 := Vector3(cx + htx, yt, cz - htz)
 	var t3 := Vector3(cx - htx, yt, cz - htz)
 
-	_st_quad_outward(st, b0, t0, t1, b1, col_side, Vector3(0.0, 0.15,  1.0))
-	_st_quad_outward(st, b1, t1, t2, b2, col_side, Vector3( 1.0, 0.15, 0.0))
-	_st_quad_outward(st, b2, t2, t3, b3, col_side, Vector3(0.0, 0.15, -1.0))
-	_st_quad_outward(st, b3, t3, t0, b0, col_side, Vector3(-1.0, 0.15, 0.0))
-	_st_quad_outward(st, t0, t3, t2, t1, col_top, Vector3.UP)
-	_st_quad_outward(st, b0, b1, b2, b3, col_side, Vector3.DOWN)
+	if emit_pos_z:
+		_st_quad_outward(st, b0, t0, t1, b1, col_side, Vector3(0.0, 0.15,  1.0))
+	if emit_pos_x:
+		_st_quad_outward(st, b1, t1, t2, b2, col_side, Vector3( 1.0, 0.15, 0.0))
+	if emit_neg_z:
+		_st_quad_outward(st, b2, t2, t3, b3, col_side, Vector3(0.0, 0.15, -1.0))
+	if emit_neg_x:
+		_st_quad_outward(st, b3, t3, t0, b0, col_side, Vector3(-1.0, 0.15, 0.0))
+	if emit_top:
+		_st_quad_outward(st, t0, t3, t2, t1, col_top, Vector3.UP)
+	if emit_bot:
+		_st_quad_outward(st, b0, b1, b2, b3, col_side, Vector3.DOWN)
+
+
+static func _build_spine_closeout_shell(
+	st: SurfaceTool,
+	center: Vector3,
+	size: Vector3,
+	col_side: Color,
+	col_top: Color
+) -> void:
+	# Hollow 3-face exterior U-shell (-X, +X, +Y only): seals exterior V-notch while keeping Deck 01 passage 100% open!
+	var hx: float = size.x * 0.5
+	var hy: float = size.y * 0.5
+	var hz: float = size.z * 0.5
+	var x0: float = center.x - hx; var x1: float = center.x + hx
+	var y0: float = center.y - hy; var y1: float = center.y + hy
+	var z0: float = center.z - hz; var z1: float = center.z + hz
+	_st_quad_outward(st, Vector3(x0, y0, z0), Vector3(x0, y1, z0), Vector3(x0, y1, z1), Vector3(x0, y0, z1), col_side, Vector3.LEFT)
+	_st_quad_outward(st, Vector3(x1, y0, z1), Vector3(x1, y1, z1), Vector3(x1, y1, z0), Vector3(x1, y0, z0), col_side, Vector3.RIGHT)
+	_st_quad_outward(st, Vector3(x0, y1, z1), Vector3(x0, y1, z0), Vector3(x1, y1, z0), Vector3(x1, y1, z1), col_top, Vector3.UP)
+
+
+static func _emit_frustum_z_face_with_opening(
+	st: SurfaceTool,
+	yb: float,
+	yt: float,
+	zb: float,
+	zt: float,
+	xl_b: float,
+	xr_b: float,
+	xl_t: float,
+	xr_t: float,
+	ox0: float,
+	ox1: float,
+	oy0: float,
+	oy1: float,
+	col: Color,
+	out_hint: Vector3
+) -> void:
+	# Exact coplanar, T-junction-free split of a sloped frustum Z-face around rectangular opening [ox0..ox1] x [oy0..oy1]
+	var dy: float = maxf(yt - yb, 0.001)
+	var ys: Array[float] = [yb]
+	if oy0 > yb + 0.002 and oy0 < yt - 0.002:
+		ys.append(oy0)
+	if oy1 > yb + 0.002 and oy1 < yt - 0.002:
+		ys.append(oy1)
+	ys.append(yt)
+
+	for ri: int in range(ys.size() - 1):
+		var ya: float = ys[ri]
+		var yb_r: float = ys[ri + 1]
+		var ym: float = 0.5 * (ya + yb_r)
+		var in_open_y: bool = (ym > oy0 and ym < oy1)
+		var ua: float = (ya - yb) / dy
+		var ub: float = (yb_r - yb) / dy
+		var za: float = lerpf(zb, zt, ua)
+		var zb_r: float = lerpf(zb, zt, ub)
+		var xla: float = lerpf(xl_b, xl_t, ua)
+		var xra: float = lerpf(xr_b, xr_t, ua)
+		var xlb: float = lerpf(xl_b, xl_t, ub)
+		var xrb: float = lerpf(xr_b, xr_t, ub)
+
+		# Left solid panel [xl..ox0]
+		_st_quad_outward(st,
+			Vector3(xla, ya, za), Vector3(ox0, ya, za),
+			Vector3(ox0, yb_r, zb_r), Vector3(xlb, yb_r, zb_r),
+			col, out_hint)
+		# Center panel [ox0..ox1] (skipped inside opening!)
+		if not in_open_y:
+			_st_quad_outward(st,
+				Vector3(ox0, ya, za), Vector3(ox1, ya, za),
+				Vector3(ox1, yb_r, zb_r), Vector3(ox0, yb_r, zb_r),
+				col, out_hint)
+		# Right solid panel [ox1..xr]
+		_st_quad_outward(st,
+			Vector3(ox1, ya, za), Vector3(xra, ya, za),
+			Vector3(xrb, yb_r, zb_r), Vector3(ox1, yb_r, zb_r),
+			col, out_hint)
+
+
+static func _emit_main_deck_strip_with_openings(
+	st: SurfaceTool,
+	d0_out: Vector3,
+	d1_out: Vector3,
+	side_sign: float,
+	col: Color
+) -> void:
+	# Clips Main Deck top strip along Z breaks so exterior decks remain 100% solid while enclosed Deck 01 interior
+	# cavity (Z in [-14.80..+32.50]) is open at Y = 5.40 -> zero Layer-1 sheet blocking S4/S5 stairwells!
+	var z0: float = d0_out.z
+	var z1: float = d1_out.z
+	var dz: float = z1 - z0
+	if absf(dz) < 0.0005:
+		return
+	var cuts: Array[float] = [z0]
+	var breaks: Array[float] = [-14.80, 10.40, 21.60, 32.50]
+	for bk: float in breaks:
+		if bk > z0 + 0.002 and bk < z1 - 0.002:
+			cuts.append(bk)
+	cuts.append(z1)
+
+	for ci: int in range(cuts.size() - 1):
+		var za: float = cuts[ci]
+		var zb: float = cuts[ci + 1]
+		var ta: float = (za - z0) / dz
+		var tb: float = (zb - z0) / dz
+		var pa_out: Vector3 = d0_out.lerp(d1_out, ta)
+		var pb_out: Vector3 = d0_out.lerp(d1_out, tb)
+		var zm: float = 0.5 * (za + zb)
+		var x_in: float = 0.0
+		if zm >= -14.80 and zm <= 32.50:
+			if zm >= 10.40 and zm <= 21.60:
+				x_in = -2.50 if side_sign < 0.0 else 4.75
+			else:
+				x_in = side_sign * 4.75
+		var pa_in := Vector3(x_in, pa_out.y, pa_out.z)
+		var pb_in := Vector3(x_in, pb_out.y, pb_out.z)
+		_st_quad_outward(st, pa_in, pb_in, pb_out, pa_out, col, Vector3.UP)
+
+
+static func _build_fwd_superstructure_with_cutouts(
+	st: SurfaceTool,
+	c_grey: Color,
+	c_grey_hi: Color,
+	c_grey_sh: Color,
+	c_mullion: Color,
+	c_deck: Color,
+	c_warn_yellow: Color
+) -> void:
+	# Forward Lower Superstructure (Y = 5.40..12.60, base X in [-5.70..+5.70] Z in [-15.40..+10.60],
+	# top X in [-4.95..+4.95] Z in [-14.40..+9.60]):
+	# 1) Port (-X) and Forward (-Z) solid faces via frustum shell (Aft +Z, Stbd +X, Top +Y built split below; Bot -Y omitted)
+	_build_stealth_frustum_shell(st, Vector3(0.0, 5.40, -2.40), Vector2(11.40, 26.00), Vector2(9.90, 24.00), 7.20, c_grey, c_grey_hi, false, false, true, true, false, false)
+
+	# 2) Aft (+Z) face split around buried Deck 01 passage (X in [-2.50..+4.65], Y in [5.40..9.00])
+	#    Keeps Port Boat Bay forward bulkhead (X < -2.50) and upper fascia (Y > 9.00) 100% solid!
+	_emit_frustum_z_face_with_opening(st, 5.40, 12.60, 10.60, 9.60, -5.70, 5.70, -4.95, 4.95, -2.50, 4.65, 5.40, 9.00, c_grey, Vector3(0.0, 0.15, 1.0))
+
+	# 3) Top (+Y = 12.60) roof deck split around S1 stairwell cutout (X in [-1.20..+1.20], Z in [-5.45..+1.50],
+	#    100% hidden inside Mast Base Pedestal base X in [-4.30..+4.30], Z in [-5.50..+4.50]!)
+	var top_xs: Array[float] = [-4.95, -1.20, 1.20, 4.95]
+	var top_zs: Array[float] = [-14.40, -5.45, 1.50, 9.60]
+	for zi: int in range(3):
+		for xi: int in range(3):
+			if xi == 1 and zi == 1:
+				continue
+			var x0: float = top_xs[xi]; var x1: float = top_xs[xi + 1]
+			var z0: float = top_zs[zi]; var z1: float = top_zs[zi + 1]
+			_st_quad_outward(st,
+				Vector3(x0, 12.60, z1), Vector3(x0, 12.60, z0),
+				Vector3(x1, 12.60, z0), Vector3(x1, 12.60, z1),
+				c_grey_hi, Vector3.UP)
+
+	# 4) Starboard (+X) sloped tumblehome face split around BOTH:
+	#    - Captain's Cabin Porthole: Z in [-11.80..-9.80], Y in [6.65..7.55] (2.00m x 0.90m)
+	#    - Portal 2 Main-Deck Doorway: Z in [-6.60..-5.40], Y in [5.40..7.50] (1.20m x 2.10m)
+	#    Exact outer skin formula: X_outer(y) = 5.70 - 0.75 * (y - 5.40) / 7.20 (5.947 deg inward tilt)
+	var stbd_ys: Array[float] = [5.40, 6.65, 7.50, 7.55, 12.60]
+	var stbd_hint := Vector3(1.0, 0.15, 0.0)
+	for ri: int in range(stbd_ys.size() - 1):
+		var ya: float = stbd_ys[ri]
+		var yb: float = stbd_ys[ri + 1]
+		var ua: float = (ya - 5.40) / 7.20
+		var ub: float = (yb - 5.40) / 7.20
+		var xa: float = lerpf(5.70, 4.95, ua)
+		var xb: float = lerpf(5.70, 4.95, ub)
+		var zfa: float = lerpf(-15.40, -14.40, ua); var zaa: float = lerpf(10.60, 9.60, ua)
+		var zfb: float = lerpf(-15.40, -14.40, ub); var zab: float = lerpf(10.60, 9.60, ub)
+		var z_cols_a: Array[float] = [zfa, -11.80, -9.80, -6.60, -5.40, zaa]
+		var z_cols_b: Array[float] = [zfb, -11.80, -9.80, -6.60, -5.40, zab]
+		for ci: int in range(5):
+			# Skip Porthole opening (col 1, rows 1..2 -> Y in [6.65..7.55])
+			if ci == 1 and (ri == 1 or ri == 2):
+				continue
+			# Skip Portal 2 doorway opening (col 3, rows 0..1 -> Y in [5.40..7.50])
+			if ci == 3 and (ri == 0 or ri == 1):
+				continue
+			_st_quad_outward(st,
+				Vector3(xa, ya, z_cols_a[ci + 1]), Vector3(xb, yb, z_cols_b[ci + 1]),
+				Vector3(xb, yb, z_cols_b[ci]),     Vector3(xa, ya, z_cols_a[ci]),
+				c_grey, stbd_hint)
+
+	# 5) Portal 2 Recessed Dark-Steel Door Jamb Tunnel (X = 4.68 inward -> sloped outer skin X = 5.700..5.48125)
+	var x_p2_bot: float = 5.7000
+	var x_p2_top: float = lerpf(5.70, 4.95, (7.50 - 5.40) / 7.20)  # 5.48125
+	var x_in: float = 4.68
+	var tilt_z: float = atan2(0.75, 7.20)  # +0.10379 rad matching Starboard tumblehome slope
+	# Tunnel floor threshold bridging Main Deck (Y = 5.40) cleanly to Deck 01 interior (Y = 5.45)
+	_st_box(st, Vector3(5.19, 5.425, -6.00), Vector3(1.02, 0.05, 1.20), c_deck)
+	_st_box(st, Vector3(5.64, 5.458, -6.00), Vector3(0.10, 0.016, 1.18), c_warn_yellow)
+	# Top soffit + Forward/Aft steel jamb walls
+	_st_quad_outward(st,
+		Vector3(x_in, 7.50, -6.60), Vector3(x_p2_top, 7.50, -6.60),
+		Vector3(x_p2_top, 7.50, -5.40), Vector3(x_in, 7.50, -5.40),
+		c_mullion, Vector3.DOWN)
+	_st_quad_outward(st,
+		Vector3(x_in, 5.40, -6.60), Vector3(x_p2_bot, 5.40, -6.60),
+		Vector3(x_p2_top, 7.50, -6.60), Vector3(x_in, 7.50, -6.60),
+		c_mullion, Vector3.BACK)
+	_st_quad_outward(st,
+		Vector3(x_in, 5.40, -5.40), Vector3(x_in, 7.50, -5.40),
+		Vector3(x_p2_top, 7.50, -5.40), Vector3(x_p2_bot, 5.40, -5.40),
+		c_mullion, Vector3.FORWARD)
+	# Exterior doorframe trim bezel & storm eyebrow hood (strictly outside clear 1.20m x 2.10m aperture)
+	_st_box(st, Vector3(5.61, 6.48,  -6.645), Vector3(0.08, 2.18, 0.09), c_mullion, Vector3(0.0, 0.0, tilt_z))
+	_st_box(st, Vector3(5.61, 6.48,  -5.355), Vector3(0.08, 2.18, 0.09), c_mullion, Vector3(0.0, 0.0, tilt_z))
+	_st_box(st, Vector3(5.50, 7.545, -6.000), Vector3(0.08, 0.09, 1.38), c_mullion, Vector3(0.0, 0.0, tilt_z))
+	_st_box(st, Vector3(5.56, 7.630, -6.000), Vector3(0.22, 0.05, 1.44), c_grey_sh, Vector3(0.0, 0.0, tilt_z))
+
+	# 6) Captain's Cabin Starboard Porthole Recessed Steel Frame (Z in [-11.80..-9.80], Y in [6.65..7.55])
+	var x_ph_bot: float = lerpf(5.70, 4.95, (6.65 - 5.40) / 7.20)  # 5.5698
+	var x_ph_top: float = lerpf(5.70, 4.95, (7.55 - 5.40) / 7.20)  # 5.4760
+	_st_quad_outward(st,
+		Vector3(x_in, 6.65, -11.80), Vector3(x_in, 6.65, -9.80),
+		Vector3(x_ph_bot, 6.65, -9.80), Vector3(x_ph_bot, 6.65, -11.80),
+		c_mullion, Vector3.UP)
+	_st_quad_outward(st,
+		Vector3(x_in, 7.55, -11.80), Vector3(x_ph_top, 7.55, -11.80),
+		Vector3(x_ph_top, 7.55, -9.80), Vector3(x_in, 7.55, -9.80),
+		c_mullion, Vector3.DOWN)
+	_st_quad_outward(st,
+		Vector3(x_in, 6.65, -11.80), Vector3(x_ph_bot, 6.65, -11.80),
+		Vector3(x_ph_top, 7.55, -11.80), Vector3(x_in, 7.55, -11.80),
+		c_mullion, Vector3.BACK)
+	_st_quad_outward(st,
+		Vector3(x_in, 6.65, -9.80), Vector3(x_in, 7.55, -9.80),
+		Vector3(x_ph_top, 7.55, -9.80), Vector3(x_ph_bot, 6.65, -9.80),
+		c_mullion, Vector3.FORWARD)
+	# Sleek exterior porthole bezel frame + thin center mullion
+	_st_box(st, Vector3(5.59, 6.615, -10.800), Vector3(0.08, 0.07, 2.14), c_mullion, Vector3(0.0, 0.0, tilt_z))
+	_st_box(st, Vector3(5.49, 7.585, -10.800), Vector3(0.08, 0.07, 2.14), c_mullion, Vector3(0.0, 0.0, tilt_z))
+	_st_box(st, Vector3(5.54, 7.100, -11.835), Vector3(0.08, 0.98, 0.07), c_mullion, Vector3(0.0, 0.0, tilt_z))
+	_st_box(st, Vector3(5.54, 7.100,  -9.765), Vector3(0.08, 0.98, 0.07), c_mullion, Vector3(0.0, 0.0, tilt_z))
+	_st_box(st, Vector3(5.48, 7.100, -10.800), Vector3(0.06, 0.90, 0.055), c_mullion, Vector3(0.0, 0.0, tilt_z))
 
 
 static func _add_2tier_railing(

@@ -174,6 +174,10 @@ var _initialized: bool = false
 var _amb_eval_accum: float = 0.10
 var _prev_in_interior: bool = false
 var _prev_bldg_id: String = ""
+var _ship_interior_active: bool = false
+var _ship_interior_zone: String = "ops"
+var _prev_ship_interior_active: bool = false
+var _prev_ship_interior_zone: String = "ops"
 var _target_surf_db: float = -72.0
 var _target_foliage_db: float = -72.0
 var _target_crickets_db: float = -72.0
@@ -283,6 +287,8 @@ func _exit_tree() -> void:
 	_wav_promotion_fanfare = null
 	_wav_cctv_switch = null
 	_wav_sleep_night_crickets = null
+	_ship_interior_active = false
+	_ship_interior_zone = "ops"
 
 
 func _build_audio_players() -> void:
@@ -399,7 +405,7 @@ func _synthesize_all_streams() -> void:
 	_wav_ship_horn = _gen_ship_horn(2.1)
 	_wav_jeep_horn = _gen_jeep_horn(0.36)
 	_wav_truck_horn = _gen_truck_horn(0.72)
-	_wav_sonar = _gen_sonar_ping(1.15)
+	_wav_sonar = _gen_sonar_ping(1.45)
 	_wav_whale = _gen_blue_whale_song(2.6)
 	_wav_guitar_strum = _gen_guitar_chord_strum(1.35)
 	_wav_siren = _gen_naval_siren(1.4)
@@ -631,8 +637,29 @@ func _apply_indoor_tone_stream(profile: String) -> void:
 			_sync_pause_2d(_indoor_tone_player)
 
 
+func set_ship_interior_context(active: bool, zone: String = "ops") -> void:
+	var clean_zone := zone if not zone.is_empty() else "ops"
+	var changed := (_ship_interior_active != active) or (_ship_interior_zone != clean_zone)
+	_ship_interior_active = active
+	_ship_interior_zone = clean_zone
+	if changed and _initialized:
+		_amb_eval_accum = AMB_EVAL_INTERVAL
+
+
+func _resolve_ship_interior_profile(zone: String) -> String:
+	match zone:
+		"engine", "codag", "machinery", "aux", "fuel", "sub":
+			return "sub"
+		"living", "home", "quarters", "wardroom", "sickbay", "galley", "mess", "cabin":
+			return "home"
+		"cafe":
+			return "cafe"
+		_:
+			return "ops"
+
+
 func _is_listener_underwater(pos: Vector3, in_interior: bool) -> bool:
-	if in_interior:
+	if in_interior or _ship_interior_active:
 		return false
 	var surf_y := OceanPhysics.sample_wave_height(pos.x, pos.z) if OceanPhysics != null else 0.0
 	return pos.y < (surf_y - 0.85)
@@ -664,6 +691,8 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		var coast_t := smoothstep(0.68, 0.98, island_t)
 		var storm_mul := lerpf(0.75, 1.45, storm)
 		surf_gain = lerpf(0.085, 1.0, coast_t) * storm_mul
+		if _ship_interior_active:
+			surf_gain *= 0.14
 	last_surf_gain = surf_gain
 	if surf_gain <= 0.001:
 		_target_surf_db = -72.0
@@ -678,6 +707,8 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		var calm := (1.0 - storm) * (1.0 - rain * 0.75)
 		var inland := 1.0 - smoothstep(0.76, 0.92, island_t)
 		foliage_gain = clampf(day_fade * calm * inland, 0.0, 1.0)
+		if _ship_interior_active:
+			foliage_gain *= 0.14
 	last_foliage_gain = foliage_gain
 	_target_foliage_db = clampf(linear_to_db(maxf(foliage_gain * 0.056, 0.0001)), -72.0, -25.0) if foliage_gain > 0.01 else -72.0
 
@@ -685,6 +716,8 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 	var seagull_gain := 0.0
 	if not in_interior and not cam_underwater and island_t > 0.78 and hr >= 5.5 and hr <= 18.0 and storm < 0.55 and rain < 0.50:
 		seagull_gain = smoothstep(0.78, 1.05, island_t) * (1.0 - storm)
+		if _ship_interior_active:
+			seagull_gain *= 0.14
 	last_seagull_gain = seagull_gain
 
 	# 4. Night Crickets & Tropical Insects (island_t < 0.92, night 18:30-05:00, calm, soft ceiling -24.0 dB!)
@@ -698,6 +731,8 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		var calm_n := (1.0 - storm) * (1.0 - rain * 0.85)
 		var inland_n := 1.0 - smoothstep(0.78, 0.92, island_t)
 		crickets_gain = clampf(night_fade * calm_n * inland_n, 0.0, 1.0)
+		if _ship_interior_active:
+			crickets_gain *= 0.14
 	last_crickets_gain = crickets_gain
 	_target_crickets_db = clampf(linear_to_db(maxf(crickets_gain * 0.063, 0.0001)), -72.0, -24.0) if crickets_gain > 0.01 else -72.0
 
@@ -709,6 +744,8 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		var pdist := sqrt(pdx * pdx + pdz * pdz)
 		if pdist < PAGODA_BELL_RADIUS:
 			pagoda_gain = (1.0 - clampf(pdist / PAGODA_BELL_RADIUS, 0.0, 1.0)) * (1.0 - storm * 0.45)
+			if _ship_interior_active:
+				pagoda_gain *= 0.14
 	if pagoda_gain > 0.05 and not _was_near_pagoda:
 		# Greet visitors shortly after stepping into the peaceful Pagoda grounds
 		_pagoda_bell_timer = minf(_pagoda_bell_timer, _amb_rng.randf_range(2.2, 4.2))
@@ -727,6 +764,8 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 		var busy_day := smoothstep(6.5, 7.2, hr) * (1.0 - smoothstep(19.5, 20.5, hr))
 		var calm_t := (1.0 - storm * 0.85) * (1.0 - rain * 0.70)
 		town_gain = clampf(maxf(town_prox * 0.82, cafe_prox) * busy_day * calm_t, 0.0, 1.0)
+		if _ship_interior_active:
+			town_gain *= 0.14
 	last_town_gain = town_gain
 	_target_town_db = clampf(linear_to_db(maxf(town_gain * 0.17, 0.0001)), -72.0, -15.5) if town_gain > 0.01 else -72.0
 
@@ -744,6 +783,17 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 				_target_indoor_db = -25.0
 			_:
 				_target_indoor_db = -24.5
+	elif _ship_interior_active:
+		var ship_prof := _resolve_ship_interior_profile(_ship_interior_zone)
+		last_indoor_profile = "ship_" + ship_prof
+		_apply_indoor_tone_stream(ship_prof)
+		match ship_prof:
+			"sub":
+				_target_indoor_db = -23.5
+			"ops":
+				_target_indoor_db = -24.5
+			_:
+				_target_indoor_db = -25.5
 	else:
 		last_indoor_profile = "none"
 		_target_indoor_db = -72.0
@@ -752,6 +802,7 @@ func update_spatial_ambience(listener_pos: Vector3, in_interior: bool, cur_bldg:
 func _tick_periodic_island_cues(dt: float) -> void:
 	if _cinematic_active or _cinematic_duck > 0.05:
 		return
+	var ship_muffle_db := -16.0 if _ship_interior_active else 0.0
 	if last_seagull_gain > 0.04:
 		_seagull_timer -= dt
 		if _seagull_timer <= 0.0:
@@ -759,7 +810,7 @@ func _tick_periodic_island_cues(dt: float) -> void:
 			if not _is_headless and _seagull_player != null and _wav_seagull != null:
 				_seagull_player.stream = _wav_seagull
 				_seagull_player.pitch_scale = _amb_rng.randf_range(0.90, 1.12)
-				_seagull_player.volume_db = lerpf(-21.5, -12.0, clampf(last_seagull_gain, 0.0, 1.0))
+				_seagull_player.volume_db = lerpf(-21.5, -12.0, clampf(last_seagull_gain, 0.0, 1.0)) + ship_muffle_db
 				_seagull_player.play()
 	else:
 		_seagull_timer = maxf(_seagull_timer, 3.0)
@@ -771,7 +822,7 @@ func _tick_periodic_island_cues(dt: float) -> void:
 			if not _is_headless and _pagoda_bell_player != null and _wav_pagoda_bell != null:
 				_pagoda_bell_player.stream = _wav_pagoda_bell
 				_pagoda_bell_player.pitch_scale = _amb_rng.randf_range(0.985, 1.015)
-				_pagoda_bell_player.volume_db = lerpf(-25.5, -7.5, clampf(last_pagoda_gain, 0.0, 1.0))
+				_pagoda_bell_player.volume_db = lerpf(-25.5, -7.5, clampf(last_pagoda_gain, 0.0, 1.0)) + ship_muffle_db
 				_pagoda_bell_player.play()
 	else:
 		_pagoda_bell_timer = maxf(_pagoda_bell_timer, 3.5)
@@ -796,12 +847,14 @@ func _process(delta: float) -> void:
 	var listener_pos := _get_listener_pos()
 	var cam_underwater := _is_listener_underwater(listener_pos, in_interior)
 
-	# Spatial ambience evaluation throttled to every 0.10s (plus instant update on building transitions)
+	# Spatial ambience evaluation throttled to every 0.10s (plus instant update on building/ship-hull transitions)
 	_amb_eval_accum += dt
-	if _amb_eval_accum >= AMB_EVAL_INTERVAL or in_interior != _prev_in_interior or cur_bldg != _prev_bldg_id:
+	if _amb_eval_accum >= AMB_EVAL_INTERVAL or in_interior != _prev_in_interior or cur_bldg != _prev_bldg_id or _ship_interior_active != _prev_ship_interior_active or _ship_interior_zone != _prev_ship_interior_zone:
 		_amb_eval_accum = 0.0
 		_prev_in_interior = in_interior
 		_prev_bldg_id = cur_bldg
+		_prev_ship_interior_active = _ship_interior_active
+		_prev_ship_interior_zone = _ship_interior_zone
 		update_spatial_ambience(listener_pos, in_interior, cur_bldg)
 
 	# Smoothly blend spatial surf & island ambience channels
@@ -822,6 +875,8 @@ func _process(delta: float) -> void:
 	var wind_intensity := clampf(GameState.storm_factor * 0.85 + GameState.rain_factor * 0.35 + maxf(GameState.wind_strength - 0.55, 0.0) * 0.35, 0.0, 1.0)
 	if in_interior:
 		wind_intensity *= 0.10 if cur_bldg == "submarine_interior" else 0.22
+	elif _ship_interior_active:
+		wind_intensity *= 0.14
 	elif cam_underwater:
 		wind_intensity = 0.0
 	var wind_db := linear_to_db(maxf(wind_intensity * 0.40, 0.0001)) if wind_intensity > 0.03 else -65.0
@@ -832,6 +887,8 @@ func _process(delta: float) -> void:
 	var rain_intensity := clampf(GameState.rain_factor, 0.0, 1.0)
 	if in_interior:
 		rain_intensity *= 0.0 if cur_bldg == "submarine_interior" else 0.26
+	elif _ship_interior_active:
+		rain_intensity *= 0.14
 	elif cam_underwater:
 		rain_intensity = 0.0
 	var rain_db := linear_to_db(maxf(rain_intensity * 0.36, 0.0001)) if rain_intensity > 0.04 else -65.0
@@ -847,12 +904,13 @@ func _process(delta: float) -> void:
 
 	# 5. Update 3D Spatial Audio Sources (Jeep, EC-225, CASA-212, CQ-01 — boosted +2.5..+3.5 dB over surf!)
 	var exterior_mute := in_interior or cam_underwater
+	var ship_hull_atten := -16.0 if (_ship_interior_active and not in_interior) else 0.0
 	if is_instance_valid(_jeep_audio_3d) and is_instance_valid(_jeep_ref):
 		var jeep_active := bool(_jeep_ref.get("_is_controlled"))
 		var speed := 0.0
 		if _jeep_ref is RigidBody3D:
 			speed = (_jeep_ref as RigidBody3D).linear_velocity.length()
-		var target_db := -65.0 if exterior_mute or (not jeep_active and speed < 0.4) else clampf(-11.0 + minf(speed * 0.48, 5.5) + cine_duck_veh, -65.0, -3.5)
+		var target_db := -65.0 if exterior_mute or (not jeep_active and speed < 0.4) else clampf(-11.0 + minf(speed * 0.48, 5.5) + cine_duck_veh + ship_hull_atten, -65.0, -3.5)
 		_jeep_audio_3d.volume_db = lerpf(_jeep_audio_3d.volume_db, target_db, dt * 6.0)
 		_jeep_audio_3d.pitch_scale = clampf(0.82 + speed * 0.048, 0.80, 1.95)
 		_sync_pause_3d(_jeep_audio_3d)
@@ -863,21 +921,21 @@ func _process(delta: float) -> void:
 		if _kamaz_ref is RigidBody3D:
 			k_speed = (_kamaz_ref as RigidBody3D).linear_velocity.length()
 		var k_cabin_damp := -3.5 if bool(_kamaz_ref.get("_is_cabin_cam")) else 0.0
-		var k_target_db := -65.0 if exterior_mute or (not kamaz_active and k_speed < 0.35) else clampf(-11.5 + minf(k_speed * 0.56, 6.2) + k_cabin_damp + cine_duck_veh, -65.0, -3.2)
+		var k_target_db := -65.0 if exterior_mute or (not kamaz_active and k_speed < 0.35) else clampf(-11.5 + minf(k_speed * 0.56, 6.2) + k_cabin_damp + cine_duck_veh + ship_hull_atten, -65.0, -3.2)
 		_kamaz_audio_3d.volume_db = lerpf(_kamaz_audio_3d.volume_db, k_target_db, dt * 5.5)
 		_kamaz_audio_3d.pitch_scale = clampf(0.76 + k_speed * 0.052, 0.74, 1.58)
 		_sync_pause_3d(_kamaz_audio_3d)
 
 	if is_instance_valid(_heli_audio_3d) and is_instance_valid(_heli_ref):
 		var rpm := float(_heli_ref.get("_rotor_rpm"))
-		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-19.0 + rpm * 16.0 + cine_duck_veh, -65.0, -2.5)
+		var target_db := -65.0 if exterior_mute or rpm < 0.06 else clampf(-19.0 + rpm * 16.0 + cine_duck_veh + ship_hull_atten, -65.0, -2.5)
 		_heli_audio_3d.volume_db = lerpf(_heli_audio_3d.volume_db, target_db, dt * 4.5)
 		_heli_audio_3d.pitch_scale = clampf(0.55 + rpm * 0.72, 0.50, 1.35)
 		_sync_pause_3d(_heli_audio_3d)
 
 	if is_instance_valid(_casa_audio_3d) and is_instance_valid(_casa_ref):
 		var prop_rpm := float(_casa_ref.get("_prop_rpm_norm"))
-		var target_db := -65.0 if exterior_mute or prop_rpm < 0.12 else clampf(-21.0 + prop_rpm * 15.5 + cine_duck_veh, -65.0, -3.0)
+		var target_db := -65.0 if exterior_mute or prop_rpm < 0.12 else clampf(-21.0 + prop_rpm * 15.5 + cine_duck_veh + ship_hull_atten, -65.0, -3.0)
 		_casa_audio_3d.volume_db = lerpf(_casa_audio_3d.volume_db, target_db, dt * 4.5)
 		_casa_audio_3d.pitch_scale = clampf(0.68 + prop_rpm * 0.65, 0.65, 1.42)
 		_sync_pause_3d(_casa_audio_3d)
@@ -885,7 +943,7 @@ func _process(delta: float) -> void:
 	if is_instance_valid(_cq_audio_3d) and is_instance_valid(_cq_ref):
 		var cq_ctrl := bool(_cq_ref.get("_is_controlling"))
 		var cq_spd := absf(float(_cq_ref.get("_speed_mps")))
-		var cq_target_db := -65.0 if exterior_mute or (not cq_ctrl and cq_spd < 0.3) else clampf(-13.5 + minf(cq_spd * 0.58, 9.5) + cine_duck_veh, -65.0, -3.5)
+		var cq_target_db := -65.0 if exterior_mute or (not cq_ctrl and cq_spd < 0.3) else clampf(-13.5 + minf(cq_spd * 0.58, 9.5) + cine_duck_veh + ship_hull_atten, -65.0, -3.5)
 		_cq_audio_3d.volume_db = lerpf(_cq_audio_3d.volume_db, cq_target_db, dt * 5.5)
 		_cq_audio_3d.pitch_scale = clampf(0.76 + cq_spd * 0.055, 0.72, 1.85)
 		_sync_pause_3d(_cq_audio_3d)
@@ -958,7 +1016,9 @@ func play_truck_horn() -> void:
 
 
 func play_sonar_ping() -> void:
-	_play_cue(_wav_sonar, -5.0, true)
+	if _wav_sonar == null or _is_headless:
+		return
+	_play_cue(_wav_sonar, -6.5, true)
 
 
 func play_whale_song() -> void:
@@ -2286,17 +2346,39 @@ func _gen_truck_horn(duration: float) -> AudioStreamWAV:
 
 
 func _gen_sonar_ping(duration: float) -> AudioStreamWAV:
-	var n := int(duration * SAMPLE_RATE)
+	# V8.3.0: Crisp 2.4 kHz active Zarya-M naval sonar ping with gentle submarine-hull metallic reverb tail (22050 Hz mono PCM)
+	var n := int(duration * float(SAMPLE_RATE))
 	var out := PackedFloat32Array()
 	out.resize(n)
+	var dt := 1.0 / float(SAMPLE_RATE)
+	var ph_main := 0.0
+	var ph_h2 := 0.0
+	var ph_hull := 0.0
 	for i in range(n):
-		var t := float(i) / float(SAMPLE_RATE)
-		var p1 := sin(TAU * 1420.0 * t) * minf(t / 0.008, 1.0) * exp(-t * 6.5) * 0.55
-		var p2 := 0.0
-		if t > 0.42:
-			var te := t - 0.42
-			p2 = sin(TAU * 1395.0 * te) * minf(te / 0.012, 1.0) * exp(-te * 7.2) * 0.24
-		out[i] = clampf(p1 + p2, -0.85, 0.85)
+		var t := float(i) * dt
+		var tail_fade := clampf((duration - t) / 0.12, 0.0, 1.0)
+		var f_main := 2400.0 + 3.5 * sin(TAU * 5.5 * t)
+		ph_main += TAU * f_main * dt
+		ph_h2 += TAU * (f_main * 2.0) * dt
+		ph_hull += TAU * 1912.0 * dt
+		var att := minf(t / 0.005, 1.0)
+		var p_main := (
+			sin(ph_main) * 0.56
+			+ sin(ph_h2) * 0.09 * exp(-t * 18.0)
+			+ sin(ph_main * 0.5) * 0.11 * exp(-t * 10.5)
+		) * att * exp(-t * 7.6)
+		var rev := 0.0
+		if t > 0.095:
+			var t1 := t - 0.095
+			rev += (sin(TAU * 2392.0 * t1) * 0.78 + sin(ph_hull) * 0.22) * minf(t1 / 0.010, 1.0) * exp(-t1 * 6.2) * 0.16
+		if t > 0.245:
+			var t2 := t - 0.245
+			rev += (sin(TAU * 2384.0 * t2) * 0.80 + sin(ph_hull * 0.995) * 0.20) * minf(t2 / 0.014, 1.0) * exp(-t2 * 4.8) * 0.14
+		if t > 0.460:
+			var t3 := t - 0.460
+			rev += sin(TAU * 2372.0 * t3) * minf(t3 / 0.018, 1.0) * exp(-t3 * 4.2) * 0.18
+		var hull_ring := (sin(TAU * 2388.0 * t) * 0.65 + sin(ph_hull) * 0.35) * minf(t / 0.04, 1.0) * exp(-t * 3.1) * 0.075
+		out[i] = clampf(tanh((p_main + rev + hull_ring) * 1.08) * tail_fade * 0.82, -0.85, 0.85)
 	return _pack_pcm_wav(out, false)
 
 

@@ -2572,6 +2572,10 @@ func _sync_subtitle_bar_layout() -> void:
 			if hq_tr != null and hq_tr.is_visible_in_tree():
 				var tr_bot_local := (hq_tr.get_global_rect().end.y - toast_origin_y) if hq_tr.size.y > 1.0 else hq_tr.offset_bottom
 				target_top = maxf(target_top, tr_bot_local + 4.0)
+			var hq_comp := hq_hud.get("_compartment_pill") as Control
+			if hq_comp != null and hq_comp.is_visible_in_tree():
+				var comp_bot_local := (hq_comp.get_global_rect().end.y - toast_origin_y) if hq_comp.size.y > 1.0 else hq_comp.offset_bottom
+				target_top = maxf(target_top, comp_bot_local + 6.0)
 			var hq_left := 128.0 if _hud_mode == "onboard_walk" else (226.0 if safe_w < 760.0 else (284.0 if safe_h < 380.0 else 212.0))
 			var hq_ops := hq_hud.get("_ops_grid") as Control
 			if hq_ops != null and hq_ops.is_visible_in_tree():

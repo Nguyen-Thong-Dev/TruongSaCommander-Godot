@@ -129,6 +129,7 @@ var is_third_person: bool = false
 var is_sitting_chill: bool = false
 var is_in_family_scene: bool = false
 var is_chauffeur_passenger: bool = false
+var is_inside_ship_hull: bool = false
 var suppress_weather_hotkey_g: bool = false
 var _is_active: bool = true
 var _is_swimming: bool = false
@@ -788,7 +789,7 @@ func set_player_active(active: bool) -> void:
 		if _pending_overboard_swim:
 			_pending_overboard_swim = false
 			var in_int := InteriorManager != null and InteriorManager.is_inside_interior
-			if not in_int:
+			if not in_int and not is_inside_ship_hull:
 				_set_swimming(true)
 				velocity = Vector3(0.0, -1.2, 0.0)
 				if OceanPhysics != null:
@@ -944,6 +945,7 @@ func teleport_to(world_pos: Vector3, yaw_rad: float = NAN) -> void:
 
 
 func reset_to_pier() -> void:
+	is_inside_ship_hull = false
 	teleport_to(respawn_position, respawn_yaw_rad)
 
 
@@ -1083,7 +1085,7 @@ func _physics_process(delta: float) -> void:
 			_rmb_looking = false
 			GameState.release_mouse_capture()
 		_jump_requested = false
-		if not in_interior and OceanPhysics != null:
+		if not in_interior and not is_inside_ship_hull and OceanPhysics != null:
 			var b_wave_y := OceanPhysics.sample_wave_height(global_position.x, global_position.z)
 			var b_submerge := b_wave_y - global_position.y
 			var b_on_solid_pier := is_on_floor() and global_position.y >= 2.50
@@ -1104,6 +1106,8 @@ func _physics_process(delta: float) -> void:
 				if _nav_obstacle != null:
 					_nav_obstacle.velocity = Vector3.ZERO
 				return
+		elif is_inside_ship_hull and _is_swimming:
+			_set_swimming(false)
 		if not is_on_floor():
 			velocity.y -= gravity * delta
 		velocity.x = move_toward(velocity.x, 0.0, 24.0 * delta)
@@ -1113,10 +1117,10 @@ func _physics_process(delta: float) -> void:
 			_nav_obstacle.velocity = Vector3.ZERO
 		return
 
-	# Live Ocean Wave Swimming Detection (outdoors only — interiors live at Y = -180.0!)
+	# Live Ocean Wave Swimming Detection (outdoors only — interiors live at Y = -180.0 and dry warship hulls below waterline!)
 	var wave_y := 0.0
 	var submerge_depth := -10.0
-	if not in_interior and OceanPhysics != null:
+	if not in_interior and not is_inside_ship_hull and OceanPhysics != null:
 		wave_y = OceanPhysics.sample_wave_height(global_position.x, global_position.z)
 		submerge_depth = wave_y - global_position.y
 		var on_solid_pier := is_on_floor() and global_position.y >= 2.50

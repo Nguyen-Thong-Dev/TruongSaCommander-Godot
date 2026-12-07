@@ -223,9 +223,11 @@ func save_game(reason: String = "manual") -> bool:
 				p_pos = _resolve_safe_exterior_pos(p_pos)
 	elif is_instance_valid(_hq179) and (
 		(_hq179.has_method("is_controlled") and bool(_hq179.call("is_controlled")))
+		or (_hq179.has_method("is_camera_inside_interior") and bool(_hq179.call("is_camera_inside_interior")))
+		or (_hq179.has_method("is_camera_inside_hull") and bool(_hq179.call("is_camera_inside_hull")))
 		or bool(_hq179.get("_suspended_for_interior"))
 	):
-		# Save safe exterior fallback on Outer Frigate Pier + record active_vehicle = "hq179"
+		# Save safe exterior fallback on Outer Frigate Pier + record active_vehicle = "hq179" (safe even at Deck -02 Y=-1.60m!)
 		active_vehicle_id = "hq179"
 		p_pos = Vector3(416.5, 3.05, 65.0)
 		p_yaw = -PI * 0.5
@@ -495,6 +497,17 @@ func load_game() -> bool:
 
 	# Exit interior cleanly before restoring exterior positions without overwriting the save file!
 	var kmz := _resolve_kamaz_node()
+	if is_instance_valid(_hq179) and _hq179.has_method("exit_cic_live_cam"):
+		_hq179.call("exit_cic_live_cam")
+	if AudioManager != null and AudioManager.has_method("set_ship_interior_context"):
+		AudioManager.call("set_ship_interior_context", false, "ops")
+	var load_tree := get_tree()
+	if load_tree != null:
+		var ocean_cutout_node := load_tree.get_first_node_in_group("radial_ocean")
+		if ocean_cutout_node != null and is_instance_valid(ocean_cutout_node) and ocean_cutout_node.has_method("set_hull_cutout"):
+			ocean_cutout_node.call("set_hull_cutout", false)
+	if is_instance_valid(_player) and "is_inside_ship_hull" in _player:
+		_player.set("is_inside_ship_hull", false)
 	if InteriorManager != null and InteriorManager.is_inside_interior:
 		if InteriorManager.current_building_id == "hq179_interior":
 			var cur_room := InteriorManager.current_room
@@ -790,6 +803,8 @@ func load_game() -> bool:
 		_csb_rhib_cano.call("restore_save_state", rhib_data)
 
 	if is_instance_valid(_hq179):
+		if _hq179.has_method("exit_cic_live_cam"):
+			_hq179.call("exit_cic_live_cam")
 		if _hq179.has_method("clear_interior_suspend"):
 			_hq179.call("clear_interior_suspend")
 		if _hq179.has_method("import_save_dict"):

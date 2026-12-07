@@ -35,8 +35,11 @@ signal disembark_requested
 signal announcement_requested(text: String)
 signal weapon_fired(weapon_id: String, ammo_left: int)
 signal walk_mode_changed(is_walking: bool)
+signal room_modal_requested(modal_id: String)
 
 const HQ179ModelBuilderScript := preload("res://scenes/vehicles/hq179_model_builder.gd")
+const HQ179SeamlessInteriorScript := preload("res://scenes/vehicles/hq179_seamless_interior_builder.gd")
+const HQ179SeamlessCICUIScript := preload("res://scenes/vehicles/hq179_seamless_cic_ui.gd")
 const ShipHydro3DOFScript := preload("res://scenes/vehicles/ship_hydrodynamics_3dof.gd")
 const CurvedWakeScript := preload("res://scenes/vehicles/curved_wake_trail.gd")
 const ShipBowWaveVFXScript := preload("res://scenes/vehicles/ship_bow_wave_vfx.gd")
@@ -80,6 +83,55 @@ const HALF_LEN_BUOY: float = 58.0
 const HALF_BEAM_BUOY: float = 7.6
 const WORLD_BOUNDS_LIMIT: float = 6800.0
 const CAMERA_FAR_OUTDOOR: float = 11000.0
+const CAMERA_FAR_INTERIOR_SEALED: float = 65.0
+const CIC_QUICK_SPAWN_LOCAL := Vector3(0.0, 9.00, -6.45)
+const PORTAL_AUTO_OPEN_DIST: float = 2.15
+const PORTAL_AUTO_CLOSE_DIST: float = 3.25
+const PORTAL_PASSABLE_RATIO: float = 0.35
+const PORTAL_IDS: PackedStringArray = ["portal_bridge", "portal_deck", "portal_hangar"]
+
+const EXT_COMP_BRIDGE: Dictionary = {
+	"deck_id": "BRG",
+	"deck_label": "Đài Chỉ Huy",
+	"room_id": "ext_bridge",
+	"room_label": "Buồng Lái Kính 360 Độ",
+	"compartment_label": "Buồng Lái Kính 360 Độ",
+}
+const EXT_COMP_GALLERY: Dictionary = {
+	"deck_id": "01L",
+	"deck_label": "Boong Thượng 01",
+	"room_id": "ext_gallery_01",
+	"room_label": "Hành Lang Quan Sát Tầng 01",
+	"compartment_label": "Hành Lang Quan Sát Tầng 01",
+}
+const EXT_COMP_FOREDECK: Dictionary = {
+	"deck_id": "MAIN",
+	"deck_label": "Boong Chính",
+	"room_id": "ext_foredeck",
+	"room_label": "Boong Mũi 130mm & 48 Ống VLS",
+	"compartment_label": "Boong Mũi 130mm & 48 Ống VLS",
+}
+const EXT_COMP_MAINDECK: Dictionary = {
+	"deck_id": "MAIN",
+	"deck_label": "Boong Chính",
+	"room_id": "ext_main_deck",
+	"room_label": "Hành Lang Boong Chính",
+	"compartment_label": "Hành Lang Boong Chính",
+}
+const EXT_COMP_HANGAR: Dictionary = {
+	"deck_id": "MAIN",
+	"deck_label": "Boong Chính",
+	"room_id": "ext_hangar",
+	"room_label": "Hầm Trực Thăng Ka-27PL",
+	"compartment_label": "Hầm Trực Thăng Ka-27PL",
+}
+const EXT_COMP_HELIDECK: Dictionary = {
+	"deck_id": "MAIN",
+	"deck_label": "Boong Chính",
+	"room_id": "ext_helideck",
+	"room_label": "Sàn Đáp Trực Thăng Đuôi Tàu",
+	"compartment_label": "Sàn Đáp Trực Thăng Đuôi Tàu",
+}
 const WALK_CAM_BASE_FOV: float = 66.0
 const BRIDGE_CAM_BASE_FOV: float = 64.0
 const STAMINA_SPRINT_START_MIN: float = 12.0
@@ -101,7 +153,7 @@ const HANGAR_INTERACT_OUT_PORT := Vector3(-3.95, 5.40, 48.00)
 const HANGAR_INTERACT_OUT_STBD := Vector3( 3.95, 5.40, 48.00)
 const HANGAR_INTERACT_IN_PORT := Vector3(-3.85, 5.40, 46.50)
 const HANGAR_INTERACT_IN_STBD := Vector3( 3.85, 5.40, 46.50)
-const HANGAR_INTERIOR_HATCH_LOCAL := Vector3(0.0, 5.40, 34.60)
+const HANGAR_INTERIOR_HATCH_LOCAL := Vector3(2.60, 5.40, 34.60)
 const DECK_HATCH_PROMPT: String = "[E] Xuống Khoang Nội Thất (CIC · Hầm VLS · Phòng Máy · Phòng Nghỉ)"
 const HANGAR_DOOR_OPEN_PROMPT: String = "[E] Mở Cửa Hầm Trực Thăng"
 const HANGAR_DOOR_CLOSE_PROMPT: String = "[E] Đóng Cửa Hầm Trực Thăng"
@@ -227,7 +279,7 @@ var _interact_points: Dictionary = {}
 var _interact_list: Array[Dictionary] = []
 var _occluder: OccluderInstance3D = null
 
-# Bridge Watch Officers, Emissive Radar/ECDIS Panel & Companionway Hatches (0 outdoor dynamic lights!)
+# Bridge Watch Officers & Emissive Radar/ECDIS Panel (0 outdoor dynamic lights!)
 var _bridge_watch_group: Node3D = null
 var _bridge_helmsman_node: Node3D = null
 var _bridge_watch_rigs: Array[Dictionary] = []
@@ -236,12 +288,34 @@ var _bridge_watch_accum: float = 0.0
 var _bridge_watch_vis_accum: float = 0.0
 var _bridge_ecdis_mi: MeshInstance3D = null
 var _bridge_ecdis_mat: ShaderMaterial = null
-var _bridge_hatches_mi: MeshInstance3D = null
 static var _cached_bridge_ecdis_tex: ImageTexture = null
 static var _cached_bridge_ecdis_mesh: ArrayMesh = null
 static var _cached_bridge_ecdis_shader: Shader = null
-static var _cached_bridge_hatches_mesh: ArrayMesh = null
-static var _cached_bridge_hatches_mat: StandardMaterial3D = null
+
+# Seamless 5-Deck x 15-Compartment Layer-4 Interior & Integrated CIC UI (v8.3.0)
+var _seamless_interior: HQ179SeamlessInterior = null
+var _cic_ui: HQ179SeamlessCICUI = null
+var _hud_ref: Node = null
+var _cached_ocean_mesh: Node = null
+var _is_inside_seamless_interior: bool = false
+var _seamless_int_visible: bool = false
+var _ocean_cutout_active: bool = false
+var _audio_interior_active: bool = false
+var _audio_interior_zone: String = ""
+var _last_player_hull_flag: bool = false
+var _last_interior_toggle_frame: int = -1
+var _portal_states: Dictionary = {}
+var _cur_comp_info: Dictionary = {
+	"deck_id": "MAIN",
+	"deck_label": "Boong Chính",
+	"room_id": "ext_main_deck",
+	"room_label": "Hành Lang Boong Chính",
+	"compartment_label": "Hành Lang Boong Chính",
+}
+var _drill_reload_armed_t: float = 0.0
+var _captain_tea_day: int = -1
+var _mess_meal_day: int = -1
+var _engine_check_day: int = -1
 
 # Sub-vehicles (Ka-27PL owned by ship; HQ179Boat bound by main_world or lazily resolved)
 var _ka27_heli: Node3D = null
@@ -473,6 +547,17 @@ func _exit_tree() -> void:
 	_xo_temp_hold_active = false
 	_touch_sprint_active = false
 	_is_sprinting_now = false
+	_reset_seamless_runtime_effects()
+	if _cic_ui != null and is_instance_valid(_cic_ui):
+		if _cic_ui.closed.is_connected(_on_cic_ui_closed):
+			_cic_ui.closed.disconnect(_on_cic_ui_closed)
+		if _cic_ui.live_cam_changed.is_connected(_on_cic_live_cam_changed):
+			_cic_ui.live_cam_changed.disconnect(_on_cic_live_cam_changed)
+	_cic_ui = null
+	_seamless_interior = null
+	_hud_ref = null
+	_cached_ocean_mesh = null
+	_portal_states.clear()
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -495,9 +580,6 @@ func _exit_tree() -> void:
 	if _bridge_ecdis_mat != null:
 		_bridge_ecdis_mat.shader = null
 		_bridge_ecdis_mat = null
-	if _bridge_hatches_mi != null and is_instance_valid(_bridge_hatches_mi):
-		_bridge_hatches_mi.mesh = null
-	_bridge_hatches_mi = null
 	_bridge_watch_rigs.clear()
 	_bridge_helmsman_node = null
 	_bridge_watch_group = null
@@ -676,7 +758,7 @@ func _build_visual_hierarchy() -> void:
 		_interact_points = (ip_v as Dictionary).duplicate()
 		if _interact_points.has("walk_spawn") and _interact_points["walk_spawn"] is Vector3:
 			_walk_local_pos = _interact_points["walk_spawn"] as Vector3
-	_occluder = parts.get("occluder", null) as OccluderInstance3D
+	_occluder = parts.get("occluder", parts.get("occluder_node", null)) as OccluderInstance3D
 
 	_uksk_lid_timers.resize(UKSK_CELL_COUNT)
 	_uksk_lid_angles.resize(UKSK_CELL_COUNT)
@@ -688,7 +770,65 @@ func _build_visual_hierarchy() -> void:
 	_redut_lid_angles.fill(0.0)
 
 	_refine_walkable_layout()
+	_build_seamless_interior_and_cic_ui()
 	_build_boarding_attachments()
+
+
+func _build_seamless_interior_and_cic_ui() -> void:
+	# 1. Mount Seamless 5-Deck x 15-Compartment Interior directly inside HullMotionRoot (Layer 4, +0 DC outdoors!)
+	_seamless_interior = HQ179SeamlessInteriorScript.new() as HQ179SeamlessInterior
+	_hull_root.add_child(_seamless_interior)
+	_seamless_interior.build_interior(self)
+	_seamless_interior.set_interior_visible(false)
+	_seamless_int_visible = false
+
+	# Append seamless 5-deck walk zones, 8 inclined stairways S1..S8, and 18 portal+compartment interactables
+	var int_zones: Array[Dictionary] = _seamless_interior.get_interior_walk_zones()
+	for wz: Dictionary in int_zones:
+		_walk_zones.append(wz)
+	var int_stairs: Array[Dictionary] = _seamless_interior.get_interior_stairs()
+	for st: Dictionary in int_stairs:
+		_stairs.append(st)
+	var int_acts: Array[Dictionary] = _seamless_interior.get_interior_interactables()
+	for it: Dictionary in int_acts:
+		_interact_list.append(it)
+
+	# Option-2A Watertight Exterior Portal proximity & manual toggle tracking (3D hull-local space)
+	_portal_states = {
+		"portal_bridge": {
+			"pos": Vector3(0.0, 12.60, -6.10),
+			"manual_lock_closed": false,
+			"manual_hold_open": false,
+			"is_open": false,
+			"open_prompt": "[E] Mở Cửa Kín Nước Đài Chỉ Huy -> Tầng 02 CIC",
+			"close_prompt": "[E] Đóng Cửa Kín Nước Đài Chỉ Huy",
+		},
+		"portal_deck": {
+			"pos": Vector3(5.38, 5.45, -6.00),
+			"manual_lock_closed": false,
+			"manual_hold_open": false,
+			"is_open": false,
+			"open_prompt": "[E] Mở Cửa Kín Nước Mạn Phải -> Khoang Nội Thất",
+			"close_prompt": "[E] Đóng Cửa Kín Nước Mạn Phải",
+		},
+		"portal_hangar": {
+			"pos": Vector3(2.60, 5.45, 33.30),
+			"manual_lock_closed": false,
+			"manual_hold_open": false,
+			"is_open": false,
+			"open_prompt": "[E] Mở Cửa Kín Nước Hầm Trực Thăng -> Tầng 01",
+			"close_prompt": "[E] Đóng Cửa Kín Nước Hầm Trực Thăng",
+		},
+	}
+
+	# 2. Mount Zero-Load-Screen CIC Integrated Fire Control & Live Weapon Observation UI (CanvasLayer 36)
+	_cic_ui = HQ179SeamlessCICUIScript.new() as HQ179SeamlessCICUI
+	add_child(_cic_ui)
+	if not _cic_ui.closed.is_connected(_on_cic_ui_closed):
+		_cic_ui.closed.connect(_on_cic_ui_closed)
+	if not _cic_ui.live_cam_changed.is_connected(_on_cic_live_cam_changed):
+		_cic_ui.live_cam_changed.connect(_on_cic_live_cam_changed)
+	_cic_ui.setup(self, _cached_missile_sim, _hud_ref)
 
 
 func _build_boarding_attachments() -> void:
@@ -1069,29 +1209,9 @@ func _refine_walkable_layout() -> void:
 	_interact_points["gangway_deck"] = GANGWAY_SPAWN_LOCAL
 
 	# Pre-built zero-alloc interact table scanned during DECK_WALK (strictly non-overlapping!)
+	# Note: the 3 exterior watertight portals (portal_bridge, portal_deck, portal_hangar) and all 15 interior
+	# compartment stations are appended directly from HQ179SeamlessInterior.get_interior_interactables().
 	_interact_list.clear()
-	_interact_list.append({
-		"id": "interior_hatch_bridge",
-		"pos": BRIDGE_HATCH_INTERACT_LOCAL,
-		"rad": 1.60,
-		"y_tol": 1.60,
-		"prompt": DECK_HATCH_PROMPT,
-	})
-	_interact_list.append({
-		"id": "interior_hatch_deck",
-		"pos": DECK_HATCH_INTERACT_LOCAL,
-		"rad": 2.10,
-		"y_tol": 1.60,
-		"prompt": DECK_HATCH_PROMPT,
-	})
-	_interact_list.append({
-		"id": "interior_hatch_hangar",
-		"pos": HANGAR_INTERIOR_HATCH_LOCAL,
-		"rad": 1.95,
-		"y_tol": 1.60,
-		"prompt": DECK_HATCH_PROMPT,
-		"inside_hangar_only": true,
-	})
 	_interact_list.append({
 		"id": "helm",
 		"pos": Vector3(0.0, 12.60, -10.15),
@@ -1185,16 +1305,7 @@ func _build_bridge_crew_and_details() -> void:
 	_bridge_ecdis_mi = ecdis_mi
 	_bridge_ecdis_mat = ecdis_mat
 
-	# 2. Bridge Companionway Hatch + Starboard Superstructure Watertight Side Hatch (1 DC, matte PBR, 0 lights)
-	var hatches_mi := MeshInstance3D.new()
-	hatches_mi.name = "InteriorAccessHatches"
-	hatches_mi.mesh = _get_or_build_bridge_hatches_mesh()
-	hatches_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	hatches_mi.visibility_range_end = 52.0
-	_hull_root.add_child(hatches_mi)
-	_bridge_hatches_mi = hatches_mi
-
-	# 3. 2 Living Bridge Watch Officers (HumanoidRigHelper, cast_shadow = OFF, 0 dynamic lights!)
+	# 2. 2 Living Bridge Watch Officers (HumanoidRigHelper, cast_shadow = OFF, 0 dynamic lights!)
 	# - Helm Petty Officer standing behind HelmWheel (hidden ONLY in BRIDGE_FPP so camera isn't blocked)
 	# - Officer of the Watch (OOD) standing beside Starboard Radar/ECDIS console
 	_bridge_watch_group = Node3D.new()
@@ -1527,51 +1638,6 @@ static func _get_or_build_bridge_ecdis_mesh() -> ArrayMesh:
 	return m
 
 
-static func _get_or_build_bridge_hatches_mesh() -> ArrayMesh:
-	if _cached_bridge_hatches_mesh != null:
-		return _cached_bridge_hatches_mesh
-
-	if _cached_bridge_hatches_mat == null:
-		var mat := StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo = true
-		mat.albedo_color = Color.WHITE
-		mat.roughness = 0.78
-		mat.metallic = 0.18
-		mat.metallic_specular = 0.22
-		_cached_bridge_hatches_mat = mat
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var c_frame := Color(0.18, 0.22, 0.26)
-	var c_door := Color(0.32, 0.37, 0.42)
-	var c_wheel := Color(0.76, 0.78, 0.80)
-	var c_hazard := Color(0.92, 0.74, 0.14)
-	var c_sign := Color(0.12, 0.62, 0.48)
-
-	# 1. Bridge Companionway Hatch centered in aft bulkhead alcove (x = 0.0, z = -6.34, Y = 12.66..14.84)
-	_add_vc_box(st, Vector3(0.0, 13.68, -6.33), Vector3(1.24, 2.04, 0.12), c_frame)
-	_add_vc_box(st, Vector3(0.0, 13.68, -6.38), Vector3(1.02, 1.84, 0.08), c_door)
-	_add_vc_box(st, Vector3(0.0, 12.74, -6.42), Vector3(1.18, 0.12, 0.16), c_hazard)
-	_add_vc_box(st, Vector3(0.0, 14.80, -6.36), Vector3(0.96, 0.16, 0.08), c_sign)
-	_add_vc_box(st, Vector3(0.28, 13.64, -6.44), Vector3(0.28, 0.05, 0.05), c_wheel)
-	_add_vc_box(st, Vector3(0.28, 13.64, -6.44), Vector3(0.05, 0.28, 0.05), c_wheel)
-
-	# 2. Starboard Superstructure Watertight Side Hatch (z = -6.00, Y = 5.40..7.52, facing +X corridor)
-	# Mounted flush against tumblehome lower superstructure wall (x ~ 5.62 at Y = 6.45)
-	_add_vc_box(st, Vector3(5.61, 6.42, -6.00), Vector3(0.18, 2.02, 1.18), c_frame)
-	_add_vc_box(st, Vector3(5.68, 6.42, -6.00), Vector3(0.10, 1.80, 0.96), c_door)
-	_add_vc_box(st, Vector3(5.72, 5.48, -6.00), Vector3(0.18, 0.14, 1.16), c_hazard)
-	_add_vc_box(st, Vector3(5.62, 7.52, -6.00), Vector3(0.10, 0.16, 0.92), c_sign)
-	_add_vc_box(st, Vector3(5.76, 6.38, -5.72), Vector3(0.05, 0.28, 0.05), c_wheel)
-	_add_vc_box(st, Vector3(5.76, 6.38, -5.72), Vector3(0.05, 0.05, 0.28), c_wheel)
-
-	var m: ArrayMesh = st.commit()
-	m.surface_set_material(0, _cached_bridge_hatches_mat)
-	_cached_bridge_hatches_mesh = m
-	return m
-
-
 static func _add_uv_quad(
 	st: SurfaceTool,
 	p0: Vector3,
@@ -1592,40 +1658,6 @@ static func _add_uv_quad(
 	st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
 	st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
 	st.set_normal(n); st.set_uv(uv3); st.add_vertex(p3)
-
-
-static func _add_vc_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color) -> void:
-	var n: Vector3 = (p2 - p0).cross(p1 - p0).normalized()
-	if n.length_squared() < 0.0001:
-		n = Vector3.UP
-	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p1)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
-	st.set_color(col); st.set_normal(n); st.add_vertex(p3)
-
-
-static func _add_vc_box(st: SurfaceTool, center: Vector3, size: Vector3, col: Color) -> void:
-	var hx: float = size.x * 0.5
-	var hy: float = size.y * 0.5
-	var hz: float = size.z * 0.5
-	var v: Array[Vector3] = [
-		center + Vector3(-hx, -hy,  hz),
-		center + Vector3(-hx,  hy,  hz),
-		center + Vector3( hx,  hy,  hz),
-		center + Vector3( hx, -hy,  hz),
-		center + Vector3(-hx, -hy, -hz),
-		center + Vector3(-hx,  hy, -hz),
-		center + Vector3( hx,  hy, -hz),
-		center + Vector3( hx, -hy, -hz),
-	]
-	_add_vc_quad(st, v[0], v[1], v[2], v[3], col)
-	_add_vc_quad(st, v[7], v[6], v[5], v[4], col)
-	_add_vc_quad(st, v[3], v[2], v[6], v[7], col)
-	_add_vc_quad(st, v[4], v[5], v[1], v[0], col)
-	_add_vc_quad(st, v[1], v[5], v[6], v[2], col)
-	_add_vc_quad(st, v[4], v[0], v[3], v[7], col)
 
 
 static func _px_fill_rect(img: Image, x0: int, y0: int, x1: int, y1: int, col: Color) -> void:
@@ -1829,6 +1861,7 @@ void fragment() {
 func _build_cameras() -> void:
 	_orbit_cam = Camera3D.new()
 	_orbit_cam.name = "HQ179OrbitCam"
+	_orbit_cam.cull_mask = 1
 	_orbit_cam.fov = 56.0
 	_orbit_cam.near = 0.60
 	_orbit_cam.far = CAMERA_FAR_OUTDOOR
@@ -1837,6 +1870,7 @@ func _build_cameras() -> void:
 
 	_bridge_cam = Camera3D.new()
 	_bridge_cam.name = "HQ179BridgeCam"
+	_bridge_cam.cull_mask = 1
 	_bridge_cam.fov = 64.0
 	_bridge_cam.near = 0.22
 	_bridge_cam.far = CAMERA_FAR_OUTDOOR
@@ -1846,8 +1880,9 @@ func _build_cameras() -> void:
 
 	_walk_cam = Camera3D.new()
 	_walk_cam.name = "HQ179DeckWalkCam"
+	_walk_cam.cull_mask = 1 | 8
 	_walk_cam.fov = 66.0
-	_walk_cam.near = 0.12
+	_walk_cam.near = 0.08
 	_walk_cam.far = CAMERA_FAR_OUTDOOR
 	_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
 	_walk_cam.current = false
@@ -2184,6 +2219,11 @@ func _init_telemetry_dict() -> void:
 		"camera_mode": _cam_mode,
 		"camera_label": "Toàn Cảnh",
 		"deck_walking": false,
+		"inside_interior": false,
+		"deck_id": "MAIN",
+		"deck_label": "Boong Chính",
+		"room_id": "ext_main_deck",
+		"compartment_label": "Hành Lang Boong Chính",
 		"drone_remote_paused": false,
 		"onboard_prompt": "",
 		"onboard_action": "",
@@ -2287,12 +2327,15 @@ func get_interact_radius() -> float:
 
 func enter_vehicle(player_node: Node3D = null, start_mode: String = "deck_walk") -> void:
 	_cancel_missile_chase_cam_if_needed()
+	exit_cic_live_cam()
 	if player_node != null and is_instance_valid(player_node):
 		_player_ref = player_node
 	_suspended_for_interior = false
 	_drone_remote_paused = false
 	_xo_temp_hold_active = false
 	_is_controlled = true
+	_is_inside_seamless_interior = false
+	_close_all_exterior_portals(true)
 	_touch_move = Vector2.ZERO
 	_mouse_dragging = false
 	_pinch_touches.clear()
@@ -2333,6 +2376,7 @@ func enter_vehicle(player_node: Node3D = null, start_mode: String = "deck_walk")
 
 	var is_walking_now: bool = (_cam_mode == CamMode.DECK_WALK)
 	_activate_current_camera()
+	_sync_seamless_interior_state(0.0)
 	_sync_player_onboard_transform()
 	if is_walking_now:
 		_scan_deck_walk_interact_prompts()
@@ -2360,6 +2404,8 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 	_xo_temp_hold_active = false
 	_touch_sprint_active = false
 	_is_sprinting_now = false
+	_close_all_exterior_portals(false)
+	_reset_seamless_runtime_effects()
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -2456,12 +2502,127 @@ func sound_ship_horn() -> void:
 		AudioManager.play_ship_horn()
 
 
+func setup_seamless_refs(missile_sim: Node, hud_ref: Node, ocean_ref: Node = null) -> void:
+	if missile_sim != null and is_instance_valid(missile_sim):
+		_cached_missile_sim = missile_sim
+	if hud_ref != null and is_instance_valid(hud_ref):
+		_hud_ref = hud_ref
+	if ocean_ref != null and is_instance_valid(ocean_ref):
+		_cached_ocean_mesh = ocean_ref
+	if _cic_ui != null and is_instance_valid(_cic_ui):
+		_cic_ui.setup(self, _resolve_missile_sim(), _resolve_hud_ref())
+
+
+func is_camera_inside_interior() -> bool:
+	return (
+		_is_controlled
+		and not _suspended_for_interior
+		and not _drone_remote_paused
+		and _cam_mode == CamMode.DECK_WALK
+		and _is_inside_seamless_interior
+		and not _is_cic_obs_cam_live()
+	)
+
+
+func is_camera_inside_hull() -> bool:
+	return is_camera_inside_interior() and _walk_local_pos.y < 5.20
+
+
+func is_cic_live_cam_active() -> bool:
+	return _cic_ui != null and is_instance_valid(_cic_ui) and _cic_ui.is_any_ui_active()
+
+
+func exit_cic_live_cam() -> void:
+	if _cic_ui != null and is_instance_valid(_cic_ui) and _cic_ui.is_any_ui_active():
+		_cic_ui.close_all()
+
+
+func get_current_compartment_info() -> Dictionary:
+	if _is_inside_seamless_interior and _seamless_interior != null and is_instance_valid(_seamless_interior):
+		var raw: Dictionary = _seamless_interior.get_compartment_info_at(_walk_local_pos)
+		var r_id: String = String(raw.get("room_id", "02_cic"))
+		if r_id == "01_bridge":
+			_cur_comp_info["deck_id"] = "D02"
+			_cur_comp_info["deck_label"] = "Tầng 02 · Tác Chiến"
+			_cur_comp_info["room_id"] = "02_cic"
+			_cur_comp_info["room_label"] = "Cầu Thang Đài Chỉ Huy -> CIC"
+			_cur_comp_info["compartment_label"] = "Cầu Thang Đài Chỉ Huy -> CIC"
+			return _cur_comp_info
+		var r_lbl: String = String(raw.get("room_label", ""))
+		_cur_comp_info["deck_id"] = String(raw.get("deck_id", "D02"))
+		_cur_comp_info["deck_label"] = String(raw.get("deck_label", "Tầng 02 · Tác Chiến"))
+		_cur_comp_info["room_id"] = r_id
+		_cur_comp_info["room_label"] = r_lbl
+		_cur_comp_info["compartment_label"] = r_lbl
+		return _cur_comp_info
+
+	# Exterior decks & Bridge classification (zero heap allocs!)
+	if _cam_mode == CamMode.BRIDGE_FPP or _walk_local_pos.y >= 12.00:
+		return EXT_COMP_BRIDGE
+	if _walk_local_pos.y >= 10.60:
+		return EXT_COMP_GALLERY
+	if _walk_local_pos.z <= -15.80:
+		return EXT_COMP_FOREDECK
+	if _walk_local_pos.z >= 47.40:
+		return EXT_COMP_HELIDECK
+	if absf(_walk_local_pos.x) <= 4.30 and _walk_local_pos.z >= 33.58:
+		return EXT_COMP_HANGAR
+	return EXT_COMP_MAINDECK
+
+
 func request_enter_interior() -> void:
-	enter_interior_requested.emit()
+	# 0ms seamless toggle between Deck 02 CIC (5-deck x 15-compartment interior) and Glass Bridge!
+	var cur_frame: int = Engine.get_process_frames()
+	if cur_frame == _last_interior_toggle_frame:
+		return
+	_last_interior_toggle_frame = cur_frame
+
+	if _binoculars_active:
+		set_binoculars_view(false)
+	exit_cic_live_cam()
+	_cancel_missile_chase_cam_if_needed()
+
+	var prev_walk: bool = (_cam_mode == CamMode.DECK_WALK)
+	var was_inside: bool = prev_walk and _is_inside_seamless_interior
+	_suspended_for_interior = false
+	_drone_remote_paused = false
+	_touch_move = Vector2.ZERO
+	_touch_sprint_active = false
+	_is_sprinting_now = false
+	_cam_mode = CamMode.DECK_WALK
+	_last_deck_interact_frame = cur_frame
+
+	if was_inside:
+		_walk_local_pos = BRIDGE_RETURN_LOCAL
+		_walk_look_yaw = 0.0
+		_walk_look_pitch = -0.04
+		_close_all_exterior_portals(false)
+		announcement_requested.emit("[HQ-179] Đã trở lại Đài Chỉ Huy Kính 360 Độ Kỳ Hạm HQ-179.")
+	else:
+		_walk_local_pos = CIC_QUICK_SPAWN_LOCAL
+		_walk_look_yaw = 0.0
+		_walk_look_pitch = -0.04
+		_close_all_exterior_portals(true)
+		announcement_requested.emit("[HQ-179] Đã vào Trung Tâm Thông Tin Chiến Đấu (CIC · Tầng 02) — đi bộ liền mạch 5 tầng x 15 khoang!")
+
+	if AudioManager != null and AudioManager.has_method("play_door_sound"):
+		AudioManager.play_door_sound(not was_inside)
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
+		_walk_cam.rotation = Vector3(_walk_look_pitch, _walk_look_yaw, 0.0)
+	if _is_controlled:
+		_activate_current_camera()
+	_sync_seamless_interior_state(0.0)
+	_sync_player_onboard_transform()
+	_scan_deck_walk_interact_prompts()
+	_update_bridge_watch_visibility()
+	_update_deck_walk_prompt_ui()
+	if not prev_walk:
+		walk_mode_changed.emit(true)
 
 
 func suspend_control_for_interior() -> void:
-	# Suspends helm/deck input & ship cameras cleanly while Commander walks inside #29 hq179_interior
+	# Suspends helm/deck input & ship cameras cleanly while Commander walks inside legacy #29 hq179_interior
 	# WITHOUT stopping Autopilot (GPS/Patrol/RTH) or snapping EOT throttle to zero!
 	if _binoculars_active:
 		set_binoculars_view(false)
@@ -2472,6 +2633,7 @@ func suspend_control_for_interior() -> void:
 	_xo_temp_hold_active = false
 	_touch_sprint_active = false
 	_is_sprinting_now = false
+	_reset_seamless_runtime_effects()
 	if _mouse_dragging:
 		_mouse_dragging = false
 		if GameState != null and GameState.has_method("release_mouse_capture"):
@@ -2538,6 +2700,7 @@ func enter_deck_walk_mode(player: Node3D = null, spot: String = "bridge") -> voi
 		_walk_cam.position = _walk_local_pos + Vector3(0.0, 1.66, 0.0)
 		_walk_cam.rotation = Vector3(_walk_look_pitch, _walk_look_yaw, 0.0)
 	_activate_current_camera()
+	_sync_seamless_interior_state(0.0)
 	_sync_player_onboard_transform()
 	_scan_deck_walk_interact_prompts()
 	_update_bridge_watch_visibility()
@@ -2669,6 +2832,7 @@ func get_active_camera() -> Camera3D:
 
 func set_camera_mode(mode: int) -> void:
 	_cancel_missile_chase_cam_if_needed()
+	exit_cic_live_cam()
 	var prev_walk: bool = (_cam_mode == CamMode.DECK_WALK)
 	_cam_mode = clampi(mode, CamMode.EXTERIOR_ORBIT, CamMode.DECK_WALK)
 	var now_walk: bool = (_cam_mode == CamMode.DECK_WALK)
@@ -2680,6 +2844,7 @@ func set_camera_mode(mode: int) -> void:
 			_walk_look_pitch = -0.04
 		_scan_deck_walk_interact_prompts()
 	elif not now_walk:
+		_close_all_exterior_portals(false)
 		_touch_move = Vector2.ZERO
 		_touch_sprint_active = false
 		_is_sprinting_now = false
@@ -2689,6 +2854,7 @@ func set_camera_mode(mode: int) -> void:
 		_active_deck_action = ""
 	if _is_controlled:
 		_activate_current_camera()
+	_sync_seamless_interior_state(0.0)
 	_update_bridge_watch_visibility()
 	_update_deck_walk_prompt_ui()
 	if prev_walk != now_walk:
@@ -2939,6 +3105,8 @@ func _is_ka27_occupying_helideck() -> bool:
 
 
 func _is_open_sky_deck_pos(p: Vector3) -> bool:
+	if _compute_is_inside_seamless_interior(p):
+		return false
 	# 1. Bow gun & 48-cell VLS foredeck (clear of superstructure & forward stairs)
 	if p.y >= 5.0 and p.y <= 7.0 and p.z <= -16.8:
 		return true
@@ -2978,6 +3146,7 @@ func set_drone_remote_handover(active: bool) -> void:
 			return
 		if _binoculars_active:
 			set_binoculars_view(false)
+		exit_cic_live_cam()
 		_cancel_missile_chase_cam_if_needed()
 		_pre_drone_cam_mode = _cam_mode
 		_touch_sprint_active = false
@@ -2992,6 +3161,7 @@ func set_drone_remote_handover(active: bool) -> void:
 		_pinch_prev_dist = 0.0
 		_kb_rudder_active = false
 		_drone_remote_paused = true
+		_sync_seamless_interior_state(0.0)
 
 		# Hand over bridge watch to First Officer AI without breaking active Autopilot or underway speed!
 		var spd_mps: float = _hydro.surge_mps if _hydro != null else 0.0
@@ -3023,6 +3193,7 @@ func set_drone_remote_handover(active: bool) -> void:
 			_rudder_cmd = 0.0
 		if _is_controlled and not _suspended_for_interior:
 			_activate_current_camera()
+			_sync_seamless_interior_state(0.0)
 			_sync_player_onboard_transform()
 			if _cam_mode == CamMode.DECK_WALK:
 				_scan_deck_walk_interact_prompts()
@@ -3603,6 +3774,12 @@ func reset_for_session() -> void:
 	_suspended_for_interior = false
 	_drone_remote_paused = false
 	_xo_temp_hold_active = false
+	_drill_reload_armed_t = 0.0
+	_captain_tea_day = -1
+	_mess_meal_day = -1
+	_engine_check_day = -1
+	_close_all_exterior_portals(true)
+	_reset_seamless_runtime_effects()
 	_mouse_dragging = false
 	_touch_move = Vector2.ZERO
 	_touch_drag_id = -1
@@ -3794,6 +3971,12 @@ func get_vessel_telemetry_dict() -> Dictionary:
 	_telemetry_dict["camera_mode"] = _cam_mode
 	_telemetry_dict["camera_label"] = get_camera_mode_label()
 	_telemetry_dict["deck_walking"] = (_cam_mode == CamMode.DECK_WALK)
+	var comp_info: Dictionary = get_current_compartment_info()
+	_telemetry_dict["inside_interior"] = is_camera_inside_interior()
+	_telemetry_dict["deck_id"] = String(comp_info.get("deck_id", "MAIN"))
+	_telemetry_dict["deck_label"] = String(comp_info.get("deck_label", "Boong Chính"))
+	_telemetry_dict["room_id"] = String(comp_info.get("room_id", "ext_main_deck"))
+	_telemetry_dict["compartment_label"] = String(comp_info.get("compartment_label", comp_info.get("room_label", "Hành Lang Boong Chính")))
 	_telemetry_dict["drone_remote_paused"] = _drone_remote_paused
 	_telemetry_dict["onboard_prompt"] = _active_deck_prompt
 	_telemetry_dict["onboard_action"] = _active_deck_action
@@ -3834,6 +4017,9 @@ func import_save_dict(d: Dictionary) -> void:
 		reset_for_session()
 		return
 	clear_active_projectiles()
+	exit_cic_live_cam()
+	_close_all_exterior_portals(true)
+	_reset_seamless_runtime_effects()
 	_drone_remote_paused = false
 	_xo_temp_hold_active = false
 	var sx: float = float(d.get("x", HOME_BERTH_POS.x))
@@ -3900,6 +4086,8 @@ func restore_save_state(d: Dictionary) -> void:
 # ==============================================================================
 
 func _is_input_blocked() -> bool:
+	if _is_cic_ui_active():
+		return true
 	if GameState != null:
 		if GameState.is_gameplay_input_blocked():
 			return true
@@ -4158,9 +4346,13 @@ func _process(delta: float) -> void:
 		_cd_ciws = maxf(0.0, _cd_ciws - dt)
 	if _cd_torp > 0.0:
 		_cd_torp = maxf(0.0, _cd_torp - dt)
+	if _drill_reload_armed_t > 0.0:
+		_drill_reload_armed_t = maxf(0.0, _drill_reload_armed_t - dt)
 
 	_update_mechanical_animations(dt)
 	_update_bridge_watch_officers(dt)
+	_update_exterior_portals(dt)
+	_sync_seamless_interior_state(dt)
 	_update_vls_lids(dt)
 	_update_weapons_and_vfx(dt)
 	_update_wake_and_audio(dt)
@@ -4699,11 +4891,14 @@ func _update_wake_and_audio(dt: float) -> void:
 			_boil_mat.set_shader_parameter(PARAM_BOIL_STORM_FACTOR, storm_f)
 	if _engine_player != null and is_instance_valid(_engine_player):
 		var ext_live_cam: bool = (
-			InteriorManager != null
-			and InteriorManager.has_method("is_external_uav_pilot_view_active")
-			and bool(InteriorManager.call("is_external_uav_pilot_view_active"))
+			_is_cic_obs_cam_live()
+			or (
+				InteriorManager != null
+				and InteriorManager.has_method("is_external_uav_pilot_view_active")
+				and bool(InteriorManager.call("is_external_uav_pilot_view_active"))
+			)
 		)
-		var mute_for_interior: bool = _suspended_for_interior and not ext_live_cam
+		var mute_for_interior: bool = (_suspended_for_interior or is_camera_inside_interior()) and not ext_live_cam
 		var eng_load: float = clampf(maxf(absf(_eot_norm), spd / 15.2), 0.0, 1.0)
 		if not mute_for_interior and (_is_controlled or eng_load > 0.05):
 			if not _engine_player.playing:
@@ -4744,13 +4939,15 @@ func _update_cameras(_dt: float) -> void:
 # ==============================================================================
 
 func _sync_player_onboard_transform() -> void:
-	if _player_ref == null or not is_instance_valid(_player_ref):
+	var pl: Node3D = _player_ref if (_player_ref != null and is_instance_valid(_player_ref)) else _cached_player
+	if pl == null or not is_instance_valid(pl):
 		return
 	var local_ref: Vector3 = _walk_local_pos if _cam_mode == CamMode.DECK_WALK else BRIDGE_RETURN_LOCAL
 	var world_ref: Vector3 = _hull_root.to_global(local_ref) if _hull_root != null else to_global(local_ref)
-	_player_ref.global_position = world_ref
-	if _player_ref is CharacterBody3D:
-		(_player_ref as CharacterBody3D).velocity = Vector3.ZERO
+	pl.global_position = world_ref
+	if pl is CharacterBody3D:
+		(pl as CharacterBody3D).velocity = Vector3.ZERO
+	_sync_player_hull_guard(is_camera_inside_interior())
 
 
 func _is_commander_inside_hangar() -> bool:
@@ -4775,8 +4972,10 @@ func _get_ka27_footprint_local() -> Vector3:
 
 
 func _step_deck_walk(dt: float) -> void:
-	if _is_input_blocked():
+	if _is_input_blocked() or _is_cic_ui_active():
 		_touch_move = Vector2.ZERO
+		_is_sprinting_now = false
+		_mouse_dragging = false
 		return
 	# Zero-trap push-out if Ka-27PL taxis out, taxis in, or lands onto Commander's position!
 	if _is_ka27_blocking_deck_point(_walk_local_pos.x, _walk_local_pos.z, _walk_local_pos.y):
@@ -4876,19 +5075,22 @@ func _step_deck_walk(dt: float) -> void:
 			if is_finite(floor_y):
 				_walk_local_pos.x = cand_x
 				_walk_local_pos.z = cand_z
-				_walk_local_pos.y = lerpf(_walk_local_pos.y, floor_y, minf(1.0, 16.0 * sub_dt))
+				var y_rate: float = 22.0 if absf(floor_y - _walk_local_pos.y) > 0.08 else 16.0
+				_walk_local_pos.y = lerpf(_walk_local_pos.y, floor_y, minf(1.0, y_rate * sub_dt))
 				moved = true
 			else:
 				var fy_x: float = _sample_walkable_deck_y(cand_x, _walk_local_pos.z, _walk_local_pos.y)
 				if is_finite(fy_x):
 					_walk_local_pos.x = cand_x
-					_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_x, minf(1.0, 16.0 * sub_dt))
+					var y_rate_x: float = 22.0 if absf(fy_x - _walk_local_pos.y) > 0.08 else 16.0
+					_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_x, minf(1.0, y_rate_x * sub_dt))
 					moved = true
 				else:
 					var fy_z: float = _sample_walkable_deck_y(_walk_local_pos.x, cand_z, _walk_local_pos.y)
 					if is_finite(fy_z):
 						_walk_local_pos.z = cand_z
-						_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_z, minf(1.0, 16.0 * sub_dt))
+						var y_rate_z: float = 22.0 if absf(fy_z - _walk_local_pos.y) > 0.08 else 16.0
+						_walk_local_pos.y = lerpf(_walk_local_pos.y, fy_z, minf(1.0, y_rate_z * sub_dt))
 						moved = true
 
 		moved_any = moved
@@ -4978,11 +5180,15 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 	if _is_blocked_on_deck(lx, lz, cur_y, false):
 		return INF
 
-	# 1. Prioritize exterior staircases ONLY when inside stair band & close to step elevation (dy < 0.85m!)
+	# 1. Prioritize exterior & interior staircases S1..S8 strictly within active vertical elevation band (dy < 1.10m!)
 	var best_stair_y: float = INF
-	var best_stair_dy: float = 0.85
+	var best_stair_dy: float = 1.10
 	for i: int in range(_stairs.size()):
 		var st: Dictionary = _stairs[i]
+		var y_a: float = float(st["y_a"])
+		var y_b: float = float(st["y_b"])
+		if cur_y < minf(y_a, y_b) - 1.10 or cur_y > maxf(y_a, y_b) + 1.10:
+			continue
 		var x0: float = float(st["min_x"])
 		var x1: float = float(st["max_x"])
 		var za: float = float(st["z_a"])
@@ -4991,7 +5197,7 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 		var z_hi: float = maxf(za, zb) + 0.28
 		if lx >= x0 and lx <= x1 and lz >= z_lo and lz <= z_hi:
 			var t: float = clampf((lz - za) / (zb - za), 0.0, 1.0) if absf(zb - za) > 0.01 else 0.0
-			var sy: float = lerpf(float(st["y_a"]), float(st["y_b"]), t)
+			var sy: float = lerpf(y_a, y_b, t)
 			var dy: float = absf(sy - cur_y)
 			if dy < best_stair_dy:
 				best_stair_dy = dy
@@ -4999,16 +5205,20 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 	if is_finite(best_stair_y):
 		return best_stair_y
 
-	# Under-stair deck-level blockers prevent ducking underneath staircases on main deck (Y = 5.40)
+	# Under-stair deck-level blockers prevent ducking underneath exterior staircases on main deck (Y = 5.40)
 	# without blocking valid stair ascents/descents handled in step 1 above!
 	if _is_blocked_on_deck(lx, lz, cur_y, true):
 		return INF
 
-	# 2. Flat, symmetric-tapered & one-sided-tapered exterior deck / bridge / 01-level gallery zones
+	# 2. Exterior & 5-Deck Interior Walk Zones strictly filtered by vertical proximity (<= 1.35m)
+	#    so stacked decks (Y = -1.60, +2.05, +5.45, +9.00, +12.60) NEVER collide!
 	var best_y: float = INF
 	var best_dy: float = 1.35
 	for i: int in range(_walk_zones.size()):
 		var wz: Dictionary = _walk_zones[i]
+		if wz.has("portal_id"):
+			if not _is_portal_passable(String(wz["portal_id"])):
+				continue
 		if wz.has("x_half_z_min"):
 			var z0: float = float(wz["min_z"])
 			var z1: float = float(wz["max_z"])
@@ -5035,17 +5245,22 @@ func _sample_walkable_deck_y(lx: float, lz: float, cur_y: float) -> float:
 						best_dy = dy
 						best_y = fy
 		else:
+			var fy: float = float(wz["floor_y"])
+			var dy: float = absf(fy - cur_y)
+			if dy >= best_dy:
+				continue
 			if lx >= float(wz["min_x"]) and lx <= float(wz["max_x"]) and lz >= float(wz["min_z"]) and lz <= float(wz["max_z"]):
-				var fy: float = float(wz["floor_y"])
-				var dy: float = absf(fy - cur_y)
-				if dy < best_dy:
-					best_dy = dy
-					best_y = fy
+				best_dy = dy
+				best_y = fy
 
 	# 3. Walkable Helicopter Hangar Interior (x in [-4.05..+4.05], z in [34.20..47.25] + 7.1m doorway throat
-	#    x in [-3.55..+3.55], z in [47.15..47.85], doorway open whenever _hangar_open_curr > 0.55!)
+	#    x in [-3.55..+3.55], z in [47.15..47.85]; also smoothly connected through Portal 3 at X[+1.95..+3.25]!)
 	var in_hangar_floor: bool = (
-		(_hangar_open_curr > HANGAR_WALKABLE_OPEN_THRESHOLD or _is_commander_inside_hangar())
+		(
+			_hangar_open_curr > HANGAR_WALKABLE_OPEN_THRESHOLD
+			or _is_commander_inside_hangar()
+			or _is_portal_passable("portal_hangar")
+		)
 		and absf(lx) <= 4.05
 		and lz >= 34.20
 		and lz <= 47.25
@@ -5072,10 +5287,24 @@ func _scan_deck_walk_interact_prompts() -> void:
 	var inside_hangar_bounds: bool = (absf(_walk_local_pos.x) <= 4.15 and _walk_local_pos.z >= 34.00 and _walk_local_pos.z <= 47.60)
 	for i: int in range(_interact_list.size()):
 		var it: Dictionary = _interact_list[i]
+		var iid: String = String(it["id"])
+		var is_portal: bool = (
+			_portal_states.has(iid)
+			or iid == "hq179_portal_bridge"
+			or iid == "hq179_portal_deck"
+			or iid == "hq179_portal_hangar"
+		)
+		if not is_portal:
+			var is_interior_act: bool = iid.begins_with("hq179_")
+			if is_interior_act and not _is_inside_seamless_interior:
+				continue
+			if not is_interior_act and _is_inside_seamless_interior:
+				continue
 		if bool(it.get("inside_hangar_only", false)) and not inside_hangar_bounds:
 			continue
 		var ip: Vector3 = it["pos"] as Vector3
-		if absf(_walk_local_pos.y - ip.y) > float(it["y_tol"]):
+		var y_tol: float = minf(float(it.get("y_tol", 1.50)), 1.80)
+		if absf(_walk_local_pos.y - ip.y) > y_tol:
 			continue
 		var dx: float = _walk_local_pos.x - ip.x
 		var dz: float = _walk_local_pos.z - ip.z
@@ -5086,6 +5315,9 @@ func _scan_deck_walk_interact_prompts() -> void:
 			best_id = String(it["id"])
 			if best_id == "hangar_door_toggle":
 				best_prompt = HANGAR_DOOR_CLOSE_PROMPT if _hangar_door_manual_open else HANGAR_DOOR_OPEN_PROMPT
+			elif _portal_states.has(best_id):
+				var pst: Dictionary = _portal_states[best_id] as Dictionary
+				best_prompt = String(pst["close_prompt"]) if bool(pst["is_open"]) else String(pst["open_prompt"])
 			else:
 				best_prompt = String(it["prompt"])
 	_active_deck_action = best_id
@@ -5093,7 +5325,7 @@ func _scan_deck_walk_interact_prompts() -> void:
 
 
 func trigger_deck_walk_interact() -> bool:
-	if not _is_controlled or _suspended_for_interior or _drone_remote_paused or _cam_mode != CamMode.DECK_WALK:
+	if not _is_controlled or _suspended_for_interior or _drone_remote_paused or _cam_mode != CamMode.DECK_WALK or _is_cic_ui_active():
 		return false
 	var cur_frame: int = Engine.get_process_frames()
 	if cur_frame == _last_deck_interact_frame:
@@ -5109,7 +5341,13 @@ func trigger_deck_walk_interact() -> bool:
 func _handle_deck_walk_interact() -> void:
 	if _active_deck_action.is_empty():
 		_scan_deck_walk_interact_prompts()
-	match _active_deck_action:
+	_execute_deck_interactable(_active_deck_action)
+
+
+func _execute_deck_interactable(action_id: String) -> void:
+	match action_id:
+		"portal_bridge", "portal_deck", "portal_hangar":
+			_toggle_exterior_portal(action_id)
 		"interior_hatch_bridge", "interior_hatch_deck", "interior_hatch_hangar", "interior_hatch":
 			request_enter_interior()
 		"hangar_door_toggle":
@@ -5127,6 +5365,621 @@ func _handle_deck_walk_interact() -> void:
 			command_launch_or_land_ka27()
 		"gangway_deck":
 			disembark_requested.emit()
+		# --- 15 SEAMLESS COMPARTMENT INTERACTIONS (5 DECKS x 15 COMPARTMENTS) ---
+		"hq179_cic_fire_control":
+			_ensure_cic_ui_wired()
+			if _cic_ui != null and is_instance_valid(_cic_ui):
+				_cic_ui.open_fire_panel()
+		"hq179_comms_satcom":
+			_handle_comms_satcom_interact()
+		"hq179_sonar_zarya", "hq179_sonar_ping":
+			_handle_sonar_zarya_interact()
+		"hq179_captain_tea":
+			_handle_captain_tea_interact()
+		"hq179_cabin_wardrobe":
+			room_modal_requested.emit("outfit_picker")
+			announcement_requested.emit("[PHÒNG HẠM TRƯỞNG HQ-179] Mở Tủ Quân Phục Sĩ Quan Kỳ Hạm HQ-179...")
+		"hq179_cabin_rest":
+			room_modal_requested.emit("sleep_picker")
+			announcement_requested.emit("[PHÒNG HẠM TRƯỞNG HQ-179] Chọn khung giờ nghỉ ngơi tại Phòng Riêng Hạm Trưởng HQ-179...")
+		"hq179_mess_meal":
+			_handle_mess_meal_interact()
+		"hq179_sickbay_heal":
+			_handle_sickbay_heal_interact()
+		"hq179_ammo_130mm":
+			_handle_ammo_130mm_interact()
+		"hq179_vls_reload":
+			_handle_vls_reload_interact()
+		"hq179_torpedo_check":
+			_handle_torpedo_check_interact()
+		"hq179_provisions_check":
+			_handle_provisions_check_interact()
+		"hq179_engine_check":
+			_handle_engine_check_interact()
+		"hq179_aux_check":
+			_handle_aux_check_interact()
+		"hq179_fuel_check", "hq179_fuel_inspect":
+			_handle_fuel_check_interact()
+
+
+# ==============================================================================
+# SEAMLESS 5-DECK PORTAL GATING, LAYER-4 CULLING, OCEAN CUTOUT & 15 ROOM HANDLERS
+# ==============================================================================
+
+func _is_cic_ui_active() -> bool:
+	return _cic_ui != null and is_instance_valid(_cic_ui) and _cic_ui.is_any_ui_active()
+
+
+func _is_cic_obs_cam_live() -> bool:
+	return _cic_ui != null and is_instance_valid(_cic_ui) and _cic_ui.is_live_cam_active
+
+
+func _on_cic_ui_closed() -> void:
+	_sync_seamless_interior_state(0.0)
+	_update_deck_walk_prompt_ui()
+
+
+func _on_cic_live_cam_changed(_active: bool) -> void:
+	_sync_seamless_interior_state(0.0)
+	_update_deck_walk_prompt_ui()
+
+
+func _ensure_cic_ui_wired() -> void:
+	if _cic_ui != null and is_instance_valid(_cic_ui):
+		_cic_ui.setup(self, _resolve_missile_sim(), _resolve_hud_ref())
+
+
+func _resolve_hud_ref() -> Node:
+	if _hud_ref == null or not is_instance_valid(_hud_ref):
+		var tree: SceneTree = get_tree()
+		if tree != null and tree.current_scene != null:
+			_hud_ref = tree.current_scene.get_node_or_null("ExplorationHUD")
+	return _hud_ref
+
+
+func _resolve_ocean_mesh() -> Node:
+	if _cached_ocean_mesh == null or not is_instance_valid(_cached_ocean_mesh):
+		var tree: SceneTree = get_tree()
+		if tree != null:
+			_cached_ocean_mesh = tree.get_first_node_in_group("radial_ocean")
+	return _cached_ocean_mesh
+
+
+func _compute_is_inside_seamless_interior(p: Vector3) -> bool:
+	# Exact geometric partition matching HQ179SeamlessInterior 5 decks & 3 watertight portal planes:
+	# Deck -02 (Y < 0.40) & Deck -01 (Y < 3.90): always inside hull compartments
+	if p.y < 3.90:
+		return true
+	# Deck 01 (Y in [3.90..7.20]): strictly inside Portal 2 (X < 5.34), Portal 3 (Z < 33.58), aft of VLS (Z > -15.0)
+	# and inboard of Port Corridor (X > -4.55) / Port Boat Bay Balcony (X > -2.60 for Z in [9.60..21.80])
+	if p.y < 7.20:
+		if p.z <= -15.00 or p.z >= 33.58 or p.x >= 5.34:
+			return false
+		if p.z >= 9.60 and p.z <= 21.80:
+			return p.x > -2.60
+		return p.x > -4.55
+	# Deck 02 (Y in [7.20..11.10]): strictly inboard of exterior stairs/mid-landings (|X| <= 4.60, Z in [-14.20..+9.60])
+	if p.y < 11.10:
+		return absf(p.x) <= 4.60 and p.z >= -14.20 and p.z <= 9.60
+	# Bridge Deck & S1 Stairwell Vestibule (Y >= 11.10): strictly aft of Portal 1 plane (Z > -6.10, |X| <= 0.85)
+	return absf(p.x) <= 0.85 and p.z > -6.10 and p.z <= -0.50
+
+
+func _is_pos_in_portal_threshold(portal_id: String, p: Vector3) -> bool:
+	match portal_id:
+		"portal_bridge":
+			return absf(p.y - 12.60) <= 1.35 and absf(p.x) <= 0.72 and p.z >= -6.68 and p.z <= -5.45
+		"portal_deck":
+			return absf(p.y - 5.45) <= 1.35 and p.x >= 4.55 and p.x <= 5.95 and p.z >= -6.50 and p.z <= -5.50
+		"portal_hangar":
+			return absf(p.y - 5.45) <= 1.35 and p.x >= 2.00 and p.x <= 3.20 and p.z >= 32.15 and p.z <= 34.30
+	return false
+
+
+func _is_portal_passable(portal_id: String) -> bool:
+	if _seamless_interior == null or not is_instance_valid(_seamless_interior):
+		return true
+	if _is_pos_in_portal_threshold(portal_id, _walk_local_pos):
+		return true
+	var ratio: float = _seamless_interior.get_portal_open_ratio(portal_id)
+	if _portal_states.has(portal_id):
+		var st: Dictionary = _portal_states[portal_id] as Dictionary
+		if bool(st["manual_lock_closed"]):
+			return ratio >= PORTAL_PASSABLE_RATIO
+		if bool(st["is_open"]):
+			return ratio >= 0.20
+	return ratio >= PORTAL_PASSABLE_RATIO
+
+
+func _close_all_exterior_portals(snap_closed: bool) -> void:
+	for pi: int in range(PORTAL_IDS.size()):
+		var pid: String = PORTAL_IDS[pi]
+		if _portal_states.has(pid):
+			var st: Dictionary = _portal_states[pid] as Dictionary
+			st["manual_lock_closed"] = false
+			st["manual_hold_open"] = false
+			st["is_open"] = false
+		if _seamless_interior != null and is_instance_valid(_seamless_interior):
+			_seamless_interior.set_portal_open(pid, false)
+	if snap_closed and _seamless_interior != null and is_instance_valid(_seamless_interior):
+		_seamless_interior.update_live_systems(1.0, _walk_local_pos, _telemetry_dict, false, "")
+
+
+func _toggle_exterior_portal(portal_id: String) -> void:
+	if _seamless_interior == null or not is_instance_valid(_seamless_interior) or not _portal_states.has(portal_id):
+		return
+	var st: Dictionary = _portal_states[portal_id] as Dictionary
+	var currently_open: bool = bool(st["is_open"]) or _seamless_interior.get_portal_open_ratio(portal_id) > 0.5
+	var label_vi: String = "Đài Chỉ Huy"
+	if portal_id == "portal_deck":
+		label_vi = "Mạn Phải Boong Chính"
+	elif portal_id == "portal_hangar":
+		label_vi = "Hầm Trực Thăng Ka-27PL"
+
+	if currently_open:
+		if _is_pos_in_portal_threshold(portal_id, _walk_local_pos):
+			announcement_requested.emit("[HQ-179] Hãy bước qua ngưỡng cửa kín nước %s trước khi đóng!" % label_vi)
+			return
+		st["manual_lock_closed"] = true
+		st["manual_hold_open"] = false
+		st["is_open"] = false
+		_seamless_interior.set_portal_open(portal_id, false)
+		if AudioManager != null and AudioManager.has_method("play_door_sound"):
+			AudioManager.play_door_sound(false)
+		announcement_requested.emit("[HQ-179] Đã đóng kín cửa kín nước %s." % label_vi)
+	else:
+		st["manual_lock_closed"] = false
+		st["manual_hold_open"] = true
+		st["is_open"] = true
+		_seamless_interior.set_portal_open(portal_id, true)
+		if AudioManager != null and AudioManager.has_method("play_door_sound"):
+			AudioManager.play_door_sound(true)
+		announcement_requested.emit("[HQ-179] Đã mở cửa kín nước %s -> đi bộ liền mạch vào khoang nội thất!" % label_vi)
+
+
+func _update_exterior_portals(_dt: float) -> void:
+	if _seamless_interior == null or not is_instance_valid(_seamless_interior):
+		return
+	var active_walk: bool = (
+		_is_controlled
+		and not _suspended_for_interior
+		and not _drone_remote_paused
+		and _cam_mode == CamMode.DECK_WALK
+		and not _is_cic_obs_cam_live()
+	)
+	var open_d2: float = PORTAL_AUTO_OPEN_DIST * PORTAL_AUTO_OPEN_DIST
+	var close_d2: float = PORTAL_AUTO_CLOSE_DIST * PORTAL_AUTO_CLOSE_DIST
+
+	for pi: int in range(PORTAL_IDS.size()):
+		var pid: String = PORTAL_IDS[pi]
+		if not _portal_states.has(pid):
+			continue
+		var st: Dictionary = _portal_states[pid] as Dictionary
+		if not active_walk:
+			if bool(st["is_open"]):
+				st["is_open"] = false
+				st["manual_lock_closed"] = false
+				st["manual_hold_open"] = false
+				_seamless_interior.set_portal_open(pid, false)
+			continue
+
+		var ppos: Vector3 = st["pos"] as Vector3
+		var dx: float = _walk_local_pos.x - ppos.x
+		var dy: float = _walk_local_pos.y - ppos.y
+		var dz: float = _walk_local_pos.z - ppos.z
+		var d2: float = dx * dx + dy * dy + dz * dz
+		var cur_open: bool = bool(st["is_open"])
+
+		if d2 <= open_d2:
+			if not bool(st["manual_lock_closed"]) and not cur_open:
+				st["is_open"] = true
+				_seamless_interior.set_portal_open(pid, true)
+				if AudioManager != null and AudioManager.has_method("play_door_sound"):
+					AudioManager.play_door_sound(true)
+		elif d2 > close_d2:
+			st["manual_lock_closed"] = false
+			st["manual_hold_open"] = false
+			if cur_open:
+				st["is_open"] = false
+				_seamless_interior.set_portal_open(pid, false)
+				if AudioManager != null and AudioManager.has_method("play_door_sound"):
+					AudioManager.play_door_sound(false)
+
+
+func _sync_seamless_interior_state(dt: float) -> void:
+	if _seamless_interior == null or not is_instance_valid(_seamless_interior):
+		return
+
+	var cic_obs_live: bool = _is_cic_obs_cam_live()
+	var active_walk: bool = (
+		_is_controlled
+		and not _suspended_for_interior
+		and not _drone_remote_paused
+		and _cam_mode == CamMode.DECK_WALK
+		and not cic_obs_live
+	)
+	_is_inside_seamless_interior = active_walk and _compute_is_inside_seamless_interior(_walk_local_pos)
+
+	var any_portal_open: bool = _seamless_interior.is_any_portal_open()
+	var show_int: bool = active_walk and (_is_inside_seamless_interior or any_portal_open)
+
+	# 1. Strict +0 DC & 0-light exterior gating when outdoors with all 3 portals closed or in Helm/Orbit!
+	var just_shown: bool = show_int and not _seamless_int_visible
+	if show_int != _seamless_int_visible:
+		_seamless_int_visible = show_int
+		_seamless_interior.set_interior_visible(show_int)
+
+	var comp_info: Dictionary = get_current_compartment_info()
+	var active_deck_id: String = String(comp_info.get("deck_id", ""))
+	var active_room_id: String = String(comp_info.get("room_id", ""))
+
+	# 2. Smart Far-Clip Culling (65m inside sealed compartments, 11000m outdoors / open portal / Wardroom porthole!)
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		var sealed_interior: bool = (
+			active_walk
+			and _is_inside_seamless_interior
+			and not any_portal_open
+			and not _binoculars_active
+			and active_room_id != "05_captain_wardroom"
+		)
+		var want_far: float = CAMERA_FAR_INTERIOR_SEALED if sealed_interior else CAMERA_FAR_OUTDOOR
+		if not is_equal_approx(_walk_cam.far, want_far):
+			_walk_cam.far = want_far
+
+	# 3. Step live interior screens, VLS 48 LED board, shafts, crew, internal doors & exterior portal leaf motion
+	var portals_moving: bool = (
+		any_portal_open
+		or _seamless_interior.get_portal_open_ratio("portal_bridge") > 0.0001
+		or _seamless_interior.get_portal_open_ratio("portal_deck") > 0.0001
+		or _seamless_interior.get_portal_open_ratio("portal_hangar") > 0.0001
+	)
+	var eff_dt: float = dt if dt > 0.0 else (0.05 if just_shown else 0.0)
+	if eff_dt > 0.0 and (show_int or portals_moving):
+		var tel: Dictionary = get_vessel_telemetry_dict() if show_int else _telemetry_dict
+		_seamless_interior.update_live_systems(eff_dt, _walk_local_pos, tel, _is_inside_seamless_interior, active_deck_id)
+
+	# 4. Metal-Safe Vertex Ocean Cutout Sync (zero discard / Early-Z clean; strictly OFF when outdoors!)
+	var ocean: Node = _resolve_ocean_mesh()
+	if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
+		if show_int:
+			var hull_y: float = _hull_root.position.y if _hull_root != null else 0.0
+			var deep_fwd_ammo: bool = (
+				_is_inside_seamless_interior
+				and not any_portal_open
+				and (_walk_local_pos.y < 3.60 or _walk_local_pos.z < -15.5)
+			)
+			var fwd_cut_len: float = 44.0 if deep_fwd_ammo else 34.0
+			ocean.call(
+				"set_hull_cutout",
+				true,
+				Vector2(global_position.x, global_position.z),
+				Vector2(-sin(rotation.y), -cos(rotation.y)),
+				5.4,
+				fwd_cut_len,
+				44.0,
+				hull_y - 14.0
+			)
+			_ocean_cutout_active = true
+		elif _ocean_cutout_active:
+			ocean.call("set_hull_cutout", false)
+			_ocean_cutout_active = false
+
+	# 5. AudioManager Ship Interior Context Sync ("ops" for D02, "home" for D01, "sub" for D-01/D-02)
+	var want_audio_int: bool = is_camera_inside_interior()
+	var want_zone: String = "ops"
+	if want_audio_int:
+		if active_deck_id == "D01":
+			want_zone = "home"
+		elif active_deck_id == "D-01" or active_deck_id == "D-02":
+			want_zone = "sub"
+		else:
+			want_zone = "ops"
+	if want_audio_int != _audio_interior_active or (want_audio_int and want_zone != _audio_interior_zone):
+		_audio_interior_active = want_audio_int
+		_audio_interior_zone = want_zone if want_audio_int else ""
+		if AudioManager != null and AudioManager.has_method("set_ship_interior_context"):
+			AudioManager.set_ship_interior_context(want_audio_int, want_zone)
+
+	# 6. PlayerCommander Swim-Guard Sync (locks underwater swim trigger while inside dry lower decks!)
+	_sync_player_hull_guard(want_audio_int)
+
+
+func _sync_player_hull_guard(in_hull: bool) -> void:
+	if in_hull == _last_player_hull_flag:
+		return
+	_last_player_hull_flag = in_hull
+	var pl: Node3D = _player_ref if (_player_ref != null and is_instance_valid(_player_ref)) else _cached_player
+	if pl != null and is_instance_valid(pl):
+		pl.set("is_inside_ship_hull", in_hull)
+
+
+func _reset_seamless_runtime_effects() -> void:
+	exit_cic_live_cam()
+	_is_inside_seamless_interior = false
+	if _seamless_interior != null and is_instance_valid(_seamless_interior):
+		_seamless_interior.set_interior_visible(false)
+	_seamless_int_visible = false
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		_walk_cam.far = CAMERA_FAR_OUTDOOR
+	if _ocean_cutout_active:
+		var ocean: Node = _resolve_ocean_mesh()
+		if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
+			ocean.call("set_hull_cutout", false)
+		_ocean_cutout_active = false
+	if _audio_interior_active:
+		_audio_interior_active = false
+		_audio_interior_zone = ""
+		if AudioManager != null and AudioManager.has_method("set_ship_interior_context"):
+			AudioManager.set_ship_interior_context(false, "ops")
+	_last_player_hull_flag = true
+	_sync_player_hull_guard(false)
+
+
+# --- 15 COMPARTMENT INTERACTION HANDLERS ---
+
+func _handle_comms_satcom_interact() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	var ship_xz := Vector2(global_position.x, global_position.z)
+	var d_hq: float = ship_xz.distance_to(Vector2(0.0, -240.0))
+	var d_dk1: float = ship_xz.distance_to(Vector2(1555.0, 1300.0))
+	var air_cnt: int = 0
+	var sea_cnt: int = 0
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		var tree_c: SceneTree = get_tree()
+		if tree_c != null:
+			_cached_c4isr = tree_c.get_first_node_in_group("airspace_c4isr_network")
+	if _cached_c4isr != null and _cached_c4isr.has_method("get_c4isr_snapshot"):
+		var snap_v: Variant = _cached_c4isr.call("get_c4isr_snapshot")
+		if snap_v is Dictionary:
+			var tr_v: Variant = (snap_v as Dictionary).get("active_tracks", [])
+			if tr_v is Array:
+				for tv: Variant in (tr_v as Array):
+					if tv is Dictionary:
+						if String((tv as Dictionary).get("domain", "AIR")) == "AIR":
+							air_cnt += 1
+						else:
+							sea_cnt += 1
+	announcement_requested.emit(
+		"[PHÒNG THÔNG TIN · SATCOM] Kết nối mã hóa Link-T & vệ tinh ổn định 100%% -> Sở Chỉ Huy Trường Sa (%.0fm) · Nhà Giàn DK1/15 (%.0fm) · C4ISR: %d không / %d biển." % [
+			d_hq, d_dk1, air_cnt, sea_cnt
+		]
+	)
+
+
+func _handle_sonar_zarya_interact() -> void:
+	if _seamless_interior != null and is_instance_valid(_seamless_interior):
+		_seamless_interior.trigger_sonar_ping()
+	elif AudioManager != null and AudioManager.has_method("play_sonar_ping"):
+		AudioManager.play_sonar_ping()
+
+	if OceanPhysics != null:
+		_water_depth_m = OceanPhysics.sample_seabed_depth(global_position.x, global_position.z)
+		_ukc_m = OceanPhysics.sample_under_keel_clearance(global_position.x, global_position.z, DRAFT_M)
+
+	var nearest_lbl: String = ""
+	var nearest_d: float = 4500.0
+	var nearest_brg: float = 0.0
+	var ship_xz := Vector2(global_position.x, global_position.z)
+
+	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
+		var tree_s: SceneTree = get_tree()
+		if tree_s != null:
+			_cached_c4isr = tree_s.get_first_node_in_group("airspace_c4isr_network")
+	if _cached_c4isr != null and _cached_c4isr.has_method("get_c4isr_snapshot"):
+		var snap_v: Variant = _cached_c4isr.call("get_c4isr_snapshot")
+		if snap_v is Dictionary:
+			var snap: Dictionary = snap_v as Dictionary
+			var tr_v: Variant = snap.get("active_tracks", [])
+			if tr_v is Array:
+				for tv: Variant in (tr_v as Array):
+					if tv is Dictionary:
+						var td: Dictionary = tv as Dictionary
+						if String(td.get("domain", "")).to_upper() != "SEA":
+							continue
+						var tp: Vector3 = td.get("pos", Vector3.ZERO) as Vector3
+						var rel: Vector2 = Vector2(tp.x, tp.z) - ship_xz
+						var d: float = rel.length()
+						if d < nearest_d:
+							nearest_d = d
+							nearest_lbl = String(td.get("callsign", "Mục tiêu mặt nước"))
+							nearest_brg = fposmod(rad_to_deg(atan2(rel.x, -rel.y)), 360.0)
+			var fu_v: Variant = snap.get("friendly_units", [])
+			if nearest_lbl.is_empty() and fu_v is Array:
+				for fv: Variant in (fu_v as Array):
+					if fv is Dictionary:
+						var fd: Dictionary = fv as Dictionary
+						if String(fd.get("id", "")) == "hq179" or String(fd.get("domain", "")).to_upper() != "SEA":
+							continue
+						var fp: Vector3 = fd.get("pos", Vector3.ZERO) as Vector3
+						var rel: Vector2 = Vector2(fp.x, fp.z) - ship_xz
+						var d: float = rel.length()
+						if d < nearest_d:
+							nearest_d = d
+							nearest_lbl = String(fd.get("label", fd.get("name", "Tàu Hải Quân ta")))
+							nearest_brg = fposmod(rad_to_deg(atan2(rel.x, -rel.y)), 360.0)
+
+	if GameState != null:
+		var w_rel: Vector2 = Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z) - ship_xz
+		var wd: float = w_rel.length()
+		if wd < nearest_d:
+			nearest_d = wd
+			nearest_lbl = "Cá Voi Xanh (tín hiệu sinh học)"
+			nearest_brg = fposmod(rad_to_deg(atan2(w_rel.x, -w_rel.y)), 360.0)
+
+	var contact_txt: String = "Tín hiệu gần nhất: %s (phương vị %03.0f°, cự ly %.0fm)." % [nearest_lbl, nearest_brg, nearest_d] if not nearest_lbl.is_empty() else "Vùng biển xung quanh 4.5 km trong sạch, không có mục tiêu ngầm lạ."
+	announcement_requested.emit(
+		"[SONAR ZARYA-M 2.4 kHz] Đáy biển: %.1fm · UKC sống tàu: %.1fm · %s" % [_water_depth_m, _ukc_m, contact_txt]
+	)
+
+
+func _handle_captain_tea_interact() -> void:
+	var cur_day: int = GameState.day_count if GameState != null else 1
+	var bonus_txt: String = "+35 Thể lực"
+	if GameState != null:
+		GameState.add_stamina(35.0)
+		if _captain_tea_day != cur_day:
+			_captain_tea_day = cur_day
+			GameState.add_morale(3.0)
+			bonus_txt = "+35 Thể lực · +3 Tinh thần"
+		GameState.apply_buff("Trà Nóng Kỳ Hạm HQ-179", 180.0)
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	announcement_requested.emit(
+		"[PHÒNG HẠM TRƯỞNG HQ-179] Thủ Trưởng thưởng trà nóng ngắm Biển Đông! (%s · Buff Trà Nóng Kỳ Hạm HQ-179)" % bonus_txt
+	)
+
+
+func _handle_mess_meal_interact() -> void:
+	var cur_day: int = GameState.day_count if GameState != null else 1
+	var bonus_txt: String = "+30 Thể lực"
+	if GameState != null:
+		GameState.add_stamina(30.0)
+		if _mess_meal_day != cur_day:
+			_mess_meal_day = cur_day
+			GameState.add_morale(2.0)
+			bonus_txt = "+30 Thể lực · +2 Tinh thần"
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	announcement_requested.emit(
+		"[BẾP HẢI QUÂN HQ-179] Thủ Trưởng dùng bữa cơm nóng ấm áp cùng thủy thủ đoàn! (%s)" % bonus_txt
+	)
+
+
+func _handle_sickbay_heal_interact() -> void:
+	if GameState != null:
+		GameState.set_stamina(100.0)
+	_sprint_exhausted = false
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	announcement_requested.emit(
+		"[PHÒNG QUÂN Y HQ-179] Quân y kiểm tra sức khỏe & bổ sung điện giải: Thể lực hồi phục 100% · Sẵn sàng trực chiến!"
+	)
+
+
+func _handle_ammo_130mm_interact() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	announcement_requested.emit(
+		"[HẦM ĐẠN 130MM HQ-179] Pháo A-192M 130mm: %d/%d viên · Palash CIWS 30mm: %d/%d loạt · Nhiệt độ hầm đạn: 21 C (An toàn · Van phun sương sẵn sàng)." % [
+			_ammo_130mm, MAX_AMMO_130MM, _ammo_ciws, MAX_AMMO_CIWS
+		]
+	)
+
+
+func _handle_vls_reload_interact() -> void:
+	var full_now: bool = (
+		_ammo_oniks >= MAX_AMMO_ONIKS
+		and _ammo_kalibr >= MAX_AMMO_KALIBR
+		and _ammo_9m96e2 >= MAX_AMMO_9M96E2
+		and _ammo_9m96d >= MAX_AMMO_9M96D
+		and _ammo_130mm >= MAX_AMMO_130MM
+		and _ammo_ciws >= MAX_AMMO_CIWS
+		and (_ammo_torp_port + _ammo_torp_stbd) >= MAX_AMMO_TORP
+	)
+	if full_now:
+		if AudioManager != null and AudioManager.has_method("play_ui_click"):
+			AudioManager.play_ui_click()
+		announcement_requested.emit(
+			"[HẦM VLS HQ-179] Toàn bộ 48 ống VLS (8 Oniks · 8 Kalibr · 32 Redut), 60 đạn 130mm, 12 CIWS & 8 ngư lôi Paket-NK đang ĐẦY CƠ SỐ SẴN SÀNG!"
+		)
+		return
+
+	var pier_dist: float = Vector2(global_position.x - HOME_BERTH_POS.x, global_position.z - HOME_BERTH_POS.z).length()
+	if is_berthed_at_home_pier() or pier_dist <= 125.0:
+		reload_all_weapons(true)
+		_drill_reload_armed_t = 0.0
+		if AudioManager != null and AudioManager.has_method("play_radar_lock_tone"):
+			AudioManager.play_radar_lock_tone()
+		announcement_requested.emit(
+			"[HẬU CẦN CẢNG] Cần cẩu Cầu Cảng Kỳ Hạm HQ-179 đã tái nạp đầy 48 ống VLS, 60 đạn 130mm, 12 CIWS & 8 ngư lôi Paket-NK!"
+		)
+		return
+
+	if _drill_reload_armed_t > 0.0:
+		_drill_reload_armed_t = 0.0
+		reload_all_weapons(true)
+		if AudioManager != null and AudioManager.has_method("play_radar_lock_tone"):
+			AudioManager.play_radar_lock_tone()
+		announcement_requested.emit(
+			"[DIỄN TẬP VLS] Đã tái nạp cơ số diễn tập nhanh ngoài khơi (48/48 VLS · 60 130mm · 12 CIWS · 8 Paket-NK)!"
+		)
+		return
+
+	_drill_reload_armed_t = 12.0
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	announcement_requested.emit(
+		"[HẬU CẦN VLS] Tàu đang ngoài khơi (cách Cầu Cảng Kỳ Hạm %.0fm) — cần cập Cầu Cảng HQ-179 để cẩu nạp chính quy. Nhấn [E] lần nữa trong 12s để tái nạp diễn tập nhanh!" % pier_dist
+	)
+
+
+func _handle_torpedo_check_interact() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	var total_t: int = _ammo_torp_port + _ammo_torp_stbd
+	announcement_requested.emit(
+		"[KHOANG NGƯ LÔI PAKET-NK] Ống phóng mạn Trái: %d/4 quả · Mạn Phải: %d/4 quả (Tổng %d/%d) · Cần nạp thủy lực & cửa tàng hình mạn tàu sẵn sàng phóng." % [
+			_ammo_torp_port, _ammo_torp_stbd, total_t, MAX_AMMO_TORP
+		]
+	)
+
+
+func _handle_provisions_check_interact() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	announcement_requested.emit(
+		"[KHO LƯƠNG THỰC HQ-179] Dự trữ hành trình độc lập: 30 ngày cho 210 thủy thủ · Kho đông lạnh: -18 C · Kho rau xanh & lương khô đạt 100% chuẩn biển xa."
+	)
+
+
+func _handle_engine_check_interact() -> void:
+	var spd_kts: float = (_hydro.surge_mps * 1.943844) if _hydro != null else 0.0
+	var load_f: float = clampf(maxf(absf(_eot_norm), absf(spd_kts) / 29.5), 0.0, 1.0)
+	var diesel_rpm: int = int(round(480.0 + minf(load_f, 0.55) * 920.0))
+	var turbine_active: bool = load_f > 0.42
+	var turbine_rpm: int = int(round(lerpf(0.0, 3600.0, clampf((load_f - 0.35) / 0.65, 0.0, 1.0)))) if turbine_active else 0
+	var exhaust_c: int = int(round(lerpf(215.0, 565.0, load_f)))
+	var shaft_mw: float = lerpf(1.2, 48.0, load_f * load_f)
+
+	var cur_day: int = GameState.day_count if GameState != null else 1
+	var bonus_str: String = ""
+	if GameState != null and _engine_check_day != cur_day:
+		_engine_check_day = cur_day
+		GameState.add_morale(1.0)
+		bonus_str = " (+1 Tinh thần)"
+
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	var mode_txt: String = "CODAG HỖN HỢP (2x M90FR + 2x 10D49)" if turbine_active else "HÀNH TRÌNH DIESEL (2x 10D49)"
+	announcement_requested.emit(
+		"[PHÒNG MÁY CODAG] %s · M90FR: %d RPM · 10D49: %d RPM · Khí xả: %d C · Trục chân vịt: %.1f MW (%.1f kt).%s" % [
+			mode_txt, turbine_rpm, diesel_rpm, exhaust_c, shaft_mw, spd_kts, bonus_str
+		]
+	)
+
+
+func _handle_aux_check_interact() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	var spd_kts: float = (_hydro.surge_mps * 1.943844) if _hydro != null else 0.0
+	var load_f: float = clampf(maxf(absf(_eot_norm), absf(spd_kts) / 29.5), 0.0, 1.0)
+	var gen_kw: float = lerpf(620.0, 1480.0, load_f)
+	announcement_requested.emit(
+		"[KHOANG PHỤ TRỢ HQ-179] 3x Máy phát Diesel: %.0f / 3000 kW (380V 50Hz ổn định) · Lọc nước ngọt RO: 18 m3/ngày (Bể chứa 96%%) · Áp suất bơm cứu hỏa: 8.4 bar." % gen_kw
+	)
+
+
+func _handle_fuel_check_interact() -> void:
+	if AudioManager != null and AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	var dsl_pct: float = 94.0
+	var jp5_pct: float = 96.0
+	announcement_requested.emit(
+		"[KHO NHIÊN LIỆU HQ-179] Dầu Diesel hàng hải: %.0f%% (tầm hoạt động ~4,200 hải lý) · Nhiên liệu phản lực JP-5 trực thăng Ka-27PL: %.0f%% · Bơm chuyển & van tách nước ổn định." % [
+			dsl_pct, jp5_pct
+		]
+	)
 
 
 # ==============================================================================
@@ -5467,18 +6320,33 @@ func _push_station_out_rect(center_xz: Vector2, station_off: Vector2, x0: float,
 # ==============================================================================
 
 func _refresh_cached_refs() -> void:
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	var cic_refs_updated: bool = false
 	if _cached_missile_sim == null or not is_instance_valid(_cached_missile_sim):
-		_cached_missile_sim = get_tree().get_first_node_in_group("missile_defense_simulator")
+		_cached_missile_sim = tree.get_first_node_in_group("missile_defense_simulator")
+		if _cached_missile_sim != null:
+			cic_refs_updated = true
 	if _cached_c4isr == null or not is_instance_valid(_cached_c4isr):
-		_cached_c4isr = get_tree().get_first_node_in_group("airspace_c4isr_network")
+		_cached_c4isr = tree.get_first_node_in_group("airspace_c4isr_network")
 	if _cached_ocean_world == null or not is_instance_valid(_cached_ocean_world):
-		_cached_ocean_world = get_tree().get_first_node_in_group("open_ocean_world")
+		_cached_ocean_world = tree.get_first_node_in_group("open_ocean_world")
 	if _cached_exercise_dir == null or not is_instance_valid(_cached_exercise_dir):
-		_cached_exercise_dir = get_tree().get_first_node_in_group("live_fire_exercise_director")
+		_cached_exercise_dir = tree.get_first_node_in_group("live_fire_exercise_director")
 	if _ship_boat == null or not is_instance_valid(_ship_boat):
-		_ship_boat = get_tree().get_first_node_in_group("hq179_boat") as Node3D
+		_ship_boat = tree.get_first_node_in_group("hq179_boat") as Node3D
 	if _cached_player == null or not is_instance_valid(_cached_player):
-		_cached_player = get_tree().get_first_node_in_group("player") as Node3D
+		_cached_player = tree.get_first_node_in_group("player") as Node3D
+	if _cached_ocean_mesh == null or not is_instance_valid(_cached_ocean_mesh):
+		_cached_ocean_mesh = tree.get_first_node_in_group("radial_ocean")
+	if _hud_ref == null or not is_instance_valid(_hud_ref):
+		if tree.current_scene != null:
+			_hud_ref = tree.current_scene.get_node_or_null("ExplorationHUD")
+			if _hud_ref != null:
+				cic_refs_updated = true
+	if cic_refs_updated and _cic_ui != null and is_instance_valid(_cic_ui):
+		_cic_ui.setup(self, _cached_missile_sim, _hud_ref)
 
 
 func _resolve_exercise_dir() -> Node:
@@ -5491,7 +6359,9 @@ func _resolve_exercise_dir() -> Node:
 
 func _resolve_missile_sim() -> Node:
 	if _cached_missile_sim == null or not is_instance_valid(_cached_missile_sim):
-		_cached_missile_sim = get_tree().get_first_node_in_group("missile_defense_simulator")
+		var tree: SceneTree = get_tree()
+		if tree != null:
+			_cached_missile_sim = tree.get_first_node_in_group("missile_defense_simulator")
 	return _cached_missile_sim
 
 

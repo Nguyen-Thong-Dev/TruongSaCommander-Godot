@@ -35,6 +35,9 @@ var _lbl_title: Label = null
 var _lbl_nav: Label = null
 var _lbl_depth_ukc: Label = null
 var _heading_tape: TacticalHUDWidgets.HeadingTapeControl = null
+var _compartment_pill: PanelContainer = null
+var _comp_icon: TextureRect = null
+var _lbl_compartment: Label = null
 
 var _top_right_root: VBoxContainer = null
 var _top_right_row1: HBoxContainer = null
@@ -79,6 +82,7 @@ var _style_gold: StyleBoxFlat = null
 var _style_danger: StyleBoxFlat = null
 var _style_disabled: StyleBoxFlat = null
 var _style_pressed: StyleBoxFlat = null
+var _style_compartment_pill: StyleBoxFlat = null
 
 # Cached responsive & telemetry state (avoid redundant style/layout churn)
 var _is_ultra_short: bool = false
@@ -89,14 +93,23 @@ var _ops_two_col: bool = false
 var _weapon_two_row: bool = true
 var _weapon_btn_w: float = 96.0
 var _is_deck_walking: bool = false
+var _is_inside_interior: bool = false
+var _cached_pill_w: float = 292.0
 var _cached_pill_h: float = 62.0
+var _cached_tr_total_w: float = 467.0
+var _cached_top_btn_h: float = 40.0
 var _cached_eot_w: float = 80.0
+var _cached_safe_w: float = 1260.0
 var _cached_safe_h: float = 480.0
 var _last_ukc_tier: int = -1
 var _was_autopilot: bool = false
 var _update_accum: float = 0.0
 var _last_ammo_key: String = ""
 var _last_ops_key: String = ""
+var _last_compartment_vis: bool = false
+var _last_deck_lbl: String = ""
+var _last_comp_lbl: String = ""
+var _last_compartment_text: String = ""
 
 
 func _ready() -> void:
@@ -122,6 +135,10 @@ func _exit_tree() -> void:
 	if _btn_binoculars != null and is_instance_valid(_btn_binoculars) and _btn_binoculars.pressed.is_connected(_on_binoculars_pressed):
 		_btn_binoculars.pressed.disconnect(_on_binoculars_pressed)
 	_btn_binoculars = null
+	_compartment_pill = null
+	_comp_icon = null
+	_lbl_compartment = null
+	_style_compartment_pill = null
 	_vessel_ref = null
 	_exploration_hud_ref = null
 
@@ -135,6 +152,10 @@ func bind_vessel(vessel: Node) -> void:
 	_last_ammo_key = ""
 	_last_ops_key = ""
 	_last_ukc_tier = -1
+	_last_compartment_vis = false
+	_last_deck_lbl = ""
+	_last_comp_lbl = ""
+	_last_compartment_text = ""
 	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("get_vessel_telemetry_dict"):
 		update_telemetry(_vessel_ref.call("get_vessel_telemetry_dict") as Dictionary)
 
@@ -149,10 +170,25 @@ func set_hud_visible(vis: bool) -> void:
 	if vis:
 		_last_ammo_key = ""
 		_last_ops_key = ""
+		_last_compartment_vis = false
+		_last_deck_lbl = ""
+		_last_comp_lbl = ""
+		_last_compartment_text = ""
+		if _safe_root != null:
+			var cic_live := (
+				_vessel_ref != null
+				and is_instance_valid(_vessel_ref)
+				and _vessel_ref.has_method("is_cic_live_cam_active")
+				and bool(_vessel_ref.call("is_cic_live_cam_active"))
+			)
+			_safe_root.visible = not cic_live
 		refresh_layout()
 		if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("get_vessel_telemetry_dict"):
 			update_telemetry(_vessel_ref.call("get_vessel_telemetry_dict") as Dictionary)
 	else:
+		_last_compartment_vis = false
+		if _compartment_pill != null:
+			_compartment_pill.visible = false
 		if _rudder_helm != null:
 			_rudder_helm.reset_rudder(false)
 
@@ -178,6 +214,11 @@ func _process(delta: float) -> void:
 	if _update_accum < 0.08:
 		return
 	_update_accum = 0.0
+	var cic_live := _vessel_ref.has_method("is_cic_live_cam_active") and bool(_vessel_ref.call("is_cic_live_cam_active"))
+	if _safe_root != null and _safe_root.visible == cic_live:
+		_safe_root.visible = not cic_live
+	if cic_live:
+		return
 	if _vessel_ref.has_method("get_vessel_telemetry_dict"):
 		var tel_v: Variant = _vessel_ref.call("get_vessel_telemetry_dict")
 		if tel_v is Dictionary:
@@ -212,6 +253,9 @@ func _init_styles() -> void:
 	)
 	_style_pressed = TacticalHUDWidgets.make_glass_style(
 		Color(0.16, 0.48, 0.62, 0.96), Color(0.86, 0.99, 1.0, 0.98), 10, 7.0, 4.0, 1
+	)
+	_style_compartment_pill = TacticalHUDWidgets.make_glass_style(
+		Color(0.03, 0.11, 0.20, 0.90), Color(0.42, 0.92, 1.0, 0.86), 9, 8.0, 3.0, 1
 	)
 
 
@@ -286,6 +330,35 @@ func _build_ui() -> void:
 	_heading_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_safe_root.add_child(_heading_tape)
 
+	# 2B. Seamless 5-Deck Interior Compartment Pill (shown strictly during DECK_WALK inside interior, 0px overlap!)
+	_compartment_pill = PanelContainer.new()
+	_compartment_pill.name = "DeckCompartmentPill"
+	_compartment_pill.add_theme_stylebox_override("panel", _style_compartment_pill)
+	_compartment_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_compartment_pill.visible = false
+	_safe_root.add_child(_compartment_pill)
+
+	var comp_hb := HBoxContainer.new()
+	comp_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	comp_hb.add_theme_constant_override("separation", 5)
+	comp_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_compartment_pill.add_child(comp_hb)
+
+	_comp_icon = UIIcons.make_icon_rect("ship", 13, Color(0.48, 0.94, 1.0))
+	_comp_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	comp_hb.add_child(_comp_icon)
+
+	_lbl_compartment = Label.new()
+	_lbl_compartment.text = ""
+	_lbl_compartment.add_theme_font_size_override("font_size", 11)
+	_lbl_compartment.add_theme_color_override("font_color", Color(0.92, 0.99, 1.0))
+	_lbl_compartment.clip_text = true
+	_lbl_compartment.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_compartment.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_compartment.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_lbl_compartment.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	comp_hb.add_child(_lbl_compartment)
+
 	# 3. Top-Right 2-Row Ship-Ops Cluster (Row 1: Tablet, Anh, Flycam, Noi That, Roi Tau; Row 2: Cua Ham, Day/Keo Ka-27, Bay/Ha Ka-27, Xuong Cano)
 	_top_right_root = VBoxContainer.new()
 	_top_right_root.name = "TopRightShipOps"
@@ -329,7 +402,7 @@ func _build_ui() -> void:
 	_btn_flycam.pressed.connect(_on_flycam_pressed)
 	_top_right_row1.add_child(_btn_flycam)
 
-	_btn_interior = _make_btn("Nội Thất", Vector2(90, 40), _style_gold, Color(1.0, 0.96, 0.78), "door", Color(1.0, 0.88, 0.45), 11)
+	_btn_interior = _make_btn("Vào Khoang", Vector2(102, 40), _style_gold, Color(1.0, 0.96, 0.78), "door", Color(1.0, 0.88, 0.45), 11)
 	_btn_interior.name = "BtnEnterInterior"
 	_btn_interior.pressed.connect(_on_enter_interior_pressed)
 	_top_right_row1.add_child(_btn_interior)
@@ -482,6 +555,7 @@ func refresh_layout() -> void:
 	_is_ultra_short = (safe_h < 335.0)
 	_is_compact_top = (safe_w < 860.0)
 	var is_mid_w: bool = (safe_w < 1140.0)
+	_cached_safe_w = safe_w
 	_cached_safe_h = safe_h
 
 	var btn_pad_h: float = 3.0 if _is_ultra_narrow else (4.5 if _is_compact_w else (5.5 if is_mid_w else 7.0))
@@ -493,6 +567,7 @@ func refresh_layout() -> void:
 	# 1. Top-Left Telemetry Pill (strictly clamped to pill_w so it never pushes into HeadingTape!)
 	var pill_w: float = 166.0 if _is_ultra_narrow else (196.0 if _is_compact_w else (252.0 if is_mid_w else 292.0))
 	var pill_h: float = 46.0 if _is_ultra_short else 62.0
+	_cached_pill_w = pill_w
 	_cached_pill_h = pill_h
 	_top_pill.custom_minimum_size = Vector2(pill_w, pill_h)
 	_top_pill.anchor_left = 0.0; _top_pill.anchor_top = 0.0
@@ -522,7 +597,7 @@ func refresh_layout() -> void:
 	var w_pho: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 64.0)
 	var w_bino: float = 32.0 if _is_ultra_narrow else (36.0 if _is_compact_top else (40.0 if is_mid_w else 68.0))
 	var w_fly: float = 50.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 82.0)
-	var w_int: float = 60.0 if _is_ultra_narrow else (68.0 if _is_compact_top else 90.0)
+	var w_int: float = 76.0 if _is_ultra_narrow else (84.0 if _is_compact_top else 102.0)
 	var w_exit: float = 44.0 if _is_ultra_narrow else (50.0 if _is_compact_top else 82.0)
 
 	var w_door: float = 56.0 if _is_ultra_narrow else (68.0 if _is_compact_top else 96.0)
@@ -534,7 +609,7 @@ func refresh_layout() -> void:
 	_btn_photo.text = "" if _is_compact_top else "Ảnh"
 	_btn_binoculars.text = "" if (_is_compact_top or is_mid_w) else "Nhòm"
 	_btn_flycam.text = "Cam" if _is_ultra_narrow else "Flycam"
-	_btn_interior.text = "Khoang" if _is_compact_top else "Nội Thất"
+	_btn_interior.text = "Về Đài CH" if _is_inside_interior else "Vào Khoang"
 	_btn_exit.text = "Rời" if _is_compact_top else "Rời Tàu"
 
 	_btn_tablet.custom_minimum_size = Vector2(w_tab, top_btn_h)
@@ -556,7 +631,12 @@ func refresh_layout() -> void:
 	UIIcons.apply_button_icon(_btn_photo, "camera", icon_only_sz, Color.WHITE)
 	UIIcons.apply_button_icon(_btn_binoculars, "binoculars", icon_only_sz if (_is_compact_top or is_mid_w) else top_ico, Color(0.46, 0.94, 1.0))
 	UIIcons.apply_button_icon(_btn_flycam, "drone", top_ico, Color(0.48, 0.94, 1.0))
-	UIIcons.apply_button_icon(_btn_interior, "door", top_ico, Color(1.0, 0.88, 0.45))
+	UIIcons.apply_button_icon(
+		_btn_interior,
+		"arrow_up" if _is_inside_interior else "door",
+		top_ico,
+		Color(0.56, 0.96, 1.0) if _is_inside_interior else Color(1.0, 0.88, 0.45)
+	)
 	UIIcons.apply_button_icon(_btn_exit, "exit", top_ico, Color(1.0, 0.80, 0.76))
 	UIIcons.apply_button_icon(_btn_boat, "boat", top_ico, Color(0.56, 0.94, 1.0))
 
@@ -566,6 +646,8 @@ func refresh_layout() -> void:
 	var tr_actual_row2_w: float = maxf(tr_row2_w, _top_right_row2.get_combined_minimum_size().x)
 	var tr_total_w: float = maxf(tr_actual_row1_w, tr_actual_row2_w)
 	var tr_total_h: float = top_btn_h + float(row_vsep) + row2_btn_h + 2.0
+	_cached_top_btn_h = top_btn_h
+	_cached_tr_total_w = tr_total_w
 	_top_right_root.anchor_left = 1.0; _top_right_root.anchor_top = 0.0
 	_top_right_root.anchor_right = 1.0; _top_right_root.anchor_bottom = 0.0
 	_top_right_root.offset_left = -tr_total_w
@@ -667,8 +749,61 @@ func refresh_layout() -> void:
 
 	# 7. Left-Mid Compact Ops Stack (Helm Mode) OR Top-Left Compact Cam/Helm Toggle (Clean DECK_WALK Mode!)
 	_apply_deck_walk_mode_layout(_is_deck_walking)
+	_layout_compartment_pill()
 	_last_ammo_key = ""
 	_last_ops_key = ""
+
+
+func _layout_compartment_pill() -> void:
+	if _compartment_pill == null:
+		return
+	var pill_fs: int = 9 if _is_ultra_narrow else (10 if _is_compact_w else 11)
+	var pill_ico: int = 11 if _is_ultra_narrow else (12 if _is_compact_w else 14)
+	if _lbl_compartment != null:
+		_lbl_compartment.add_theme_font_size_override("font_size", pill_fs)
+	if _comp_icon != null:
+		_comp_icon.custom_minimum_size = Vector2(pill_ico, pill_ico)
+
+	var gap_x: float = 6.0
+	var mid_left: float = _cached_pill_w + gap_x
+	var mid_right: float = _cached_safe_w - _cached_tr_total_w - gap_x
+	var mid_avail: float = mid_right - mid_left
+
+	var box_x: float = 0.0
+	var box_y: float = 0.0
+	var box_w: float = 180.0
+	var box_h: float = 28.0
+
+	if not _is_ultra_short and mid_avail >= 160.0:
+		# Desktop / standard mobile: centered strictly below HeadingTape, between TopPill & TopRightCluster, above Toast (>= 84px)
+		box_h = 30.0 if _is_compact_w else 32.0
+		box_y = _cached_top_btn_h + 4.0
+		box_w = minf(360.0, mid_avail)
+		box_x = mid_left + (mid_avail - box_w) * 0.5
+	else:
+		# iPhone 844x390 & 932x430 @ 1.30x: strictly below TopTelemetryPill, right of Cam/Helm button, left of TopRightCluster, above Toast (>= 84px)
+		var cam_w: float = 96.0 if _is_ultra_narrow else (106.0 if _is_compact_w else 118.0)
+		var row_left: float = cam_w + gap_x
+		var row_right: float = _cached_safe_w - _cached_tr_total_w - gap_x
+		var row_avail: float = row_right - row_left
+		box_h = 28.0 if _is_ultra_short else 30.0
+		if row_avail >= 96.0:
+			box_y = _cached_pill_h + 5.0
+			box_w = minf(300.0, row_avail)
+			box_x = row_left
+		else:
+			var cam_h: float = 32.0 if _is_ultra_short else 36.0
+			box_y = _cached_pill_h + cam_h + 9.0
+			box_w = minf(260.0, maxf(96.0, _cached_safe_w - 8.0))
+			box_x = 0.0
+
+	_compartment_pill.custom_minimum_size = Vector2(box_w, box_h)
+	_compartment_pill.anchor_left = 0.0; _compartment_pill.anchor_top = 0.0
+	_compartment_pill.anchor_right = 0.0; _compartment_pill.anchor_bottom = 0.0
+	_compartment_pill.offset_left = box_x
+	_compartment_pill.offset_top = box_y
+	_compartment_pill.offset_right = box_x + box_w
+	_compartment_pill.offset_bottom = box_y + box_h
 
 
 func _apply_deck_walk_mode_layout(walking: bool) -> void:
@@ -689,6 +824,9 @@ func _apply_deck_walk_mode_layout(walking: bool) -> void:
 		_btn_chase_cam.visible = not walking
 	if _btn_cam != null:
 		_btn_cam.visible = true
+	if _compartment_pill != null and not walking:
+		_compartment_pill.visible = false
+		_last_compartment_vis = false
 
 	if _ops_grid == null:
 		return
@@ -802,6 +940,9 @@ func update_telemetry(tel: Dictionary) -> void:
 	var hangar_manual_open: bool = bool(tel.get("hangar_door_manual_open", false))
 	var hangar_open_amt: float = float(tel.get("hangar_door_open", 0.0))
 	var deck_walking: bool = bool(tel.get("deck_walking", false))
+	var inside_interior: bool = bool(tel.get("inside_interior", false))
+	var deck_lbl: String = String(tel.get("deck_label", ""))
+	var comp_lbl: String = String(tel.get("compartment_label", ""))
 	var boat_st: String = String(tel.get("boat_state", "stowed_in_bay"))
 	var wpos: Vector3 = tel.get("world_pos", Vector3(433.0, 0.0, 65.0)) as Vector3
 
@@ -813,9 +954,26 @@ func update_telemetry(tel: Dictionary) -> void:
 	var a_ciws: int = int(tel.get("ammo_ciws", 0))
 	var a_torp: int = int(tel.get("ammo_torp", 0))
 
+	_is_inside_interior = inside_interior
+
 	if deck_walking != _is_deck_walking:
 		_apply_deck_walk_mode_layout(deck_walking)
 		_last_ops_key = ""
+
+	# 0. Seamless 5-Deck Interior Compartment Pill (strictly zero-churn: only mutates on state/room change!)
+	var want_comp_vis: bool = deck_walking and inside_interior
+	if want_comp_vis != _last_compartment_vis:
+		_last_compartment_vis = want_comp_vis
+		if _compartment_pill != null:
+			_compartment_pill.visible = want_comp_vis
+	if want_comp_vis and (deck_lbl != _last_deck_lbl or comp_lbl != _last_comp_lbl):
+		_last_deck_lbl = deck_lbl
+		_last_comp_lbl = comp_lbl
+		var comp_text: String = _format_compartment_pill_text(deck_lbl, comp_lbl)
+		if comp_text != _last_compartment_text:
+			_last_compartment_text = comp_text
+			if _lbl_compartment != null:
+				_lbl_compartment.text = comp_text
 
 	# 1. Top Telemetry Pill
 	if _is_compact_w:
@@ -865,7 +1023,7 @@ func update_telemetry(tel: Dictionary) -> void:
 	var gps_pinned: bool = (GameState != null and bool(GameState.gps_active))
 	var short_ops: bool = _is_ultra_short or _ops_two_col
 	var door_phys_open: bool = (hangar_open_amt >= 0.50)
-	var ops_key: String = "%s_%s_%s_%d_%d_%d_%d_%s_%d_%d_%d_%d_%d" % [
+	var ops_key: String = "%s_%s_%s_%d_%d_%d_%d_%s_%d_%d_%d_%d_%d_%d" % [
 		ap_mode, cam_lbl, ka27_st,
 		1 if ka27_on_pad else 0,
 		1 if ka27_airborne else 0,
@@ -876,12 +1034,23 @@ func update_telemetry(tel: Dictionary) -> void:
 		1 if gps_pinned else 0,
 		1 if short_ops else 0,
 		1 if deck_walking else 0,
+		1 if inside_interior else 0,
 		2 if _is_ultra_narrow else (1 if _is_compact_top else 0),
 	]
 	if ops_key != _last_ops_key:
 		_last_ops_key = ops_key
 		var top_ico: int = 12 if _is_ultra_narrow else (13 if _is_compact_top else 16)
 		var ops_ico: int = 13 if _is_compact_w else 15
+
+		# Top-Right Row 1: Seamless Interior / Bridge Quick Toggle (0ms, zero fade-to-black!)
+		if inside_interior:
+			_btn_interior.text = "Về Đài CH"
+			_set_btn_style(_btn_interior, _style_active_cyan)
+			UIIcons.apply_button_icon(_btn_interior, "arrow_up", top_ico, Color(0.56, 0.96, 1.0))
+		else:
+			_btn_interior.text = "Vào Khoang"
+			_set_btn_style(_btn_interior, _style_gold)
+			UIIcons.apply_button_icon(_btn_interior, "door", top_ico, Color(1.0, 0.88, 0.45))
 
 		if not deck_walking:
 			var gps_on: bool = (ap_mode == "gps")
@@ -982,6 +1151,21 @@ func _update_weapon_btn(btn: Button, lbl: String, ammo: int, is_active: bool, wa
 func _set_btn_style(btn: Button, sb: StyleBox) -> void:
 	btn.add_theme_stylebox_override("normal", sb)
 	btn.add_theme_stylebox_override("hover", sb)
+
+
+static func _format_compartment_pill_text(deck_lbl: String, comp_lbl: String) -> String:
+	var d_clean := deck_lbl.strip_edges()
+	var sep_idx := d_clean.find(" · ")
+	if sep_idx > 0:
+		d_clean = d_clean.substr(0, sep_idx).strip_edges()
+	var c_clean := comp_lbl.strip_edges()
+	if not d_clean.is_empty() and not c_clean.is_empty():
+		return "%s · %s" % [d_clean, c_clean]
+	if not c_clean.is_empty():
+		return c_clean
+	if not d_clean.is_empty():
+		return d_clean
+	return "Khoang Nội Thất HQ-179"
 
 
 static func _weapon_short_name(w_id: String) -> String:
@@ -1120,9 +1304,11 @@ func _on_boat_pressed() -> void:
 
 
 func _on_enter_interior_pressed() -> void:
-	enter_interior_pressed.emit()
 	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("request_enter_interior"):
 		_vessel_ref.call("request_enter_interior")
+		_last_ops_key = ""
+	else:
+		enter_interior_pressed.emit()
 
 
 func _on_exit_pressed() -> void:

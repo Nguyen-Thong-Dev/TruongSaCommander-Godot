@@ -132,6 +132,7 @@ var _hq179: HQ179Vessel = null
 var _hq179_boat: HQ179Boat = null
 var _hq179_hud: HQ179HUD = null
 var _last_hq179_interior_req_frame: int = -1
+var _hq179_interior_req_in_progress: bool = false
 var _hq179_interior_return_to_vehicle: bool = false
 var _missile_sim: MissileDefenseSimulator = null
 var _defense_hud: DefenseFireControlHUD = null
@@ -254,9 +255,13 @@ var _cinematic_saved_perf_hud: bool = false
 var _cinematic_saved_tablet_open: bool = false
 var _tablet_saved_hq179_hud: bool = false
 var _tablet_saved_hq179_deck_prompt: bool = false
+var _modal_saved_hq179_hud: bool = false
 
 
 func _ready() -> void:
+	if _sun_light != null:
+		# Exclude Visual Layer 4 (bitmask 8) BEFORE InteriorManager registers world context -> zero sunlight leak in HQ-179 seamless compartments!
+		_sun_light.light_cull_mask = _sun_light.light_cull_mask & (~8)
 	if _world_env != null and _world_env.environment != null and _world_env.environment.sky != null:
 		_sky_mat = _world_env.environment.sky.sky_material as ShaderMaterial
 
@@ -296,6 +301,8 @@ func _ready() -> void:
 	_setup_csb_rhib_cano()
 	_setup_hq179_flagship()
 	_setup_missile_defense_systems()
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("setup_seamless_refs"):
+		_hq179.call("setup_seamless_refs", _missile_sim, _hud, _ocean_mesh)
 	_setup_airspace_c4isr_network()
 	_setup_fleet_command_and_exercise()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
@@ -353,7 +360,11 @@ func _exit_tree() -> void:
 	_cinematic_director = null
 	_cinematic_overlay = null
 	_close_hq179_cic_live_cam_if_active()
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("exit_cic_live_cam"):
+		_hq179.call("exit_cic_live_cam")
 	_hq179_interior_return_to_vehicle = false
+	_hq179_interior_req_in_progress = false
+	_modal_saved_hq179_hud = false
 	if _exercise_director != null and is_instance_valid(_exercise_director):
 		if _exercise_director.is_exercise_camera_active():
 			_exercise_director.set_exercise_camera_active(false)
@@ -479,6 +490,8 @@ func _exit_tree() -> void:
 			_hud.disconnect("pet_dog_action_requested", _on_pet_dog_action_requested)
 		if _hud.has_signal("sleep_scene_requested") and _hud.is_connected("sleep_scene_requested", _on_sleep_scene_requested):
 			_hud.disconnect("sleep_scene_requested", _on_sleep_scene_requested)
+		if _hud.has_signal("modal_closed") and _hud.is_connected("modal_closed", _on_hud_modal_closed):
+			_hud.disconnect("modal_closed", _on_hud_modal_closed)
 	if _hq_cctv_overlay != null and is_instance_valid(_hq_cctv_overlay):
 		if _hq_cctv_overlay.is_open:
 			_hq_cctv_overlay.close_cctv()
@@ -514,6 +527,8 @@ func _exit_tree() -> void:
 			_hq179.disconnect("disembark_requested", _exit_active_vehicle)
 		if _hq179.has_signal("gps_pin_needed") and _hq179.is_connected("gps_pin_needed", _on_marine_gps_pin_needed):
 			_hq179.disconnect("gps_pin_needed", _on_marine_gps_pin_needed)
+		if _hq179.has_signal("room_modal_requested") and _hq179.is_connected("room_modal_requested", _on_hq179_room_modal_requested):
+			_hq179.disconnect("room_modal_requested", _on_hq179_room_modal_requested)
 		var ka27_cleanup: Node3D = _hq179.get_ka27_heli()
 		if hud_valid and ka27_cleanup != null and is_instance_valid(ka27_cleanup) and ka27_cleanup.has_signal("heli_announcement") and ka27_cleanup.is_connected("heli_announcement", _hud.show_toast):
 			ka27_cleanup.disconnect("heli_announcement", _hud.show_toast)
@@ -1482,7 +1497,10 @@ func _return_to_main_menu() -> void:
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_close_hq179_cic_live_cam_if_active()
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("exit_cic_live_cam"):
+		_hq179.call("exit_cic_live_cam")
 	_hq179_interior_return_to_vehicle = false
+	_modal_saved_hq179_hud = false
 	if InteriorManager.is_inside_interior:
 		InteriorManager.suppress_next_exit_autosave = true
 		await InteriorManager.exit_to_island(true)
@@ -2224,6 +2242,8 @@ func _connect_ui_and_player() -> void:
 		_hud.connect("pet_dog_action_requested", _on_pet_dog_action_requested)
 	if _hud.has_signal("sleep_scene_requested") and not _hud.is_connected("sleep_scene_requested", _on_sleep_scene_requested):
 		_hud.connect("sleep_scene_requested", _on_sleep_scene_requested)
+	if _hud.has_signal("modal_closed") and not _hud.is_connected("modal_closed", _on_hud_modal_closed):
+		_hud.connect("modal_closed", _on_hud_modal_closed)
 	if not GameState.gps_changed.is_connected(_on_gps_changed):
 		GameState.gps_changed.connect(_on_gps_changed)
 
@@ -2325,6 +2345,8 @@ func _connect_ui_and_player() -> void:
 			_hq179.connect("disembark_requested", _exit_active_vehicle)
 		if _hq179.has_signal("gps_pin_needed") and not _hq179.is_connected("gps_pin_needed", _on_marine_gps_pin_needed):
 			_hq179.connect("gps_pin_needed", _on_marine_gps_pin_needed)
+		if _hq179.has_signal("room_modal_requested") and not _hq179.is_connected("room_modal_requested", _on_hq179_room_modal_requested):
+			_hq179.connect("room_modal_requested", _on_hq179_room_modal_requested)
 	if _hq179_boat != null and is_instance_valid(_hq179_boat):
 		if _hq179_boat.has_signal("gps_pin_needed") and not _hq179_boat.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
 			_hq179_boat.gps_pin_needed.connect(_on_marine_gps_pin_needed)
@@ -2831,7 +2853,10 @@ func _on_load_requested() -> void:
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_close_hq179_cic_live_cam_if_active()
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("exit_cic_live_cam"):
+		_hq179.call("exit_cic_live_cam")
 	_hq179_interior_return_to_vehicle = false
+	_modal_saved_hq179_hud = false
 	if InteriorManager.is_inside_interior:
 		InteriorManager.suppress_next_exit_autosave = true
 		await InteriorManager.exit_to_island(true)
@@ -4274,6 +4299,10 @@ func _exit_active_vehicle(force: bool = false) -> bool:
 	if _active_vehicle == _ssn189:
 		exit_pos = _ssn189.exit_vehicle(force)
 	elif _active_vehicle == _hq179:
+		_close_hq179_cic_live_cam_if_active()
+		if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("exit_cic_live_cam"):
+			_hq179.call("exit_cic_live_cam")
+		_modal_saved_hq179_hud = false
 		var res_v: Variant = _hq179.exit_vehicle(force)
 		if res_v is Dictionary:
 			var rd := res_v as Dictionary
@@ -4317,6 +4346,9 @@ func _exit_active_vehicle(force: bool = false) -> bool:
 	_hud.set_chauffeur_board_prompt("", false)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
+	_sync_atmosphere(true)
+	_update_rain_particles()
+	_update_storm_spindrift(0.0)
 	return true
 
 
@@ -6008,7 +6040,30 @@ func _on_chauffeur_hoist_pressed() -> void:
 		_handle_hq179_boat_hoist(true)
 
 
+func _is_camera_inside_ship_interior() -> bool:
+	if not _active_aerial_mode.is_empty() or _exercise_cam_active or _aircraft_observer_active or _defense_live_cam_active:
+		return false
+	if GameState != null and (GameState.title_screen_open or GameState.cinematic_playing):
+		return false
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("is_camera_inside_interior"):
+		return bool(_hq179.call("is_camera_inside_interior"))
+	return false
+
+
+func _is_camera_inside_ship_hull() -> bool:
+	if not _active_aerial_mode.is_empty() or _exercise_cam_active or _aircraft_observer_active or _defense_live_cam_active:
+		return false
+	if GameState != null and (GameState.title_screen_open or GameState.cinematic_playing):
+		return false
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("is_camera_inside_hull"):
+		return bool(_hq179.call("is_camera_inside_hull"))
+	return false
+
+
 func _is_hq179_cic_live_cam_active() -> bool:
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("is_cic_live_cam_active"):
+		if bool(_hq179.call("is_cic_live_cam_active")):
+			return true
 	if InteriorManager == null or not InteriorManager.is_inside_interior:
 		return false
 	var room := InteriorManager.current_room
@@ -6018,12 +6073,19 @@ func _is_hq179_cic_live_cam_active() -> bool:
 
 
 func _close_hq179_cic_live_cam_if_active() -> void:
-	if InteriorManager == null or not InteriorManager.is_inside_interior:
-		return
-	var room := InteriorManager.current_room
-	if room != null and is_instance_valid(room) and room.has_method("is_cic_live_cam_active") and bool(room.call("is_cic_live_cam_active")):
-		if room.has_method("exit_cic_live_cam"):
-			room.call("exit_cic_live_cam")
+	var closed_any := false
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("exit_cic_live_cam"):
+		var was_seamless_cic := _hq179.has_method("is_cic_live_cam_active") and bool(_hq179.call("is_cic_live_cam_active"))
+		if was_seamless_cic:
+			_hq179.call("exit_cic_live_cam")
+			closed_any = true
+	if InteriorManager != null and InteriorManager.is_inside_interior:
+		var room := InteriorManager.current_room
+		if room != null and is_instance_valid(room) and room.has_method("is_cic_live_cam_active") and bool(room.call("is_cic_live_cam_active")):
+			if room.has_method("exit_cic_live_cam"):
+				room.call("exit_cic_live_cam")
+			closed_any = true
+	if closed_any:
 		_far_island_culled = false
 		_last_prompt_visible = false
 		_last_prompt_text = ""
@@ -6033,12 +6095,83 @@ func _close_hq179_cic_live_cam_if_active() -> void:
 			_update_storm_spindrift(0.0)
 
 
+func _on_hq179_room_modal_requested(modal_id: String) -> void:
+	var clean_id := modal_id.strip_edges()
+	if clean_id.is_empty() or _hud == null or not is_instance_valid(_hud):
+		return
+	if GameState.title_screen_open or GameState.cinematic_playing or GameState.tablet_open or GameState.photo_mode_open or is_any_minigame_active():
+		return
+	if not _active_aerial_mode.is_empty() or _aircraft_observer_active or _exercise_cam_active or _defense_live_cam_active or _is_hq179_cic_live_cam_active():
+		return
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
+	_touch_move_cache = Vector2.ZERO
+	# ExplorationHUD ModalPanel renders on layer 10 while HQ179HUD renders on layer 13:
+	# hide HQ179HUD & deck walk prompt while modal is active and restore cleanly on modal_closed!
+	if _hq179_hud != null and is_instance_valid(_hq179_hud) and _hq179_hud.visible:
+		_modal_saved_hq179_hud = true
+		_hq179_hud.visible = false
+	_hud.open_modal(clean_id)
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("_update_deck_walk_prompt_ui"):
+		_hq179.call("_update_deck_walk_prompt_ui")
+
+
+func _on_hud_modal_closed(modal_id: String) -> void:
+	if modal_id == "sleep_picker":
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		_update_storm_spindrift(0.0)
+	if _modal_saved_hq179_hud:
+		_modal_saved_hq179_hud = false
+		if (
+			_active_vehicle == _hq179
+			and _active_aerial_mode.is_empty()
+			and not _aircraft_observer_active
+			and not _exercise_cam_active
+			and not _defense_live_cam_active
+			and not _is_hq179_cic_live_cam_active()
+			and not _is_binoculars_open()
+			and not GameState.title_screen_open
+			and not GameState.cinematic_playing
+			and not GameState.tablet_open
+			and not GameState.photo_mode_open
+			and _hq179_hud != null
+			and is_instance_valid(_hq179_hud)
+		):
+			_hq179_hud.visible = true
+		if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("_update_deck_walk_prompt_ui"):
+			_hq179.call("_update_deck_walk_prompt_ui")
+
+
 func _on_hq179_enter_interior_requested() -> void:
+	if _hq179_interior_req_in_progress:
+		return
 	var cur_frame := Engine.get_process_frames()
 	if cur_frame == _last_hq179_interior_req_frame:
 		return
 	_last_hq179_interior_req_frame = cur_frame
-	_enter_hq179_interior()
+	if _hq179 == null or not is_instance_valid(_hq179):
+		return
+	if InteriorManager.is_transitioning or InteriorManager.is_inside_interior:
+		return
+	if GameState.title_screen_open or GameState.cinematic_playing or GameState.photo_mode_open or is_any_minigame_active():
+		return
+	if not _active_aerial_mode.is_empty() or _aircraft_observer_active or _exercise_cam_active or _defense_live_cam_active:
+		return
+	_close_binoculars_if_open()
+	_on_hud_sprint_toggled(false)
+	if _hud != null:
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+	if _hq179.has_method("request_enter_interior"):
+		_hq179_interior_req_in_progress = true
+		_hq179.call("request_enter_interior")
+		_hq179_interior_req_in_progress = false
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		_update_storm_spindrift(0.0)
 
 
 func _enter_hq179_interior(immediate: bool = false) -> void:
@@ -6325,7 +6458,10 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 	if _is_family_scene_playing():
 		_family_director.cancel_or_skip()
 	_close_hq179_cic_live_cam_if_active()
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("exit_cic_live_cam"):
+		_hq179.call("exit_cic_live_cam")
 	_hq179_interior_return_to_vehicle = false
+	_modal_saved_hq179_hud = false
 	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
 		_exercise_director.set_exercise_camera_active(false)
 	if reset_world_objects:
@@ -6460,6 +6596,7 @@ func _apply_graphics_profile() -> void:
 	GameState.sync_viewport_graphics_settings()
 	var q := GameState.graphics_quality
 	if _sun_light != null:
+		_sun_light.light_cull_mask = _sun_light.light_cull_mask & (~8)
 		_sun_light.shadow_bias = 0.03
 		_sun_light.shadow_normal_bias = 1.5
 		if q == 0:
@@ -6503,14 +6640,16 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 	if InteriorManager.is_inside_interior and not is_live_layer_interior and not is_uav_pilot_view:
 		return
 
-	# Check if active camera is submerged beneath live Gerstner wave surface (never apply abyssal fog to Layer-2 live interiors at y=-180!)
+	# Check if active camera is submerged beneath live Gerstner wave surface (never apply abyssal fog to Layer-2 live interiors at y=-180 or seamless HQ-179 hull decks!)
 	var cam := get_viewport().get_camera_3d()
 	var underwater_depth := 0.0
 	var is_submerged := false
-	if not is_live_layer_interior and not is_uav_pilot_view and cam != null:
+	var in_ship_hull := _is_camera_inside_ship_hull()
+	var in_ship_interior := _is_camera_inside_ship_interior()
+	if not is_live_layer_interior and not is_uav_pilot_view and not in_ship_hull and not in_ship_interior and cam != null:
 		var surf_y := OceanPhysics.sample_wave_height(cam.global_position.x, cam.global_position.z) if OceanPhysics != null else 0.0
 		underwater_depth = maxf(0.0, surf_y - cam.global_position.y)
-		is_submerged = cam.global_position.y < (surf_y - 0.85)
+		is_submerged = cam.global_position.y < (surf_y - 0.85) and not in_ship_hull and not in_ship_interior
 
 	var dt := get_process_delta_time()
 	_sky_sync_accum += dt
@@ -6676,6 +6815,14 @@ func _setup_rain_particles() -> void:
 func _update_rain_particles() -> void:
 	if _rain_particles == null:
 		return
+	var in_ship_interior := _is_camera_inside_ship_interior()
+	if in_ship_interior:
+		_rain_particles.emitting = false
+		if _rain_particles.visible:
+			_rain_particles.visible = false
+		return
+	if not _rain_particles.visible:
+		_rain_particles.visible = true
 	var cam := get_viewport().get_camera_3d()
 	var is_ext_uav := InteriorManager.is_external_uav_pilot_view_active()
 	var submerged := false
@@ -6786,7 +6933,7 @@ func _update_storm_spindrift(delta: float) -> void:
 	if _storm_spindrift == null or not is_instance_valid(_storm_spindrift):
 		return
 	var is_ext_uav := InteriorManager != null and InteriorManager.is_external_uav_pilot_view_active()
-	var is_in_interior := InteriorManager != null and InteriorManager.is_inside_interior and not is_ext_uav
+	var is_in_interior := (InteriorManager != null and InteriorManager.is_inside_interior and not is_ext_uav) or _is_camera_inside_ship_interior()
 	var is_title_open := GameState != null and GameState.title_screen_open
 	var is_cinematic := GameState != null and GameState.cinematic_playing
 	var vp := get_viewport()
@@ -7036,7 +7183,7 @@ func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -
 
 	if GameState.is_gameplay_input_blocked() or GameState.photo_mode_open or is_any_minigame_active() or _is_hq_cctv_open() or _is_family_scene_playing():
 		return false
-	if InteriorManager != null and (InteriorManager.is_inside_interior or InteriorManager.is_transitioning):
+	if (InteriorManager != null and (InteriorManager.is_inside_interior or InteriorManager.is_transitioning)) or _is_camera_inside_ship_interior():
 		if _hud != null:
 			_hud.show_toast("[ỐNG NHÒM] Hãy bước ra ngoài trời hoặc boong tàu trước khi sử dụng Ống Nhòm!", 3.4)
 		return false

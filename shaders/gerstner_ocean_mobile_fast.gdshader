@@ -18,6 +18,11 @@ uniform float u_wave_height : hint_range(0.0, 9.5) = 0.62;
 uniform float u_battery_saver : hint_range(0.0, 1.0) = 1.0;
 uniform vec4 u_sat_islands[8];
 
+// V8.3.0 Metal-safe dry-hull vertex cutout for seamless multi-deck warship interiors (ZERO discard / Early-Z clean)
+uniform float u_hull_cutout_active = 0.0;
+uniform vec4 u_hull_cutout_pose = vec4(433.0, 65.0, 0.0, 1.0); // xy = ship world XZ, zw = unit bow fwd XZ
+uniform vec4 u_hull_cutout_box = vec4(5.4, 34.0, 44.0, -14.0); // x = midship half_w, y = fwd len (-Z), z = aft len (+Z), w = target depress Y
+
 uniform vec3 u_sun_dir = vec3(0.85, 0.28, -0.44);
 uniform vec3 u_moon_dir = vec3(-0.85, -0.28, 0.44);
 uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
@@ -258,6 +263,22 @@ void vertex() {
 	float island_depress = (1.0 - smoothstep(ts_shore * 0.90, ts_shore * 0.98, ts_dist)) * (1.0 - lock_basin_mask);
 	float beach_depress = (1.0 - smoothstep(ts_shore * 0.96, ts_shore * 1.03, ts_dist)) * (1.0 - lock_basin_mask);
 	disp.y -= 4.5 * island_depress + 0.35 * beach_depress + 0.85 * sat_depress;
+
+	// V8.3.0 Metal-safe dry-hull vertex depression (ZERO discard -> preserves Apple Metal TBDR Early-Z / HSR)
+	if (u_hull_cutout_active > 0.5) {
+		vec2 rel = xz - u_hull_cutout_pose.xy;
+		vec2 fwd_raw = u_hull_cutout_pose.zw;
+		vec2 fwd = (dot(fwd_raw, fwd_raw) > 1e-4) ? normalize(fwd_raw) : vec2(0.0, 1.0);
+		vec2 right = vec2(-fwd.y, fwd.x);
+		float lz = -dot(rel, fwd);
+		float lx = abs(dot(rel, right));
+		float eff_hw = mix(u_hull_cutout_box.x, 4.1, smoothstep(18.0, 34.0, -lz));
+		float m_x = 1.0 - smoothstep(eff_hw - 1.3, eff_hw, lx);
+		float m_zf = smoothstep(-u_hull_cutout_box.y - 1.5, -u_hull_cutout_box.y, lz);
+		float m_za = 1.0 - smoothstep(u_hull_cutout_box.z, u_hull_cutout_box.z + 1.5, lz);
+		float hull_mask = m_x * m_zf * m_za * clamp(u_hull_cutout_active, 0.0, 1.0);
+		disp.y = mix(disp.y, min(disp.y, u_hull_cutout_box.w), hull_mask);
+	}
 
 	VERTEX += disp;
 	NORMAL = normalize(cross(binormal, tangent));
