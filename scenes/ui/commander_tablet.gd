@@ -161,6 +161,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "town", "icon": "school", "name": "Trường Tiểu - Trung Học Trường Sa", "pos": Vector3(-142.0, 2.65, -224.5), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
 	{"id": "clinic", "icon": "clinic", "name": "Trạm Y Tế Quân Dân Y", "pos": Vector3(-134.8, 2.62, -168.0), "yaw": -PI * 0.5, "col": Color(0.46, 0.96, 0.78), "tp": true},
 	{"id": "library_hall", "icon": "book", "name": "Nhà Văn Hóa & Thư Viện Trường Sa", "pos": Vector3(-219.0, 2.65, -212.6), "yaw": 0.0, "col": Color(0.92, 0.74, 0.98), "tp": true},
+	{"id": "veg_garden", "icon": "leaf", "name": "Vườn Tăng Gia", "pos": Vector3(-187.0, 2.46, -234.0), "tp_pos": Vector3(-187.0, 2.58, -228.5), "yaw": 0.0, "col": Color(0.42, 0.94, 0.46), "tp": true},
 	{"id": "volleyball", "icon": "volleyball", "name": "Sân Bóng Chuyền 3v3 Ven Biển", "pos": Vector3(-240.0, 2.62, -203.0), "yaw": 0.0, "col": Color(0.98, 0.78, 0.28), "tp": true},
 	{"id": "open_canteen", "icon": "coffee", "name": "Quán Nước Mở Quân Dân", "pos": Vector3(-218.5, 2.62, -198.0), "yaw": 0.0, "col": Color(0.98, 0.86, 0.42), "tp": true},
 	{"id": "market", "icon": "market", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.55, -189.0), "yaw": 0.0, "col": Color(1.0, 0.72, 0.28), "tp": true},

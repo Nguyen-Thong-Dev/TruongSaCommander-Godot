@@ -1809,8 +1809,8 @@ func _init_timeline_data() -> void:
 		# --- ACT 2 (16..30s) ---
 		{
 			"tag": "2A", "start": 16.0, "end": 23.0, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
-			"pos_start": Vector3(-118.0, 5.4, -254.0), "pos_end": Vector3(-78.0, 7.2, -242.0),
-			"look_start": Vector3(-94.0, 3.2, -246.0), "look_end": Vector3(-94.0, 3.6, -238.0),
+			"pos_start": Vector3(-205.5, 7.6, -224.0), "pos_end": Vector3(-169.0, 8.4, -226.0),
+			"look_start": Vector3(-187.0, 3.2, -234.0), "look_end": Vector3(-184.0, 3.6, -236.0),
 			"fov_start": 48.0, "fov_end": 46.0, "ease": 1, "sway": 0.06, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 		{

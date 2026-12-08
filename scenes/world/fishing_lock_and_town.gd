@@ -20,6 +20,7 @@ const FISHING_TURN_HEEL_GAIN: float = 0.065
 const FISHING_MAX_TURN_HEEL_RAD: float = 0.12
 
 var _anemometer_rotor: Node3D = null
+var _veg_garden: VegetableGardenBuilder = null
 var _offshore_fleet_root: Node3D = null
 var _fishing_boats: Array[Dictionary] = []
 var _mooring_rig_mat: StandardMaterial3D = null
@@ -120,9 +121,11 @@ func _ready() -> void:
 		if wake != null:
 			wake.set_meta("no_batch", true)
 	WorldBuilderUtils.batch_static_meshes(self, 95.0, true)
-	# Allow main_world.gd merge_island_static_batches() to fold IslandMarket's internal major batches (-5..8 Major DCs)!
+	# Allow main_world.gd merge_island_static_batches() to fold IslandMarket & VegetableGarden major batches!
 	if market != null and market.has_meta("no_batch"):
 		market.remove_meta("no_batch")
+	if _veg_garden != null and _veg_garden.has_meta("no_batch"):
+		_veg_garden.remove_meta("no_batch")
 
 
 func _exit_tree() -> void:
@@ -174,6 +177,7 @@ func _exit_tree() -> void:
 		_squid_light_mesh = null
 	_offshore_fleet_root = null
 	_anemometer_rotor = null
+	_veg_garden = null
 	_fishing_boats.clear()
 	occluder_boxes.clear()
 
@@ -1234,9 +1238,6 @@ func _build_residential_town_roads_and_buildings() -> void:
 	var m_solar := WorldBuilderUtils.get_mat("solar_panel")
 	var m_white := WorldBuilderUtils.get_mat("white_paint")
 	var m_red := WorldBuilderUtils.get_mat("red_crimson")
-	var m_soil := WorldBuilderUtils.get_mat("soil_dark")
-	var m_crop := WorldBuilderUtils.get_mat("crop_green")
-	var m_wood := WorldBuilderUtils.get_mat("wood_brown")
 	var m_steel := WorldBuilderUtils.get_mat("stainless")
 
 	# Town Roads (REAL Layer-1 colliders + 0.45m beveled curbs, unified Y = 2.480m cleanly cut at junctions -> 0 Z-fighting!)
@@ -1419,18 +1420,12 @@ func _build_residential_town_roads_and_buildings() -> void:
 	occluder_boxes.append(AABB(Vector3(-131.0, g, -173.0), Vector3(14.0, 4.8, 10.0)))
 	_build_hospital_emergency_canopy_and_benches(med, g, ry)
 
-	# Vuon Rau Tang Gia (-94, -246)
-	var veg := Node3D.new()
-	veg.name = "VegetableGarden"
-	veg.position = Vector3(-94.0, g, -246.0)
-	add_child(veg)
-	for gz in [-4.5, -1.5, 1.5, 4.5]:
-		WorldBuilderUtils.add_box(veg, Vector3(0, 0.25, gz), Vector3(14.0, 0.5, 1.8), m_soil, true, false)
-		WorldBuilderUtils.add_box(veg, Vector3(0, 0.62, gz), Vector3(13.2, 0.32, 1.4), m_crop, false, false)
-	# Perimeter windbreak poles
-	for px in [-8.0, 0.0, 8.0]:
-		for pz in [-6.5, 6.5]:
-			WorldBuilderUtils.add_box(veg, Vector3(px, 1.4, pz), Vector3(0.18, 2.8, 0.18), m_wood, false, false)
+	# Wave 2 Plot P-B: Walkable Khu Vuon Tang Gia San Xuat Truong Sa (-187.0, 2.40, -234.0) (replaces old (-94, -246) boxes!)
+	_veg_garden = VegetableGardenBuilder.new()
+	_veg_garden.name = "VegetableGarden"
+	_veg_garden.position = Vector3(-187.0, g, -234.0)
+	_veg_garden.set_meta("no_batch", true)
+	add_child(_veg_garden)
 
 	# West Town Cultural Hall (#17) + Relocated Volleyball Court + Open-Air Military-Civilian Canteen Complex
 	# (X[-253..-209], Z[-230..-189], Y = 2.52; replaces old CulturalHallLibrary & removed enclosed TownCafeShop!)

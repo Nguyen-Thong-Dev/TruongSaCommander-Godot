@@ -39,33 +39,56 @@ const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	# Main E-W Spine streetlamps
 	Vector2(-170.0, -200.4), Vector2(-148.0, -200.4), Vector2(-120.0, -200.4), Vector2(-94.0, -200.4), Vector2(-68.0, -200.4),
 	Vector2(-160.0, -191.6), Vector2(-132.0, -191.6), Vector2(-108.0, -191.6), Vector2(-77.5, -191.6),
-	# East Bypass streetlamps
+	# East Bypass streetlamps & West N-S Branch corner
 	Vector2( 79.0, -179.9), Vector2(114.0, -179.9), Vector2( 96.0, -171.1), Vector2(130.0, -171.1),
-	# Town N-S Avenue streetlamps
+	Vector2( 68.2, -184.0),
+	# Town N-S Avenue streetlamps (-137.3,-153.0 clears expanded Clinic yard)
 	Vector2(-146.7, -220.0), Vector2(-146.7, -178.0), Vector2(-146.7, -158.0),
-	Vector2(-137.3, -210.0), Vector2(-137.3, -184.0), Vector2(-137.3, -156.0),
-	# Coastal Promenade streetlamps
+	Vector2(-137.3, -210.0), Vector2(-137.3, -184.0), Vector2(-137.3, -153.0),
+	# Coastal Promenade streetlamps & SW Promenade -> Plaza Connector
 	Vector2(-222.0, -142.8), Vector2(-196.0, -142.8), Vector2(-168.0, -142.8),
 	Vector2(-136.0, -142.8), Vector2(-110.0, -142.8), Vector2( -96.0, -142.8),
+	Vector2( -72.0, -149.3), Vector2( -60.0, -149.3),
 	# Central Parade Plaza perimeter streetlamps (synced 100% with island_street_life.gd)
 	Vector2(-46.0, -230.5), Vector2(-24.0, -230.5), Vector2(14.5, -230.5), Vector2(33.5, -230.5), Vector2(46.0, -233.6),
 	Vector2(-46.0, -109.5), Vector2(-33.5, -109.5), Vector2(-14.5, -109.5), Vector2(34.0, -109.5), Vector2(52.0, -109.5),
 	Vector2(-55.5, -210.0), Vector2(-55.5, -184.0), Vector2(-55.5, -154.0), Vector2(-55.5, -132.0),
 	Vector2( 53.5, -212.0), Vector2( 53.5, -184.0), Vector2( 53.5, -158.0), Vector2( 60.2, -139.6),
-	# Perimeter Jogging Track streetlamps
+	# Perimeter Jogging Track North/West/East streetlamps (Z=-260 shifted to +-188.2 clearing S-400 spurs)
 	Vector2(-150.0, -358.8), Vector2(-90.0, -358.8), Vector2(-30.0, -358.8),
 	Vector2(  30.0, -358.8), Vector2( 90.0, -358.8), Vector2(150.0, -358.8),
-	Vector2(-188.8, -330.0), Vector2(-188.8, -290.0), Vector2(-188.8, -260.0),
-	Vector2( 188.8, -330.0), Vector2( 188.8, -290.0), Vector2( 188.8, -260.0),
-	Vector2(-152.0, -252.4), Vector2( -62.0, -252.4), Vector2( 11.0, -252.4),
-	Vector2(  88.0, -252.4), Vector2( 166.0, -252.4),
-	# Utility Power Poles (3 residential runs)
-	Vector2(-174.0, -201.0), Vector2(-152.0, -201.0), Vector2(-132.0, -201.0),
-	Vector2(-112.0, -201.0), Vector2( -92.0, -201.0), Vector2( -72.0, -201.0),
-	Vector2(-155.5, -225.0), Vector2(-147.2, -206.0), Vector2(-147.2, -186.0),
-	Vector2(-147.2, -166.0), Vector2(-147.2, -149.5),
-	Vector2(-233.2, -234.0), Vector2(-254.2, -214.0), Vector2(-254.2, -194.0),
-	Vector2(-233.2, -174.0), Vector2(-233.2, -154.0),
+	Vector2(-188.8, -330.0), Vector2(-188.8, -290.0), Vector2(-188.2, -260.0),
+	Vector2( 188.8, -330.0), Vector2( 188.8, -290.0), Vector2( 188.2, -260.0),
+	# Wave 1 Tier A Arterial Streetlamps: Oil & Gas Blvd, East Ring, Airfield Gate/P6, Residence Driveway & West Town/S-400 Spurs
+	Vector2( 66.0, -234.3), Vector2( 86.0, -234.3), Vector2(106.0, -234.3), Vector2(126.0, -234.3),
+	Vector2( 66.0, -225.7), Vector2( 86.0, -225.7), Vector2(106.0, -225.7), Vector2(124.8, -225.7),
+	Vector2(135.25, -222.0), Vector2(135.25, -204.0), Vector2(135.25, -184.0), Vector2(135.25, -162.0), Vector2(136.2, -144.0),
+	Vector2(143.75, -222.0), Vector2(143.75, -204.0), Vector2(143.8, -184.0), Vector2(143.75, -162.0),
+	Vector2( 16.7, -240.0), Vector2( 16.7, -251.0), Vector2( 31.3, -240.0), Vector2( 31.3, -251.0),
+	Vector2( 63.2, -234.8), Vector2( 88.8, -234.8),
+	Vector2( 68.0, -138.2), Vector2( 84.0, -138.2), Vector2( 99.0, -138.2),
+	Vector2(-192.8, -202.8), Vector2(-175.2, -187.5),
+	Vector2(-209.8, -234.0), Vector2(-209.8, -214.0), Vector2(-209.8, -196.0), Vector2(-209.8, -175.0),
+	Vector2(-238.8, -236.8), Vector2(-194.2, -254.0), Vector2( 194.2, -252.0),
+	# Wave 1 Tier C Park & Promenade Landscape Lamps (19 poles: SE Walkway, Straightened South Jog Track, Plot P-B Corners)
+	Vector2(144.0, -150.2), Vector2(158.0, -150.2), Vector2(172.0, -150.2),
+	Vector2(186.0, -150.2), Vector2(200.0, -150.2), Vector2(214.0, -150.2),
+	Vector2(-152.0, -251.4), Vector2(-112.0, -251.4), Vector2( -62.0, -251.4),
+	Vector2( -24.0, -251.4), Vector2(  11.0, -251.4), Vector2(  48.0, -251.4),
+	Vector2(  88.0, -251.4), Vector2( 128.0, -251.4), Vector2( 166.0, -251.4),
+	Vector2(-202.8, -223.4), Vector2(-171.2, -223.4), Vector2(-202.8, -244.6), Vector2(-171.2, -244.6),
+	# Wave 1 Kiosk Substations TBA-1/2/3 & 6 Concrete 22kV Underground Cable Marker Posts
+	Vector2(-230.0, -244.0), Vector2( 59.5, -235.5), Vector2(145.2, -172.0),
+	Vector2(-56.0, -233.5), Vector2(-34.0, -233.5), Vector2(-12.0, -233.5),
+	Vector2( 12.0, -233.5), Vector2( 35.0, -233.5), Vector2( 54.0, -233.5),
+	# Wave 1 Rebuilt Utility Power Pole Network (25 poles incl. 2 two-tier junctions & underground riser)
+	Vector2(-202.4, -236.0), Vector2(-202.4, -213.5), Vector2(-210.2, -201.0),
+	Vector2(-210.2, -182.0), Vector2(-210.2, -162.0), Vector2(-210.2, -149.3), Vector2(-233.2, -144.0),
+	Vector2(-194.0, -201.0), Vector2(-174.0, -201.0), Vector2(-147.2, -201.0),
+	Vector2(-128.0, -201.0), Vector2(-108.0, -201.0), Vector2( -84.0, -201.0), Vector2( -60.0, -201.0),
+	Vector2(-155.5, -225.0), Vector2(-147.2, -184.0), Vector2(-147.2, -166.0), Vector2(-147.2, -149.5),
+	Vector2(  82.0, -235.2), Vector2( 102.0, -235.2), Vector2( 120.0, -235.2),
+	Vector2( 144.8, -235.2), Vector2( 144.8, -216.0), Vector2( 144.8, -201.0), Vector2( 144.8, -184.0),
 	# Propaganda Bulletin Boards
 	Vector2(-55.5, -190.0), Vector2(24.0, -110.5), Vector2(-178.0, -190.0), Vector2(-42.0, -45.5),
 	# Coastal Promenade benches, trash bins & Jog Track distance marker post
@@ -73,7 +96,7 @@ const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
 	Vector2(-154.5, -141.5), Vector2(-129.0, -141.4), Vector2(-114.0, -141.4),
 	Vector2(-195.5, -142.8), Vector2(-116.5, -142.8), Vector2(-14.0, -246.4),
 	# V7.1.1 SE Lighthouse Cape Terrace streetlamps, overlook benches & trash bin
-	Vector2(204.2, -146.2), Vector2(226.5, -146.2), Vector2(204.2, -126.0), Vector2(172.0, -149.9),
+	Vector2(204.2, -146.2), Vector2(226.5, -146.2), Vector2(204.2, -126.0),
 	Vector2(209.0, -126.8), Vector2(225.2, -135.8), Vector2(206.0, -135.8),
 ]
 
@@ -115,6 +138,8 @@ const AVENUE_DOORWAYS_2D: Array[Vector2] = [
 	Vector2(  76.0, -254.0),  Vector2(  76.0, -258.5), Vector2(122.0, -254.0),
 	# v8.4.0 Offshore Oil & Gas Operations HQ doorway & return pos
 	Vector2( 118.0, -222.0),  Vector2( 118.0, -224.4),
+	# Wave 2 Plot P-B Vegetable Garden South Main Gate & West Side Gate
+	Vector2(-187.0, -225.0),  Vector2(-201.0, -234.0),
 ]
 
 const CONTACT_SHADOW_BENCHES: Array[Array] = [
@@ -1033,6 +1058,15 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	# Keep expanded Primary & Middle School campus (54m x 18m) clear of procedural trees
 	if wx >= -171.0 and wx <= -115.0 and wz >= -246.0 and wz <= -226.0:
 		return false
+	# Keep Wave 2 Plot P-B Vegetable Garden (X[-202..-172], Z[-244..-224]) & Wave 1 Substations TBA-1/2/3 clear of trees!
+	if wx >= -203.2 and wx <= -170.8 and wz >= -245.2 and wz <= -222.8:
+		return false
+	if wx >= -232.5 and wx <= -227.5 and wz >= -245.8 and wz <= -242.2:
+		return false
+	if wx >= 56.5 and wx <= 62.1 and wz >= -237.3 and wz <= -233.7:
+		return false
+	if wx >= 143.4 and wx <= 147.0 and wz >= -174.6 and wz <= -169.4:
+		return false
 	# Keep Civilian Houses #7..#11, all 8 Civilian House access paths & expanded Clinic Yard/Emergency Bay clear of trees
 	if _is_in_civilian_house_path(wx, wz, 1.2):
 		return false
@@ -1270,7 +1304,14 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -135.0 and wx <= -115.5 and wz >= -174.5 and wz <= -153.2:
 		return false
-	if wx >= -103.5 and wx <= -84.5 and wz >= -253.5 and wz <= -238.5:
+	# Wave 2 Plot P-B Vegetable Garden (X[-202..-172], Z[-244..-224]) & Wave 1 Substations TBA-1/2/3 (old (-94,-246) garden removed -> grass regrows!)
+	if wx >= -203.2 and wx <= -170.8 and wz >= -245.2 and wz <= -222.8:
+		return false
+	if wx >= -232.5 and wx <= -227.5 and wz >= -245.8 and wz <= -242.2:
+		return false
+	if wx >= 56.5 and wx <= 62.1 and wz >= -237.3 and wz <= -233.7:
+		return false
+	if wx >= 143.4 and wx <= 147.0 and wz >= -174.6 and wz <= -169.4:
 		return false
 	if wx >= -253.0 and wx <= -231.0 and wz >= -254.0 and wz <= -236.0:
 		return false
@@ -1641,7 +1682,8 @@ func _build_coconut_palms() -> void:
 		Vector2(-72.0, -116.0), Vector2(-52.0, -102.0), Vector2(54.0, -112.0),
 		Vector2(76.0, -116.0), Vector2(92.0, -114.0), Vector2(126.0, -145.5),
 		Vector2(86.0, -148.0), Vector2(112.0, -148.5), Vector2(126.0, -152.0),
-		Vector2(-132.0, -188.0), Vector2(-174.0, -232.0), Vector2(-188.0, -234.0),
+		# Relocated Plot P-B palms (-174,-232) & (-188,-234) -> South windbreak corners (-178,-219.5) & (-198,-219.5) outside fence!
+		Vector2(-132.0, -188.0), Vector2(-178.0, -219.5), Vector2(-198.0, -219.5),
 		Vector2(-234.0, -233.5), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
 		Vector2(96.0, -238.5),
 	]

@@ -62,6 +62,19 @@ const VBALL_SOUTH_EAST_SPOTS: Array[Vector3] = [
 	Vector3(-230.2, 2.52, -196.0),
 ]
 
+## Plot P-B West Town Vegetable Garden (-187.0, 2.40, -234.0), X[-202..-172], Z[-244..-224]
+## 8 paved walkway spots (>= 2.2m apart, strictly on N-S X[-188..-186] and E-W Z[-234.8..-233.2] axes at Y = 2.46m)
+const VEG_GARDEN_WORK_SPOTS: Array[Vector3] = [
+	Vector3(-187.0, 2.46, -230.0), # 0: civ_1 (South-Central N-S walkway)
+	Vector3(-187.0, 2.46, -237.5), # 1: civ_4 (North-Central N-S walkway)
+	Vector3(-182.0, 2.46, -234.0), # 2: fam_4 (Inner-East E-W walkway)
+	Vector3(-192.0, 2.46, -234.0), # 3: fam_6 (Inner-West E-W walkway)
+	Vector3(-196.5, 2.46, -234.0), # 4: mstu_2 15:30-16:30 (Outer-West E-W walkway)
+	Vector3(-178.5, 2.46, -234.0), # 5: mstu_4 15:30-16:30 (Outer-East E-W walkway)
+	Vector3(-187.0, 2.46, -226.8), # 6: mar_1 civic_outreach (South Gate Lobby N-S walkway)
+	Vector3(-187.0, 2.46, -240.5), # 7: mar_2 civic_outreach (North End N-S walkway)
+]
+
 ## 5 Strategic 24/7 Guard Posts (rotated every 4 hours among Brigade 147 Marines — never empty!)
 const GUARD_POSTS: Array[Dictionary] = [
 	{"name": "Cột Mốc Chủ Quyền", "pos": Vector3(6.8, 2.52, -138.0), "yaw": 0.0},
@@ -623,6 +636,7 @@ func _compute_schedule_int_key(hr: float) -> int:
 	var alert_bit := 1 if _combat_alert_active else 0
 	var c295_bit := 1 if _is_c295m_terminal_rush() else 0
 	var rig_evac_bit := 1 if (OilGasManager != null and bool(OilGasManager.rig_evacuated)) else 0
+	var garden_aft_bit := 1 if (hr >= 15.5 and hr < 16.5) else 0
 	return (
 		phase_idx
 		| (radar_shift << 4)
@@ -633,6 +647,7 @@ func _compute_schedule_int_key(hr: float) -> int:
 		| (alert_bit << 16)
 		| (c295_bit << 17)
 		| (rig_evac_bit << 18)
+		| (garden_aft_bit << 19)
 	)
 
 
@@ -646,7 +661,8 @@ func _compute_schedule_key(hr: float) -> String:
 	var alert_tag := "A1" if _combat_alert_active else "A0"
 	var c295_tag := "C1" if _is_c295m_terminal_rush() else "C0"
 	var evac_tag := "E1" if (OilGasManager != null and bool(OilGasManager.rig_evacuated)) else "E0"
-	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, evac_tag, _garrison_order]
+	var vg_tag := "VG1" if (hr >= 15.5 and hr < 16.5) else "VG0"
+	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, evac_tag, vg_tag, _garrison_order]
 
 
 func _get_time_phase_idx(hr: float) -> int:
@@ -861,7 +877,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 			if grp == "marine":
 				var m_idx := int(id.trim_prefix("mar_")) - 1
 				var help_pts := [
-					Vector3(-94.0, 2.42, -244.0), Vector3(-98.0, 2.42, -246.0),
+					VEG_GARDEN_WORK_SPOTS[6], VEG_GARDEN_WORK_SPOTS[7],
 					Vector3(-112.0, 2.48, -208.0), Vector3(-136.0, 2.48, -208.0),
 					Vector3(-164.0, 2.48, -184.0), Vector3(-188.0, 2.48, -194.0),
 					Vector3(-178.0, 2.65, -124.0), Vector3(-192.0, 2.65, -124.0),
@@ -869,7 +885,10 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 				]
 				var props := ["watering_can", "watering_can", "wrench", "clipboard", "wrench", "watering_can", "fish_tray", "fish_tray", "wrench", "clipboard"]
 				var acts := ["water_garden", "water_garden", "repair_weld", "talk_pair", "repair_weld", "water_garden", "talk_pair", "repair_weld", "repair_weld", "talk_pair"]
-				return _outdoor(help_pts[m_idx % help_pts.size()], 0.0, acts[m_idx % acts.size()], "wave", props[m_idx % props.size()], 3.2, "walk")
+				var slot_k := m_idx % help_pts.size()
+				var help_yaw := -PI * 0.5 if slot_k < 2 else 0.0
+				var help_rad := 0.85 if slot_k < 2 else 3.2
+				return _outdoor(help_pts[slot_k], help_yaw, acts[slot_k], "wave", props[slot_k], help_rad, "walk")
 		"cultural_sports":
 			# Daytime & Sunset (06:00-19:30) -> instant 3v3 Volleyball Match at (-240,-203)! Evening -> Cultural Night Guitar inside library_hall!
 			if hr >= 6.0 and hr < 19.5:
@@ -1946,6 +1965,11 @@ func _resolve_goal_for_npc(
 			var ms_num := clampi(int(id.trim_prefix("mstu_")), 1, 4)
 			var ms_house := "civilian_house_%d" % (6 + ms_num)
 			var ms_door := _get_door_return_pos(ms_house)
+			if eff_hr >= 15.5 and eff_hr < 16.5:
+				if ms_num == 2:
+					return _outdoor(VEG_GARDEN_WORK_SPOTS[4], PI, "water_garden", "talk_pair", "watering_can", 0.85)
+				elif ms_num == 4:
+					return _outdoor(VEG_GARDEN_WORK_SPOTS[5], 0.0, "water_garden", "talk_pair", "watering_can", 0.85)
 			if eff_hr >= 16.5 and eff_hr < 18.25:
 				if ms_num <= 2:
 					return _outdoor(VBALL_NORTH_SPOTS[3 + ms_num], PI, "wave", "talk_pair", "none", 1.1, "run")
@@ -2090,8 +2114,10 @@ func _resolve_goal_for_npc(
 			return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
 		match phase:
 			"dawn_jog":
-				if f_num == 4 or f_num == 6:
-					return _outdoor(Vector3(-95.0 + float(f_num) * 1.6, 2.42, -243.0), 0.2, "water_garden", "idle", "watering_can", 3.2)
+				if f_num == 4:
+					return _outdoor(VEG_GARDEN_WORK_SPOTS[2], 0.0, "water_garden", "idle", "watering_can", 0.85)
+				elif f_num == 6:
+					return _outdoor(VEG_GARDEN_WORK_SPOTS[3], PI, "water_garden", "idle", "watering_can", 0.85)
 				return _indoor(f_house, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", f_door)
 			"flag_ceremony":
 				if f_num == 1:
@@ -2119,7 +2145,7 @@ func _resolve_goal_for_npc(
 				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
 			"afternoon_drill":
 				if f_num == 4:
-					return _outdoor(Vector3(-102.0, 2.42, -242.0), 0.0, "water_garden", "talk_pair", "watering_can", 3.5)
+					return _outdoor(VEG_GARDEN_WORK_SPOTS[2], 0.0, "water_garden", "talk_pair", "watering_can", 0.85)
 				elif f_num == 2 or f_num == 6:
 					return _indoor(f_house, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", f_door)
 				elif f_num == 1 or f_num == 5:
@@ -2196,8 +2222,10 @@ func _resolve_goal_for_npc(
 
 	match phase:
 		"dawn_jog":
-			if c_num == 1 or c_num == 4:
-				return _outdoor(Vector3(-94.0 + float(c_num) * 1.4, 2.42, -245.0), 0.0, "water_garden", "idle", "watering_can", 3.5)
+			if c_num == 1:
+				return _outdoor(VEG_GARDEN_WORK_SPOTS[0], PI * 0.5, "water_garden", "idle", "watering_can", 0.85)
+			elif c_num == 4:
+				return _outdoor(VEG_GARDEN_WORK_SPOTS[1], -PI * 0.5, "water_garden", "idle", "watering_can", 0.85)
 			elif c_num == 3:
 				return _loop_jog(3.2)
 			elif c_num == 6:
@@ -2208,8 +2236,10 @@ func _resolve_goal_for_npc(
 				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
 			return _plaza_ceremony(-8.0 + float(c_num) * 2.4, -126.5)
 		"morning_work":
-			if c_num == 1 or c_num == 4:
-				return _outdoor(Vector3(-96.0 + float(c_num) * 1.8, 2.42, -244.0), 0.2, "water_garden", "talk_pair", "watering_can", 3.5)
+			if c_num == 1:
+				return _outdoor(VEG_GARDEN_WORK_SPOTS[0], PI * 0.5, "water_garden", "talk_pair", "watering_can", 0.85)
+			elif c_num == 4:
+				return _outdoor(VEG_GARDEN_WORK_SPOTS[1], -PI * 0.5, "water_garden", "talk_pair", "watering_can", 0.85)
 			elif c_num == 2:
 				return _indoor(my_house, "cook", "cook_stir_2hand", "talk_pair", "cooking_pan", "tea_cup", my_door)
 			elif c_num == 3:
@@ -2221,8 +2251,10 @@ func _resolve_goal_for_npc(
 				return _outdoor(Vector3(-156.0, 2.48, -182.0), -0.4, "repair_weld", "idle", "wrench", 4.0)
 			return _outdoor(Vector3(-186.0 + float(c_num) * 2.5, 2.48, -192.0), 0.0, "talk_pair", "idle", "none", 3.5)
 		"hq561_morning":
-			if c_num == 1 or c_num == 4:
-				return _outdoor(Vector3(-96.0 + float(c_num) * 1.8, 2.42, -244.0), 0.2, "water_garden", "talk_pair", "watering_can", 3.5)
+			if c_num == 1:
+				return _outdoor(VEG_GARDEN_WORK_SPOTS[0], PI * 0.5, "water_garden", "talk_pair", "watering_can", 0.85)
+			elif c_num == 4:
+				return _outdoor(VEG_GARDEN_WORK_SPOTS[1], -PI * 0.5, "water_garden", "talk_pair", "watering_can", 0.85)
 			elif c_num == 2:
 				return _indoor(my_house, "cook", "cook_stir_2hand", "talk_pair", "cooking_pan", "tea_cup", my_door)
 			elif c_num == 3:

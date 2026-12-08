@@ -60,7 +60,7 @@ const OUTDOOR_LIFE_SPOTS: Array[Dictionary] = [
 	{"id": "civic_ice_fuel", "pos": Vector3(-204.0, 2.65, -124.0), "rad": 5.2, "prompt": "[E] Duyệt Lệnh Cấp Đá Lạnh & Dầu Diesel Âu Tàu"},
 	{"id": "civic_lighthouse", "pos": Vector3(216.0, 2.55, -128.4), "rad": 3.2, "prompt": "[E] Kiểm Tra Đèn Hải Đăng 30m Trước Đêm Giông"},
 	{"id": "civic_pagoda", "pos": Vector3(114.0, 2.55, -184.0), "rad": 5.5, "prompt": "[E] Dâng Hương Cầu Bình An Tại Chùa Trường Sa"},
-	{"id": "civic_veg_garden", "pos": Vector3(-94.0, 2.50, -244.0), "rad": 5.5, "prompt": "[E] Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
+	{"id": "civic_veg_garden", "pos": Vector3(-187.0, 2.50, -228.5), "rad": 6.8, "prompt": "[E] Hái Rau Xanh & Nấu Liên Hoan Quân Dân"},
 	{"id": "volleyball_court", "pos": Vector3(-240.0, 2.52, -203.0), "rad": 6.8, "prompt": "[E] Đánh Bóng Chuyền 3v3"},
 	{"id": "open_air_canteen", "pos": Vector3(-218.5, 2.52, -198.0), "rad": 5.2, "prompt": "[E] Uống Trà Đá & Nghe Chuyện Biển Đảo"},
 ]
