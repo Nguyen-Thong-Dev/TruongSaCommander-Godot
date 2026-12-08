@@ -1060,9 +1060,11 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 			if _ssn189 != null:
 				match mission_id:
 					"north_patrol":
+						_clear_fleet_ship_orders("kilo636")
 						_ssn189.start_north_patrol()
 						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Thuyền phó kéo còi rời cảng đi tuần tra Tuyến Bắc & sẽ tự quay về neo Cầu Cảng 1!"
 					"rescue":
+						_clear_fleet_ship_orders("kilo636")
 						_ssn189.start_rescue_mission()
 						GameState.add_morale(3.0)
 						msg = "[CỨU HỘ] Kilo 636 HQ-182 Hà Nội: Xuất kích cứu hộ ngư dân ngoài khơi & tự quay về cầu cảng!"
@@ -1076,19 +1078,23 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					"csb_heli_patrol", "heli_patrol", "csb_heli_rescue", "heli_rescue", "csb_heli_recall", "heli_recall", "csb_heli_toggle":
 						msg = _dispatch_csb_heli_order(mission_id)
 					"dk1", "dk1_patrol":
+						_clear_fleet_ship_orders("csb8002")
 						_csb8002.call("start_autopilot_patrol", "dk1")
 						GameState.add_prestige(2.0)
 						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Xuất kích hải trình tuần tra bảo vệ Nhà Giàn DK1/15 (1555, 1315)!"
 					"rescue", "escort_fishermen":
+						_clear_fleet_ship_orders("csb8002")
 						_csb8002.call("start_autopilot_patrol", "rescue")
 						GameState.add_morale(3.0)
 						msg = "[CỨU HỘ] CSB 8002 · DN-2000: Tăng tốc xuất kích cứu hộ & hộ tống ngư dân ngoài khơi (-480, 140)!"
 					"patrol", "sinhton_patrol", "intercept":
+						_clear_fleet_ship_orders("csb8002")
 						_csb8002.call("start_autopilot_patrol", "patrol")
 						if mission_id == "intercept":
 							GameState.add_prestige(2.0)
 						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Kéo còi rời Cầu Cảng 3 Đông xuất kích tuần tra Quần đảo Trường Sa!"
 					"stop", "off":
+						_clear_fleet_ship_orders("csb8002")
 						_csb8002.call("start_autopilot_patrol", "stop")
 						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Đã tắt chế độ Thuyền Phó Tự Lái."
 					_:
@@ -1117,16 +1123,18 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 				var eff_mission := mission_id if unit_id == "hq179" else ("ka27_launch" if mission_id == "launch" else ("ka27_recall" if mission_id == "recall" else "ka27_toggle"))
 				match eff_mission:
 					"patrol":
+						_clear_fleet_ship_orders("hq179")
 						if _hq179.has_method("start_autopilot_patrol"):
 							_hq179.call("start_autopilot_patrol")
 						GameState.add_prestige(2.0)
 						msg = "[KỲ HẠM HQ-179] HQ-179 Đinh Tiên Hoàng rời Cầu Cảng Kỳ Hạm xuất kích tuần tra Biển Đông (Poliment AESA 3.6 km)!"
-					"return", "rth", "dock":
+					"return", "rth", "dock", "recall":
 						_clear_fleet_ship_orders("hq179")
 						if _hq179.has_method("command_return_to_harbor"):
 							_hq179.call("command_return_to_harbor")
 						msg = "[KỲ HẠM HQ-179] HQ-179 Đinh Tiên Hoàng đang cơ động quay về cập Cầu Cảng Kỳ Hạm (433, 65)!"
 					"stop", "off", "manual":
+						_clear_fleet_ship_orders("hq179")
 						if _hq179.has_method("stop_autopilot"):
 							_hq179.call("stop_autopilot")
 						msg = "[KỲ HẠM HQ-179] Đã chuyển Kỳ Hạm HQ-179 về chế độ Lái Tay CODAG."
@@ -1558,6 +1566,9 @@ func get_fleet_snapshot() -> Dictionary:
 			cq01_heading = int(round(fposmod(rad_to_deg(atan2(ad.x, -ad.y)), 360.0))) % 360
 	var cq_node := _resolve_cq_boat()
 	if cq_node != null and is_instance_valid(cq_node):
+		if cq_node is Node3D:
+			var cgp := (cq_node as Node3D).global_position
+			cq01_pos = Vector2(cgp.x, cgp.z)
 		if cq_node.has_method("get_vessel_telemetry_dict"):
 			var cqt_v: Variant = cq_node.call("get_vessel_telemetry_dict")
 			if cqt_v is Dictionary:

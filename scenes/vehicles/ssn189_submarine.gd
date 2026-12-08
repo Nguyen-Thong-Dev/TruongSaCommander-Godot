@@ -68,17 +68,18 @@ const SATELLITE_ISLANDS: Array[Vector4] = [
 
 const RETURN_OUTER_ALIGN := Vector2(96.0, 210.0)
 const RETURN_BASIN_GATE := Vector2(102.0, 115.0)
-const RETURN_BERTH_ALIGN := Vector2(96.0, 48.0)
+const RETURN_BERTH_ALIGN := Vector2(76.0, 50.0)
 
 const PATROL_WAYPOINTS: Array[Vector2] = [
 	Vector2(-24.0, 42.0),
 	Vector2(55.0, 195.0),
 	Vector2(345.0, 255.0),
 	Vector2(488.0, 95.0),
+	Vector2(475.0, 195.0),
 	Vector2(280.0, 195.0),
 	Vector2(96.0, 210.0),
 	Vector2(102.0, 115.0),
-	Vector2(96.0, 48.0),
+	Vector2(76.0, 50.0),
 ]
 
 const NORTH_PATROL_WAYPOINTS: Array[Vector2] = [
@@ -91,7 +92,7 @@ const NORTH_PATROL_WAYPOINTS: Array[Vector2] = [
 	Vector2(495.0, 215.0),
 	Vector2(96.0, 210.0),
 	Vector2(102.0, 115.0),
-	Vector2(96.0, 48.0),
+	Vector2(76.0, 50.0),
 ]
 
 const RESCUE_WAYPOINTS: Array[Vector2] = [
@@ -101,7 +102,7 @@ const RESCUE_WAYPOINTS: Array[Vector2] = [
 	Vector2(-340.0, 260.0),
 	Vector2(96.0, 210.0),
 	Vector2(102.0, 115.0),
-	Vector2(96.0, 48.0),
+	Vector2(76.0, 50.0),
 ]
 
 ## Public state for Inspector / external UI / AI XO integration
@@ -903,8 +904,7 @@ func _step_ai_autopilot(delta: float) -> void:
 			var esc_err := angle_difference(_yaw, esc_yaw)
 			_active_throttle = -0.60
 			if _hydro != null:
-				var u_steer := _hydro.compute_pd_rudder(esc_err, 1.35, 1.65)
-				_hydro.step(dt, _active_throttle, u_steer, fwd_u, right_u, Vector4.ZERO, 0.0, 0.25)
+				_hydro.step(dt, _active_throttle, 0.0, fwd_u, right_u, Vector4.ZERO, 0.0, 0.25)
 				_hydro.apply_harbor_thruster_assist(esc_err, dt, 0.36, 5.5)
 				_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
 				_speed_mps = _hydro.surge_mps
@@ -1030,32 +1030,39 @@ func _step_ai_autopilot(delta: float) -> void:
 		var brake_thr := clampf(-_speed_mps * 0.50, -0.75, 0.45) if absf(_speed_mps) > 0.20 else 0.0
 		_active_throttle = brake_thr
 		var next_xz := cur
+		# Slide cleanly clear of static HQ-183 (X>=128.55, stern clearance requires cur.x <= 88.0) and Pier 1 (Z>=44.0) before pivoting!
+		var safe_to_pivot := (abs_yaw_err < 0.35) or (cur.x <= 88.0 and cur.y >= 44.0)
 		if _hydro != null:
 			_hydro.step(dt, brake_thr, 0.0, fwd2, right2, Vector4.ZERO, 0.0, 0.15)
 			_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 3.2 * dt)
 			_hydro.sway_mps *= exp(-4.0 * dt)
-			_hydro.apply_harbor_thruster_assist(yaw_err, dt, 0.44, 5.5)
-			var yaw_step := _hydro.yaw_rate * dt
-			if absf(yaw_step) >= abs_yaw_err:
-				_yaw = BERTH_YAW
-				_hydro.yaw_rate = 0.0
+			if safe_to_pivot:
+				_hydro.apply_harbor_thruster_assist(yaw_err, dt, 0.44, 5.5)
+				var yaw_step := _hydro.yaw_rate * dt
+				if yaw_step * yaw_err > 0.0 and absf(yaw_step) >= abs_yaw_err:
+					_yaw = BERTH_YAW
+					_hydro.yaw_rate = 0.0
+				else:
+					_yaw = wrapf(_yaw + yaw_step, -PI, PI)
 			else:
-				_yaw = wrapf(_yaw + yaw_step, -PI, PI)
+				_hydro.yaw_rate = move_toward(_hydro.yaw_rate, 0.0, 1.2 * dt)
 			_speed_mps = _hydro.surge_mps
-			_rudder = lerpf(_rudder, clampf(-yaw_err * 0.8, -0.8, 0.8), clampf(dt * 4.5, 0.0, 1.0))
+			_rudder = lerpf(_rudder, clampf(-yaw_err * 0.8, -0.8, 0.8) if safe_to_pivot else 0.0, clampf(dt * 4.5, 0.0, 1.0))
 			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
 			next_xz = cur + _hydro.world_vel_xz * dt
 		else:
 			_speed_mps = move_toward(_speed_mps, 0.0, 3.5 * dt)
-			_yaw = wrapf(_yaw + clampf(yaw_err, -0.44 * dt, 0.44 * dt), -PI, PI)
+			if safe_to_pivot:
+				_yaw = wrapf(_yaw + clampf(yaw_err, -0.44 * dt, 0.44 * dt), -PI, PI)
 			next_xz = cur + fwd2 * _speed_mps * dt
 
 		if abs_yaw_err >= 0.35:
-			# Hold open basin Z >= 46.0 so bow/stern 30m stations stay strictly clear of Pier 1 (Z <= 13.5) during pivot!
-			var target_hold_z := maxf(cur.y, 46.5) if cur.y <= 56.0 else 48.0
-			var target_hold_x := clampf(cur.x, 78.0, 104.0)
-			next_xz.x = move_toward(next_xz.x, target_hold_x, 2.6 * dt)
-			next_xz.y = maxf(move_toward(next_xz.y, target_hold_z, 3.0 * dt), 46.0)
+			# Smoothly slide to open pivot box X in [62..82], Z >= 46.5 (ZERO single-frame teleport & 15m clear of static HQ-183!)
+			var target_hold_z := maxf(cur.y, 46.5) if cur.y <= 56.0 else 50.0
+			var target_hold_x := clampf(cur.x, 62.0, 82.0)
+			var min_geo_z_piv := BERTH_POS.z + maxf(0.0, absf(cos(_yaw)) * 30.0 - 2.5)
+			next_xz.x = move_toward(next_xz.x, target_hold_x, 3.4 * dt)
+			next_xz.y = maxf(move_toward(next_xz.y, target_hold_z, 3.6 * dt), min_geo_z_piv)
 		else:
 			var min_geo_z := BERTH_POS.z + maxf(0.0, absf(cos(_yaw)) * 30.0 - 2.5)
 			next_xz.y = maxf(next_xz.y, min_geo_z)
@@ -1063,7 +1070,7 @@ func _step_ai_autopilot(delta: float) -> void:
 		var safe_xz := _resolve_nav_boundaries(cur, next_xz)
 		global_position.x = safe_xz.x
 		global_position.z = safe_xz.y
-		if absf(wrapf(BERTH_YAW - _yaw, -PI, PI)) < 0.14 and absf(_speed_mps) < 0.85:
+		if absf(wrapf(BERTH_YAW - _yaw, -PI, PI)) < 0.14 and absf(_speed_mps) < 0.85 and safe_xz.x <= 90.0:
 			_ap_phase = 3
 		return
 
@@ -1218,6 +1225,11 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 		var pier1_pushed := _push_out_rect(st_p, 4.5, 131.5, -15.5, 13.5)
 		if pier1_pushed.distance_squared_to(st_p) > 0.0001:
 			p += pier1_pushed - st_p
+		# Finger Pier 2 + static Kilo 636 HQ-183 [124..180, 6..108] across all 3 hull stations (zero stern clipping!)
+		st_p = p + st_off
+		var pier2_pushed := _push_out_rect(st_p, 124.0, 180.0, 6.0, 108.0)
+		if pier2_pushed.distance_squared_to(st_p) > 0.0001:
+			p += pier2_pushed - st_p
 		# DK1/15 offshore pilings (r = 48.0m across all 3 hull stations -> 0 piling penetration!)
 		st_p = p + st_off
 		var dk_rel := st_p - DK1_CENTER
@@ -1737,6 +1749,13 @@ func _route_from_id(route_id: String) -> Array[Vector2]:
 # ==============================================================================
 # PUBLIC TACTICAL & AI XO AUTOPILOT APIs (callable from Island, HUD, or Aboard!)
 # ==============================================================================
+func _reset_ap_stall_state() -> void:
+	_ap_stall_timer = 0.0
+	_ap_stall_anchor = Vector2(global_position.x, global_position.z)
+	_ap_unstick_timer = 0.0
+	_ap_hit_this_frame = false
+
+
 func start_autopilot_patrol() -> void:
 	_ap_route_id = "patrol"
 	_ap_route = PATROL_WAYPOINTS
@@ -1749,6 +1768,7 @@ func start_autopilot_patrol() -> void:
 	_ap_phase = 1 if near_berth else 2
 	_ap_wp_idx = _pick_starting_waypoint(_ap_route)
 	_ap_timer = 0.0
+	_reset_ap_stall_state()
 	_horn_pulse_t = 2.2
 	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời bến! Kilo 636 HQ-182 Hà Nội xuất kích tuần tra Trường Sa!")
 
@@ -1765,6 +1785,7 @@ func start_north_patrol() -> void:
 	_ap_phase = 1 if near_berth else 2
 	_ap_wp_idx = _pick_starting_waypoint(_ap_route)
 	_ap_timer = 0.0
+	_reset_ap_stall_state()
 	_horn_pulse_t = 2.6
 	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kéo còi rời cầu cảng! Kilo 636 HQ-182 xuất kích tuần tra Tuyến Bắc hướng Song Tử Tây!")
 
@@ -1781,6 +1802,7 @@ func start_rescue_mission() -> void:
 	_ap_phase = 1 if near_berth else 2
 	_ap_wp_idx = _pick_starting_waypoint(_ap_route)
 	_ap_timer = 0.0
+	_reset_ap_stall_state()
 	_horn_pulse_t = 2.6
 	_floodlight_manual = 1
 	submarine_announcement.emit("Phó Thuyền Trưởng AI: Kilo 636 HQ-182 bật đèn hiệu xuất kích cứu hộ ngư dân ngoài khơi và sẽ tự quay về neo cầu cảng!")
@@ -1805,6 +1827,7 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 	_ap_phase = 1 if _is_moored_at_berth else 2
 	_ap_wp_idx = 0
 	_ap_timer = 0.0
+	_reset_ap_stall_state()
 	_horn_pulse_t = 2.0 if _is_moored_at_berth else 0.0
 	var tag := ("[%s] " % label) if not label.is_empty() else ""
 	var depth_note := " (nổi mặt nước)" if _target_depth < 1.0 else (" (giữ độ sâu -%.0fm)" % _target_depth)
@@ -1838,6 +1861,7 @@ func command_goto_world_xz(target_xz: Vector2) -> void:
 	_ap_phase = 2
 	_ap_wp_idx = 0
 	_ap_timer = 0.0
+	_reset_ap_stall_state()
 	_horn_pulse_t = 0.0
 
 
@@ -1860,12 +1884,15 @@ func _build_safe_return_route(cur: Vector2) -> Array[Vector2]:
 		wps.append(berth_align)
 		return wps
 
-	# Open South / SW / SE sea corridors: direct obstacle-free routing south of SE Breakwater (z <= 132) & Mainland Port
+	# Open South / SW / SE sea corridors: direct obstacle-free routing south of Outer Pier (z <= 158) & SE Breakwater (z <= 132)
 	var in_south_west_corridor := (cur.x >= -900.0 and cur.x <= 128.0 and cur.y >= 55.0 and cur.y <= 900.0)
 	var in_south_east_corridor := (cur.x > 128.0 and cur.x <= 900.0 and cur.y >= 136.0 and cur.y <= 900.0)
 	if in_south_west_corridor or in_south_east_corridor:
-		# Approaching from East just south of SE Breakwater (z in [136..182], x > 330): pull cleanly south first!
-		if cur.x > 330.0 and cur.y < 182.0:
+		# Approaching from East of Outer Frigate Pier (x > 410, z < 182): clear south of Outer Pier (Z=158) FIRST!
+		if cur.x > 410.0 and cur.y < 182.0:
+			wps.append(Vector2(470.0, 198.0))
+			wps.append(Vector2(355.0, 192.0))
+		elif cur.x > 330.0 and cur.y < 182.0:
 			wps.append(Vector2(355.0, 192.0))
 		if cur.distance_to(outer_align) > 36.0:
 			wps.append(outer_align)
@@ -1915,7 +1942,7 @@ func recall_to_berth() -> void:
 	_ap_unstick_timer = 0.0
 	_ap_hit_this_frame = false
 	var in_basin := cur.x >= 40.0 and cur.x <= 118.0 and cur.y >= 22.0 and cur.y <= 65.0
-	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 22.0 and cur.y >= 15.5 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.35:
+	if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 22.0 and cur.y >= 15.5 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.14:
 		_ap_phase = 3
 	elif in_basin or cur.distance_to(RETURN_BERTH_ALIGN) <= 24.0:
 		_ap_phase = 5
@@ -2790,7 +2817,14 @@ func trigger_action(action_id: String) -> void:
 			else:
 				gps_pin_needed.emit()
 		"return_berth", "dock":
-			recall_to_berth()
+			if is_rth_active():
+				autopilot_mission = false
+				_ap_phase = 0
+				_ap_route_id = "patrol"
+				_ap_mission_label = "Thủ Trưởng Trực Tiếp Lái"
+				submarine_announcement.emit("[Kilo 636] Đã hủy chế độ Tự Động Neo Cảng.")
+			else:
+				recall_to_berth()
 		"interior_walk", "enter_interior":
 			interior_walk_requested.emit()
 

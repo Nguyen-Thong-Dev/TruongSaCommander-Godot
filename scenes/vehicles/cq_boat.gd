@@ -1096,12 +1096,17 @@ func _step_auto_dock(delta: float) -> void:
 			boat_announcement.emit("Xuồng CQ-01 đã cập bến Quân Cảng an toàn.")
 		return
 
-	# Anti-Stall Watchdog unstick: reverse straight North (-Z) clear of Pier 1 for 1.8 s, then re-approach CQ_PRE_BERTH
+	# Anti-Stall Watchdog unstick: inside North Cove back clear of Pier 1 (-Z/+Z); outside cove reverse along -fwd2!
 	if _dock_unstick_timer > 0.0:
 		_dock_unstick_timer -= dt
-		var esc_dir := Vector2(0.0, -1.0) if cur.y >= -70.0 else Vector2(0.0, 1.0)
+		var in_cove_u := (cur.x >= 18.0 and cur.x <= 402.0 and cur.y >= -95.0 and cur.y <= -10.0)
 		var fwd_u := Vector2(-sin(_yaw), -cos(_yaw))
 		var right_u := Vector2(cos(_yaw), -sin(_yaw))
+		var esc_dir: Vector2
+		if in_cove_u:
+			esc_dir = Vector2(0.0, -1.0) if cur.y >= -70.0 else Vector2(0.0, 1.0)
+		else:
+			esc_dir = -fwd_u
 		_active_throttle = -0.58
 		_steer_angle = 0.0
 		if _hydro != null:
@@ -1110,10 +1115,11 @@ func _step_auto_dock(delta: float) -> void:
 			_hydro.surge_mps = move_toward(_hydro.surge_mps, -3.4, 7.5 * dt)
 			_hydro.world_vel_xz = esc_dir * 3.4
 		_speed_mps = move_toward(_speed_mps, -3.4, 7.5 * dt)
-		var to_pre_u := CQ_PRE_BERTH - cur
-		if to_pre_u.length_squared() > 4.0:
-			var target_pre_yaw := atan2(-to_pre_u.x, -to_pre_u.y)
-			_yaw = lerp_angle(_yaw, target_pre_yaw, clampf(dt * 1.4, 0.0, 1.0))
+		if in_cove_u:
+			var to_pre_u := CQ_PRE_BERTH - cur
+			if to_pre_u.length_squared() > 4.0:
+				var target_pre_yaw := atan2(-to_pre_u.x, -to_pre_u.y)
+				_yaw = lerp_angle(_yaw, target_pre_yaw, clampf(dt * 1.4, 0.0, 1.0))
 		var unstick_safe := _resolve_obstacle_avoidance(cur, cur + esc_dir * 3.4 * dt)
 		global_position.x = unstick_safe.x
 		global_position.z = unstick_safe.y
@@ -1122,12 +1128,15 @@ func _step_auto_dock(delta: float) -> void:
 			_dock_stall_best_dist = INF
 			_dock_stall_wp_idx = -1
 			_dock_wall_hit_frames = 0
+			_speed_mps = maxf(_speed_mps, 0.0)
 			if _hydro != null:
 				_hydro.damp_lateral_and_yaw(dt, 6.0)
+				_hydro.surge_mps = maxf(_hydro.surge_mps, 0.0)
 			var in_cove_after := (unstick_safe.x >= 18.0 and unstick_safe.x <= 402.0 and unstick_safe.y >= -95.0 and unstick_safe.y <= -10.0)
 			if in_cove_after:
 				_dock_route.clear()
-				_dock_route.append(CQ_PRE_BERTH)
+				if unstick_safe.distance_to(CQ_PRE_BERTH) >= 8.0:
+					_dock_route.append(CQ_PRE_BERTH)
 				_dock_route.append(berth)
 				_dock_wp_idx = 0
 			else:
@@ -1147,6 +1156,10 @@ func _step_auto_dock(delta: float) -> void:
 		is_pre_berth = goal.distance_squared_to(CQ_PRE_BERTH) < 4.0
 		on_final_leg = (_dock_wp_idx >= _dock_route.size() - 1)
 
+	var desired_yaw := atan2(-to_goal.x, -to_goal.y)
+	var yaw_err := angle_difference(_yaw, desired_yaw)
+	var abs_yaw_err := absf(yaw_err)
+
 	if _dock_wp_idx != _dock_stall_wp_idx:
 		_dock_stall_wp_idx = _dock_wp_idx
 		_dock_stall_best_dist = d_goal
@@ -1155,11 +1168,9 @@ func _step_auto_dock(delta: float) -> void:
 		_dock_stall_best_dist = d_goal
 		_dock_stall_timer = 0.0
 	else:
-		_dock_stall_timer += dt
-
-	var desired_yaw := atan2(-to_goal.x, -to_goal.y)
-	var yaw_err := angle_difference(_yaw, desired_yaw)
-	var abs_yaw_err := absf(yaw_err)
+		# Do not false-trigger stall in open water while executing an intentional low-speed pivot (> 60 deg)!
+		var is_pivoting_clean := abs_yaw_err > 1.05 and _hydro != null and absf(_hydro.yaw_rate) > 0.35 and _dock_wall_hit_frames == 0
+		_dock_stall_timer += dt * (0.20 if is_pivoting_clean else 1.0)
 	var desired_spd: float
 	if on_final_leg:
 		desired_spd = clampf(d_goal * 0.28, 1.8, 5.2)

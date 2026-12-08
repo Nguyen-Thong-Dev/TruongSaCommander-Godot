@@ -25,6 +25,8 @@ signal play_cinematic_intro_requested
 signal board_ship_bridge_requested(ship_id: String)
 signal exercise_camera_toggle_requested()
 signal oil_scada_requested()
+signal sail_to_gps_requested(world_xz: Vector2, label: String)
+signal ship_action_requested(ship_id: String, action_id: String)
 
 const TAB_APPROVALS: int = 6
 
@@ -148,6 +150,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
 	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
 	{"id": "hq179_pier", "icon": "anchor", "name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(416.5, 3.05, 65.0), "yaw": -PI * 0.5, "col": Color(0.42, 0.90, 1.0), "tp": true},
+	{"id": "mainland_pier", "icon": "port", "name": "Cảng Đón Tàu Đất Liền", "pos": Vector3(-60.0, 2.85, -40.0), "tp_pos": Vector3(-56.0, 2.95, -36.5), "yaw": PI, "col": Color(0.36, 0.90, 0.98), "tp": true},
 	{"id": "cq", "icon": "boat", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
 	{"id": "heli", "icon": "helicopter", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
 	{"id": "air_terminal", "icon": "plane", "name": "Nhà Ga Hàng Không Trường Sa", "pos": Vector3(76.0, 2.65, -242.0), "yaw": 0.0, "col": Color(0.36, 0.86, 1.0), "tp": true},
@@ -181,11 +184,69 @@ const MAP_POIS: Array[Dictionary] = [
 ]
 
 
+const MAP_PRESET_DEFS: Array[Dictionary] = [
+	{"id": "minimal", "label": "Tối Giản"},
+	{"id": "maritime", "label": "Hàng Hải"},
+	{"id": "tactical", "label": "Tác Chiến"},
+]
+
+const MAP_LAYER_DEFS: Array[Dictionary] = [
+	{"id": "layer_navy_ships", "label": "Hải quân & Tàu biển", "icon": "ship", "tint": Color(0.45, 0.92, 1.0)},
+	{"id": "layer_fishing", "label": "Đội tàu cá ngư dân (6)", "icon": "fish", "tint": Color(0.78, 0.96, 0.44)},
+	{"id": "layer_aviation", "label": "Không quân & UAV-01", "icon": "plane", "tint": Color(0.56, 0.96, 0.84)},
+	{"id": "layer_c4isr_radar", "label": "Radar C4ISR & Mục tiêu", "icon": "radar", "tint": Color(1.0, 0.48, 0.36)},
+	{"id": "layer_island_pois", "label": "Công trình trên đảo", "icon": "island", "tint": Color(0.48, 0.94, 0.62)},
+	{"id": "layer_bathymetry_routes", "label": "Độ sâu & Tuyến an toàn", "icon": "depth", "tint": Color(0.28, 0.88, 0.92)},
+	{"id": "tool_ruler_ab", "label": "Thước đo A <-> B", "icon": "compass", "tint": Color(1.0, 0.88, 0.36)},
+]
+
+const MAP_ACTIVITY_VESSELS: Array[Dictionary] = [
+	{"id": "hq179", "name": "HQ-179", "icon": "ship", "tint": Color(1.0, 0.88, 0.36)},
+	{"id": "csb8002", "name": "CSB 8002", "icon": "csb", "tint": Color(0.28, 0.90, 1.0)},
+	{"id": "kilo636", "name": "Kilo 636", "icon": "submarine", "tint": Color(0.26, 0.98, 0.72)},
+	{"id": "cq01", "name": "CQ-01", "icon": "boat", "tint": Color(0.42, 0.98, 0.68)},
+	{"id": "hq571", "name": "HQ-571", "icon": "ship", "tint": Color(1.0, 0.68, 0.34)},
+	{"id": "express", "name": "Trường Sa Express", "icon": "ship", "tint": Color(0.56, 0.94, 1.0)},
+	{"id": "psv09", "name": "PSV-09", "icon": "fuel", "tint": Color(1.0, 0.66, 0.24)},
+]
+
+
 class ArchipelagoMapCanvas extends Control:
 	signal poi_selected(poi: Dictionary)
+	signal entity_selected(entity: Dictionary)
 	signal fleet_map_tapped(mode: String, world_xz: Vector2)
+	signal ruler_updated(has_a: bool, has_b: bool, a_xz: Vector2, b_xz: Vector2)
+	signal follow_broken()
 
-	const ARCHIPELAGO_LABEL_IDS: Dictionary = {
+	const PAN_X_MIN: float = -4200.0
+	const PAN_X_MAX: float = 4200.0
+	const PAN_Z_MIN: float = -3400.0
+	const PAN_Z_MAX: float = 3400.0
+	const ZOOM_MIN: float = 0.018
+	const ZOOM_MAX: float = 2.40
+
+	const ARCH_FIT_MIN_X: float = -3450.0
+	const ARCH_FIT_MAX_X: float = 3650.0
+	const ARCH_FIT_MIN_Z: float = -2850.0
+	const ARCH_FIT_MAX_Z: float = 3050.0
+
+	const COAST_VERTS: int = 48
+	const ELLIPSE_VERTS: int = 20
+
+	const ROUTE_COLOR_HQ179 := Color(1.0, 0.86, 0.28)
+	const ROUTE_COLOR_CSB8002 := Color(0.28, 0.90, 1.0)
+	const ROUTE_COLOR_KILO636 := Color(0.26, 0.98, 0.72)
+
+	const MAJOR_REGIONAL_POI_LABELS: Dictionary = {
+		"air_terminal": "Sân Bay",
+		"plaza": "Quảng Trường",
+		"pier": "Quân Cảng",
+		"mainland_pier": "Cảng Đất Liền",
+		"lock": "Âu Tàu",
+		"lighthouse": "Hải Đăng",
+	}
+
+	const OFFSHORE_POI_IDS: Dictionary = {
 		"dk1": true,
 		"stt": true,
 		"sinhton": true,
@@ -193,87 +254,441 @@ class ArchipelagoMapCanvas extends Control:
 		"da_lon": true,
 		"da_tay": true,
 		"an_bang": true,
-		"plaza": true,
+		"reef": true,
+		"abyss": true,
 		"oil_rig": true,
 		"fso_tanker": true,
 	}
 
-	const ROUTE_COLOR_HQ179 := Color(1.0, 0.86, 0.28)
-	const ROUTE_COLOR_CSB8002 := Color(0.28, 0.90, 1.0)
-	const ROUTE_COLOR_KILO636 := Color(0.26, 0.98, 0.72)
+	const SCALE_BAR_STEPS: PackedFloat32Array = [50.0, 100.0, 250.0, 500.0, 1000.0, 1852.0]
+	const FLEET_BASE_DRAW_IDS: PackedStringArray = ["hq179", "csb8002", "kilo636", "cq01", "hq571", "express", "psv09", "hq377", "hq378", "hq375"]
+	const AIR_DRAW_IDS: PackedStringArray = ["c295m", "c295_aewc", "casa212", "ec225", "dk1_heli", "ka27pl", "sar01", "uav01"]
 
-	var pan_world: Vector2 = Vector2(0.0, -180.0)
-	var zoom_px_per_m: float = 0.62 # Island view default (~0.62 px/m); Archipelago view (0.040 px/m, min 0.020)
+	const NAVAL_PIER_RECTS: Array[Rect2] = [
+		Rect2(6.0, -108.0, 16.0, 98.0),    # South Causeway [6..22, -108..-10]
+		Rect2(10.0, -10.0, 116.0, 16.0),   # Main Pier 1 [10..126, -10..6]
+		Rect2(126.0, -10.0, 124.0, 16.0),  # Link Pier [126..250, -10..6]
+		Rect2(142.0, 6.0, 16.0, 94.0),     # Finger 2 [142..158, 6..100]
+		Rect2(210.0, 6.0, 16.0, 102.0),    # Finger 3 [210..226, 6..108]
+		Rect2(250.0, -14.0, 104.0, 28.0),  # Zone B [250..354, -14..14]
+		Rect2(346.0, 14.0, 16.0, 104.0),   # SE Breakwater [346..362, 14..118]
+		Rect2(322.0, 110.0, 40.0, 14.0),   # SE Breakwater Tip [322..362, 110..124]
+		Rect2(354.0, -10.0, 48.0, 14.0),   # HQ-179 Trestle [354..402, -10..4]
+	]
+	const NAVAL_DRYDOCK_RECT := Rect2(292.0, 20.0, 22.0, 76.0)      # Floating Drydock 01 [292..314, 20..96]
+	const NAVAL_HQ179_PIER_RECT := Rect2(402.0, -10.0, 18.0, 160.0) # HQ-179 Outer Pier [402..420, -10..150]
+
+	const MAINLAND_PIER_RECTS: Array[Rect2] = [
+		Rect2(-31.0, -108.0, 14.0, 60.0),  # West Causeway [-31..-17, -108..-48]
+		Rect2(-110.0, -48.0, 93.1, 16.0),  # Mainland Pier [-110..-16.9, -48..-32]
+		Rect2(-74.0, -56.0, 36.0, 8.0),    # Terminal Apron [-74..-38, -56..-48]
+	]
+	const MAINLAND_PONTOON_RECT := Rect2(-16.9, -36.5, 7.4, 11.5) # Express Pontoon [-16.9..-9.5, -36.5..-25.0]
+
+	const FISHING_BASIN_RECT := Rect2(-285.0, -118.0, 137.0, 76.0) # Exact 3D dredged basin [-285..-148, -118..-42]
+	const FISHING_WALL_RECTS: Array[Rect2] = [
+		Rect2(-245.0, -138.0, 97.0, 20.0),  # North Quay [-245..-148, -138..-118]
+		Rect2(-279.0, -139.0, 34.0, 12.0),  # NW Horiz [-279..-245, -139..-127]
+		Rect2(-291.0, -139.0, 12.0, 48.0),  # NW Vert [-291..-279, -139..-91] (gate open -91..-65)
+		Rect2(-291.0, -65.0, 12.0, 17.0),   # SW Vert [-291..-279, -65..-48]
+		Rect2(-291.0, -48.0, 149.0, 12.0),  # South Arm [-291..-142, -48..-36]
+		Rect2(-154.0, -118.0, 12.0, 70.0),  # East Arm [-154..-142, -118..-48]
+		Rect2(-214.0, -118.0, 8.0, 44.0),   # Central Finger [-214..-206, -118..-74]
+	]
+
+	const RUNWAY_RECT := Rect2(-170.0, -338.0, 340.0, 24.0)     # Runway 09/27 X[-170..170], Z[-338..-314]
+	const PLAZA_RECT := Rect2(-57.0, -232.0, 114.0, 124.0)      # Central Square X[-57..57], Z[-232..-108]
+	const GARDEN_RECT := Rect2(-202.0, -244.0, 30.0, 20.0)      # Plot P-B Vegetable Garden X[-202..-172], Z[-244..-224]
+	const OIL_HQ_RECT := Rect2(107.5, -225.2, 25.3, 18.6)       # Oil & Gas HQ X[107.5..132.8], Z[-225.2..-206.6]
+
+	const SAT_ISLANDS_SPEC: Array[Dictionary] = [
+		{"id": "stt", "name": "Đảo Song Tử Tây", "center": Vector2(-720.0, -1650.0), "rx": 92.0, "rz": 62.0, "shelf_x": 136.0, "shelf_z": 94.0, "fill": Color(0.20, 0.56, 0.32, 0.90), "out": Color(0.84, 0.80, 0.58, 0.88), "min_rx": 6.5, "lighthouse": true, "peak": false, "lagoon": false},
+		{"id": "sinhton", "name": "Đảo Sinh Tồn", "center": Vector2(1320.0, 340.0), "rx": 78.0, "rz": 50.0, "shelf_x": 116.0, "shelf_z": 78.0, "fill": Color(0.20, 0.56, 0.32, 0.90), "out": Color(0.84, 0.80, 0.58, 0.88), "min_rx": 6.0, "lighthouse": false, "peak": false, "lagoon": false},
+		{"id": "namyet", "name": "Đảo Nam Yết", "center": Vector2(-1350.0, -280.0), "rx": 86.0, "rz": 56.0, "shelf_x": 126.0, "shelf_z": 86.0, "fill": Color(0.20, 0.56, 0.32, 0.90), "out": Color(0.84, 0.80, 0.58, 0.88), "min_rx": 6.2, "lighthouse": false, "peak": false, "lagoon": false},
+		{"id": "da_lon", "name": "Đảo Đá Lớn", "center": Vector2(2850.0, -2450.0), "rx": 185.0, "rz": 135.0, "shelf_x": 238.0, "shelf_z": 176.0, "fill": Color(0.38, 0.42, 0.28, 0.92), "out": Color(1.0, 0.58, 0.28, 0.94), "min_rx": 9.0, "lighthouse": false, "peak": true, "lagoon": false},
+		{"id": "da_tay", "name": "Đảo Đá Tây", "center": Vector2(-2950.0, 1450.0), "rx": 115.0, "rz": 82.0, "shelf_x": 195.0, "shelf_z": 144.0, "fill": Color(0.72, 0.78, 0.64, 0.90), "out": Color(0.32, 0.96, 0.86, 0.92), "min_rx": 7.0, "lighthouse": false, "peak": false, "lagoon": true},
+		{"id": "an_bang", "name": "Đảo An Bang", "center": Vector2(3250.0, 2150.0), "rx": 98.0, "rz": 72.0, "shelf_x": 144.0, "shelf_z": 106.0, "fill": Color(0.34, 0.44, 0.32, 0.92), "out": Color(1.0, 0.88, 0.38, 0.94), "min_rx": 7.0, "lighthouse": true, "peak": false, "lagoon": false},
+	]
+
+	# 7 Independent ECDIS Layer / Tool Flags
+	var layer_navy_ships: bool = true
+	var layer_fishing: bool = true
+	var layer_aviation: bool = false
+	var layer_c4isr_radar: bool = false
+	var layer_island_pois: bool = true
+	var layer_bathymetry_routes: bool = true
+	var tool_ruler_ab: bool = false
+	var active_preset: String = "maritime"
+
+	var pan_world: Vector2 = Vector2(20.0, -175.0)
+	var zoom_px_per_m: float = 0.56
 	var player_pos: Vector3 = Vector3(118.0, 2.95, -118.5)
+	var player_yaw: float = 0.0
+	var has_live_player: bool = false
+	var active_vessel_info: Dictionary = {}
 	var selected_poi: Dictionary = {}
+	var selected_entity: Dictionary = {}
 	var tap_mode: String = "personal" # "personal" | "hq179" | "csb8002" | "kilo636" | "fleet"
+	var follow_unit_id: String = ""
+	var preview_route_world: PackedVector2Array = PackedVector2Array()
+	var bottom_hud_lift_px: float = 0.0
+	var safe_inset_top: float = 48.0
+	var safe_inset_right: float = 12.0
+	var safe_inset_bottom: float = 28.0
+
+	# Marine Ruler A <-> B state
+	var ruler_has_a: bool = false
+	var ruler_has_b: bool = false
+	var ruler_a_world: Vector2 = Vector2.ZERO
+	var ruler_b_world: Vector2 = Vector2.ZERO
+
+	# Floating overlay exclusions so touches on overlays are NEVER swallowed
+	var overlay_controls: Array[Control] = []
 
 	var _touches: Dictionary = {} # touch_index -> Vector2
+	var _pinch_active: bool = false
 	var _prev_pinch_dist: float = 0.0
+	var _prev_pinch_mid: Vector2 = Vector2.ZERO
 	var _mouse_dragging: bool = false
 	var _drag_moved_px: float = 0.0
+
+	# Cached world/node/icon refs (zero per-frame lookup!)
 	var _fishing_town_ref: Node = null
 	var _fleet_cmd_ref: Node = null
 	var _exercise_dir_ref: Node = null
+	var _c4isr_net_ref: Node = null
+	var _oil_mgr_ref: Node = null
 	var _jeep_ref: Node3D = null
 	var _kamaz_ref: Node3D = null
 	var _psv_ref: Node = null
+	var _icon_cache: Dictionary = {} # icon_id -> Texture2D
+
+	# Pre-computed static world geometry + cached screen projections
+	var _static_world_built: bool = false
+	var _screen_cache_dirty: bool = true
+	var _cached_pan: Vector2 = Vector2(99999.0, 99999.0)
+	var _cached_zoom: float = -1.0
+	var _cached_size: Vector2 = Vector2(-1.0, -1.0)
+	var _unit_cos: PackedFloat32Array = PackedFloat32Array()
+	var _unit_sin: PackedFloat32Array = PackedFloat32Array()
+	var _ts_coast_world: PackedVector2Array = PackedVector2Array()
+	var _ts_shelf_world: PackedVector2Array = PackedVector2Array()
+	var _ts_outer_shelf_world: PackedVector2Array = PackedVector2Array()
+	var _ts_coast_sc: PackedVector2Array = PackedVector2Array()
+	var _ts_coast_ring_sc: PackedVector2Array = PackedVector2Array()
+	var _ts_shelf_sc: PackedVector2Array = PackedVector2Array()
+	var _ts_outer_shelf_sc: PackedVector2Array = PackedVector2Array()
+	var _mainland_coast_world: PackedVector2Array = PackedVector2Array()
+	var _mainland_coast_sc: PackedVector2Array = PackedVector2Array()
+	var _mainland_ring_sc: PackedVector2Array = PackedVector2Array()
+	var _mainland_lane_world: PackedVector2Array = PackedVector2Array()
+	var _dai_hung_shelf_world: PackedVector2Array = PackedVector2Array()
+	var _dai_hung_shelf_sc: PackedVector2Array = PackedVector2Array()
+
+	# Pre-allocated reusable drawing scratch buffers (0 per-frame churn)
 	var _ellipse_fill: PackedVector2Array = PackedVector2Array()
 	var _ellipse_ring: PackedVector2Array = PackedVector2Array()
-	var _island_poly: PackedVector2Array = PackedVector2Array()
 	var _tri_pts: PackedVector2Array = PackedVector2Array()
+	var _tri_ring: PackedVector2Array = PackedVector2Array()
 	var _diamond_pts: PackedVector2Array = PackedVector2Array()
+	var _diamond_ring: PackedVector2Array = PackedVector2Array()
+	var _arrow_pts: PackedVector2Array = PackedVector2Array()
+	var _arrow_ring: PackedVector2Array = PackedVector2Array()
+	var _aircraft_pts: PackedVector2Array = PackedVector2Array()
+	var _grid_pts: PackedVector2Array = PackedVector2Array()
+	var _dash_pts: PackedVector2Array = PackedVector2Array()
+	var _placed_label_rects: Array[Rect2] = []
+	var _unit_prev_pos: Dictionary = {} # unit_id -> Vector2
+	var _unit_est_hdg: Dictionary = {}  # unit_id -> float (deg)
+	var _unit_rec_scratch: Dictionary = {}
 
 	func _init() -> void:
-		_ellipse_fill.resize(20)
-		_ellipse_ring.resize(21)
-		_island_poly.resize(36)
+		_unit_cos.resize(ELLIPSE_VERTS)
+		_unit_sin.resize(ELLIPSE_VERTS)
+		for k in range(ELLIPSE_VERTS):
+			var a := (float(k) / float(ELLIPSE_VERTS)) * TAU
+			_unit_cos[k] = cos(a)
+			_unit_sin[k] = sin(a)
+		_ellipse_fill.resize(ELLIPSE_VERTS)
+		_ellipse_ring.resize(ELLIPSE_VERTS + 1)
+		_ts_coast_world.resize(COAST_VERTS)
+		_ts_shelf_world.resize(COAST_VERTS)
+		_ts_outer_shelf_world.resize(COAST_VERTS)
+		_ts_coast_sc.resize(COAST_VERTS)
+		_ts_coast_ring_sc.resize(COAST_VERTS + 1)
+		_ts_shelf_sc.resize(COAST_VERTS)
+		_ts_outer_shelf_sc.resize(COAST_VERTS)
 		_tri_pts.resize(3)
+		_tri_ring.resize(4)
 		_diamond_pts.resize(4)
+		_diamond_ring.resize(5)
+		_arrow_pts.resize(4)
+		_arrow_ring.resize(5)
+		_aircraft_pts.resize(6)
+		_mainland_coast_world = PackedVector2Array([
+			Vector2(-3850.0, -3050.0),
+			Vector2(-2550.0, -3050.0),
+			Vector2(-2690.0, -2560.0),
+			Vector2(-2870.0, -2100.0),
+			Vector2(-3040.0, -1690.0),
+			Vector2(-3210.0, -1320.0),
+			Vector2(-3450.0, -940.0),
+			Vector2(-3720.0, -650.0),
+			Vector2(-3850.0, -650.0),
+		])
+		_mainland_coast_sc.resize(_mainland_coast_world.size())
+		_mainland_ring_sc.resize(_mainland_coast_world.size() + 1)
+		_mainland_lane_world = PackedVector2Array([
+			Vector2(-3050.0, -1650.0),
+			Vector2(-1750.0, -850.0),
+			Vector2(-620.0, -180.0),
+			Vector2(-66.0, -32.0),
+		])
+		_dai_hung_shelf_world.resize(ELLIPSE_VERTS)
+		_dai_hung_shelf_sc.resize(ELLIPSE_VERTS)
+		var dh_c := Vector2(385.0, 2665.0)
+		var dh_ang := atan2(2710.0 - 2620.0, 550.0 - 220.0)
+		var ca := cos(dh_ang)
+		var sa := sin(dh_ang)
+		for k in range(ELLIPSE_VERTS):
+			var lx := _unit_cos[k] * 365.0
+			var lz := _unit_sin[k] * 210.0
+			_dai_hung_shelf_world[k] = Vector2(dh_c.x + lx * ca - lz * sa, dh_c.y + lx * sa + lz * ca)
+
+	func _ready() -> void:
+		clip_contents = true
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		_ensure_static_world_cache()
+		_cache_common_icons()
+		_oil_mgr_ref = get_node_or_null("/root/OilGasManager")
 
 	func _exit_tree() -> void:
 		_fishing_town_ref = null
 		_fleet_cmd_ref = null
 		_exercise_dir_ref = null
+		_c4isr_net_ref = null
+		_oil_mgr_ref = null
 		_jeep_ref = null
 		_kamaz_ref = null
 		_psv_ref = null
+		overlay_controls.clear()
+		_icon_cache.clear()
+		_placed_label_rects.clear()
+		_unit_prev_pos.clear()
+		_unit_est_hdg.clear()
+		_unit_rec_scratch.clear()
+		_touches.clear()
 		_ellipse_fill.clear()
 		_ellipse_ring.clear()
-		_island_poly.clear()
+		_ts_coast_world.clear()
+		_ts_shelf_world.clear()
+		_ts_outer_shelf_world.clear()
+		_ts_coast_sc.clear()
+		_ts_coast_ring_sc.clear()
+		_ts_shelf_sc.clear()
+		_ts_outer_shelf_sc.clear()
+		_mainland_coast_world.clear()
+		_mainland_coast_sc.clear()
+		_mainland_ring_sc.clear()
+		_mainland_lane_world.clear()
+		_dai_hung_shelf_world.clear()
+		_dai_hung_shelf_sc.clear()
 		_tri_pts.clear()
+		_tri_ring.clear()
 		_diamond_pts.clear()
+		_diamond_ring.clear()
+		_arrow_pts.clear()
+		_arrow_ring.clear()
+		_aircraft_pts.clear()
+		_grid_pts.clear()
+		_dash_pts.clear()
+		preview_route_world.clear()
+
+	func _ensure_static_world_cache() -> void:
+		if _static_world_built:
+			return
+		if OceanPhysics == null:
+			return
+		for i in range(COAST_VERTS):
+			var ang := (float(i) / float(COAST_VERTS)) * TAU
+			var sr := OceanPhysics.truong_sa_shore_radius(ang)
+			var ca := cos(ang)
+			var sa := sin(ang)
+			_ts_coast_world[i] = Vector2(OceanPhysics.ISLAND_CENTER.x + ca * sr, OceanPhysics.ISLAND_CENTER.y + sa * sr)
+			_ts_shelf_world[i] = Vector2(OceanPhysics.ISLAND_CENTER.x + ca * sr * 1.12, OceanPhysics.ISLAND_CENTER.y + sa * sr * 1.12)
+			_ts_outer_shelf_world[i] = Vector2(OceanPhysics.ISLAND_CENTER.x + ca * sr * 1.45, OceanPhysics.ISLAND_CENTER.y + sa * sr * 1.45)
+		_static_world_built = true
+		_screen_cache_dirty = true
+
+	func _cache_common_icons() -> void:
+		if UIIcons == null:
+			return
+		var keys := ["ship", "csb", "submarine", "boat", "plane", "helicopter", "uav", "radar", "lighthouse", "dk1", "island", "port", "anchor", "fuel", "fish", "gps", "home", "hq", "flag", "warehouse", "jeep", "truck", "soldier", "missile", "school", "clinic", "book", "leaf", "volleyball", "coffee", "market", "swim"]
+		for k in keys:
+			if not _icon_cache.has(k):
+				_icon_cache[k] = UIIcons.get_white_icon(k)
+
+	func _get_cached_icon(icon_id: String) -> Texture2D:
+		if icon_id.is_empty():
+			return null
+		if _icon_cache.has(icon_id):
+			return _icon_cache[icon_id] as Texture2D
+		if UIIcons != null:
+			var tex := UIIcons.get_white_icon(icon_id)
+			_icon_cache[icon_id] = tex
+			return tex
+		return null
+
+	func _mark_screen_cache_dirty() -> void:
+		_screen_cache_dirty = true
+
+	func _sync_screen_cache_if_needed() -> void:
+		_ensure_static_world_cache()
+		if not _screen_cache_dirty and _cached_pan == pan_world and absf(_cached_zoom - zoom_px_per_m) < 0.00001 and _cached_size == size:
+			return
+		_cached_pan = pan_world
+		_cached_zoom = zoom_px_per_m
+		_cached_size = size
+		_screen_cache_dirty = false
+		if _static_world_built and _ts_coast_world.size() == COAST_VERTS:
+			for i in range(COAST_VERTS):
+				var p_c := _world_to_screen(_ts_coast_world[i].x, _ts_coast_world[i].y)
+				_ts_coast_sc[i] = p_c
+				_ts_coast_ring_sc[i] = p_c
+				_ts_shelf_sc[i] = _world_to_screen(_ts_shelf_world[i].x, _ts_shelf_world[i].y)
+				_ts_outer_shelf_sc[i] = _world_to_screen(_ts_outer_shelf_world[i].x, _ts_outer_shelf_world[i].y)
+			_ts_coast_ring_sc[COAST_VERTS] = _ts_coast_sc[0]
+		for i in range(_mainland_coast_world.size()):
+			var pm := _world_to_screen(_mainland_coast_world[i].x, _mainland_coast_world[i].y)
+			_mainland_coast_sc[i] = pm
+			_mainland_ring_sc[i] = pm
+		if _mainland_coast_sc.size() > 0:
+			_mainland_ring_sc[_mainland_coast_sc.size()] = _mainland_coast_sc[0]
+		for i in range(ELLIPSE_VERTS):
+			_dai_hung_shelf_sc[i] = _world_to_screen(_dai_hung_shelf_world[i].x, _dai_hung_shelf_world[i].y)
+
+	func _clamp_pan_world(p: Vector2) -> Vector2:
+		return Vector2(clampf(p.x, PAN_X_MIN, PAN_X_MAX), clampf(p.y, PAN_Z_MIN, PAN_Z_MAX))
+
+	func register_overlay_control(ctrl: Control) -> void:
+		if ctrl != null and not overlay_controls.has(ctrl):
+			overlay_controls.append(ctrl)
+
+	func _control_blocks_point(ctrl: Control, global_pos: Vector2) -> bool:
+		if ctrl == null or not is_instance_valid(ctrl) or not ctrl.is_visible_in_tree():
+			return false
+		if not ctrl.get_global_rect().has_point(global_pos):
+			return false
+		if ctrl.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			return true
+		for ch in ctrl.get_children():
+			if ch is Control and _control_blocks_point(ch as Control, global_pos):
+				return true
+		return false
+
+	func _is_point_over_overlay(global_pos: Vector2) -> bool:
+		for ctrl in overlay_controls:
+			if _control_blocks_point(ctrl, global_pos):
+				return true
+		var par := get_parent()
+		if par != null:
+			var self_idx := get_index()
+			var cnt := par.get_child_count()
+			for i in range(self_idx + 1, cnt):
+				var sib := par.get_child(i)
+				if sib is Control and _control_blocks_point(sib as Control, global_pos):
+					return true
+		return false
+
+	func apply_preset(preset_id: String) -> void:
+		var norm := preset_id.strip_edges().to_lower()
+		if norm == "minimal" or norm == "toi gian" or norm == "tối giản":
+			active_preset = "minimal"
+			layer_navy_ships = false
+			layer_fishing = false
+			layer_aviation = false
+			layer_c4isr_radar = false
+			layer_island_pois = false
+			layer_bathymetry_routes = false
+		elif norm == "tactical" or norm == "tac chien" or norm == "tác chiến":
+			active_preset = "tactical"
+			layer_navy_ships = true
+			layer_fishing = false
+			layer_aviation = true
+			layer_c4isr_radar = true
+			layer_island_pois = true
+			layer_bathymetry_routes = true
+		else:
+			active_preset = "maritime"
+			layer_navy_ships = true
+			layer_fishing = true
+			layer_aviation = false
+			layer_c4isr_radar = false
+			layer_island_pois = true
+			layer_bathymetry_routes = true
+		queue_redraw()
+
+	func set_live_player_state(pos: Vector3, yaw: float, info: Dictionary = {}) -> void:
+		if pos.is_finite():
+			player_pos = pos
+		if is_finite(yaw):
+			player_yaw = yaw
+		has_live_player = true
+		if not info.is_empty():
+			for k in info.keys():
+				active_vessel_info[k] = info[k]
+
+	func focus_world_pos(world_xz: Vector2, target_zoom: float = -1.0) -> void:
+		pan_world = _clamp_pan_world(world_xz)
+		if target_zoom > 0.0:
+			zoom_px_per_m = clampf(target_zoom, ZOOM_MIN, ZOOM_MAX)
+		_mark_screen_cache_dirty()
+		queue_redraw()
 
 	func set_island_view() -> void:
-		pan_world = Vector2(0.0, -185.0)
-		zoom_px_per_m = 0.62
+		pan_world = _clamp_pan_world(Vector2(20.0, -175.0))
+		zoom_px_per_m = 0.56
+		_mark_screen_cache_dirty()
 		queue_redraw()
 
 	func set_archipelago_view() -> void:
-		pan_world = Vector2(150.0, 60.0)
-		zoom_px_per_m = 0.036
+		var span_x := ARCH_FIT_MAX_X - ARCH_FIT_MIN_X
+		var span_z := ARCH_FIT_MAX_Z - ARCH_FIT_MIN_Z
+		var center := Vector2((ARCH_FIT_MIN_X + ARCH_FIT_MAX_X) * 0.5, (ARCH_FIT_MIN_Z + ARCH_FIT_MAX_Z) * 0.5)
+		var w_tot := size.x if size.x > 64.0 else 960.0
+		var h_tot := size.y if size.y > 64.0 else 480.0
+		var pad_l := 14.0
+		var pad_r := maxf(safe_inset_right, 14.0)
+		var pad_t := maxf(safe_inset_top, 46.0)
+		var pad_b := maxf(safe_inset_bottom, 24.0)
+		var eff_w := maxf(w_tot - pad_l - pad_r, 180.0)
+		var eff_h := maxf(h_tot - pad_t - pad_b, 100.0)
+		var zx := (eff_w * 0.90) / span_x
+		var zy := (eff_h * 0.90) / span_z
+		var z_fit := clampf(minf(zx, zy), ZOOM_MIN, ZOOM_MAX)
+		zoom_px_per_m = z_fit
+		# Shift pan_world so archipelago center lands strictly inside the unobstructed viewport center (clear of top bar & open drawer!)
+		var target_screen_c := Vector2(pad_l + eff_w * 0.5, pad_t + eff_h * 0.5)
+		var offset_world := (target_screen_c - Vector2(w_tot, h_tot) * 0.5) / maxf(z_fit, 0.001)
+		pan_world = _clamp_pan_world(center - offset_world)
+		_mark_screen_cache_dirty()
+		queue_redraw()
+
+	func zoom_at_screen_point(factor: float, screen_pos: Vector2) -> void:
+		var world_before := _screen_to_world(screen_pos)
+		zoom_px_per_m = clampf(zoom_px_per_m * factor, ZOOM_MIN, ZOOM_MAX)
+		pan_world = _clamp_pan_world(world_before - (screen_pos - size * 0.5) / maxf(zoom_px_per_m, 0.001))
+		_mark_screen_cache_dirty()
 		queue_redraw()
 
 	func zoom_by(factor: float) -> void:
-		zoom_px_per_m = clampf(zoom_px_per_m * factor, 0.020, 1.8)
-		queue_redraw()
+		zoom_at_screen_point(factor, size * 0.5)
 
-	func _draw_island_ellipse(center_w: Vector2, rx_m: float, rz_m: float, fill_col: Color, outline_col: Color, min_rx_px: float = 7.0) -> void:
-		var sc := _world_to_screen(center_w.x, center_w.y)
-		var rx_px := maxf(min_rx_px, rx_m * zoom_px_per_m)
-		var aspect := rz_m / maxf(rx_m, 1.0)
-		var rz_px := maxf(min_rx_px * aspect, rz_m * zoom_px_per_m)
-		if sc.x + rx_px < -24.0 or sc.x - rx_px > size.x + 24.0 or sc.y + rz_px < -24.0 or sc.y - rz_px > size.y + 24.0:
-			return
-		for k in range(20):
-			var a := (float(k) / 20.0) * TAU
-			var pt := Vector2(sc.x + cos(a) * rx_px, sc.y + sin(a) * rz_px)
-			_ellipse_fill[k] = pt
-			_ellipse_ring[k] = pt
-		_ellipse_ring[20] = _ellipse_fill[0]
-		draw_colored_polygon(_ellipse_fill, fill_col)
-		if outline_col.a > 0.01:
-			draw_polyline(_ellipse_ring, outline_col, 1.5, true)
+	func clear_ruler() -> void:
+		ruler_has_a = false
+		ruler_has_b = false
+		ruler_updated.emit(false, false, Vector2.ZERO, Vector2.ZERO)
+		queue_redraw()
 
 	func _world_to_screen(wx: float, wz: float) -> Vector2:
 		return size * 0.5 + (Vector2(wx, wz) - pan_world) * zoom_px_per_m
@@ -284,66 +699,124 @@ class ArchipelagoMapCanvas extends Control:
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
 			_touches.clear()
+			_pinch_active = false
 			_mouse_dragging = false
 			_prev_pinch_dist = 0.0
 			_drag_moved_px = 0.0
+		elif what == NOTIFICATION_RESIZED:
+			_mark_screen_cache_dirty()
+
+	func _handle_screen_touch(t: InputEventScreenTouch, pos_is_global: bool) -> bool:
+		if t.device == InputEvent.DEVICE_ID_EMULATION:
+			return false
+		var rect := get_global_rect()
+		var global_pos := t.position if pos_is_global else (rect.position + t.position)
+		var local_pos := (t.position - rect.position) if pos_is_global else t.position
+		if t.pressed:
+			if not rect.has_point(global_pos):
+				return false
+			if _is_point_over_overlay(global_pos):
+				return false
+			_touches[t.index] = local_pos
+			if _touches.size() == 1:
+				_drag_moved_px = 0.0
+			if _touches.size() >= 2:
+				_pinch_active = true
+				var ks := _touches.keys()
+				var p0 := _touches[ks[0]] as Vector2
+				var p1 := _touches[ks[1]] as Vector2
+				_prev_pinch_dist = p0.distance_to(p1)
+				_prev_pinch_mid = (p0 + p1) * 0.5
+			return true
+		else:
+			if not _touches.has(t.index):
+				return false
+			var should_tap := (not _pinch_active) and (_touches.size() == 1) and (_drag_moved_px < 14.0)
+			_touches.erase(t.index)
+			if _touches.size() >= 2:
+				var ks_rem := _touches.keys()
+				var p0_rem := _touches[ks_rem[0]] as Vector2
+				var p1_rem := _touches[ks_rem[1]] as Vector2
+				_prev_pinch_dist = p0_rem.distance_to(p1_rem)
+				_prev_pinch_mid = (p0_rem + p1_rem) * 0.5
+			else:
+				_prev_pinch_dist = 0.0
+			if _touches.is_empty():
+				if should_tap:
+					_handle_tap(local_pos)
+				_pinch_active = false
+			return true
+
+	func _handle_screen_drag(d: InputEventScreenDrag, pos_is_global: bool) -> bool:
+		if d.device == InputEvent.DEVICE_ID_EMULATION:
+			return false
+		if not _touches.has(d.index):
+			return false
+		var rect := get_global_rect()
+		var local_pos := (d.position - rect.position) if pos_is_global else d.position
+		_touches[d.index] = local_pos
+		_drag_moved_px += d.relative.length()
+		if _touches.size() >= 2:
+			_pinch_active = true
+			var ks := _touches.keys()
+			var p0 := _touches[ks[0]] as Vector2
+			var p1 := _touches[ks[1]] as Vector2
+			var cur_dist := p0.distance_to(p1)
+			var cur_mid := (p0 + p1) * 0.5
+			if _prev_pinch_dist > 10.0 and cur_dist > 10.0:
+				var mid_delta := cur_mid - _prev_pinch_mid
+				if mid_delta.length_squared() > 0.01:
+					pan_world = _clamp_pan_world(pan_world - mid_delta / maxf(zoom_px_per_m, 0.001))
+					if not follow_unit_id.is_empty():
+						follow_unit_id = ""
+						follow_broken.emit()
+				zoom_at_screen_point(cur_dist / _prev_pinch_dist, cur_mid)
+			_prev_pinch_dist = cur_dist
+			_prev_pinch_mid = cur_mid
+		else:
+			if not follow_unit_id.is_empty() and _drag_moved_px > 6.0:
+				follow_unit_id = ""
+				follow_broken.emit()
+			pan_world = _clamp_pan_world(pan_world - d.relative / maxf(zoom_px_per_m, 0.001))
+			_mark_screen_cache_dirty()
+			queue_redraw()
+		return true
 
 	func _input(event: InputEvent) -> void:
 		if not is_visible_in_tree():
 			return
 		if event is InputEventScreenTouch:
-			var t := event as InputEventScreenTouch
-			if t.device == InputEvent.DEVICE_ID_EMULATION:
-				return
-			var rect := get_global_rect()
-			var local_pos := t.position - rect.position
-			if t.pressed:
-				if not rect.has_point(t.position):
-					return
-				_touches[t.index] = local_pos
-				_drag_moved_px = 0.0
-				if _touches.size() == 2:
-					var ks := _touches.keys()
-					_prev_pinch_dist = (_touches[ks[0]] as Vector2).distance_to(_touches[ks[1]] as Vector2)
-				get_viewport().set_input_as_handled()
-			else:
-				if not _touches.has(t.index):
-					return
-				if _touches.size() == 1 and _drag_moved_px < 14.0:
-					_handle_tap(local_pos)
-				_touches.erase(t.index)
-				_prev_pinch_dist = 0.0
-				get_viewport().set_input_as_handled()
+			if _handle_screen_touch(event as InputEventScreenTouch, true):
+				var vp := get_viewport()
+				if vp != null:
+					vp.set_input_as_handled()
 		elif event is InputEventScreenDrag:
-			var d := event as InputEventScreenDrag
-			if d.device == InputEvent.DEVICE_ID_EMULATION:
-				return
-			if not _touches.has(d.index):
-				return
-			var rect := get_global_rect()
-			_touches[d.index] = d.position - rect.position
-			_drag_moved_px += d.relative.length()
-			if _touches.size() >= 2:
-				var ks := _touches.keys()
-				var cur_dist := (_touches[ks[0]] as Vector2).distance_to(_touches[ks[1]] as Vector2)
-				if _prev_pinch_dist > 10.0 and cur_dist > 10.0:
-					zoom_by(cur_dist / _prev_pinch_dist)
-				_prev_pinch_dist = cur_dist
-			else:
-				pan_world -= d.relative / maxf(zoom_px_per_m, 0.001)
-				queue_redraw()
-			get_viewport().set_input_as_handled()
+			if _handle_screen_drag(event as InputEventScreenDrag, true):
+				var vp := get_viewport()
+				if vp != null:
+					vp.set_input_as_handled()
 
 	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventScreenTouch:
+			if _handle_screen_touch(event as InputEventScreenTouch, false):
+				accept_event()
+			return
+		if event is InputEventScreenDrag:
+			if _handle_screen_drag(event as InputEventScreenDrag, false):
+				accept_event()
+			return
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
 			if mb.device == InputEvent.DEVICE_ID_EMULATION or _touches.size() > 0:
 				return
+			var global_pos := get_global_rect().position + mb.position
+			if mb.pressed and _is_point_over_overlay(global_pos):
+				return
 			if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-				zoom_by(1.18)
+				zoom_at_screen_point(1.18, mb.position)
 				accept_event()
 			elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-				zoom_by(0.85)
+				zoom_at_screen_point(0.85, mb.position)
 				accept_event()
 			elif mb.button_index == MOUSE_BUTTON_LEFT:
 				if mb.pressed:
@@ -359,7 +832,11 @@ class ArchipelagoMapCanvas extends Control:
 			if mm.device == InputEvent.DEVICE_ID_EMULATION or _touches.size() > 0:
 				return
 			_drag_moved_px += mm.relative.length()
-			pan_world -= mm.relative / maxf(zoom_px_per_m, 0.001)
+			if not follow_unit_id.is_empty() and _drag_moved_px > 6.0:
+				follow_unit_id = ""
+				follow_broken.emit()
+			pan_world = _clamp_pan_world(pan_world - mm.relative / maxf(zoom_px_per_m, 0.001))
+			_mark_screen_cache_dirty()
 			queue_redraw()
 			accept_event()
 
@@ -408,62 +885,33 @@ class ArchipelagoMapCanvas extends Control:
 				return _psv_ref
 		return null
 
-	func _get_poi_live_pos(poi: Dictionary) -> Vector3:
-		var pid := str(poi.get("id", ""))
-		if pid == "jeep":
-			var jeep := _get_live_jeep()
-			if jeep != null and jeep.global_position.is_finite():
-				return jeep.global_position
-		elif pid == "kamaz":
-			var kamaz := _get_live_kamaz()
-			if kamaz != null and kamaz.global_position.is_finite():
-				return kamaz.global_position
-		return poi["pos"] as Vector3
+	func _get_c4isr_net() -> Node:
+		if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref):
+			return _c4isr_net_ref
+		var tree := get_tree()
+		if tree != null:
+			var n := tree.get_first_node_in_group("airspace_c4isr_network")
+			if n != null and is_instance_valid(n):
+				_c4isr_net_ref = n
+				return _c4isr_net_ref
+		return null
 
-	func _get_poi_live_yaw(poi: Dictionary) -> float:
-		var pid := str(poi.get("id", ""))
-		if pid == "jeep":
-			var jeep := _get_live_jeep()
-			if jeep != null and jeep.global_transform.basis.is_finite():
-				return jeep.global_rotation.y
-		elif pid == "kamaz":
-			var kamaz := _get_live_kamaz()
-			if kamaz != null and kamaz.global_transform.basis.is_finite():
-				return kamaz.global_rotation.y
-		return float(poi.get("yaw", 0.0))
+	func _get_oil_mgr() -> Node:
+		if _oil_mgr_ref != null and is_instance_valid(_oil_mgr_ref):
+			return _oil_mgr_ref
+		_oil_mgr_ref = get_node_or_null("/root/OilGasManager")
+		return _oil_mgr_ref
 
-	func _handle_tap(tap_pos: Vector2) -> void:
-		if tap_mode != "personal":
-			var tap_world := _screen_to_world(tap_pos)
-			fleet_map_tapped.emit(tap_mode, tap_world)
-			queue_redraw()
-			return
-		var best_poi: Dictionary = {}
-		var best_d := 36.0
-		for poi in MAP_POIS:
-			var wp := _get_poi_live_pos(poi)
-			var sp := _world_to_screen(wp.x, wp.z)
-			var d := sp.distance_to(tap_pos)
-			if d < best_d:
-				best_d = d
-				best_poi = poi
-		if best_poi.is_empty():
-			var w2 := _screen_to_world(tap_pos)
-			best_poi = {
-				"id": "custom",
-				"icon": "gps",
-				"name": "Điểm tọa độ (%.0f, %.0f)" % [w2.x, w2.y],
-				"pos": Vector3(w2.x, 3.0, w2.y),
-				"yaw": 0.0,
-				"tp": false,
-			}
-		elif str(best_poi.get("id", "")) in ["jeep", "kamaz"]:
-			best_poi = best_poi.duplicate()
-			best_poi["pos"] = _get_poi_live_pos(best_poi)
-			best_poi["yaw"] = _get_poi_live_yaw(best_poi)
-		selected_poi = best_poi
-		poi_selected.emit(best_poi)
-		queue_redraw()
+	func _get_fishing_town() -> Node:
+		if _fishing_town_ref != null and is_instance_valid(_fishing_town_ref):
+			return _fishing_town_ref
+		var tree := get_tree()
+		if tree != null:
+			var n := tree.get_first_node_in_group("fishing_lock_and_town")
+			if n != null and is_instance_valid(n):
+				_fishing_town_ref = n
+				return _fishing_town_ref
+		return null
 
 	func _get_fleet_cmd() -> Node:
 		if _fleet_cmd_ref != null and is_instance_valid(_fleet_cmd_ref):
@@ -492,6 +940,477 @@ class ArchipelagoMapCanvas extends Control:
 				return _exercise_dir_ref
 		return null
 
+	func _get_poi_live_pos(poi: Dictionary) -> Vector3:
+		var pid := str(poi.get("id", ""))
+		if pid == "jeep":
+			var jeep := _get_live_jeep()
+			if jeep != null and jeep.global_position.is_finite():
+				return jeep.global_position
+		elif pid == "kamaz":
+			var kamaz := _get_live_kamaz()
+			if kamaz != null and kamaz.global_position.is_finite():
+				return kamaz.global_position
+		return poi["pos"] as Vector3
+
+	func _get_poi_live_yaw(poi: Dictionary) -> float:
+		var pid := str(poi.get("id", ""))
+		if pid == "jeep":
+			var jeep := _get_live_jeep()
+			if jeep != null and jeep.global_transform.basis.is_finite():
+				return jeep.global_rotation.y
+		elif pid == "kamaz":
+			var kamaz := _get_live_kamaz()
+			if kamaz != null and kamaz.global_transform.basis.is_finite():
+				return kamaz.global_rotation.y
+		return float(poi.get("yaw", 0.0))
+
+	func _estimate_heading(unit_id: String, cur_xz: Vector2, default_hdg: float = 180.0) -> float:
+		if _unit_prev_pos.has(unit_id):
+			var prev := _unit_prev_pos[unit_id] as Vector2
+			var diff := cur_xz - prev
+			if diff.length_squared() > 0.09:
+				var hdg := fposmod(rad_to_deg(atan2(diff.x, -diff.y)), 360.0)
+				_unit_est_hdg[unit_id] = hdg
+				_unit_prev_pos[unit_id] = cur_xz
+				return hdg
+		else:
+			_unit_prev_pos[unit_id] = cur_xz
+		if _unit_est_hdg.has(unit_id):
+			return float(_unit_est_hdg[unit_id])
+		return default_hdg
+
+	func _to_xz(v: Variant, fallback: Vector2) -> Vector2:
+		if v is Vector2:
+			return v as Vector2
+		if v is Vector3:
+			var v3 := v as Vector3
+			return Vector2(v3.x, v3.z)
+		return fallback
+
+	func _to_alt(v: Variant) -> float:
+		if v is Vector3:
+			return maxf(0.0, (v as Vector3).y)
+		return 0.0
+
+	func _fill_live_unit_record(unit_id: String, snap: Dictionary, out: Dictionary) -> bool:
+		out.clear()
+		match unit_id:
+			"hq179":
+				var p := _to_xz(snap.get("hq179_pos"), Vector2(433.0, 65.0))
+				out["kind"] = "vessel"; out["id"] = "hq179"; out["name"] = "Kỳ Hạm HQ-179 Đinh Tiên Hoàng"
+				out["short_name"] = "HQ-179"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = float(snap.get("hq179_knots", 0.0))
+				out["heading"] = int(snap.get("hq179_heading", 180)); out["depth"] = 0.0
+				out["status"] = str(snap.get("hq179_state", "Neo Cầu Cảng HQ-179")); out["mode"] = str(snap.get("hq179_mode", "manual"))
+				out["icon"] = "ship"; out["col"] = Color(1.0, 0.88, 0.36); out["scale_px"] = 10.5
+				out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
+				return true
+			"csb8002":
+				var p := _to_xz(snap.get("csb8002_pos"), Vector2(236.5, 58.0))
+				out["kind"] = "vessel"; out["id"] = "csb8002"; out["name"] = "Tàu CSB 8002 (DN-2000)"
+				out["short_name"] = "CSB 8002"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = float(snap.get("csb8002_knots", 0.0))
+				out["heading"] = int(snap.get("csb8002_heading", 180)); out["depth"] = 0.0
+				out["status"] = str(snap.get("csb8002_state", "Neo Cầu Cảng 3")); out["mode"] = str(snap.get("csb8002_mode", "standby"))
+				out["icon"] = "csb"; out["col"] = Color(0.28, 0.90, 1.0); out["scale_px"] = 9.5
+				out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
+				return true
+			"kilo636":
+				var p := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(68.0, 16.5))
+				out["kind"] = "vessel"; out["id"] = "kilo636"; out["name"] = "Tàu Ngầm Kilo 636 HQ-182"
+				out["short_name"] = "Kilo 636"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = float(snap.get("ssn189_knots", 0.0))
+				out["heading"] = int(snap.get("ssn189_heading", 270)); out["depth"] = float(snap.get("ssn189_depth", 0.0))
+				out["status"] = str(snap.get("ssn189_status", "Neo Cầu Cảng 1")); out["mode"] = str(snap.get("ssn189_mode", "moored"))
+				out["icon"] = "submarine"; out["col"] = Color(0.26, 0.98, 0.72); out["scale_px"] = 9.5
+				out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
+				return true
+			"cq01":
+				var p := _to_xz(snap.get("cq01_pos"), GameState.aux_pos if GameState != null else Vector2(106.0, -17.6))
+				var kts := float(snap.get("cq01_knots", 0.0))
+				out["kind"] = "vessel"; out["id"] = "cq01"; out["name"] = "Xuồng Tuần Tra CQ-01"
+				out["short_name"] = "CQ-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = kts
+				out["heading"] = int(snap.get("cq01_heading", 45)); out["depth"] = 0.0
+				out["status"] = "Đang cơ động" if kts > 0.4 else "Neo Bến Xuồng"; out["mode"] = "active" if kts > 0.4 else "moored"
+				out["icon"] = "boat"; out["col"] = Color(0.38, 0.98, 0.66); out["scale_px"] = 6.8
+				out["can_rth"] = true; out["can_patrol"] = false; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
+				return true
+			"rhib":
+				var p := _to_xz(snap.get("rhib_pos"), _to_xz(snap.get("csb8002_pos"), Vector2(236.5, 58.0)))
+				var dep := bool(snap.get("rhib_deployed", false))
+				out["kind"] = "vessel"; out["id"] = "rhib"; out["name"] = "Xuồng RHIB CSB 8002-01"
+				out["short_name"] = "RHIB-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0
+				out["heading"] = int(_estimate_heading("rhib", p, 180.0)); out["depth"] = 0.0
+				out["status"] = "Đang hoạt động" if dep else "Trên Cần Cẩu"; out["mode"] = "deployed" if dep else "stowed"
+				out["icon"] = "boat"; out["col"] = Color(1.0, 0.68, 0.28); out["scale_px"] = 6.5
+				out["can_rth"] = dep; out["can_patrol"] = false; out["can_board"] = dep; out["can_follow"] = dep; out["tp"] = false
+				return true
+			"hq179_boat":
+				var p := _to_xz(snap.get("hq179_boat_pos"), _to_xz(snap.get("hq179_pos"), Vector2(433.0, 65.0)))
+				var dep := bool(snap.get("hq179_boat_deployed", false))
+				out["kind"] = "vessel"; out["id"] = "hq179_boat"; out["name"] = "Xuồng Tàng Hình HQ-179-01"
+				out["short_name"] = "HQ179-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0
+				out["heading"] = int(_estimate_heading("hq179_boat", p, 180.0)); out["depth"] = 0.0
+				out["status"] = str(snap.get("hq179_boat_label", "Đang hoạt động" if dep else "Trong Khoang")); out["mode"] = "deployed" if dep else "stowed"
+				out["icon"] = "boat"; out["col"] = Color(0.98, 0.88, 0.42); out["scale_px"] = 6.5
+				out["can_rth"] = dep; out["can_patrol"] = false; out["can_board"] = dep; out["can_follow"] = dep; out["tp"] = false
+				return true
+			"hq571":
+				var p := _to_xz(snap.get("hq561_pos"), Vector2(-66.0, 760.0))
+				var st := str(snap.get("hq561_status", "Đang hải trình"))
+				var kts := 0.0 if (st.contains("Neo") or st.contains("Cập") or st.contains("Bến")) else 12.5
+				out["kind"] = "vessel"; out["id"] = "hq571"; out["name"] = "Tàu Tiếp Tế HQ-571"
+				out["short_name"] = "HQ-571"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = kts
+				out["heading"] = int(_estimate_heading("hq571", p, 0.0)); out["depth"] = 0.0
+				out["status"] = st; out["mode"] = "supply"; out["icon"] = "ship"; out["col"] = Color(1.0, 0.68, 0.34); out["scale_px"] = 7.8
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"express":
+				var p := _to_xz(snap.get("express_pos"), Vector2(-19.5, -22.0))
+				var st := str(snap.get("express_status", "Đậu Bến Đông"))
+				var kts := 0.0 if (st.contains("Đậu") or st.contains("Cập") or st.contains("Neo")) else 22.0
+				out["kind"] = "vessel"; out["id"] = "express"; out["name"] = "Phà Cao Tốc Trường Sa Express"
+				out["short_name"] = "TS Express"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = kts
+				out["heading"] = int(_estimate_heading("express", p, 240.0)); out["depth"] = 0.0
+				out["status"] = st; out["mode"] = "ferry"; out["icon"] = "ship"; out["col"] = Color(0.56, 0.94, 1.0); out["scale_px"] = 7.8
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"psv09":
+				var psv_n := _get_live_psv()
+				var psv_w := Vector3(391.5, 0.0, 72.0)
+				var psv_st := "Neo Bến"
+				if psv_n != null and psv_n.has_method("get_world_pos"):
+					var pv: Variant = psv_n.call("get_world_pos")
+					if pv is Vector3 and (pv as Vector3).is_finite():
+						psv_w = pv as Vector3
+					if psv_n.has_method("get_status_label"):
+						psv_st = str(psv_n.call("get_status_label"))
+				var p2 := Vector2(psv_w.x, psv_w.z)
+				var kts := 0.0 if psv_st.contains("Neo") else 13.5
+				out["kind"] = "vessel"; out["id"] = "psv09"; out["name"] = "Tàu Dịch Vụ PSV Trường Sa-09"
+				out["short_name"] = "PSV-09"; out["pos"] = Vector3(p2.x, 0.0, p2.y); out["knots"] = kts
+				out["heading"] = int(_estimate_heading("psv09", p2, 180.0)); out["depth"] = 0.0
+				out["status"] = psv_st; out["mode"] = "psv"; out["icon"] = "fuel"; out["col"] = Color(1.0, 0.66, 0.24); out["scale_px"] = 7.8
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"hq377":
+				var p := _to_xz(snap.get("hq377_pos"), Vector2(166.5, 52.0))
+				out["kind"] = "vessel"; out["id"] = "hq377"; out["name"] = "Tàu Tên Lửa Molniya HQ-377"; out["short_name"] = "HQ-377"
+				out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
+				out["status"] = "Trực chiến Cầu Cảng 2"; out["mode"] = "standby"; out["icon"] = "ship"; out["col"] = Color(0.45, 1.0, 0.65); out["scale_px"] = 6.8
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"hq378":
+				var p := _to_xz(snap.get("hq378_pos"), Vector2(201.5, 52.0))
+				out["kind"] = "vessel"; out["id"] = "hq378"; out["name"] = "Tàu Tên Lửa Molniya HQ-378"; out["short_name"] = "HQ-378"
+				out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
+				out["status"] = "Trực chiến Cầu Cảng 3"; out["mode"] = "standby"; out["icon"] = "ship"; out["col"] = Color(0.45, 1.0, 0.65); out["scale_px"] = 6.8
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"hq375":
+				var p := _to_xz(snap.get("hq375_pos"), Vector2(303.0, 58.0))
+				out["kind"] = "vessel"; out["id"] = "hq375"; out["name"] = "Molniya HQ-375 (Ụ nổi 01)"; out["short_name"] = "HQ-375"
+				out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
+				out["status"] = "Bảo dưỡng trên Ụ nổi"; out["mode"] = "drydock"; out["icon"] = "ship"; out["col"] = Color(1.0, 0.88, 0.42); out["scale_px"] = 6.8
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"c295m":
+				var pv: Variant = snap.get("c295m_pos", Vector3(90.0, 2.585, -296.0))
+				var p := _to_xz(pv, Vector2(90.0, -296.0))
+				out["kind"] = "aircraft"; out["id"] = "c295m"; out["name"] = "C-295M 8901 (Vận tải)"; out["short_name"] = "C-295M"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = float(snap.get("c295m_knots", 0.0))
+				out["heading"] = int(_estimate_heading("c295m", p, 270.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("c295m_phase", "Đậu Sân Đỗ S1")); out["is_heli"] = false; out["airborne"] = bool(snap.get("c295m_airborne", false))
+				out["icon"] = "plane"; out["col"] = Color(0.46, 0.94, 1.0)
+				out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"c295_aewc":
+				var pv: Variant = snap.get("c295_aewc_pos", Vector3(142.0, 2.585, -296.0))
+				var p := _to_xz(pv, Vector2(142.0, -296.0))
+				out["kind"] = "aircraft"; out["id"] = "c295_aewc"; out["name"] = "C-295W AEW&C 8904"; out["short_name"] = "AEW&C 8904"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = float(snap.get("c295_aewc_knots", 0.0))
+				out["heading"] = int(_estimate_heading("c295_aewc", p, 270.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("c295_aewc_phase", "Trực Chiến Sân Đỗ S2")); out["is_heli"] = false; out["airborne"] = bool(snap.get("c295_aewc_airborne", false))
+				out["icon"] = "radar"; out["col"] = Color(0.36, 0.98, 0.76)
+				out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"casa212":
+				var pv: Variant = snap.get("casa212_pos", Vector3(16.0, 2.57, -294.0))
+				var p := _to_xz(pv, Vector2(16.0, -294.0))
+				var air := bool(snap.get("casa212_airborne", false))
+				out["kind"] = "aircraft"; out["id"] = "casa212"; out["name"] = "CASA-212 8981 (Tuần thám)"; out["short_name"] = "CASA-212"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 118.0 if air else 0.0
+				out["heading"] = int(_estimate_heading("casa212", p, 270.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("casa212_phase", "Đậu sân đỗ")); out["is_heli"] = false; out["airborne"] = air
+				out["icon"] = "plane"; out["col"] = Color(0.64, 0.92, 1.0)
+				out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"ec225":
+				var pv: Variant = snap.get("ec225_pos", Vector3(128.0, 2.66, -266.0))
+				var p := _to_xz(pv, Vector2(128.0, -266.0))
+				var air := bool(snap.get("ec225_airborne", false))
+				out["kind"] = "aircraft"; out["id"] = "ec225"; out["name"] = "Trực Thăng EC-225"; out["short_name"] = "EC-225"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 85.0 if air else 0.0
+				out["heading"] = int(snap.get("ec225_heading", 45)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("ec225_status", "Sẵn sàng Sân đỗ H")); out["is_heli"] = true; out["airborne"] = air
+				out["icon"] = "helicopter"; out["col"] = Color(0.98, 0.78, 0.34)
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"dk1_heli":
+				var pv: Variant = snap.get("dk1_heli_pos", Vector3(156.0, 2.66, -266.0))
+				var p := _to_xz(pv, Vector2(156.0, -266.0))
+				var air := bool(snap.get("dk1_heli_airborne", false))
+				out["kind"] = "aircraft"; out["id"] = "dk1_heli"; out["name"] = "Trực Thăng VN-8618 (Tiếp tế)"; out["short_name"] = "VN-8618"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 95.0 if air else 0.0
+				out["heading"] = int(_estimate_heading("dk1_heli", p, 135.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("dk1_heli_status", "Đậu Sân Đỗ H2")); out["is_heli"] = true; out["airborne"] = air
+				out["icon"] = "helicopter"; out["col"] = Color(0.36, 0.96, 1.0)
+				out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"ka27pl":
+				var pv: Variant = snap.get("ka27pl_pos", Vector3(433.0, 5.44, 105.5))
+				var p := _to_xz(pv, Vector2(433.0, 105.5))
+				var air := bool(snap.get("ka27pl_airborne", false))
+				out["kind"] = "aircraft"; out["id"] = "ka27pl"; out["name"] = "Ka-27PL Săn Ngầm (HQ-179)"; out["short_name"] = "Ka-27PL"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 82.0 if air else 0.0
+				out["heading"] = int(_estimate_heading("ka27pl", p, 180.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("ka27pl_status", "Trong Hầm")); out["is_heli"] = true; out["airborne"] = air
+				out["icon"] = "helicopter"; out["col"] = Color(0.42, 0.98, 0.88)
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"sar01":
+				var pv: Variant = snap.get("csb_heli_pos", Vector3(236.5, 4.65, 28.5))
+				var p := _to_xz(pv, Vector2(236.5, 28.5))
+				var air := bool(snap.get("csb_heli_airborne", false))
+				out["kind"] = "aircraft"; out["id"] = "sar01"; out["name"] = "SAR-01 (CSB 8002)"; out["short_name"] = "SAR-01"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 76.0 if air else 0.0
+				out["heading"] = int(_estimate_heading("sar01", p, 180.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("csb_heli_status", "Đậu Sàn Đáp")); out["is_heli"] = true; out["airborne"] = air
+				out["icon"] = "helicopter"; out["col"] = Color(1.0, 0.90, 0.34)
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"uav01":
+				var pv: Variant = snap.get("uav01_pos", Vector3(-116.0, 2.52, -274.5))
+				var p := _to_xz(pv, Vector2(-116.0, -274.5))
+				var act := bool(snap.get("uav01_active", false))
+				out["kind"] = "aircraft"; out["id"] = "uav01"; out["name"] = "UAV-01 Trinh Sát Biển"; out["short_name"] = "UAV-01"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 68.0 if act else 0.0
+				out["heading"] = int(_estimate_heading("uav01", p, 0.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("uav01_status", "STANDBY")); out["is_heli"] = false; out["airborne"] = act
+				out["icon"] = "uav"; out["col"] = Color(0.32, 0.98, 0.66)
+				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+		return false
+
+	func get_live_unit_record(unit_id: String) -> Dictionary:
+		var snap: Dictionary = IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+		var res: Dictionary = {}
+		if _fill_live_unit_record(unit_id, snap, res):
+			return res
+		return {}
+
+	func get_follow_world_xz() -> Vector2:
+		if follow_unit_id.is_empty():
+			return Vector2.INF
+		if follow_unit_id == "player":
+			return Vector2(player_pos.x, player_pos.z)
+		var rec := get_live_unit_record(follow_unit_id)
+		if not rec.is_empty():
+			var p3: Vector3 = rec["pos"] as Vector3
+			return Vector2(p3.x, p3.z)
+		return Vector2.INF
+
+	func _handle_tap(tap_pos: Vector2) -> void:
+		var tap_world := _screen_to_world(tap_pos)
+		if tool_ruler_ab:
+			if not ruler_has_a or (ruler_has_a and ruler_has_b):
+				ruler_a_world = tap_world
+				ruler_has_a = true
+				ruler_has_b = false
+			else:
+				ruler_b_world = tap_world
+				ruler_has_b = true
+			ruler_updated.emit(ruler_has_a, ruler_has_b, ruler_a_world, ruler_b_world)
+			queue_redraw()
+			return
+		if tap_mode != "personal":
+			fleet_map_tapped.emit(tap_mode, tap_world)
+			queue_redraw()
+			return
+
+		var hit := _hit_test_screen_pos(tap_pos, tap_world)
+		selected_entity = hit
+		selected_poi = hit
+		poi_selected.emit(hit)
+		entity_selected.emit(hit)
+		queue_redraw()
+
+	func _hit_test_screen_pos(tap_pos: Vector2, tap_world: Vector2) -> Dictionary:
+		var snap: Dictionary = IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+		var active_vid := str(active_vessel_info.get("id", ""))
+
+		# Priority 1: Live Surface Ships, Submarine, Boats & PSV (BEFORE static POIs!)
+		var vessel_ids: PackedStringArray = ["hq179", "csb8002", "kilo636", "cq01", "hq571", "express", "psv09", "hq377", "hq378", "hq375"]
+		if bool(snap.get("rhib_deployed", false)):
+			vessel_ids.append("rhib")
+		if bool(snap.get("hq179_boat_deployed", false)):
+			vessel_ids.append("hq179_boat")
+		var best_hit: Dictionary = {}
+		var best_d: float = 28.0
+		for vid in vessel_ids:
+			if not layer_navy_ships and vid != active_vid:
+				continue
+			var rec := get_live_unit_record(vid)
+			if rec.is_empty():
+				continue
+			var p3: Vector3 = rec["pos"] as Vector3
+			var sp := _world_to_screen(p3.x, p3.z)
+			var d := sp.distance_to(tap_pos)
+			if d < best_d:
+				best_d = d
+				best_hit = rec
+		if not best_hit.is_empty():
+			return best_hit
+
+		# Priority 2: Live Aviation & UAV-01
+		if layer_aviation:
+			var air_ids: PackedStringArray = ["c295_aewc", "c295m", "casa212", "ec225", "dk1_heli", "ka27pl", "sar01", "uav01"]
+			best_d = 28.0
+			for aid in air_ids:
+				var rec := get_live_unit_record(aid)
+				if rec.is_empty():
+					continue
+				var p3: Vector3 = rec["pos"] as Vector3
+				var sp := _world_to_screen(p3.x, p3.z)
+				var d := sp.distance_to(tap_pos)
+				if d < best_d:
+					best_d = d
+					best_hit = rec
+			if not best_hit.is_empty():
+				return best_hit
+
+		# Priority 3: Live C4ISR Tracks
+		if layer_c4isr_radar:
+			var tracks_v: Variant = snap.get("c4isr_tracks", null)
+			if not (tracks_v is Array):
+				var c4 := _get_c4isr_net()
+				if c4 != null and c4.has_method("get_active_tracks"):
+					tracks_v = c4.call("get_active_tracks")
+			if tracks_v is Array:
+				best_d = 26.0
+				for tr_v in (tracks_v as Array):
+					if not (tr_v is Dictionary):
+						continue
+					var tr := tr_v as Dictionary
+					if not bool(tr.get("active", true)) or not bool(tr.get("detected", true)):
+						continue
+					var xz := _to_xz(tr.get("pos", Vector3.ZERO), Vector2.ZERO)
+					var sp := _world_to_screen(xz.x, xz.y)
+					var d := sp.distance_to(tap_pos)
+					if d < best_d:
+						best_d = d
+						var tr_type := str(tr.get("type", tr.get("ttype", "TRACK")))
+						var tr_name := str(tr.get("callsign", tr.get("id", tr_type)))
+						if tr_name.is_empty():
+							tr_name = tr_type
+						best_hit = {
+							"kind": "c4isr",
+							"id": str(tr.get("id", tr_type)),
+							"name": "%s (%s)" % [tr_name, tr_type],
+							"pos": Vector3(xz.x, _to_alt(tr.get("pos", Vector3.ZERO)), xz.y),
+							"knots": float(tr.get("speed_mps", 0.0)) * 1.94384,
+							"heading": int(roundf(float(tr.get("heading_deg", 0.0)))) % 360,
+							"alt_m": float(tr.get("alt_m", 0.0)),
+							"status": "IFF: %s | Nguồn: %s" % [str(tr.get("iff", "UNKNOWN")), str(tr.get("detected_by", "C4ISR"))],
+							"icon": "radar",
+							"col": Color(1.0, 0.36, 0.28),
+							"can_rth": false, "can_patrol": false, "can_board": false, "can_follow": false, "tp": false,
+						}
+				if not best_hit.is_empty():
+					return best_hit
+
+		# Priority 3B: Live 6 Fishing Boats
+		if layer_fishing:
+			var ft := _get_fishing_town()
+			if ft != null and ft.has_method("get_fishing_boats_telemetry"):
+				var boats_v: Variant = ft.call("get_fishing_boats_telemetry")
+				if boats_v is Array:
+					best_d = 24.0
+					for b_v in (boats_v as Array):
+						if not (b_v is Dictionary):
+							continue
+						var bd := b_v as Dictionary
+						var bp3: Vector3 = bd.get("pos", Vector3.ZERO) as Vector3
+						var sp := _world_to_screen(bp3.x, bp3.z)
+						var d := sp.distance_to(tap_pos)
+						if d < best_d:
+							best_d = d
+							var bname := str(bd.get("name", "Tàu Cá Ngư Dân"))
+							var at_sea := bool(bd.get("at_sea", false))
+							var is_sq := bool(bd.get("is_night_squid", false))
+							best_hit = {
+								"kind": "fishing",
+								"id": bname,
+								"name": bname,
+								"pos": Vector3(bp3.x, 0.0, bp3.z),
+								"knots": 6.5 if at_sea else 0.0,
+								"heading": int(_estimate_heading("fish_" + bname, Vector2(bp3.x, bp3.z), 180.0)),
+								"depth": 0.0,
+								"status": ("Câu mực đêm ngoài khơi" if is_sq else "Đánh bắt ngoài khơi") if at_sea else "Neo đậu Âu Tàu",
+								"icon": "fish",
+								"col": Color(0.86, 1.0, 0.36) if is_sq else Color(0.42, 0.92, 0.98),
+								"can_rth": false, "can_patrol": false, "can_board": false, "can_follow": false, "tp": false,
+							}
+					if not best_hit.is_empty():
+						return best_hit
+
+		# Priority 4: Offshore Islands, DK1/15, Oil Rig, FSO, Reef, Abyss
+		best_d = 32.0
+		for poi in MAP_POIS:
+			var pid := str(poi["id"])
+			if not OFFSHORE_POI_IDS.has(pid):
+				continue
+			var wp: Vector3 = poi["pos"] as Vector3
+			var sp := _world_to_screen(wp.x, wp.z)
+			var d := sp.distance_to(tap_pos)
+			if d < best_d:
+				best_d = d
+				best_hit = poi.duplicate()
+				best_hit["kind"] = "rig" if pid in ["dk1", "oil_rig", "fso_tanker"] else ("sea" if pid in ["reef", "abyss"] else "island")
+		if not best_hit.is_empty():
+			return best_hit
+
+		# Priority 5: Truong Sa Island POIs (when visible at zoom >= 0.08 & layer_island_pois enabled)
+		if layer_island_pois and zoom_px_per_m >= 0.08:
+			best_d = 30.0
+			for poi in MAP_POIS:
+				var pid := str(poi["id"])
+				if OFFSHORE_POI_IDS.has(pid):
+					continue
+				if zoom_px_per_m < 0.28 and not MAJOR_REGIONAL_POI_LABELS.has(pid):
+					continue
+				var wp := _get_poi_live_pos(poi)
+				var sp := _world_to_screen(wp.x, wp.z)
+				var d := sp.distance_to(tap_pos)
+				if d < best_d:
+					best_d = d
+					best_hit = poi.duplicate()
+					best_hit["kind"] = "poi"
+					if pid == "jeep" or pid == "kamaz":
+						best_hit["pos"] = wp
+						best_hit["yaw"] = _get_poi_live_yaw(poi)
+			if not best_hit.is_empty():
+				return best_hit
+
+		# Priority 6: Open Sea / Custom World Point
+		return {
+			"kind": "sea",
+			"id": "custom",
+			"icon": "gps",
+			"name": "Điểm tọa độ (%.0f, %.0f)" % [tap_world.x, tap_world.y],
+			"pos": Vector3(tap_world.x, 0.0, tap_world.y),
+			"yaw": 0.0,
+			"col": Color(1.0, 0.88, 0.36),
+			"tp": false,
+		}
+
 	func _extract_vec2(item: Variant) -> Vector2:
 		if item is Vector2:
 			return item as Vector2
@@ -508,13 +1427,12 @@ class ArchipelagoMapCanvas extends Control:
 				return Vector2(float(d["x"]), float(d["y"]))
 		return Vector2.INF
 
-	func _draw_dashed_line(a: Vector2, b: Vector2, col: Color, width: float = 2.0, dash_len: float = 8.0, gap_len: float = 5.0) -> void:
+	func _append_dashed_segment(pts: PackedVector2Array, a: Vector2, b: Vector2, dash_len: float = 8.0, gap_len: float = 5.0) -> void:
 		var diff := b - a
 		var total := diff.length()
 		if total < 1.0:
 			return
-		# Liang-Barsky clip to visible canvas bounds so zoomed long routes stay fast & never clip prematurely
-		var pad := 16.0
+		var pad := 18.0
 		var x_min := -pad
 		var y_min := -pad
 		var x_max := size.x + pad
@@ -561,14 +1479,24 @@ class ArchipelagoMapCanvas extends Control:
 		var d := maxf(0.0, d_start)
 		while d < d_limit:
 			var d_end := minf(d + dash_len, d_limit)
-			draw_line(a + dir * d, a + dir * d_end, col, width, true)
+			pts.append(a + dir * d)
+			pts.append(a + dir * d_end)
 			d += step
 
-	func _draw_dashed_circle(center: Vector2, radius: float, col: Color, width: float = 2.0, dash_count: int = 32) -> void:
-		if radius < 2.0:
+	func _draw_dashed_line(a: Vector2, b: Vector2, col: Color, width: float = 2.0, dash_len: float = 8.0, gap_len: float = 5.0) -> void:
+		_dash_pts.clear()
+		_append_dashed_segment(_dash_pts, a, b, dash_len, gap_len)
+		if _dash_pts.size() >= 2:
+			draw_multiline(_dash_pts, col, width, true)
+
+	func _draw_dashed_circle(center: Vector2, radius: float, col: Color, width: float = 1.6, dash_count: int = 36) -> void:
+		if radius < 4.0:
 			return
+		if center.x + radius < -24.0 or center.x - radius > size.x + 24.0 or center.y + radius < -24.0 or center.y - radius > size.y + 24.0:
+			return
+		_dash_pts.clear()
 		var seg_ang := TAU / float(dash_count)
-		var arc_span := seg_ang * 0.58
+		var arc_span := seg_ang * 0.56
 		for i in range(dash_count):
 			var a0 := float(i) * seg_ang
 			var a1 := a0 + arc_span
@@ -576,8 +1504,193 @@ class ArchipelagoMapCanvas extends Control:
 			var p0 := center + Vector2(cos(a0) * radius, sin(a0) * radius)
 			var pm := center + Vector2(cos(am) * radius, sin(am) * radius)
 			var p1 := center + Vector2(cos(a1) * radius, sin(a1) * radius)
-			draw_line(p0, pm, col, width, true)
-			draw_line(pm, p1, col, width, true)
+			_dash_pts.append(p0)
+			_dash_pts.append(pm)
+			_dash_pts.append(pm)
+			_dash_pts.append(p1)
+		if _dash_pts.size() >= 2:
+			draw_multiline(_dash_pts, col, width, true)
+
+	func _draw_world_rect(wr: Rect2, fill_col: Color, border_col: Color, border_w: float = 1.1, min_px: float = 2.0) -> void:
+		var tl := _world_to_screen(wr.position.x, wr.position.y)
+		var br := _world_to_screen(wr.position.x + wr.size.x, wr.position.y + wr.size.y)
+		var w := maxf(min_px, br.x - tl.x)
+		var h := maxf(min_px, br.y - tl.y)
+		if tl.x + w < -16.0 or tl.x > size.x + 16.0 or tl.y + h < -16.0 or tl.y > size.y + 16.0:
+			return
+		var sr := Rect2(tl, Vector2(w, h))
+		draw_rect(sr, fill_col)
+		if border_col.a > 0.01:
+			draw_rect(sr, border_col, false, border_w)
+
+	func _draw_island_ellipse(center_w: Vector2, rx_m: float, rz_m: float, fill_col: Color, outline_col: Color, min_rx_px: float = 6.5) -> void:
+		var sc := _world_to_screen(center_w.x, center_w.y)
+		var rx_px := maxf(min_rx_px, rx_m * zoom_px_per_m)
+		var aspect := rz_m / maxf(rx_m, 1.0)
+		var rz_px := maxf(min_rx_px * aspect, rz_m * zoom_px_per_m)
+		if sc.x + rx_px < -24.0 or sc.x - rx_px > size.x + 24.0 or sc.y + rz_px < -24.0 or sc.y - rz_px > size.y + 24.0:
+			return
+		for k in range(ELLIPSE_VERTS):
+			var pt := Vector2(sc.x + _unit_cos[k] * rx_px, sc.y + _unit_sin[k] * rz_px)
+			_ellipse_fill[k] = pt
+			_ellipse_ring[k] = pt
+		_ellipse_ring[ELLIPSE_VERTS] = _ellipse_fill[0]
+		if fill_col.a > 0.01:
+			draw_colored_polygon(_ellipse_fill, fill_col)
+		if outline_col.a > 0.01:
+			draw_polyline(_ellipse_ring, outline_col, 1.4, true)
+
+	func _try_draw_label(font: Font, pos: Vector2, text: String, font_size: int, col: Color, force: bool = false) -> bool:
+		if font == null or text.is_empty():
+			return false
+		var est_w := float(text.length()) * float(font_size) * 0.56 + 6.0
+		var est_h := float(font_size) + 4.0
+		var draw_p := pos
+		var rect := Rect2(draw_p.x - 2.0, draw_p.y - float(font_size), est_w, est_h)
+		if draw_p.x > size.x + 12.0 or draw_p.x + est_w < -12.0 or draw_p.y < 10.0 or draw_p.y > size.y + 12.0:
+			return false
+		if not force:
+			var blocked := false
+			for r in _placed_label_rects:
+				if r.intersects(rect):
+					blocked = true
+					break
+			if blocked:
+				draw_p = pos + Vector2(-est_w * 0.5, float(font_size) + 10.0)
+				rect = Rect2(draw_p.x - 2.0, draw_p.y - float(font_size), est_w, est_h)
+				blocked = false
+				for r in _placed_label_rects:
+					if r.intersects(rect):
+						blocked = true
+						break
+				if blocked:
+					return false
+		draw_string(font, draw_p + Vector2(1.0, 1.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0.01, 0.04, 0.09, 0.88))
+		draw_string(font, draw_p, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, col)
+		_placed_label_rects.append(rect)
+		return true
+
+	func _draw_helipad_h(center_w: Vector2, r_m: float, ring_col: Color) -> void:
+		var sc := _world_to_screen(center_w.x, center_w.y)
+		var r_px := maxf(5.5, r_m * zoom_px_per_m)
+		if sc.x + r_px < -16.0 or sc.x - r_px > size.x + 16.0 or sc.y + r_px < -16.0 or sc.y - r_px > size.y + 16.0:
+			return
+		draw_circle(sc, r_px, Color(0.14, 0.19, 0.24, 0.88))
+		draw_arc(sc, r_px, 0.0, TAU, 16, ring_col, 1.3, true)
+		var hs := r_px * 0.45
+		_dash_pts.clear()
+		_dash_pts.append(sc + Vector2(-hs, -hs))
+		_dash_pts.append(sc + Vector2(-hs, hs))
+		_dash_pts.append(sc + Vector2(hs, -hs))
+		_dash_pts.append(sc + Vector2(hs, hs))
+		_dash_pts.append(sc + Vector2(-hs, 0.0))
+		_dash_pts.append(sc + Vector2(hs, 0.0))
+		draw_multiline(_dash_pts, Color(1.0, 0.94, 0.42, 0.96), 1.4, true)
+
+	func _draw_oriented_hull(world_xz: Vector2, hdg_deg: float, knots: float, col: Color, scale_px: float, is_selected: bool, label: String, font: Font, is_sub: bool = false) -> void:
+		var sp := _world_to_screen(world_xz.x, world_xz.y)
+		if sp.x < -40.0 or sp.x > size.x + 40.0 or sp.y < -40.0 or sp.y > size.y + 40.0:
+			return
+		var rad := deg_to_rad(hdg_deg)
+		var fwd := Vector2(sin(rad), -cos(rad))
+		var right := Vector2(-fwd.y, fwd.x)
+
+		# 60-second projected COG/SOG vector proportional to knots
+		if knots >= 0.4:
+			var proj_m := knots * 0.514444 * 60.0
+			var vec_px := maxf(14.0, proj_m * zoom_px_per_m)
+			var tip_v := sp + fwd * vec_px
+			_draw_dashed_line(sp + fwd * scale_px, tip_v, Color(col.r, col.g, col.b, 0.82), 1.5, 5.0, 3.0)
+			draw_circle(tip_v, 2.2, col)
+
+		if is_selected:
+			draw_arc(sp, scale_px + 5.5, 0.0, TAU, 22, Color(1.0, 0.95, 0.42, 0.96), 2.0, true)
+
+		# Oriented hull chevron / teardrop
+		_arrow_pts[0] = sp + fwd * scale_px
+		_arrow_pts[1] = sp + right * (scale_px * 0.62) - fwd * (scale_px * 0.65)
+		_arrow_pts[2] = sp - fwd * (scale_px * 0.32 if is_sub else scale_px * 0.45)
+		_arrow_pts[3] = sp - right * (scale_px * 0.62) - fwd * (scale_px * 0.65)
+		for k in range(4):
+			_arrow_ring[k] = _arrow_pts[k]
+		_arrow_ring[4] = _arrow_pts[0]
+		draw_colored_polygon(_arrow_pts, col)
+		draw_polyline(_arrow_ring, Color(0.02, 0.06, 0.12, 0.96), 1.3, true)
+		if is_sub:
+			draw_circle(sp, 2.6, Color(0.02, 0.08, 0.14, 0.95))
+
+		if font != null and not label.is_empty():
+			var parked_ts_cluster := (not is_selected and zoom_px_per_m < 0.085 and absf(knots) < 1.0 and world_xz.distance_to(Vector2(180.0, -40.0)) < 460.0)
+			var show_lbl := (not parked_ts_cluster) and (is_selected or zoom_px_per_m >= 0.030 or scale_px >= 9.0)
+			if show_lbl:
+				var kts_disp := 0.0 if absf(knots) < 0.05 else knots
+				var lbl_txt := ("%s %.0fkt" % [label, kts_disp]) if (kts_disp >= 1.0 and zoom_px_per_m >= 0.05) else label
+				_try_draw_label(font, sp + Vector2(scale_px + 4.0, 4.0), lbl_txt, 11, col, is_selected)
+
+	func _draw_oriented_aircraft(world_xz: Vector2, hdg_deg: float, knots: float, col: Color, is_heli: bool, airborne: bool, is_selected: bool, label: String, font: Font) -> void:
+		var sp := _world_to_screen(world_xz.x, world_xz.y)
+		if sp.x < -40.0 or sp.x > size.x + 40.0 or sp.y < -40.0 or sp.y > size.y + 40.0:
+			return
+		if not airborne and zoom_px_per_m < 0.18 and not is_selected:
+			return
+		var rad := deg_to_rad(hdg_deg)
+		var fwd := Vector2(sin(rad), -cos(rad))
+		var right := Vector2(-fwd.y, fwd.x)
+		var sz := 9.0 if airborne else 6.5
+
+		if airborne and knots >= 5.0:
+			var proj_m := knots * 0.514444 * 60.0
+			var vec_px := clampf(proj_m * zoom_px_per_m, 16.0, 96.0)
+			_draw_dashed_line(sp + fwd * sz, sp + fwd * vec_px, Color(col.r, col.g, col.b, 0.72), 1.3, 4.0, 3.0)
+
+		if is_selected:
+			draw_arc(sp, sz + 6.0, 0.0, TAU, 22, Color(1.0, 0.95, 0.42, 0.96), 2.0, true)
+
+		if is_heli:
+			draw_circle(sp, sz * 0.65, Color(0.02, 0.08, 0.15, 0.90))
+			draw_arc(sp, sz * 0.65, 0.0, TAU, 14, col, 1.4, true)
+			_dash_pts.clear()
+			var br := sz * 0.95
+			_dash_pts.append(sp + (fwd + right).normalized() * br)
+			_dash_pts.append(sp - (fwd + right).normalized() * br)
+			_dash_pts.append(sp + (fwd - right).normalized() * br)
+			_dash_pts.append(sp - (fwd - right).normalized() * br)
+			draw_multiline(_dash_pts, col, 1.5, true)
+			draw_circle(sp + fwd * (sz * 0.72), 2.0, Color(1.0, 0.96, 0.58))
+		else:
+			_aircraft_pts[0] = sp + fwd * sz
+			_aircraft_pts[1] = sp + right * (sz * 0.95) - fwd * (sz * 0.15)
+			_aircraft_pts[2] = sp + right * (sz * 0.25) - fwd * (sz * 0.35)
+			_aircraft_pts[3] = sp - fwd * (sz * 0.95)
+			_aircraft_pts[4] = sp - right * (sz * 0.25) - fwd * (sz * 0.35)
+			_aircraft_pts[5] = sp - right * (sz * 0.95) - fwd * (sz * 0.15)
+			draw_colored_polygon(_aircraft_pts, col)
+			draw_polyline(_aircraft_pts, Color(0.02, 0.06, 0.12, 0.94), 1.1, true)
+
+		if font != null and not label.is_empty():
+			_try_draw_label(font, sp + Vector2(sz + 4.0, 4.0), label, 11, col, is_selected)
+
+	func _draw_packed_route(ship_world_xz: Vector2, route_xz: PackedVector2Array, col: Color, dash_len: float = 8.0, gap_len: float = 5.0, start_idx: int = 0) -> void:
+		if route_xz.size() <= start_idx:
+			return
+		_dash_pts.clear()
+		var prev_sc := _world_to_screen(ship_world_xz.x, ship_world_xz.y)
+		for i in range(start_idx, route_xz.size()):
+			var wp := route_xz[i]
+			if not wp.is_finite():
+				continue
+			var cur_sc := _world_to_screen(wp.x, wp.y)
+			_append_dashed_segment(_dash_pts, prev_sc, cur_sc, dash_len, gap_len)
+			prev_sc = cur_sc
+		if _dash_pts.size() >= 2:
+			draw_multiline(_dash_pts, col, 2.0, true)
+		var vis_rect := Rect2(Vector2(-16.0, -16.0), size + Vector2(32.0, 32.0))
+		for i in range(start_idx, route_xz.size()):
+			var wp := route_xz[i]
+			var cur_sc := _world_to_screen(wp.x, wp.y)
+			if vis_rect.has_point(cur_sc):
+				var is_last := (i == route_xz.size() - 1)
+				draw_circle(cur_sc, 4.2 if is_last else 2.6, col)
 
 	func _draw_ship_route(ship_world_xz: Vector2, waypoints_v: Variant, col: Color, font: Font) -> void:
 		if not (waypoints_v is Array):
@@ -586,7 +1699,17 @@ class ArchipelagoMapCanvas extends Control:
 		if wps.is_empty():
 			return
 		var vis_rect := Rect2(Vector2(-32.0, -32.0), size + Vector2(64.0, 64.0))
+		_dash_pts.clear()
 		var prev_sc := _world_to_screen(ship_world_xz.x, ship_world_xz.y)
+		for raw_pt in wps:
+			var w2 := _extract_vec2(raw_pt)
+			if not w2.is_finite():
+				continue
+			var cur_sc := _world_to_screen(w2.x, w2.y)
+			_append_dashed_segment(_dash_pts, prev_sc, cur_sc, 8.0, 5.0)
+			prev_sc = cur_sc
+		if _dash_pts.size() >= 2:
+			draw_multiline(_dash_pts, Color(col.r, col.g, col.b, 0.88), 2.0, true)
 		var wp_idx := 0
 		for raw_pt in wps:
 			var w2 := _extract_vec2(raw_pt)
@@ -594,20 +1717,29 @@ class ArchipelagoMapCanvas extends Control:
 				continue
 			wp_idx += 1
 			var cur_sc := _world_to_screen(w2.x, w2.y)
-			var seg_bb := Rect2(
-				Vector2(minf(prev_sc.x, cur_sc.x), minf(prev_sc.y, cur_sc.y)),
-				Vector2(absf(cur_sc.x - prev_sc.x) + 1.0, absf(cur_sc.y - prev_sc.y) + 1.0)
-			)
-			if seg_bb.intersects(vis_rect):
-				_draw_dashed_line(prev_sc, cur_sc, Color(col.r, col.g, col.b, 0.88), 2.0, 8.0, 5.0)
 			if vis_rect.has_point(cur_sc):
-				draw_circle(cur_sc, 7.2, Color(0.02, 0.07, 0.14, 0.92))
-				draw_arc(cur_sc, 7.2, 0.0, TAU, 16, col, 1.6, true)
+				draw_circle(cur_sc, 7.0, Color(0.02, 0.07, 0.14, 0.92))
+				draw_arc(cur_sc, 7.0, 0.0, TAU, 16, col, 1.6, true)
 				if font != null:
 					draw_string(font, cur_sc + Vector2(-3.2, 3.8), str(wp_idx), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
-			prev_sc = cur_sc
 
-	func _draw_fleet_routes(snap: Dictionary, hq179_pos: Vector2, csb_pos: Vector2, font: Font) -> void:
+	func _draw_fleet_routes(snap: Dictionary, hq179_pos: Vector2, csb_pos: Vector2, kilo_pos: Vector2, font: Font) -> void:
+		# 1. Active autopilot / RTH routes directly from ships
+		var active_vid := str(active_vessel_info.get("id", ""))
+		if layer_navy_ships or layer_c4isr_radar or active_vid == "hq179":
+			var hr_v: Variant = snap.get("hq179_active_route", null)
+			if hr_v is PackedVector2Array and not (hr_v as PackedVector2Array).is_empty():
+				_draw_packed_route(hq179_pos, hr_v as PackedVector2Array, Color(1.0, 0.86, 0.28, 0.88), 9.0, 4.5)
+		if layer_navy_ships or layer_c4isr_radar or active_vid == "csb8002":
+			var cr_v: Variant = snap.get("csb8002_active_route", null)
+			if cr_v is PackedVector2Array and not (cr_v as PackedVector2Array).is_empty():
+				_draw_packed_route(csb_pos, cr_v as PackedVector2Array, Color(0.28, 0.90, 1.0, 0.88), 9.0, 4.5)
+		if layer_navy_ships or layer_c4isr_radar or active_vid == "kilo636":
+			var sr_v: Variant = snap.get("ssn189_active_route", null)
+			if sr_v is PackedVector2Array and not (sr_v as PackedVector2Array).is_empty():
+				_draw_packed_route(kilo_pos, sr_v as PackedVector2Array, Color(0.26, 0.98, 0.72, 0.88), 9.0, 4.5)
+
+		# 2. FleetCommandManager multi-waypoint routes
 		var fw_v: Variant = snap.get("fleet_waypoints", null)
 		if not (fw_v is Dictionary) or (fw_v as Dictionary).is_empty():
 			var fcm := _get_fleet_cmd()
@@ -624,9 +1756,9 @@ class ArchipelagoMapCanvas extends Control:
 		if fw.has("csb8002"):
 			_draw_ship_route(csb_pos, fw["csb8002"], ROUTE_COLOR_CSB8002, font)
 		if fw.has("kilo636"):
-			_draw_ship_route(GameState.sub_pos, fw["kilo636"], ROUTE_COLOR_KILO636, font)
+			_draw_ship_route(kilo_pos, fw["kilo636"], ROUTE_COLOR_KILO636, font)
 		elif fw.has("ssn189"):
-			_draw_ship_route(GameState.sub_pos, fw["ssn189"], ROUTE_COLOR_KILO636, font)
+			_draw_ship_route(kilo_pos, fw["ssn189"], ROUTE_COLOR_KILO636, font)
 
 	func _draw_exercise_zone(bda: Dictionary, font: Font) -> void:
 		if bda.is_empty() or not bool(bda.get("active", false)):
@@ -640,11 +1772,11 @@ class ArchipelagoMapCanvas extends Control:
 		if z_sc.x + r_px < -32.0 or z_sc.x - r_px > size.x + 32.0 or z_sc.y + r_px < -32.0 or z_sc.y - r_px > size.y + 32.0:
 			return
 		draw_circle(z_sc, r_px, Color(1.0, 0.28, 0.16, 0.08))
-		_draw_dashed_circle(z_sc, r_px, Color(1.0, 0.44, 0.20, 0.90), 2.1, 32)
+		_draw_dashed_circle(z_sc, r_px, Color(1.0, 0.44, 0.20, 0.90), 2.0, 32)
 		if font != null:
 			var z_lbl := str(bda.get("scenario_label", "VÙNG TẬP TRẬN"))
-			var lbl_pos := Vector2(clampf(z_sc.x - 48.0, 6.0, maxf(6.0, size.x - 140.0)), clampf(z_sc.y - r_px - 6.0, 14.0, size.y - 8.0))
-			draw_string(font, lbl_pos, "TẬP TRẬN: %s" % z_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.62, 0.34, 0.95))
+			var lbl_pos := Vector2(clampf(z_sc.x - 48.0, 6.0, maxf(6.0, size.x - 140.0)), clampf(z_sc.y - r_px - 6.0, 48.0, size.y - 8.0))
+			_try_draw_label(font, lbl_pos, "TẬP TRẬN: %s" % z_lbl, 11, Color(1.0, 0.62, 0.34, 0.96), true)
 
 	func _draw_exercise_targets(bda: Dictionary, font: Font) -> void:
 		if bda.is_empty() or not bool(bda.get("active", false)):
@@ -671,271 +1803,363 @@ class ArchipelagoMapCanvas extends Control:
 				_tri_pts[0] = tsp + Vector2(0.0, -r)
 				_tri_pts[1] = tsp + Vector2(r * 0.90, r * 0.72)
 				_tri_pts[2] = tsp + Vector2(-r * 0.90, r * 0.72)
+				_tri_ring[0] = _tri_pts[0]
+				_tri_ring[1] = _tri_pts[1]
+				_tri_ring[2] = _tri_pts[2]
+				_tri_ring[3] = _tri_pts[0]
 				draw_colored_polygon(_tri_pts, Color(0.96, 0.20, 0.16, 0.92))
-				draw_line(_tri_pts[0], _tri_pts[1], Color(1.0, 0.80, 0.56, 0.98), 1.4, true)
-				draw_line(_tri_pts[1], _tri_pts[2], Color(1.0, 0.80, 0.56, 0.98), 1.4, true)
-				draw_line(_tri_pts[2], _tri_pts[0], Color(1.0, 0.80, 0.56, 0.98), 1.4, true)
+				draw_polyline(_tri_ring, Color(1.0, 0.80, 0.56, 0.98), 1.4, true)
 			elif kind == "SEA":
 				var r := 7.2
 				_diamond_pts[0] = tsp + Vector2(0.0, -r)
 				_diamond_pts[1] = tsp + Vector2(r, 0.0)
 				_diamond_pts[2] = tsp + Vector2(0.0, r)
 				_diamond_pts[3] = tsp + Vector2(-r, 0.0)
+				for k in range(4):
+					_diamond_ring[k] = _diamond_pts[k]
+				_diamond_ring[4] = _diamond_pts[0]
 				draw_colored_polygon(_diamond_pts, Color(0.95, 0.22, 0.18, 0.92))
-				draw_line(_diamond_pts[0], _diamond_pts[1], Color(1.0, 0.80, 0.46, 0.98), 1.4, true)
-				draw_line(_diamond_pts[1], _diamond_pts[2], Color(1.0, 0.80, 0.46, 0.98), 1.4, true)
-				draw_line(_diamond_pts[2], _diamond_pts[3], Color(1.0, 0.80, 0.46, 0.98), 1.4, true)
-				draw_line(_diamond_pts[3], _diamond_pts[0], Color(1.0, 0.80, 0.46, 0.98), 1.4, true)
+				draw_polyline(_diamond_ring, Color(1.0, 0.80, 0.46, 0.98), 1.4, true)
 			else:
-				# SHORE: Red crosshair square
 				var hs := 5.5
 				var sq := Rect2(tsp - Vector2(hs, hs), Vector2(hs * 2.0, hs * 2.0))
 				draw_rect(sq, Color(0.92, 0.18, 0.14, 0.86))
 				draw_rect(sq, Color(1.0, 0.82, 0.48, 0.98), false, 1.4)
-				draw_line(tsp + Vector2(-hs - 3.5, 0.0), tsp + Vector2(hs + 3.5, 0.0), Color(1.0, 0.54, 0.34, 0.96), 1.3, true)
-				draw_line(tsp + Vector2(0.0, -hs - 3.5), tsp + Vector2(0.0, hs + 3.5), Color(1.0, 0.54, 0.34, 0.96), 1.3, true)
+				_dash_pts.clear()
+				_dash_pts.append(tsp + Vector2(-hs - 3.5, 0.0))
+				_dash_pts.append(tsp + Vector2(hs + 3.5, 0.0))
+				_dash_pts.append(tsp + Vector2(0.0, -hs - 3.5))
+				_dash_pts.append(tsp + Vector2(0.0, hs + 3.5))
+				draw_multiline(_dash_pts, Color(1.0, 0.54, 0.34, 0.96), 1.3, true)
 			if font != null and zoom_px_per_m >= 0.032:
 				var tname := str(td.get("name", td.get("id", "")))
 				if not tname.is_empty():
-					draw_string(font, tsp + Vector2(10.0, 4.0), tname, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.72, 0.58, 0.95))
+					_try_draw_label(font, tsp + Vector2(10.0, 4.0), tname, 11, Color(1.0, 0.72, 0.58, 0.95))
+
+	func _draw_ruler_overlay(font: Font) -> void:
+		if not tool_ruler_ab or not ruler_has_a:
+			return
+		var sc_a := _world_to_screen(ruler_a_world.x, ruler_a_world.y)
+		draw_circle(sc_a, 6.0, Color(0.02, 0.08, 0.16, 0.92))
+		draw_arc(sc_a, 6.0, 0.0, TAU, 16, Color(0.28, 0.96, 1.0, 0.98), 2.0, true)
+		if font != null:
+			draw_string(font, sc_a + Vector2(-3.5, 4.0), "A", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.28, 0.96, 1.0))
+		if not ruler_has_b:
+			return
+		var sc_b := _world_to_screen(ruler_b_world.x, ruler_b_world.y)
+		_draw_dashed_line(sc_a, sc_b, Color(0.24, 0.96, 1.0, 0.94), 2.2, 8.0, 5.0)
+		draw_circle(sc_b, 6.0, Color(0.02, 0.08, 0.16, 0.92))
+		draw_arc(sc_b, 6.0, 0.0, TAU, 16, Color(1.0, 0.88, 0.36, 0.98), 2.0, true)
+		if font != null:
+			draw_string(font, sc_b + Vector2(-3.5, 4.0), "B", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.88, 0.36))
+			var diff := ruler_b_world - ruler_a_world
+			var dist_m := diff.length()
+			var dist_nm := dist_m / 1852.0
+			var brg := int(roundf(fposmod(rad_to_deg(atan2(diff.x, -diff.y)), 360.0))) % 360
+			var depth_b := OceanPhysics.sample_seabed_depth(ruler_b_world.x, ruler_b_world.y) if OceanPhysics != null else 0.0
+			var spd_kts := float(active_vessel_info.get("knots", 0.0))
+			if spd_kts < 1.0:
+				spd_kts = maxf(14.0, float(active_vessel_info.get("max_knots", 16.0)) * 0.65)
+			var eta_sec := dist_m / maxf(0.5, spd_kts * 0.514444)
+			var eta_str := ("%dp %02ds" % [int(eta_sec) / 60, int(eta_sec) % 60]) if eta_sec < 3600.0 else ("%.1fg" % (eta_sec / 3600.0))
+			var line1 := "%.0f m (%.2f NM) | BRG %03d°" % [dist_m, dist_nm, brg]
+			var line2 := "Sâu B: %.1f m | ETA %s (%.0f kt)" % [depth_b, eta_str, spd_kts]
+			var box_w := maxf(float(line1.length()), float(line2.length())) * 6.4 + 16.0
+			var box_h := 36.0
+			var mid := (sc_a + sc_b) * 0.5 + Vector2(-box_w * 0.5, -box_h - 8.0)
+			mid.x = clampf(mid.x, 8.0, maxf(8.0, size.x - box_w - 8.0))
+			mid.y = clampf(mid.y, 48.0, maxf(48.0, size.y - box_h - 12.0))
+			var box_r := Rect2(mid, Vector2(box_w, box_h))
+			draw_rect(box_r, Color(0.02, 0.07, 0.14, 0.92))
+			draw_rect(box_r, Color(0.28, 0.94, 1.0, 0.88), false, 1.4)
+			draw_string(font, mid + Vector2(8.0, 14.0), line1, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.38, 0.98, 1.0))
+			draw_string(font, mid + Vector2(8.0, 29.0), line2, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.92, 0.56))
+
+	func _draw_compass_scale_weather(font: Font) -> void:
+		if font == null or size.x < 180.0 or size.y < 120.0:
+			return
+		var lift := bottom_hud_lift_px
+		var base_y := size.y - 10.0 - lift
+		var box_h := 44.0
+		var box_y := maxf(52.0, base_y - box_h)
+
+		# Pick clean dynamic scale step from SCALE_BAR_STEPS
+		var best_step := 250.0
+		var best_err := 1e9
+		for st in SCALE_BAR_STEPS:
+			var px := st * zoom_px_per_m
+			var err := absf(px - 88.0)
+			if px >= 36.0 and px <= 165.0 and err < best_err:
+				best_err = err
+				best_step = st
+		if best_err >= 1e8:
+			best_step = 1852.0 if (1852.0 * zoom_px_per_m < 36.0) else 50.0
+		var bar_px := clampf(best_step * zoom_px_per_m, 34.0, 155.0)
+		var step_lbl := "1 NM" if best_step >= 1850.0 else ("%d m" % int(best_step))
+
+		# Live Wind / Wave readout from GameState
+		var wind_kts := 12.0
+		var wave_m := 0.8
+		var wave_lbl := "C5 Chuẩn"
+		if GameState != null:
+			wind_kts = clampf(GameState.wind_strength * 28.0 + GameState.storm_factor * 24.0, 3.0, 68.0)
+			wave_m = clampf(GameState.wave_height * 2.1, 0.3, 14.0)
+			var widx := clampi(GameState.wave_scale_level, 0, GameState.WAVE_LEVEL_SHORT_LABELS.size() - 1)
+			wave_lbl = GameState.WAVE_LEVEL_SHORT_LABELS[widx]
+		var wx_txt := "Gió %.0f kt | Sóng %s (%.1fm)" % [wind_kts, wave_lbl, wave_m]
+		var content_w := maxf(bar_px + 54.0, float(wx_txt.length()) * 6.0 + 48.0)
+		var pill_r := Rect2(Vector2(8.0, box_y), Vector2(minf(content_w, size.x - 70.0), box_h))
+		draw_rect(pill_r, Color(0.02, 0.06, 0.13, 0.82))
+		draw_rect(pill_r, Color(0.28, 0.72, 0.88, 0.50), false, 1.0)
+
+		# Mini North Compass Rose
+		var cc := Vector2(26.0, box_y + 25.0)
+		draw_arc(cc, 10.5, 0.0, TAU, 20, Color(0.36, 0.84, 0.98, 0.76), 1.2, true)
+		_tri_pts[0] = cc + Vector2(0.0, -8.5)
+		_tri_pts[1] = cc + Vector2(3.2, 1.0)
+		_tri_pts[2] = cc + Vector2(-3.2, 1.0)
+		draw_colored_polygon(_tri_pts, Color(1.0, 0.36, 0.28, 0.96))
+		_tri_pts[0] = cc + Vector2(0.0, 8.0)
+		_tri_pts[1] = cc + Vector2(2.8, 1.0)
+		_tri_pts[2] = cc + Vector2(-2.8, 1.0)
+		draw_colored_polygon(_tri_pts, Color(0.76, 0.88, 0.96, 0.75))
+		draw_string(font, cc + Vector2(-3.5, -12.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.92, 0.44))
+
+		# Dynamic Scale Bar
+		var sx0 := 46.0
+		var sy0 := box_y + 15.0
+		var half_bar := bar_px * 0.5
+		draw_rect(Rect2(sx0, sy0 - 2.0, half_bar, 4.0), Color(0.88, 0.96, 1.0, 0.92))
+		draw_rect(Rect2(sx0 + half_bar, sy0 - 2.0, half_bar, 4.0), Color(0.18, 0.66, 0.86, 0.92))
+		draw_rect(Rect2(sx0, sy0 - 2.0, bar_px, 4.0), Color(0.02, 0.06, 0.12, 0.95), false, 1.0)
+		draw_string(font, Vector2(sx0 + bar_px + 6.0, sy0 + 4.0), step_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.92, 0.98, 1.0))
+
+		# Weather Readout
+		draw_string(font, Vector2(sx0, box_y + 36.0), wx_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.74, 0.92, 0.98))
 
 	func _draw() -> void:
+		_sync_screen_cache_if_needed()
+		_placed_label_rects.clear()
 		var font := ThemeDB.fallback_font
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.09, 0.17))
+		var vis_rect := Rect2(Vector2(-36.0, -36.0), size + Vector2(72.0, 72.0))
 
-		# Subtle nautical latitude/longitude grid (scales cleanly down to 0.020 px/m!)
-		var step_m := 1000.0 if zoom_px_per_m < 0.06 else (500.0 if zoom_px_per_m < 0.2 else 100.0)
+		# 0. Deep South China Sea Background
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.018, 0.078, 0.155))
+
+		# 0B. Batched Lat/Lon Nautical Grid (1 draw_multiline call!)
+		var step_m := 1000.0 if zoom_px_per_m < 0.06 else (500.0 if zoom_px_per_m < 0.20 else 100.0)
 		var tl := _screen_to_world(Vector2.ZERO)
 		var br := _screen_to_world(size)
+		_grid_pts.clear()
 		var gx: float = floorf(tl.x / step_m) * step_m
 		while gx <= br.x:
 			var sx := _world_to_screen(gx, 0.0).x
-			draw_line(Vector2(sx, 0.0), Vector2(sx, size.y), Color(0.10, 0.34, 0.48, 0.25), 1.0)
+			_grid_pts.append(Vector2(sx, 0.0))
+			_grid_pts.append(Vector2(sx, size.y))
 			gx += step_m
 		var gz: float = floorf(tl.y / step_m) * step_m
 		while gz <= br.y:
 			var sy := _world_to_screen(0.0, gz).y
-			draw_line(Vector2(0.0, sy), Vector2(size.x, sy), Color(0.10, 0.34, 0.48, 0.25), 1.0)
+			_grid_pts.append(Vector2(0.0, sy))
+			_grid_pts.append(Vector2(size.x, sy))
 			gz += step_m
+		if _grid_pts.size() >= 2:
+			draw_multiline(_grid_pts, Color(0.10, 0.34, 0.48, 0.22), 1.0, false)
 
-		# 1. Draw Truong Sa Lon Island Superellipse + Runway
-		for i in range(36):
-			var ang := (float(i) / 36.0) * TAU
-			var sr := OceanPhysics.truong_sa_shore_radius(ang)
-			var wx := OceanPhysics.ISLAND_CENTER.x + cos(ang) * sr
-			var wz := OceanPhysics.ISLAND_CENTER.y + sin(ang) * sr
-			_island_poly[i] = _world_to_screen(wx, wz)
-		if _island_poly.size() >= 3:
-			draw_colored_polygon(_island_poly, Color(0.18, 0.48, 0.26, 0.85))
-			draw_polyline(_island_poly, Color(0.84, 0.78, 0.56, 0.85), 1.8, true)
+		# 1. Bathymetry Shelves, Reef, DK1 Shelf, Dai Hung Shelf, Abyssal Trench 250m & Safe Lanes
+		if layer_bathymetry_routes:
+			# Truong Sa Lon continental shelf + 1.12x turquoise reef shelf
+			if _static_world_built and _ts_outer_shelf_sc.size() >= 3:
+				draw_colored_polygon(_ts_outer_shelf_sc, Color(0.05, 0.26, 0.38, 0.34))
+				draw_colored_polygon(_ts_shelf_sc, Color(0.10, 0.56, 0.62, 0.42))
+			# 6 Satellite Island shallow turquoise reef shelves
+			for ispec in SAT_ISLANDS_SPEC:
+				var ic: Vector2 = ispec["center"] as Vector2
+				_draw_island_ellipse(ic, float(ispec["shelf_x"]), float(ispec["shelf_z"]), Color(0.10, 0.54, 0.60, 0.30), Color(0.18, 0.72, 0.78, 0.35), 9.0)
+			# Shallow Coral Reef (-1275, -1515) 4.5m red/turquoise shoal
+			var reef_sc := _world_to_screen(-1275.0, -1515.0)
+			var reef_r := maxf(8.0, 120.0 * zoom_px_per_m)
+			if vis_rect.grow(reef_r).has_point(reef_sc):
+				draw_circle(reef_sc, reef_r, Color(0.14, 0.72, 0.74, 0.34))
+				draw_circle(reef_sc, reef_r * 0.52, Color(0.88, 0.28, 0.24, 0.30))
+				_draw_dashed_circle(reef_sc, reef_r, Color(1.0, 0.44, 0.34, 0.72), 1.3, 20)
+				if font != null and zoom_px_per_m >= 0.025:
+					_try_draw_label(font, reef_sc + Vector2(reef_r + 4.0, 4.0), "Rạn San Hô (4.5m)", 10, Color(0.42, 0.96, 0.92))
+			# DK1/15 Continental Shelf (1555, 1315) 24-38m
+			var dk_sc := _world_to_screen(1555.0, 1315.0)
+			var dk_shelf_r := maxf(10.0, 210.0 * zoom_px_per_m)
+			if vis_rect.grow(dk_shelf_r).has_point(dk_sc):
+				draw_circle(dk_sc, dk_shelf_r, Color(0.08, 0.42, 0.52, 0.26))
+				draw_arc(dk_sc, dk_shelf_r, 0.0, TAU, 24, Color(0.24, 0.74, 0.84, 0.42), 1.1, true)
+			# Dai Hung-TS & FSO Shelf (220, 2620)-(550, 2710) 64-72m
+			if _dai_hung_shelf_sc.size() >= 3:
+				draw_colored_polygon(_dai_hung_shelf_sc, Color(0.06, 0.34, 0.46, 0.26))
+			# Deep Trench 250m (2260, -2500) dark bathymetric contours
+			var ab_sc := _world_to_screen(2260.0, -2500.0)
+			var ab_r := maxf(10.0, 260.0 * zoom_px_per_m)
+			if vis_rect.grow(ab_r).has_point(ab_sc):
+				draw_circle(ab_sc, ab_r, Color(0.01, 0.03, 0.09, 0.56))
+				draw_circle(ab_sc, ab_r * 0.56, Color(0.05, 0.02, 0.14, 0.68))
+				draw_arc(ab_sc, ab_r, 0.0, TAU, 24, Color(0.56, 0.40, 0.84, 0.48), 1.1, true)
+				draw_arc(ab_sc, ab_r * 0.56, 0.0, TAU, 20, Color(0.76, 0.50, 0.98, 0.62), 1.2, true)
+				if font != null and zoom_px_per_m >= 0.025:
+					_try_draw_label(font, ab_sc + Vector2(ab_r * 0.62, 4.0), "Vực 250m", 10, Color(0.84, 0.60, 1.0))
+			# Safe offshore transit lanes (batched 1 draw_multiline!)
+			_dash_pts.clear()
+			var p_harbor := _world_to_screen(220.0, 220.0)
+			var p_dk1 := _world_to_screen(1510.0, 1315.0)
+			var p_rig := _world_to_screen(170.0, 2620.0)
+			_append_dashed_segment(_dash_pts, p_harbor, p_dk1, 7.0, 7.0)
+			_append_dashed_segment(_dash_pts, p_harbor, p_rig, 7.0, 7.0)
+			if _dash_pts.size() >= 2:
+				draw_multiline(_dash_pts, Color(0.24, 0.78, 0.84, 0.24), 1.3, true)
 
-		var r_a := _world_to_screen(-170.0, -326.0)
-		var r_b := _world_to_screen( 170.0, -326.0)
-		draw_line(r_a, r_b, Color(0.84, 0.88, 0.92, 0.8), maxf(2.0, 14.0 * zoom_px_per_m))
+		# 1B. Mainland Direction Strip (Cam Ranh / Khanh Hoa, NW ~305 deg) at archipelago zoom (< 0.14)
+		if zoom_px_per_m < 0.14:
+			if _mainland_coast_sc.size() >= 3:
+				draw_colored_polygon(_mainland_coast_sc, Color(0.18, 0.34, 0.24, 0.86))
+				draw_polyline(_mainland_ring_sc, Color(0.82, 0.78, 0.58, 0.82), 1.6, true)
+			# Supply sea lane from Cam Ranh straight into Mainland Passenger Pier
+			_dash_pts.clear()
+			for i in range(_mainland_lane_world.size() - 1):
+				var la := _world_to_screen(_mainland_lane_world[i].x, _mainland_lane_world[i].y)
+				var lb := _world_to_screen(_mainland_lane_world[i + 1].x, _mainland_lane_world[i + 1].y)
+				_append_dashed_segment(_dash_pts, la, lb, 8.0, 6.0)
+			if _dash_pts.size() >= 2:
+				draw_multiline(_dash_pts, Color(0.28, 0.90, 0.94, 0.56), 1.7, true)
+			if font != null:
+				var ml_sc := _world_to_screen(-3220.0, -1980.0)
+				var lbl_x := clampf(ml_sc.x, 12.0, maxf(12.0, size.x - 320.0))
+				var lbl_y := clampf(ml_sc.y, 58.0, maxf(58.0, size.y - 68.0))
+				_try_draw_label(font, Vector2(lbl_x, lbl_y), "HƯỚNG ĐẤT LIỀN · CAM RANH / KHÁNH HÒA (Vùng 4 HQ · ~250 NM)", 11, Color(0.76, 0.96, 0.88), true)
 
-		# 1B. Relocated Outer Deepwater Frigate Pier (Flagship HQ-179 x=[402..420], z=[-10..150]) & Flagship Approach Trestle ([354..402, -10..4])
-		if zoom_px_per_m >= 0.06:
-			var tr_tl := _world_to_screen(354.0, -10.0)
-			var tr_br := _world_to_screen(402.0, 4.0)
-			var tr_rect := Rect2(tr_tl, Vector2(maxf(4.0, tr_br.x - tr_tl.x), maxf(3.0, tr_br.y - tr_tl.y)))
-			draw_rect(tr_rect, Color(0.62, 0.68, 0.74, 0.90))
-			draw_rect(tr_rect, Color(0.84, 0.90, 0.96, 0.72), false, 1.1)
-			var fp_tl := _world_to_screen(402.0, -10.0)
-			var fp_br := _world_to_screen(420.0, 150.0)
-			var fp_rect := Rect2(fp_tl, Vector2(maxf(3.0, fp_br.x - fp_tl.x), maxf(10.0, fp_br.y - fp_tl.y)))
-			draw_rect(fp_rect, Color(0.68, 0.74, 0.80, 0.92))
-			draw_rect(fp_rect, Color(0.96, 0.86, 0.42, 0.86), false, 1.4)
-			var bcn_sc := _world_to_screen(411.0, 148.5)
-			draw_circle(bcn_sc, maxf(2.0, 2.4 * zoom_px_per_m), Color(0.24, 0.96, 0.56, 0.95))
+		# 2. Truong Sa Lon Island (Cached 48-vert Coastline + Runway + Helipads + Plaza + P-B Garden + Oil HQ + Lighthouse)
+		if _static_world_built and _ts_coast_sc.size() >= 3:
+			draw_colored_polygon(_ts_coast_sc, Color(0.18, 0.48, 0.26, 0.90))
+			draw_polyline(_ts_coast_ring_sc, Color(0.86, 0.80, 0.58, 0.90), 1.8, true)
 
-			# Relocated SE Cape Truong Sa Lighthouse tower & golden beacon halo at (216.0, -138.0)
-			var lh_sc := _world_to_screen(216.0, -138.0)
-			if Rect2(Vector2(-32.0, -32.0), size + Vector2(64.0, 64.0)).has_point(lh_sc):
-				var halo_r := maxf(6.5, 11.0 * zoom_px_per_m)
-				draw_circle(lh_sc, halo_r, Color(1.0, 0.88, 0.32, 0.22))
-				draw_arc(lh_sc, halo_r, 0.0, TAU, 20, Color(1.0, 0.90, 0.42, 0.72), 1.3, true)
-				var tower_r := maxf(3.0, 4.0 * zoom_px_per_m)
-				draw_circle(lh_sc, tower_r, Color(0.98, 0.96, 0.90, 0.96))
-				draw_arc(lh_sc, tower_r, 0.0, TAU, 16, Color(0.88, 0.24, 0.22, 0.95), 1.4, true)
+		# Runway 09/27 X[-170..170], Z[-338..-314] + centerline
+		_draw_world_rect(RUNWAY_RECT, Color(0.24, 0.28, 0.32, 0.94), Color(0.84, 0.88, 0.92, 0.86), 1.2, 3.0)
+		var rwy_a := _world_to_screen(-164.0, -326.0)
+		var rwy_b := _world_to_screen(164.0, -326.0)
+		_draw_dashed_line(rwy_a, rwy_b, Color(0.96, 0.98, 1.0, 0.88), maxf(1.0, 1.8 * zoom_px_per_m), 7.0, 5.0)
+		if font != null and zoom_px_per_m >= 0.36:
+			draw_string(font, _world_to_screen(-166.0, -322.0), "09", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.95, 0.98, 1.0, 0.90))
+			draw_string(font, _world_to_screen(150.0, -322.0), "27", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.95, 0.98, 1.0, 0.90))
 
-		# 2. Draw All 6 Offshore Island Landmasses/Outlines + Coral Reef & Abyssal Trench Zones
-		_draw_island_ellipse(Vector2(-720.0, -1650.0), 92.0, 62.0, Color(0.20, 0.56, 0.32, 0.88), Color(0.82, 0.78, 0.56, 0.85), 7.0)
-		_draw_island_ellipse(Vector2(1320.0, 340.0), 78.0, 50.0, Color(0.20, 0.56, 0.32, 0.88), Color(0.82, 0.78, 0.56, 0.85), 6.5)
-		_draw_island_ellipse(Vector2(-1350.0, -280.0), 86.0, 56.0, Color(0.20, 0.56, 0.32, 0.88), Color(0.82, 0.78, 0.56, 0.85), 6.8)
-		# Dao Da Lon (Rugged Training Island): basalt-olive landmass + tactical amber outline + 30m ridge contour
-		_draw_island_ellipse(Vector2(2850.0, -2450.0), 185.0, 135.0, Color(0.38, 0.42, 0.28, 0.90), Color(1.0, 0.58, 0.28, 0.92), 9.5)
-		_draw_island_ellipse(Vector2(2868.0, -2465.0), 92.0, 62.0, Color(0.48, 0.44, 0.30, 0.65), Color(0.95, 0.72, 0.42, 0.55), 4.5)
-		# Dao Da Tay (Coral Reef Shoal & Sea Outpost): turquoise lagoon halo + emerged white coral sandbar
-		_draw_island_ellipse(Vector2(-2950.0, 1450.0), 156.0, 114.0, Color(0.16, 0.76, 0.74, 0.34), Color(0.24, 0.86, 0.84, 0.45), 9.5)
-		_draw_island_ellipse(Vector2(-2950.0, 1450.0), 115.0, 82.0, Color(0.72, 0.78, 0.64, 0.88), Color(0.32, 0.96, 0.86, 0.90), 7.2)
-		# Dao An Bang (Rocky Crag & Antique Lighthouse): dark coastal crag + warm golden outline
-		_draw_island_ellipse(Vector2(3250.0, 2150.0), 98.0, 72.0, Color(0.34, 0.44, 0.32, 0.90), Color(1.0, 0.88, 0.38, 0.92), 7.2)
+		if zoom_px_per_m >= 0.08:
+			# Central Square, Plot P-B Vegetable Garden, Oil & Gas HQ
+			_draw_world_rect(PLAZA_RECT, Color(0.68, 0.64, 0.54, 0.58), Color(0.94, 0.86, 0.62, 0.72), 1.1)
+			_draw_world_rect(GARDEN_RECT, Color(0.16, 0.66, 0.28, 0.82), Color(0.46, 0.96, 0.52, 0.86), 1.1)
+			if zoom_px_per_m >= 0.35:
+				_dash_pts.clear()
+				for gx_row in range(1, 4):
+					var gz_r := GARDEN_RECT.position.y + float(gx_row) * (GARDEN_RECT.size.y * 0.25)
+					_dash_pts.append(_world_to_screen(GARDEN_RECT.position.x + 2.0, gz_r))
+					_dash_pts.append(_world_to_screen(GARDEN_RECT.position.x + GARDEN_RECT.size.x - 2.0, gz_r))
+				draw_multiline(_dash_pts, Color(0.66, 1.0, 0.62, 0.65), 1.1, false)
+			_draw_world_rect(OIL_HQ_RECT, Color(0.84, 0.52, 0.18, 0.78), Color(1.0, 0.78, 0.36, 0.88), 1.2)
+			# 2 Helipads H1 (128, -266) & H2 (156, -266)
+			_draw_helipad_h(Vector2(128.0, -266.0), 10.5, Color(0.96, 0.82, 0.32, 0.90))
+			_draw_helipad_h(Vector2(156.0, -266.0), 10.5, Color(0.36, 0.94, 1.0, 0.90))
 
-		var reef_r := maxf(6.5, 82.0 * zoom_px_per_m)
-		draw_circle(_world_to_screen(-1275.0, -1515.0), reef_r, Color(0.16, 0.76, 0.74, 0.55))
-		var abyss_r := maxf(7.0, 110.0 * zoom_px_per_m)
-		draw_circle(_world_to_screen(2260.0, -2500.0), abyss_r, Color(0.32, 0.16, 0.48, 0.65))
+		# Lighthouse 30m at (216, -138) with animated rotating golden beam cone
+		var lh_sc := _world_to_screen(216.0, -138.0)
+		if zoom_px_per_m >= 0.055 and vis_rect.has_point(lh_sc):
+			var beam_ang := fmod(float(Time.get_ticks_msec()) * 0.0011, TAU)
+			var beam_len := clampf(56.0 * zoom_px_per_m, 14.0, 48.0)
+			_tri_pts[0] = lh_sc
+			_tri_pts[1] = lh_sc + Vector2(cos(beam_ang - 0.22), sin(beam_ang - 0.22)) * beam_len
+			_tri_pts[2] = lh_sc + Vector2(cos(beam_ang + 0.22), sin(beam_ang + 0.22)) * beam_len
+			draw_colored_polygon(_tri_pts, Color(1.0, 0.90, 0.36, 0.26))
+			var tower_r := maxf(3.0, 4.2 * zoom_px_per_m)
+			draw_circle(lh_sc, tower_r + 3.0, Color(1.0, 0.88, 0.32, 0.22))
+			draw_circle(lh_sc, tower_r, Color(0.98, 0.96, 0.90, 0.96))
+			draw_arc(lh_sc, tower_r, 0.0, TAU, 16, Color(0.90, 0.24, 0.22, 0.96), 1.4, true)
 
-		# 3. Live-Fire Exercise Zone Overlay (if active) + Fleet Multi-Waypoint Routes + Personal GPS
-		var ex_bda: Dictionary = {}
-		var ex_dir := _get_exercise_dir()
-		if ex_dir != null and ex_dir.has_method("get_bda_snapshot"):
-			var bda_v: Variant = ex_dir.call("get_bda_snapshot")
-			if bda_v is Dictionary:
-				ex_bda = bda_v as Dictionary
-		_draw_exercise_zone(ex_bda, font)
+		# 2B. ALL 3 Pier Clusters (zoom >= 0.055, cached world Rect2)
+		if zoom_px_per_m >= 0.055:
+			# Cluster 3: Au Tau Ngu Dan (dredged basin + seawalls + central finger + Red/Green gate lights)
+			_draw_world_rect(FISHING_BASIN_RECT, Color(0.03, 0.20, 0.32, 0.86), Color(0.24, 0.68, 0.82, 0.45), 1.0)
+			for wr in FISHING_WALL_RECTS:
+				_draw_world_rect(wr, Color(0.58, 0.63, 0.68, 0.92), Color(0.80, 0.86, 0.90, 0.72), 1.0)
+			var g_red := _world_to_screen(-285.0, -94.0)
+			var g_grn := _world_to_screen(-285.0, -62.0)
+			if vis_rect.has_point(g_red):
+				draw_circle(g_red, maxf(2.4, 2.8 * zoom_px_per_m), Color(1.0, 0.24, 0.22, 0.96))
+			if vis_rect.has_point(g_grn):
+				draw_circle(g_grn, maxf(2.4, 2.8 * zoom_px_per_m), Color(0.24, 0.98, 0.52, 0.96))
 
-		var snap := IslandCommandManager.get_fleet_snapshot()
-		var csb_pos_v: Variant = snap.get("csb8002_pos", Vector2(236.5, 58.0))
-		var csb_pos: Vector2 = csb_pos_v as Vector2 if csb_pos_v is Vector2 else Vector2(236.5, 58.0)
-		var hq179_pos_v: Variant = snap.get("hq179_pos", Vector2(433.0, 65.0))
-		var hq179_pos: Vector2 = hq179_pos_v as Vector2 if hq179_pos_v is Vector2 else Vector2(433.0, 65.0)
+			# Cluster 2: Cang Don Tau Dat Lien (Mainland Passenger Pier + Express Pontoon + Apron + West Causeway)
+			for wr in MAINLAND_PIER_RECTS:
+				_draw_world_rect(wr, Color(0.64, 0.70, 0.76, 0.94), Color(0.42, 0.90, 0.98, 0.80), 1.1)
+			_draw_world_rect(MAINLAND_PONTOON_RECT, Color(0.32, 0.68, 0.78, 0.94), Color(0.66, 0.96, 1.0, 0.92), 1.2)
 
-		_draw_fleet_routes(snap, hq179_pos, csb_pos, font)
+			# Cluster 1: Quan Cang Nam (Main Pier 1, Link, Fingers 2/3, Zone B, Drydock, Breakwater, Trestle, HQ-179 Pier)
+			for wr in NAVAL_PIER_RECTS:
+				_draw_world_rect(wr, Color(0.64, 0.70, 0.76, 0.92), Color(0.86, 0.92, 0.96, 0.72), 1.1)
+			_draw_world_rect(NAVAL_DRYDOCK_RECT, Color(0.42, 0.48, 0.54, 0.94), Color(1.0, 0.84, 0.36, 0.86), 1.2)
+			_draw_world_rect(NAVAL_HQ179_PIER_RECT, Color(0.70, 0.76, 0.82, 0.94), Color(0.98, 0.86, 0.38, 0.90), 1.4)
+			var bcn1 := _world_to_screen(324.0, 117.0)
+			var bcn2 := _world_to_screen(411.0, 148.5)
+			if vis_rect.has_point(bcn1):
+				draw_circle(bcn1, maxf(2.2, 2.6 * zoom_px_per_m), Color(0.24, 0.98, 0.54, 0.96))
+			if vis_rect.has_point(bcn2):
+				draw_circle(bcn2, maxf(2.2, 2.6 * zoom_px_per_m), Color(0.24, 0.98, 0.54, 0.96))
 
-		var p_sc := _world_to_screen(player_pos.x, player_pos.z)
-		if GameState.gps_active:
-			var g_sc := _world_to_screen(GameState.gps_target.x, GameState.gps_target.z)
-			draw_line(p_sc, g_sc, Color(1.0, 0.86, 0.24, 0.88), 2.2, true)
-			draw_arc(g_sc, 10.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.28), 2.2, true)
-
-		# 4. Live Fleet & Whale Moving Markers
-		var hq179_sc := _world_to_screen(hq179_pos.x, hq179_pos.y)
-		if Rect2(Vector2(-32, -32), size + Vector2(64, 64)).has_point(hq179_sc):
-			draw_arc(hq179_sc, 13.0, 0.0, TAU, 24, Color(1.0, 0.88, 0.36, 0.52), 1.4, true)
-		var live_units := [
-			["Kỳ Hạm HQ-179", hq179_pos, Color(1.0, 0.88, 0.36), "ship"],
-			["Kilo 636", GameState.sub_pos, Color(0.32, 0.94, 1.0), "submarine"],
-			["Tàu CSB 8002", csb_pos, Color(1.0, 0.58, 0.24), "csb"],
-			["HQ-377", snap.get("hq377_pos", Vector2(166.5, 52.0)), Color(0.45, 1.0, 0.65), "ship"],
-			["HQ-378", snap.get("hq378_pos", Vector2(201.5, 52.0)), Color(0.45, 1.0, 0.65), "ship"],
-			["HQ-375 (Ụ nổi)", snap.get("hq375_pos", Vector2(303.0, 58.0)), Color(1.0, 0.88, 0.42), "ship"],
-			["HQ-571", snap.get("hq561_pos", Vector2(-66, 760)), Color(1.0, 0.68, 0.34), "ship"],
-			["Cá Voi", Vector2(GameState.whale_world_pos.x, GameState.whale_world_pos.z), Color(0.54, 0.84, 1.0), "fish"],
-		]
-		if bool(snap.get("ka27pl_airborne", false)):
-			var kp_v: Variant = snap.get("ka27pl_pos", Vector3(hq179_pos.x, 5.44, hq179_pos.y))
-			var kp2 := Vector2((kp_v as Vector3).x, (kp_v as Vector3).z) if kp_v is Vector3 else (kp_v as Vector2 if kp_v is Vector2 else hq179_pos)
-			live_units.append(["Ka-27PL ASW", kp2, Color(0.42, 0.98, 0.88), "helicopter"])
-		if bool(snap.get("csb_heli_airborne", false)):
-			var hp_v: Variant = snap.get("csb_heli_pos", Vector3(csb_pos.x, 4.65, csb_pos.y))
-			var hp2 := Vector2((hp_v as Vector3).x, (hp_v as Vector3).z) if hp_v is Vector3 else (hp_v as Vector2 if hp_v is Vector2 else csb_pos)
-			live_units.append(["SAR 8002", hp2, Color(1.0, 0.90, 0.34), "helicopter"])
-		var dk1_hp_v: Variant = snap.get("dk1_heli_pos", Vector3(156.0, 2.66, -266.0))
-		var dk1_hp2 := Vector2((dk1_hp_v as Vector3).x, (dk1_hp_v as Vector3).z) if dk1_hp_v is Vector3 else (dk1_hp_v as Vector2 if dk1_hp_v is Vector2 else Vector2(156.0, -266.0))
-		var dk1_airborne := bool(snap.get("dk1_heli_airborne", false))
-		var dk1_dest_id := str(snap.get("dk1_heli_dest_id", ""))
-		if dk1_dest_id.is_empty():
-			var dk1_st_lbl := str(snap.get("dk1_heli_status", ""))
-			dk1_dest_id = "oil_rig" if (dk1_st_lbl.contains("ĐẠI HÙNG") or dk1_st_lbl.contains("Giàn")) else "dk1"
-		var dk1_to_rig := (dk1_dest_id == "oil_rig")
-		var dk1_heli_col := Color(0.36, 0.96, 1.0) if dk1_airborne else Color(0.66, 0.86, 1.0)
-		if dk1_airborne:
-			var pad_a := _world_to_screen(156.0, -266.0)
-			var pad_b := _world_to_screen(220.0, 2600.0) if dk1_to_rig else _world_to_screen(1555.0, 1315.0)
-			draw_line(pad_a, pad_b, Color(1.0, 0.72, 0.28, 0.42) if dk1_to_rig else Color(0.36, 0.92, 1.0, 0.34), 1.4, true)
-			var dk1_sc := _world_to_screen(dk1_hp2.x, dk1_hp2.y)
-			if Rect2(Vector2(-24, -24), size + Vector2(48, 48)).has_point(dk1_sc):
-				draw_arc(dk1_sc, 11.0, 0.0, TAU, 20, Color(1.0, 0.88, 0.36, 0.85), 1.6, true)
-		live_units.append(["VN-8618 GIÀN" if dk1_to_rig else "VN-8618 DK1", dk1_hp2, dk1_heli_col, "helicopter"])
-		if bool(snap.get("c295m_airborne", false)):
-			var c295m_v: Variant = snap.get("c295m_pos", Vector3(90.0, 2.585, -296.0))
-			var c295m_p2 := Vector2((c295m_v as Vector3).x, (c295m_v as Vector3).z) if c295m_v is Vector3 else Vector2(90.0, -296.0)
-			live_units.append(["C295-8901", c295m_p2, Color(0.46, 0.94, 1.0), "plane"])
-		if bool(snap.get("c295_aewc_airborne", false)):
-			var aewc_v: Variant = snap.get("c295_aewc_pos", Vector3(142.0, 2.585, -296.0))
-			var aewc_p2 := Vector2((aewc_v as Vector3).x, (aewc_v as Vector3).z) if aewc_v is Vector3 else Vector2(142.0, -296.0)
-			if bool(snap.get("c295_aewc_on_station", false)):
-				var aewc_sc := _world_to_screen(aewc_p2.x, aewc_p2.y)
-				if Rect2(Vector2(-32, -32), size + Vector2(64, 64)).has_point(aewc_sc):
-					draw_arc(aewc_sc, 16.0, 0.0, TAU, 24, Color(0.32, 0.98, 0.74, 0.72), 1.5, true)
-			live_units.append(["AEWC-8904", aewc_p2, Color(0.36, 0.98, 0.76), "radar"])
-		for u in live_units:
-			var up: Vector2 = u[1]
-			var sp := _world_to_screen(up.x, up.y)
-			if Rect2(Vector2(-20, -20), size + Vector2(40, 40)).has_point(sp):
-				var ucol: Color = u[2]
-				draw_circle(sp, 7.5, Color(0.02, 0.08, 0.16, 0.88))
-				draw_arc(sp, 7.5, 0.0, TAU, 16, ucol, 1.2, true)
-				if UIIcons != null:
-					draw_texture_rect(UIIcons.get_white_icon(str(u[3])), Rect2(sp - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false, ucol)
+		# 3. Six Offshore Satellite Islands + DK1/15 + Dai Hung-TS / SPM / FSO
+		for ispec in SAT_ISLANDS_SPEC:
+			var ic: Vector2 = ispec["center"] as Vector2
+			if bool(ispec["lagoon"]):
+				# Dao Da Tay coral lagoon 159x113 m
+				_draw_island_ellipse(ic, 159.0, 113.0, Color(0.16, 0.78, 0.76, 0.38), Color(0.28, 0.90, 0.88, 0.56), 9.5)
+			_draw_island_ellipse(ic, float(ispec["rx"]), float(ispec["rz"]), ispec["fill"] as Color, ispec["out"] as Color, float(ispec["min_rx"]))
+			if bool(ispec["peak"]):
+				# Dao Da Lon firing range ridge peak
+				_draw_island_ellipse(Vector2(2868.0, -2465.0), 92.0, 62.0, Color(0.50, 0.44, 0.30, 0.72), Color(1.0, 0.74, 0.40, 0.65), 4.5)
+			var isc := _world_to_screen(ic.x, ic.y)
+			if vis_rect.has_point(isc):
+				if bool(ispec["lighthouse"]):
+					var lh_tex := _get_cached_icon("lighthouse")
+					if lh_tex != null:
+						draw_texture_rect(lh_tex, Rect2(isc - Vector2(6.0, 6.0), Vector2(12.0, 12.0)), false, Color(1.0, 0.92, 0.42))
 				if font != null:
-					draw_string(font, sp + Vector2(10.0, 4.0), str(u[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ucol)
+					var rx_off := maxf(float(ispec["min_rx"]), float(ispec["rx"]) * zoom_px_per_m) + 5.0
+					_try_draw_label(font, isc + Vector2(rx_off, 4.0), str(ispec["name"]), 11, Color(0.92, 0.98, 0.94))
 
-		# 4B. Live 6 Offshore Fishing Boats (4 Day Deep-Sea + 2 Night Squid Boats via group "fishing_lock_and_town")
-		if _fishing_town_ref == null or not is_instance_valid(_fishing_town_ref):
-			var tree := get_tree()
-			if tree != null:
-				_fishing_town_ref = tree.get_first_node_in_group("fishing_lock_and_town")
-		if _fishing_town_ref != null and _fishing_town_ref.has_method("get_fishing_boats_telemetry"):
-			var boats_v: Variant = _fishing_town_ref.call("get_fishing_boats_telemetry")
-			if boats_v is Array:
-				var vis_rect := Rect2(Vector2(-24.0, -24.0), size + Vector2(48.0, 48.0))
-				for b_item in (boats_v as Array):
-					if not (b_item is Dictionary):
-						continue
-					var bd := b_item as Dictionary
-					var bpos_v: Variant = bd.get("pos", Vector3.ZERO)
-					var bp3: Vector3 = bpos_v as Vector3 if bpos_v is Vector3 else Vector3.ZERO
-					var bsp := _world_to_screen(bp3.x, bp3.z)
-					if not vis_rect.has_point(bsp):
-						continue
-					var bname := str(bd.get("name", ""))
-					var is_squid := bool(bd.get("is_night_squid", false))
-					var at_sea := bool(bd.get("at_sea", false))
-					var lights_on := bool(bd.get("lights_on", false))
-					var lbl_col := Color(0.42, 0.92, 0.98)
-					if is_squid and lights_on:
-						# Warm glowing yellow-green marker for active night squid-jigging boats!
-						draw_circle(bsp, 10.5, Color(0.82, 1.0, 0.28, 0.24))
-						draw_circle(bsp, 6.8, Color(0.86, 1.0, 0.36, 0.52))
-						draw_circle(bsp, 3.8, Color(0.95, 1.0, 0.58, 1.0))
-						draw_arc(bsp, 6.8, 0.0, TAU, 16, Color(0.86, 1.0, 0.38, 0.96), 1.3, true)
-						lbl_col = Color(0.88, 1.0, 0.42)
-					else:
-						var bcol := Color(0.76, 0.90, 0.44) if is_squid else (Color(0.38, 0.92, 0.98) if at_sea else Color(0.96, 0.78, 0.36))
-						lbl_col = bcol
-						draw_circle(bsp, 5.8, Color(0.02, 0.08, 0.16, 0.88))
-						draw_arc(bsp, 5.8, 0.0, TAU, 14, bcol, 1.2, true)
-						if UIIcons != null:
-							draw_texture_rect(UIIcons.get_white_icon("boat"), Rect2(bsp - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), false, bcol)
-					var show_boat_lbl := (at_sea and zoom_px_per_m >= 0.032) or (not at_sea and zoom_px_per_m >= 0.32)
-					if font != null and show_boat_lbl and not bname.is_empty():
-						draw_string(font, bsp + Vector2(9.0, 4.0), bname, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, lbl_col)
+		# DK1/15 Offshore Rig with Helipad H
+		var dk1_sc := _world_to_screen(1555.0, 1315.0)
+		if vis_rect.has_point(dk1_sc):
+			_draw_helipad_h(Vector2(1555.0, 1315.0), 16.0, Color(1.0, 0.78, 0.24, 0.95))
+			if font != null:
+				_try_draw_label(font, dk1_sc + Vector2(12.0, 4.0), "Nhà Giàn DK1/15", 11, Color(1.0, 0.84, 0.36))
 
-		# 4C. Live-Fire Exercise Active Tactical Targets (Triangle=AIR, Diamond=SEA, Crosshair Square=SHORE)
-		_draw_exercise_targets(ex_bda, font)
-
-		# 4D. Active KamAZ-65224 Logistics Hauling Route Overlay (if hauling mission active)
-		if IslandCommandManager != null and IslandCommandManager.has_method("get_active_logistics_mission"):
-			var log_m: Dictionary = IslandCommandManager.get_active_logistics_mission()
-			if not log_m.is_empty():
-				var l_tgt_v: Variant = log_m.get("target_pos")
-				if l_tgt_v is Vector3:
-					var l_tgt: Vector3 = l_tgt_v as Vector3
-					var kamaz_node := _get_live_kamaz()
-					var k_pos := kamaz_node.global_position if (kamaz_node != null and kamaz_node.global_position.is_finite()) else Vector3(225.65, 2.66, -214.20)
-					var k_sc := _world_to_screen(k_pos.x, k_pos.z)
-					var t_sc := _world_to_screen(l_tgt.x, l_tgt.z)
-					var route_col := Color(1.0, 0.82, 0.28, 0.90)
-					_draw_dashed_line(k_sc, t_sc, route_col, 2.0, 7.0, 5.0)
-					draw_arc(t_sc, 11.0, 0.0, TAU, 20, route_col, 2.0, true)
-
-		# 4E. Offshore Oil & Gas Complex (Subsea Pipeline, 500m Rig Safety Ring, Live Gas Flare Dot & PSV Vessel)
+		# Offshore Oil & Gas Complex (Dai Hung-TS, SPM, FSO, subsea pipeline, 500m ring, live flare)
 		var rig_sc := _world_to_screen(220.0, 2620.0)
 		var spm_sc := _world_to_screen(475.0, 2690.0)
 		var fso_sc := _world_to_screen(550.0, 2710.0)
-		var vis_oil_rect := Rect2(Vector2(-48.0, -48.0), size + Vector2(96.0, 96.0))
-		if vis_oil_rect.has_point(rig_sc) or vis_oil_rect.has_point(fso_sc):
-			_draw_dashed_line(rig_sc, spm_sc, Color(1.0, 0.68, 0.24, 0.68), 1.6, 6.0, 4.0)
-			_draw_dashed_line(spm_sc, fso_sc, Color(0.46, 0.88, 1.0, 0.68), 1.6, 5.0, 4.0)
-			if vis_oil_rect.has_point(spm_sc):
-				draw_circle(spm_sc, 3.2, Color(1.0, 0.84, 0.26, 0.92))
+		var oil_vis := Rect2(Vector2(-48.0, -48.0), size + Vector2(96.0, 96.0))
+		if oil_vis.has_point(rig_sc) or oil_vis.has_point(fso_sc):
+			_draw_dashed_line(rig_sc, spm_sc, Color(1.0, 0.68, 0.24, 0.72), 1.6, 6.0, 4.0)
+			_draw_dashed_line(spm_sc, fso_sc, Color(0.46, 0.88, 1.0, 0.72), 1.6, 5.0, 4.0)
+			if oil_vis.has_point(spm_sc):
+				draw_circle(spm_sc, 3.4, Color(1.0, 0.84, 0.26, 0.95))
 			var safety_r := 500.0 * zoom_px_per_m
-			if safety_r >= 10.0 and vis_oil_rect.has_point(rig_sc):
-				_draw_dashed_circle(rig_sc, safety_r, Color(1.0, 0.56, 0.22, 0.36), 1.2, 24)
-			# Live Gas Flare status dot at SE Flare Boom tip
-			var oil_mgr := get_node_or_null("/root/OilGasManager")
+			if safety_r >= 10.0 and oil_vis.has_point(rig_sc):
+				_draw_dashed_circle(rig_sc, safety_r, Color(1.0, 0.56, 0.22, 0.38), 1.2, 24)
+			if oil_vis.has_point(rig_sc):
+				var rsq := Rect2(rig_sc - Vector2(6.5, 6.5), Vector2(13.0, 13.0))
+				draw_rect(rsq, Color(0.92, 0.48, 0.16, 0.92))
+				draw_rect(rsq, Color(1.0, 0.88, 0.42, 0.96), false, 1.5)
+				if font != null:
+					_try_draw_label(font, rig_sc + Vector2(12.0, 4.0), "Giàn ĐẠI HÙNG-TS", 11, Color(1.0, 0.72, 0.34))
+			if oil_vis.has_point(fso_sc):
+				var fsq := Rect2(fso_sc - Vector2(7.0, 3.5), Vector2(14.0, 7.0))
+				draw_rect(fsq, Color(0.88, 0.62, 0.24, 0.92))
+				draw_rect(fsq, Color(1.0, 0.90, 0.56, 0.94), false, 1.2)
+				if font != null:
+					_try_draw_label(font, fso_sc + Vector2(11.0, 4.0), "FSO Trường Sa-01", 10, Color(0.98, 0.78, 0.42))
+			var oil_mgr := _get_oil_mgr()
 			var flare_lit_now := true
 			var blowout_now := false
 			var esd_now := false
@@ -944,121 +2168,276 @@ class ArchipelagoMapCanvas extends Control:
 				blowout_now = bool(oil_mgr.get("blowout_alert_active"))
 				flare_lit_now = bool(oil_mgr.get("flare_lit")) and not esd_now
 			var flare_sc := _world_to_screen(258.0, 2646.0) if zoom_px_per_m >= 0.24 else (rig_sc + Vector2(9.5, -8.5))
-			if vis_oil_rect.has_point(flare_sc):
+			if oil_vis.has_point(flare_sc):
 				if blowout_now:
-					draw_circle(flare_sc, 8.5, Color(1.0, 0.22, 0.14, 0.32))
+					draw_circle(flare_sc, 8.5, Color(1.0, 0.22, 0.14, 0.34))
 					draw_circle(flare_sc, 4.5, Color(1.0, 0.34, 0.18, 0.98))
-					draw_arc(flare_sc, 8.5, 0.0, TAU, 16, Color(1.0, 0.44, 0.24, 0.92), 1.4, true)
 				elif flare_lit_now:
 					draw_circle(flare_sc, 6.2, Color(1.0, 0.62, 0.14, 0.28))
 					draw_circle(flare_sc, 3.2, Color(1.0, 0.78, 0.24, 0.98))
 				else:
 					draw_circle(flare_sc, 3.2, Color(0.38, 0.46, 0.54, 0.92))
-					draw_arc(flare_sc, 3.8, 0.0, TAU, 12, Color(0.95, 0.36, 0.30, 0.85) if esd_now else Color(0.62, 0.72, 0.80, 0.78), 1.1, true)
 
-		# Live PSV Supply Vessel ("PSV Trường Sa-09") marker via group "psv_supply_vessel"
-		var psv_node := _get_live_psv()
-		var psv_wpos := Vector3(391.5, 0.0, 72.0)
-		var psv_lbl := "PSV-09"
-		var psv_underway := false
-		if psv_node != null and psv_node.has_method("get_world_pos"):
-			var pv: Variant = psv_node.call("get_world_pos")
-			if pv is Vector3 and (pv as Vector3).is_finite():
-				psv_wpos = pv as Vector3
-			if psv_node.has_method("get_status_label"):
-				var st_s := str(psv_node.call("get_status_label"))
-				psv_underway = (not st_s.contains("Neo Bến"))
-		var psv_sc := _world_to_screen(psv_wpos.x, psv_wpos.z)
-		if psv_underway:
-			_draw_dashed_line(psv_sc, rig_sc, Color(1.0, 0.68, 0.26, 0.42), 1.4, 6.0, 5.0)
-		if Rect2(Vector2(-24.0, -24.0), size + Vector2(48.0, 48.0)).has_point(psv_sc):
-			var psv_col := Color(1.0, 0.66, 0.24)
-			draw_circle(psv_sc, 7.2, Color(0.02, 0.08, 0.16, 0.90))
-			draw_arc(psv_sc, 7.2, 0.0, TAU, 16, psv_col, 1.4, true)
-			if UIIcons != null:
-				draw_texture_rect(UIIcons.get_white_icon("ship"), Rect2(psv_sc - Vector2(5.5, 5.5), Vector2(11.0, 11.0)), false, psv_col)
-			if font != null:
-				draw_string(font, psv_sc + Vector2(10.0, 4.0), psv_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, psv_col)
+		# 4. Snapshot + C4ISR Radar Rings + Exercise Zone + Routes
+		var snap: Dictionary = IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+		var hq179_pos := _to_xz(snap.get("hq179_pos"), Vector2(433.0, 65.0))
+		var csb_pos := _to_xz(snap.get("csb8002_pos"), Vector2(236.5, 58.0))
+		var kilo_pos := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(68.0, 16.5))
+		var cq01_pos := _to_xz(snap.get("cq01_pos"), GameState.aux_pos if GameState != null else Vector2(106.0, -17.6))
 
-		# 4F. Active C4ISR Oil Rig Intruder Track ("BOGEY-RIG") - Pulsing Red Warning Diamond
-		var c4isr_tracks_v: Variant = snap.get("c4isr_tracks", null)
-		if not (c4isr_tracks_v is Array):
-			var c4_tree := get_tree()
-			if c4_tree != null:
-				var c4_net := c4_tree.get_first_node_in_group("airspace_c4isr_network")
-				if c4_net != null and is_instance_valid(c4_net) and c4_net.has_method("get_active_tracks"):
-					c4isr_tracks_v = c4_net.call("get_active_tracks")
-		if c4isr_tracks_v is Array:
-			var bogey_vis_rect := Rect2(Vector2(-36.0, -36.0), size + Vector2(72.0, 72.0))
-			var pulse := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.008)
-			for tr_v in (c4isr_tracks_v as Array):
-				if not (tr_v is Dictionary):
-					continue
-				var tr := tr_v as Dictionary
-				if not bool(tr.get("active", true)):
-					continue
-				var tr_type := str(tr.get("type", tr.get("ttype", "")))
-				if tr_type != "BOGEY-RIG":
-					continue
-				var tr_pos_v: Variant = tr.get("pos", Vector3.ZERO)
-				var tr_xz := Vector2((tr_pos_v as Vector3).x, (tr_pos_v as Vector3).z) if tr_pos_v is Vector3 else (tr_pos_v as Vector2 if tr_pos_v is Vector2 else Vector2.ZERO)
-				var tr_sc := _world_to_screen(tr_xz.x, tr_xz.y)
-				if not bogey_vis_rect.has_point(tr_sc):
-					continue
-				var outer_r := 11.5 + pulse * 4.5
-				var outer_pts := PackedVector2Array([
-					tr_sc + Vector2(0.0, -outer_r),
-					tr_sc + Vector2(outer_r, 0.0),
-					tr_sc + Vector2(0.0, outer_r),
-					tr_sc + Vector2(-outer_r, 0.0),
-					tr_sc + Vector2(0.0, -outer_r),
-				])
-				draw_polyline(outer_pts, Color(1.0, 0.24, 0.18, 0.42 + 0.48 * pulse), 1.8, true)
-				var inner_r := 8.0
-				var inner_pts := PackedVector2Array([
-					tr_sc + Vector2(0.0, -inner_r),
-					tr_sc + Vector2(inner_r, 0.0),
-					tr_sc + Vector2(0.0, inner_r),
-					tr_sc + Vector2(-inner_r, 0.0),
-				])
-				draw_colored_polygon(inner_pts, Color(0.95, 0.14, 0.12, 0.88))
-				var inner_outline := PackedVector2Array([
-					inner_pts[0], inner_pts[1], inner_pts[2], inner_pts[3], inner_pts[0],
-				])
-				draw_polyline(inner_outline, Color(1.0, 0.88, 0.36, 0.96), 1.6, true)
-				if font != null:
-					draw_string(font, tr_sc + Vector2(12.0, 4.0), "BOGEY-RIG", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.34, 0.26, 0.98))
+		if layer_c4isr_radar:
+			var isl_sc := _world_to_screen(0.0, -240.0)
+			_draw_dashed_circle(isl_sc, 2250.0 * zoom_px_per_m, Color(0.28, 0.88, 1.0, 0.46), 1.4, 48)
+			_draw_dashed_circle(isl_sc, 3100.0 * zoom_px_per_m, Color(0.24, 0.74, 0.96, 0.30), 1.2, 56)
+			_draw_dashed_circle(_world_to_screen(hq179_pos.x, hq179_pos.y), 3600.0 * zoom_px_per_m, Color(1.0, 0.86, 0.34, 0.36), 1.3, 56)
+			if bool(snap.get("c295_aewc_airborne", false)):
+				var aewc_xz := _to_xz(snap.get("c295_aewc_pos"), Vector2(142.0, -296.0))
+				_draw_dashed_circle(_world_to_screen(aewc_xz.x, aewc_xz.y), 4500.0 * zoom_px_per_m, Color(0.28, 0.98, 0.72, 0.42), 1.4, 64)
 
-		# 5. Landmark POIs (Vector UIIcons + clean labels; live tracking for CommanderJeep UAZ-469 & KamAZ-65224!)
-		for poi in MAP_POIS:
-			var pid := str(poi["id"])
-			var wp := _get_poi_live_pos(poi)
-			var sp := _world_to_screen(wp.x, wp.z)
-			if not Rect2(Vector2(-30, -30), size + Vector2(60, 60)).has_point(sp):
+		var ex_bda: Dictionary = {}
+		var ex_dir := _get_exercise_dir()
+		if ex_dir != null and ex_dir.has_method("get_bda_snapshot"):
+			var bda_v: Variant = ex_dir.call("get_bda_snapshot")
+			if bda_v is Dictionary:
+				ex_bda = bda_v as Dictionary
+		if layer_c4isr_radar or bool(ex_bda.get("active", false)):
+			_draw_exercise_zone(ex_bda, font)
+
+		_draw_fleet_routes(snap, hq179_pos, csb_pos, kilo_pos, font)
+
+		# Selected safe-route preview (yellow dashed line via OceanPhysics.build_safe_marine_route, zero-alloc)
+		if preview_route_world.size() >= 2:
+			_draw_packed_route(preview_route_world[0], preview_route_world, Color(1.0, 0.90, 0.28, 0.94), 8.0, 5.0, 1)
+
+		# Active Personal GPS Pin line + reticle
+		var p_sc := _world_to_screen(player_pos.x, player_pos.z)
+		if GameState != null and GameState.gps_active:
+			var g_sc := _world_to_screen(GameState.gps_target.x, GameState.gps_target.z)
+			_draw_dashed_line(p_sc, g_sc, Color(1.0, 0.88, 0.26, 0.82), 1.8, 7.0, 4.0)
+			draw_arc(g_sc, 10.5, 0.0, TAU, 24, Color(1.0, 0.90, 0.28, 0.96), 2.1, true)
+			draw_circle(g_sc, 3.2, Color(1.0, 0.94, 0.42))
+
+		# Active KamAZ-65224 Logistics Hauling Route Overlay
+		if layer_island_pois and IslandCommandManager != null and IslandCommandManager.has_method("get_active_logistics_mission"):
+			var log_m: Dictionary = IslandCommandManager.get_active_logistics_mission()
+			if not log_m.is_empty():
+				var l_tgt_v: Variant = log_m.get("target_pos")
+				if l_tgt_v is Vector3:
+					var l_tgt := l_tgt_v as Vector3
+					var kamaz_node := _get_live_kamaz()
+					var k_pos := kamaz_node.global_position if (kamaz_node != null and kamaz_node.global_position.is_finite()) else Vector3(225.65, 2.66, -214.20)
+					_draw_dashed_line(_world_to_screen(k_pos.x, k_pos.z), _world_to_screen(l_tgt.x, l_tgt.z), Color(1.0, 0.82, 0.28, 0.86), 1.8, 7.0, 5.0)
+
+		# 5. Truong Sa Island POIs with Strict Zoom LOD + Collision Declutter
+		if zoom_px_per_m < 0.08:
+			# Archipelago Zoom: hide all 28 small Truong Sa POIs; show ONE crisp island title!
+			var ts_lbl_sc := _world_to_screen(0.0, -395.0)
+			_try_draw_label(font, ts_lbl_sc + Vector2(-58.0, -4.0), "ĐẢO TRƯỜNG SA LỚN", 12, Color(1.0, 0.94, 0.56), true)
+		elif layer_island_pois:
+			var is_regional := (zoom_px_per_m < 0.28)
+			var sel_id := str(selected_entity.get("id", ""))
+			for poi in MAP_POIS:
+				var pid := str(poi["id"])
+				if OFFSHORE_POI_IDS.has(pid):
+					continue
+				if is_regional and not MAJOR_REGIONAL_POI_LABELS.has(pid):
+					continue
+				var wp := _get_poi_live_pos(poi)
+				var sp := _world_to_screen(wp.x, wp.z)
+				if not vis_rect.has_point(sp):
+					continue
+				var is_sel := (sel_id == pid and str(selected_entity.get("kind", "")) == "poi")
+				var pcol: Color = poi["col"] as Color
+				var rad := 8.5 if is_sel else (6.8 if is_regional else 6.2)
+				draw_circle(sp, rad, Color(0.02, 0.08, 0.16, 0.88))
+				draw_arc(sp, rad, 0.0, TAU, 16, pcol, 1.4 if is_sel else 1.1, true)
+				var tex := _get_cached_icon(str(poi["icon"]))
+				if tex != null:
+					var isz := 13.0 if is_sel else 10.5
+					draw_texture_rect(tex, Rect2(sp - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)), false, pcol)
+				if is_sel:
+					draw_arc(sp, 12.5, 0.0, TAU, 22, Color(1.0, 0.95, 0.45), 2.0, true)
+				# Suppress redundant pier labels when a live ship is berthed right there!
+				var skip_dup := (
+					(pid == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 48.0)
+					or (pid == "hq179_pier" and hq179_pos.distance_to(Vector2(wp.x, wp.z)) < 48.0)
+					or (pid == "pier" and kilo_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0 and not is_regional)
+					or (pid == "cq" and cq01_pos.distance_to(Vector2(wp.x, wp.z)) < 32.0)
+				)
+				if not skip_dup:
+					var lbl_txt := str(MAJOR_REGIONAL_POI_LABELS[pid]) if is_regional else str(poi["name"])
+					_try_draw_label(font, sp + Vector2(rad + 4.0, 4.0), lbl_txt, 11, Color(0.93, 0.97, 1.0, 0.92), is_sel)
+
+		# 6. Live Surface & Subsurface Fleet + Oriented Hulls + 60s COG/SOG Vectors (zero-alloc scratch dict)
+		var active_vid := str(active_vessel_info.get("id", ""))
+		var sel_uid := str(selected_entity.get("id", ""))
+		var sel_kind := str(selected_entity.get("kind", ""))
+
+		for vid in FLEET_BASE_DRAW_IDS:
+			if not layer_navy_ships and vid != active_vid:
 				continue
-			var is_sel := (not selected_poi.is_empty() and str(selected_poi.get("name", "")) == str(poi["name"]))
-			var pcol: Color = poi["col"]
-			var rad := 9.0 if is_sel else 7.5
-			draw_circle(sp, rad, Color(0.02, 0.08, 0.16, 0.90))
-			draw_arc(sp, rad, 0.0, TAU, 18, pcol, 1.4 if is_sel else 1.1, true)
-			if pid == "jeep" or pid == "kamaz":
-				draw_arc(sp, rad + 3.0, 0.0, TAU, 18, Color(pcol.r, pcol.g, pcol.b, 0.55), 1.3, true)
-			if UIIcons != null:
-				var isz := 14.0 if is_sel else 12.0
-				draw_texture_rect(UIIcons.get_white_icon(str(poi["icon"])), Rect2(sp - Vector2(isz * 0.5, isz * 0.5), Vector2(isz, isz)), false, pcol)
-			if is_sel:
-				draw_arc(sp, 13.0, 0.0, TAU, 24, Color(1.0, 0.95, 0.45), 2.2, true)
-			var skip_dup_ship_lbl := (
-				(pid == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
-				or (pid == "hq179_pier" and hq179_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0)
-			)
-			if font != null and not skip_dup_ship_lbl and (zoom_px_per_m > 0.22 or not bool(poi["tp"]) or ARCHIPELAGO_LABEL_IDS.has(pid)):
-				draw_string(font, sp + Vector2(11.0, 4.0), str(poi["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.98, 1.0, 0.94))
+			if not _fill_live_unit_record(vid, snap, _unit_rec_scratch):
+				continue
+			var p3: Vector3 = _unit_rec_scratch["pos"] as Vector3
+			var xz := Vector2(p3.x, p3.z)
+			var is_sel := (sel_kind == "vessel" and sel_uid == vid)
+			if vid == "psv09" and float(_unit_rec_scratch["knots"]) > 0.5:
+				_draw_dashed_line(_world_to_screen(xz.x, xz.y), rig_sc, Color(1.0, 0.68, 0.26, 0.36), 1.2, 6.0, 5.0)
+			_draw_oriented_hull(xz, float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["knots"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), is_sel, str(_unit_rec_scratch["short_name"]), font, vid == "kilo636")
 
-		# 6. Player Position Marker
-		draw_circle(p_sc, 6.5, Color(1.0, 0.98, 0.96))
-		draw_arc(p_sc, 9.5, 0.0, TAU, 20, Color(0.28, 0.94, 1.0), 2.2, true)
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.32, 0.80, 0.96, 0.65), false, 1.6)
+		if bool(snap.get("rhib_deployed", false)) and (layer_navy_ships or active_vid == "rhib"):
+			if _fill_live_unit_record("rhib", snap, _unit_rec_scratch):
+				var rp3: Vector3 = _unit_rec_scratch["pos"] as Vector3
+				_draw_oriented_hull(Vector2(rp3.x, rp3.z), float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["knots"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), sel_kind == "vessel" and sel_uid == "rhib", str(_unit_rec_scratch["short_name"]), font, false)
+		if bool(snap.get("hq179_boat_deployed", false)) and (layer_navy_ships or active_vid == "hq179_boat"):
+			if _fill_live_unit_record("hq179_boat", snap, _unit_rec_scratch):
+				var bp3: Vector3 = _unit_rec_scratch["pos"] as Vector3
+				_draw_oriented_hull(Vector2(bp3.x, bp3.z), float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["knots"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), sel_kind == "vessel" and sel_uid == "hq179_boat", str(_unit_rec_scratch["short_name"]), font, false)
+
+		# 6B. Live 6 Fishing Boats (layer_fishing)
+		if layer_fishing:
+			var ft := _get_fishing_town()
+			if ft != null and ft.has_method("get_fishing_boats_telemetry"):
+				var boats_v: Variant = ft.call("get_fishing_boats_telemetry")
+				if boats_v is Array:
+					for b_item in (boats_v as Array):
+						if not (b_item is Dictionary):
+							continue
+						var bd := b_item as Dictionary
+						var bp3: Vector3 = bd.get("pos", Vector3.ZERO) as Vector3
+						var bsp := _world_to_screen(bp3.x, bp3.z)
+						if not vis_rect.has_point(bsp):
+							continue
+						var bname := str(bd.get("name", ""))
+						var is_squid := bool(bd.get("is_night_squid", false))
+						var at_sea := bool(bd.get("at_sea", false))
+						var lights_on := bool(bd.get("lights_on", false))
+						var b_hdg := _estimate_heading("fish_" + bname, Vector2(bp3.x, bp3.z), 180.0)
+						var bcol := Color(0.88, 1.0, 0.40) if (is_squid and lights_on) else (Color(0.76, 0.90, 0.44) if is_squid else (Color(0.38, 0.92, 0.98) if at_sea else Color(0.96, 0.78, 0.36)))
+						if is_squid and lights_on:
+							draw_circle(bsp, 9.5, Color(0.84, 1.0, 0.30, 0.24))
+						var show_blbl := (at_sea and zoom_px_per_m >= 0.032) or (not at_sea and zoom_px_per_m >= 0.36)
+						_draw_oriented_hull(Vector2(bp3.x, bp3.z), b_hdg, 6.5 if at_sea else 0.0, bcol, 5.5, sel_kind == "fishing" and sel_uid == bname, bname if show_blbl else "", font, false)
+
+		# 7. Live Aviation & UAV-01 (layer_aviation, zero-alloc scratch dict)
+		if layer_aviation:
+			for aid in AIR_DRAW_IDS:
+				if not _fill_live_unit_record(aid, snap, _unit_rec_scratch):
+					continue
+				var p3: Vector3 = _unit_rec_scratch["pos"] as Vector3
+				var xz := Vector2(p3.x, p3.z)
+				var is_heli := bool(_unit_rec_scratch["is_heli"])
+				var airb := bool(_unit_rec_scratch["airborne"])
+				if aid == "dk1_heli" and airb:
+					var to_rig := str(snap.get("dk1_heli_dest_id", "")) == "oil_rig"
+					var dest_sc := _world_to_screen(220.0, 2600.0) if to_rig else _world_to_screen(1555.0, 1315.0)
+					_draw_dashed_line(_world_to_screen(156.0, -266.0), dest_sc, Color(1.0, 0.72, 0.28, 0.36) if to_rig else Color(0.36, 0.92, 1.0, 0.34), 1.3, 6.0, 5.0)
+				_draw_oriented_aircraft(xz, float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["knots"]), _unit_rec_scratch["col"] as Color, is_heli, airb, sel_kind == "aircraft" and sel_uid == aid, str(_unit_rec_scratch["short_name"]), font)
+
+		# 8. ALL C4ISR Intrusion & Air/Sea/Rig/Civil Tracks (layer_c4isr_radar) + Exercise Targets
+		if layer_c4isr_radar:
+			var c4isr_tracks_v: Variant = snap.get("c4isr_tracks", null)
+			if not (c4isr_tracks_v is Array):
+				var c4_net := _get_c4isr_net()
+				if c4_net != null and c4_net.has_method("get_active_tracks"):
+					c4isr_tracks_v = c4_net.call("get_active_tracks")
+			if c4isr_tracks_v is Array:
+				var pulse := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.008)
+				for tr_v in (c4isr_tracks_v as Array):
+					if not (tr_v is Dictionary):
+						continue
+					var tr := tr_v as Dictionary
+					if not bool(tr.get("active", true)) or not bool(tr.get("detected", true)):
+						continue
+					var tr_type := str(tr.get("type", tr.get("ttype", "BOGEY")))
+					var tr_xz := _to_xz(tr.get("pos", Vector3.ZERO), Vector2.ZERO)
+					var tr_sc := _world_to_screen(tr_xz.x, tr_xz.y)
+					if not vis_rect.has_point(tr_sc):
+						continue
+					var hdg_r := deg_to_rad(float(tr.get("heading_deg", 180.0)))
+					var fwd_t := Vector2(sin(hdg_r), -cos(hdg_r))
+					if tr_type == "BOGEY-AIR":
+						var r := 8.2
+						_tri_pts[0] = tr_sc + Vector2(0.0, -r)
+						_tri_pts[1] = tr_sc + Vector2(r * 0.92, r * 0.72)
+						_tri_pts[2] = tr_sc + Vector2(-r * 0.92, r * 0.72)
+						_tri_ring[0] = _tri_pts[0]
+						_tri_ring[1] = _tri_pts[1]
+						_tri_ring[2] = _tri_pts[2]
+						_tri_ring[3] = _tri_pts[0]
+						draw_arc(tr_sc, 10.5 + pulse * 3.5, 0.0, TAU, 16, Color(1.0, 0.24, 0.20, 0.45 + 0.45 * pulse), 1.5, true)
+						draw_colored_polygon(_tri_pts, Color(0.96, 0.16, 0.14, 0.92))
+						draw_polyline(_tri_ring, Color(1.0, 0.86, 0.44, 0.96), 1.4, true)
+						draw_line(tr_sc, tr_sc + fwd_t * 16.0, Color(1.0, 0.44, 0.34, 0.90), 1.4, true)
+						_try_draw_label(font, tr_sc + Vector2(12.0, 4.0), str(tr.get("id", "BOGEY-AIR")), 11, Color(1.0, 0.44, 0.36), true)
+					elif tr_type == "BOGEY-SEA" or tr_type == "BOGEY-RIG":
+						var outer_r := 11.0 + pulse * 4.0
+						_diamond_ring[0] = tr_sc + Vector2(0.0, -outer_r)
+						_diamond_ring[1] = tr_sc + Vector2(outer_r, 0.0)
+						_diamond_ring[2] = tr_sc + Vector2(0.0, outer_r)
+						_diamond_ring[3] = tr_sc + Vector2(-outer_r, 0.0)
+						_diamond_ring[4] = _diamond_ring[0]
+						draw_polyline(_diamond_ring, Color(1.0, 0.26, 0.18, 0.42 + 0.48 * pulse), 1.6, true)
+						var ir := 7.6
+						_diamond_pts[0] = tr_sc + Vector2(0.0, -ir)
+						_diamond_pts[1] = tr_sc + Vector2(ir, 0.0)
+						_diamond_pts[2] = tr_sc + Vector2(0.0, ir)
+						_diamond_pts[3] = tr_sc + Vector2(-ir, 0.0)
+						for k in range(4):
+							_diamond_ring[k] = _diamond_pts[k]
+						_diamond_ring[4] = _diamond_pts[0]
+						var bcol := Color(0.95, 0.14, 0.12, 0.90) if tr_type == "BOGEY-RIG" else Color(1.0, 0.42, 0.14, 0.90)
+						draw_colored_polygon(_diamond_pts, bcol)
+						draw_polyline(_diamond_ring, Color(1.0, 0.88, 0.36, 0.96), 1.4, true)
+						draw_line(tr_sc, tr_sc + fwd_t * 14.0, Color(1.0, 0.56, 0.34, 0.88), 1.3, true)
+						_try_draw_label(font, tr_sc + Vector2(12.0, 4.0), tr_type, 11, Color(1.0, 0.40, 0.30), true)
+					else:
+						# CIVIL-UNID or other C4ISR track
+						var sq := Rect2(tr_sc - Vector2(6.0, 6.0), Vector2(12.0, 12.0))
+						draw_rect(sq, Color(0.18, 0.62, 0.84, 0.84))
+						draw_rect(sq, Color(0.98, 0.90, 0.44, 0.95), false, 1.5)
+						draw_line(tr_sc, tr_sc + fwd_t * 14.0, Color(0.76, 0.92, 1.0, 0.84), 1.2, true)
+						_try_draw_label(font, tr_sc + Vector2(10.0, 4.0), str(tr.get("callsign", tr_type)), 10, Color(0.84, 0.94, 1.0))
+
+		if layer_c4isr_radar or bool(ex_bda.get("active", false)):
+			_draw_exercise_targets(ex_bda, font)
+
+		# 9. Selected Custom Sea Point Reticle
+		if not selected_entity.is_empty() and str(selected_entity.get("kind", "")) == "sea":
+			var sp3: Vector3 = selected_entity["pos"] as Vector3
+			var sel_sc := _world_to_screen(sp3.x, sp3.z)
+			if vis_rect.has_point(sel_sc):
+				draw_arc(sel_sc, 10.5, 0.0, TAU, 20, Color(1.0, 0.92, 0.34, 0.96), 2.0, true)
+				_dash_pts.clear()
+				_dash_pts.append(sel_sc + Vector2(-14.0, 0.0))
+				_dash_pts.append(sel_sc + Vector2(-5.0, 0.0))
+				_dash_pts.append(sel_sc + Vector2(5.0, 0.0))
+				_dash_pts.append(sel_sc + Vector2(14.0, 0.0))
+				_dash_pts.append(sel_sc + Vector2(0.0, -14.0))
+				_dash_pts.append(sel_sc + Vector2(0.0, -5.0))
+				_dash_pts.append(sel_sc + Vector2(0.0, 5.0))
+				_dash_pts.append(sel_sc + Vector2(0.0, 14.0))
+				draw_multiline(_dash_pts, Color(1.0, 0.92, 0.34, 0.94), 1.6, true)
+
+		# 10. Live Player Yellow Heading Arrow (rotated by live player_yaw!)
+		if vis_rect.has_point(p_sc):
+			var p_fwd := Vector2(-sin(player_yaw), -cos(player_yaw))
+			var p_right := Vector2(-p_fwd.y, p_fwd.x)
+			draw_arc(p_sc, 12.5, 0.0, TAU, 22, Color(0.28, 0.94, 1.0, 0.55), 1.6, true)
+			_arrow_pts[0] = p_sc + p_fwd * 10.5
+			_arrow_pts[1] = p_sc + p_right * 6.8 - p_fwd * 6.2
+			_arrow_pts[2] = p_sc - p_fwd * 2.8
+			_arrow_pts[3] = p_sc - p_right * 6.8 - p_fwd * 6.2
+			for k in range(4):
+				_arrow_ring[k] = _arrow_pts[k]
+			_arrow_ring[4] = _arrow_pts[0]
+			draw_colored_polygon(_arrow_pts, Color(1.0, 0.92, 0.22, 0.98))
+			draw_polyline(_arrow_ring, Color(0.02, 0.06, 0.12, 0.98), 1.6, true)
+
+		# 11. Marine Ruler A <-> B Overlay + Bottom-Left Compass/Scale/Weather HUD + Frame Border
+		_draw_ruler_overlay(font)
+		_draw_compass_scale_weather(font)
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.28, 0.78, 0.94, 0.58), false, 1.4)
 
 
 var _safe_root: Control = null
@@ -1080,23 +2459,59 @@ var _living_ai_ref: Node = null
 var _fleet_cmd_ref: Node = null
 var _exercise_dir_ref: Node = null
 
-# Tab 0 Map refs
-var _tab_map_vb: VBoxContainer = null
+# Tab 0 ECDIS Map refs (Full-bleed canvas + 3 floating overlays)
+var _tab_map_root: Control = null
+var _map_canvas: ArchipelagoMapCanvas = null
+var _map_top_bar: PanelContainer = null
+var _map_top_sc: ScrollContainer = null
+var _map_top_hb: HBoxContainer = null
+var _btn_map_me: Button = null
 var _btn_map_isl: Button = null
+var _btn_map_mainland: Button = null
 var _btn_map_arch: Button = null
-var _btn_map_zin: Button = null
-var _btn_map_zout: Button = null
-var _lbl_map_hint: Label = null
-var _map_target_bar: HFlowContainer = null
+var _btn_map_dk1: Button = null
+var _btn_map_rig: Button = null
+var _map_focus_btns: Array[Button] = []
+var _map_preset_btns: Dictionary = {} # preset_id -> Button
+var _btn_map_layers: Button = null
+var _map_drawer_panel: PanelContainer = null
+var _map_drawer_sc: ScrollContainer = null
+var _map_drawer_vb: VBoxContainer = null
+var _btn_map_drawer_close: Button = null
+var _map_layer_btns: Dictionary = {} # layer_key -> Button
 var _map_target_btns: Dictionary = {} # mode_id -> Button
 var _btn_map_clear_route: Button = null
-var _map_tap_mode: String = "personal"
-var _map_canvas: ArchipelagoMapCanvas = null
+var _map_activity_btns: Dictionary = {} # vessel_id -> Button
+var _map_zoom_box: VBoxContainer = null
+var _btn_map_zin: Button = null
+var _btn_map_zout: Button = null
+var _map_hint_pill: PanelContainer = null
 var _lbl_map_sel: Label = null
-var _btn_map_pin: Button = null
-var _btn_map_clear_pin: Button = null
-var _btn_map_tp: Button = null
+var _map_hint_timer: float = 0.0
+var _map_action_card: PanelContainer = null
+var _ico_card_target: TextureRect = null
+var _lbl_card_title: Label = null
+var _badge_card_shallow: PanelContainer = null
+var _lbl_card_meta: Label = null
+var _btn_card_close: Button = null
+var _btn_card_pin: Button = null
+var _btn_card_sail: Button = null
+var _btn_card_clear_pin: Button = null
+var _btn_card_tp: Button = null
+var _btn_card_rth: Button = null
+var _btn_card_patrol: Button = null
+var _btn_card_board: Button = null
+var _btn_card_follow: Button = null
+var _map_card_btns: Array[Button] = []
+var _map_tap_mode: String = "personal"
 var _selected_poi: Dictionary = {}
+var _map_drawer_user_toggled: bool = false
+var _map_last_safe_w: float = 1280.0
+var _map_activity_accum: float = 0.0
+var _live_player_pos: Vector3 = Vector3(118.0, 2.95, -118.5)
+var _live_player_yaw: float = 0.0
+var _has_live_player_pos: bool = false
+var _active_vessel_info: Dictionary = {}
 
 # Tab 1 Command refs
 var _tab_cmd_root: Control = null
@@ -1278,6 +2693,14 @@ var _style_stock_bar_bg: StyleBoxFlat = null
 var _style_stock_bar_fill_ok: StyleBoxFlat = null
 var _style_stock_bar_fill_warn: StyleBoxFlat = null
 var _style_stock_bar_fill_low: StyleBoxFlat = null
+var _style_ecdis_bar: StyleBoxFlat = null
+var _style_ecdis_drawer: StyleBoxFlat = null
+var _style_ecdis_card: StyleBoxFlat = null
+var _style_ecdis_shallow_badge: StyleBoxFlat = null
+var _style_ecdis_btn: StyleBoxFlat = null
+var _style_ecdis_btn_active: StyleBoxFlat = null
+var _style_ecdis_btn_gold: StyleBoxFlat = null
+var _style_ecdis_btn_danger: StyleBoxFlat = null
 
 
 func _ready() -> void:
@@ -1360,7 +2783,15 @@ func _exit_tree() -> void:
 	_jeep_ref = null
 	_kamaz_ref = null
 	_living_ai_ref = null
+	_map_focus_btns.clear()
+	_map_preset_btns.clear()
+	_map_layer_btns.clear()
 	_map_target_btns.clear()
+	_map_activity_btns.clear()
+	_map_card_btns.clear()
+	_active_vessel_info.clear()
+	_selected_poi.clear()
+	_has_live_player_pos = false
 	_fc_formation_btns.clear()
 	_fc_roe_btns.clear()
 	_fc_depth_btns.clear()
@@ -1684,6 +3115,68 @@ func _init_styles() -> void:
 	_style_stock_bar_fill_low.bg_color = Color(0.96, 0.32, 0.26, 0.96)
 	_style_stock_bar_fill_low.set_corner_radius_all(3)
 
+	_style_ecdis_bar = StyleBoxFlat.new()
+	_style_ecdis_bar.bg_color = Color(0.02, 0.07, 0.14, 0.88)
+	_style_ecdis_bar.border_color = Color(0.32, 0.82, 0.96, 0.58)
+	_style_ecdis_bar.set_border_width_all(1)
+	_style_ecdis_bar.set_corner_radius_all(9)
+	_style_ecdis_bar.content_margin_left = 5.0
+	_style_ecdis_bar.content_margin_top = 3.0
+	_style_ecdis_bar.content_margin_right = 5.0
+	_style_ecdis_bar.content_margin_bottom = 3.0
+
+	_style_ecdis_drawer = StyleBoxFlat.new()
+	_style_ecdis_drawer.bg_color = Color(0.02, 0.07, 0.14, 0.90)
+	_style_ecdis_drawer.border_color = Color(0.32, 0.82, 0.96, 0.68)
+	_style_ecdis_drawer.set_border_width_all(1)
+	_style_ecdis_drawer.set_corner_radius_all(10)
+	_style_ecdis_drawer.content_margin_left = 8.0
+	_style_ecdis_drawer.content_margin_top = 6.0
+	_style_ecdis_drawer.content_margin_right = 8.0
+	_style_ecdis_drawer.content_margin_bottom = 6.0
+
+	_style_ecdis_card = StyleBoxFlat.new()
+	_style_ecdis_card.bg_color = Color(0.02, 0.08, 0.16, 0.92)
+	_style_ecdis_card.border_color = Color(0.38, 0.86, 0.98, 0.80)
+	_style_ecdis_card.set_border_width_all(2)
+	_style_ecdis_card.set_corner_radius_all(11)
+	_style_ecdis_card.content_margin_left = 10.0
+	_style_ecdis_card.content_margin_top = 6.0
+	_style_ecdis_card.content_margin_right = 10.0
+	_style_ecdis_card.content_margin_bottom = 6.0
+
+	_style_ecdis_shallow_badge = StyleBoxFlat.new()
+	_style_ecdis_shallow_badge.bg_color = Color(0.76, 0.12, 0.12, 0.96)
+	_style_ecdis_shallow_badge.border_color = Color(1.0, 0.72, 0.34, 0.96)
+	_style_ecdis_shallow_badge.set_border_width_all(1)
+	_style_ecdis_shallow_badge.set_corner_radius_all(5)
+	_style_ecdis_shallow_badge.content_margin_left = 6.0
+	_style_ecdis_shallow_badge.content_margin_top = 2.0
+	_style_ecdis_shallow_badge.content_margin_right = 6.0
+	_style_ecdis_shallow_badge.content_margin_bottom = 2.0
+
+	_style_ecdis_btn = StyleBoxFlat.new()
+	_style_ecdis_btn.bg_color = Color(0.05, 0.15, 0.27, 0.90)
+	_style_ecdis_btn.border_color = Color(0.32, 0.80, 0.96, 0.62)
+	_style_ecdis_btn.set_border_width_all(1)
+	_style_ecdis_btn.set_corner_radius_all(7)
+	_style_ecdis_btn.content_margin_left = 6.0
+	_style_ecdis_btn.content_margin_top = 3.0
+	_style_ecdis_btn.content_margin_right = 6.0
+	_style_ecdis_btn.content_margin_bottom = 3.0
+
+	_style_ecdis_btn_active = _style_ecdis_btn.duplicate() as StyleBoxFlat
+	_style_ecdis_btn_active.bg_color = Color(0.11, 0.36, 0.50, 0.96)
+	_style_ecdis_btn_active.border_color = Color(0.98, 0.84, 0.34, 0.96)
+
+	_style_ecdis_btn_gold = _style_ecdis_btn.duplicate() as StyleBoxFlat
+	_style_ecdis_btn_gold.bg_color = Color(0.24, 0.18, 0.04, 0.94)
+	_style_ecdis_btn_gold.border_color = Color(1.0, 0.86, 0.34, 0.96)
+
+	_style_ecdis_btn_danger = _style_ecdis_btn.duplicate() as StyleBoxFlat
+	_style_ecdis_btn_danger.bg_color = Color(0.40, 0.10, 0.12, 0.94)
+	_style_ecdis_btn_danger.border_color = Color(1.0, 0.46, 0.38, 0.96)
+
 
 func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color = Color(0.95, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	var b := Button.new()
@@ -1773,103 +3266,725 @@ func _build_tablet_ui() -> void:
 
 
 # ==============================================================================
-# TAB 0 — BẢN ĐỒ & GPS HẠM ĐỘI
+# TAB 0 - ECDIS HAI DO & GPS HAM DOI (FULL-BLEED + 3 FLOATING OVERLAYS)
 # ==============================================================================
 func _build_tab_map(parent: Control) -> Control:
-	_tab_map_vb = VBoxContainer.new()
-	_tab_map_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_tab_map_vb.add_theme_constant_override("separation", 6)
-	parent.add_child(_tab_map_vb)
+	_tab_map_root = Control.new()
+	_tab_map_root.name = "TabMapECDISRoot"
+	_tab_map_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_tab_map_root.clip_contents = true
+	parent.add_child(_tab_map_root)
 
-	var toolbar := HBoxContainer.new()
-	toolbar.add_theme_constant_override("separation", 6)
-	_tab_map_vb.add_child(toolbar)
-
-	_btn_map_isl = _make_btn("Đảo Trường Sa", Vector2(132, 42), null, Color(0.95, 0.99, 1.0), "island", Color(0.45, 0.96, 0.65))
-	_btn_map_isl.pressed.connect(func() -> void: _map_canvas.set_island_view())
-	toolbar.add_child(_btn_map_isl)
-
-	_btn_map_arch = _make_btn("Toàn Quần Đảo", Vector2(136, 42), null, Color(0.95, 0.99, 1.0), "swim", Color(0.45, 0.92, 1.0))
-	_btn_map_arch.pressed.connect(func() -> void: _map_canvas.set_archipelago_view())
-	toolbar.add_child(_btn_map_arch)
-
-	_btn_map_zin = _make_btn("+", Vector2(44, 42))
-	_btn_map_zin.pressed.connect(func() -> void: _map_canvas.zoom_by(1.35))
-	toolbar.add_child(_btn_map_zin)
-
-	_btn_map_zout = _make_btn("-", Vector2(44, 42))
-	_btn_map_zout.pressed.connect(func() -> void: _map_canvas.zoom_by(0.74))
-	toolbar.add_child(_btn_map_zout)
-
-	_lbl_map_hint = Label.new()
-	_lbl_map_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_lbl_map_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_lbl_map_hint.clip_text = true
-	_lbl_map_hint.add_theme_font_size_override("font_size", 12)
-	_lbl_map_hint.add_theme_color_override("font_color", Color(0.72, 0.90, 0.98))
-	_lbl_map_hint.text = "2 ngón thu phóng · Kéo di chuyển · Chọn mục tiêu chạm bên dưới để Ghim GPS hoặc Vẽ Tuyến Hạm Đội"
-	toolbar.add_child(_lbl_map_hint)
-
-	# Compact touch-friendly map-tap target selector bar right above ArchipelagoMapCanvas
-	_map_target_bar = HFlowContainer.new()
-	_map_target_bar.add_theme_constant_override("h_separation", 4)
-	_map_target_bar.add_theme_constant_override("v_separation", 4)
-	_tab_map_vb.add_child(_map_target_bar)
-
-	for td in MAP_TARGET_DEFS:
-		var mode_id := str(td["id"])
-		var b_tgt := _make_btn(str(td["label"]), Vector2(0, 38), _style_btn_compact, Color(0.95, 0.99, 1.0), str(td["icon"]), td["tint"] as Color)
-		b_tgt.add_theme_font_size_override("font_size", 12)
-		UIIcons.apply_button_icon(b_tgt, str(td["icon"]), 14, td["tint"] as Color)
-		b_tgt.add_theme_constant_override("h_separation", 4)
-		b_tgt.pressed.connect(func() -> void: _select_map_tap_mode(mode_id))
-		_map_target_bar.add_child(b_tgt)
-		_map_target_btns[mode_id] = b_tgt
-
-	_btn_map_clear_route = _make_btn("Xóa Tuyến", Vector2(0, 38), _style_btn_compact_danger, Color(1.0, 0.92, 0.90), "close", Color(1.0, 0.68, 0.62))
-	_btn_map_clear_route.add_theme_font_size_override("font_size", 12)
-	UIIcons.apply_button_icon(_btn_map_clear_route, "close", 13, Color(1.0, 0.68, 0.62))
-	_btn_map_clear_route.add_theme_constant_override("h_separation", 4)
-	_btn_map_clear_route.pressed.connect(_on_clear_map_routes)
-	_map_target_bar.add_child(_btn_map_clear_route)
-
+	# Full-bleed interactive ECDIS chart canvas
 	_map_canvas = ArchipelagoMapCanvas.new()
-	_map_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_map_canvas.poi_selected.connect(_on_map_poi_selected)
+	_map_canvas.name = "ArchipelagoMapCanvas"
+	_map_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_map_canvas.entity_selected.connect(_on_map_entity_selected)
 	_map_canvas.fleet_map_tapped.connect(_on_fleet_map_tapped)
-	_tab_map_vb.add_child(_map_canvas)
+	_map_canvas.ruler_updated.connect(_on_map_ruler_updated)
+	_map_canvas.follow_broken.connect(_sync_map_follow_buttons)
+	_tab_map_root.add_child(_map_canvas)
 
-	var foot := HBoxContainer.new()
-	foot.add_theme_constant_override("separation", 6)
-	_tab_map_vb.add_child(foot)
+	# ------------------------------------------------------------------
+	# (a) Top Floating Focus & Preset Bar (translucent alpha ~0.88)
+	# ------------------------------------------------------------------
+	_map_top_bar = PanelContainer.new()
+	_map_top_bar.name = "MapTopFloatingBar"
+	_map_top_bar.anchor_left = 0.0
+	_map_top_bar.anchor_right = 1.0
+	_map_top_bar.anchor_top = 0.0
+	_map_top_bar.anchor_bottom = 0.0
+	_map_top_bar.offset_left = 8.0
+	_map_top_bar.offset_top = 6.0
+	_map_top_bar.offset_right = -8.0
+	_map_top_bar.offset_bottom = 44.0
+	_map_top_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	_map_top_bar.add_theme_stylebox_override("panel", _style_ecdis_bar)
+	_tab_map_root.add_child(_map_top_bar)
+
+	var top_outer := HBoxContainer.new()
+	top_outer.add_theme_constant_override("separation", 4)
+	top_outer.mouse_filter = Control.MOUSE_FILTER_STOP
+	_map_top_bar.add_child(top_outer)
+
+	_map_top_sc = ScrollContainer.new()
+	_map_top_sc.name = "MapTopFocusScroll"
+	_map_top_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_top_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_map_top_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	_map_top_sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_map_top_sc.mouse_filter = Control.MOUSE_FILTER_PASS
+	top_outer.add_child(_map_top_sc)
+
+	_map_top_hb = HBoxContainer.new()
+	_map_top_hb.add_theme_constant_override("separation", 4)
+	_map_top_hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_map_top_hb.mouse_filter = Control.MOUSE_FILTER_PASS
+	_map_top_sc.add_child(_map_top_hb)
+
+	_map_focus_btns.clear()
+	_btn_map_me = _make_btn("Tôi", Vector2(0, 32), _style_ecdis_btn, Color(1.0, 0.94, 0.48), "gps", Color(1.0, 0.90, 0.36))
+	_btn_map_me.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_me.pressed.connect(_on_toggle_follow_player)
+	_map_top_hb.add_child(_btn_map_me)
+	_map_focus_btns.append(_btn_map_me)
+
+	_btn_map_isl = _make_btn("Trường Sa", Vector2(0, 32), _style_ecdis_btn, Color(0.95, 0.99, 1.0))
+	_btn_map_isl.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_isl.pressed.connect(func() -> void:
+		_clear_map_follow()
+		_map_canvas.set_island_view()
+	)
+	_map_top_hb.add_child(_btn_map_isl)
+	_map_focus_btns.append(_btn_map_isl)
+
+	_btn_map_mainland = _make_btn("Cảng Đất Liền", Vector2(0, 32), _style_ecdis_btn, Color(0.76, 0.96, 1.0))
+	_btn_map_mainland.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_mainland.pressed.connect(func() -> void:
+		_clear_map_follow()
+		_map_canvas.focus_world_pos(Vector2(-60.0, -32.0), 1.15)
+	)
+	_map_top_hb.add_child(_btn_map_mainland)
+	_map_focus_btns.append(_btn_map_mainland)
+
+	_btn_map_arch = _make_btn("Quần Đảo", Vector2(0, 32), _style_ecdis_btn, Color(0.95, 0.99, 1.0))
+	_btn_map_arch.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_arch.pressed.connect(func() -> void:
+		_clear_map_follow()
+		_map_canvas.set_archipelago_view()
+	)
+	_map_top_hb.add_child(_btn_map_arch)
+	_map_focus_btns.append(_btn_map_arch)
+
+	_btn_map_dk1 = _make_btn("DK1/15", Vector2(0, 32), _style_ecdis_btn, Color(1.0, 0.88, 0.44))
+	_btn_map_dk1.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_dk1.pressed.connect(func() -> void:
+		_clear_map_follow()
+		_map_canvas.focus_world_pos(Vector2(1555.0, 1315.0), 0.55)
+	)
+	_map_top_hb.add_child(_btn_map_dk1)
+	_map_focus_btns.append(_btn_map_dk1)
+
+	_btn_map_rig = _make_btn("Đại Hùng", Vector2(0, 32), _style_ecdis_btn, Color(1.0, 0.72, 0.36))
+	_btn_map_rig.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_rig.pressed.connect(func() -> void:
+		_clear_map_follow()
+		_map_canvas.focus_world_pos(Vector2(360.0, 2660.0), 0.42)
+	)
+	_map_top_hb.add_child(_btn_map_rig)
+	_map_focus_btns.append(_btn_map_rig)
+
+	var div1 := ColorRect.new()
+	div1.custom_minimum_size = Vector2(1.0, 22.0)
+	div1.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	div1.color = Color(0.32, 0.78, 0.94, 0.42)
+	div1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_top_hb.add_child(div1)
+
+	# 3 Segmented Quick Presets: Toi Gian | Hang Hai (default) | Tac Chien
+	_map_preset_btns.clear()
+	for pdef in MAP_PRESET_DEFS:
+		var pid := str(pdef["id"])
+		var bp := _make_btn(str(pdef["label"]), Vector2(0, 32), _style_ecdis_btn, Color(0.92, 0.98, 1.0))
+		bp.mouse_filter = Control.MOUSE_FILTER_STOP
+		bp.pressed.connect(func() -> void: apply_map_preset(pid))
+		_map_top_hb.add_child(bp)
+		_map_preset_btns[pid] = bp
+
+	TouchScrollGuard.install(_map_top_sc)
+	TouchScrollGuard.refresh_children(_map_top_sc)
+
+	# Pinned strictly outside ScrollContainer at far right so "Lớp" can NEVER clip off-screen on narrow iPhones!
+	_btn_map_layers = _make_btn("Lớp", Vector2(0, 32), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "map", Color(0.45, 0.94, 1.0))
+	_btn_map_layers.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_layers.pressed.connect(func() -> void: _toggle_map_drawer(-1))
+	top_outer.add_child(_btn_map_layers)
+
+	# Subtle top-center informational hint pill (MOUSE_FILTER_IGNORE -> never blocks chart!)
+	_map_hint_pill = PanelContainer.new()
+	_map_hint_pill.name = "MapHintPill"
+	_map_hint_pill.anchor_left = 0.5
+	_map_hint_pill.anchor_right = 0.5
+	_map_hint_pill.anchor_top = 0.0
+	_map_hint_pill.anchor_bottom = 0.0
+	_map_hint_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_map_hint_pill.offset_top = 48.0
+	_map_hint_pill.offset_bottom = 74.0
+	_map_hint_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_map_hint_pill.add_theme_stylebox_override("panel", _style_ecdis_bar)
+	_map_hint_pill.visible = false
+	_tab_map_root.add_child(_map_hint_pill)
 
 	_lbl_map_sel = Label.new()
-	_lbl_map_sel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_lbl_map_sel.clip_text = true
-	_lbl_map_sel.add_theme_font_size_override("font_size", 13)
-	_lbl_map_sel.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
-	_lbl_map_sel.text = "Chạm vào bất kỳ công trình, đảo vệ tinh hoặc điểm biển trên bản đồ..."
-	foot.add_child(_lbl_map_sel)
+	_lbl_map_sel.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lbl_map_sel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lbl_map_sel.add_theme_font_size_override("font_size", 11)
+	_lbl_map_sel.add_theme_color_override("font_color", Color(1.0, 0.92, 0.52))
+	_lbl_map_sel.text = ""
+	_map_hint_pill.add_child(_lbl_map_sel)
 
-	_btn_map_pin = _make_btn("Ghim GPS", Vector2(124, 42), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
-	_btn_map_pin.disabled = true
-	_btn_map_pin.pressed.connect(_on_pin_selected_poi)
-	foot.add_child(_btn_map_pin)
+	# ------------------------------------------------------------------
+	# (b) Right Floating Drawer: Lop & Hoat Dong (width ~232-262px)
+	# ------------------------------------------------------------------
+	_map_drawer_panel = PanelContainer.new()
+	_map_drawer_panel.name = "MapLayersDrawer"
+	_map_drawer_panel.anchor_left = 1.0
+	_map_drawer_panel.anchor_right = 1.0
+	_map_drawer_panel.anchor_top = 0.0
+	_map_drawer_panel.anchor_bottom = 1.0
+	_map_drawer_panel.offset_left = -264.0
+	_map_drawer_panel.offset_top = 50.0
+	_map_drawer_panel.offset_right = -8.0
+	_map_drawer_panel.offset_bottom = -8.0
+	_map_drawer_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_map_drawer_panel.add_theme_stylebox_override("panel", _style_ecdis_drawer)
+	_tab_map_root.add_child(_map_drawer_panel)
 
-	_btn_map_clear_pin = _make_btn("Bỏ Ghim", Vector2(106, 42), null, Color(0.95, 0.99, 1.0), "close", Color(1.0, 0.65, 0.60))
-	_btn_map_clear_pin.pressed.connect(func() -> void:
-		GameState.clear_gps_pin()
-		_map_canvas.queue_redraw()
+	var drawer_outer_vb := VBoxContainer.new()
+	drawer_outer_vb.add_theme_constant_override("separation", 5)
+	drawer_outer_vb.mouse_filter = Control.MOUSE_FILTER_STOP
+	_map_drawer_panel.add_child(drawer_outer_vb)
+
+	var drawer_hdr := HBoxContainer.new()
+	drawer_hdr.add_theme_constant_override("separation", 4)
+	drawer_outer_vb.add_child(drawer_hdr)
+
+	var lbl_dh := Label.new()
+	lbl_dh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl_dh.text = "LỚP & HOẠT ĐỘNG"
+	lbl_dh.add_theme_font_size_override("font_size", 12)
+	lbl_dh.add_theme_color_override("font_color", Color(0.46, 0.94, 1.0))
+	drawer_hdr.add_child(lbl_dh)
+
+	_btn_map_drawer_close = _make_btn("X", Vector2(28, 26), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90))
+	_btn_map_drawer_close.add_theme_font_size_override("font_size", 11)
+	_btn_map_drawer_close.pressed.connect(func() -> void: _toggle_map_drawer(0))
+	drawer_hdr.add_child(_btn_map_drawer_close)
+
+	_map_drawer_sc = ScrollContainer.new()
+	_map_drawer_sc.name = "MapDrawerScroll"
+	_map_drawer_sc.scroll_deadzone = 18
+	_map_drawer_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_drawer_sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_map_drawer_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	drawer_outer_vb.add_child(_map_drawer_sc)
+
+	_map_drawer_vb = VBoxContainer.new()
+	_map_drawer_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_drawer_vb.add_theme_constant_override("separation", 5)
+	_map_drawer_sc.add_child(_map_drawer_vb)
+
+	# Section A - 7 Independent Layer Toggles
+	var lbl_sec_a := Label.new()
+	lbl_sec_a.text = "LỚP BẢN ĐỒ (7)"
+	lbl_sec_a.add_theme_font_size_override("font_size", 10)
+	lbl_sec_a.add_theme_color_override("font_color", Color(0.68, 0.88, 0.96))
+	_map_drawer_vb.add_child(lbl_sec_a)
+
+	_map_layer_btns.clear()
+	for ldef in MAP_LAYER_DEFS:
+		var lid := str(ldef["id"])
+		var ltint: Color = ldef["tint"] as Color
+		var lb := _make_btn(str(ldef["label"]), Vector2(0, 32), _style_ecdis_btn, Color(0.94, 0.98, 1.0), str(ldef["icon"]), ltint)
+		lb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		lb.clip_text = true
+		lb.add_theme_font_size_override("font_size", 11)
+		UIIcons.apply_button_icon(lb, str(ldef["icon"]), 13, ltint)
+		lb.add_theme_constant_override("h_separation", 5)
+		lb.pressed.connect(func() -> void: _toggle_map_layer(lid))
+		_map_drawer_vb.add_child(lb)
+		_map_layer_btns[lid] = lb
+
+	# Section B - Compact Fleet Dispatch (Muc tieu cham bien)
+	var lbl_sec_b := Label.new()
+	lbl_sec_b.text = "MỤC TIÊU CHẠM BIỂN"
+	lbl_sec_b.add_theme_font_size_override("font_size", 10)
+	lbl_sec_b.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
+	_map_drawer_vb.add_child(lbl_sec_b)
+
+	var dispatch_flow := HFlowContainer.new()
+	dispatch_flow.add_theme_constant_override("h_separation", 4)
+	dispatch_flow.add_theme_constant_override("v_separation", 4)
+	_map_drawer_vb.add_child(dispatch_flow)
+
+	_map_target_btns.clear()
+	for td in MAP_TARGET_DEFS:
+		var mode_id := str(td["id"])
+		var b_tgt := _make_btn(str(td["label"]), Vector2(0, 30), _style_ecdis_btn, Color(0.95, 0.99, 1.0), str(td["icon"]), td["tint"] as Color)
+		b_tgt.add_theme_font_size_override("font_size", 11)
+		UIIcons.apply_button_icon(b_tgt, str(td["icon"]), 12, td["tint"] as Color)
+		b_tgt.add_theme_constant_override("h_separation", 3)
+		b_tgt.pressed.connect(func() -> void: _select_map_tap_mode(mode_id))
+		dispatch_flow.add_child(b_tgt)
+		_map_target_btns[mode_id] = b_tgt
+
+	_btn_map_clear_route = _make_btn("Xóa Tuyến", Vector2(0, 30), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90), "close", Color(1.0, 0.68, 0.62))
+	_btn_map_clear_route.add_theme_font_size_override("font_size", 11)
+	UIIcons.apply_button_icon(_btn_map_clear_route, "close", 12, Color(1.0, 0.68, 0.62))
+	_btn_map_clear_route.add_theme_constant_override("h_separation", 3)
+	_btn_map_clear_route.pressed.connect(_on_clear_map_routes)
+	dispatch_flow.add_child(_btn_map_clear_route)
+
+	# Section C - Live Activity List (7 live vessels, zero per-frame node churn!)
+	var lbl_sec_c := Label.new()
+	lbl_sec_c.text = "HOẠT ĐỘNG TRỰC TUYẾN"
+	lbl_sec_c.add_theme_font_size_override("font_size", 10)
+	lbl_sec_c.add_theme_color_override("font_color", Color(0.48, 0.96, 0.78))
+	_map_drawer_vb.add_child(lbl_sec_c)
+
+	_map_activity_btns.clear()
+	for vdef in MAP_ACTIVITY_VESSELS:
+		var vid := str(vdef["id"])
+		var vtint: Color = vdef["tint"] as Color
+		var ab := _make_btn("%s | 0.0 kt" % str(vdef["name"]), Vector2(0, 34), _style_ecdis_btn, Color(0.94, 0.98, 1.0), str(vdef["icon"]), vtint)
+		ab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		ab.clip_text = true
+		ab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ab.add_theme_font_size_override("font_size", 11)
+		UIIcons.apply_button_icon(ab, str(vdef["icon"]), 13, vtint)
+		ab.add_theme_constant_override("h_separation", 5)
+		ab.pressed.connect(func() -> void: _focus_and_inspect_vessel(vid))
+		_map_drawer_vb.add_child(ab)
+		_map_activity_btns[vid] = ab
+
+	_apply_scroll_pass_filters(_map_drawer_vb)
+	TouchScrollGuard.install(_map_drawer_sc)
+	TouchScrollGuard.refresh_children(_map_drawer_sc)
+
+	# ------------------------------------------------------------------
+	# Compact Bottom-Right +/- Zoom Controls
+	# ------------------------------------------------------------------
+	_map_zoom_box = VBoxContainer.new()
+	_map_zoom_box.name = "MapZoomControls"
+	_map_zoom_box.anchor_left = 1.0
+	_map_zoom_box.anchor_right = 1.0
+	_map_zoom_box.anchor_top = 1.0
+	_map_zoom_box.anchor_bottom = 1.0
+	_map_zoom_box.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_map_zoom_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_map_zoom_box.add_theme_constant_override("separation", 4)
+	_map_zoom_box.mouse_filter = Control.MOUSE_FILTER_STOP
+	_tab_map_root.add_child(_map_zoom_box)
+
+	_btn_map_zin = _make_btn("+", Vector2(38, 36), _style_ecdis_btn, Color(0.96, 0.99, 1.0))
+	_btn_map_zin.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_zin.add_theme_font_size_override("font_size", 16)
+	_btn_map_zin.pressed.connect(func() -> void: _map_canvas.zoom_by(1.35))
+	_map_zoom_box.add_child(_btn_map_zin)
+
+	_btn_map_zout = _make_btn("-", Vector2(38, 36), _style_ecdis_btn, Color(0.96, 0.99, 1.0))
+	_btn_map_zout.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_map_zout.add_theme_font_size_override("font_size", 16)
+	_btn_map_zout.pressed.connect(func() -> void: _map_canvas.zoom_by(0.74))
+	_map_zoom_box.add_child(_btn_map_zout)
+
+	# ------------------------------------------------------------------
+	# (c) Bottom Contextual Floating Action Card (HIDDEN until selection!)
+	# ------------------------------------------------------------------
+	_map_action_card = PanelContainer.new()
+	_map_action_card.name = "MapContextualActionCard"
+	_map_action_card.anchor_left = 0.0
+	_map_action_card.anchor_right = 1.0
+	_map_action_card.anchor_top = 1.0
+	_map_action_card.anchor_bottom = 1.0
+	_map_action_card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_map_action_card.offset_left = 8.0
+	_map_action_card.offset_right = -56.0
+	_map_action_card.offset_top = -8.0
+	_map_action_card.offset_bottom = -8.0
+	_map_action_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	_map_action_card.add_theme_stylebox_override("panel", _style_ecdis_card)
+	_map_action_card.visible = false
+	_tab_map_root.add_child(_map_action_card)
+
+	var card_vb := VBoxContainer.new()
+	card_vb.add_theme_constant_override("separation", 5)
+	card_vb.mouse_filter = Control.MOUSE_FILTER_STOP
+	_map_action_card.add_child(card_vb)
+
+	var card_hdr := HBoxContainer.new()
+	card_hdr.add_theme_constant_override("separation", 6)
+	card_vb.add_child(card_hdr)
+
+	_ico_card_target = UIIcons.make_icon_rect("gps", 18, Color(1.0, 0.88, 0.36))
+	card_hdr.add_child(_ico_card_target)
+
+	_lbl_card_title = Label.new()
+	_lbl_card_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_card_title.clip_text = true
+	_lbl_card_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_lbl_card_title.add_theme_font_size_override("font_size", 13)
+	_lbl_card_title.add_theme_color_override("font_color", Color(1.0, 0.94, 0.56))
+	card_hdr.add_child(_lbl_card_title)
+
+	_badge_card_shallow = PanelContainer.new()
+	_badge_card_shallow.name = "ShallowWarningBadge"
+	_badge_card_shallow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_badge_card_shallow.add_theme_stylebox_override("panel", _style_ecdis_shallow_badge)
+	_badge_card_shallow.visible = false
+	card_hdr.add_child(_badge_card_shallow)
+
+	var lbl_sh := Label.new()
+	lbl_sh.text = "CẢNH BÁO NÔNG"
+	lbl_sh.add_theme_font_size_override("font_size", 10)
+	lbl_sh.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
+	_badge_card_shallow.add_child(lbl_sh)
+
+	_btn_card_close = _make_btn("X", Vector2(30, 28), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90))
+	_btn_card_close.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_close.add_theme_font_size_override("font_size", 11)
+	_btn_card_close.pressed.connect(_close_map_action_card)
+	card_hdr.add_child(_btn_card_close)
+
+	_lbl_card_meta = Label.new()
+	_lbl_card_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_card_meta.add_theme_font_size_override("font_size", 11)
+	_lbl_card_meta.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0))
+	card_vb.add_child(_lbl_card_meta)
+
+	var card_btns := HFlowContainer.new()
+	card_btns.add_theme_constant_override("h_separation", 5)
+	card_btns.add_theme_constant_override("v_separation", 4)
+	card_vb.add_child(card_btns)
+
+	_map_card_btns.clear()
+	_btn_card_pin = _make_btn("Ghim GPS", Vector2(0, 32), _style_ecdis_btn_gold, Color(1.0, 0.95, 0.58), "gps", Color(1.0, 0.88, 0.40))
+	_btn_card_pin.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_pin.pressed.connect(_on_pin_selected_poi)
+	card_btns.add_child(_btn_card_pin)
+	_map_card_btns.append(_btn_card_pin)
+
+	_btn_card_sail = _make_btn("Lái Tới Đây", Vector2(0, 32), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "helm", Color(0.38, 0.98, 0.78))
+	_btn_card_sail.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_sail.pressed.connect(_on_sail_to_selected_target)
+	card_btns.add_child(_btn_card_sail)
+	_map_card_btns.append(_btn_card_sail)
+
+	_btn_card_clear_pin = _make_btn("Bỏ Ghim", Vector2(0, 32), _style_ecdis_btn, Color(0.95, 0.99, 1.0), "close", Color(1.0, 0.65, 0.60))
+	_btn_card_clear_pin.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_clear_pin.pressed.connect(func() -> void:
+		if GameState != null:
+			GameState.clear_gps_pin()
+		_refresh_map_action_card(false)
+		if _map_canvas != null:
+			_map_canvas.queue_redraw()
 	)
-	foot.add_child(_btn_map_clear_pin)
+	card_btns.add_child(_btn_card_clear_pin)
+	_map_card_btns.append(_btn_card_clear_pin)
 
-	_btn_map_tp = _make_btn("Đi Nhanh", Vector2(120, 42), _style_btn_active, Color(0.95, 0.99, 1.0), "bolt", Color(0.45, 0.95, 1.0))
-	_btn_map_tp.disabled = true
-	_btn_map_tp.pressed.connect(_on_fast_travel_selected_poi)
-	foot.add_child(_btn_map_tp)
+	_btn_card_tp = _make_btn("Đi Nhanh", Vector2(0, 32), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "bolt", Color(0.45, 0.95, 1.0))
+	_btn_card_tp.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_tp.pressed.connect(_on_fast_travel_selected_poi)
+	card_btns.add_child(_btn_card_tp)
+	_map_card_btns.append(_btn_card_tp)
 
+	_btn_card_rth = _make_btn("Tự Vào Cảng", Vector2(0, 32), _style_ecdis_btn_gold, Color(1.0, 0.95, 0.62), "anchor", Color(1.0, 0.86, 0.36))
+	_btn_card_rth.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_rth.pressed.connect(func() -> void:
+		var sid := str(_selected_poi.get("id", ""))
+		if not sid.is_empty():
+			_dispatch_ship_action(sid, "rth")
+	)
+	card_btns.add_child(_btn_card_rth)
+	_map_card_btns.append(_btn_card_rth)
+
+	_btn_card_patrol = _make_btn("Tuần Tra", Vector2(0, 32), _style_ecdis_btn_active, Color(0.94, 0.99, 1.0), "compass", Color(0.42, 0.94, 1.0))
+	_btn_card_patrol.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_patrol.pressed.connect(func() -> void:
+		var sid := str(_selected_poi.get("id", ""))
+		if not sid.is_empty():
+			_dispatch_ship_action(sid, "patrol")
+	)
+	card_btns.add_child(_btn_card_patrol)
+	_map_card_btns.append(_btn_card_patrol)
+
+	_btn_card_board = _make_btn("Lên Tàu", Vector2(0, 32), _style_ecdis_btn_active, Color(0.56, 1.0, 0.80), "helm", Color(0.46, 0.98, 0.72))
+	_btn_card_board.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_board.pressed.connect(func() -> void:
+		var sid := str(_selected_poi.get("id", ""))
+		if not sid.is_empty():
+			_dispatch_ship_action(sid, "board")
+	)
+	card_btns.add_child(_btn_card_board)
+	_map_card_btns.append(_btn_card_board)
+
+	_btn_card_follow = _make_btn("Theo Dõi", Vector2(0, 32), _style_ecdis_btn, Color(0.94, 0.98, 1.0), "eye", Color(0.46, 0.94, 1.0))
+	_btn_card_follow.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_follow.pressed.connect(_on_toggle_follow_selected_unit)
+	card_btns.add_child(_btn_card_follow)
+	_map_card_btns.append(_btn_card_follow)
+
+	# Register all floating overlays with map canvas so iOS touches are NEVER swallowed!
+	_map_canvas.register_overlay_control(_map_top_bar)
+	_map_canvas.register_overlay_control(_map_drawer_panel)
+	_map_canvas.register_overlay_control(_map_action_card)
+	_map_canvas.register_overlay_control(_map_zoom_box)
+
+	apply_map_preset("maritime")
 	_select_map_tap_mode("personal")
-	return _tab_map_vb
+	_refresh_map_activity_list()
+	_layout_map_floating_overlays()
+	return _tab_map_root
+
+
+func set_live_player_world_pos(pos: Vector3, yaw: float, info: Dictionary = {}) -> void:
+	if pos.is_finite():
+		_live_player_pos = pos
+	if is_finite(yaw):
+		_live_player_yaw = yaw
+	_has_live_player_pos = true
+	if not info.is_empty():
+		for k in info.keys():
+			_active_vessel_info[k] = info[k]
+	if _map_canvas != null:
+		_map_canvas.set_live_player_state(_live_player_pos, _live_player_yaw, _active_vessel_info)
+		if _map_canvas.follow_unit_id == "player":
+			_map_canvas.focus_world_pos(Vector2(_live_player_pos.x, _live_player_pos.z))
+
+
+func get_active_vessel_draft_m() -> float:
+	return float(_active_vessel_info.get("draft_m", 0.0))
+
+
+func is_depth_shallow_for_active_vessel(depth_m: float) -> bool:
+	return depth_m < (get_active_vessel_draft_m() + 1.5)
+
+
+func apply_map_preset(preset_id: String) -> void:
+	if _map_canvas != null:
+		_map_canvas.apply_preset(preset_id)
+	_sync_map_preset_and_layer_buttons()
+
+
+func _toggle_map_layer(layer_key: String) -> void:
+	if _map_canvas == null:
+		return
+	match layer_key:
+		"layer_navy_ships":
+			_map_canvas.layer_navy_ships = not _map_canvas.layer_navy_ships
+			_map_canvas.active_preset = "custom"
+		"layer_fishing":
+			_map_canvas.layer_fishing = not _map_canvas.layer_fishing
+			_map_canvas.active_preset = "custom"
+		"layer_aviation":
+			_map_canvas.layer_aviation = not _map_canvas.layer_aviation
+			_map_canvas.active_preset = "custom"
+		"layer_c4isr_radar":
+			_map_canvas.layer_c4isr_radar = not _map_canvas.layer_c4isr_radar
+			_map_canvas.active_preset = "custom"
+		"layer_island_pois":
+			_map_canvas.layer_island_pois = not _map_canvas.layer_island_pois
+			_map_canvas.active_preset = "custom"
+		"layer_bathymetry_routes":
+			_map_canvas.layer_bathymetry_routes = not _map_canvas.layer_bathymetry_routes
+			_map_canvas.active_preset = "custom"
+		"tool_ruler_ab":
+			_map_canvas.tool_ruler_ab = not _map_canvas.tool_ruler_ab
+			if _map_canvas.tool_ruler_ab:
+				_map_canvas.clear_ruler()
+				show_map_hint("Thước đo A <-> B: Chạm điểm A rồi điểm B trên hải đồ.")
+			else:
+				_map_canvas.clear_ruler()
+				show_map_hint("Đã tắt thước đo A <-> B.")
+	_sync_map_preset_and_layer_buttons()
+	_map_canvas.queue_redraw()
+
+
+func _sync_map_preset_and_layer_buttons() -> void:
+	if _map_canvas == null:
+		return
+	for pid in _map_preset_btns.keys():
+		var bp := _map_preset_btns[pid] as Button
+		if bp == null:
+			continue
+		var is_on := (_map_canvas.active_preset == str(pid))
+		var st := _style_ecdis_btn_active if is_on else _style_ecdis_btn
+		bp.add_theme_stylebox_override("normal", st)
+		bp.add_theme_stylebox_override("hover", st)
+		bp.add_theme_color_override("font_color", Color(1.0, 0.96, 0.64) if is_on else Color(0.88, 0.95, 1.0))
+	for ldef in MAP_LAYER_DEFS:
+		var lid := str(ldef["id"])
+		var lb := _map_layer_btns.get(lid, null) as Button
+		if lb == null:
+			continue
+		var is_on := bool(_map_canvas.get(lid))
+		var st := (_style_ecdis_btn_gold if lid == "tool_ruler_ab" else _style_ecdis_btn_active) if is_on else _style_chip_off
+		lb.add_theme_stylebox_override("normal", st)
+		lb.add_theme_stylebox_override("hover", st)
+		lb.text = "%s [%s]" % [str(ldef["label"]), "BẬT" if is_on else "TẮT"]
+		lb.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0) if is_on else Color(0.62, 0.74, 0.84))
+
+
+func _toggle_map_drawer(force_state: int = -1) -> void:
+	if _map_drawer_panel == null:
+		return
+	_map_drawer_user_toggled = true
+	if force_state == 0:
+		_map_drawer_panel.visible = false
+	elif force_state == 1:
+		_map_drawer_panel.visible = true
+	else:
+		_map_drawer_panel.visible = not _map_drawer_panel.visible
+	if _map_drawer_panel.visible:
+		_refresh_map_activity_list()
+	_layout_map_floating_overlays()
+
+
+func _layout_map_floating_overlays() -> void:
+	var drawer_open := (_map_drawer_panel != null and _map_drawer_panel.visible)
+	var drawer_w := 234.0 if _is_ultra_compact else (246.0 if _is_compact_tabs else 264.0)
+	var top_bar_h := 36.0 if _is_ultra_compact else 40.0
+	if _map_top_bar != null:
+		_map_top_bar.offset_top = 4.0 if _is_ultra_compact else 6.0
+		_map_top_bar.offset_bottom = _map_top_bar.offset_top + top_bar_h
+	if _map_hint_pill != null:
+		_map_hint_pill.offset_top = (_map_top_bar.offset_bottom + 4.0) if _map_top_bar != null else 46.0
+		_map_hint_pill.offset_bottom = _map_hint_pill.offset_top + 24.0
+	if _map_drawer_panel != null:
+		_map_drawer_panel.offset_left = -(drawer_w + 8.0)
+		_map_drawer_panel.offset_right = -8.0
+		_map_drawer_panel.offset_top = (_map_top_bar.offset_bottom + 5.0) if _map_top_bar != null else 48.0
+		_map_drawer_panel.offset_bottom = -8.0
+	if _btn_map_layers != null:
+		var lst := _style_ecdis_btn_active if drawer_open else _style_ecdis_btn
+		_btn_map_layers.add_theme_stylebox_override("normal", lst)
+		_btn_map_layers.add_theme_stylebox_override("hover", lst)
+	var card_vis := (_map_action_card != null and _map_action_card.visible)
+	var right_reserve := (drawer_w + 16.0) if drawer_open else 8.0
+	if _map_zoom_box != null:
+		_map_zoom_box.offset_right = -right_reserve
+		_map_zoom_box.offset_left = -(right_reserve + (36.0 if _is_ultra_compact else 40.0))
+		_map_zoom_box.offset_bottom = -8.0
+		_map_zoom_box.offset_top = -8.0
+	if _map_action_card != null:
+		var card_right := right_reserve + (44.0 if _is_ultra_compact else 48.0)
+		_map_action_card.offset_left = 8.0
+		_map_action_card.offset_right = -card_right
+		_map_action_card.offset_bottom = -8.0
+		_map_action_card.offset_top = -8.0
+	if _map_canvas != null:
+		var dyn_card_h := 0.0
+		if card_vis and _map_action_card != null:
+			dyn_card_h = maxf(_map_action_card.size.y, _map_action_card.get_combined_minimum_size().y) + 12.0
+			dyn_card_h = maxf(dyn_card_h, 88.0 if _is_ultra_compact else 98.0)
+		_map_canvas.bottom_hud_lift_px = dyn_card_h
+		_map_canvas.safe_inset_top = ((_map_top_bar.offset_bottom + 8.0) if _map_top_bar != null else 50.0)
+		_map_canvas.safe_inset_right = (drawer_w + 68.0) if drawer_open else 22.0
+		_map_canvas.safe_inset_bottom = maxf(dyn_card_h + 10.0, 28.0)
+		_map_canvas.queue_redraw()
+		if card_vis:
+			call_deferred("_sync_map_action_card_lift")
+
+
+func _sync_map_action_card_lift() -> void:
+	if _map_canvas == null or _map_action_card == null or not _map_action_card.visible:
+		return
+	var h_actual := maxf(_map_action_card.size.y, _map_action_card.get_combined_minimum_size().y) + 12.0
+	if absf(h_actual - _map_canvas.bottom_hud_lift_px) > 2.0:
+		_map_canvas.bottom_hud_lift_px = h_actual
+		_map_canvas.safe_inset_bottom = maxf(h_actual + 10.0, 28.0)
+		_map_canvas.queue_redraw()
+
+
+func _clear_map_follow() -> void:
+	if _map_canvas != null and not _map_canvas.follow_unit_id.is_empty():
+		_map_canvas.follow_unit_id = ""
+	_sync_map_follow_buttons()
+
+
+func _sync_map_follow_buttons() -> void:
+	var fid := _map_canvas.follow_unit_id if _map_canvas != null else ""
+	if _btn_map_me != null:
+		var on_me := (fid == "player")
+		var st := _style_ecdis_btn_gold if on_me else _style_ecdis_btn
+		_btn_map_me.add_theme_stylebox_override("normal", st)
+		_btn_map_me.add_theme_stylebox_override("hover", st)
+	if _btn_card_follow != null and not _selected_poi.is_empty():
+		var sel_id := str(_selected_poi.get("id", ""))
+		var on_sel := (not sel_id.is_empty() and fid == sel_id)
+		_btn_card_follow.text = "Dừng Theo Dõi" if on_sel else "Theo Dõi"
+		var st_f := _style_ecdis_btn_gold if on_sel else _style_ecdis_btn
+		_btn_card_follow.add_theme_stylebox_override("normal", st_f)
+		_btn_card_follow.add_theme_stylebox_override("hover", st_f)
+
+
+func _on_toggle_follow_player() -> void:
+	if _map_canvas == null:
+		return
+	var p := _live_player_pos if _has_live_player_pos else _map_canvas.player_pos
+	if _map_canvas.follow_unit_id == "player":
+		_map_canvas.follow_unit_id = ""
+		show_map_hint("Đã tắt chế độ tự bám theo vị trí của bạn.")
+	else:
+		_map_canvas.follow_unit_id = "player"
+		var target_z := maxf(_map_canvas.zoom_px_per_m, 0.45) if _map_canvas.zoom_px_per_m < 0.25 else -1.0
+		_map_canvas.focus_world_pos(Vector2(p.x, p.z), target_z)
+		show_map_hint("Đang bám theo vị trí hiện tại trên hải đồ.")
+	_sync_map_follow_buttons()
+
+
+func _on_toggle_follow_selected_unit() -> void:
+	if _map_canvas == null or _selected_poi.is_empty():
+		return
+	var sid := str(_selected_poi.get("id", ""))
+	if sid.is_empty():
+		return
+	if _map_canvas.follow_unit_id == sid:
+		_map_canvas.follow_unit_id = ""
+		show_map_hint("Đã dừng theo dõi %s." % str(_selected_poi.get("name", sid)))
+	else:
+		_map_canvas.follow_unit_id = sid
+		var fpos := _map_canvas.get_follow_world_xz()
+		if fpos.is_finite():
+			_map_canvas.focus_world_pos(fpos)
+		show_map_hint("Đang khóa camera hải đồ theo %s." % str(_selected_poi.get("name", sid)))
+	_sync_map_follow_buttons()
+
+
+func _refresh_map_activity_list() -> void:
+	if _map_canvas == null:
+		return
+	for vdef in MAP_ACTIVITY_VESSELS:
+		var vid := str(vdef["id"])
+		var btn := _map_activity_btns.get(vid, null) as Button
+		if btn == null:
+			continue
+		var rec := _map_canvas.get_live_unit_record(vid)
+		if rec.is_empty():
+			continue
+		var kts := float(rec.get("knots", 0.0))
+		if absf(kts) < 0.05:
+			kts = 0.0
+		var st_raw := str(rec.get("status", "Neo Cảng"))
+		var mode := str(rec.get("mode", "")).to_lower()
+		var short_st := st_raw
+		if mode == "rth" or mode == "return":
+			short_st = "Về Cảng"
+		elif mode == "patrol" or mode == "gps":
+			short_st = "Tuần tra"
+		elif st_raw.contains("Neo") or st_raw.contains("Đậu"):
+			short_st = "Neo Cảng"
+		elif short_st.length() > 14:
+			short_st = short_st.substr(0, 14)
+		btn.text = "%s | %.1fkt | %s" % [str(vdef["name"]), kts, short_st]
+
+
+func _focus_and_inspect_vessel(vid: String) -> void:
+	if _map_canvas == null:
+		return
+	var rec := _map_canvas.get_live_unit_record(vid)
+	if rec.is_empty():
+		return
+	_clear_map_follow()
+	var p3: Vector3 = rec["pos"] as Vector3
+	var z_to := maxf(_map_canvas.zoom_px_per_m, 0.50)
+	_map_canvas.focus_world_pos(Vector2(p3.x, p3.z), z_to)
+	_map_canvas.selected_entity = rec
+	_map_canvas.selected_poi = rec
+	_on_map_entity_selected(rec)
+	if _map_last_safe_w < 900.0 and _map_drawer_panel != null and _map_drawer_panel.visible:
+		_map_drawer_panel.visible = false
+		_layout_map_floating_overlays()
 
 
 func _ship_display_name(ship_id: String) -> String:
@@ -1889,24 +4004,22 @@ func _select_map_tap_mode(mode_id: String) -> void:
 		if b == null:
 			continue
 		var is_sel := (str(k) == mode_id)
-		var st := _style_btn_compact
+		var st := _style_ecdis_btn
 		if is_sel:
 			match str(k):
 				"hq179": st = _style_btn_compact_gold
 				"csb8002": st = _style_btn_compact_cyan
 				"kilo636": st = _style_btn_compact_emerald
 				"fleet": st = _style_btn_compact_gold
-				_: st = _style_btn_compact_active
+				_: st = _style_ecdis_btn_active
 		b.add_theme_stylebox_override("normal", st)
 		b.add_theme_stylebox_override("hover", st)
-	if _lbl_map_sel != null:
+	if mode_id != "personal":
 		match mode_id:
-			"personal":
-				_lbl_map_sel.text = "Chế độ Cá Nhân: Chạm điểm trên bản đồ để Ghim GPS hoặc Đi Nhanh."
 			"fleet":
-				_lbl_map_sel.text = "Chế độ Biên Đội: Chạm mặt biển trên bản đồ để điều toàn Biên đội hành trình."
+				show_map_hint("Chế độ Biên Đội: Chạm mặt biển để điều toàn Biên đội hành trình.")
 			_:
-				_lbl_map_sel.text = "Chế độ %s: Chạm mặt biển trên bản đồ để thêm tối đa 4 điểm tuyến hành trình." % _ship_display_name(mode_id)
+				show_map_hint("Chế độ %s: Chạm mặt biển để thêm tối đa 4 điểm tuyến." % _ship_display_name(mode_id))
 
 
 func _on_fleet_map_tapped(mode: String, world_xz: Vector2) -> void:
@@ -1914,24 +4027,21 @@ func _on_fleet_map_tapped(mode: String, world_xz: Vector2) -> void:
 		AudioManager.call("play_ui_click")
 	var fcm := _get_fleet_command_manager()
 	if fcm == null:
-		if _lbl_map_sel != null:
-			_lbl_map_sel.text = "Hệ thống điều hành Biên đội chưa sẵn sàng."
+		show_map_hint("Hệ thống điều hành Biên đội chưa sẵn sàng.")
 		return
 	if mode == "fleet":
 		if fcm.has_method("command_fleet_waypoint"):
 			fcm.call("command_fleet_waypoint", world_xz, false)
-		if _lbl_map_sel != null:
-			_lbl_map_sel.text = "Biên Đội -> Đặt điểm hành trình (X: %.0f, Z: %.0f)" % [world_xz.x, world_xz.y]
+		show_map_hint("Biên Đội -> Đặt điểm hành trình (X: %.0f, Z: %.0f)" % [world_xz.x, world_xz.y])
 	else:
 		var added := false
 		if fcm.has_method("add_ship_waypoint"):
 			added = bool(fcm.call("add_ship_waypoint", mode, world_xz, false))
 		var sname := _ship_display_name(mode)
-		if _lbl_map_sel != null:
-			if added:
-				_lbl_map_sel.text = "%s -> Đã thêm điểm tuyến (X: %.0f, Z: %.0f)" % [sname, world_xz.x, world_xz.y]
-			else:
-				_lbl_map_sel.text = "%s: Tuyến đã đủ 4 điểm hoặc tọa độ không hợp lệ (X: %.0f, Z: %.0f)" % [sname, world_xz.x, world_xz.y]
+		if added:
+			show_map_hint("%s -> Đã thêm điểm tuyến (X: %.0f, Z: %.0f)" % [sname, world_xz.x, world_xz.y])
+		else:
+			show_map_hint("%s: Tuyến đã đủ 4 điểm hoặc tọa độ không hợp lệ (%.0f, %.0f)" % [sname, world_xz.x, world_xz.y])
 	if _map_canvas != null:
 		_map_canvas.queue_redraw()
 
@@ -1939,29 +4049,237 @@ func _on_fleet_map_tapped(mode: String, world_xz: Vector2) -> void:
 func _on_clear_map_routes() -> void:
 	var fcm := _get_fleet_command_manager()
 	if fcm == null:
-		if _lbl_map_sel != null:
-			_lbl_map_sel.text = "Hệ thống điều hành Biên đội chưa sẵn sàng."
+		show_map_hint("Hệ thống điều hành Biên đội chưa sẵn sàng.")
 		return
 	if _map_tap_mode in ["hq179", "csb8002", "kilo636"]:
 		if fcm.has_method("clear_ship_waypoints"):
 			fcm.call("clear_ship_waypoints", _map_tap_mode)
-		if _lbl_map_sel != null:
-			_lbl_map_sel.text = "Đã xóa tuyến hành trình của %s." % _ship_display_name(_map_tap_mode)
+		show_map_hint("Đã xóa tuyến hành trình của %s." % _ship_display_name(_map_tap_mode))
 	else:
 		if fcm.has_method("clear_all_waypoints"):
 			fcm.call("clear_all_waypoints")
-		if _lbl_map_sel != null:
-			_lbl_map_sel.text = "Đã xóa toàn bộ tuyến hành trình Biên đội."
+		show_map_hint("Đã xóa toàn bộ tuyến hành trình Biên đội.")
 	if _map_canvas != null:
 		_map_canvas.queue_redraw()
 
 
+func _on_map_ruler_updated(has_a: bool, has_b: bool, a_xz: Vector2, b_xz: Vector2) -> void:
+	if has_a and not has_b:
+		show_map_hint("Điểm A (%.0f, %.0f) -> Chạm chọn điểm B để đo." % [a_xz.x, a_xz.y])
+	elif has_a and has_b:
+		var dist_m := a_xz.distance_to(b_xz)
+		var brg := int(roundf(fposmod(rad_to_deg(atan2(b_xz.x - a_xz.x, -(b_xz.y - a_xz.y))), 360.0))) % 360
+		show_map_hint("A <-> B: %.0f m (%.2f NM) | BRG %03d°" % [dist_m, dist_m / 1852.0, brg])
+
+
+func _format_eta_string(dist_m: float, speed_kts: float) -> String:
+	var mps := maxf(0.5, speed_kts * 0.514444)
+	var secs := int(roundf(dist_m / mps))
+	if secs < 60:
+		return "%ds" % secs
+	if secs < 3600:
+		return "%dp %02ds" % [secs / 60, secs % 60]
+	var hrs := secs / 3600
+	var mins := (secs % 3600) / 60
+	return "%dg %02dp" % [hrs, mins]
+
+
+func _on_map_entity_selected(entity: Dictionary) -> void:
+	_selected_poi = entity
+	_refresh_map_action_card(true)
+
+
 func _on_map_poi_selected(poi: Dictionary) -> void:
-	_selected_poi = poi
-	var wp: Vector3 = poi["pos"]
-	_lbl_map_sel.text = "%s  (X: %.0f, Z: %.0f)" % [str(poi.get("name", "")), wp.x, wp.z]
-	_btn_map_pin.disabled = false
-	_btn_map_tp.disabled = not bool(poi.get("tp", false))
+	_on_map_entity_selected(poi)
+
+
+func _refresh_map_action_card(recompute_route: bool = false) -> void:
+	if _map_action_card == null:
+		return
+	if _selected_poi.is_empty():
+		_map_action_card.visible = false
+		if _map_canvas != null:
+			_map_canvas.preview_route_world.clear()
+		_layout_map_floating_overlays()
+		return
+
+	var kind := str(_selected_poi.get("kind", "poi"))
+	var sid := str(_selected_poi.get("id", ""))
+	if kind in ["vessel", "aircraft"] and _map_canvas != null and not sid.is_empty():
+		var fresh := _map_canvas.get_live_unit_record(sid)
+		if not fresh.is_empty():
+			_selected_poi = fresh
+
+	var wp: Vector3 = _selected_poi.get("pos", Vector3.ZERO) as Vector3
+	var nm := str(_selected_poi.get("name", "Điểm hải đồ"))
+	var ico_id := str(_selected_poi.get("icon", "gps"))
+	var tint_v: Variant = _selected_poi.get("col", Color(1.0, 0.88, 0.36))
+	var tint: Color = tint_v as Color if tint_v is Color else Color(1.0, 0.88, 0.36)
+
+	var p_pos := _live_player_pos if _has_live_player_pos else (_map_canvas.player_pos if _map_canvas != null else Vector3.ZERO)
+	var from_xz := Vector2(p_pos.x, p_pos.z)
+	var to_xz := Vector2(wp.x, wp.z)
+	var diff := to_xz - from_xz
+	var direct_dist_m := diff.length()
+	var brg := int(roundf(fposmod(rad_to_deg(atan2(diff.x, -diff.y)), 360.0))) % 360
+
+	if _ico_card_target != null and UIIcons != null:
+		UIIcons.set_icon_rect(_ico_card_target, ico_id, tint)
+	if _lbl_card_title != null:
+		_lbl_card_title.text = nm
+
+	var is_sea_or_poi := (kind == "sea" or kind == "poi")
+	var depth_m := OceanPhysics.sample_seabed_depth(wp.x, wp.z) if OceanPhysics != null else 0.0
+	var active_draft := get_active_vessel_draft_m()
+	var active_can_gps := bool(_active_vessel_info.get("can_gps_sail", false))
+	var active_vid := str(_active_vessel_info.get("id", "foot"))
+
+	if is_sea_or_poi:
+		var route_dist_m := direct_dist_m
+		if recompute_route and _map_canvas != null and OceanPhysics != null and OceanPhysics.has_method("build_safe_marine_route"):
+			var is_rhib := (active_vid == "rhib" or active_vid == "hq179_boat")
+			var is_small := is_rhib or (active_vid == "cq01")
+			var wps_v: Variant = OceanPhysics.build_safe_marine_route(from_xz, to_xz, is_small, is_rhib)
+			_map_canvas.preview_route_world.clear()
+			_map_canvas.preview_route_world.append(from_xz)
+			if wps_v is Array:
+				var prev_pt := from_xz
+				var total_r := 0.0
+				for pt_v in (wps_v as Array):
+					if pt_v is Vector2:
+						var pt := pt_v as Vector2
+						_map_canvas.preview_route_world.append(pt)
+						total_r += prev_pt.distance_to(pt)
+						prev_pt = pt
+				if total_r > 1.0:
+					route_dist_m = total_r
+		elif not recompute_route and _map_canvas != null and _map_canvas.preview_route_world.size() >= 2:
+			var total_r := 0.0
+			for i in range(_map_canvas.preview_route_world.size() - 1):
+				total_r += _map_canvas.preview_route_world[i].distance_to(_map_canvas.preview_route_world[i + 1])
+			if total_r > 1.0:
+				route_dist_m = total_r
+
+		var spd_kts := float(_active_vessel_info.get("knots", 0.0))
+		if spd_kts < 1.0:
+			var max_k := float(_active_vessel_info.get("max_knots", 16.0))
+			spd_kts = maxf(12.0, max_k * 0.65) if active_can_gps else 14.0
+		var eta_s := _format_eta_string(route_dist_m, spd_kts)
+		var show_shallow := is_depth_shallow_for_active_vessel(depth_m) and (active_draft > 0.01 or kind == "sea")
+		if _badge_card_shallow != null:
+			_badge_card_shallow.visible = show_shallow
+		if _lbl_card_meta != null:
+			_lbl_card_meta.text = "(X: %.0f, Z: %.0f) | Sâu: %.1f m | Cách: %.0f m (%.2f NM) | BRG %03d° | ETA %s" % [
+				wp.x, wp.z, depth_m, route_dist_m, route_dist_m / 1852.0, brg, eta_s
+			]
+	else:
+		if recompute_route and _map_canvas != null:
+			_map_canvas.preview_route_world.clear()
+		if _badge_card_shallow != null:
+			_badge_card_shallow.visible = false
+		if _lbl_card_meta != null:
+			var st_txt := str(_selected_poi.get("status", "Trực chiến"))
+			var kts := float(_selected_poi.get("knots", 0.0))
+			if absf(kts) < 0.05:
+				kts = 0.0
+			var hdg := int(_selected_poi.get("heading", 0)) % 360
+			if kind == "vessel":
+				var extra_d := (" | Lặn: %.0f m" % float(_selected_poi.get("depth", 0.0))) if sid == "kilo636" else ""
+				_lbl_card_meta.text = "%s | %.1f kt | HDG %03d°%s | Cách: %.0f m (%.2f NM) | BRG %03d°" % [
+					st_txt, kts, hdg, extra_d, direct_dist_m, direct_dist_m / 1852.0, brg
+				]
+			elif kind == "aircraft" or kind == "c4isr":
+				var alt_m := float(_selected_poi.get("alt_m", 0.0))
+				_lbl_card_meta.text = "%s | %.0f kt | HDG %03d° | Cao: %.0f m | Cách: %.0f m (%.2f NM) | BRG %03d°" % [
+					st_txt, kts, hdg, alt_m, direct_dist_m, direct_dist_m / 1852.0, brg
+				]
+			elif kind == "fishing":
+				_lbl_card_meta.text = "%s | %.1f kt | HDG %03d° | Cách: %.0f m (%.2f NM) | BRG %03d°" % [
+					st_txt, kts, hdg, direct_dist_m, direct_dist_m / 1852.0, brg
+				]
+			else:
+				_lbl_card_meta.text = "(X: %.0f, Z: %.0f) | Sâu ven bờ: %.1f m | Cách: %.0f m (%.2f NM) | BRG %03d°" % [
+					wp.x, wp.z, depth_m, direct_dist_m, direct_dist_m / 1852.0, brg
+				]
+
+	# Configure smart contextual buttons
+	if _btn_card_pin != null:
+		_btn_card_pin.visible = true
+	if _btn_card_sail != null:
+		_btn_card_sail.visible = active_can_gps and (is_sea_or_poi or kind == "island" or kind == "rig")
+	if _btn_card_clear_pin != null:
+		_btn_card_clear_pin.visible = (GameState != null and GameState.gps_active)
+	if _btn_card_tp != null:
+		_btn_card_tp.visible = bool(_selected_poi.get("tp", false))
+	if _btn_card_rth != null:
+		_btn_card_rth.visible = bool(_selected_poi.get("can_rth", false))
+	if _btn_card_patrol != null:
+		_btn_card_patrol.visible = bool(_selected_poi.get("can_patrol", false))
+	if _btn_card_board != null:
+		_btn_card_board.visible = bool(_selected_poi.get("can_board", false))
+	if _btn_card_follow != null:
+		_btn_card_follow.visible = bool(_selected_poi.get("can_follow", false))
+
+	_map_action_card.visible = true
+	_sync_map_follow_buttons()
+	_layout_map_floating_overlays()
+
+
+func _close_map_action_card() -> void:
+	_selected_poi = {}
+	if _map_canvas != null:
+		_map_canvas.selected_poi = {}
+		_map_canvas.selected_entity = {}
+		_map_canvas.preview_route_world.clear()
+	if _map_action_card != null:
+		_map_action_card.visible = false
+	_layout_map_floating_overlays()
+
+
+func _dispatch_ship_action(ship_id: String, action_id: String) -> void:
+	var sid := ship_id.strip_edges().to_lower()
+	var aid := action_id.strip_edges().to_lower()
+	if sid.is_empty() or aid.is_empty():
+		return
+	if ship_action_requested.get_connections().size() > 0:
+		ship_action_requested.emit(sid, aid)
+		if aid != "focus":
+			show_map_hint("Đã gửi lệnh [%s] cho %s." % [aid.to_upper(), sid.to_upper()])
+		return
+	# Fallback to IslandCommandManager when no external listener is connected
+	if IslandCommandManager != null:
+		match aid:
+			"rth":
+				match sid:
+					"hq179": IslandCommandManager.issue_fleet_order("hq179", "return")
+					"csb8002": IslandCommandManager.issue_fleet_order("csb8002", "return")
+					"kilo636": IslandCommandManager.issue_fleet_order("ssn189", "recall")
+			"patrol":
+				match sid:
+					"hq179": IslandCommandManager.issue_fleet_order("hq179", "patrol")
+					"csb8002": IslandCommandManager.issue_fleet_order("csb8002", "patrol")
+					"kilo636": IslandCommandManager.issue_fleet_order("ssn189", "north_patrol")
+					"casa212": IslandCommandManager.issue_fleet_order("casa212", "recon_sortie")
+					"c295_aewc": IslandCommandManager.issue_fleet_order("c295_aewc", "scramble")
+					"c295m": IslandCommandManager.issue_fleet_order("c295m", "supply")
+					"dk1_heli": IslandCommandManager.issue_fleet_order("dk1_heli", "supply_sortie")
+			"board":
+				if sid in ["hq179", "csb8002", "kilo636"]:
+					close_tablet()
+					board_ship_bridge_requested.emit(sid)
+	if aid != "focus":
+		show_map_hint("Đã gửi lệnh [%s] cho %s." % [aid.to_upper(), sid.to_upper()])
+
+
+func _on_sail_to_selected_target() -> void:
+	if _selected_poi.is_empty():
+		return
+	var wp: Vector3 = _selected_poi.get("pos", Vector3.ZERO) as Vector3
+	var nm := str(_selected_poi.get("name", "Điểm GPS"))
+	var target_xz := Vector2(wp.x, wp.z)
+	if sail_to_gps_requested.get_connections().size() == 0 and GameState != null:
+		GameState.set_gps_pin(nm, wp, str(_selected_poi.get("icon", "gps")))
+	sail_to_gps_requested.emit(target_xz, nm)
 
 
 func _on_pin_selected_poi() -> void:
@@ -1981,14 +4299,18 @@ func _on_pin_selected_poi() -> void:
 			pin_pos = live_kamaz.global_position
 			_selected_poi["pos"] = pin_pos
 	GameState.set_gps_pin(nm, pin_pos, str(_selected_poi.get("icon", "gps")))
-	if _lbl_map_sel != null and _lbl_map_sel.text.find("Chạy GPS") == -1:
-		_lbl_map_sel.text = "Đã ghim GPS: %s" % nm
-	_map_canvas.queue_redraw()
+	show_map_hint("Đã ghim GPS: %s" % nm)
+	_refresh_map_action_card(false)
+	if _map_canvas != null:
+		_map_canvas.queue_redraw()
 
 
 func show_map_hint(msg: String) -> void:
 	if _lbl_map_sel != null and not msg.is_empty():
 		_lbl_map_sel.text = msg
+		_map_hint_timer = 4.5
+		if _map_hint_pill != null:
+			_map_hint_pill.visible = true
 
 
 func _on_fast_travel_selected_poi() -> void:
@@ -5697,13 +8019,20 @@ func select_tab(idx: int) -> void:
 	match _active_tab:
 		0:
 			_map_redraw_accum = 0.0
+			_map_activity_accum = 0.0
 			if _map_canvas != null:
-				if _player_ref != null and is_instance_valid(_player_ref):
+				if _has_live_player_pos:
+					_map_canvas.set_live_player_state(_live_player_pos, _live_player_yaw, _active_vessel_info)
+				elif _player_ref != null and is_instance_valid(_player_ref):
 					_map_canvas.player_pos = _player_ref.global_position
+					_map_canvas.player_yaw = _player_ref.rotation.y
 				if _jeep_ref != null and is_instance_valid(_jeep_ref):
 					_map_canvas._jeep_ref = _jeep_ref
 				if _kamaz_ref != null and is_instance_valid(_kamaz_ref):
 					_map_canvas._kamaz_ref = _kamaz_ref
+				_refresh_map_activity_list()
+				if _map_action_card != null and _map_action_card.visible and not _selected_poi.is_empty():
+					_refresh_map_action_card(false)
 				_map_canvas.queue_redraw()
 		1:
 			_cmd_refresh_accum = 0.0
@@ -5753,12 +8082,30 @@ func _process(delta: float) -> void:
 			if _style_tab_compact_urgent_active != null:
 				_style_tab_compact_urgent_active.border_color = pulse_col
 	if _active_tab == 0 and _map_canvas != null:
+		if _map_hint_timer > 0.0:
+			_map_hint_timer -= delta
+			if _map_hint_timer <= 0.0 and _map_hint_pill != null:
+				_map_hint_pill.visible = false
 		_map_redraw_accum += delta
 		if _map_redraw_accum >= 0.10:
 			_map_redraw_accum = 0.0
-			if _player_ref != null and is_instance_valid(_player_ref):
+			if not _has_live_player_pos and _player_ref != null and is_instance_valid(_player_ref):
 				_map_canvas.player_pos = _player_ref.global_position
+				_map_canvas.player_yaw = _player_ref.rotation.y
+			if not _map_canvas.follow_unit_id.is_empty():
+				var fpos := _map_canvas.get_follow_world_xz()
+				if fpos.is_finite():
+					_map_canvas.focus_world_pos(fpos)
 			_map_canvas.queue_redraw()
+		_map_activity_accum += delta
+		if _map_activity_accum >= 0.50:
+			_map_activity_accum = 0.0
+			if _map_drawer_panel != null and _map_drawer_panel.visible:
+				_refresh_map_activity_list()
+			if _map_action_card != null and _map_action_card.visible and not _selected_poi.is_empty():
+				var skind := str(_selected_poi.get("kind", ""))
+				if skind in ["vessel", "aircraft", "fishing", "c4isr"]:
+					_refresh_map_action_card(false)
 	elif _active_tab == 1:
 		if _cmd_mode == "fleet":
 			if _cmd_tab_dirty:
@@ -5905,55 +8252,58 @@ func _apply_safe_area() -> void:
 			_btn_close.add_theme_stylebox_override("normal", _style_btn_danger)
 			_btn_close.add_theme_stylebox_override("hover", _style_btn_danger)
 
-	# Responsive Tab 0 Map bars so ArchipelagoMapCanvas keeps generous height at 812x375 @ 1.30x
-	if _tab_map_vb != null:
-		_tab_map_vb.add_theme_constant_override("separation", 4 if ultra_compact else 6)
+	# Responsive Tab 0 Full-Bleed ECDIS floating overlays (iPhone 812x375 & Desktop 1280x720)
+	_map_last_safe_w = safe_w
+	if not _map_drawer_user_toggled and _map_drawer_panel != null:
+		_map_drawer_panel.visible = (safe_w >= 900.0)
+	var top_fs := 10 if safe_w < 780.0 else (11 if compact_tabs else 12)
+	var top_btn_h := 30 if ultra_compact else (32 if compact_tabs else 34)
+	if _map_top_hb != null:
+		_map_top_hb.add_theme_constant_override("separation", 3 if ultra_compact else (4 if compact_tabs else 5))
 	if _btn_map_isl != null:
-		_btn_map_isl.text = "Trường Sa" if ultra_compact else "Đảo Trường Sa"
-		_btn_map_isl.custom_minimum_size = Vector2(102, 38) if ultra_compact else Vector2(132, 42)
-		_btn_map_isl.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
-		var ist := _style_btn_compact if ultra_compact else _style_btn
-		_btn_map_isl.add_theme_stylebox_override("normal", ist)
-		_btn_map_isl.add_theme_stylebox_override("hover", ist)
+		_btn_map_isl.text = "TS" if safe_w < 740.0 else "Trường Sa"
+	if _btn_map_mainland != null:
+		_btn_map_mainland.text = "Đất Liền" if safe_w < 840.0 else "Cảng Đất Liền"
 	if _btn_map_arch != null:
-		_btn_map_arch.text = "Quần Đảo" if ultra_compact else "Toàn Quần Đảo"
-		_btn_map_arch.custom_minimum_size = Vector2(104, 38) if ultra_compact else Vector2(136, 42)
-		_btn_map_arch.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
-		var ast := _style_btn_compact if ultra_compact else _style_btn
-		_btn_map_arch.add_theme_stylebox_override("normal", ast)
-		_btn_map_arch.add_theme_stylebox_override("hover", ast)
+		_btn_map_arch.text = "Q.Đảo" if safe_w < 740.0 else "Quần Đảo"
+	if _btn_map_dk1 != null:
+		_btn_map_dk1.text = "DK1" if safe_w < 740.0 else "DK1/15"
+	if _btn_map_rig != null:
+		_btn_map_rig.text = "Đ.Hùng" if safe_w < 740.0 else "Đại Hùng"
+	for fb in _map_focus_btns:
+		if fb != null:
+			fb.custom_minimum_size = Vector2(0, top_btn_h)
+			fb.add_theme_font_size_override("font_size", top_fs)
+	for pid in _map_preset_btns.keys():
+		var pb := _map_preset_btns[pid] as Button
+		if pb != null:
+			pb.custom_minimum_size = Vector2(0, top_btn_h)
+			pb.add_theme_font_size_override("font_size", top_fs)
+	if _btn_map_layers != null:
+		_btn_map_layers.custom_minimum_size = Vector2(0, top_btn_h)
+		_btn_map_layers.add_theme_font_size_override("font_size", top_fs)
+		if safe_w < 700.0:
+			_btn_map_layers.icon = null
+		else:
+			UIIcons.apply_button_icon(_btn_map_layers, "map", 12 if compact_tabs else 14, Color(0.45, 0.94, 1.0))
+	if _btn_map_me != null:
+		if safe_w < 700.0:
+			_btn_map_me.icon = null
+		else:
+			UIIcons.apply_button_icon(_btn_map_me, "gps", 12 if compact_tabs else 14, Color(1.0, 0.90, 0.36))
 	if _btn_map_zin != null:
-		_btn_map_zin.custom_minimum_size = Vector2(38, 38) if ultra_compact else Vector2(44, 42)
+		_btn_map_zin.custom_minimum_size = Vector2(34, 32) if ultra_compact else Vector2(38, 36)
 	if _btn_map_zout != null:
-		_btn_map_zout.custom_minimum_size = Vector2(38, 38) if ultra_compact else Vector2(44, 42)
-	if _lbl_map_hint != null:
-		_lbl_map_hint.visible = not ultra_compact
-	for k in _map_target_btns.keys():
-		var mb := _map_target_btns[k] as Button
-		if mb != null:
-			mb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
-			mb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
-	if _btn_map_clear_route != null:
-		_btn_map_clear_route.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
-		_btn_map_clear_route.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
-	if _btn_map_pin != null:
-		_btn_map_pin.custom_minimum_size = Vector2(92, 38) if ultra_compact else Vector2(124, 42)
-		_btn_map_pin.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
-		var pst := _style_btn_compact_gold if ultra_compact else _style_btn_gold
-		_btn_map_pin.add_theme_stylebox_override("normal", pst)
-		_btn_map_pin.add_theme_stylebox_override("hover", pst)
-	if _btn_map_clear_pin != null:
-		_btn_map_clear_pin.custom_minimum_size = Vector2(78, 38) if ultra_compact else Vector2(106, 42)
-		_btn_map_clear_pin.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
-		var cst := _style_btn_compact if ultra_compact else _style_btn
-		_btn_map_clear_pin.add_theme_stylebox_override("normal", cst)
-		_btn_map_clear_pin.add_theme_stylebox_override("hover", cst)
-	if _btn_map_tp != null:
-		_btn_map_tp.custom_minimum_size = Vector2(88, 38) if ultra_compact else Vector2(120, 42)
-		_btn_map_tp.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
-		var tst := _style_btn_compact_active if ultra_compact else _style_btn_active
-		_btn_map_tp.add_theme_stylebox_override("normal", tst)
-		_btn_map_tp.add_theme_stylebox_override("hover", tst)
+		_btn_map_zout.custom_minimum_size = Vector2(34, 32) if ultra_compact else Vector2(38, 36)
+	for cb in _map_card_btns:
+		if cb != null:
+			cb.custom_minimum_size = Vector2(0, 30 if ultra_compact else 34)
+			cb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
+	if _lbl_card_title != null:
+		_lbl_card_title.add_theme_font_size_override("font_size", 12 if ultra_compact else 13)
+	if _lbl_card_meta != null:
+		_lbl_card_meta.add_theme_font_size_override("font_size", 10 if ultra_compact else 11)
+	_layout_map_floating_overlays()
 
 	# Responsive Tab 1 Fleet Command (1-column vertical scroll when safe_w < 740) & Tab 5 Exercise button typography
 	_set_cmd_tab_single_column(safe_w < 740.0)

@@ -166,9 +166,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v8.6.0)
+	# Subtitle + Release Version Badge (v8.7.0)
 	var sub := Label.new()
-	sub.text = "v8.6.0 - Hạ Tầng Đường/Điện Thống Nhất, Vườn Tăng Gia Lô P-B & Vật Lý Bay Thực Tế"
+	sub.text = "v8.7.0 - Hải Đồ Điện Tử ECDIS & Tự Vào Cảng Hạm Đội"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -227,9 +227,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v8.6.0)
+	# Footer badge (v8.7.0)
 	var footer := Label.new()
-	footer.text = "v8.6.0 · Metal Native 30/60 FPS · Đường/Điện Thống Nhất · Vườn Tăng Gia Lô P-B · Vật Lý Bay Thực Tế · Dầu Khí Biển Đông · HQ-179 5 Tầng"
+	footer.text = "v8.7.0 · Metal Native 30/60 FPS · Hải Đồ Điện Tử ECDIS · Tự Vào Cảng Hạm Đội · Hạ Tầng Đường/Điện · Vật Lý Bay · HQ-179 5 Tầng"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -302,7 +302,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.6.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.7.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -387,8 +387,8 @@ func _build_modals() -> void:
 		],
 		[
 			"fuel",
-			"5. Hạ Tầng Đảo v8.6.0, Vườn Tăng Gia P-B, Vật Lý Bay & Dầu Khí Biển Đông",
-			"- Điểm mới v8.6.0: Thống nhất toàn mạng đường nhựa Y=2.48m (+11 tuyến nối, sửa đường chạy bộ Jog Track), chiếu sáng 3 tầng & lưới điện 3 Trạm Biến Áp TBA-1/2/3 + cáp ngầm 22kV qua Quảng Trường; xây mới Khu Vườn Tăng Gia Sản Xuất Lô P-B (-187, -234) 4 khu canh tác sống động với 8 vị trí chăm sóc NPC; đại tu vật lý bay thực tế cho 4 trực thăng (EC-225, VN-8618, Ka-27PL, CSB SAR-01), 3 máy bay cánh bằng (góc hạ cánh 3.6 độ đồng bộ PAPI-4, kéo mũi flare mượt, vòng cua phối hợp) và UAV-01 cất/hạ cánh đường băng 09 qua ATC.\n- Hệ thống Khai Thác Dầu Khí Biển Đông: Giàn Khoan ĐẠI HÙNG-TS (220, 2620), Kho Chứa Nổi FSO Trường Sa-01 (550, 2710), Tàu Dịch Vụ PSV Trường Sa-09 và Trụ Sở Điều Hành Dầu Khí (120, -215). Giám sát 6 giếng WELL-01..WELL-06 (Choke 0/50/75/100%, PSI, BOPD), bảo dưỡng BOP, khóa ESD và xuất bán dầu thô từ FSO (+12 Nhiên liệu đảo, +Quỹ Năng Lượng).\n- Ghé Phòng SCADA trong Trụ Sở Dầu Khí trên đảo hoặc đi xuồng/bay EC-225 ra bãi đáp giàn khoan (220, 24.5, 2600) để chỉ huy vận hành & điều phái tàu PSV / trực thăng đổi ca.",
+			"5. Hải Đồ Điện Tử ECDIS v8.7.0, Tự Vào Cảng Hạm Đội & Dầu Khí Biển Đông",
+			"- Điểm mới v8.7.0: Hải Đồ Điện Tử ECDIS toàn màn hình tại Tab 0 (giữ nguyên thanh 7 Tab) với 3 chế độ nhanh (Tối Giản / Hàng Hải / Tác Chiến), 7 lớp bản đồ bật/tắt độc lập, thẻ soi AIS sống kèm cảnh báo độ sâu/mớn nước, 1 chạm Lái Tới Đây / Tự Vào Cảng / Tuần Tra / Lên Tàu, thước đo hàng hải A <-> B, bản đồ 3 cụm cảng 1:1 + luồng Đất Liền Cam Ranh + địa hình đáy biển và tối ưu thu phóng chạm iPhone; đồng bộ toàn bộ HUD/Radar/Sonar & đại tu Tự Vào Cảng không lặp vòng cho HQ-179, Kilo 636, CSB 8002, CQ-01, RHIB và xuồng HQ-179-01 (1 chạm Về Tàu Mẹ).\n- Hạ tầng & Dầu Khí Biển Đông: Mạng đường nhựa Y=2.48m thống nhất, lưới điện TBA-1/2/3, Vườn Tăng Gia Lô P-B (-187, -234), vật lý bay thực tế toàn không lực (góc hạ cánh 3.6 độ đồng bộ PAPI-4), cùng tổ hợp Giàn Khoan ĐẠI HÙNG-TS (220, 2620), FSO Trường Sa-01 (550, 2710), PSV Trường Sa-09 và Trụ Sở Dầu Khí (120, -215) với Phòng SCADA giám sát 6 giếng WELL-01..WELL-06 (Choke, PSI, BOPD, BOP, ESD).",
 		],
 	]
 	for sec: Array in guide_sections:

@@ -2218,7 +2218,8 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 			_speed_mps *= 0.96
 		if _hydro != null:
 			_hydro.sway_mps *= 0.45
-			_hydro.yaw_rate *= 0.55
+			if not (autopilot_mission and _ap_phase == 2 and (_ap_mode == "return" or _ap_mode == "gps")):
+				_hydro.yaw_rate *= 0.55
 			_hydro.surge_mps = _speed_mps
 			var right2 := Vector2(cos(_yaw), -sin(_yaw))
 			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
@@ -2409,7 +2410,7 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 				return
 			_ap_wp_idx = 0
 			var aligned_south := absf(angle_difference(_yaw, BERTH_YAW)) < 0.45
-			var in_slip3 := cur.x >= 226.0 and cur.x <= 292.0 and cur.y >= 45.0 and cur.y <= 148.0
+			var in_slip3 := cur.x >= 226.0 and cur.x <= 292.0 and cur.y >= 45.0 and cur.y <= 150.0
 			if cur.distance_to(Vector2(BERTH_POS.x, BERTH_POS.z)) < 14.0 and aligned_south:
 				_ap_route = []
 				_ap_phase = 4
@@ -2421,7 +2422,7 @@ func start_autopilot_patrol(mode: String = "patrol") -> void:
 				# Back/clear straight South out to open staging (246.0, 162.0) in Phase 5, pivot bow South PI, then back into berth.
 				_ap_route = [Vector2(246.0, 162.0)]
 				_ap_phase = 5
-			elif cur.y >= 150.0 and cur.y <= 186.0 and absf(cur.x - 254.0) <= 24.0:
+			elif cur.y >= 148.0 and cur.y <= 186.0 and absf(cur.x - 254.0) <= 24.0:
 				_ap_route = [Vector2(246.0, 162.0)]
 				_ap_phase = 5
 			else:
@@ -2719,8 +2720,8 @@ func _step_ai_autopilot(dt: float) -> void:
 		var yaw_err := raw_yaw_err
 		var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
 		var right2 := Vector2(cos(_yaw), -sin(_yaw))
-		# Hysteresis-latched seaward turn direction (eliminates +-165.5 deg rudder chatter!)
-		if _ap_mode == "return" and cur.y < 360.0:
+		# Hysteresis-latched seaward turn direction (eliminates +-165.5 deg rudder chatter & Z=360 boundary flip!)
+		if _ap_mode == "return" and (cur.y < 360.0 or (_ap_seaward_turn_sign != 0.0 and cur.y < 410.0)):
 			if _ap_seaward_turn_sign != 0.0:
 				if absf(raw_yaw_err) < 0.85:
 					_ap_seaward_turn_sign = 0.0
@@ -2894,7 +2895,7 @@ func _step_ai_autopilot(dt: float) -> void:
 			_hydro.target_turn_heel_rad = lerpf(_hydro.target_turn_heel_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
 		var fwd := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 		var next_x := lerpf(cur.x, BERTH_POS.x, clampf(dt * (1.1 if cur.y > 118.0 else 1.8), 0.0, 1.0))
-		var next_z := maxf(BERTH_POS.z, cur.y + fwd.z * _speed_mps * dt)
+		var next_z := move_toward(cur.y, BERTH_POS.z, clampf(absf(BERTH_POS.z - cur.y) * 0.14, 1.2, 4.0) * dt) if cur.y < BERTH_POS.z else maxf(BERTH_POS.z, cur.y + fwd.z * _speed_mps * dt)
 		var safe_xz := _resolve_nav_boundaries(cur, Vector2(maxf(next_x, 236.2), next_z))
 		global_position.x = safe_xz.x
 		global_position.z = safe_xz.y

@@ -2532,8 +2532,8 @@ func _process(delta: float) -> void:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
 	elif not GameState.cinematic_playing and _active_vehicle != null:
-		# Keep player world position live while controlling ANY vehicle so ECDIS chart & HUD never stick to stale pier coords!
-		if _player != null and is_instance_valid(_player) and is_instance_valid(_active_vehicle) and _active_vehicle is Node3D and _active_vehicle != _helicopter:
+		# Keep player world position live while controlling ANY vehicle (except _helicopter & _csb8002 which sync _player_ref onboard!)
+		if _player != null and is_instance_valid(_player) and is_instance_valid(_active_vehicle) and _active_vehicle is Node3D and _active_vehicle != _helicopter and _active_vehicle != _csb8002:
 			_player.global_position = (_active_vehicle as Node3D).global_position
 		# Keep player position & Chauffeur HUD telemetry live while Orderly / Coxswain drives Thủ Trưởng!
 		if _is_active_vehicle_in_chauffeur_mode():
@@ -4505,6 +4505,26 @@ func _command_direct_board_ship(ship_id: String) -> void:
 		target_ship = _ssn189
 		ship_title = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội"
 		toast_icon = "submarine"
+	elif sid == "cq01" or sid == "cq-01" or sid == "cq_boat":
+		target_ship = _cq_boat
+		ship_title = "Xuồng CQ-01"
+		toast_icon = "anchor"
+	elif sid == "rhib" or sid == "csb_rhib" or sid == "csb_rhib_cano":
+		if _csb_rhib_cano == null or not is_instance_valid(_csb_rhib_cano) or not _csb_rhib_cano.is_deployed():
+			if _hud != null:
+				_hud.show_toast("[XUỒNG CSB 8002-01] Xuồng đang thu trên cần cẩu CSB 8002 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+			return
+		target_ship = _csb_rhib_cano
+		ship_title = "Xuồng CSB 8002-01"
+		toast_icon = "anchor"
+	elif sid == "hq179_boat":
+		if _hq179_boat == null or not is_instance_valid(_hq179_boat) or not _hq179_boat.is_deployed():
+			if _hud != null:
+				_hud.show_toast("[XUỒNG HQ-179-01] Xuồng đang ở trong khoang HQ-179 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+			return
+		target_ship = _hq179_boat
+		ship_title = "Xuồng HQ-179-01"
+		toast_icon = "anchor"
 	else:
 		return
 	if target_ship == null or not is_instance_valid(target_ship):
@@ -4925,8 +4945,8 @@ func _on_tablet_sail_to_gps_requested(world_xz: Vector2, label: String) -> void:
 					else:
 						veh_name = "Phương tiện công vụ"
 		elif _active_vehicle == _hq179 and _hq179 != null:
-			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_waypoints"):
-				_fleet_cmd_mgr.call("clear_ship_waypoints", "hq179")
+			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_orders"):
+				_fleet_cmd_mgr.call("clear_ship_orders", "hq179")
 			if _hq179.has_method("start_gps_autopilot"):
 				_hq179.call("start_gps_autopilot", world_xz, pin_label)
 				dispatched = true
@@ -4935,8 +4955,8 @@ func _on_tablet_sail_to_gps_requested(world_xz: Vector2, label: String) -> void:
 				dispatched = true
 			veh_name = "Kỳ Hạm HQ-179"
 		elif _active_vehicle == _csb8002 and _csb8002 != null:
-			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_waypoints"):
-				_fleet_cmd_mgr.call("clear_ship_waypoints", "csb8002")
+			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_orders"):
+				_fleet_cmd_mgr.call("clear_ship_orders", "csb8002")
 			if _csb8002.has_method("start_gps_autopilot"):
 				_csb8002.call("start_gps_autopilot", world_xz, pin_label, false)
 				dispatched = true
@@ -4945,8 +4965,8 @@ func _on_tablet_sail_to_gps_requested(world_xz: Vector2, label: String) -> void:
 				dispatched = true
 			veh_name = "Tàu CSB 8002"
 		elif _active_vehicle == _ssn189 and _ssn189 != null:
-			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_waypoints"):
-				_fleet_cmd_mgr.call("clear_ship_waypoints", "kilo636")
+			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_orders"):
+				_fleet_cmd_mgr.call("clear_ship_orders", "kilo636")
 			if _ssn189.has_method("start_gps_autopilot"):
 				_ssn189.call("start_gps_autopilot", world_xz, pin_label)
 				dispatched = true
@@ -5030,11 +5050,25 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					if _hud != null:
 						_hud.show_toast("[XUỒNG CQ-01] Lệnh tự động quay về neo Bến Xuồng Bắc!", 4.2, "anchor")
 				"rhib", "csb_rhib", "csb_rhib_cano":
-					if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.has_method("trigger_action"):
-						_csb_rhib_cano.call("trigger_action", "return_mothership")
+					if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
+						if _csb_rhib_cano.has_method("command_return_to_mothership"):
+							_csb_rhib_cano.call("command_return_to_mothership")
+						elif _csb_rhib_cano.has_method("trigger_action"):
+							_csb_rhib_cano.call("trigger_action", "return_mothership")
+					IslandCommandManager.invalidate_fleet_snapshot()
+					IslandCommandManager.fleet_status_changed.emit()
+					if _hud != null:
+						_hud.show_toast("[XUỒNG CSB 8002-01] Lệnh tự động quay về mạn trái tàu CSB 8002!", 4.2, "anchor")
 				"hq179_boat":
-					if _hq179_boat != null and is_instance_valid(_hq179_boat) and _hq179_boat.has_method("trigger_action"):
-						_hq179_boat.call("trigger_action", "return_mothership")
+					if _hq179_boat != null and is_instance_valid(_hq179_boat):
+						if _hq179_boat.has_method("command_return_to_mothership"):
+							_hq179_boat.call("command_return_to_mothership")
+						elif _hq179_boat.has_method("trigger_action"):
+							_hq179_boat.call("trigger_action", "return_mothership")
+					IslandCommandManager.invalidate_fleet_snapshot()
+					IslandCommandManager.fleet_status_changed.emit()
+					if _hud != null:
+						_hud.show_toast("[XUỒNG HQ-179-01] Lệnh tự động quay về khoang mạn trái HQ-179!", 4.2, "anchor")
 		"patrol":
 			match sid:
 				"hq179", "hq-179", "hq_179", "flagship":
@@ -5052,7 +5086,12 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 				"dk1_heli":
 					IslandCommandManager.issue_fleet_order("dk1_heli", "supply")
 		"board":
-			if _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open():
+			var can_board := true
+			if sid in ["rhib", "csb_rhib", "csb_rhib_cano"]:
+				can_board = _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.is_deployed()
+			elif sid == "hq179_boat":
+				can_board = _hq179_boat != null and is_instance_valid(_hq179_boat) and _hq179_boat.is_deployed()
+			if can_board and not InteriorManager.is_transitioning and _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open():
 				_tablet.close_tablet()
 			match sid:
 				"hq179", "hq-179", "hq_179", "flagship":
@@ -5062,41 +5101,11 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
 					await _command_direct_board_ship("kilo636")
 				"cq01", "cq-01", "cq_boat":
-					if _cq_boat != null and is_instance_valid(_cq_boat) and not InteriorManager.is_transitioning:
-						if InteriorManager.is_inside_interior:
-							InteriorManager.suppress_next_exit_autosave = true
-							await InteriorManager.exit_to_island(true)
-							InteriorManager.suppress_next_exit_autosave = false
-						if _active_vehicle != null and _active_vehicle != _cq_boat:
-							_exit_active_vehicle(true)
-						if _active_vehicle != _cq_boat:
-							_enter_vehicle(_cq_boat)
+					await _command_direct_board_ship("cq01")
 				"rhib", "csb_rhib", "csb_rhib_cano":
-					if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.is_deployed():
-						if not InteriorManager.is_transitioning:
-							if InteriorManager.is_inside_interior:
-								InteriorManager.suppress_next_exit_autosave = true
-								await InteriorManager.exit_to_island(true)
-								InteriorManager.suppress_next_exit_autosave = false
-							if _active_vehicle != null and _active_vehicle != _csb_rhib_cano:
-								_exit_active_vehicle(true)
-							if _active_vehicle != _csb_rhib_cano:
-								_enter_vehicle(_csb_rhib_cano)
-					elif _hud != null:
-						_hud.show_toast("[XUỒNG CSB 8002-01] Xuồng đang thu trên cần cẩu CSB 8002 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+					await _command_direct_board_ship("rhib")
 				"hq179_boat":
-					if _hq179_boat != null and is_instance_valid(_hq179_boat) and _hq179_boat.is_deployed():
-						if not InteriorManager.is_transitioning:
-							if InteriorManager.is_inside_interior:
-								InteriorManager.suppress_next_exit_autosave = true
-								await InteriorManager.exit_to_island(true)
-								InteriorManager.suppress_next_exit_autosave = false
-							if _active_vehicle != null and _active_vehicle != _hq179_boat:
-								_exit_active_vehicle(true)
-							if _active_vehicle != _hq179_boat:
-								_enter_vehicle(_hq179_boat)
-					elif _hud != null:
-						_hud.show_toast("[XUỒNG HQ-179-01] Xuồng đang ở trong khoang HQ-179 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+					await _command_direct_board_ship("hq179_boat")
 		"focus":
 			var focus_label := ship_id
 			var focus_xz := Vector2.ZERO
@@ -5164,8 +5173,13 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 				if has_pos
 				else "[HẢI ĐỒ] Đang theo dõi đơn vị %s trên bản đồ tác chiến." % focus_label
 			)
-			if _tablet != null and is_instance_valid(_tablet) and _tablet.has_method("show_map_hint"):
-				_tablet.call("show_map_hint", fmsg)
+			if _tablet != null and is_instance_valid(_tablet):
+				if has_pos:
+					var mc: Variant = _tablet.get("_map_canvas")
+					if mc != null and is_instance_valid(mc) and mc.has_method("focus_world_pos"):
+						mc.call("focus_world_pos", focus_xz)
+				if _tablet.has_method("show_map_hint"):
+					_tablet.call("show_map_hint", fmsg)
 			if _hud != null:
 				_hud.show_toast(fmsg, 3.8, "gps")
 

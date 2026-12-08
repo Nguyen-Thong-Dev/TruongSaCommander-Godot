@@ -25,9 +25,14 @@ signal davit_toggle_requested
 const COL_UKC_NORMAL := Color(0.38, 0.96, 0.90)
 const COL_UKC_CAUTION := Color(1.0, 0.86, 0.28)
 const COL_UKC_DANGER := Color(1.0, 0.34, 0.30)
+const _EMPTY_TRACKS: Array = []
 
 var _vessel_ref: Node = null
 var _exploration_hud_ref: Node = null
+var _c4isr_ref: AirspaceC4ISRNetwork = null
+var _psv_ref: Node = null
+var _lookup_accum: float = 1.5
+var _rth_active_state: bool = false
 var _safe_root: Control = null
 var _top_pill: PanelContainer = null
 var _lbl_speed: Label = null
@@ -135,6 +140,9 @@ func _exit_tree() -> void:
 	_btn_binoculars = null
 	_vessel_ref = null
 	_exploration_hud_ref = null
+	_c4isr_ref = null
+	_psv_ref = null
+	_rth_active_state = false
 
 
 func _init_styles() -> void:
@@ -387,10 +395,7 @@ func _build_ui() -> void:
 
 	_btn_dock_port = _make_btn("Neo Cảng", Vector2(108, 50), _style_btn, Color(0.94, 0.99, 1.0), "anchor", Color(0.56, 0.94, 1.0))
 	_btn_dock_port.name = "AutoDockPortBtn"
-	_btn_dock_port.pressed.connect(func() -> void:
-		_reset_manual_helm_and_eot()
-		action_pressed.emit("autopilot_return")
-	)
+	_btn_dock_port.pressed.connect(_on_dock_port_pressed)
 	_nav_vb.add_child(_btn_dock_port)
 
 	_surface_radar = TacticalHUDWidgets.SurfaceRadarMini.new()
@@ -660,6 +665,87 @@ func _on_binoculars_pressed() -> void:
 	binoculars_requested.emit()
 
 
+func _is_vessel_rth_active() -> bool:
+	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("is_rth_active"):
+		return bool(_vessel_ref.call("is_rth_active"))
+	return _rth_active_state
+
+
+func _on_dock_port_pressed() -> void:
+	_reset_manual_helm_and_eot()
+	if _is_vessel_rth_active():
+		action_pressed.emit("autopilot_stop")
+		if action_pressed.get_connections().is_empty() and _vessel_ref != null and is_instance_valid(_vessel_ref):
+			if _vessel_ref.has_method("trigger_action"):
+				_vessel_ref.call("trigger_action", "autopilot_stop")
+			elif _vessel_ref.has_method("start_autopilot_patrol"):
+				_vessel_ref.call("start_autopilot_patrol", "stop")
+		_rth_active_state = false
+		if _btn_dock_port != null:
+			_btn_dock_port.text = "Neo" if _is_ultra_short else "Neo Cảng"
+			_set_btn_style(_btn_dock_port, _style_btn)
+	else:
+		action_pressed.emit("autopilot_return")
+		if action_pressed.get_connections().is_empty() and _vessel_ref != null and is_instance_valid(_vessel_ref):
+			if _vessel_ref.has_method("trigger_action"):
+				_vessel_ref.call("trigger_action", "autopilot_return")
+			elif _vessel_ref.has_method("start_autopilot_patrol"):
+				_vessel_ref.call("start_autopilot_patrol", "return")
+		var rth_now := _is_vessel_rth_active()
+		_rth_active_state = rth_now
+		if _btn_dock_port != null and rth_now:
+			_btn_dock_port.text = "Hủy" if _is_ultra_short else "Hủy Neo"
+			_set_btn_style(_btn_dock_port, _style_gold)
+
+
+func _refresh_surface_radar_feed() -> void:
+	if _surface_radar == null:
+		return
+	var hq179_p := Vector2(433.0, 65.0)
+	var hq561_p := Vector2(-66.0, 760.0)
+	var kilo_p := GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
+	var psv_p := Vector2(391.5, 72.0)
+	var c4_tracks: Array = _EMPTY_TRACKS
+
+	if IslandCommandManager != null:
+		var snap := IslandCommandManager.get_fleet_snapshot()
+		var hq179_v: Variant = snap.get("hq179_pos", hq179_p)
+		if hq179_v is Vector2:
+			hq179_p = hq179_v as Vector2
+		var hq561_v: Variant = snap.get("hq561_pos", hq561_p)
+		if hq561_v is Vector2:
+			hq561_p = hq561_v as Vector2
+		var trk_v: Variant = snap.get("c4isr_tracks", null)
+		if trk_v is Array:
+			c4_tracks = trk_v as Array
+
+	if c4_tracks.is_empty():
+		if (_c4isr_ref == null or not is_instance_valid(_c4isr_ref)) and _lookup_accum >= 1.5:
+			var tree_c := get_tree()
+			if tree_c != null:
+				_c4isr_ref = tree_c.get_first_node_in_group("airspace_c4isr_network") as AirspaceC4ISRNetwork
+		if _c4isr_ref != null and is_instance_valid(_c4isr_ref) and _c4isr_ref.has_method("get_active_tracks"):
+			var trk2_v: Variant = _c4isr_ref.call("get_active_tracks")
+			if trk2_v is Array:
+				c4_tracks = trk2_v as Array
+
+	if (_psv_ref == null or not is_instance_valid(_psv_ref)) and _lookup_accum >= 1.5:
+		var tree_p := get_tree()
+		if tree_p != null:
+			_psv_ref = tree_p.get_first_node_in_group("psv_supply_vessel")
+	if _lookup_accum >= 1.5:
+		_lookup_accum = 0.0
+	if _psv_ref != null and is_instance_valid(_psv_ref) and _psv_ref.has_method("get_world_pos"):
+		var psv_v: Variant = _psv_ref.call("get_world_pos")
+		if psv_v is Vector3:
+			var p3 := psv_v as Vector3
+			psv_p = Vector2(p3.x, p3.z)
+
+	var gps_on := (GameState != null and bool(GameState.gps_active))
+	var gps_xz := Vector2(GameState.gps_target.x, GameState.gps_target.z) if gps_on else Vector2.ZERO
+	_surface_radar.update_tactical_feed(hq179_p, hq561_p, kilo_p, psv_p, gps_on, gps_xz, c4_tracks)
+
+
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.99, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
 	return TacticalHUDWidgets.make_naval_btn(lbl, min_sz, style, _style_pressed, col, icon_id, icon_tint, 13)
 
@@ -733,6 +819,7 @@ func hide_hud() -> void:
 		if _vessel_ref.has_method("set_cic_23mm_trigger_held"):
 			_vessel_ref.call("set_cic_23mm_trigger_held", false)
 	_vessel_ref = null
+	_rth_active_state = false
 	visible = false
 	if _btn_onboard_interact != null:
 		_btn_onboard_interact.visible = false
@@ -820,6 +907,7 @@ func update_telemetry(tel: Dictionary) -> void:
 	if _surface_radar != null:
 		_surface_radar.ship_pos = wpos2
 		_surface_radar.ship_heading_deg = hdg
+		_refresh_surface_radar_feed()
 
 	if _btn_onboard_interact != null:
 		var show_ob := walking and (not in_cic) and (not onboard_prompt.is_empty())
@@ -891,8 +979,9 @@ func update_telemetry(tel: Dictionary) -> void:
 		_set_btn_style(_btn_gps_auto, _style_gold if gps_running else (_style_active_cyan if gps_pinned else _style_btn))
 
 	if _btn_dock_port != null:
-		var dock_running := ap_active and ap_mode == "return"
-		_btn_dock_port.text = "Neo" if _is_ultra_short else ("Đang Neo" if dock_running else "Neo Cảng")
+		var dock_running := (ap_active and ap_mode == "return") or (_vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("is_rth_active") and bool(_vessel_ref.call("is_rth_active")))
+		_rth_active_state = dock_running
+		_btn_dock_port.text = ("Hủy" if _is_ultra_short else "Hủy Neo") if dock_running else ("Neo" if _is_ultra_short else "Neo Cảng")
 		_set_btn_style(_btn_dock_port, _style_gold if dock_running else _style_btn)
 
 	if _btn_heli_patrol != null:
@@ -980,10 +1069,11 @@ func _process(delta: float) -> void:
 		return
 	if GameState != null and GameState.is_gameplay_input_blocked() and (_fire23_touch_idx != -1 or _fire23_mouse_held):
 		_release_fire_23mm_hold()
+	_lookup_accum = minf(_lookup_accum + delta, 2.0)
 	if _surface_radar != null and _surface_radar.is_visible_in_tree():
 		_radar_redraw_accum += delta
 		if _radar_redraw_accum >= (1.0 / 15.0):
-			_surface_radar.sweep_ang = fposmod(_surface_radar.sweep_ang + _radar_redraw_accum * 1.8, TAU)
+			_surface_radar.advance_sweep(_radar_redraw_accum)
 			_radar_redraw_accum = 0.0
 			_surface_radar.queue_redraw()
 	_update_timer += delta
@@ -1257,8 +1347,8 @@ func _apply_responsive_layout() -> void:
 			_btn_onboard_interact.anchor_bottom = 0.0
 			_btn_onboard_interact.offset_left = -160.0
 			_btn_onboard_interact.offset_right = 160.0
-			_btn_onboard_interact.offset_top = 52.0
-			_btn_onboard_interact.offset_bottom = 102.0
+			_btn_onboard_interact.offset_top = 64.0
+			_btn_onboard_interact.offset_bottom = 114.0
 
 	if _bot_bar != null:
 		_bot_bar.add_theme_constant_override("separation", 3 if _is_ultra_narrow else (4 if _is_compact_w else 6))

@@ -324,7 +324,7 @@ func _build_ui() -> void:
 	_lbl_depth_ukc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill_vb.add_child(_lbl_depth_ukc)
 
-	# 2. Top-Center HeadingTapeControl (auto-hidden when ultra-narrow)
+	# 2. Top-Center HeadingTapeControl (always visible, compacts cleanly on narrow screens!)
 	_heading_tape = TacticalHUDWidgets.HeadingTapeControl.new()
 	_heading_tape.name = "HQ179HeadingTape"
 	_heading_tape.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -564,8 +564,8 @@ func refresh_layout() -> void:
 			sb.content_margin_left = btn_pad_h
 			sb.content_margin_right = btn_pad_h
 
-	# 1. Top-Left Telemetry Pill (strictly clamped to pill_w so it never pushes into HeadingTape!)
-	var pill_w: float = 166.0 if _is_ultra_narrow else (196.0 if _is_compact_w else (252.0 if is_mid_w else 292.0))
+	# 1. Top-Left Telemetry Pill (strictly clamped to pill_w so HeadingTape always fits cleanly in top gap!)
+	var pill_w: float = 148.0 if _is_ultra_narrow else (196.0 if _is_compact_w else (252.0 if is_mid_w else 292.0))
 	var pill_h: float = 46.0 if _is_ultra_short else 62.0
 	_cached_pill_w = pill_w
 	_cached_pill_h = pill_h
@@ -593,12 +593,12 @@ func refresh_layout() -> void:
 	_top_right_row1.add_theme_constant_override("separation", top_sep)
 	_top_right_row2.add_theme_constant_override("separation", top_sep)
 
-	var w_tab: float = 36.0 if (_is_ultra_narrow or _is_compact_top) else 76.0
-	var w_pho: float = 36.0 if (_is_ultra_narrow or _is_compact_top) else 64.0
-	var w_bino: float = 36.0 if (_is_ultra_narrow or _is_compact_top) else (40.0 if is_mid_w else 68.0)
-	var w_fly: float = 50.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 82.0)
-	var w_int: float = 76.0 if _is_ultra_narrow else (84.0 if _is_compact_top else 102.0)
-	var w_exit: float = 44.0 if _is_ultra_narrow else (50.0 if _is_compact_top else 82.0)
+	var w_tab: float = 34.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 76.0)
+	var w_pho: float = 34.0 if _is_ultra_narrow else (36.0 if _is_compact_top else 64.0)
+	var w_bino: float = 34.0 if _is_ultra_narrow else (36.0 if _is_compact_top else (40.0 if is_mid_w else 68.0))
+	var w_fly: float = 46.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 82.0)
+	var w_int: float = 58.0 if _is_ultra_narrow else (84.0 if _is_compact_top else 102.0)
+	var w_exit: float = 40.0 if _is_ultra_narrow else (50.0 if _is_compact_top else 82.0)
 
 	var w_door: float = 56.0 if _is_ultra_narrow else (68.0 if _is_compact_top else 96.0)
 	var w_spot: float = 56.0 if _is_ultra_narrow else (66.0 if _is_compact_top else 100.0)
@@ -609,7 +609,10 @@ func refresh_layout() -> void:
 	_btn_photo.text = "" if _is_compact_top else "Ảnh"
 	_btn_binoculars.text = "" if (_is_compact_top or is_mid_w) else "Nhòm"
 	_btn_flycam.text = "Cam" if _is_ultra_narrow else "Flycam"
-	_btn_interior.text = "Về Đài CH" if _is_inside_interior else "Vào Khoang"
+	if _is_ultra_narrow:
+		_btn_interior.text = "Đài CH" if _is_inside_interior else "Khoang"
+	else:
+		_btn_interior.text = "Về Đài CH" if _is_inside_interior else "Vào Khoang"
 	_btn_exit.text = "Rời" if _is_compact_top else "Rời Tàu"
 
 	_btn_tablet.custom_minimum_size = Vector2(w_tab, top_btn_h)
@@ -655,25 +658,32 @@ func refresh_layout() -> void:
 	_top_right_root.offset_right = 0.0
 	_top_right_root.offset_bottom = tr_total_h
 
-	# 3. Top-Center HeadingTapeControl (strictly bounded between Pill and Top-Right Row 1 with clean breathing room!)
-	var mid_gap: float = 6.0 if _is_ultra_narrow else 8.0
+	# 3. Top-Center HeadingTapeControl - NEVER hidden on narrow screens; compacts smoothly to 110..150px in top gap!
+	var mid_gap: float = 4.0 if _is_ultra_narrow else 8.0
 	var mid_left: float = pill_w + mid_gap
 	var mid_right: float = safe_w - tr_actual_row1_w - mid_gap
 	var avail_mid: float = mid_right - mid_left
-	if avail_mid >= 120.0:
-		var tape_w: float = minf(268.0, avail_mid)
-		var tape_h: float = top_btn_h
-		var cx: float = (mid_left + mid_right) * 0.5
-		_heading_tape.visible = true
-		_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
-		_heading_tape.anchor_left = 0.0; _heading_tape.anchor_top = 0.0
-		_heading_tape.anchor_right = 0.0; _heading_tape.anchor_bottom = 0.0
-		_heading_tape.offset_left = cx - tape_w * 0.5
-		_heading_tape.offset_top = 0.0
-		_heading_tape.offset_right = cx + tape_w * 0.5
-		_heading_tape.offset_bottom = tape_h
+	var tape_h: float = top_btn_h
+	var tape_w: float = 110.0
+	var tape_y: float = 0.0
+	var cx: float = (mid_left + mid_right) * 0.5
+	if avail_mid >= 110.0:
+		tape_w = minf(268.0, avail_mid)
+	elif avail_mid >= 96.0:
+		tape_w = minf(110.0, maxf(96.0, avail_mid + mid_gap * 2.0 - 4.0))
+		cx = clampf(cx, pill_w + 2.0 + tape_w * 0.5, maxf(pill_w + 2.0 + tape_w * 0.5, safe_w - tr_actual_row1_w - 2.0 - tape_w * 0.5))
 	else:
-		_heading_tape.visible = false
+		tape_w = clampf(safe_w * 0.30, 110.0, 150.0)
+		cx = safe_w * 0.5
+		tape_y = maxf(pill_h, top_btn_h) + 2.0
+	_heading_tape.visible = true
+	_heading_tape.custom_minimum_size = Vector2(tape_w, tape_h)
+	_heading_tape.anchor_left = 0.0; _heading_tape.anchor_top = 0.0
+	_heading_tape.anchor_right = 0.0; _heading_tape.anchor_bottom = 0.0
+	_heading_tape.offset_left = cx - tape_w * 0.5
+	_heading_tape.offset_top = tape_y
+	_heading_tape.offset_right = cx + tape_w * 0.5
+	_heading_tape.offset_bottom = tape_y + tape_h
 
 	# 4. Left EOTThrottleSlider (strictly below Top-Left Pill; hidden in DECK_WALK mode!)
 	var eot_w: float = 68.0 if _is_compact_w else (80.0 if is_mid_w else 90.0)
@@ -775,9 +785,10 @@ func _layout_compartment_pill() -> void:
 	var box_h: float = 28.0
 
 	if not _is_ultra_short and mid_avail >= 160.0:
-		# Desktop / standard mobile: centered strictly below HeadingTape, between TopPill & TopRightCluster, above Toast (>= 84px)
+		# Desktop / standard mobile: centered strictly below HeadingTape + GPS readout pill, between TopPill & TopRightCluster
 		box_h = 30.0 if _is_compact_w else 32.0
-		box_y = _cached_top_btn_h + 4.0
+		var tape_bot_y: float = (_heading_tape.offset_bottom + 18.0) if (_heading_tape != null and _heading_tape.visible) else (_cached_top_btn_h + 18.0)
+		box_y = maxf(_cached_top_btn_h + 20.0, tape_bot_y)
 		box_w = minf(360.0, mid_avail)
 		box_x = mid_left + (mid_avail - box_w) * 0.5
 	else:
@@ -1021,10 +1032,14 @@ func update_telemetry(tel: Dictionary) -> void:
 
 	# 4. Ops & Top-Right Row 2 Dynamic Button States (zero-alloc dirty key!)
 	var gps_pinned: bool = (GameState != null and bool(GameState.gps_active))
+	var rth_on: bool = (
+		ap_mode == "rth"
+		or (_vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("is_rth_active") and bool(_vessel_ref.call("is_rth_active")))
+	)
 	var short_ops: bool = _is_ultra_short or _ops_two_col
 	var door_phys_open: bool = (hangar_open_amt >= 0.50)
-	var ops_key: String = "%s_%s_%s_%d_%d_%d_%d_%s_%d_%d_%d_%d_%d_%d" % [
-		ap_mode, cam_lbl, ka27_st,
+	var ops_key: String = "%s_%d_%s_%s_%d_%d_%d_%d_%s_%d_%d_%d_%d_%d_%d" % [
+		ap_mode, 1 if rth_on else 0, cam_lbl, ka27_st,
 		1 if ka27_on_pad else 0,
 		1 if ka27_airborne else 0,
 		1 if hangar_manual_open else 0,
@@ -1044,11 +1059,11 @@ func update_telemetry(tel: Dictionary) -> void:
 
 		# Top-Right Row 1: Seamless Interior / Bridge Quick Toggle (0ms, zero fade-to-black!)
 		if inside_interior:
-			_btn_interior.text = "Về Đài CH"
+			_btn_interior.text = "Đài CH" if _is_ultra_narrow else "Về Đài CH"
 			_set_btn_style(_btn_interior, _style_active_cyan)
 			UIIcons.apply_button_icon(_btn_interior, "arrow_up", top_ico, Color(0.56, 0.96, 1.0))
 		else:
-			_btn_interior.text = "Vào Khoang"
+			_btn_interior.text = "Khoang" if _is_ultra_narrow else "Vào Khoang"
 			_set_btn_style(_btn_interior, _style_gold)
 			UIIcons.apply_button_icon(_btn_interior, "door", top_ico, Color(1.0, 0.88, 0.45))
 
@@ -1057,8 +1072,7 @@ func update_telemetry(tel: Dictionary) -> void:
 			_btn_gps.text = "Dừng" if (gps_on and short_ops) else ("Dừng GPS" if gps_on else ("GPS" if short_ops else "Chạy GPS"))
 			_set_btn_style(_btn_gps, _style_gold if gps_on else (_style_active_cyan if gps_pinned else _style_btn))
 
-			var rth_on: bool = (ap_mode == "rth")
-			_btn_dock.text = "Neo" if short_ops else ("Đang Neo" if rth_on else "Neo Cảng")
+			_btn_dock.text = ("Hủy" if short_ops else "Hủy Neo") if rth_on else ("Neo" if short_ops else "Neo Cảng")
 			_set_btn_style(_btn_dock, _style_gold if rth_on else _style_btn)
 
 			_btn_cam.text = cam_lbl if not short_ops else ("Lái" if cam_lbl == "Buồng Lái" else "Góc")
@@ -1225,27 +1239,49 @@ func _fire_weapon(w_id: String) -> void:
 
 func _on_gps_pressed() -> void:
 	action_pressed.emit("gps_auto")
-	if _vessel_ref == null or not is_instance_valid(_vessel_ref):
-		return
-	var cur_mode: String = String(_vessel_ref.call("get_autopilot_mode")) if _vessel_ref.has_method("get_autopilot_mode") else "manual"
-	if cur_mode == "gps":
-		if _vessel_ref.has_method("stop_autopilot"):
-			_vessel_ref.call("stop_autopilot")
-		return
+	var has_vessel := (_vessel_ref != null and is_instance_valid(_vessel_ref))
+	if has_vessel:
+		var cur_mode: String = String(_vessel_ref.call("get_autopilot_mode")) if _vessel_ref.has_method("get_autopilot_mode") else "manual"
+		if cur_mode == "gps":
+			if _vessel_ref.has_method("stop_autopilot"):
+				_vessel_ref.call("stop_autopilot")
+			return
 	if GameState != null and bool(GameState.gps_active):
-		var dst := Vector2(GameState.gps_target.x, GameState.gps_target.z)
-		var lbl: String = String(GameState.gps_label)
-		if _vessel_ref.has_method("start_gps_autopilot"):
-			_vessel_ref.call("start_gps_autopilot", dst, lbl)
+		if has_vessel:
+			var dst := Vector2(GameState.gps_target.x, GameState.gps_target.z)
+			var lbl: String = String(GameState.gps_label)
+			if _vessel_ref.has_method("start_gps_autopilot"):
+				_vessel_ref.call("start_gps_autopilot", dst, lbl)
 	else:
 		gps_pin_requested.emit()
-		tablet_requested.emit(0)
 
 
 func _on_dock_pressed() -> void:
 	action_pressed.emit("return_harbor")
-	if _vessel_ref != null and is_instance_valid(_vessel_ref) and _vessel_ref.has_method("command_return_to_harbor"):
-		_vessel_ref.call("command_return_to_harbor")
+	if _vessel_ref == null or not is_instance_valid(_vessel_ref):
+		return
+	var rth_now: bool = (
+		(_vessel_ref.has_method("is_rth_active") and bool(_vessel_ref.call("is_rth_active")))
+		or (_vessel_ref.has_method("get_autopilot_mode") and String(_vessel_ref.call("get_autopilot_mode")) == "rth")
+	)
+	var short_ops: bool = _is_ultra_short or _ops_two_col
+	if rth_now:
+		if _vessel_ref.has_method("command_return_to_harbor"):
+			_vessel_ref.call("command_return_to_harbor", true)
+		elif _vessel_ref.has_method("stop_autopilot"):
+			_vessel_ref.call("stop_autopilot")
+		_last_ops_key = ""
+		if _btn_dock != null:
+			_btn_dock.text = "Neo" if short_ops else "Neo Cảng"
+			_set_btn_style(_btn_dock, _style_btn)
+		return
+	if _vessel_ref.has_method("command_return_to_harbor"):
+		_vessel_ref.call("command_return_to_harbor", true)
+		_last_ops_key = ""
+		var rth_after: bool = _vessel_ref.has_method("is_rth_active") and bool(_vessel_ref.call("is_rth_active"))
+		if _btn_dock != null and rth_after:
+			_btn_dock.text = "Hủy" if short_ops else "Hủy Neo"
+			_set_btn_style(_btn_dock, _style_gold)
 
 
 func _on_cam_pressed() -> void:

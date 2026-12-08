@@ -3386,12 +3386,12 @@ func command_return_to_harbor(toggle_cancel: bool = false) -> void:
 	_ap_hit_this_frame = false
 	_ap_thruster_active = false
 
-	# Already parallel in the lateral-slide corridor east of berth (facing South, 0 deg sweep!) -> enter Stage 2 directly
+	# Already parallel in the lateral-slide corridor east of berth (facing South, < 0.08 rad matching physics bypass!) -> enter Stage 2 directly
 	if (
 		from_xz.x >= HOME_BERTH_POS.x - 0.5
 		and from_xz.x <= 502.0
 		and absf(from_xz.y - HOME_BERTH_POS.z) <= 20.0
-		and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.16
+		and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.08
 	):
 		_ap_waypoints = PackedVector2Array()
 		_ap_wp_idx = 0
@@ -3407,11 +3407,13 @@ func command_return_to_harbor(toggle_cancel: bool = false) -> void:
 		_ap_wp_idx = 0
 		_rth_from_north = true
 		_rth_stage = 0
-	elif from_xz.x >= 428.0 and from_xz.y >= -150.0 and from_xz.y <= 250.0:
-		# Already inside the deep-water corridor east of HQ-179 pier -> skip Stage 0 open-sea routing!
+	elif from_xz.x >= 428.0 and from_xz.x <= 620.0 and from_xz.y >= -150.0 and from_xz.y <= 250.0:
+		# Already inside the local deep-water corridor east of HQ-179 pier -> skip Stage 0 open-sea routing!
 		var stage1_wps := PackedVector2Array()
 		if from_xz.x < 486.0:
-			var sep_pt := Vector2(496.0, clampf(from_xz.y, -40.0, 150.0))
+			var fwd_init := Vector2(-sin(_yaw), -cos(_yaw))
+			var sep_z: float = clampf(from_xz.y + (30.0 if (from_xz.x < 460.0 and fwd_init.y > 0.35 and from_xz.y >= 110.0) else 0.0), -40.0, 185.0)
+			var sep_pt := Vector2(496.0, sep_z)
 			if sep_pt.distance_to(RTH_STAGING_POS) > 18.0:
 				stage1_wps.append(sep_pt)
 		stage1_wps.append(RTH_STAGING_POS)
@@ -6297,10 +6299,12 @@ func _step_autopilot(dt: float) -> void:
 				var to_esc: Vector2 = _ap_waypoints[_ap_wp_idx] - cur
 				if to_esc.length_squared() > 1.0:
 					esc_yaw = atan2(-to_esc.x, -to_esc.y)
-			# Reverse -0.65 unless bow already points East (+X) away from pier while stern brushed pier
-			_eot_norm = 0.40 if (near_pier_zone and fwd_u.x > 0.35 and cur.x < 465.0) else -0.65
+			# Reverse -0.65 unless bow already points East (+X) away from pier while stern could still contact X=429 (up to X=492!)
+			_eot_norm = 0.40 if (near_pier_zone and fwd_u.x > 0.35 and cur.x < 492.0) else -0.65
 			var esc_yaw_err: float = angle_difference(_yaw, esc_yaw)
-			if _hydro != null:
+			if _eot_norm < 0.0:
+				_rudder_cmd = 0.0
+			elif _hydro != null:
 				_rudder_cmd = _hydro.compute_pd_rudder(esc_yaw_err, 1.40, 1.80)
 			else:
 				_rudder_cmd = clampf(-esc_yaw_err, -1.0, 1.0)
@@ -6322,6 +6326,7 @@ func _step_autopilot(dt: float) -> void:
 		if cur.distance_to(_ap_stall_anchor) > 4.5:
 			_ap_stall_anchor = cur
 			_ap_stall_timer = 0.0
+			_ap_collision_frames = 0
 		elif yaw_rate_abs < 0.09 or _ap_hit_this_frame:
 			_ap_stall_timer += dt
 
@@ -6401,7 +6406,7 @@ func _step_autopilot(dt: float) -> void:
 				if _hydro != null:
 					_hydro.apply_harbor_thruster_assist(yaw_diff, dt, 0.62, 5.5)
 					var yaw_step: float = _hydro.yaw_rate * dt
-					if absf(yaw_step) >= absf(yaw_diff):
+					if yaw_step * yaw_diff > 0.0 and absf(yaw_step) >= absf(yaw_diff):
 						_yaw = HOME_BERTH_YAW
 						_hydro.yaw_rate = 0.0
 					else:

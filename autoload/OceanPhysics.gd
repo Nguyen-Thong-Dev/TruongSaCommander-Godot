@@ -1084,6 +1084,9 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 			if hq_exit.distance_to(route_goal) >= 45.0:
 				route.append(hq_exit)
 				cur = hq_exit
+			elif route_goal.x >= 455.0:
+				# Target is already cleanly east of HQ-179 pier; advance `cur` past the complex pad so Step 2 does not insert a 450m false outer-ring detour!
+				cur = Vector2(455.0, cur.y)
 
 	# Entry gates when target is inside a sheltered harbor / cove / basin
 	if goal_in_lock and not start_in_lock:
@@ -1138,8 +1141,6 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 				var seg_out: Vector2 = route_goal - last_ring
 				var is_backtracking: bool = seg_in.length_squared() > 1.0 and seg_out.length_squared() > 1.0 and seg_in.dot(seg_out) < 0.0
 				if (d_to_goal < 45.0 or is_backtracking) and not _segment_hits_truong_sa_complex(prev_pt, route_goal, small_mode):
-					best_arc.remove_at(best_arc.size() - 1)
-				elif d_to_goal < 45.0 and not _segment_hits_truong_sa_complex(prev_pt, route_goal, true):
 					best_arc.remove_at(best_arc.size() - 1)
 				else:
 					break
@@ -1318,7 +1319,7 @@ func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Vector4], is
 		# If start point `a` is already inside this offshore obstacle and `b` leads outward, leave straight along `ab` (no backward loop)
 		var a_rel := a - oc
 		var a_norm_sq := (a_rel.x / orx) * (a_rel.x / orx) + (a_rel.y / orz) * (a_rel.y / orz)
-		if a_norm_sq < 1.04 and (oc - a).dot(ab_dir) <= r_max * 0.35:
+		if a_norm_sq < 1.04 and (oc - a).dot(ab_dir) <= 0.0:
 			continue
 		var t := clampf((oc - a).dot(ab) / ab_len_sq, 0.0, max_t)
 		var closest := a + ab * t

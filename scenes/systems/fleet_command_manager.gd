@@ -1267,7 +1267,7 @@ func _normalize_ship_id(raw: String) -> String:
 	match s:
 		"hq179", "hq-179", "hq_179", "flagship":
 			return SHIP_HQ179
-		"csb8002", "csb-8002", "csb_8002", "csb":
+		"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
 			return SHIP_CSB8002
 		"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
 			return SHIP_KILO636
@@ -1547,7 +1547,9 @@ func _sync_ship_view_array(ship_id: String, manual_q: Array[Vector2], form_goal:
 		for i: int in range(manual_q.size()):
 			out_view.append(manual_q[i])
 		return
-	if _active_formation != FORMATION_NONE and form_goal.is_finite() and not _is_ship_manually_piloted(ship_id) and not bool(_rth_detached_ships.get(ship_id, false)):
+	var ship_ref: Node = _get_ship_node(ship_id)
+	var is_rth := (ship_ref != null and ship_ref.has_method("is_rth_active") and bool(ship_ref.call("is_rth_active")))
+	if _active_formation != FORMATION_NONE and form_goal.is_finite() and not _is_ship_manually_piloted(ship_id) and not bool(_rth_detached_ships.get(ship_id, false)) and not is_rth:
 		var cur_xz := _get_ship_xz(ship_id, form_goal)
 		if cur_xz.distance_to(form_goal) > FORMATION_STATION_HOLD_M:
 			out_view.append(form_goal)

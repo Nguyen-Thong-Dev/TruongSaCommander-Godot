@@ -26,14 +26,32 @@ const COL_UKC_DANGER := Color(1.0, 0.34, 0.30)
 
 class SubSonarPPI extends Control:
 	const RING_FRACS: PackedFloat32Array = [0.33, 0.66, 1.0]
+	const SAT_ISLAND_POS: PackedVector2Array = [
+		Vector2(-720.0, -1650.0),  # Song Tử Tây
+		Vector2(1320.0, 340.0),    # Sinh Tồn
+		Vector2(-1350.0, -280.0),  # Nam Yết
+		Vector2(2850.0, -2450.0),  # Đá Lớn
+		Vector2(-2950.0, 1450.0),  # Đá Tây
+		Vector2(3250.0, 2150.0),   # An Bang
+	]
+	const SAT_ISLAND_LABELS: PackedStringArray = ["STT", "ST", "NY", "ĐL", "ĐT", "AB"]
+	const HEX_UNIT: PackedVector2Array = [
+		Vector2(1.0, 0.0),
+		Vector2(0.5, 0.866025),
+		Vector2(-0.5, 0.866025),
+		Vector2(-1.0, 0.0),
+		Vector2(-0.5, -0.866025),
+		Vector2(0.5, -0.866025),
+	]
+
 	var sub_pos: Vector2 = Vector2(68.0, 16.5)
 	var sub_heading_deg: float = 270.0
 	var sweep_ang: float = 0.0
 	var _contacts: Array[Dictionary] = [
 		{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.0, "lbl": "TS", "ring": false},
 		{"p": Vector2(1555.0, 1315.0), "col": Color(1.0, 0.84, 0.24), "rad": 3.4, "lbl": "DK1", "ring": false},
-		{"p": Vector2(220.0, 2620.0), "col": Color(1.0, 0.62, 0.20), "rad": 3.6, "lbl": "ĐẠI HÙNG-TS", "ring": false},
-		{"p": Vector2(550.0, 2710.0), "col": Color(1.0, 0.80, 0.30), "rad": 3.2, "lbl": "FSO Trường Sa-01", "ring": false},
+		{"p": Vector2(220.0, 2620.0), "col": Color(1.0, 0.62, 0.20), "rad": 3.6, "lbl": "ĐH-TS", "ring": false},
+		{"p": Vector2(550.0, 2710.0), "col": Color(1.0, 0.80, 0.30), "rad": 3.2, "lbl": "FSO-01", "ring": false},
 		{"p": Vector2(650.0, 420.0), "col": Color(0.45, 0.88, 1.0), "rad": 3.0, "lbl": "", "ring": false},
 		{"p": Vector2(2260.0, -2500.0), "col": Color(0.95, 0.44, 0.95), "rad": 3.4, "lbl": "250m", "ring": false},
 		{"p": Vector2(433.0, 65.0), "col": Color(0.42, 0.96, 0.56), "rad": 3.8, "lbl": "HQ-179", "ring": true},
@@ -41,11 +59,15 @@ class SubSonarPPI extends Control:
 		{"p": Vector2(236.5, 58.0), "col": Color(1.0, 0.56, 0.22), "rad": 3.6, "lbl": "8002", "ring": true},
 		{"p": Vector2(391.5, 72.0), "col": Color(0.98, 0.84, 0.44), "rad": 3.0, "lbl": "PSV-09", "ring": true},
 	]
+	var _hex_scratch: PackedVector2Array = PackedVector2Array()
+	var _gps_arrow: PackedVector2Array = PackedVector2Array()
 	var _psv_node: Node3D = null
 	var _psv_lookup_accum: float = 1.0
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hex_scratch.resize(6)
+		_gps_arrow.resize(3)
 
 	func _exit_tree() -> void:
 		_psv_node = null
@@ -91,6 +113,24 @@ class SubSonarPPI extends Control:
 		draw_line(c, c + sw, Color(0.32, 1.0, 0.74, 0.90), 2.0, true)
 
 		var font := ThemeDB.fallback_font
+
+		# Nearest 6 satellite islands within 3000m sonar range (cached green hexagons, 0 heap allocs!)
+		var sat_max_r := r - 5.0
+		var sat_max_r_sq := sat_max_r * sat_max_r
+		for si: int in range(SAT_ISLAND_POS.size()):
+			var off_s := (SAT_ISLAND_POS[si] - sub_pos) * sc
+			if off_s.length_squared() <= sat_max_r_sq:
+				var pt_s := c + off_s
+				for vi: int in range(6):
+					_hex_scratch[vi] = pt_s + HEX_UNIT[vi] * 4.0
+				draw_colored_polygon(_hex_scratch, Color(0.20, 0.80, 0.48, 0.84))
+				draw_polyline(_hex_scratch, Color(0.68, 0.96, 0.78, 0.82), 1.0, true)
+				draw_line(_hex_scratch[5], _hex_scratch[0], Color(0.68, 0.96, 0.78, 0.82), 1.0, true)
+				if font != null:
+					var slx := clampf(pt_s.x + 4.5 if pt_s.x <= c.x + 12.0 else pt_s.x - 24.0, 5.0, maxf(5.0, size.x - 26.0))
+					var sly := clampf(pt_s.y + 3.5, 11.0, maxf(11.0, size.y - 5.0))
+					draw_string(font, Vector2(slx, sly), SAT_ISLAND_LABELS[si], HORIZONTAL_ALIGNMENT_LEFT, 26.0, 9, Color(0.54, 0.96, 0.70, 0.92))
+
 		for ct: Dictionary in _contacts:
 			var wp: Vector2 = ct["p"]
 			var off := (wp - sub_pos) * sc
@@ -102,10 +142,31 @@ class SubSonarPPI extends Control:
 					if bool(ct["ring"]):
 						draw_arc(pt, float(ct["rad"]) + 1.6, 0.0, TAU, 16, Color(1.0, 0.92, 0.78, 0.82), 1.0, true)
 					if font != null:
-						var max_lbl_w := minf(76.0, maxf(36.0, size.x - 16.0))
-						var lx := clampf(pt.x + 4.5 if pt.x <= c.x + 8.0 else pt.x - max_lbl_w * 0.65, 6.0, maxf(6.0, size.x - max_lbl_w - 4.0))
-						var ly := clampf(pt.y + 4.0, 12.0, size.y - 6.0)
-						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, max_lbl_w, 10, ct["col"])
+						var max_lbl_w := minf(44.0, maxf(30.0, size.x * 0.42))
+						var lx := clampf(pt.x + 4.5 if pt.x <= c.x + 8.0 else pt.x - max_lbl_w * 0.72, 5.0, maxf(5.0, size.x - max_lbl_w - 3.0))
+						var ly := clampf(pt.y + 3.5, 11.0, maxf(11.0, size.y - 5.0))
+						draw_string(font, Vector2(lx, ly), lbl, HORIZONTAL_ALIGNMENT_LEFT, max_lbl_w, 9, ct["col"])
+
+		# Yellow GPS Pin (edge-clamped with directional arrow if beyond 3000m sonar range!)
+		if GameState != null and GameState.gps_active:
+			var g_xz := Vector2(GameState.gps_target.x, GameState.gps_target.z)
+			var g_off := (g_xz - sub_pos) * sc
+			var g_len := g_off.length()
+			var g_col := Color(1.0, 0.88, 0.24, 0.98)
+			if g_len <= r - 5.0:
+				var gpt := c + g_off
+				draw_line(c, gpt, Color(1.0, 0.86, 0.24, 0.42), 1.1, true)
+				draw_circle(gpt, 3.4, g_col)
+				draw_arc(gpt, 5.4, 0.0, TAU, 16, Color(1.0, 0.95, 0.62, 0.85), 1.2, true)
+			elif g_len > 0.001:
+				var g_dir := g_off / g_len
+				var g_perp := Vector2(-g_dir.y, g_dir.x)
+				var tip := c + g_dir * (r - 1.5)
+				var base_c := c + g_dir * (r - 8.5)
+				_gps_arrow[0] = tip
+				_gps_arrow[1] = base_c + g_perp * 3.8
+				_gps_arrow[2] = base_c - g_perp * 3.8
+				draw_colored_polygon(_gps_arrow, g_col)
 
 		# Own-ship heading vector & center dot
 		var h_rad := deg_to_rad(sub_heading_deg)
@@ -648,7 +709,7 @@ func _refresh_bridge() -> void:
 		_set_btn_style(_btn_gps_auto, _style_gold if gps_running else (_style_active_teal if gps_pinned else _style_btn))
 	if _btn_dock_port != null:
 		var dock_running := ap_active and ap_mode == "return"
-		_btn_dock_port.text = "Đang Neo" if dock_running else "Neo Cảng"
+		_btn_dock_port.text = "Hủy Neo" if dock_running else "Neo Cảng"
 		_set_btn_style(_btn_dock_port, _style_gold if dock_running else _style_btn)
 
 

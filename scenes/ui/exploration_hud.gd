@@ -94,6 +94,11 @@ class RotatingMinimapControl extends Control:
 	var _tri_scratch: PackedVector2Array = PackedVector2Array()
 	var _pier_scratch: PackedVector2Array = PackedVector2Array()
 	var _bridge_scratch: PackedVector2Array = PackedVector2Array()
+	var _basin_water_rect: Rect2 = Rect2(-285.0, -118.0, 137.0, 76.0)
+	var _harbor_pier_rects: Array[Rect2] = []
+	var _harbor_pier_fills: PackedColorArray = PackedColorArray()
+	var _harbor_pier_borders: PackedColorArray = PackedColorArray()
+	var _harbor_breakwater_rects: Array[Rect2] = []
 	var _lm_positions: PackedVector2Array = PackedVector2Array()
 	var _lm_textures: Array[Texture2D] = []
 	var _tex_kamaz: Texture2D = null
@@ -121,6 +126,52 @@ class RotatingMinimapControl extends Control:
 		_tri_scratch.resize(3)
 		_pier_scratch.resize(4)
 		_bridge_scratch.resize(4)
+		# Cache all harbor piers, Zone B, Mainland Passenger Pier & SW Fishing Harbor Basin geometry once (0 per-frame allocs!)
+		_harbor_pier_rects = [
+			Rect2(10.0, -10.0, 116.0, 16.0),     # Main Pier 1 [10..126, -10..6]
+			Rect2(126.0, -10.0, 124.0, 16.0),    # Extended Naval Spine [126..250, -10..6]
+			Rect2(142.0, 6.0, 16.0, 94.0),       # Finger Pier 2 [142..158, 6..100]
+			Rect2(210.0, 6.0, 16.0, 102.0),      # Finger Pier 3 [210..226, 6..108]
+			Rect2(250.0, -14.0, 104.0, 28.0),    # Zone B Heavy Technical Apron [250..354, -14..14]
+			Rect2(-110.0, -48.0, 93.1, 16.0),    # Mainland Passenger Pier [-110..-16.9, -48..-32]
+			Rect2(-245.0, -138.0, 97.0, 20.0),   # SW Fishing Harbor Main Quay [-245..-148, -138..-118]
+			Rect2(-214.0, -118.0, 8.0, 44.0),    # SW Fishing Harbor Jetty Spur [-214..-206, -118..-74]
+			Rect2(354.0, -10.0, 48.0, 14.0),     # Flagship Approach Trestle [354..402, -10..4]
+			Rect2(402.0, -10.0, 18.0, 160.0),    # Outer Deepwater Frigate Pier HQ-179 [402..420, -10..150]
+		]
+		_harbor_pier_fills = PackedColorArray([
+			Color(0.64, 0.70, 0.76, 0.88),
+			Color(0.62, 0.68, 0.74, 0.88),
+			Color(0.64, 0.70, 0.76, 0.88),
+			Color(0.64, 0.70, 0.76, 0.88),
+			Color(0.56, 0.63, 0.70, 0.90),
+			Color(0.74, 0.76, 0.74, 0.90),
+			Color(0.66, 0.68, 0.64, 0.88),
+			Color(0.66, 0.68, 0.64, 0.88),
+			Color(0.62, 0.68, 0.74, 0.88),
+			Color(0.68, 0.74, 0.80, 0.90),
+		])
+		_harbor_pier_borders = PackedColorArray([
+			Color(0.86, 0.92, 0.96, 0.78),
+			Color(0.84, 0.90, 0.96, 0.74),
+			Color(0.86, 0.92, 0.96, 0.78),
+			Color(0.86, 0.92, 0.96, 0.78),
+			Color(0.92, 0.84, 0.56, 0.76),
+			Color(0.96, 0.88, 0.58, 0.82),
+			Color(0.86, 0.84, 0.68, 0.76),
+			Color(0.86, 0.84, 0.68, 0.76),
+			Color(0.84, 0.90, 0.96, 0.72),
+			Color(0.96, 0.86, 0.42, 0.86),
+		])
+		_harbor_breakwater_rects = [
+			Rect2(346.0, 14.0, 16.0, 104.0),     # Zone B SE Breakwater Arm [346..362, 14..118]
+			Rect2(322.0, 110.0, 40.0, 14.0),     # Zone B South Harbor Spur [322..362, 110..124]
+			Rect2(-279.0, -139.0, 34.0, 12.0),   # SW Lock NW Horiz Breakwater
+			Rect2(-291.0, -139.0, 12.0, 48.0),   # SW Lock NW Vert Breakwater
+			Rect2(-291.0, -65.0, 12.0, 17.0),    # SW Lock SW Vert Breakwater
+			Rect2(-291.0, -48.0, 149.0, 12.0),   # SW Lock South Breakwater
+			Rect2(-154.0, -118.0, 12.0, 70.0),   # SW Lock East Breakwater
+		]
 		_lm_positions.resize(LANDMARK_ICONS.size())
 		_lm_positions[0] = Vector2(120.0, -124.0)
 		_lm_positions[1] = Vector2(0.0, -218.0)
@@ -204,6 +255,48 @@ class RotatingMinimapControl extends Control:
 		var rz := dx * sin_h + dz * cos_h
 		return center + Vector2(rx * scale_px, rz * scale_px)
 
+	func _draw_world_rect_clipped(
+		r_world: Rect2,
+		fill_col: Color,
+		border_col: Color,
+		border_w: float,
+		center: Vector2,
+		scale_px: float,
+		cos_h: float,
+		sin_h: float,
+		max_r: float,
+		max_r_sq: float
+	) -> void:
+		var x0 := r_world.position.x
+		var z0 := r_world.position.y
+		var x1 := x0 + r_world.size.x
+		var z1 := z0 + r_world.size.y
+		var cdx := maxf(0.0, maxf(x0 - player_pos.x, player_pos.x - x1))
+		var cdz := maxf(0.0, maxf(z0 - player_pos.z, player_pos.z - z1))
+		if cdx * cdx + cdz * cdz > 255.0 * 255.0:
+			return
+		_pier_scratch[0] = _world_to_radar(x0, z0, center, scale_px, cos_h, sin_h)
+		_pier_scratch[1] = _world_to_radar(x1, z0, center, scale_px, cos_h, sin_h)
+		_pier_scratch[2] = _world_to_radar(x1, z1, center, scale_px, cos_h, sin_h)
+		_pier_scratch[3] = _world_to_radar(x0, z1, center, scale_px, cos_h, sin_h)
+		for bi: int in range(4):
+			var boff := _pier_scratch[bi] - center
+			var blsq := boff.length_squared()
+			if blsq > max_r_sq:
+				_pier_scratch[bi] = center + boff * (max_r / sqrt(blsq))
+		var area2 := (
+			(_pier_scratch[0].x * _pier_scratch[1].y - _pier_scratch[1].x * _pier_scratch[0].y)
+			+ (_pier_scratch[1].x * _pier_scratch[2].y - _pier_scratch[2].x * _pier_scratch[1].y)
+			+ (_pier_scratch[2].x * _pier_scratch[3].y - _pier_scratch[3].x * _pier_scratch[2].y)
+			+ (_pier_scratch[3].x * _pier_scratch[0].y - _pier_scratch[0].x * _pier_scratch[3].y)
+		)
+		if absf(area2) < 2.0:
+			return
+		draw_colored_polygon(_pier_scratch, fill_col)
+		if border_w > 0.0 and border_col.a > 0.01:
+			draw_polyline(_pier_scratch, border_col, border_w, true)
+			draw_line(_pier_scratch[3], _pier_scratch[0], border_col, border_w, true)
+
 	func _draw() -> void:
 		var r := minf(size.x, size.y) * 0.5 - 3.0
 		var center := size * 0.5
@@ -233,41 +326,46 @@ class RotatingMinimapControl extends Control:
 				draw_colored_polygon(_poly_scratch, Color(0.18, 0.44, 0.24, 0.78))
 				draw_polyline(_poly_scratch, Color(0.76, 0.72, 0.52, 0.70), 1.4, true)
 
-		# Relocated Outer Deepwater Frigate Pier (HQ-179 x=[402..420], z=[-10..150]) & Flagship Approach Trestle ([354..402, -10..4])
-		var pier_dx := maxf(0.0, maxf(354.0 - player_pos.x, player_pos.x - 420.0))
-		var pier_dz := maxf(0.0, maxf(-10.0 - player_pos.z, player_pos.z - 150.0))
-		if pier_dx * pier_dx + pier_dz * pier_dz <= 255.0 * 255.0:
-			_bridge_scratch[0] = _world_to_radar(354.0, -10.0, center, scale_px, cos_h, sin_h)
-			_bridge_scratch[1] = _world_to_radar(402.0, -10.0, center, scale_px, cos_h, sin_h)
-			_bridge_scratch[2] = _world_to_radar(402.0, 4.0, center, scale_px, cos_h, sin_h)
-			_bridge_scratch[3] = _world_to_radar(354.0, 4.0, center, scale_px, cos_h, sin_h)
-			for bi in range(4):
-				var boff := _bridge_scratch[bi] - center
-				var blsq := boff.length_squared()
-				if blsq > max_r_sq:
-					_bridge_scratch[bi] = center + boff * (max_r / sqrt(blsq))
-			if Geometry2D.triangulate_polygon(_bridge_scratch).size() >= 3:
-				draw_colored_polygon(_bridge_scratch, Color(0.62, 0.68, 0.74, 0.88))
-				draw_polyline(_bridge_scratch, Color(0.84, 0.90, 0.96, 0.72), 1.0, true)
-				draw_line(_bridge_scratch[3], _bridge_scratch[0], Color(0.84, 0.90, 0.96, 0.72), 1.0, true)
+		# SW Fishing Harbor Basin water (matches ECDIS chart, 0 heap allocs!)
+		_draw_world_rect_clipped(
+			_basin_water_rect,
+			Color(0.05, 0.24, 0.36, 0.88),
+			Color(0.32, 0.78, 0.92, 0.52),
+			1.0,
+			center, scale_px, cos_h, sin_h, max_r, max_r_sq
+		)
 
-			_pier_scratch[0] = _world_to_radar(402.0, -10.0, center, scale_px, cos_h, sin_h)
-			_pier_scratch[1] = _world_to_radar(420.0, -10.0, center, scale_px, cos_h, sin_h)
-			_pier_scratch[2] = _world_to_radar(420.0, 150.0, center, scale_px, cos_h, sin_h)
-			_pier_scratch[3] = _world_to_radar(402.0, 150.0, center, scale_px, cos_h, sin_h)
-			for pi in range(4):
-				var poff := _pier_scratch[pi] - center
-				var plsq := poff.length_squared()
-				if plsq > max_r_sq:
-					_pier_scratch[pi] = center + poff * (max_r / sqrt(plsq))
-			if Geometry2D.triangulate_polygon(_pier_scratch).size() >= 3:
-				draw_colored_polygon(_pier_scratch, Color(0.68, 0.74, 0.80, 0.90))
-				draw_polyline(_pier_scratch, Color(0.96, 0.86, 0.42, 0.84), 1.2, true)
-				draw_line(_pier_scratch[3], _pier_scratch[0], Color(0.96, 0.86, 0.42, 0.84), 1.2, true)
+		# Harbor Breakwaters (Zone B SE Breakwater & South Spur + SW Fishing Lock Arms)
+		for bwr: Rect2 in _harbor_breakwater_rects:
+			_draw_world_rect_clipped(
+				bwr,
+				Color(0.46, 0.48, 0.44, 0.88),
+				Color(0.72, 0.74, 0.68, 0.64),
+				0.9,
+				center, scale_px, cos_h, sin_h, max_r, max_r_sq
+			)
 
-			var bcn_pt := _world_to_radar(411.0, 148.5, center, scale_px, cos_h, sin_h)
-			if (bcn_pt - center).length_squared() <= max_r_sq:
-				draw_circle(bcn_pt, 2.2, Color(0.24, 0.96, 0.56, 0.95))
+		# All Piers & Quays: Main Pier 1, Naval Spine, Finger Piers 2 & 3, Zone B, Mainland Passenger Pier, SW Fishing Quays, Frigate Pier HQ-179
+		var pier_cnt := _harbor_pier_rects.size()
+		for pi: int in range(pier_cnt):
+			_draw_world_rect_clipped(
+				_harbor_pier_rects[pi],
+				_harbor_pier_fills[pi],
+				_harbor_pier_borders[pi],
+				1.2 if pi == pier_cnt - 1 else 1.0,
+				center, scale_px, cos_h, sin_h, max_r, max_r_sq
+			)
+
+		# Harbor entrance & flagship pier navigation beacons
+		var bcn_pt := _world_to_radar(411.0, 148.5, center, scale_px, cos_h, sin_h)
+		if (bcn_pt - center).length_squared() <= max_r_sq:
+			draw_circle(bcn_pt, 2.2, Color(0.24, 0.96, 0.56, 0.95))
+		var fl_red := _world_to_radar(-285.0, -94.0, center, scale_px, cos_h, sin_h)
+		if (fl_red - center).length_squared() <= max_r_sq:
+			draw_circle(fl_red, 2.0, Color(1.0, 0.34, 0.28, 0.94))
+		var fl_grn := _world_to_radar(-285.0, -62.0, center, scale_px, cos_h, sin_h)
+		if (fl_grn - center).length_squared() <= max_r_sq:
+			draw_circle(fl_grn, 2.0, Color(0.26, 0.96, 0.54, 0.94))
 
 		# Runway 09/27 strip
 		var rwy_a := _world_to_radar(-165.0, -326.0, center, scale_px, cos_h, sin_h)
@@ -1071,9 +1169,12 @@ func _build_ui_tree() -> void:
 	pill_row.add_child(_lbl_pill_morale)
 
 	_pill_gps_box = HBoxContainer.new()
+	_pill_gps_box.name = "PillGPSBox"
 	_pill_gps_box.add_theme_constant_override("separation", 4)
 	_pill_gps_box.visible = false
-	_pill_gps_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pill_gps_box.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pill_gps_box.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_pill_gps_box.gui_input.connect(_on_pill_gps_gui_input)
 	pill_row.add_child(_pill_gps_box)
 
 	_pill_swim_box = HBoxContainer.new()
@@ -1101,15 +1202,18 @@ func _build_ui_tree() -> void:
 	gps_dot.text = "·"
 	gps_dot.add_theme_font_size_override("font_size", 13)
 	gps_dot.add_theme_color_override("font_color", Color(1.0, 0.88, 0.40))
+	gps_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pill_gps_box.add_child(gps_dot)
 
 	_ico_pill_gps = UIIcons.make_icon_rect("gps", 14, Color(1.0, 0.86, 0.34))
+	_ico_pill_gps.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pill_gps_box.add_child(_ico_pill_gps)
 
 	_lbl_pill_gps = Label.new()
 	_lbl_pill_gps.add_theme_font_size_override("font_size", 13)
 	_lbl_pill_gps.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
-	_lbl_pill_gps.text = "0m"
+	_lbl_pill_gps.text = "GPS: 0m"
+	_lbl_pill_gps.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pill_gps_box.add_child(_lbl_pill_gps)
 
 	# V6.0.2 Wave 2/3: Compact Kilo 636 Submarine Interior Live Status Bar + 1-Tap "Lái Ngoài Tàu" (Top-Left below TopStatusPill)
@@ -1342,9 +1446,9 @@ func _build_ui_tree() -> void:
 	_subtitle_panel.anchor_right = 0.5
 	_subtitle_panel.anchor_bottom = 0.0
 	_subtitle_panel.offset_left = -280.0
-	_subtitle_panel.offset_top = 54.0
+	_subtitle_panel.offset_top = 64.0
 	_subtitle_panel.offset_right = 280.0
-	_subtitle_panel.offset_bottom = 54.0
+	_subtitle_panel.offset_bottom = 64.0
 	_subtitle_panel.grow_vertical = Control.GROW_DIRECTION_END
 	_subtitle_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_subtitle_panel.add_theme_stylebox_override("panel", _style_toast)
@@ -2634,10 +2738,18 @@ func _sync_subtitle_bar_layout() -> void:
 
 	var bottom_panel_active := is_npc_dialogue_open() or is_pet_dog_menu_open()
 	var bottom_overlay_active := (not bottom_panel_active) and (_tablet_open or (GameState != null and (GameState.tablet_open or GameState.modal_open)))
+	var has_gps_pill := (GameState != null and GameState.gps_active)
 	if bottom_overlay_active:
 		# Anchors Toast cleanly at the bottom-center whenever Tablet or any Modal (SCADA/CCTV/CIC/Defense) is open!
+		# On ECDIS Tab 0 when the bottom AIS Action Card is visible, lift the toast cleanly above the card.
 		anchor_bottom = true
 		target_top = -10.0
+		var tab_node: Node = get_parent().get_node_or_null("CommanderTablet") if get_parent() != null else null
+		if tab_node != null and (tab_node is CanvasLayer) and (tab_node as CanvasLayer).visible and int(tab_node.get("_active_tab")) == 0:
+			var card_ctrl := tab_node.get("_map_action_card") as Control
+			if card_ctrl != null and card_ctrl.visible:
+				var card_h := maxf(card_ctrl.size.y, card_ctrl.get_combined_minimum_size().y)
+				target_top = -(maxf(card_h, 96.0) + 18.0)
 		free_l = 16.0
 		free_r = safe_w - 16.0
 		want_w = clampf(safe_w * 0.78, 220.0, 560.0)
@@ -2658,8 +2770,8 @@ func _sync_subtitle_bar_layout() -> void:
 		free_r = safe_w - 12.0
 		want_w = clampf(safe_w * 0.72, 220.0, 540.0)
 	elif _hud_mode == "vehicle":
-		# Clears HeadingTape (0..44), TopRightBar (0..52), and left TruckCargoStatusPill (x >= 228 / 266)
-		target_top = 54.0
+		# Clears HeadingTape (0..44 + optional 16px GPS pill), TopRightBar (0..52), and left TruckCargoStatusPill
+		target_top = 66.0 if has_gps_pill else 54.0
 		free_l = 266.0 if safe_w >= 860.0 else 228.0
 		free_r = safe_w - 12.0
 		free_l = minf(free_l, maxf(12.0, free_r - 180.0))
@@ -2697,7 +2809,7 @@ func _sync_subtitle_bar_layout() -> void:
 				if csb_ob != null and csb_ob.is_visible_in_tree() and csb_ob.anchor_top < 0.5 and csb_ob.size.y > 1.0:
 					target_top = maxf(target_top, (csb_ob.get_global_rect().end.y - toast_origin_y) + 6.0)
 			else:
-				target_top = 52.0 if safe_h >= 340.0 else 50.0
+				target_top = 66.0 if has_gps_pill else (52.0 if safe_h >= 340.0 else 50.0)
 			free_r = safe_w - 252.0
 			var csb_rs := csb_hud.get("_right_stack") as Control
 			if csb_rs != null and csb_rs.is_visible_in_tree() and csb_rs.size.x > 1.0:
@@ -2709,8 +2821,8 @@ func _sync_subtitle_bar_layout() -> void:
 			free_l = minf(csb_left, maxf(12.0, free_r - 180.0))
 			want_w = minf(440.0, maxf(180.0, free_r - free_l))
 		else:
-			# Kilo 636 SubmarineHUD (and generic fallback): clears HeadingTape, right tactical stack (>= 248px), and left pill
-			target_top = 52.0 if safe_h >= 340.0 else 50.0
+			# Kilo 636 SubmarineHUD (and generic fallback): clears HeadingTape (+ optional GPS pill), right tactical stack (>= 248px), and left pill
+			target_top = 66.0 if has_gps_pill else (52.0 if safe_h >= 340.0 else 50.0)
 			free_r = safe_w - 248.0
 			var left_clear := 244.0 if safe_w >= 860.0 else (212.0 if safe_w >= 680.0 else 176.0)
 			free_l = minf(left_clear, maxf(12.0, free_r - 180.0))
@@ -3356,7 +3468,7 @@ func _process(delta: float) -> void:
 
 	if _subtitle_time_left > 0.0:
 		var want_bottom_toast := _tablet_open or (GameState != null and (GameState.tablet_open or GameState.modal_open))
-		if want_bottom_toast != _subtitle_anchor_bottom:
+		if want_bottom_toast != _subtitle_anchor_bottom or want_bottom_toast:
 			_sync_subtitle_bar_layout()
 		if _subtitle_enter_t < 1.0:
 			_subtitle_enter_t = minf(1.0, _subtitle_enter_t + delta / TOAST_ENTER_DUR)
@@ -3655,17 +3767,37 @@ func _refresh_pill_text() -> void:
 	if _lbl_pill_morale != null:
 		_lbl_pill_morale.text = "%d" % int(round(GameState.morale))
 	if _pill_gps_box != null:
-		var show_gps := GameState.gps_active and _player_ref != null and is_instance_valid(_player_ref)
+		var show_gps := GameState != null and GameState.gps_active
 		_pill_gps_box.visible = show_gps
 		if show_gps:
-			var dist := int(round(_player_ref.global_position.distance_to(GameState.gps_target)))
+			var origin := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else (_minimap.player_pos if _minimap != null else Vector3.ZERO)
+			var dx_g := GameState.gps_target.x - origin.x
+			var dz_g := GameState.gps_target.z - origin.z
+			var dist_m := sqrt(dx_g * dx_g + dz_g * dz_g)
+			var max_name_len := 12 if _last_safe_w < 780.0 else 16
 			if _lbl_pill_gps != null:
-				_lbl_pill_gps.text = "%dm" % dist
+				_lbl_pill_gps.text = TacticalHUDWidgets.format_gps_readout(GameState.gps_label, dist_m, max_name_len)
 			var g_id := UIIcons.resolve_icon_id(GameState.gps_icon)
 			if _ico_pill_gps != null and g_id != _last_pill_gps_id:
 				_last_pill_gps_id = g_id
 				UIIcons.set_icon_rect(_ico_pill_gps, g_id, Color(1.0, 0.86, 0.34))
 	_update_top_pill_width()
+
+
+func _on_pill_gps_gui_input(event: InputEvent) -> void:
+	if _pill_gps_box == null or not _pill_gps_box.is_visible_in_tree():
+		return
+	if GameState != null and GameState.is_gameplay_input_blocked():
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			if AudioManager != null and AudioManager.has_method("play_ui_click"):
+				AudioManager.call("play_ui_click")
+			tablet_requested.emit(0)
+			_pill_gps_box.accept_event()
 
 
 func _update_top_pill_width() -> void:
@@ -3689,7 +3821,7 @@ func _update_top_pill_width() -> void:
 		var measured_tr := _tr_vbox.get_combined_minimum_size().x
 		if measured_tr > 40.0:
 			tr_w = measured_tr
-	var max_pill_w := clampf(safe_w - tr_w - 8.0, 176.0, 560.0)
+	var max_pill_w := clampf(safe_w - tr_w - 8.0, 176.0, 680.0)
 	var font := _lbl_pill.get_theme_font("font")
 	if font == null:
 		font = ThemeDB.fallback_font
@@ -4044,7 +4176,7 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 				return true
 		return false
 	if _explore_layer != null and _explore_layer.visible:
-		for ctrl in [_btn_tablet, _btn_flycam, _btn_photo, _btn_view, _btn_settings, _btn_binoculars, _minimap, _btn_sub_ext_pilot, _sub_interior_bar, _btn_interact, _btn_chauffeur_board]:
+		for ctrl in [_pill_gps_box, _btn_tablet, _btn_flycam, _btn_photo, _btn_view, _btn_settings, _btn_binoculars, _minimap, _btn_sub_ext_pilot, _sub_interior_bar, _btn_interact, _btn_chauffeur_board]:
 			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 				return true
 	if _br_actions_row != null and _br_actions_row.visible:
@@ -4226,6 +4358,12 @@ func _input(event: InputEvent) -> void:
 		var st := event as InputEventScreenTouch
 		if st.device != InputEvent.DEVICE_ID_EMULATION:
 			if st.pressed:
+				if _pill_gps_box != null and _pill_gps_box.is_visible_in_tree() and _pill_gps_box.get_global_rect().grow(6.0).has_point(st.position) and not (_minimap != null and _minimap._is_point_over_perf_hud(st.position)):
+					if AudioManager != null and AudioManager.has_method("play_ui_click"):
+						AudioManager.call("play_ui_click")
+					tablet_requested.emit(0)
+					get_viewport().set_input_as_handled()
+					return
 				if _sprint_touch_id == -1 and _btn_sprint != null and _btn_sprint.is_visible_in_tree() and _can_sprint_button_be_active() and _btn_sprint.get_global_rect().has_point(st.position):
 					_sprint_touch_id = st.index
 					_sync_sprint_hold_state()
