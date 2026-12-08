@@ -21,12 +21,20 @@
       "tintColor": "#0ea5e9",
       "category": "games",
       "screenshots": [],
-      "version": "8.6.0",
-      "versionDate": "2026-12-08T04:46:37Z",
-      "versionDescription": "Bản dựng tự động v8.6.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
-      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v8.6.0/TruongSaCommander-8.6.0.ipa",
-      "size": 46359359,
+      "version": "8.7.0",
+      "versionDate": "2026-12-08T08:58:46Z",
+      "versionDescription": "Bản dựng tự động v8.7.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
+      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v8.7.0/TruongSaCommander-8.7.0.ipa",
+      "size": 46497173,
       "versions": [
+        {
+          "version": "8.7.0",
+          "date": "2026-12-08T08:58:46Z",
+          "localizedDescription": "Bản dựng tự động v8.7.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
+          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v8.7.0/TruongSaCommander-8.7.0.ipa",
+          "size": 46497173,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "8.6.0",
           "date": "2026-12-08T04:46:37Z",
@@ -177,14 +185,6 @@
           "localizedDescription": "Bản dựng tự động v6.0.1 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
           "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v6.0.1/TruongSaCommander-6.0.1.ipa",
           "size": 46153977,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "5.0.1",
-          "date": "2026-12-04T02:18:06Z",
-          "localizedDescription": "Bản dựng tự động v5.0.1 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
-          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v5.0.1/TruongSaCommander-5.0.1.ipa",
-          "size": 45978450,
           "minOSVersion": "16.0"
         }
       ],
