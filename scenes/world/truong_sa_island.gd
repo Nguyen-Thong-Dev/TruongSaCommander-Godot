@@ -357,6 +357,7 @@ func _build_plaza_and_roads() -> void:
 	# 3. Oil & Gas & Aviation Blvd (New North Axis X[57.0..143.0], Z[-233.5..-226.5], W = 7.0m, Y = 2.480m)
 	# Cleanly cut around KamAZ concrete fuel bay X[126.0..136.0] so zero slabs overlap!
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 126.0, -233.5, -226.5, ry, 0.10, m_road, gy, 0.45, 12)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(56.55, gy, -232.75), Vector3(57.0, ry, -232.75), 1.5, 0.14)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.0, 143.0, -233.5, -226.5, ry, 0.10, m_road, gy, 0.45, 6)
 	# 9.0m Flared Junction from Oil & Gas Blvd into Air Terminal P6 Forecourt (exact gap Z[-234.0..-233.5], Y = 2.480m)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 71.5, 80.5, -234.0, -233.5, ry, 0.10, m_road, gy, 0.45, 3)
@@ -364,6 +365,7 @@ func _build_plaza_and_roads() -> void:
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 115.0, 121.0, -226.8, -225.16, 2.485, 0.10, m_granite, gy, 0.35, 3)
 	# Flat concrete KamAZ Fuel Bay covering fuel point (132.0, 2.48, -229.0) cleanly at Y = 2.482m (0 overlap w/ asphalt)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 126.0, 136.0, -233.5, -225.2, 2.482, 0.10, m_conc, gy, 0.45, 4)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(125.55, gy, -225.85), Vector3(126.0, 2.482, -225.85), 1.3, 0.14)
 
 	# 4. East Ring Road (X[136.0..143.0], Z[-226.5..-149.8], W = 7.0m, Y = 2.480m) linking Oil & Gas Blvd -> Brigade 147 Flare -> East Bypass -> SE Spur
 	# (Note: Brigade 147 West Gate flare X[143.0..149.5], Z[-199.5..-186.5] is built in marine_base_and_defense.gd -> 0 overlap!)
@@ -377,14 +379,15 @@ func _build_plaza_and_roads() -> void:
 	_build_lighthouse_cape_terrace(m_plaza, m_granite, WorldBuilderUtils.get_mat("white_paint"))
 
 	# 5. Military Technical Concrete Spurs to S-400 NW & S-400 NE (6.20m corridor between Jog Track |X|=187.8 & S-400 sites |X|=194.0)
-	# S-400 NW Spur (W = 5.0m, Y = 2.480m) + short gate threshold stub meeting S-400 NW pad at X = -194.8
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -193.5, -188.5, -283.0, -244.0, ry, 0.10, m_conc, gy, 0.45, 15)
+	# S-400 NW Spur (W = 5.0m, Y = 2.480m, trimmed North of Plot P-B at Z=-244.2) + E-W link to CultureSpur_N (-203..-193.5) + gate stub!
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -193.5, -188.5, -283.0, -244.2, ry, 0.10, m_conc, gy, 0.45, 14)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -203.0, -193.5, -247.2, -244.2, ry, 0.10, m_conc, gy, 0.35, 12)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -194.8, -193.5, -283.0, -277.0, ry, 0.10, m_conc, gy, 0.35, 12)
 	# S-400 NE Spur (W = 5.0m, Y = 2.480m, stops 0.2m clear North of Brigade 147 North fence Z=-245.5) + gate stub to S-400 NE pad X=194.8
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 188.5, 193.5, -281.0, -245.7, ry, 0.10, m_conc, gy, 0.45, 15)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 193.5, 194.8, -281.0, -275.0, ry, 0.10, m_conc, gy, 0.35, 12)
-	# S-400 NE E-W concrete shoulder strictly North of Brigade 147 fence (Z=-245.5) & flush w/ Jog Track South (Z=-247.2) -> 5.1m corridor
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 143.0, 188.5, -247.2, -245.7, ry, 0.10, m_conc, gy, 0.35, 8)
+	# S-400 NE E-W concrete shoulder strictly North of Brigade 147 fence (Z=-245.5) & flush w/ Jog Track South (Z=-247.2) -> edges_mask=0 avoids fence overlap
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 143.0, 188.5, -247.2, -245.7, ry, 0.10, m_conc, gy, 0.35, 0)
 	# S-400 NE West Link connecting Oil & Gas Blvd / East Ring (Z=-233.5) straight North to the Jog Track / S-400 NE corridor (Z=-247.2)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 138.0, 143.0, -247.2, -233.5, ry, 0.10, m_conc, gy, 0.45, 3)
 
@@ -2042,8 +2045,10 @@ func _build_airfield_and_jog_track() -> void:
 
 	# Unified Airfield Concrete Foundation Pad (Y = 2.52, real Layer-1 collider, 0 added DC!)
 	WorldBuilderUtils.add_slab(self, -180.0, 180.0, -347.0, -255.0, OceanPhysics.ISLAND_PLAZA_Y, 0.16, m_apron, true)
-	# Smooth collider-only entrance ramps at Airfield Main Gate & Heli Crew Gate (0 DC!)
+	# Smooth collider-only entrance ramps at Airfield Main Gate, Terminal Passenger Gate, MeteoStation & Heli Crew Gate (0 DC!)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(24.0, OceanPhysics.ISLAND_BRANCH_ROAD_Y, -254.55), Vector3(24.0, OceanPhysics.ISLAND_PLAZA_Y, -255.0), 13.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(76.0, 2.495, -254.55), Vector3(76.0, OceanPhysics.ISLAND_PLAZA_Y, -255.0), 8.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-172.0, OceanPhysics.ISLAND_GROUND_Y, -254.45), Vector3(-172.0, OceanPhysics.ISLAND_PLAZA_Y, -255.0), 16.0, 0.16)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(122.0, OceanPhysics.ISLAND_GROUND_Y, -254.55), Vector3(122.0, OceanPhysics.ISLAND_PLAZA_Y, -255.0), 3.6, 0.14)
 
 	# Runway 09/27: 340m x 24m centered at (0, -326), Y = 2.60 (real Layer-1 collider!)
@@ -2059,6 +2064,7 @@ func _build_airfield_and_jog_track() -> void:
 	WorldBuilderUtils.add_slab(self, 60.0, 172.0, -311.0, -280.0, 2.585, 0.065, m_rwy, true)
 	# Smooth collider-only apron & taxiway transition ramps (0 DC!)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(1.0, OceanPhysics.ISLAND_PLAZA_Y, -283.55), Vector3(1.0, 2.585, -284.0), 118.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-58.45, OceanPhysics.ISLAND_PLAZA_Y, -290.0), Vector3(-58.0, 2.585, -290.0), 12.0, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(116.0, OceanPhysics.ISLAND_PLAZA_Y, -279.55), Vector3(116.0, 2.585, -280.0), 112.0, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-46.0, 2.570, -313.65), Vector3(-46.0, rwy_y, -314.0), 16.0, 0.12)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(52.0, 2.570, -313.65), Vector3(52.0, rwy_y, -314.0), 16.0, 0.12)
@@ -2166,12 +2172,16 @@ func _build_airfield_and_jog_track() -> void:
 	if _atc_controller != null and _atc_live_displays != null and _atc_live_displays.has_method("set_atc_controller"):
 		_atc_live_displays.call("set_atc_controller", _atc_controller)
 
-	# Helipad H (128, -266), top Y = 2.68m with real Layer-1 cylinder collider
+	# Helipad H (128, -266), top Y = 2.68m with real Layer-1 cylinder collider + 12 radial bevel ramps (eliminates 16cm walk-on snag!)
 	var heli := Node3D.new()
 	heli.name = "HelipadH"
 	heli.position = Vector3(128.0, OceanPhysics.ISLAND_PLAZA_Y, -266.0)
 	add_child(heli)
 	WorldBuilderUtils.add_cylinder(heli, Vector3(0, 0.08, 0), 11.5, 11.8, 0.16, m_rwy, true, false, 24)
+	for ri_h: int in range(12):
+		var ha := float(ri_h) * (TAU / 12.0)
+		var hdir := Vector3(cos(ha), 0.0, sin(ha))
+		WorldBuilderUtils.add_collider_ramp(heli, hdir * 12.45, hdir * 11.65 + Vector3(0.0, 0.16, 0.0), 6.5, 0.16)
 	WorldBuilderUtils.add_cylinder(heli, Vector3(0, 0.165, 0), 9.6, 9.6, 0.02, m_yellow, false, false, 24)
 	WorldBuilderUtils.add_cylinder(heli, Vector3(0, 0.172, 0), 8.9, 8.9, 0.02, m_rwy, false, false, 24)
 	# Bold Yellow 'H'
@@ -2179,12 +2189,16 @@ func _build_airfield_and_jog_track() -> void:
 	WorldBuilderUtils.add_box(heli, Vector3( 2.6, 0.185, 0), Vector3(1.1, 0.02, 7.6), m_yellow, false, false)
 	WorldBuilderUtils.add_box(heli, Vector3( 0.0, 0.185, 0), Vector3(5.6, 0.02, 1.1), m_yellow, false, false)
 
-	# [H9] Dedicated Resupply Helipad H_Supply (156, 2.52, -266) — top Y = 2.66m flush under VN-8618 wheels (0cm gap!)
+	# [H9] Dedicated Resupply Helipad H_Supply (156, 2.52, -266) — top Y = 2.66m flush under VN-8618 wheels + radial bevel ramps!
 	var heli_sup := Node3D.new()
 	heli_sup.name = "HelipadH_Supply"
 	heli_sup.position = Vector3(156.0, OceanPhysics.ISLAND_PLAZA_Y, -266.0)
 	add_child(heli_sup)
 	WorldBuilderUtils.add_cylinder(heli_sup, Vector3(0, 0.07, 0), 9.6, 9.9, 0.14, m_rwy, true, false, 24)
+	for ri_s: int in range(12):
+		var sa := float(ri_s) * (TAU / 12.0)
+		var sdir := Vector3(cos(sa), 0.0, sin(sa))
+		WorldBuilderUtils.add_collider_ramp(heli_sup, sdir * 10.45, sdir * 9.75 + Vector3(0.0, 0.14, 0.0), 5.5, 0.16)
 	WorldBuilderUtils.add_cylinder(heli_sup, Vector3(0, 0.145, 0), 8.0, 8.0, 0.016, m_yellow, false, false, 24)
 	WorldBuilderUtils.add_cylinder(heli_sup, Vector3(0, 0.151, 0), 7.4, 7.4, 0.016, m_rwy, false, false, 24)
 	WorldBuilderUtils.add_box(heli_sup, Vector3(-2.1, 0.160, 0), Vector3(0.92, 0.016, 6.2), m_yellow, false, false)
@@ -2295,11 +2309,15 @@ func _build_airfield_and_jog_track() -> void:
 		ccol.position = Vector3(cmid.x, track_y - 0.05, cmid.y)
 		ccol.rotation.y = atan2(cd.x, cd.y)
 		jog_col_body.add_child(ccol)
-	# Beveled grass-to-track collider ramps along East, North & West perimeter legs (0 DC!)
+	# Beveled grass-to-track collider ramps along East, NE/NW Chamfers, North & West perimeter legs (0 DC!)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(188.15, gy_jog, -298.9), Vector3(187.8, track_y, -298.9), 96.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(183.85, gy_jog, -298.9), Vector3(184.2, track_y, -298.9), 96.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(183.1, gy_jog, -353.1), Vector3(182.8, track_y, -352.8), 14.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(179.9, gy_jog, -349.9), Vector3(180.2, track_y, -350.2), 14.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(0.0, gy_jog, -358.15), Vector3(0.0, track_y, -357.8), 354.0, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(0.0, gy_jog, -353.85), Vector3(0.0, track_y, -354.2), 354.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-183.1, gy_jog, -353.1), Vector3(-182.8, track_y, -352.8), 14.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-179.9, gy_jog, -349.9), Vector3(-180.2, track_y, -350.2), 14.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-188.15, gy_jog, -298.9), Vector3(-187.8, track_y, -298.9), 96.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-183.85, gy_jog, -298.9), Vector3(-184.2, track_y, -298.9), 96.2, 0.14)
 
@@ -2731,13 +2749,13 @@ func _sync_airfield_dynamic_systems(_delta: float, force: bool) -> void:
 
 
 func _papi_whites_from_slope_deg(slope_deg: float) -> int:
-	if slope_deg >= 6.6:
+	if slope_deg >= 4.4:
 		return 4
-	if slope_deg >= 5.8:
+	if slope_deg >= 3.9:
 		return 3
-	if slope_deg >= 5.0:
+	if slope_deg >= 3.3:
 		return 2
-	if slope_deg >= 4.2:
+	if slope_deg >= 2.8:
 		return 1
 	return 0
 

@@ -2,13 +2,13 @@ extends Node3D
 class_name HelicopterEC225
 
 ## Rideable EC-225 Super Puma Naval Helicopter parked on Helipad H (128.0, 2.66, -266.0).
-## Implements Shared Vehicle Contract (group "interactable_vehicles", radius 10.0) with 3-pad
-## passenger-commander flight modes:
-## - "heli_tour_island": 45-second 360-degree scenic orbit over Truong Sa Lon / DK1/15 / Oil Rig DAI HUNG-TS
-## - "heli_fly_dk1": Ocean flight to/from Nha Gian DK1/15 (1555, 17.5, 1315)
-## - "heli_fly_oil_rig": Ocean flight to/from Oil Rig DAI HUNG-TS (220, 24.50, 2600) (48s at 78m)
-## - "skip_flight": Safely completes current flight leg immediately onto destination helipad
-## - "cam": Toggles scenic exterior orbit camera <-> cockpit/cabin panoramic camera (right-half touch look)
+## V8.6.0 Realistic-Balanced 6-Phase Flight Dynamics (AviationKinematics, zero-alloc 60 Hz):
+## 1) SPOOL_UP (7.5s S-curve 0->1.0 / >=4.5s from 0.42 idle + subtle torque shake)
+## 2) HOVER_CHECK (1.2 m/s lift to 5.5m AGL, 2.0s IGE check) -> CLIMB_OUT (2.4 m/s^2, 3.8 m/s climb)
+## 3) CRUISE (54 m/s, <=58 m/s, 74/80m alt) / TOUR_ISLAND (30.5 m/s tangent orbit, <=0.29 G)
+## 4) APPROACH_FLARE (480m 8.0 deg glideslope, 1.8 m/s^2 braking -> +9..+12 deg nose-up flare to 7.0m hover)
+## 5) FINAL_DESCEND (IGE ground_effect_sink_rate -> 0.45 m/s gentle touchdown, 0 snap)
+## 6) SPOOL_DOWN (8.0s smooth RPM coast-down on normal landing; skip_flight snaps safely)
 ## Zero dynamic lights (emissive nav lights & strobes only), zero per-frame allocations.
 
 signal flight_announcement(message: String)
@@ -28,6 +28,16 @@ enum FlightMode {
 	FLY_TO_OIL_RIG,
 }
 
+enum FlightPhase {
+	IDLE,
+	SPOOL_UP,
+	HOVER_CHECK,
+	CLIMB_OUT,
+	CRUISE_OR_TOUR,
+	APPROACH_FLARE,
+	FINAL_DESCEND,
+}
+
 const PAD_TRUONG_SA := Vector3(128.0, 2.66, -266.0)
 const PAD_DK1 := Vector3(1555.0, 17.5, 1315.0)
 const PAD_OIL_RIG := Vector3(220.0, 24.50, 2600.0)
@@ -37,12 +47,24 @@ const DISEMBARK_DK1 := Vector3(1561.0, 17.58, 1320.5)
 const DISEMBARK_OIL_RIG := Vector3(226.5, 24.58, 2606.0)
 
 const INTERACT_RADIUS: float = 10.0
-const TOUR_DURATION_SEC: float = 45.0
-const TOUR_ALTITUDE: float = 55.0
-const DK1_LEG_DURATION_SEC: float = 42.0
-const DK1_CRUISE_ALTITUDE: float = 70.0
-const OIL_RIG_LEG_DURATION_SEC: float = 48.0
-const OIL_RIG_CRUISE_ALTITUDE: float = 76.0
+const TOUR_DURATION_SEC: float = 78.0
+const TOUR_ALTITUDE: float = 58.0
+const DK1_LEG_DURATION_SEC: float = 74.0
+const DK1_CRUISE_ALTITUDE: float = 74.0      # >= 34m below VN-8618 (108..118m)
+const OIL_RIG_LEG_DURATION_SEC: float = 86.0
+const OIL_RIG_CRUISE_ALTITUDE: float = 80.0  # >= 32m below VN-8618 (112..118m)
+const CRUISE_SPEED_MPS: float = 54.0         # 105 kt (Realistic-Balanced 50-56 m/s, strictly <= 58 m/s)
+const TOUR_SPEED_MPS: float = 30.5           # 59 kt scenic orbit (30-34 m/s, <= 0.29 G)
+const SPOOL_UP_FULL_SEC: float = 7.5
+const SPOOL_UP_IDLE_SEC: float = 4.8         # >= 4.5s from 0.42 boarded idle -> 1.0
+const SPOOL_DOWN_SEC: float = 8.0
+const HOVER_CHECK_AGL_M: float = 5.5
+const HOVER_CHECK_HOLD_SEC: float = 2.0
+const APPROACH_TRIGGER_DIST_M: float = 480.0
+const APPROACH_HOVER_AGL_M: float = 7.0
+const APPROACH_GLIDE_TAN: float = 0.14054    # tan(8.0 deg) glideslope
+const APPROACH_DECEL_MPS2: float = 1.80
+const IDLE_BOARDED_RPM: float = 0.42
 const SLING_HOVER_MIN_XZ_M: float = 22.0
 const SLING_HOVER_MIN_Y_M: float = 18.0
 const MAX_DISEMBARK_DECK_HEIGHT_M: float = 2.5
@@ -67,6 +89,11 @@ var _is_cabin_cam: bool = false
 
 var _current_pad: PadLocation = PadLocation.TRUONG_SA
 var _flight_mode: FlightMode = FlightMode.PARKED
+var _phase: FlightPhase = FlightPhase.IDLE
+var _phase_t: float = 0.0
+var _hover_hold_t: float = 0.0
+var _spool_eff_up_sec: float = SPOOL_UP_FULL_SEC
+var _spool_down_eff_sec: float = SPOOL_DOWN_SEC
 var _flight_elapsed: float = 0.0
 var _flight_duration: float = 0.0
 var _flight_start_pos: Vector3 = PAD_TRUONG_SA
@@ -77,13 +104,28 @@ var _smooth_land_target: Vector3 = PAD_TRUONG_SA
 var _descent_start_pos: Vector3 = PAD_TRUONG_SA
 var _in_descent_phase: bool = false
 
+var _vel: Vector3 = Vector3.ZERO
+var _prev_vel: Vector3 = Vector3.ZERO
+var _accel: Vector3 = Vector3.ZERO
 var _cur_yaw: float = -PI * 0.25  # Parked facing NW toward island skyline
+var _cur_yaw_rate: float = 0.0
 var _cur_pitch: float = 0.0
 var _cur_roll: float = 0.0
-var _rotor_rpm: float = 0.08
+var _torque_shake_pitch: float = 0.0
+var _torque_shake_roll: float = 0.0
+var _rotor_rpm: float = 0.0
 var _cur_speed_mps: float = 0.0
 var _prev_pos: Vector3 = PAD_TRUONG_SA
 var _anim_t: float = 0.0
+
+var _tour_center_xz: Vector2 = Vector2(0.0, -215.0)
+var _tour_rx: float = 335.0
+var _tour_rz: float = 325.0
+var _tour_alt: float = TOUR_ALTITUDE
+var _tour_angle: float = 0.0
+var _tour_traveled_rad: float = 0.0
+var _tour_dir: float = -1.0
+var _leg_total_dist: float = 2130.0
 
 ## Camera orbit & cabin pan state (driven by screen touch look drag)
 var _game_state: Node = null
@@ -126,7 +168,11 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
+	if dt <= 0.0:
+		return
 	_anim_t += dt
+	_torque_shake_pitch = 0.0
+	_torque_shake_roll = 0.0
 
 	match _flight_mode:
 		FlightMode.PARKED:
@@ -137,8 +183,10 @@ func _process(delta: float) -> void:
 			_tick_pad_transfer(dt)
 
 	if dt > 0.0001:
-		var step_vel := (global_position - _prev_pos) / dt
-		_cur_speed_mps = lerpf(_cur_speed_mps, step_vel.length(), clampf(dt * 6.0, 0.0, 1.0))
+		var raw_spd := _vel.length()
+		if _flight_mode == FlightMode.PARKED and raw_spd < 0.05:
+			raw_spd = (global_position - _prev_pos).length() / dt
+		_cur_speed_mps = lerpf(_cur_speed_mps, raw_spd, clampf(dt * 8.0, 0.0, 1.0))
 	_prev_pos = global_position
 
 	_apply_pose()
@@ -320,7 +368,7 @@ func get_hud_telemetry() -> String:
 
 
 func get_action_buttons() -> Array[Dictionary]:
-	var tour_label := "Bay ngắm Giàn (45s)" if _current_pad == PadLocation.OIL_RIG else ("Bay ngắm DK1 (45s)" if _current_pad == PadLocation.DK1_PLATFORM else "Bay ngắm đảo (45s)")
+	var tour_label := "Bay ngắm Giàn (~90s)" if _current_pad == PadLocation.OIL_RIG else ("Bay ngắm DK1 (~90s)" if _current_pad == PadLocation.DK1_PLATFORM else "Bay ngắm đảo (~90s)")
 	var dk1_label := "Bay về Trường Sa" if _current_pad == PadLocation.DK1_PLATFORM else "Bay Nhà Giàn DK1"
 	var rig_label := "Bay về Trường Sa" if _current_pad == PadLocation.OIL_RIG else "Bay Giàn Đại Hùng"
 	return [
@@ -413,6 +461,9 @@ func restore_to_pad(pad_i: int) -> void:
 			_current_pad = PadLocation.TRUONG_SA
 	var target_pos := _get_pad_pos(_current_pad)
 	_flight_mode = FlightMode.PARKED
+	_phase = FlightPhase.IDLE
+	_phase_t = 0.0
+	_hover_hold_t = 0.0
 	_flight_elapsed = 0.0
 	_flight_duration = 0.0
 	_flight_start_pos = target_pos
@@ -422,11 +473,15 @@ func restore_to_pad(pad_i: int) -> void:
 	_descent_start_pos = target_pos
 	_in_descent_phase = false
 	_flight_cruise_alt = OIL_RIG_CRUISE_ALTITUDE if _current_pad == PadLocation.OIL_RIG else DK1_CRUISE_ALTITUDE
+	_vel = Vector3.ZERO
+	_prev_vel = Vector3.ZERO
+	_accel = Vector3.ZERO
 	_cur_speed_mps = 0.0
 	_cur_pitch = 0.0
 	_cur_roll = 0.0
+	_cur_yaw_rate = 0.0
 	_cur_yaw = _get_pad_parked_yaw(_current_pad)
-	_rotor_rpm = 0.42 if _player_controlling else 0.08
+	_rotor_rpm = IDLE_BOARDED_RPM if _player_controlling else 0.0
 	global_position = target_pos
 	_prev_pos = target_pos
 	_apply_pose()
@@ -434,10 +489,54 @@ func restore_to_pad(pad_i: int) -> void:
 		_rotor_blur_disc.visible = false
 
 
+func _compute_effective_spool_up_sec(start_rpm: float) -> float:
+	var r0 := clampf(start_rpm, 0.0, 0.98)
+	var desired_dur := lerpf(SPOOL_UP_FULL_SEC, SPOOL_UP_IDLE_SEC, clampf(r0 / IDLE_BOARDED_RPM, 0.0, 1.0))
+	var t0 := acos(clampf(1.0 - 2.0 * r0, -1.0, 1.0)) / PI
+	return desired_dur / maxf(1.0 - t0, 0.15)
+
+
+func _compute_effective_spool_down_sec(from_rpm: float, to_rpm: float) -> float:
+	var t0 := acos(clampf(1.0 - 2.0 * clampf(from_rpm, 0.0, 1.0), -1.0, 1.0)) / PI
+	var t1 := acos(clampf(1.0 - 2.0 * clampf(to_rpm, 0.0, 1.0), -1.0, 1.0)) / PI
+	var span := maxf(absf(t0 - t1), 0.15)
+	return SPOOL_DOWN_SEC / span
+
+
+func _configure_tour_orbit_for_pad(pad: PadLocation) -> void:
+	if pad == PadLocation.DK1_PLATFORM:
+		_tour_center_xz = Vector2(PAD_DK1.x, PAD_DK1.z)
+		_tour_rx = 325.0
+		_tour_rz = 325.0
+		_tour_alt = PAD_DK1.y + 42.0
+		_tour_dir = 1.0
+		_tour_angle = -PI * 0.5
+	elif pad == PadLocation.OIL_RIG:
+		_tour_center_xz = Vector2(OIL_RIG_POS.x, OIL_RIG_POS.z)
+		_tour_rx = 325.0
+		_tour_rz = 325.0
+		_tour_alt = 68.0  # Safely 20m above 48m Derrick
+		_tour_dir = -1.0
+		_tour_angle = -PI * 0.5
+	else:
+		_tour_center_xz = Vector2(0.0, -215.0)
+		_tour_rx = 335.0
+		_tour_rz = 325.0
+		_tour_alt = TOUR_ALTITUDE
+		_tour_dir = -1.0
+		var pad_ang := atan2(PAD_TRUONG_SA.z - _tour_center_xz.y, PAD_TRUONG_SA.x - _tour_center_xz.x)
+		_tour_angle = wrapf(pad_ang - 0.55, -PI, PI)
+	_tour_traveled_rad = 0.0
+
+
 func start_island_tour() -> void:
 	if _flight_mode != FlightMode.PARKED:
 		return
 	_flight_mode = FlightMode.TOUR_ISLAND
+	_phase = FlightPhase.SPOOL_UP
+	_phase_t = 0.0
+	_hover_hold_t = 0.0
+	_spool_eff_up_sec = _compute_effective_spool_up_sec(_rotor_rpm)
 	_flight_elapsed = 0.0
 	_flight_duration = TOUR_DURATION_SEC
 	_flight_start_pos = _get_pad_pos(_current_pad)
@@ -446,11 +545,16 @@ func start_island_tour() -> void:
 	_smooth_land_target = _flight_dest_pos
 	_descent_start_pos = _flight_start_pos
 	_in_descent_phase = false
-	var msg := "EC-225 cất cánh bay vòng ngắm toàn cảnh Đảo Trường Sa Lớn (45s)!"
+	_configure_tour_orbit_for_pad(_current_pad)
+	_flight_cruise_alt = _tour_alt
+	_vel = Vector3.ZERO
+	_prev_vel = Vector3.ZERO
+	_accel = Vector3.ZERO
+	var msg := "EC-225 khởi động cánh quạt cất cánh bay vòng ngắm toàn cảnh Đảo Trường Sa Lớn!"
 	if _current_pad == PadLocation.DK1_PLATFORM:
-		msg = "EC-225 cất cánh bay vòng ngắm Nhà Giàn DK1/15 (45s)!"
+		msg = "EC-225 khởi động cánh quạt cất cánh bay vòng ngắm Nhà Giàn DK1/15!"
 	elif _current_pad == PadLocation.OIL_RIG:
-		msg = "EC-225 cất cánh bay vòng ngắm Giàn Khoan ĐẠI HÙNG-TS & FSO Trường Sa-01 (45s)!"
+		msg = "EC-225 khởi động cánh quạt cất cánh bay vòng ngắm Giàn Khoan ĐẠI HÙNG-TS & FSO Trường Sa-01!"
 	flight_announcement.emit(msg)
 
 
@@ -458,6 +562,10 @@ func start_pad_transfer(dest_pad: PadLocation) -> void:
 	if _flight_mode != FlightMode.PARKED or dest_pad == _current_pad:
 		return
 	var involves_rig := (_current_pad == PadLocation.OIL_RIG or dest_pad == PadLocation.OIL_RIG)
+	_phase = FlightPhase.SPOOL_UP
+	_phase_t = 0.0
+	_hover_hold_t = 0.0
+	_spool_eff_up_sec = _compute_effective_spool_up_sec(_rotor_rpm)
 	_flight_elapsed = 0.0
 	_flight_duration = OIL_RIG_LEG_DURATION_SEC if involves_rig else DK1_LEG_DURATION_SEC
 	_flight_cruise_alt = OIL_RIG_CRUISE_ALTITUDE if involves_rig else DK1_CRUISE_ALTITUDE
@@ -467,16 +575,20 @@ func start_pad_transfer(dest_pad: PadLocation) -> void:
 	_smooth_land_target = _flight_dest_pos
 	_descent_start_pos = _flight_start_pos
 	_in_descent_phase = false
+	_leg_total_dist = maxf(Vector2(_flight_dest_pos.x - _flight_start_pos.x, _flight_dest_pos.z - _flight_start_pos.z).length(), 100.0)
+	_vel = Vector3.ZERO
+	_prev_vel = Vector3.ZERO
+	_accel = Vector3.ZERO
 	match dest_pad:
 		PadLocation.DK1_PLATFORM:
 			_flight_mode = FlightMode.FLY_TO_DK1
-			flight_announcement.emit("EC-225 cất cánh bay ra Nhà Giàn DK1/15 ngoài khơi!")
+			flight_announcement.emit("EC-225 khởi động cất cánh bay ra Nhà Giàn DK1/15 ngoài khơi!")
 		PadLocation.OIL_RIG:
 			_flight_mode = FlightMode.FLY_TO_OIL_RIG
-			flight_announcement.emit("EC-225 cất cánh bay ra Giàn Khoan ĐẠI HÙNG-TS ngoài khơi (48s)!")
+			flight_announcement.emit("EC-225 khởi động cất cánh bay ra Giàn Khoan ĐẠI HÙNG-TS ngoài khơi!")
 		_:
 			_flight_mode = FlightMode.FLY_TO_TRUONG_SA
-			flight_announcement.emit("EC-225 cất cánh rời %s bay về Đảo Trường Sa Lớn!" % _get_pad_display_name(_current_pad))
+			flight_announcement.emit("EC-225 khởi động cất cánh rời %s bay về Đảo Trường Sa Lớn!" % _get_pad_display_name(_current_pad))
 
 
 func start_dk1_transfer() -> void:
@@ -509,6 +621,36 @@ func _resolve_vn8618_safe_pad_pos(pad: PadLocation, base_pos: Vector3) -> Vector
 	return base_pos
 
 
+func _complete_flight_smooth() -> void:
+	_current_pad = _flight_dest_pad
+	var safe_pos := _resolve_vn8618_safe_pad_pos(_current_pad, _flight_dest_pos)
+	var holding_offset := safe_pos.distance_squared_to(_flight_dest_pos) > 0.25
+	if not holding_offset:
+		global_position = Vector3(safe_pos.x, safe_pos.y, safe_pos.z)
+	_prev_pos = global_position
+	_smooth_land_target = safe_pos
+	_descent_start_pos = safe_pos
+	_in_descent_phase = false
+	_flight_mode = FlightMode.PARKED
+	_phase = FlightPhase.IDLE
+	_phase_t = 0.0
+	_flight_elapsed = 0.0
+	_vel = Vector3.ZERO
+	_prev_vel = Vector3.ZERO
+	_accel = Vector3.ZERO
+	_cur_speed_mps = 0.0
+	_cur_yaw_rate = 0.0
+	# Preserve live _rotor_rpm (1.0) so Phase 6 SPOOL_DOWN coasts smoothly over 8.0s in _tick_parked!
+	var idle_target := IDLE_BOARDED_RPM if _player_controlling else 0.0
+	_spool_down_eff_sec = _compute_effective_spool_down_sec(_rotor_rpm, idle_target)
+	var pad_name := _get_pad_display_name(_current_pad)
+	flight_completed.emit(pad_name)
+	if holding_offset:
+		flight_announcement.emit("EC-225 đang treo chờ VN-8618 nhường sàn đáp tại %s!" % pad_name)
+	else:
+		flight_announcement.emit("EC-225 đã hạ cánh êm ái tại %s!" % pad_name)
+
+
 func _complete_flight_immediately() -> void:
 	_current_pad = _flight_dest_pad
 	var safe_pos := _resolve_vn8618_safe_pad_pos(_current_pad, _flight_dest_pos)
@@ -519,12 +661,19 @@ func _complete_flight_immediately() -> void:
 	_descent_start_pos = safe_pos
 	_in_descent_phase = false
 	_flight_mode = FlightMode.PARKED
+	_phase = FlightPhase.IDLE
+	_phase_t = 0.0
 	_flight_elapsed = 0.0
+	_vel = Vector3.ZERO
+	_prev_vel = Vector3.ZERO
+	_accel = Vector3.ZERO
 	_cur_pitch = 0.0
 	_cur_roll = 0.0
+	_cur_yaw_rate = 0.0
 	_cur_speed_mps = 0.0
 	_cur_yaw = _get_pad_parked_yaw(_current_pad)
-	_rotor_rpm = 0.90 if holding_offset else (0.42 if _player_controlling else 0.12)
+	# Only skip_flight / forced exit snaps RPM immediately
+	_rotor_rpm = 0.90 if holding_offset else (IDLE_BOARDED_RPM if _player_controlling else 0.0)
 	var pad_name := _get_pad_display_name(_current_pad)
 	flight_completed.emit(pad_name)
 	if holding_offset:
@@ -558,226 +707,355 @@ func get_status_label() -> String:
 			return "Sẵn sàng tại %s" % _get_pad_short_name(_current_pad)
 
 
+func _step_velocity_and_attitude(
+	desired_vel: Vector3,
+	max_accel_h: float,
+	max_decel_h: float,
+	max_accel_v: float,
+	desired_yaw: float,
+	cruise_spd: float,
+	pedal_yaw_only: bool,
+	dt: float
+) -> void:
+	var prev_v := _vel
+	_vel = AviationKinematics.step_heli_velocity(_vel, desired_vel, max_accel_h, max_decel_h, max_accel_v, dt)
+	global_position += _vel * dt
+	var raw_accel := (_vel - prev_v) / maxf(dt, 0.001)
+	_accel = _accel.lerp(raw_accel, clampf(dt * 8.0, 0.0, 1.0))
+	_prev_vel = _vel
+
+	var yaw_err := angle_difference(_cur_yaw, desired_yaw)
+	var h_spd := Vector2(_vel.x, _vel.z).length()
+	var omega := 0.0
+	if pedal_yaw_only or h_spd < 6.0:
+		omega = clampf(yaw_err * 1.8, -0.52, 0.52)
+	else:
+		omega = AviationKinematics.compute_coordinated_turn_omega(h_spd, yaw_err, deg_to_rad(22.0), 0.50)
+	_cur_yaw_rate = lerpf(_cur_yaw_rate, omega, clampf(dt * 6.0, 0.0, 1.0))
+	_cur_yaw = wrapf(_cur_yaw + _cur_yaw_rate * dt, -PI, PI)
+
+	var att := AviationKinematics.compute_heli_pitch_roll(_vel, _accel, _cur_yaw, _cur_yaw_rate, cruise_spd)
+	_cur_pitch = lerpf(_cur_pitch, att.x, clampf(dt * 3.6, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, att.y, clampf(dt * 3.6, 0.0, 1.0))
+
+
 func _tick_parked(dt: float) -> void:
 	var pad_pos := _get_pad_pos(_current_pad)
 	var safe_pos := _resolve_vn8618_safe_pad_pos(_current_pad, pad_pos)
 	var holding_offset := safe_pos.distance_squared_to(pad_pos) > 0.25
-	if global_position.distance_squared_to(safe_pos) > 0.25:
-		global_position = global_position.move_toward(safe_pos, 10.5 * dt)
+	var pos_diff := safe_pos - global_position
+	var h_diff := Vector2(pos_diff.x, pos_diff.z)
+	var h_dist := h_diff.length()
+	var v_diff := pos_diff.y
+
+	if holding_offset or h_dist > 0.12 or absf(v_diff) > 0.08:
+		# Velocity-clamped holding translation (<= 5.5 m/s) + gentle IGE sink onto pad (0 snap!)
+		var target_h_spd := minf(h_dist * 1.15, 5.5)
+		var des_hx := (h_diff.x / maxf(h_dist, 0.001)) * target_h_spd if h_dist > 0.02 else 0.0
+		var des_hz := (h_diff.y / maxf(h_dist, 0.001)) * target_h_spd if h_dist > 0.02 else 0.0
+		var des_vy := 0.0
+		if v_diff < -0.02 and not holding_offset:
+			var sink := AviationKinematics.ground_effect_sink_rate(maxf(global_position.y - pad_pos.y, 0.0), 1.65, 0.90, 0.45)
+			des_vy = -minf(sink, absf(v_diff) * 2.5)
+		else:
+			des_vy = clampf(v_diff * 1.25, -1.6, 2.2)
+		var hover_sway := Vector3.ZERO
+		if holding_offset and h_dist < 1.2 and absf(v_diff) < 1.2:
+			hover_sway = Vector3(sin(_anim_t * 0.85) * 0.08, sin(_anim_t * 1.25) * 0.12, cos(_anim_t * 0.72) * 0.08)
+		var des_vel := Vector3(des_hx, des_vy, des_hz) + hover_sway
+		_step_velocity_and_attitude(des_vel, 1.6, 1.6, 1.4, _get_pad_parked_yaw(_current_pad), 28.0, true, dt)
+		if not holding_offset:
+			global_position.y = maxf(global_position.y, pad_pos.y)
+			if global_position.distance_squared_to(pad_pos) <= 0.02:
+				global_position = pad_pos
+				_vel = Vector3.ZERO
+				_accel = Vector3.ZERO
 	else:
-		global_position = global_position.lerp(safe_pos, clampf(dt * 5.0, 0.0, 1.0))
-	var target_rpm := 0.92 if holding_offset else (0.45 if _player_controlling else 0.08)
-	_rotor_rpm = move_toward(_rotor_rpm, target_rpm, dt * (0.55 if holding_offset else 0.28))
+		global_position = pad_pos
+		_vel = Vector3.ZERO
+		_prev_vel = Vector3.ZERO
+		_accel = Vector3.ZERO
+		_cur_yaw_rate = 0.0
+		_cur_yaw = lerp_angle(_cur_yaw, _get_pad_parked_yaw(_current_pad), clampf(dt * 3.0, 0.0, 1.0))
+		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+
+	# Phase 6 SPOOL_DOWN: smooth 8.0s S-curve coast-down to 0.42 (boarded) or 0.0 (exited); keep 0.92 while holding
+	var target_rpm := 0.92 if (holding_offset or global_position.y > pad_pos.y + 0.35) else (IDLE_BOARDED_RPM if _player_controlling else 0.0)
+	var down_dur := _spool_down_eff_sec if _player_controlling else SPOOL_DOWN_SEC
+	if target_rpm < _rotor_rpm:
+		_rotor_rpm = AviationKinematics.smooth_spool_rpm(_rotor_rpm, target_rpm, 5.5, down_dur, dt)
+	else:
+		_rotor_rpm = AviationKinematics.smooth_spool_rpm(_rotor_rpm, target_rpm, 5.5, SPOOL_DOWN_SEC, dt)
+
+
+func _tick_spool_up_phase(dt: float) -> bool:
+	global_position = _flight_start_pos
+	_vel = Vector3.ZERO
+	_prev_vel = Vector3.ZERO
+	_accel = Vector3.ZERO
+	_cur_yaw_rate = 0.0
+	_rotor_rpm = AviationKinematics.smooth_spool_rpm(_rotor_rpm, 1.0, _spool_eff_up_sec, SPOOL_DOWN_SEC, dt)
+	# Subtle rotor torque shake during mid-spool turbine engagement
+	var shake_env := sin(clampf((_rotor_rpm - 0.15) / 0.80, 0.0, 1.0) * PI)
+	_torque_shake_pitch = sin(_anim_t * 21.0) * 0.005 * shake_env
+	_torque_shake_roll = cos(_anim_t * 17.5) * 0.008 * shake_env
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	if _rotor_rpm >= 0.999:
+		_rotor_rpm = 1.0
+		_phase = FlightPhase.HOVER_CHECK
+		_phase_t = 0.0
+		_hover_hold_t = 0.0
+		return true
+	return false
+
+
+func _tick_hover_check_phase(dt: float, depart_yaw: float) -> bool:
+	_rotor_rpm = 1.0
+	var hover_y := _flight_start_pos.y + HOVER_CHECK_AGL_M
+	var dy := hover_y - global_position.y
+	var sway_x := 0.0
+	var sway_z := 0.0
+	if dy <= 0.30:
+		_hover_hold_t += dt
+		sway_x = sin(_anim_t * 1.1) * 0.08
+		sway_z = cos(_anim_t * 0.9) * 0.08
+	var des_vx := (_flight_start_pos.x + sway_x - global_position.x) * 1.2
+	var des_vz := (_flight_start_pos.z + sway_z - global_position.z) * 1.2
+	var des_vy := clampf(dy * 1.15, -1.0, 1.20)  # Gentle 1.2 m/s IGE lift
+	var desired_vel := Vector3(clampf(des_vx, -1.5, 1.5), des_vy, clampf(des_vz, -1.5, 1.5))
+	_step_velocity_and_attitude(desired_vel, 1.6, 1.6, 1.4, depart_yaw, CRUISE_SPEED_MPS, true, dt)
+	global_position.y = maxf(global_position.y, _flight_start_pos.y)
+	if _hover_hold_t >= HOVER_CHECK_HOLD_SEC:
+		_phase = FlightPhase.CLIMB_OUT
+		_phase_t = 0.0
+		return true
+	return false
+
+
+func _tick_approach_flare_phase(dt: float, cruise_spd_cap: float) -> void:
+	_rotor_rpm = 1.0
+	var dest_safe := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
+	_smooth_land_target = _smooth_land_target.move_toward(dest_safe, 5.5 * dt)
+	var hover_pt := _smooth_land_target + Vector3(0.0, APPROACH_HOVER_AGL_M, 0.0)
+	var to_xz := Vector2(hover_pt.x - global_position.x, hover_pt.z - global_position.z)
+	var hdist := to_xz.length()
+
+	var desired_hspd := AviationKinematics.approach_speed_profile(hdist, cruise_spd_cap, APPROACH_DECEL_MPS2, 0.0)
+	if hdist < 6.0:
+		desired_hspd = minf(desired_hspd, hdist * 0.85)
+	var dir_x := to_xz.x / maxf(hdist, 0.001)
+	var dir_z := to_xz.y / maxf(hdist, 0.001)
+
+	# 8.0 deg glideslope (tan = 0.14054) capped smoothly at ~3.0 m/s descent rate
+	var glide_y := minf(hover_pt.y + hdist * APPROACH_GLIDE_TAN, _flight_cruise_alt)
+	var desired_vy := clampf((glide_y - global_position.y) * 0.90, -3.1, 2.2)
+	var desired_vel := Vector3(dir_x * desired_hspd, desired_vy, dir_z * desired_hspd)
+
+	var desired_yaw := _get_pad_parked_yaw(_flight_dest_pad)
+	var pedal_only := true
+	if hdist > 28.0:
+		desired_yaw = atan2(-dir_x, -dir_z)
+		pedal_only = false
+
+	_step_velocity_and_attitude(desired_vel, 2.2, 2.0, 1.8, desired_yaw, cruise_spd_cap, pedal_only, dt)
+
+	var h_spd := Vector2(_vel.x, _vel.z).length()
+	if hdist <= 1.8 and absf(global_position.y - hover_pt.y) <= 1.6 and h_spd <= 1.8:
+		_phase = FlightPhase.FINAL_DESCEND
+		_phase_t = 0.0
+
+
+func _tick_final_descend_phase(dt: float) -> void:
+	_rotor_rpm = 1.0
+	var dest_safe := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
+	_smooth_land_target = _smooth_land_target.move_toward(dest_safe, 5.5 * dt)
+	var to_xz := Vector2(_smooth_land_target.x - global_position.x, _smooth_land_target.z - global_position.z)
+	var hdist := to_xz.length()
+	var h_agl := maxf(global_position.y - _smooth_land_target.y, 0.0)
+
+	var sink := AviationKinematics.ground_effect_sink_rate(h_agl, 1.65, 0.90, 0.45)
+	var desired_vy := -sink
+	if global_position.y < _smooth_land_target.y - 0.05:
+		desired_vy = clampf((_smooth_land_target.y - global_position.y) * 1.2, 0.2, 2.2)
+
+	var center_spd := minf(hdist * 1.10, 3.2)
+	var des_hx := (to_xz.x / maxf(hdist, 0.001)) * center_spd if hdist > 0.02 else 0.0
+	var des_hz := (to_xz.y / maxf(hdist, 0.001)) * center_spd if hdist > 0.02 else 0.0
+	var desired_vel := Vector3(des_hx, desired_vy, des_hz)
+
+	var land_yaw := _get_pad_parked_yaw(_flight_dest_pad)
+	_step_velocity_and_attitude(desired_vel, 1.6, 1.6, 1.5, land_yaw, CRUISE_SPEED_MPS, true, dt)
+	# Clamp against physical deck height (never snap-warp upward at 5.5 m/s if VN-8618 arrives mid-descent!)
+	global_position.y = maxf(global_position.y, _flight_dest_pos.y)
+
+	if h_agl <= 0.06 and hdist <= 0.45:
+		_complete_flight_smooth()
+
+
+func _sample_tour_point(ang: float) -> Vector3:
+	return Vector3(
+		_tour_center_xz.x + cos(ang) * _tour_rx,
+		_tour_alt,
+		_tour_center_xz.y + sin(ang) * _tour_rz
+	)
 
 
 func _tick_tour_island(dt: float) -> void:
 	_flight_elapsed += dt
-	if _flight_elapsed >= _flight_duration:
-		_complete_flight_immediately()
+	_phase_t += dt
+	if _flight_elapsed >= 240.0:
+		_complete_flight_smooth()
 		return
 
-	var t := _flight_elapsed
-	var spool_end := 3.5
-	var climb_end := 8.0
-	var orbit_end := 38.5
-	var land_end := _flight_duration
+	var entry_pt := _sample_tour_point(_tour_angle)
+	var to_entry := Vector2(entry_pt.x - _flight_start_pos.x, entry_pt.z - _flight_start_pos.z)
+	var depart_yaw := atan2(-to_entry.x, -to_entry.y) if to_entry.length_squared() > 4.0 else _cur_yaw
 
-	if t < spool_end:
-		# Phase 1: Spool twin Makila-2A turbines to full flight RPM
-		_rotor_rpm = move_toward(_rotor_rpm, 1.0, dt * 0.35)
-		global_position = _flight_start_pos
-		_cur_pitch = lerpf(_cur_pitch, 0.0, dt * 4.0)
-		_cur_roll = lerpf(_cur_roll, 0.0, dt * 4.0)
-	elif t < climb_end:
-		# Phase 2: Smooth vertical liftoff & transition onto scenic orbit altitude (55m)
-		_rotor_rpm = 1.0
-		var u := smoothstep(spool_end, climb_end, t)
-		var orbit_entry := _sample_tour_orbit_pos(0.0)
-		var p_mid := Vector3(
-			lerpf(_flight_start_pos.x, orbit_entry.x, u * u),
-			lerpf(_flight_start_pos.y, orbit_entry.y, u),
-			lerpf(_flight_start_pos.z, orbit_entry.z, u * u)
-		)
-		_steer_helicopter_toward(p_mid, dt, -0.07 * u, 0.0)
-	elif t < orbit_end:
-		# Phase 3: Majestic 360-degree scenic orbit overlooking entire Dao Truong Sa Lon at 55m
-		_rotor_rpm = 1.0
-		var u := (t - climb_end) / (orbit_end - climb_end)
-		var pos_now := _sample_tour_orbit_pos(u)
-		var pos_ahead := _sample_tour_orbit_pos(minf(u + 0.02, 1.0))
-		var tangent := pos_ahead - pos_now
-		var desired_yaw := atan2(-tangent.x, -tangent.z)
-		_cur_yaw = lerp_angle(_cur_yaw, desired_yaw, clampf(dt * 2.8, 0.0, 1.0))
-		_cur_pitch = lerpf(_cur_pitch, -0.10, clampf(dt * 2.5, 0.0, 1.0))
-		# Coordinated gentle inward banking during 360 scenic orbit
-		_cur_roll = lerpf(_cur_roll, 0.22, clampf(dt * 2.2, 0.0, 1.0))
-		global_position = global_position.lerp(pos_now, clampf(dt * 5.0, 0.0, 1.0))
-	else:
-		# Phase 4: Smooth hover flare & vertical touchdown onto Helipad H (smooth slew, zero lateral snap!)
-		_rotor_rpm = 1.0
-		var u := smoothstep(orbit_end, land_end, t)
-		var hover_start := _sample_tour_orbit_pos(1.0)
-		var horiz_u := clampf(u * 1.45, 0.0, 1.0)
-		var horiz_s := smoothstep(0.0, 1.0, horiz_u)
-		var vert_s := smoothstep(0.20, 1.0, u)
-		var dest_safe := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
-		_smooth_land_target = _smooth_land_target.move_toward(dest_safe, 12.0 * dt)
-		var target_pos := Vector3(
-			lerpf(hover_start.x, _smooth_land_target.x, horiz_s),
-			lerpf(hover_start.y, _smooth_land_target.y, vert_s),
-			lerpf(hover_start.z, _smooth_land_target.z, horiz_s)
-		)
-		var flare_pitch := sin(u * PI) * 0.09
-		_cur_pitch = lerpf(_cur_pitch, flare_pitch, clampf(dt * 3.5, 0.0, 1.0))
-		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))
-		_cur_yaw = lerp_angle(_cur_yaw, _get_pad_parked_yaw(_flight_dest_pad), clampf(dt * 1.8, 0.0, 1.0))
-		global_position = global_position.lerp(target_pos, clampf(dt * 4.8, 0.0, 1.0))
+	match _phase:
+		FlightPhase.SPOOL_UP:
+			_tick_spool_up_phase(dt)
+		FlightPhase.HOVER_CHECK:
+			_tick_hover_check_phase(dt, depart_yaw)
+		FlightPhase.CLIMB_OUT:
+			_rotor_rpm = 1.0
+			var to_e := entry_pt - global_position
+			var e_xz := Vector2(to_e.x, to_e.z)
+			var e_hdist := e_xz.length()
+			var e_dir := e_xz / maxf(e_hdist, 0.001)
+			var desired_vy := clampf((_tour_alt - global_position.y) * 0.75, -1.5, 3.6)
+			var desired_vel := Vector3(e_dir.x * TOUR_SPEED_MPS, desired_vy, e_dir.y * TOUR_SPEED_MPS)
+			var tgt_yaw := atan2(-e_dir.x, -e_dir.y) if e_hdist > 6.0 else depart_yaw
+			_step_velocity_and_attitude(desired_vel, 2.4, 1.8, 1.8, tgt_yaw, TOUR_SPEED_MPS, false, dt)
+			if global_position.y >= _tour_alt - 4.0 or e_hdist <= 55.0:
+				var rel := Vector2(global_position.x - _tour_center_xz.x, global_position.z - _tour_center_xz.y)
+				if rel.length_squared() > 25.0:
+					_tour_angle = atan2(rel.y / maxf(_tour_rz, 1.0), rel.x / maxf(_tour_rx, 1.0))
+				_tour_traveled_rad = 0.0
+				_phase = FlightPhase.CRUISE_OR_TOUR
+				_phase_t = 0.0
+		FlightPhase.CRUISE_OR_TOUR:
+			_rotor_rpm = 1.0
+			var mean_r := 0.5 * (_tour_rx + _tour_rz)
+			var omega_orbit := TOUR_SPEED_MPS / maxf(mean_r, 100.0)
+			var d_ang := omega_orbit * dt
+			_tour_angle = wrapf(_tour_angle + _tour_dir * d_ang, -PI, PI)
+			_tour_traveled_rad += d_ang
+			# Smooth carrot pursuit 0.34 rad ahead along scenic ellipse (zero lateral snap!)
+			var carrot := _sample_tour_point(_tour_angle + _tour_dir * 0.34)
+			var to_c := carrot - global_position
+			var c_xz := Vector2(to_c.x, to_c.z)
+			var c_dir := c_xz / maxf(c_xz.length(), 0.001)
+			var desired_vy := clampf((_tour_alt - global_position.y) * 0.85, -2.0, 2.5)
+			var desired_vel := Vector3(c_dir.x * TOUR_SPEED_MPS, desired_vy, c_dir.y * TOUR_SPEED_MPS)
+			var h_vel := Vector2(_vel.x, _vel.z)
+			var tgt_yaw := atan2(-h_vel.x, -h_vel.y) if h_vel.length() > 3.0 else atan2(-c_dir.x, -c_dir.y)
+			_step_velocity_and_attitude(desired_vel, 2.8, 1.9, 1.3, tgt_yaw, TOUR_SPEED_MPS, false, dt)
 
+			# Update HUD remaining ETA cleanly from remaining arc + approach/landing
+			var rem_arc := maxf((TAU - 1.15) - _tour_traveled_rad, 0.0)
+			_flight_duration = _flight_elapsed + rem_arc / maxf(omega_orbit, 0.05) + 22.0
 
-func _sample_tour_orbit_pos(u: float) -> Vector3:
-	if _current_pad == PadLocation.DK1_PLATFORM:
-		# Scenic 360 orbit around offshore Nha Gian DK1/15 at Y = 57.5m
-		var ang := u * TAU - PI * 0.5
-		return Vector3(
-			PAD_DK1.x + cos(ang) * 145.0,
-			PAD_DK1.y + 40.0,
-			PAD_DK1.z + sin(ang) * 145.0
-		)
-	if _current_pad == PadLocation.OIL_RIG:
-		# Scenic 360 orbit around Oil Rig DAI HUNG-TS & FSO Truong Sa-01 well above 48m Derrick (Y = 66m)
-		var ang := -PI * 0.5 - u * TAU
-		return Vector3(
-			OIL_RIG_POS.x + cos(ang) * 165.0,
-			66.0,
-			OIL_RIG_POS.z + sin(ang) * 165.0
-		)
-	# Wide scenic elliptical 360 orbit starting/ending smoothly right above Helipad H (128, 55, -266)
-	# Sweeps over Runway 09/27, West Town & Fishing Lock, South Naval Pier (SSN-189), Lighthouse, Pagoda & Marine Base!
-	var center := Vector2(0.0, -215.0)
-	var start_ang := atan2(PAD_TRUONG_SA.z - center.y, PAD_TRUONG_SA.x - center.x)
-	var ang := start_ang - u * TAU  # Counter-clockwise scenic panorama
-	# Smoothly blend radius from exact Helipad radius at u=0/1 to wide island-framing ellipse
-	var pad_rx := absf(PAD_TRUONG_SA.x - center.x)
-	var pad_rz := absf(PAD_TRUONG_SA.z - center.y)
-	var orbit_blend := sin(u * PI)
-	var rx := lerpf(maxf(pad_rx, 140.0), 275.0, orbit_blend)
-	var rz := lerpf(maxf(pad_rz, 95.0), 205.0, orbit_blend)
-	var px := center.x + cos(ang) * rx
-	var pz := center.y + sin(ang) * rz
-	# Blend endpoints right onto Helipad X/Z so climb & descent transitions are silk-smooth
-	var end_pin := smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.92, 1.0, u))
-	px = lerpf(PAD_TRUONG_SA.x, px, end_pin)
-	pz = lerpf(PAD_TRUONG_SA.z, pz, end_pin)
-	return Vector3(px, TOUR_ALTITUDE, pz)
+			var pad_hdist := Vector2(_flight_dest_pos.x - global_position.x, _flight_dest_pos.z - global_position.z).length()
+			if (_tour_traveled_rad >= TAU - 1.15 and pad_hdist >= 270.0 and pad_hdist <= 520.0) or _tour_traveled_rad >= TAU:
+				_phase = FlightPhase.APPROACH_FLARE
+				_phase_t = 0.0
+		FlightPhase.APPROACH_FLARE:
+			_tick_approach_flare_phase(dt, TOUR_SPEED_MPS)
+			var pad_hdist := Vector2(_smooth_land_target.x - global_position.x, _smooth_land_target.z - global_position.z).length()
+			_flight_duration = _flight_elapsed + sqrt(maxf(2.0 * pad_hdist / APPROACH_DECEL_MPS2, 0.0)) + 6.0
+		FlightPhase.FINAL_DESCEND:
+			_tick_final_descend_phase(dt)
+			var h_agl := maxf(global_position.y - _smooth_land_target.y, 0.0)
+			_flight_duration = _flight_elapsed + h_agl / 0.95
 
 
 func _tick_pad_transfer(dt: float) -> void:
 	_flight_elapsed += dt
-	if _flight_elapsed >= _flight_duration:
-		_complete_flight_immediately()
+	_phase_t += dt
+	if _flight_elapsed >= 260.0:
+		_complete_flight_smooth()
 		return
-
-	var t := _flight_elapsed
-	var spool_end := 3.0
-	var climb_end := 7.5
-	var cruise_end := _flight_duration - 6.5
 
 	var leg_vec := _flight_dest_pos - _flight_start_pos
 	var leg_yaw := atan2(-leg_vec.x, -leg_vec.z)
 	var cruise_alt := _flight_cruise_alt
 
-	if t < spool_end:
-		_rotor_rpm = move_toward(_rotor_rpm, 1.0, dt * 0.38)
-		global_position = _flight_start_pos
-		_cur_pitch = lerpf(_cur_pitch, 0.0, dt * 4.0)
-		_cur_roll = lerpf(_cur_roll, 0.0, dt * 4.0)
-	elif t < climb_end:
-		# Vertical liftoff & smooth yaw alignment toward destination across the sea
-		_rotor_rpm = 1.0
-		var u := smoothstep(spool_end, climb_end, t)
-		var climb_top := Vector3(_flight_start_pos.x, cruise_alt, _flight_start_pos.z)
-		global_position = _flight_start_pos.lerp(climb_top, u)
-		_cur_yaw = lerp_angle(_cur_yaw, leg_yaw, clampf(dt * 2.2, 0.0, 1.0))
-		_cur_pitch = lerpf(_cur_pitch, -0.05 * u, clampf(dt * 3.0, 0.0, 1.0))
-		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.0, 0.0, 1.0))
-	elif t < cruise_end:
-		# High-speed forward ocean cruise at 70..78m (DK1) / 76..84m (Oil Rig) (>= 25m below VN-8618 105..118m!)
-		_rotor_rpm = 1.0
-		var u := (t - climb_end) / (cruise_end - climb_end)
-		var s := smoothstep(0.0, 1.0, u)
-		var desired_land := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
-		if u > 0.65:
-			_smooth_land_target = _smooth_land_target.move_toward(desired_land, 14.0 * dt)
-		else:
-			_smooth_land_target = _flight_dest_pos
-		var p_lin := Vector3(
-			lerpf(_flight_start_pos.x, _smooth_land_target.x, s),
-			cruise_alt + sin(u * PI) * 8.0,
-			lerpf(_flight_start_pos.z, _smooth_land_target.z, s)
-		)
-		# Gentle lateral scenic curve over open ocean
-		var perp := Vector3(-leg_vec.z, 0.0, leg_vec.x).normalized()
-		var arc_offset := sin(u * PI) * 95.0
-		var target_pos := p_lin + perp * arc_offset
-		var vel_dir := target_pos - global_position
-		if Vector2(vel_dir.x, vel_dir.z).length() > 0.1:
-			var d_yaw := atan2(-vel_dir.x, -vel_dir.z)
-			_cur_yaw = lerp_angle(_cur_yaw, d_yaw, clampf(dt * 3.2, 0.0, 1.0))
-		var fwd_tilt := -0.14 * sin(u * PI)
-		_cur_pitch = lerpf(_cur_pitch, fwd_tilt, clampf(dt * 2.5, 0.0, 1.0))
-		_cur_roll = lerpf(_cur_roll, 0.08 * cos(u * PI), clampf(dt * 2.5, 0.0, 1.0))
-		global_position = target_pos
-	else:
-		# Smooth hover arrest & vertical landing onto target Helipad H (smooth lateral slew, ZERO frame-1 teleport snap!)
-		_rotor_rpm = 1.0
-		if not _in_descent_phase:
-			_in_descent_phase = true
-			_descent_start_pos = global_position
-		var u := smoothstep(cruise_end, _flight_duration, t)
-		var desired_land := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
-		_smooth_land_target = _smooth_land_target.move_toward(desired_land, 12.0 * dt)
-		var desired_pos := Vector3(
-			lerpf(_descent_start_pos.x, _smooth_land_target.x, u),
-			lerpf(_descent_start_pos.y, _smooth_land_target.y, u),
-			lerpf(_descent_start_pos.z, _smooth_land_target.z, u)
-		)
-		var step_spd := maxf(18.0, global_position.distance_to(desired_pos) * 5.0)
-		global_position = global_position.move_toward(desired_pos, step_spd * dt)
-		var flare := sin(u * PI) * 0.10
-		_cur_pitch = lerpf(_cur_pitch, flare, clampf(dt * 3.2, 0.0, 1.0))
-		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 3.5, 0.0, 1.0))
-		var land_yaw := _get_pad_parked_yaw(_flight_dest_pad)
-		_cur_yaw = lerp_angle(_cur_yaw, land_yaw, clampf(dt * 1.8, 0.0, 1.0))
+	match _phase:
+		FlightPhase.SPOOL_UP:
+			_tick_spool_up_phase(dt)
+		FlightPhase.HOVER_CHECK:
+			_tick_hover_check_phase(dt, leg_yaw)
+		FlightPhase.CLIMB_OUT:
+			_rotor_rpm = 1.0
+			var to_dst := Vector2(_flight_dest_pos.x - global_position.x, _flight_dest_pos.z - global_position.z)
+			var hdist := to_dst.length()
+			var dir := to_dst / maxf(hdist, 0.001)
+			var desired_hspd := AviationKinematics.approach_speed_profile(hdist, CRUISE_SPEED_MPS, APPROACH_DECEL_MPS2, 0.0)
+			# Translational lift climb at 3.5-4.0 m/s (~11-13 deg climb angle as speed builds)
+			var lift_ramp := clampf(0.45 + Vector2(_vel.x, _vel.z).length() / 22.0, 0.45, 1.0)
+			var desired_vy := clampf((cruise_alt - global_position.y) * 0.70, -1.5, 3.85 * lift_ramp)
+			var desired_vel := Vector3(dir.x * desired_hspd, desired_vy, dir.y * desired_hspd)
+			var tgt_yaw := atan2(-dir.x, -dir.y)
+			_step_velocity_and_attitude(desired_vel, 2.4, 1.9, 1.8, tgt_yaw, CRUISE_SPEED_MPS, false, dt)
+			if global_position.y >= cruise_alt - 3.0 or hdist <= APPROACH_TRIGGER_DIST_M:
+				_phase = FlightPhase.CRUISE_OR_TOUR
+				_phase_t = 0.0
+		FlightPhase.CRUISE_OR_TOUR:
+			_rotor_rpm = 1.0
+			var desired_land := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
+			var raw_to_dest := Vector2(_flight_dest_pos.x - global_position.x, _flight_dest_pos.z - global_position.z)
+			var raw_hdist := raw_to_dest.length()
+			if raw_hdist < 950.0:
+				_smooth_land_target = _smooth_land_target.move_toward(desired_land, 5.5 * dt)
+			else:
+				_smooth_land_target = _flight_dest_pos
 
+			# Gentle scenic lateral curve over open ocean that vanishes well before 480m approach
+			var frac := clampf(1.0 - raw_hdist / _leg_total_dist, 0.0, 1.0)
+			var arc_env := sin(clampf(frac / 0.68, 0.0, 1.0) * PI) if frac < 0.68 else 0.0
+			var perp := Vector2(-leg_vec.z, leg_vec.x).normalized()
+			var aim_xz := Vector2(_smooth_land_target.x, _smooth_land_target.z) + perp * (arc_env * 65.0)
+			var to_aim := aim_xz - Vector2(global_position.x, global_position.z)
+			var aim_dir := to_aim / maxf(to_aim.length(), 0.001)
+			var to_land := Vector2(_smooth_land_target.x - global_position.x, _smooth_land_target.z - global_position.z)
+			var hdist := to_land.length()
 
-func _steer_helicopter_toward(target_pos: Vector3, dt: float, pitch_target: float, roll_target: float) -> void:
-	var diff := target_pos - global_position
-	if Vector2(diff.x, diff.z).length() > 0.4:
-		var desired_yaw := atan2(-diff.x, -diff.z)
-		_cur_yaw = lerp_angle(_cur_yaw, desired_yaw, clampf(dt * 2.4, 0.0, 1.0))
-	_cur_pitch = lerpf(_cur_pitch, pitch_target, clampf(dt * 3.0, 0.0, 1.0))
-	_cur_roll = lerpf(_cur_roll, roll_target, clampf(dt * 3.0, 0.0, 1.0))
-	global_position = target_pos
+			# Continuous braking profile starts early (~810m) so speed is cleanly ~41 m/s at 480m glideslope entry
+			var desired_hspd := AviationKinematics.approach_speed_profile(hdist, CRUISE_SPEED_MPS, APPROACH_DECEL_MPS2, 0.0)
+			var desired_vy := clampf((cruise_alt - global_position.y) * 0.85, -2.2, 3.2)
+			var desired_vel := Vector3(aim_dir.x * desired_hspd, desired_vy, aim_dir.y * desired_hspd)
+			var tgt_yaw := atan2(-aim_dir.x, -aim_dir.y)
+			_step_velocity_and_attitude(desired_vel, 2.4, 2.0, 1.8, tgt_yaw, CRUISE_SPEED_MPS, false, dt)
+
+			if hdist <= APPROACH_TRIGGER_DIST_M:
+				_phase = FlightPhase.APPROACH_FLARE
+				_phase_t = 0.0
+		FlightPhase.APPROACH_FLARE:
+			_tick_approach_flare_phase(dt, CRUISE_SPEED_MPS)
+		FlightPhase.FINAL_DESCEND:
+			_tick_final_descend_phase(dt)
 
 
 func _apply_pose() -> void:
 	if _hull_root != null:
-		_hull_root.rotation = Vector3(_cur_pitch, _cur_yaw, _cur_roll)
+		_hull_root.rotation_order = EULER_ORDER_YXZ
+		_hull_root.rotation = Vector3(_cur_pitch + _torque_shake_pitch, _cur_yaw, _cur_roll + _torque_shake_roll)
 
 
 func _update_rotors_and_lights(dt: float) -> void:
-	var main_spin := lerpf(1.4, 24.5, _rotor_rpm) * dt
-	var tail_spin := lerpf(4.2, 62.0, _rotor_rpm) * dt
-	if _main_rotor != null:
-		_main_rotor.rotation.y += main_spin
-	if _tail_rotor != null:
-		_tail_rotor.rotation.x += tail_spin
+	if _rotor_rpm > 0.005:
+		var main_spin := lerpf(0.0, 24.5, _rotor_rpm) * dt
+		var tail_spin := lerpf(0.0, 62.0, _rotor_rpm) * dt
+		if _main_rotor != null:
+			_main_rotor.rotation.y = wrapf(_main_rotor.rotation.y + main_spin, -PI, PI)
+		if _tail_rotor != null:
+			_tail_rotor.rotation.x = wrapf(_tail_rotor.rotation.x + tail_spin, -PI, PI)
 
-	# V6.0.1: Hide MainRotorBlurDisc completely while parked (0 DC parked) and render cleanly above ocean!
+	# Hide MainRotorBlurDisc completely while parked at idle (<= 0.42 -> 0 DC parked) & fade smoothly during coast-down!
 	if _rotor_blur_disc != null:
-		var show_blur := (_flight_mode != FlightMode.PARKED) and (_rotor_rpm >= 0.45)
+		var show_blur := (_rotor_rpm >= 0.45)
 		_rotor_blur_disc.visible = show_blur
 		if show_blur and _rotor_blur_mat != null:
 			var blur_alpha := clampf((_rotor_rpm - 0.45) * 0.44, 0.0, 0.22)

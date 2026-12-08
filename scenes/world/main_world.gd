@@ -4647,7 +4647,7 @@ func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
 			)
 		else:
 			_hud.set_chauffeur_profile(
-				[],
+				_commander_jeep.get_chauffeur_profile_defs(),
 				"Xuống Xe",
 				"Ghế Phụ UAZ-469 · Công vụ Hùng chờ lệnh điểm đến"
 			)
@@ -7256,6 +7256,8 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 			_c295_transport.reset_for_new_game()
 		if _c295_aewc != null and is_instance_valid(_c295_aewc):
 			_c295_aewc.reset_for_new_game()
+		if _airfield_uav != null and is_instance_valid(_airfield_uav):
+			_airfield_uav.sync_uav01_state_immediate()
 		if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
 			_airfield_expansion.set_alert_mode(false)
 		if _aewc_bunker_exterior != null and is_instance_valid(_aewc_bunker_exterior):

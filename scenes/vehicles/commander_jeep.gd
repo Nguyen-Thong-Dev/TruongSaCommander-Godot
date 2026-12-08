@@ -138,7 +138,7 @@ const ROAD_GRAPH_NODES: Array[Vector3] = [
 	Vector3(118.0, 2.48, -230.0),  # 35: Oil & Gas Blvd / Oil & Gas HQ North Gate
 	Vector3(139.5, 2.48, -230.0),  # 36: Oil & Gas Blvd / East Ring NE Corner
 	Vector3(139.5, 2.48, -150.0),  # 37: East Ring SE Junction (Lighthouse & Bastion-P SE)
-	Vector3(140.0, 2.48, -138.0),  # 38: Bastion-P SE Military Gate Approach
+	Vector3(140.0, 2.48, -140.5),  # 38: Bastion-P SE Military Gate Approach (2.5m inside concrete slab!)
 	Vector3(-92.0, 2.48, -145.5),  # 39: Coastal Promenade East-Mid
 	Vector3(-64.0, 2.48, -145.5),  # 40: SW Coastal Promenade -> Plaza SW Connector
 	Vector3(-52.0, 2.52, -145.5),  # 41: Plaza SW Entry
@@ -486,15 +486,17 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 		return true
 	if px >= 136.0 and px <= 207.5 and pz >= -150.2 and pz <= -147.0:
 		return true
-	# Brigade 147 West Gate Flare & Internal E-W Road (Z[-199.5..-186.5])
-	if px >= 142.5 and px <= 218.5 and pz >= -200.0 and pz <= -186.0:
+	# Brigade 147 West Gate Flare & Internal E-W Road (Z[-198.5..-185.5], matching gate exactly!)
+	if px >= 142.5 and px <= 218.5 and pz >= -199.0 and pz <= -185.0:
 		return true
 	if px >= 81.0 and px <= 106.0 and pz >= -197.0 and pz <= -178.0:
 		return true
 	if px >= -73.0 and px <= -56.0 and pz >= -233.0 and pz <= -215.0:
 		return true
-	# 3B. Military Technical Spurs to S-400 NW / S-400 NE + Connector/West Link & Defense Concrete Pads
-	if px >= -195.2 and px <= -188.0 and pz >= -283.5 and pz <= -243.5:
+	# 3B. Military Technical Spurs to S-400 NW / S-400 NE + E-W Connector Links & Defense Concrete Pads
+	if px >= -195.2 and px <= -188.0 and pz >= -283.5 and pz <= -243.8:
+		return true
+	if px >= -203.5 and px <= -193.0 and pz >= -247.8 and pz <= -243.8:
 		return true
 	if px >= 188.0 and px <= 195.2 and pz >= -281.5 and pz <= -245.2:
 		return true
@@ -522,7 +524,9 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 	# West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza & Extended Solar Park Connector
 	if px >= -254.0 and px <= -208.0 and pz >= -231.0 and pz <= -188.0:
 		return true
-	if px >= -245.5 and px <= -239.0 and pz >= -246.5 and pz <= -229.5:
+	if px >= -245.5 and px <= -239.0 and pz >= -238.0 and pz <= -229.5:
+		return true
+	if px >= -254.6 and px <= -251.0 and pz >= -249.0 and pz <= -229.5:
 		return true
 	# Unified Culture Cluster East Spur North/South + House #6 Rear Walkway, West Lane, Cross-N & Cross-S
 	if px >= -209.5 and px <= -202.5 and pz >= -244.5 and pz <= -209.0:

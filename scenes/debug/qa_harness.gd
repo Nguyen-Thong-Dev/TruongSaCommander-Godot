@@ -916,7 +916,7 @@ func _run_verify_wave2() -> void:
 	check.call(_world._commander_jeep._orderly_driver.visible, "Orderly stays behind steering wheel in Chauffeur Mode")
 	check.call(_world._commander_jeep._seated_commander.visible and _world._commander_jeep._seated_commander.position.distance_to(CommanderJeep.PASSENGER_SEAT_POS) < 0.05, "Thủ Trưởng seated visibly in front passenger seat")
 	check.call(_world._hud._hud_mode == "chauffeur" and _world._hud._chauffeur_layer.visible and not _world._vehicle_hud.visible, "Chauffeur HUD active without VehicleHUD overlap")
-	check.call(_world._commander_jeep.get_quick_destinations().size() == 8 and _world._hud._chauffeur_dest_btns.size() == 8, "All 8 quick destinations available")
+	check.call(_world._commander_jeep.get_quick_destinations().size() == 9 and _world._hud._chauffeur_dest_btns.size() == 9, "All 9 quick destinations available")
 
 	# GPS auto-drive
 	GameState.set_gps_pin("Đài Chỉ Huy", Vector3(12.0, 2.52, -196.0))

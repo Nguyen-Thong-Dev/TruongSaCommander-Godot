@@ -166,9 +166,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v8.5.1)
+	# Subtitle + Release Version Badge (v8.6.0)
 	var sub := Label.new()
-	sub.text = "v8.5.1 - Hoàn Thiện Hàng Hải, Không Phận & Đảo Sống · Tối Ưu Metal iOS · Khai Thác Dầu Khí Biển Đông (ĐẠI HÙNG-TS, FSO, PSV-09 & SCADA) · Kỳ Hạm HQ-179 5 Tầng"
+	sub.text = "v8.6.0 - Hạ Tầng Đường/Điện Thống Nhất, Vườn Tăng Gia Lô P-B & Vật Lý Bay Thực Tế"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -227,9 +227,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v8.5.1)
+	# Footer badge (v8.6.0)
 	var footer := Label.new()
-	footer.text = "v8.5.1 · Metal Native 30/60 FPS · Hàng Hải & Không Phận An Toàn · Đảo Sống & Dầu Khí Biển Đông · HQ-179 5 Tầng 15 Khoang · 7 Quân Chủng · 6 Đảo"
+	footer.text = "v8.6.0 · Metal Native 30/60 FPS · Đường/Điện Thống Nhất · Vườn Tăng Gia Lô P-B · Vật Lý Bay Thực Tế · Dầu Khí Biển Đông · HQ-179 5 Tầng"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -302,7 +302,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.5.1", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.6.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -387,8 +387,8 @@ func _build_modals() -> void:
 		],
 		[
 			"fuel",
-			"5. Hệ Thống Khai Thác Dầu Khí Biển Đông (v8.5.1 - Giàn ĐẠI HÙNG-TS, FSO & SCADA)",
-			"- Điểm mới v8.5.1: Hoàn thiện chống va chạm tàu-với-tàu toàn diện, lên/rời bến 6 đảo & DK1/15, tách luồng không phận ATC/UAV/trực thăng, chống chồng vị trí NPC đảo sống và dọn gọn tài nguyên kế thừa trên nền tối ưu sâu Metal iOS (< 210 MB VRAM) cùng toàn bộ hệ thống Giàn Khoan Khai Thác ĐẠI HÙNG-TS (220, 2620), Kho Chứa Nổi FSO Trường Sa-01 (550, 2710), Tàu Dịch Vụ PSV Trường Sa-09 và Trụ Sở Điều Hành Dầu Khí Biển Đông trên đảo (120, -215).\n- Giám sát & điều chỉnh trực tiếp 6 giếng khai thác độc lập (WELL-01..WELL-06: van Choke 0/50/75/100%, áp suất PSI, nhiệt độ, sản lượng BOPD), vận hành bảo dưỡng BOP, kích hoạt khóa khẩn cấp ESD khi có sự cố phun trào và xuất bán dầu thô từ FSO Trường Sa-01 (+12 Nhiên liệu đảo, +Quỹ Năng Lượng).\n- Ghé Phòng SCADA trong Trụ Sở Dầu Khí trên đảo hoặc đi xuồng/bay EC-225 ra bãi đáp giàn khoan (220, 24.5, 2600) để chỉ huy vận hành & điều phái tàu PSV / trực thăng đổi ca.",
+			"5. Hạ Tầng Đảo v8.6.0, Vườn Tăng Gia P-B, Vật Lý Bay & Dầu Khí Biển Đông",
+			"- Điểm mới v8.6.0: Thống nhất toàn mạng đường nhựa Y=2.48m (+11 tuyến nối, sửa đường chạy bộ Jog Track), chiếu sáng 3 tầng & lưới điện 3 Trạm Biến Áp TBA-1/2/3 + cáp ngầm 22kV qua Quảng Trường; xây mới Khu Vườn Tăng Gia Sản Xuất Lô P-B (-187, -234) 4 khu canh tác sống động với 8 vị trí chăm sóc NPC; đại tu vật lý bay thực tế cho 4 trực thăng (EC-225, VN-8618, Ka-27PL, CSB SAR-01), 3 máy bay cánh bằng (góc hạ cánh 3.6 độ đồng bộ PAPI-4, kéo mũi flare mượt, vòng cua phối hợp) và UAV-01 cất/hạ cánh đường băng 09 qua ATC.\n- Hệ thống Khai Thác Dầu Khí Biển Đông: Giàn Khoan ĐẠI HÙNG-TS (220, 2620), Kho Chứa Nổi FSO Trường Sa-01 (550, 2710), Tàu Dịch Vụ PSV Trường Sa-09 và Trụ Sở Điều Hành Dầu Khí (120, -215). Giám sát 6 giếng WELL-01..WELL-06 (Choke 0/50/75/100%, PSI, BOPD), bảo dưỡng BOP, khóa ESD và xuất bán dầu thô từ FSO (+12 Nhiên liệu đảo, +Quỹ Năng Lượng).\n- Ghé Phòng SCADA trong Trụ Sở Dầu Khí trên đảo hoặc đi xuồng/bay EC-225 ra bãi đáp giàn khoan (220, 24.5, 2600) để chỉ huy vận hành & điều phái tàu PSV / trực thăng đổi ca.",
 		],
 	]
 	for sec: Array in guide_sections:

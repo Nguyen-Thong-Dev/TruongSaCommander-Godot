@@ -802,10 +802,10 @@ func _build_electrical_service_drop() -> void:
 	var p_conduit_top := to_local(Vector3(126.68, 5.64, -221.58))
 	var bus_horiz := WorldBuilderUtils.add_cylinder(_static_root, (p_bracket + p_conduit_top) * 0.5, 0.036, 0.036, 1.34, m_stainless, false, false, 8)
 	bus_horiz.rotation.z = PI * 0.5
-	# Vertical galvanized steel riser conduit hugging solid NE corner pier (X=126.68, cleanly clear of 1F window X<=126.50!)
-	var p_conduit_mid := to_local(Vector3(126.68, 4.32, -221.58))
-	WorldBuilderUtils.add_cylinder(_static_root, p_conduit_mid, 0.038, 0.038, 2.68, m_stainless, false, false, 8)
-	var p_conduit_bot := to_local(Vector3(126.12, 3.00, -221.62))
+	# Vertical galvanized steel riser conduit hugging solid NE corner pier (X=126.68, enters cabinet above 3.06m granite plinth!)
+	var p_conduit_mid := to_local(Vector3(126.68, 4.38, -221.58))
+	WorldBuilderUtils.add_cylinder(_static_root, p_conduit_mid, 0.038, 0.038, 2.54, m_stainless, false, false, 8)
+	var p_conduit_bot := to_local(Vector3(126.12, 3.12, -221.58))
 	var bus_bot := WorldBuilderUtils.add_cylinder(_static_root, p_conduit_bot, 0.036, 0.036, 1.16, m_stainless, false, false, 8)
 	bus_bot.rotation.z = PI * 0.5
 

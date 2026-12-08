@@ -151,10 +151,10 @@ func _spawn_kamaz_6x6() -> void:
 		Vector3( 10.5, 2.52,  -38.0), # 3:  South Naval Causeway West lane North
 		Vector3( 10.5, 2.52, -108.0), # 4:  Causeway -> Plaza South
 		Vector3( 28.0, 2.52, -118.0), # 5:  Plaza SE approach
-		Vector3( 55.5, 2.52, -120.0), # 6:  Plaza SE corner (South of Logistics Warehouse)
-		Vector3( 56.5, 2.52, -148.0), # 7:  Plaza East South
-		Vector3( 56.5, 2.52, -182.0), # 8:  Plaza East straight North (clear of East Plaza lamps X=53.5)
-		Vector3( 56.5, 2.52, -196.0), # 9:  East Plaza -> East Axis junction
+		Vector3( 54.2, 2.52, -121.0), # 6:  Plaza SE corner (strictly inside Plaza X<=57, clears East curbs X=57.1!)
+		Vector3( 55.3, 2.52, -148.0), # 7:  Plaza East South (clears East lamps X=53.5 & curbs X=57.1)
+		Vector3( 55.3, 2.52, -182.0), # 8:  Plaza East straight North
+		Vector3( 55.3, 2.52, -196.0), # 9:  East Plaza -> East Axis junction
 		Vector3( 72.5, 2.48, -196.0), # 10: East Axis -> South Bypass NW corner
 		Vector3( 72.5, 2.48, -175.5), # 11: South Bypass SW corner (preserves green Plot P-D)
 		Vector3(106.0, 2.48, -175.5), # 12: South Bypass mid-straight

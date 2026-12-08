@@ -389,8 +389,8 @@ func _build_walkways_and_aisles() -> void:
 
 	# Zone 4 Tool Shed & Irrigation Service Apron (x[-10.1..-1.0], z[-4.4..-0.9], wide open walkable utility court)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -10.1, -1.0, -4.4, -0.9, ty, th, m_plaza, 0.0, 0.28, 5)
-	# Tool Shed interior concrete floor pad (x[-7.2..-3.2], z[-7.3..-4.4], top_y = 0.08m)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -7.2, -3.2, -7.3, -4.4, ty + 0.02, 0.12, m_plaza, 0.0, 0.24, 7)
+	# Tool Shed interior concrete floor pad (shifted -0.35m West to x[-7.55..-3.55] -> >= 0.30m clear of Emulation Board!)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -7.55, -3.55, -7.3, -4.4, ty + 0.02, 0.12, m_plaza, 0.0, 0.24, 7)
 
 	# Zone 1 & Zone 3 walkable inter-bed concrete/gravel aisle slabs (1.2-1.4 m clear paths, solid Layer-1 colliders!)
 	# - Zone 1 center E-W aisle between Bed Row A & Row B: x[+1.0..+12.9], z[-4.88..-3.67] (1.21 m slab)
@@ -425,10 +425,10 @@ func _build_aisle_stepping_details(st_arch: SurfaceTool) -> void:
 		if absf(x) < 1.1:
 			continue
 		_st_box(st_arch, Vector3(x, WALKWAY_Y + 0.004, 0.0), Vector3(0.54, 0.008, 0.78), c_stone)
-	# Neat low concrete pathway curb borders flanking the N-S main entrance walk
+	# Neat recessed concrete border strips along main N-S entrance walk (recessed flush at WALKWAY_Y+0.004 so zero lip across side aisles!)
 	for sx: float in [-1.04, 1.04]:
-		_st_box(st_arch, Vector3(sx, 0.045, 5.15), Vector3(0.08, 0.09, 8.10), c_curb)
-		_st_box(st_arch, Vector3(sx, 0.045, -4.75), Vector3(0.08, 0.09, 7.50), c_curb)
+		_st_box(st_arch, Vector3(sx, WALKWAY_Y - 0.016, 5.15), Vector3(0.08, 0.04, 8.10), c_curb)
+		_st_box(st_arch, Vector3(sx, WALKWAY_Y - 0.016, -4.75), Vector3(0.08, 0.04, 7.50), c_curb)
 
 
 # ==============================================================================
@@ -607,8 +607,10 @@ func _build_zone1_shadehouse(st_arch: SurfaceTool, st_metal: SurfaceTool, st_sha
 		arch_pts_y.append(eave_y + sin(ang) * arch_rise)
 
 	for hx in hoop_xs:
-		# Vertical side steel legs + anchor base plates
+		# Vertical side steel legs + anchor base plates (omit center South leg at hx=7.40 so Zone 1 N-S aisle entrance stays 100% open!)
 		for lz: float in [z_n, z_s]:
+			if absf(hx - 7.40) < 0.05 and lz > -2.0:
+				continue
 			_st_pipe_segment(st_metal, Vector3(hx, 0.0, lz), Vector3(hx, eave_y, lz), 0.036, c_galv, 6)
 			_st_box(st_metal, Vector3(hx, 0.04, lz), Vector3(0.16, 0.08, 0.16), c_galv_dk)
 		# Curved roof arch pipe
@@ -621,6 +623,8 @@ func _build_zone1_shadehouse(st_arch: SurfaceTool, st_metal: SurfaceTool, st_sha
 			)
 		# High overhead horizontal tie chord at y = 2.18 m (clear headroom 2.12 m for walking straight inside!)
 		_st_pipe_segment(st_metal, Vector3(hx, 2.18, z_n + 0.30), Vector3(hx, 2.18, z_s - 0.30), 0.022, c_galv_dk, 5)
+	# Reinforced South eave lintel spanning across the open center entrance (hx = 4.50 .. 10.30)
+	_st_pipe_segment(st_metal, Vector3(4.50, eave_y, z_s), Vector3(10.30, eave_y, z_s), 0.040, c_galv, 6)
 
 	# 5 Longitudinal Steel Purlins running from x_min to x_max along the curved arch
 	for p_idx: int in [0, 3, 6, 9, 12]:
@@ -1020,12 +1024,12 @@ func _build_zone3_outdoor_beds_and_fruit_trees(st_arch: SurfaceTool) -> void:
 						# Aromatic herb greens (rau thom / hung que / ngo)
 						_herb_col.append(Color(_rng.randf_range(0.52, 0.70), _rng.randf_range(0.82, 0.98), _rng.randf_range(0.48, 0.66)))
 
-	# 4 Wind-Hardy Dwarf Banana & Papaya Clumps along West edge (x = -12.60)
+	# 4 Wind-Hardy Dwarf Banana & Papaya Clumps along West edge (x = -12.40 so fronds stay strictly inside B40 fence x=-14.0!)
 	var fruit_clumps: Array[Array] = [
-		[-12.60, 2.15, true,  0.40], # Dwarf Banana #1
-		[-12.60, 4.05, false, 1.75], # Dwarf Papaya #1
-		[-12.60, 5.95, true,  3.10], # Dwarf Banana #2
-		[-12.60, 7.80, false, 4.55], # Dwarf Papaya #2
+		[-12.40, 2.15, true,  0.40], # Dwarf Banana #1
+		[-12.40, 4.05, false, 1.75], # Dwarf Papaya #1
+		[-12.40, 5.95, true,  3.10], # Dwarf Banana #2
+		[-12.40, 7.80, false, 4.55], # Dwarf Papaya #2
 	]
 	for fi in range(fruit_clumps.size()):
 		var fx: float = float(fruit_clumps[fi][0])
@@ -1141,26 +1145,31 @@ func _build_zone4_irrigation_and_tool_shed(
 	_st_sign_panel(st_sign, Vector3(tx, 1.24, tz + 1.015), 0.0, Vector2(1.48, 0.34), Rect2(0.004, 0.754, 0.992, 0.242))
 
 	# --- B. BLUE PVC IRRIGATION PIPES ALONG BED BASES & BRASS SHUTOFF VALVES ---
-	# Vertical downcomer from tank -> ground manifold -> East run to Zone 1 & South run to Zone 3!
-	_st_pipe_segment(st_arch, Vector3(tx + 0.50, tow_h + 0.20, tz + 0.75), Vector3(tx + 0.50, 0.18, tz + 0.75), 0.042, c_pvc, 6)
-	_st_pipe_segment(st_arch, Vector3(tx + 0.50, 0.18, tz + 0.75), Vector3(tx + 0.50, 0.14, -1.30), 0.036, c_pvc, 6)
-	# East distribution manifold running along North edge of E-W walkway (z = -1.30, x[-10.7..+12.8], safely off walkway!)
-	_st_pipe_segment(st_arch, Vector3(tx + 0.50, 0.14, -1.30), Vector3(-1.35, 0.14, -1.30), 0.034, c_pvc, 6)
-	_st_pipe_segment(st_arch, Vector3(1.35, 0.14, -1.30), Vector3(12.80, 0.14, -1.30), 0.034, c_pvc, 6)
-	# Branch pipe running along Zone 1 shadehouse beds & Zone 3 bed bases
-	_st_pipe_segment(st_arch, Vector3(1.75, 0.14, -1.30), Vector3(1.75, 0.14, -6.10), 0.028, c_pvc, 6)
-	_st_pipe_segment(st_arch, Vector3(1.75, 0.14, -2.42), Vector3(12.80, 0.14, -2.42), 0.024, c_pvc, 6)
-	_st_pipe_segment(st_arch, Vector3(1.75, 0.14, -4.90), Vector3(12.80, 0.14, -4.90), 0.024, c_pvc, 6)
-	# Zone 3 South irrigation branch (along West curb line x = -11.15, z[+1.55..+7.60])
+	# Downcomer shifted East to x = -10.25 (clear of CompostBinCol x=-10.51!), tucked neatly along curbs & bed bases (zero aisle foot-clipping!)
+	var pipe_x := -10.25
+	_st_pipe_segment(st_arch, Vector3(tx + 0.50, tow_h + 0.20, tz + 0.75), Vector3(pipe_x, tow_h + 0.20, tz + 0.75), 0.042, c_pvc, 6)
+	_st_pipe_segment(st_arch, Vector3(pipe_x, tow_h + 0.20, tz + 0.75), Vector3(pipe_x, 0.14, tz + 0.75), 0.042, c_pvc, 6)
+	_st_pipe_segment(st_arch, Vector3(pipe_x, 0.14, tz + 0.75), Vector3(pipe_x, 0.14, -0.96), 0.036, c_pvc, 6)
+	# East distribution manifold tucked tight along E-W walkway North curb (z = -0.96), broken cleanly across walkways!
+	_st_pipe_segment(st_arch, Vector3(pipe_x, 0.14, -0.96), Vector3(-1.12, 0.14, -0.96), 0.034, c_pvc, 6)
+	_st_pipe_segment(st_arch, Vector3(1.12, 0.14, -0.96), Vector3(6.65, 0.14, -0.96), 0.034, c_pvc, 6)
+	_st_pipe_segment(st_arch, Vector3(8.05, 0.14, -0.96), Vector3(12.80, 0.14, -0.96), 0.034, c_pvc, 6)
+	# Zone 1 shadehouse bed-base branches (broken cleanly across Z1_NS center aisle x[6.75..7.95]!)
+	_st_pipe_segment(st_arch, Vector3(1.75, 0.14, -2.42), Vector3(6.65, 0.14, -2.42), 0.024, c_pvc, 6)
+	_st_pipe_segment(st_arch, Vector3(8.05, 0.14, -2.42), Vector3(12.80, 0.14, -2.42), 0.024, c_pvc, 6)
+	_st_pipe_segment(st_arch, Vector3(1.75, 0.14, -4.90), Vector3(6.65, 0.14, -4.90), 0.024, c_pvc, 6)
+	_st_pipe_segment(st_arch, Vector3(8.05, 0.14, -4.90), Vector3(12.80, 0.14, -4.90), 0.024, c_pvc, 6)
+	# Zone 3 South irrigation branch (along West curb line x = -11.15, broken cleanly across Z3_NS aisle x[-7.65..-6.35]!)
 	_st_pipe_segment(st_arch, Vector3(-11.15, 0.14, 1.55), Vector3(-11.15, 0.14, 7.60), 0.028, c_pvc, 6)
 	for bz_p: float in [1.62, 4.12, 6.62]:
-		_st_pipe_segment(st_arch, Vector3(-11.15, 0.14, bz_p), Vector3(-3.05, 0.14, bz_p), 0.022, c_pvc, 6)
+		_st_pipe_segment(st_arch, Vector3(-11.15, 0.14, bz_p), Vector3(-7.75, 0.14, bz_p), 0.022, c_pvc, 6)
+		_st_pipe_segment(st_arch, Vector3(-6.25, 0.14, bz_p), Vector3(-3.05, 0.14, bz_p), 0.022, c_pvc, 6)
 
 	# 4 Gleaming Brass Irrigation Standpipes & Gate Valves (in metallic mesh!)
 	var valve_pts: Array[Vector2] = [
-		Vector2(tx + 0.50, -4.60),
-		Vector2(-1.60, -1.30),
-		Vector2( 1.75, -1.30),
+		Vector2(pipe_x, -4.60),
+		Vector2(-1.60, -0.96),
+		Vector2( 1.75, -0.96),
 		Vector2(-11.15, 1.62),
 	]
 	for vp in valve_pts:
@@ -1224,10 +1233,10 @@ func _build_zone4_irrigation_and_tool_shed(
 		_st_pipe_segment(st_arch, sp_a, sp_b, 0.018, c_can, 6)
 		_st_cyl(st_metal, sp_b + fwd * 0.03 + Vector3(0.0, 0.02, 0.0), 0.022, 0.052, 0.06, c_steel, 8, Vector3(0.75, cyaw, 0.0))
 
-	# --- D. TOOL SHED (3.8 x 2.8 m, corrugated green roof, open half-walls, local (-5.2, 0, -5.8)) ---
-	var shx := -5.20
+	# --- D. TOOL SHED (3.8 x 2.8 m, corrugated green roof, open half-walls, local (-5.55, 0, -5.80) >= 0.30m clear of Emulation Board!) ---
+	var shx := -5.55
 	var shz := -5.80
-	var sh_w := 3.80 # x[-7.10..-3.30]
+	var sh_w := 3.80 # x[-7.45..-3.65]
 	var sh_d := 2.80 # z[-7.20..-4.40]
 	var floor_y := WALKWAY_Y + 0.02 # 0.08 m
 	var half_h := 1.08
@@ -1290,23 +1299,24 @@ func _build_zone4_irrigation_and_tool_shed(
 		_st_ellipsoid_vc(st_arch, cp + Vector3(-0.10, 0.35, 0.0), Vector3(0.20, 0.12, 0.17), c_greens, 6, 3)
 		_st_ellipsoid_vc(st_arch, cp + Vector3( 0.12, 0.37, 0.03), Vector3(0.19, 0.13, 0.16), c_greens_lt, 6, 3)
 		_st_ellipsoid_vc(st_arch, cp + Vector3( 0.00, 0.39, -0.05), Vector3(0.16, 0.11, 0.15), c_greens, 6, 3)
+	_add_obstacle_collider("ToolShedCratesCol", Vector3(shx + 0.80, floor_y + 0.35, shz - 0.10), Vector3(1.52, 0.72, 1.38))
 
-	# --- E. CRISP 512x256 EMULATION BOARD beside Tool Shed SE corner at local (-2.35, 0, -4.60) ---
-	# Facing South (+Z) toward Main N-S & E-W walkways, strictly > 1.65 m clear of NPC Spot #2 (0, -3.5)!
-	var ebx := -2.35
+	# --- E. CRISP 512x256 EMULATION BOARD beside Tool Shed SE corner at local (-2.18, 0, -4.60) ---
+	# Facing South (+Z) toward Main N-S & E-W walkways, strictly >= 0.30m clear of Tool Shed roof/wall & >= 1.50m clear of NPC Spot #2!
+	var ebx := -2.18
 	var ebz := -4.60
-	for sx: float in [-0.94, 0.94]:
-		_st_box(st_arch, Vector3(ebx + sx, 0.12, ebz), Vector3(0.24, 0.24, 0.24), c_conc)
+	for sx: float in [-0.86, 0.86]:
+		_st_box(st_arch, Vector3(ebx + sx, 0.12, ebz), Vector3(0.22, 0.24, 0.22), c_conc)
 		_st_box(st_arch, Vector3(ebx + sx, 1.15, ebz), Vector3(0.09, 2.06, 0.09), c_red)
-	_st_box(st_arch, Vector3(ebx, 1.62, ebz), Vector3(2.04, 1.06, 0.08), c_red)
-	_st_box(st_arch, Vector3(ebx, 2.17, ebz), Vector3(2.12, 0.055, 0.12), c_gold)
-	_st_box(st_arch, Vector3(ebx, 1.07, ebz), Vector3(2.12, 0.055, 0.12), c_gold)
+	_st_box(st_arch, Vector3(ebx, 1.62, ebz), Vector3(1.88, 1.04, 0.08), c_red)
+	_st_box(st_arch, Vector3(ebx, 2.16, ebz), Vector3(1.96, 0.055, 0.12), c_gold)
+	_st_box(st_arch, Vector3(ebx, 1.08, ebz), Vector3(1.96, 0.055, 0.12), c_gold)
 	# Small green rain awning protecting the emulation board
-	_st_box(st_arch, Vector3(ebx, 2.28, ebz + 0.06), Vector3(2.30, 0.07, 0.62), c_roof_g, Vector3(0.18, 0.0, 0.0))
+	_st_box(st_arch, Vector3(ebx, 2.27, ebz + 0.06), Vector3(2.08, 0.07, 0.60), c_roof_g, Vector3(0.18, 0.0, 0.0))
 	# Crisp 512x256 Emulation Board face (middle half of 512x512 atlas: v[0.25..0.75]!)
 	var uv_board := Rect2(0.004, 0.254, 0.992, 0.492)
-	_st_sign_panel(st_sign, Vector3(ebx, 1.62, ebz + 0.052), 0.0, Vector2(1.94, 0.98), uv_board)
-	_add_obstacle_collider("EmulationBoardCol", Vector3(ebx, 1.15, ebz), Vector3(2.14, 2.30, 0.36))
+	_st_sign_panel(st_sign, Vector3(ebx, 1.62, ebz + 0.052), 0.0, Vector2(1.78, 0.96), uv_board)
+	_add_obstacle_collider("EmulationBoardCol", Vector3(ebx, 1.15, ebz), Vector3(1.98, 2.30, 0.36))
 
 
 # ==============================================================================
@@ -1353,7 +1363,7 @@ func _build_b40_wire_texture() -> ImageTexture:
 			var d1 := mini(absi(cx - cy), 16 - absi(cx - cy))
 			var s2 := (cx + cy) & 15
 			var d2 := mini(s2, 16 - s2)
-			if d1 <= 1 or d2 <= 1:
+			if d1 <= 2 or d2 <= 2:
 				img.set_pixel(x, y, c_wire_hi if (d1 == 0 and d2 == 0) else c_wire)
 			else:
 				img.set_pixel(x, y, c_open)
@@ -1405,7 +1415,7 @@ func _build_signage_atlas_texture() -> ImageTexture:
 	img.fill_rect(Rect2i(28, 386, 968, 5), c_gold)
 	TruongSaIsland._lm_fill_star5(img, 72.0, 337.0, 24.0, 10.0, c_gold)
 	TruongSaIsland._lm_fill_star5(img, 952.0, 337.0, 24.0, 10.0, c_gold)
-	OilGasHQExterior._px_draw_text_fit(img, "BẢNG THI ĐUA TĂNG GIA SẢN XUẤT", 512.0, 308.0, 800.0, 24.0, 56.0, 5.4, 5.6, c_gold)
+	OilGasHQExterior._px_draw_text_fit(img, "BẢNG THI ĐUA TĂNG GIA SẢN XUẤT", 512.0, 316.0, 800.0, 22.0, 50.0, 5.0, 5.2, c_gold)
 	# Exact required primary target line in big crisp green/red lettering
 	img.fill_rect(Rect2i(36, 414, 952, 110), c_green)
 	img.fill_rect(Rect2i(42, 420, 940, 4), c_gold)
@@ -1423,8 +1433,8 @@ func _build_signage_atlas_texture() -> ImageTexture:
 	img.fill_rect(Rect2i(0, 1010, 1024, 14), c_navy_dk)
 	img.fill_rect(Rect2i(14, 784, 996, 5), c_gold)
 	img.fill_rect(Rect2i(14, 1003, 996, 5), c_gold)
-	OilGasHQExterior._px_draw_text_fit(img, "TRẠM TƯỚI TIÊU RO · 2000 LÍT", 512.0, 824.0, 900.0, 26.0, 64.0, 6.0, 6.2, c_white)
-	OilGasHQExterior._px_draw_text_fit(img, "TIẾT KIỆM NƯỚC NGỌT · XANH HÓA ĐẢO TRƯỜNG SA", 512.0, 918.0, 880.0, 16.0, 38.0, 3.8, 3.8, c_gold)
+	OilGasHQExterior._px_draw_text_fit(img, "TRẠM TƯỚI TIÊU RO · 2000 LÍT", 512.0, 814.0, 900.0, 24.0, 58.0, 5.6, 5.8, c_white)
+	OilGasHQExterior._px_draw_text_fit(img, "TIẾT KIỆM NƯỚC NGỌT · XANH HÓA ĐẢO TRƯỜNG SA", 512.0, 926.0, 880.0, 16.0, 38.0, 3.8, 3.8, c_gold)
 
 	img.resize(512, 512, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
@@ -1497,7 +1507,7 @@ func _commit_static_garden_meshes(
 	mat_wire.albedo_color = Color.WHITE
 	mat_wire.albedo_texture = _b40_wire_tex
 	mat_wire.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-	mat_wire.alpha_scissor_threshold = 0.38
+	mat_wire.alpha_scissor_threshold = 0.24
 	mat_wire.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat_wire.roughness = 0.46
 	mat_wire.metallic = 0.55
@@ -1509,6 +1519,9 @@ func _commit_static_garden_meshes(
 	mi_wire.name = "PerimeterB40FenceMesh"
 	mi_wire.mesh = m_wire
 	mi_wire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi_wire.visibility_range_end = 185.0
+	mi_wire.visibility_range_end_margin = 16.0
+	mi_wire.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi_wire.set_meta("no_batch", true)
 	add_child(mi_wire)
 

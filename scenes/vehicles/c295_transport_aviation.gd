@@ -35,63 +35,74 @@ const MODEL_SCALE: float = 0.88
 const RWY_Z: float = -326.0
 const RWY_Y: float = 2.60
 const APRON_Y: float = 2.585
-const RWY09_THRESH := Vector3(-158.0, 2.60, -326.0)
+const RWY09_THRESH := Vector3(-148.0, 2.60, -326.0)
 const EAST_HOLD_SHORT := Vector3(52.0, 2.570, -300.5)  # Nose tip at Z=-311.25 right on Stop Bar!
 
-const CRUISE_ALT_Y: float = 155.0
-const CRUISE_SPEED_MPS: float = 118.0  # ~229 kt authentic C-295M cruise
+const CRUISE_ALT_Y: float = 195.0
+const CRUISE_SPEED_MPS: float = 68.0  # ~132 kt coordinated mainland corridor cruise (R_min = 1,110m << leg lengths!)
+const HOLD_SPEED_MPS: float = 39.0    # ~76 kt flaps-15 holding speed matching R=380m @ 22.2 deg bank
+const TAKEOFF_VR_MPS: float = 41.0
+const TAKEOFF_SPOOL_SEC: float = 2.2
+const MAX_CLIMB_RATE_MPS: float = 8.5
+const MAX_BANK_RAD: float = 0.4014257 # deg_to_rad(23.0)
+const GLIDE_SLOPE_TAN: float = 0.0629 # 3.60 deg glideslope (clears West fence @ ~6.3m, Nam Yet @ ~80m)
+const TOUCHDOWN_AIM_X: float = -122.0
+const FLARE_START_AGL_M: float = 9.5
+const DEROTATE_DURATION_SEC: float = 2.0
+const TAXI_MAX_SPEED_MPS: float = 6.8
+const TAXI_TURN_RATE_RAD_S: float = 0.48
+const RWY_TURN_RADIUS_M: float = 1.0 # Differential-brake pivot arc: center stays Z[-327..-325], wingtips clear -339.2 & -312.8!
 const GEAR_RETRACT_AGL_M: float = 18.0
 const RAMP_OPEN_RAD: float = 0.59341195  # deg_to_rad(34.0)
 const RAMP_PREP_DURATION_SEC: float = 5.5
-const PUSHBACK_DURATION_SEC: float = 7.2
-const DOCK_IN_DURATION_SEC: float = 6.4
+const PUSHBACK_DURATION_SEC: float = 7.6
+const DOCK_IN_DURATION_SEC: float = 5.8
 const LINEUP_SPOOL_SEC: float = 2.2
 const CARGO_DELIVERY_HOLD_SEC: float = 4.0
 
 ## Pre-allocated zero-collision ground routes (verified clear of DockPole, GPU, Stairs, Windsock, Terminal, CASA-212!)
-## Pushback ends at (94.5, 2.585, -302.85) facing West (+PI/2), then follows TAXI_OUT_CORRIDOR to East Hold-Short:
+## Straight reverse + pure-tangent nose-guided left arc (R=7.5m) ends at (82.5, 2.585, -300.0) facing West (+PI/2):
 const TAXI_OUT_CORRIDOR: Array[Vector3] = [
-	Vector3(71.5, 2.585, -302.85),
-	Vector3(61.5, 2.585, -295.5),
-	Vector3(52.0, 2.570, -295.5),
+	Vector3(66.0, 2.585, -298.5),
+	Vector3(56.0, 2.570, -295.0),
+	Vector3(52.0, 2.570, -296.5),
 	Vector3(52.0, 2.570, -300.5),
 ]
 
-## After ATC grants takeoff clearance at East Hold-Short, enter RWY 09/27 & back-taxi West to RWY 09 threshold:
+## After ATC grants takeoff clearance at East Hold-Short, enter RWY 09/27 & back-taxi West to (-152, -327) for tight R=1.0m pivot!
 const BACK_TAXI_RWY09_PTS: Array[Vector3] = [
 	Vector3(52.0, 2.590, -316.0),
-	Vector3(52.0, 2.600, -326.0),
-	Vector3(-150.0, 2.600, -326.0),
-	Vector3(-163.0, 2.600, -330.5),
-	Vector3(-166.0, 2.600, -326.0),
-	Vector3(-158.0, 2.600, -326.0),
+	Vector3(52.0, 2.600, -324.2),
+	Vector3(42.0, 2.600, -326.0),
+	Vector3(-130.0, 2.600, -326.0),
+	Vector3(-152.0, 2.600, -327.0),
 ]
 
-## After landing rollout to East Taxiway exit (52, -326), vacate South (releases RWY lock at Z >= -314) -> Dock-In start:
+## After landing rollout to East Taxiway exit (52, -326), vacate South (releases RWY lock at Z >= -314) -> Dock-In start (96, -302):
 const TAXI_IN_CORRIDOR: Array[Vector3] = [
 	Vector3(52.0, 2.590, -314.0),
-	Vector3(52.0, 2.570, -295.5),
-	Vector3(61.5, 2.585, -295.5),
-	Vector3(71.5, 2.585, -302.85),
-	Vector3(95.0, 2.585, -302.85),
+	Vector3(52.0, 2.570, -297.5),
+	Vector3(62.0, 2.570, -297.5),
+	Vector3(74.0, 2.585, -302.0),
+	Vector3(96.0, 2.585, -302.0),
 ]
 
-## Grand scenic Southwest mainland supply corridor arc (flies out past 2,200m & arcs smoothly back to RWY 09 Final!)
-## Aircraft stays 100% visible along a scenic R ~ 1,950..2,350m mainland arc so Observer Camera remains cinematic!
+## Grand scenic Southwest mainland supply corridor at Y = 195m (every leg >= 1.45*R_min -> zero waypoint trapping!)
 const MAINLAND_ARC_PTS: Array[Vector3] = [
-	Vector3(680.0, 155.0, -326.0),
-	Vector3(1020.0, 155.0, 120.0),
-	Vector3(540.0, 155.0, 1280.0),
-	Vector3(-560.0, 155.0, 2140.0),
-	Vector3(-1740.0, 155.0, 1420.0),
-	Vector3(-2060.0, 145.0, 220.0),
-	Vector3(-1800.0, 128.0, -326.0),
-	Vector3(-1250.0, 115.0, -326.0),
+	Vector3(1400.0, 195.0, -326.0),
+	Vector3(2850.0, 195.0, 620.0),
+	Vector3(2600.0, 195.0, 2250.0),
+	Vector3(1050.0, 195.0, 3150.0),
+	Vector3(-950.0, 195.0, 3050.0),
+	Vector3(-2650.0, 180.0, 2150.0),
+	Vector3(-3400.0, 145.0, 650.0),
+	Vector3(-3100.0, 118.0, -326.0),
+	Vector3(-1700.0, 102.0, -326.0),
 ]
 
-const HOLD_ORBIT_ALT_Y: float = 120.0
-const HOLD_ORBIT_CENTER := Vector3(-1560.0, 120.0, -646.0)
-const HOLD_ORBIT_RADIUS: float = 320.0
+const HOLD_ORBIT_ALT_Y: float = 145.0
+const HOLD_ORBIT_CENTER := Vector3(-1580.0, 145.0, -740.0) # South edge Z = -360, 100% clear of RWY 09 centerline!
+const HOLD_ORBIT_RADIUS: float = 380.0
 const PARKED_OBS_CAM_LOCAL := Vector3(13.0, 6.2, -21.0)
 const PARKED_OBS_FOCUS_LOCAL := Vector3(0.0, 3.6, 0.0)
 
@@ -134,6 +145,10 @@ var _hold_orbit_angle: float = 0.0
 var _inbound_announced: bool = false
 var _clearance_retry_t: float = 0.0
 var _telem_accum: float = 0.0
+var _touchdown_pitch_rad: float = 0.0
+var _rwy_turn_stage: int = 0
+var _rwy_turn_phi: float = 0.0
+var _rwy_turn_start: Vector3 = Vector3.ZERO
 
 var _last_morning_sortie_day: int = -1
 var _last_afternoon_sortie_day: int = -1
@@ -491,6 +506,12 @@ func _set_phase(next_phase: Phase) -> void:
 				_has_landing_clearance = false
 				_atc.release_runway(CALLSIGN)
 
+	if next_phase == Phase.HOLD_SHORT:
+		_rwy_turn_stage = 0
+		_rwy_turn_phi = 0.0
+	elif next_phase == Phase.LANDING_ROLLOUT:
+		_touchdown_pitch_rad = maxf(_cur_pitch, deg_to_rad(5.5))
+
 	if next_phase == Phase.CARGO_DELIVERED:
 		_award_mainland_cargo_delivery()
 
@@ -543,6 +564,18 @@ func _push_atc_telemetry() -> void:
 	elif _phase == Phase.TAKEOFF_ROLL or _phase == Phase.LANDING_ROLLOUT:
 		stand = "RWY-09"
 	_atc.update_aircraft_status(AIRCRAFT_ID, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots())
+	# Periodically refresh active runway lock while genuinely progressing on/approaching RWY 09
+	if (_has_takeoff_clearance or _has_landing_clearance) and not _waiting_atc:
+		var progressing := (
+			_phase == Phase.TAKEOFF_ROLL
+			or _phase == Phase.MAINLAND_INBOUND_APPROACH
+			or _phase == Phase.LANDING_ROLLOUT
+			or (_phase == Phase.HOLD_SHORT and _sub_stage == 1 and _speed > 0.35)
+			or (_phase == Phase.HOLD_SHORT and _sub_stage == 2 and _phase_t < LINEUP_SPOOL_SEC + 2.0)
+			or (_phase == Phase.TAXI_IN_STAND1 and _speed > 0.35)
+		)
+		if progressing:
+			_atc.refresh_runway_lock(CALLSIGN)
 
 
 # ==============================================================================
@@ -578,33 +611,32 @@ func _tick_close_ramp_start(dt: float) -> void:
 func _tick_taxi_out_rwy09(dt: float) -> void:
 	if _is_cinematic_playing():
 		_phase_t = maxf(_phase_t - dt, 0.0)
-		_speed = move_toward(_speed, 0.0, dt * 6.5)
+		_speed = move_toward(_speed, 0.0, dt * 4.5)
 		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.32, dt * 0.25)
 		return
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.66, dt * 0.30)
 
-	# Sub-stage 0: Smooth 2-stage pushback / power-back clear of Docking Pole, GPU & Stand 1 GSE
-	# Ends cleanly at (94.5, 2.585, -302.85) heading straight West (+PI/2)
+	# Sub-stage 0: Pure-tangent 2-stage departure from Stand 1 (0 deg sideways crab!)
+	# Stage A (u < 0.36): Straight reverse 3.5m South along fuselage axis (90,-296) -> (90,-292.5), clearing Docking Pole.
+	# Stage B (u >= 0.36): Forward nose-guided left circular arc R = 7.5m, yaw 0 -> +PI/2 -> (82.5, 2.585, -300.0) facing West!
 	if _sub_stage == 0:
 		var u := clampf(_phase_t / PUSHBACK_DURATION_SEC, 0.0, 1.0)
 		var prev_pos := _aircraft_root.position
 		var cx: float
 		var cz: float
-		if u < 0.35:
-			var t1 := u / 0.35
+		if u < 0.36:
+			var t1 := u / 0.36
 			var s1 := t1 * t1 * (3.0 - 2.0 * t1)
-			cx = 90.0
-			cz = lerpf(-296.0, -292.5, s1)
+			cx = STAND1_POS.x
+			cz = lerpf(STAND1_POS.z, -292.5, s1)
 			_cur_yaw = lerp_angle(_cur_yaw, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 		else:
-			var t2 := (u - 0.35) / 0.65
+			var t2 := (u - 0.36) / 0.64
 			var s2 := t2 * t2 * (3.0 - 2.0 * t2)
-			var ys := minf(1.0, s2 * 1.45)
-			ys = ys * ys * (3.0 - 2.0 * ys)
-			_cur_yaw = ys * (PI * 0.5)
-			var inv := 1.0 - s2
-			cx = inv * inv * 90.0 + 2.0 * inv * s2 * 90.8 + s2 * s2 * 94.5
-			cz = inv * inv * (-292.5) + 2.0 * inv * s2 * (-294.2) + s2 * s2 * (-302.85)
+			var arc_yaw := s2 * (PI * 0.5)
+			_cur_yaw = arc_yaw
+			cx = STAND1_POS.x - 7.5 * (1.0 - cos(arc_yaw))
+			cz = -292.5 - 7.5 * sin(arc_yaw)
 		var next_pos := Vector3(cx, APRON_Y, cz)
 		_speed = prev_pos.distance_to(next_pos) / maxf(dt, 0.001)
 		_aircraft_root.position = next_pos
@@ -616,23 +648,27 @@ func _tick_taxi_out_rwy09(dt: float) -> void:
 		return
 
 	# Sub-stage 1: Taxi West cleanly through verified corridor to East Taxiway Hold-Short (52, -300.5)
-	var finished := _follow_ground_waypoints(TAXI_OUT_CORRIDOR, 7.6, 1.85, dt)
+	var finished := _follow_ground_waypoints(TAXI_OUT_CORRIDOR, TAXI_MAX_SPEED_MPS, TAXI_TURN_RATE_RAD_S, dt)
 	if finished:
-		_aircraft_root.position = EAST_HOLD_SHORT
 		_set_phase(Phase.HOLD_SHORT)
 
 
 func _tick_hold_short(dt: float) -> void:
 	if _is_cinematic_playing():
 		_phase_t = maxf(_phase_t - dt, 0.0)
-		_speed = move_toward(_speed, 0.0, dt * 6.5)
+		_speed = move_toward(_speed, 0.0, dt * 4.5)
 		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.36, dt * 0.25)
 		return
-	# Sub-stage 0: Stop behind East Hold-Short Stop Bar (Z = -311.25) and wait for ATC Runway 09 clearance
+	# Sub-stage 0: Stop smoothly behind East Hold-Short Stop Bar (Z = -311.25) and wait for ATC Runway 09 clearance
 	if _sub_stage == 0:
-		_speed = move_toward(_speed, 0.0, dt * 6.5)
-		_aircraft_root.position = _aircraft_root.position.lerp(EAST_HOLD_SHORT, clampf(dt * 3.0, 0.0, 1.0))
-		_cur_yaw = lerp_angle(_cur_yaw, 0.0, clampf(dt * 3.4, 0.0, 1.0))
+		_speed = move_toward(_speed, 0.0, dt * 3.8)
+		var hp := _aircraft_root.position
+		hp.x = lerpf(hp.x - sin(_cur_yaw) * _speed * dt, EAST_HOLD_SHORT.x, clampf(dt * 1.6, 0.0, 1.0))
+		hp.z = maxf(hp.z - cos(_cur_yaw) * _speed * dt, EAST_HOLD_SHORT.z)
+		hp.y = lerpf(hp.y, EAST_HOLD_SHORT.y, clampf(dt * 4.0, 0.0, 1.0))
+		_aircraft_root.position = hp
+		var hy_err := angle_difference(_cur_yaw, 0.0)
+		_cur_yaw = wrapf(_cur_yaw + clampf(hy_err, -TAXI_TURN_RATE_RAD_S * dt, TAXI_TURN_RATE_RAD_S * dt), -PI, PI)
 		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.5, 0.0, 1.0))
 		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.5, 0.0, 1.0))
 		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.56, dt * 0.25)
@@ -663,50 +699,108 @@ func _tick_hold_short(dt: float) -> void:
 			_wp_idx = 0
 		return
 
-	# Sub-stage 1: Enter Runway 09/27 & back-taxi straight West to Runway 09 threshold (-158, -326)
+	# Sub-stage 1: Enter Runway 09/27, back-taxi West to (-152, -327), and execute tight R=1.0m 180-deg pivot!
+	# Center strictly stays X >= -153.5 & Z in [-327..-325] -> nose >= -164.2 (clears -170) & wingtips clear -339.2 & -312.8!
 	if _sub_stage == 1:
 		_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.72, dt * 0.30)
-		var finished := _follow_ground_waypoints(BACK_TAXI_RWY09_PTS, 11.2, 1.50, dt)
-		if finished:
-			_aircraft_root.position = RWY09_THRESH
+		if _rwy_turn_stage == 0:
+			var finished := _follow_ground_waypoints(BACK_TAXI_RWY09_PTS, TAXI_MAX_SPEED_MPS + 0.4, TAXI_TURN_RATE_RAD_S, dt)
+			if finished:
+				_rwy_turn_stage = 1
+				_rwy_turn_phi = 0.0
+				_rwy_turn_start = _aircraft_root.position
+			return
+		if _rwy_turn_stage == 1:
+			var w_err := angle_difference(_cur_yaw, PI * 0.5)
+			_cur_yaw = wrapf(_cur_yaw + clampf(w_err, -TAXI_TURN_RATE_RAD_S * dt, TAXI_TURN_RATE_RAD_S * dt), -PI, PI)
+			_speed = move_toward(_speed, 0.0, 3.8 * dt)
+			var p1 := _aircraft_root.position
+			p1.x = maxf(p1.x - sin(_cur_yaw) * _speed * dt, -153.5)
+			p1.z = clampf(lerpf(p1.z, RWY_Z - RWY_TURN_RADIUS_M, clampf(dt * 2.5, 0.0, 1.0)), RWY_Z - 1.2, RWY_Z + 1.2)
+			p1.y = RWY_Y
+			_aircraft_root.position = p1
+			if absf(w_err) <= 0.05 and _speed <= 0.6:
+				_rwy_turn_start = p1
+				_rwy_turn_phi = 0.0
+				_rwy_turn_stage = 2
+			return
+		if _rwy_turn_stage == 2:
+			_rwy_turn_phi = minf(_rwy_turn_phi + TAXI_TURN_RATE_RAD_S * dt, PI)
+			_cur_yaw = wrapf(PI * 0.5 + _rwy_turn_phi, -PI, PI)
+			var tx := _rwy_turn_start.x - RWY_TURN_RADIUS_M * sin(_rwy_turn_phi)
+			var tz := _rwy_turn_start.z + RWY_TURN_RADIUS_M * (1.0 - cos(_rwy_turn_phi))
+			_speed = RWY_TURN_RADIUS_M * TAXI_TURN_RATE_RAD_S
+			_aircraft_root.position = Vector3(tx, RWY_Y, tz)
+			_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+			_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+			if _rwy_turn_phi >= PI - 0.001:
+				_rwy_turn_stage = 3
+			return
+		# Stage 3: Roll smoothly 4m East onto dead-center RWY 09 lineup (-148, -326)
+		var p3 := _aircraft_root.position
+		if p3.x >= RWY09_THRESH.x - 0.5:
 			_sub_stage = 2
 			_phase_t = 0.0
 			flight_phase_changed.emit(get_flight_phase())
+			return
+		var to3 := RWY09_THRESH - p3
+		var y3 := atan2(-to3.x, -to3.z)
+		var e3 := angle_difference(_cur_yaw, y3)
+		_cur_yaw = wrapf(_cur_yaw + clampf(e3, -TAXI_TURN_RATE_RAD_S * dt, TAXI_TURN_RATE_RAD_S * dt), -PI, PI)
+		_speed = move_toward(_speed, 2.2, 3.6 * dt)
+		p3.x += -sin(_cur_yaw) * _speed * dt
+		p3.z += -cos(_cur_yaw) * _speed * dt
+		p3.y = RWY_Y
+		_aircraft_root.position = p3
 		return
 
-	# Sub-stage 2: Line up dead-straight East along Runway 09 & spool takeoff power
-	_speed = move_toward(_speed, 0.0, dt * 7.0)
-	_aircraft_root.position = RWY09_THRESH
-	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 3.8, 0.0, 1.0))
+	# Sub-stage 2: Line up smoothly straight East along Runway 09 & spool takeoff power (0 teleport snap!)
+	_speed = move_toward(_speed, 0.0, dt * 3.5)
+	var lp := _aircraft_root.position
+	lp.x += -sin(_cur_yaw) * _speed * dt
+	lp.z = lerpf(lp.z - cos(_cur_yaw) * _speed * dt, RWY_Z, clampf(dt * 2.0, 0.0, 1.0))
+	lp.y = lerpf(lp.y, RWY_Y, clampf(dt * 4.0, 0.0, 1.0))
+	_aircraft_root.position = lp
+	var ly_err := angle_difference(_cur_yaw, -PI * 0.5)
+	_cur_yaw = wrapf(_cur_yaw + clampf(ly_err, -TAXI_TURN_RATE_RAD_S * dt, TAXI_TURN_RATE_RAD_S * dt), -PI, PI)
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.5, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.5, 0.0, 1.0))
 	_prop_rpm_norm = move_toward(_prop_rpm_norm, 1.0, dt * 0.35)
-	if _phase_t >= LINEUP_SPOOL_SEC:
+	if _phase_t >= LINEUP_SPOOL_SEC and absf(ly_err) <= 0.04 and _speed <= 0.25:
 		_set_phase(Phase.TAKEOFF_ROLL)
 
 
 func _tick_takeoff_roll(dt: float) -> void:
 	_prop_rpm_norm = 1.0
-	_speed = move_toward(_speed, 64.0, 9.6 * dt)
-	var pos := _aircraft_root.position
-	pos.x += _speed * dt
-	pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 5.0, 0.0, 1.0))
-	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 5.0, 0.0, 1.0))
-	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	# Smooth 2.2s thrust spool ramp -> real accel ~4.48 m/s^2 tapering gently with aero drag (~226-238m of 328m RWY 09!)
+	var spool := clampf(_phase_t / TAKEOFF_SPOOL_SEC, 0.0, 1.0)
+	var thrust_accel := 4.48 * lerpf(0.18, 1.0, spool * spool * (3.0 - 2.0 * spool))
+	var aero_drag := 0.00062 * _speed * _speed
+	var net_accel := maxf(thrust_accel - aero_drag, 0.7)
+	_speed = minf(_speed + net_accel * dt, 62.0)
 
-	# Rotate smoothly after Vr (~41 m/s) and climb cleanly off Runway 09 (reaches Y >= 18m by X = +165m!)
-	if _speed > 41.0 and pos.x > -8.0:
-		var rot_t := clampf((_speed - 41.0) / 14.0, 0.0, 1.0)
-		_cur_pitch = lerpf(_cur_pitch, deg_to_rad(11.2) * rot_t, clampf(dt * 3.0, 0.0, 1.0))
-		if pos.x > 20.0:
-			var climb_vy := sin(maxf(_cur_pitch, 0.0)) * _speed * 0.96
-			pos.y += climb_vy * dt
+	var pos := _aircraft_root.position
+	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 3.4, 0.0, 1.0))
+	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+
+	# Single clean Vr threshold (41 m/s): rotate smoothly at 3.0 deg/s to 10.2 deg AND lift off simultaneously (0 tailstrike!)
+	var climb_vy := 0.0
+	if _speed >= TAKEOFF_VR_MPS:
+		_cur_pitch = move_toward(_cur_pitch, deg_to_rad(10.2), deg_to_rad(3.0) * dt)
+		var excess_v := maxf(_speed - TAKEOFF_VR_MPS, 0.0)
+		var pitch_frac := clampf(_cur_pitch / deg_to_rad(9.8), 0.0, 1.0)
+		climb_vy = clampf((0.85 + excess_v * 0.78) * pitch_frac, 0.0, MAX_CLIMB_RATE_MPS)
+		pos.y += climb_vy * dt
 	else:
 		pos.y = RWY_Y
-		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+		_cur_pitch = move_toward(_cur_pitch, 0.0, deg_to_rad(4.0) * dt)
+
+	var horiz_spd := sqrt(maxf(_speed * _speed - climb_vy * climb_vy, 0.0))
+	pos.x += -sin(_cur_yaw) * horiz_spd * dt
+	pos.z = lerpf(pos.z - cos(_cur_yaw) * horiz_spd * dt, RWY_Z, clampf(dt * 3.2, 0.0, 1.0))
 
 	_aircraft_root.position = pos
-	if pos.x >= 165.0 and pos.y >= 14.0:
+	if (pos.x >= 170.0 and pos.y >= RWY_Y + 9.0) or pos.x >= 225.0:
 		_set_phase(Phase.MAINLAND_CLIMB_OUT)
 
 
@@ -714,55 +808,63 @@ func _tick_mainland_climb_out(dt: float) -> void:
 	_prop_rpm_norm = 0.96
 	var pos := _aircraft_root.position
 
-	# Holding orbit West of Runway 09 at 120m (45m below C-295 AEW&C 165m holding orbit)
+	# North Holding Orbit centered (-1580, 145, -740), R = 380m (South edge Z = -360, clear of RWY 09 centerline!)
+	# CCW orbit at 40.5 m/s -> physical bank ~ +23.7 deg <= 24 deg; requests ATC ONLY when turning Eastbound onto Final!
 	if _holding_for_landing:
-		_speed = move_toward(_speed, 68.0, 8.0 * dt)
-		var omega := _speed / HOLD_ORBIT_RADIUS
-		_hold_orbit_angle = wrapf(_hold_orbit_angle + omega * dt, -PI, PI)
+		_speed = move_toward(_speed, HOLD_SPEED_MPS, 5.5 * dt)
+		var near_theta := atan2(-(pos.z - HOLD_ORBIT_CENTER.z), pos.x - HOLD_ORBIT_CENTER.x)
+		_hold_orbit_angle = wrapf(near_theta + 0.48, -PI, PI)
 		var tx := HOLD_ORBIT_CENTER.x + cos(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
-		var tz := HOLD_ORBIT_CENTER.z + sin(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
-		var target_h := Vector3(tx, HOLD_ORBIT_ALT_Y, tz)
-		var to_h := target_h - pos
+		var tz := HOLD_ORBIT_CENTER.z - sin(_hold_orbit_angle) * HOLD_ORBIT_RADIUS
+		var to_h := Vector3(tx - pos.x, 0.0, tz - pos.z)
 		var desired_yaw_h := atan2(-to_h.x, -to_h.z)
-		var yaw_err_h := angle_difference(_cur_yaw, desired_yaw_h)
-		_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err_h, -0.58 * dt, 0.58 * dt), -PI, PI)
-		_cur_roll = lerpf(_cur_roll, clampf(yaw_err_h * 0.72, -deg_to_rad(24.0), deg_to_rad(24.0)), clampf(dt * 2.5, 0.0, 1.0))
-		_cur_pitch = lerpf(_cur_pitch, clampf((HOLD_ORBIT_ALT_Y - pos.y) * 0.015, -deg_to_rad(7.0), deg_to_rad(7.0)), clampf(dt * 2.5, 0.0, 1.0))
-		var fwd_h := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
-		pos += fwd_h * _speed * dt
-		pos.y = clampf(pos.y, HOLD_ORBIT_ALT_Y - 15.0, HOLD_ORBIT_ALT_Y + 15.0)
+		var turn_h := _coordinated_turn_step(_cur_yaw, desired_yaw_h, _cur_roll, _speed, deg_to_rad(24.0), 2.8, dt)
+		_cur_yaw = turn_h.x
+		_cur_roll = turn_h.y
+
+		var vy_h := clampf((HOLD_ORBIT_ALT_Y - pos.y) * 0.22, -5.5, MAX_CLIMB_RATE_MPS)
+		var pitch_h := clampf(asin(clampf(vy_h / maxf(_speed, 26.0), -0.16, 0.20)), deg_to_rad(-7.0), deg_to_rad(9.0))
+		_cur_pitch = lerpf(_cur_pitch, pitch_h, clampf(dt * 2.5, 0.0, 1.0))
+
+		var vy_act_h := clampf(sin(_cur_pitch) * _speed, -6.0, MAX_CLIMB_RATE_MPS)
+		var h_spd_h := sqrt(maxf(_speed * _speed - vy_act_h * vy_act_h, 0.0))
+		pos.x += -sin(_cur_yaw) * h_spd_h * dt
+		pos.z += -cos(_cur_yaw) * h_spd_h * dt
+		pos.y = clampf(pos.y + vy_act_h * dt, HOLD_ORBIT_ALT_Y - 25.0, CRUISE_ALT_Y + 10.0)
 		_aircraft_root.position = pos
 
-		_clearance_retry_t -= dt
-		if _clearance_retry_t <= 0.0:
-			_clearance_retry_t = 1.0
-			if _atc == null or _atc.request_landing_clearance(CALLSIGN):
-				_has_landing_clearance = true
-				_holding_for_landing = false
-				_wp_idx = MAINLAND_ARC_PTS.size() - 2
-				flight_phase_changed.emit(get_flight_phase())
+		# Request landing clearance ONLY on Southwest/South turn-in window preparing Eastbound Final (X ~ -1960..-1540)!
+		var east_align := cos(angle_difference(_cur_yaw, -PI * 0.5))
+		if pos.x >= -1960.0 and pos.x <= -1540.0 and pos.z >= -620.0 and east_align > 0.35:
+			_clearance_retry_t -= dt
+			if _clearance_retry_t <= 0.0:
+				_clearance_retry_t = 1.0
+				if _atc == null or _atc.request_landing_clearance(CALLSIGN):
+					_has_landing_clearance = true
+					_holding_for_landing = false
+					_set_phase(Phase.MAINLAND_INBOUND_APPROACH)
 		return
 
 	if _wp_idx >= MAINLAND_ARC_PTS.size():
 		_try_enter_final_approach()
 		return
 
-	# Cruise fast (~118 m/s) along grand mainland corridor, decelerate cleanly near final leg
-	var target_spd := 72.0 if _wp_idx >= MAINLAND_ARC_PTS.size() - 2 else CRUISE_SPEED_MPS
-	_speed = move_toward(_speed, target_spd, 12.0 * dt)
+	# Cruise smoothly along mainland arc, decelerating on base leg to match coordinated turn radius onto Final
+	var target_spd := 52.0 if _wp_idx >= MAINLAND_ARC_PTS.size() - 2 else (60.0 if _wp_idx == MAINLAND_ARC_PTS.size() - 3 else CRUISE_SPEED_MPS)
+	_speed = move_toward(_speed, target_spd, 6.5 * dt)
 
 	var target := MAINLAND_ARC_PTS[_wp_idx]
 	var to_t := target - pos
-	var horiz_dist := Vector2(to_t.x, to_t.z).length()
-	var pass_rad := 85.0 if _wp_idx < MAINLAND_ARC_PTS.size() - 1 else 65.0
-	if horiz_dist < pass_rad:
+	var r_min := (_speed * _speed) / (9.81 * tan(MAX_BANK_RAD))
+	var pass_rad := 145.0 if _wp_idx < MAINLAND_ARC_PTS.size() - 2 else (110.0 if _wp_idx == MAINLAND_ARC_PTS.size() - 2 else 85.0)
+	if _should_advance_air_wp(MAINLAND_ARC_PTS, _wp_idx, pos, pass_rad, r_min):
 		_wp_idx += 1
 		if _wp_idx == 4 and not _inbound_announced:
 			_inbound_announced = true
 			if _is_medevac:
 				radio_announced.emit("[C-295M 8901] Đã nhận thiết bị & thuốc cấp cứu đất liền -> Đang quay về Trường Sa!")
 			else:
-				radio_announced.emit("[C-295M 8901] Hoàn tất bốc hàng đất liền (R > 2.2 km) -> Đang bay về tiếp cận ĐB 09!")
+				radio_announced.emit("[C-295M 8901] Hoàn tất bốc hàng đất liền (R > 2.4 km) -> Đang bay về tiếp cận ĐB 09!")
 		if _wp_idx >= MAINLAND_ARC_PTS.size():
 			_try_enter_final_approach()
 			return
@@ -770,21 +872,21 @@ func _tick_mainland_climb_out(dt: float) -> void:
 		to_t = target - pos
 
 	var desired_yaw := atan2(-to_t.x, -to_t.z)
-	var yaw_err := angle_difference(_cur_yaw, desired_yaw)
-	var max_turn := 0.46 * dt
-	_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err, -max_turn, max_turn), -PI, PI)
+	var turn_res := _coordinated_turn_step(_cur_yaw, desired_yaw, _cur_roll, _speed, MAX_BANK_RAD, 2.8, dt)
+	_cur_yaw = turn_res.x
+	_cur_roll = turn_res.y
 
-	# Positive roll banks port (-X) wing down for left turn (+yaw_err); negative roll banks starboard for right turn
-	var target_bank := clampf(yaw_err * 0.68, -deg_to_rad(23.0), deg_to_rad(23.0))
-	_cur_roll = lerpf(_cur_roll, target_bank, clampf(dt * 2.4, 0.0, 1.0))
-
+	# Realistic C-295M climb <= 8.5 m/s, descent <= 6.5 m/s
 	var alt_err := target.y - pos.y
-	var desired_pitch := clampf(alt_err * 0.012, -deg_to_rad(8.0), deg_to_rad(10.5))
+	var desired_vy := clampf(alt_err * 0.22, -6.5, MAX_CLIMB_RATE_MPS)
+	var desired_pitch := clampf(asin(clampf(desired_vy / maxf(_speed, 26.0), -0.15, 0.20)), deg_to_rad(-7.5), deg_to_rad(10.5))
 	_cur_pitch = lerpf(_cur_pitch, desired_pitch, clampf(dt * 2.4, 0.0, 1.0))
 
-	var fwd := Vector3(-sin(_cur_yaw), sin(_cur_pitch), -cos(_cur_yaw)).normalized()
-	pos += fwd * _speed * dt
-	pos.y = clampf(pos.y, 12.0, CRUISE_ALT_Y + 25.0)
+	var vy_act := clampf(sin(_cur_pitch) * _speed, -6.8, MAX_CLIMB_RATE_MPS)
+	var h_spd := sqrt(maxf(_speed * _speed - vy_act * vy_act, 0.0))
+	pos.x += -sin(_cur_yaw) * h_spd * dt
+	pos.z += -cos(_cur_yaw) * h_spd * dt
+	pos.y = clampf(pos.y + vy_act * dt, 10.0, CRUISE_ALT_Y + 15.0)
 	_aircraft_root.position = pos
 
 
@@ -797,65 +899,98 @@ func _try_enter_final_approach() -> void:
 		_has_landing_clearance = true
 		_set_phase(Phase.MAINLAND_INBOUND_APPROACH)
 	else:
-		# Runway 09/27 busy -> smoothly join West holding orbit until ATC clears landing!
+		# Runway 09/27 busy -> smoothly join North holding orbit at 145m (R=380m) until ATC clears landing!
 		_holding_for_landing = true
-		_clearance_retry_t = 1.0
+		_clearance_retry_t = 0.0
 		var p := _aircraft_root.position
-		_hold_orbit_angle = atan2(p.z - HOLD_ORBIT_CENTER.z, p.x - HOLD_ORBIT_CENTER.x)
+		_hold_orbit_angle = atan2(-(p.z - HOLD_ORBIT_CENTER.z), p.x - HOLD_ORBIT_CENTER.x)
 		flight_phase_changed.emit(get_flight_phase())
 
 
 func _tick_mainland_inbound_approach(dt: float) -> void:
-	_prop_rpm_norm = 0.80
+	_prop_rpm_norm = 0.78
 	var pos := _aircraft_root.position
-	var touch_x := -122.0
-	var rem_x := touch_x - pos.x
+	var rem_x := TOUCHDOWN_AIM_X - pos.x
+	var h_agl := maxf(pos.y - RWY_Y, 0.0)
+	var in_flare := (h_agl <= FLARE_START_AGL_M and pos.x >= -320.0)
 
-	# Smooth final speed schedule: 62 m/s (120 kt) -> 37 m/s (72 kt) over touchdown zone
-	var approach_t := clampf((pos.x - (-1250.0)) / (touch_x - (-1250.0)), 0.0, 1.0)
-	var target_spd := lerpf(62.0, 37.0, approach_t)
-	_speed = move_toward(_speed, target_spd, 9.0 * dt)
+	# Smooth final speed schedule: 54 m/s -> 35.0 m/s on glideslope, bleeding gently to 31.5 m/s through flare!
+	var approach_t := clampf((pos.x - (-1700.0)) / (TOUCHDOWN_AIM_X - (-1700.0)), 0.0, 1.0)
+	var target_spd := lerpf(54.0, 35.0, approach_t)
+	if in_flare:
+		var flare_u := clampf(1.0 - (h_agl / FLARE_START_AGL_M), 0.0, 1.0)
+		target_spd = lerpf(35.0, 31.5, flare_u)
+	_speed = move_toward(_speed, target_spd, 4.8 * dt)
 
-	pos.x += _speed * dt
-	pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 2.8, 0.0, 1.0))
-
-	# Smooth ICAO 5.4 deg visual glide slope (matches Head 09 PAPI-4 2-White / 2-Red!) + flare arrest
-	var glide_y := RWY_Y + maxf(rem_x, 0.0) * 0.095
-	if rem_x < 62.0:
-		var flare_u := clampf(1.0 - (rem_x / 62.0), 0.0, 1.0)
-		glide_y = lerpf(glide_y, RWY_Y, flare_u * flare_u)
-		_cur_pitch = lerpf(_cur_pitch, deg_to_rad(5.4) * sin(flare_u * PI * 0.75), clampf(dt * 3.5, 0.0, 1.0))
+	# True heading localizer alignment onto RWY 09 centerline (Z = -326.0, Eastbound -PI/2, ZERO sideways crab!)
+	var z_err := RWY_Z - pos.z
+	var lookahead_x := clampf(absf(z_err) * 3.6, 180.0, 420.0)
+	var loc_yaw := atan2(-lookahead_x, -z_err)
+	var loc_diff := clampf(angle_difference(-PI * 0.5, loc_yaw), -deg_to_rad(22.0), deg_to_rad(22.0))
+	var desired_yaw := wrapf(-PI * 0.5 + loc_diff, -PI, PI)
+	if h_agl < 12.0:
+		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+		var r_err := angle_difference(_cur_yaw, desired_yaw)
+		_cur_yaw = wrapf(_cur_yaw + clampf(r_err, -0.22 * dt, 0.22 * dt), -PI, PI)
 	else:
-		_cur_pitch = lerpf(_cur_pitch, deg_to_rad(-3.4), clampf(dt * 2.5, 0.0, 1.0))
+		var turn_res := _coordinated_turn_step(_cur_yaw, desired_yaw, _cur_roll, _speed, deg_to_rad(14.0), 3.0, dt)
+		_cur_yaw = turn_res.x
+		_cur_roll = turn_res.y
 
-	pos.y = lerpf(pos.y, maxf(glide_y, RWY_Y), clampf(dt * 4.5, 0.0, 1.0))
-	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 3.6, 0.0, 1.0))
-	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	# 3.60 deg glideslope (tan = 0.0629, matches calibrated PAPI-4 2W2R!) + continuous exponential flare arrest!
+	var glide_y := RWY_Y + maxf(rem_x, 0.0) * GLIDE_SLOPE_TAN
+	var vy_glide_nom := -_speed * GLIDE_SLOPE_TAN
+	var vy_cmd := clampf(vy_glide_nom + (glide_y - pos.y) * 0.42, -5.0, 0.5)
+	if in_flare:
+		var flare_u := clampf(1.0 - (h_agl / FLARE_START_AGL_M), 0.0, 1.0)
+		var vy_exp := -clampf(h_agl * 0.55 + 0.45, 0.45, 3.4)
+		vy_cmd = maxf(vy_cmd, vy_exp)
+		var flare_pitch := lerpf(deg_to_rad(1.5), deg_to_rad(6.2), flare_u * flare_u * (3.0 - 2.0 * flare_u))
+		_cur_pitch = lerpf(_cur_pitch, flare_pitch, clampf(dt * 3.8, 0.0, 1.0))
+	else:
+		var app_pitch := deg_to_rad(1.5) + clampf((glide_y - pos.y) * 0.004, -deg_to_rad(2.5), deg_to_rad(2.5))
+		_cur_pitch = lerpf(_cur_pitch, app_pitch, clampf(dt * 2.4, 0.0, 1.0))
+
+	var horiz_spd := sqrt(maxf(_speed * _speed - vy_cmd * vy_cmd, 0.0))
+	pos.x += -sin(_cur_yaw) * horiz_spd * dt
+	pos.z += -cos(_cur_yaw) * horiz_spd * dt
+	pos.y = maxf(pos.y + vy_cmd * dt, RWY_Y)
 	_aircraft_root.position = pos
 
-	if pos.x >= touch_x and pos.y <= RWY_Y + 0.35:
+	if pos.y <= RWY_Y + 0.015 and pos.x >= -170.0:
 		pos.y = RWY_Y
-		pos.z = RWY_Z
 		_aircraft_root.position = pos
 		_set_phase(Phase.LANDING_ROLLOUT)
 
 
 func _tick_landing_rollout(dt: float) -> void:
-	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.58, dt * 0.30)
+	_prop_rpm_norm = move_toward(_prop_rpm_norm, 0.56, dt * 0.28)
 	var pos := _aircraft_root.position
+
+	# Smooth nosewheel derotation (+6.0 deg -> 0 deg over 2.0s)
+	var derot_u := clampf(_phase_t / DEROTATE_DURATION_SEC, 0.0, 1.0)
+	var derot_s := derot_u * derot_u * (3.0 - 2.0 * derot_u)
+	_cur_pitch = lerpf(_touchdown_pitch_rad, 0.0, derot_s)
+
+	# Realistic rollout braking 3.5-4.0 m/s^2 (0.36-0.41 G) to East Taxiway exit X = +52.0!
 	var exit_x := 52.0
 	var rem := maxf(exit_x - pos.x, 0.0)
-	var desired_spd := clampf(sqrt(rem * 9.8), 7.4, 38.0)
-	_speed = move_toward(_speed, desired_spd, 11.8 * dt)
-	pos.x += _speed * dt
-	pos.y = RWY_Y
-	pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 6.0, 0.0, 1.0))
-	_cur_yaw = lerp_angle(_cur_yaw, -PI * 0.5, clampf(dt * 5.0, 0.0, 1.0))
-	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.0, 0.0, 1.0))
+	var target_exit_spd := 5.8
+	var desired_spd := clampf(sqrt(target_exit_spd * target_exit_spd + 2.0 * 3.65 * rem), target_exit_spd, 36.0)
+	_speed = move_toward(_speed, desired_spd, 3.95 * dt)
+
+	var z_err := RWY_Z - pos.z
+	var steer_yaw := wrapf(-PI * 0.5 + clampf(atan2(-28.0, -z_err) + PI * 0.5, -0.18, 0.18), -PI, PI)
+	var y_err := angle_difference(_cur_yaw, steer_yaw)
+	_cur_yaw = wrapf(_cur_yaw + clampf(y_err, -TAXI_TURN_RATE_RAD_S * dt, TAXI_TURN_RATE_RAD_S * dt), -PI, PI)
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+
+	pos.x += -sin(_cur_yaw) * _speed * dt
+	pos.z += -cos(_cur_yaw) * _speed * dt
+	pos.y = RWY_Y
 	_aircraft_root.position = pos
 
-	if pos.x >= exit_x - 1.5:
+	if pos.x >= exit_x - 2.0:
 		_set_phase(Phase.TAXI_IN_STAND1)
 
 
@@ -869,28 +1004,41 @@ func _tick_taxi_in_stand1(dt: float) -> void:
 		_atc.release_runway(CALLSIGN)
 
 	if _sub_stage == 0:
-		var finished := _follow_ground_waypoints(TAXI_IN_CORRIDOR, 7.6, 1.85, dt)
+		var finished := _follow_ground_waypoints(TAXI_IN_CORRIDOR, TAXI_MAX_SPEED_MPS, TAXI_TURN_RATE_RAD_S, dt)
 		if finished:
 			_sub_stage = 1
 			_phase_t = 0.0
 		return
 
-	# Sub-stage 1: Verified smooth Bezier dock-in (+1.13m min clearance!) from (95.0, -302.85, yaw=-PI/2) -> Stand 1 (90, -296, yaw=0)
+	# Sub-stage 1: Smooth stop & exact East alignment at (96.0, 2.585, -302.0) before reverse-pitch power-back
+	if _sub_stage == 1:
+		var align_pt := Vector3(96.0, APRON_Y, -302.0)
+		_speed = move_toward(_speed, 0.0, dt * 3.5)
+		_aircraft_root.position = _aircraft_root.position.lerp(align_pt, clampf(dt * 2.8, 0.0, 1.0))
+		var y_err := angle_difference(_cur_yaw, -PI * 0.5)
+		_cur_yaw = wrapf(_cur_yaw + clampf(y_err, -TAXI_TURN_RATE_RAD_S * dt, TAXI_TURN_RATE_RAD_S * dt), -PI, PI)
+		_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+		_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+		if _aircraft_root.position.distance_to(align_pt) < 0.25 and absf(y_err) < 0.03 and _speed < 0.2:
+			_sub_stage = 2
+			_phase_t = 0.0
+		return
+
+	# Sub-stage 2: Pure-tangent reverse-pitch turboprop power-back circular arc R = 6.0m (0 deg sideways crab!)
+	# yaw: -PI/2 -> 0, x = 90.0 + 6.0*(1 - cos(yaw)), z = -296.0 + 6.0*sin(yaw) -> exact STAND1_POS (90, -296, yaw=0)!
 	var u := clampf(_phase_t / DOCK_IN_DURATION_SEC, 0.0, 1.0)
 	var s := u * u * (3.0 - 2.0 * u)
-	var inv := 1.0 - s
+	var arc_yaw := lerpf(-PI * 0.5, STAND1_YAW, s)
 	var prev_pos := _aircraft_root.position
-	var cx := inv * inv * 95.0 + 2.0 * inv * s * 96.5 + s * s * STAND1_POS.x
-	var cz := inv * inv * (-302.85) + 2.0 * inv * s * (-293.0) + s * s * STAND1_POS.z
+	var cx := STAND1_POS.x + 6.0 * (1.0 - cos(arc_yaw))
+	var cz := STAND1_POS.z + 6.0 * sin(arc_yaw)
 	var next_pos := Vector3(cx, APRON_Y, cz)
 	_speed = prev_pos.distance_to(next_pos) / maxf(dt, 0.001)
 	_aircraft_root.position = next_pos
-	_cur_yaw = lerp_angle(-PI * 0.5, STAND1_YAW, s)
+	_cur_yaw = arc_yaw
 	_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
 	if u >= 1.0:
-		_aircraft_root.position = STAND1_POS
-		_cur_yaw = STAND1_YAW
 		_speed = 0.0
 		_set_phase(Phase.CARGO_DELIVERED)
 
@@ -944,7 +1092,8 @@ func _follow_ground_waypoints(pts: Array[Vector3], max_spd: float, turn_rate: fl
 	var pos := _aircraft_root.position
 	var to_t := target - pos
 	var dist := Vector2(to_t.x, to_t.z).length()
-	if dist < 1.65:
+	var pass_r := 1.0 if _wp_idx == pts.size() - 1 else 1.8
+	if dist < pass_r:
 		_wp_idx += 1
 		if _wp_idx >= pts.size():
 			return true
@@ -952,15 +1101,24 @@ func _follow_ground_waypoints(pts: Array[Vector3], max_spd: float, turn_rate: fl
 		to_t = target - pos
 		dist = Vector2(to_t.x, to_t.z).length()
 
+	var leg_spd := max_spd
+	if _wp_idx < pts.size() - 1 and dist < 11.0:
+		var nxt := pts[_wp_idx + 1]
+		var in_v := Vector2(to_t.x, to_t.z)
+		var out_v := Vector2(nxt.x - target.x, nxt.z - target.z)
+		if in_v.length_squared() > 0.01 and out_v.length_squared() > 0.01:
+			if in_v.normalized().dot(out_v.normalized()) < 0.72:
+				leg_spd = minf(leg_spd, maxf(0.85, dist * 0.25))
+
 	var desired_yaw := atan2(-to_t.x, -to_t.z)
 	var yaw_err := angle_difference(_cur_yaw, desired_yaw)
 	_cur_yaw = wrapf(_cur_yaw + clampf(yaw_err, -turn_rate * dt, turn_rate * dt), -PI, PI)
 
-	var corner_scale := clampf(1.0 - absf(yaw_err) * 0.58, 0.24, 1.0)
-	var target_spd := max_spd * corner_scale
-	if _wp_idx == pts.size() - 1 and dist < 11.0:
-		target_spd = minf(target_spd, maxf(dist * 0.72, 2.0))
-	_speed = move_toward(_speed, target_spd, 6.8 * dt)
+	var corner_scale := clampf(1.0 - absf(yaw_err) * 0.78, 0.16, 1.0)
+	var target_spd := leg_spd * corner_scale
+	if _wp_idx == pts.size() - 1 and dist < 12.0:
+		target_spd = minf(target_spd, maxf(dist * 0.45, 0.95))
+	_speed = move_toward(_speed, target_spd, 4.4 * dt)
 
 	var step_x := -sin(_cur_yaw)
 	var step_z := -cos(_cur_yaw)
@@ -971,6 +1129,72 @@ func _follow_ground_waypoints(pts: Array[Vector3], max_spd: float, turn_rate: fl
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
 	_aircraft_root.position = pos
 	return false
+
+
+static func _should_advance_air_wp(pts: Array[Vector3], idx: int, pos: Vector3, pass_rad: float, r_min: float) -> bool:
+	var wp := pts[idx]
+	var dx := wp.x - pos.x
+	var dz := wp.z - pos.z
+	var dist := sqrt(dx * dx + dz * dz)
+	if dist < pass_rad:
+		return true
+	if idx >= pts.size() - 1:
+		if idx > 0:
+			var prev_f := pts[idx - 1]
+			var sf := Vector2(wp.x - prev_f.x, wp.z - prev_f.z)
+			var sfl := sf.length()
+			if sfl > 1.0:
+				var uf := sf / sfl
+				var relf := Vector2(pos.x - wp.x, pos.z - wp.z)
+				if relf.dot(uf) >= 0.0 and dist < 260.0:
+					return true
+		return false
+	var nxt := pts[idx + 1]
+	var out_v := Vector2(nxt.x - wp.x, nxt.z - wp.z)
+	var out_len := out_v.length()
+	if out_len > 1.0:
+		var u_out := out_v / out_len
+		var rel := Vector2(pos.x - wp.x, pos.z - wp.z)
+		if idx == 0:
+			if dist < maxf(pass_rad, r_min * 0.42) or (rel.dot(u_out) >= 0.0 and dist < maxf(r_min * 1.5, 420.0)):
+				return true
+			return false
+		var prev := pts[idx - 1]
+		var in_v := Vector2(wp.x - prev.x, wp.z - prev.z)
+		var in_len := in_v.length()
+		if in_len > 1.0:
+			var u_in := in_v / in_len
+			var turn_ang := acos(clampf(u_in.dot(u_out), -1.0, 1.0))
+			var lead_d := clampf(r_min * 1.12 * tan(minf(turn_ang * 0.5, 1.2)), pass_rad, minf(in_len * 0.45, out_len * 0.45))
+			if dist <= lead_d:
+				return true
+			if rel.dot(u_in) >= 0.0 and dist < maxf(r_min * 1.8, 400.0):
+				return true
+	return false
+
+
+static func _coordinated_turn_step(
+	cur_yaw: float,
+	desired_yaw: float,
+	cur_roll: float,
+	speed_mps: float,
+	max_bank_rad: float,
+	bank_response: float,
+	dt: float
+) -> Vector2:
+	# -Z forward, +X right: +yaw_err = LEFT turn -> +roll (left wing dips) -> +omega
+	var yaw_err := angle_difference(cur_yaw, desired_yaw)
+	var eff_v := maxf(speed_mps, 26.0)
+	var target_bank := clampf(yaw_err * 1.15, -max_bank_rad, max_bank_rad)
+	var next_roll := lerpf(cur_roll, target_bank, clampf(1.0 - exp(-bank_response * dt), 0.0, 1.0))
+	var phys_omega := (9.81 * tan(next_roll)) / eff_v
+	var max_step := absf(phys_omega) * dt
+	var yaw_step: float
+	if absf(yaw_err) <= max_step and signf(yaw_err) == signf(phys_omega):
+		yaw_step = yaw_err
+	else:
+		yaw_step = phys_omega * dt
+	return Vector2(wrapf(cur_yaw + yaw_step, -PI, PI), next_roll)
 
 
 func _apply_aircraft_pose() -> void:

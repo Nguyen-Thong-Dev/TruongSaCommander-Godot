@@ -595,14 +595,12 @@ func _build_curbstones() -> void:
 	_append_curb_line(red_xf, white_xf, Vector3(121.5, RY_EW, -226.3), Vector3(125.6, RY_EW, -226.3), true)
 
 	# 7. East Ring Road (X[136..143], Z[-233.5..-149.8]) & Bastion-P SE Spur (X[137..143], Z[-149.8..-138.0])
-	#    Open at East Bypass Z[-179..-172], Brigade 147 flare Z[-199.5..-186.5], SE walkway Z[-149.8..-147.4] & Bastion-P gate Z[-141..-135]
-	_append_curb_line(red_xf, white_xf, Vector3(135.8, RY_EW, -225.0), Vector3(135.8, RY_EW, -200.0), true)
-	_append_curb_line(red_xf, white_xf, Vector3(135.8, RY_EW, -199.5), Vector3(135.8, RY_EW, -179.5), false)
+	#    Open at East Bypass Z[-179..-172], Brigade 147 flare Z[-198.5..-185.5], SE walkway Z[-149.8..-147.4] & Bastion-P gate Z[-144..-129]
+	_append_curb_line(red_xf, white_xf, Vector3(135.8, RY_EW, -225.0), Vector3(135.8, RY_EW, -179.5), true)
 	_append_curb_line(red_xf, white_xf, Vector3(135.8, RY_EW, -171.5), Vector3(135.8, RY_EW, -150.2), true)
 	_append_curb_line(red_xf, white_xf, Vector3(136.8, RY_EW, -147.0), Vector3(136.8, RY_EW, -138.5), false)
-	_append_curb_line(red_xf, white_xf, Vector3(143.2, RY_EW, -233.2), Vector3(143.2, RY_EW, -200.0), false)
-	_append_curb_line(red_xf, white_xf, Vector3(143.2, RY_EW, -186.0), Vector3(143.2, RY_EW, -150.2), true)
-	_append_curb_line(red_xf, white_xf, Vector3(143.2, RY_EW, -147.0), Vector3(143.2, RY_EW, -142.0), false)
+	_append_curb_line(red_xf, white_xf, Vector3(143.2, RY_EW, -233.2), Vector3(143.2, RY_EW, -199.0), false)
+	_append_curb_line(red_xf, white_xf, Vector3(143.2, RY_EW, -185.0), Vector3(143.2, RY_EW, -150.2), true)
 
 	# 8. East Bypass West N-S Branch (X[69..76], Z[-192.5..-172.0], East curb leaves Bang Vuong Garden footpath Z[-194.2..-189.8] open)
 	_append_curb_line(red_xf, white_xf, Vector3( 68.8, RY_EW, -192.0), Vector3( 68.8, RY_EW, -172.0), true)
@@ -878,8 +876,8 @@ func _add_lamp(list: Array[Transform3D], pos: Vector3, yaw: float) -> void:
 func _build_solar_streetlamps() -> void:
 	var xforms: Array[Transform3D] = []
 
-	# 1. Main E-W Spine Avenue (staggered North z=-200.4 facing +Z & South z=-191.6 facing -Z; -77.5 clears Market 9m entrance!)
-	for lx in [-170.0, -148.0, -120.0, -94.0, -68.0]:
+	# 1. Main E-W Spine Avenue (staggered North z=-200.4 facing +Z & South z=-191.6 facing -Z; -152.0 clears J1 pole -147.2, -77.5 clears Market!)
+	for lx in [-170.0, -152.0, -120.0, -94.0, -68.0]:
 		_add_lamp(xforms, Vector3(lx, GY, -200.4), 0.0)
 	for lx in [-160.0, -132.0, -108.0, -77.5]:
 		_add_lamp(xforms, Vector3(lx, GY, -191.6), PI)
@@ -952,24 +950,23 @@ func _build_solar_streetlamps() -> void:
 	_add_lamp(xforms, Vector3(226.5, RY_NS, -146.2), 0.0)
 	_add_lamp(xforms, Vector3(204.2, RY_NS, -126.0), PI * 0.5)
 
-	# 12. Oil & Gas & Aviation Blvd (Z[-233.5..-226.5], avoiding HQ gate X[114..122], P6 turnoff X[71..81] & KamAZ fuel bay X[126..136])
-	_add_lamp(xforms, Vector3( 66.0, RY_EW, -234.3), 0.0)
-	_add_lamp(xforms, Vector3( 86.0, RY_EW, -234.3), 0.0)
-	_add_lamp(xforms, Vector3(106.0, GY,    -234.3), 0.0)
-	_add_lamp(xforms, Vector3(126.0, GY,    -234.3), 0.0)
+	# 12. Oil & Gas & Aviation Blvd (Z[-233.5..-226.5], strictly outside P6 Forecourt X[64..88] where P6SW/P6SE illuminate cleanly!)
+	_add_lamp(xforms, Vector3(106.0, GY, -234.3), 0.0)
+	_add_lamp(xforms, Vector3(126.0, GY, -234.3), 0.0)
 	for lx in [66.0, 86.0, 106.0, 124.8]:
 		_add_lamp(xforms, Vector3(lx, GY, -225.7), PI)
 
-	# 13. East Ring Road (X[136..143], avoiding Brigade 147 gate Z[-198.5..-185.5] & Bastion-P berm/gate)
-	for lz in [-222.0, -204.0, -184.0, -162.0]:
+	# 13. East Ring Road (X[136..143], seating -222.0 flush on OilHQEastSidewalk Y=2.48 & clearing E7 pole -184.0!)
+	_add_lamp(xforms, Vector3(135.4, RY_EW, -222.0), PI * 0.5)
+	for lz in [-204.0, -184.0, -162.0]:
 		_add_lamp(xforms, Vector3(135.25, GY, lz), PI * 0.5)
 	_add_lamp(xforms, Vector3(136.2, GY, -144.0), PI * 0.5) # West side of Bastion-P spur (clears Bastion-P berm X>=143.75!)
 	for lz in [-222.0, -204.0, -162.0]:
 		_add_lamp(xforms, Vector3(143.75, GY, lz), -PI * 0.5)
-	_add_lamp(xforms, Vector3(143.8, GY, -184.0), -PI * 0.5) # East Ring / East Bypass corner
+	_add_lamp(xforms, Vector3(143.75, GY, -181.5), -PI * 0.5) # East Ring / East Bypass corner (2.7m clear of Pole E7!)
 
-	# 14. Air Terminal P6 Forecourt South Corners & Airfield Gate Road (X[17.5..30.5])
-	for lz in [-240.0, -251.0]:
+	# 14. Air Terminal P6 Forecourt South Corners & Airfield Gate Road (X[17.5..30.5], Z=-251.6 clears Jog Track bevel -251.15!)
+	for lz in [-240.0, -251.6]:
 		_add_lamp(xforms, Vector3(16.7, GY, lz),  PI * 0.5)
 		_add_lamp(xforms, Vector3(31.3, GY, lz), -PI * 0.5)
 	_add_lamp(xforms, Vector3(63.2, GY, -234.8),  PI * 0.75)
@@ -1001,13 +998,13 @@ func _build_solar_streetlamps() -> void:
 
 	# ---- TIER C: 3.6m Park & Promenade Landscape Lamps (2 compact MultiMeshes = +2 DC total, 0 OmniLights!) ----
 	var park_pts: Array[Vector3] = [
-		# C1. SE Lighthouse Coastal Walkway (6 evenly spaced lamps @ 14m along Z=-150.2 bridging to Lighthouse headland!)
-		Vector3(144.0, GY, -150.2),
-		Vector3(158.0, GY, -150.2),
-		Vector3(172.0, GY, -150.2),
-		Vector3(186.0, GY, -150.2),
-		Vector3(200.0, GY, -150.2),
-		Vector3(214.0, GY, -150.2),
+		# C1. SE Lighthouse Coastal Walkway (6 lamps mounted on walkway North coping Z=-149.65, Y=2.48 -> 0.51m clear of Brigade 147 fence!)
+		Vector3(144.0, RY_EW, -149.65),
+		Vector3(158.0, RY_EW, -149.65),
+		Vector3(172.0, RY_EW, -149.65),
+		Vector3(186.0, RY_EW, -149.65),
+		Vector3(200.0, RY_EW, -149.65),
+		Vector3(214.0, RY_NS, -146.90),
 		# C2. Straightened South Jog Track Row (Z=-251.4, clearing Airfield Gate X[17..31] & P6 Walkway X[71..81]!)
 		Vector3(-152.0, GY, -251.4),
 		Vector3(-112.0, GY, -251.4),
@@ -1018,10 +1015,10 @@ func _build_solar_streetlamps() -> void:
 		Vector3(  88.0, GY, -251.4),
 		Vector3( 128.0, GY, -251.4),
 		Vector3( 166.0, GY, -251.4),
-		# C3. Plot P-B (Wave 2 Vegetable Garden X[-202..-172], Z[-244..-224]) 4 Outer Fence Corners
-		Vector3(-202.8, GY, -223.4),
+		# C3. Plot P-B (Wave 2 Vegetable Garden X[-202..-172], Z[-244..-224]) 4 Outer Fence Corners (X=-202.2 clears road bevel -202.55!)
+		Vector3(-202.2, GY, -223.4),
 		Vector3(-171.2, GY, -223.4),
-		Vector3(-202.8, GY, -244.6),
+		Vector3(-202.2, GY, -244.6),
 		Vector3(-171.2, GY, -244.6),
 	]
 	var park_min := park_pts[0]
@@ -1568,12 +1565,12 @@ func _build_utility_poles_and_wires() -> void:
 	var tba1_pos := Vector3(-230.0, GY, -244.0)
 	var tba1_dir := Vector3(-202.4 - tba1_pos.x, 0.0, -236.0 - tba1_pos.z).normalized()
 	var tba1_portal_yaw := atan2(tba1_dir.x, tba1_dir.z)
-	var tba1_portal := Vector3(-228.5, 6.55, -243.4)
+	var tba1_portal := Vector3(-228.6, 6.55, -243.6)
 	_append_kiosk_substation(st_grid, st_signs, "Substation_TBA1_Col", tba1_pos, 0.0, 0, false, tba1_portal, tba1_portal_yaw)
 
-	# 2. TBA-2 (Central - Oil & Gas / Aviation): (59.5, 2.40, -235.5) NE Plaza corner w/ West underground 22kV riser plinth!
-	var tba2_pos := Vector3(59.5, GY, -235.5)
-	var tba2_portal := Vector3(61.1, 6.55, -235.2)
+	# 2. TBA-2 (Central - Oil & Gas / Aviation): placed East of Air Terminal P6 Forecourt at (91.5, 2.40, -235.5) -> 100% wire-free P6 & Plaza!
+	var tba2_pos := Vector3(91.5, GY, -235.5)
+	var tba2_portal := Vector3(93.1, 6.55, -235.2)
 	_append_kiosk_substation(st_grid, st_signs, "Substation_TBA2_Col", tba2_pos, 0.0, 1, true, tba2_portal, PI * 0.5)
 
 	# 3. TBA-3 (Brigade 147 - Naval Port): (145.2, 2.40, -172.0) East edge of East Ring (yaw = -PI/2 fits cleanly between road X=143 & fence X=148.5!)
@@ -1585,18 +1582,18 @@ func _build_utility_poles_and_wires() -> void:
 	# B. 2-Tier Crossarm Junction Poles & Underground Riser Pole Hardware (0 mid-air wire crossings!)
 	# ------------------------------------------------------------------
 	var j1_pos := Vector3(-147.2, GY, -201.0) # Critical fix: Run 1 (Y=9.85m) & Run 2 (Y=9.20m) separated cleanly!
-	var j2_pos := Vector3(-210.2, PY, -201.0) # Seated flush on Cultural Plaza (PY=2.52m): West Line (lower) & Run 1 (upper)!
+	var j2_pos := Vector3(-210.2, PY, -204.0) # Shifted North to Z=-204.0 on Cultural Plaza -> clears CivilianHouse_6 hip roof (-202.05) by +1.27m!
 	var riser_pos := Vector3(-60.0, GY, -201.0)
 	_append_two_tier_junction_pole(st_grid, j1_pos)
 	_append_two_tier_junction_pole(st_grid, j2_pos)
 	_append_underground_riser_hardware(st_grid, riser_pos)
 
 	# ------------------------------------------------------------------
-	# C. 6 Concrete "CÁP NGẦM 22kV" Warning Posts across North Plaza Edge (Z = -233.5, 0 overhead wires across Plaza/Airfield!)
+	# C. 8 Concrete "CÁP NGẦM 22kV" Warning Posts across North Plaza & Air Terminal P6 Forecourt (0 overhead wires over Plaza, Airfield or P6!)
 	# ------------------------------------------------------------------
-	var marker_xs: Array[float] = [-56.0, -34.0, -12.0, 12.0, 35.0, 54.0]
+	var marker_xs: Array[float] = [-56.0, -34.0, -12.0, 12.0, 35.0, 54.0, 61.5, 89.6]
 	for mx: float in marker_xs:
-		_append_cable_marker_post(st_grid, st_signs, Vector3(mx, GY, -233.5))
+		_append_cable_marker_post(st_grid, st_signs, Vector3(mx, GY, -233.6))
 
 	# ------------------------------------------------------------------
 	# D. 4 Non-Intersecting Overhead Lines (Exact Angle-Bisector Crossarms at Every Corner!)
@@ -1614,10 +1611,10 @@ func _build_utility_poles_and_wires() -> void:
 	]
 	_append_power_line_run(west_line, pole_xforms, span_records, bounds)
 
-	# Line 2: Main E-W Spine Run 1 (Z = -201.0, from J2 -> J1 Upper Tier -> Underground Riser Pole (-60, -201))
+	# Line 2: Main E-W Spine Run 1 (Z = -204.0..-201.0 clearing House #6 roof -> J1 Upper Tier -> Underground Riser Pole (-60, -201))
 	var spine_run1: Array[Dictionary] = [
 		{"pos": j2_pos,                      "type": "junction_upper"},
-		{"pos": Vector3(-194.0, GY, -201.0), "type": "pole"},
+		{"pos": Vector3(-193.2, GY, -203.8), "type": "pole"},
 		{"pos": Vector3(-174.0, GY, -201.0), "type": "pole"},
 		{"pos": j1_pos,                      "type": "junction_upper"},
 		{"pos": Vector3(-128.0, GY, -201.0), "type": "pole"},
@@ -1637,11 +1634,10 @@ func _build_utility_poles_and_wires() -> void:
 	]
 	_append_power_line_run(town_ns_run2, pole_xforms, span_records, bounds)
 
-	# Line 4: East Line (TBA-2 -> Oil & Gas Blvd Z=-235.2 -> 45-deg bisector corner (144.8,-235.2) -> East Ring -> TBA-3)
+	# Line 4: East Line (TBA-2 East of P6 -> Oil & Gas Blvd Z=-235.2 -> 45-deg bisector corner (144.8,-235.2) -> East Ring -> TBA-3)
 	var east_line: Array[Dictionary] = [
 		{"pos": tba2_portal,                "type": "portal", "yaw": PI * 0.5, "spread": 0.48},
-		{"pos": Vector3( 82.0, GY, -235.2), "type": "pole"},
-		{"pos": Vector3(102.0, GY, -235.2), "type": "pole"},
+		{"pos": Vector3(104.0, GY, -235.2), "type": "pole"},
 		{"pos": Vector3(120.0, GY, -235.2), "type": "pole"}, # Feeds Oil & Gas HQ service drop!
 		{"pos": Vector3(144.8, GY, -235.2), "type": "pole"}, # Exact 45-deg angle-bisector crossarm!
 		{"pos": Vector3(144.8, GY, -216.0), "type": "pole"},
@@ -2479,7 +2475,7 @@ func _build_harbor_nautical_props() -> void:
 		[Vector3( 45.0, PIER_Y,   5.2), PI],
 		[Vector3( 80.0, PIER_Y,   5.2), PI],
 		[Vector3(112.0, PIER_Y,   5.2), PI],
-		[Vector3(120.0, PIER_Y,  -9.2), 0.0],
+		[Vector3(124.5, PIER_Y,  -9.2), 0.0], # Moved +4.5m East -> clears migrated Marine Pier Lamp at (120.0, -9.2)!
 		[Vector3(157.1, PIER_Y,  31.0), -PI * 0.5],
 		[Vector3(187.0, PIER_Y,   5.2), PI],
 		[Vector3(210.9, PIER_Y,  31.0),  PI * 0.5],

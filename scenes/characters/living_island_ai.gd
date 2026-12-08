@@ -376,7 +376,7 @@ func is_volleyball_active() -> bool:
 func _build_jog_track_3d() -> void:
 	_jog_track_3d.clear()
 	for pt2: Vector2 in TruongSaIsland.JOG_TRACK_POINTS:
-		_jog_track_3d.append(Vector3(pt2.x, 2.58, pt2.y))
+		_jog_track_3d.append(Vector3(pt2.x, TruongSaIsland.JOG_TRACK_Y, pt2.y))
 
 
 func _build_volleyball_prop() -> void:

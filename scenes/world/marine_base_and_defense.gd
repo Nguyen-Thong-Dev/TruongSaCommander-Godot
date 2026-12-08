@@ -510,11 +510,16 @@ func _build_marine_brigade_147_base() -> void:
 	var st_brigade_signs := SurfaceTool.new()
 	st_brigade_signs.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Base concrete compound apron (Y=2.46), West Gate flare (X[143.0..149.5]), aligned 13m internal E-W road (Z[-199.5..-186.5], Y=2.48) & Parade Apron (Y=2.495) -- all with real Layer-1 colliders!
+	# Base concrete compound apron (Y=2.46), West Gate flare (X[143.0..149.5]), aligned 13m internal E-W road (Z[-198.5..-185.5], matching West Gate exactly!) & Parade Apron (Y=2.495) -- all with real Layer-1 colliders!
 	WorldBuilderUtils.add_slab(root, 148.5, 245.5, -245.0, -151.0, GROUND_Y, 0.08, m_conc, true)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(root, 143.0, 149.5, -199.5, -186.5, PAD_Y, 0.10, m_road, OceanPhysics.ISLAND_GROUND_Y, 0.45, 12)
-	WorldBuilderUtils.add_slab(root, 149.5, 218.0, -199.5, -186.5, PAD_Y, 0.06, m_road, true)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(root, 143.0, 149.5, -198.5, -185.5, PAD_Y, 0.10, m_road, OceanPhysics.ISLAND_GROUND_Y, 0.45, 12)
+	WorldBuilderUtils.add_slab(root, 149.5, 218.0, -198.5, -185.5, PAD_Y, 0.06, m_road, true)
 	WorldBuilderUtils.add_slab(root, 168.0, 214.0, -219.0, -206.0, PAD_Y + 0.015, 0.06, m_conc, true)
+	# Smooth collider-only transition ramps on Brigade 147 internal road (2.46 -> 2.48) & Parade Apron (2.46 -> 2.495)
+	WorldBuilderUtils.add_collider_ramp(root, Vector3(183.75, GROUND_Y, -198.85), Vector3(183.75, PAD_Y, -198.5), 68.5, 0.10)
+	WorldBuilderUtils.add_collider_ramp(root, Vector3(183.75, GROUND_Y, -185.15), Vector3(183.75, PAD_Y, -185.5), 68.5, 0.10)
+	WorldBuilderUtils.add_collider_ramp(root, Vector3(191.0, GROUND_Y, -205.60), Vector3(191.0, PAD_Y + 0.015, -206.0), 46.0, 0.10)
+	WorldBuilderUtils.add_collider_ramp(root, Vector3(191.0, GROUND_Y, -219.40), Vector3(191.0, PAD_Y + 0.015, -219.0), 46.0, 0.10)
 
 	# Perimeter fence posts & rails via MultiMeshInstance3D (leaving wide gate z in [-198.5, -185.5] open!)
 	# Grounded flush on OceanPhysics.ISLAND_GROUND_Y (2.40m) to close exterior/interior bottom gaps completely.

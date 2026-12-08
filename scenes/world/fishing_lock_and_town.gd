@@ -1264,8 +1264,10 @@ func _build_residential_town_roads_and_buildings() -> void:
 	# - Cross-N & Cross-S extended flush against North & South edges of West Turnaround Plaza (X[-192..-176], Z[-204..-188])
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -176.0, -209.5, -203.5, ry, 0.10, m_road, g, 0.45, 14)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -176.0, -189.0, -183.0, ry, 0.10, m_road, g, 0.45, 15)
-	# - Solar Park Connector extended by 8.5m to Solar & RO Station gate (-242, -246): X[-245.0..-239.5], Z[-246.0..-230.0] (W = 5.5m)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -245.0, -239.5, -246.0, -230.0, ry, 0.10, m_plaza, g, 0.35, 7)
+	# - Solar Park Connector trimmed flush to South face of Solar Array collider (Z[-237.6..-230.0]) + West bypass path around panels to RO door (-248,-247.2)!
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -245.0, -239.5, -237.6, -230.0, ry, 0.10, m_plaza, g, 0.35, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -254.2, -251.5, -248.5, -230.0, ry, 0.10, m_plaza, g, 0.35, 7)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -251.5, -248.0, -248.5, -246.0, ry, 0.10, m_plaza, g, 0.30, 12)
 
 	# 11 Civilian Red-Roof Houses (#1..#6 original + #7..#11 new v7.9.2 residential plots!)
 	# Pitched 2-slope & 4-slope tiled roofs, plinth/pilasters, recessed front doors + porch canopies + steps,

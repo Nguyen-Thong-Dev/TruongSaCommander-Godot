@@ -577,7 +577,8 @@ func _enter_act(act_idx: int, is_jump: bool) -> void:
 	# Snap LivingIslandAI schedule for iconic outdoor crowd acts (Act 2 morning, Act 9 school, Act 10 3v3 Volleyball!)
 	if bool(act["snap_ai_schedule"]) and _living_ai != null and is_instance_valid(_living_ai):
 		if _living_ai.has_method("apply_schedule_for_hour"):
-			_living_ai.call("apply_schedule_for_hour", float(act["hour"]), true)
+			var ai_hr: float = float(act.get("ai_hour", act["hour"]))
+			_living_ai.call("apply_schedule_for_hour", ai_hr, true)
 
 	# Act-specific world staging
 	if act_idx == 1:
@@ -787,7 +788,7 @@ func _eval_uav_chase_camera(shot: Dictionary, raw_u: float, u: float) -> void:
 			if upos.y > 14.0:
 				has_live_uav = true
 				_scratch_uav_pos = upos
-				_scratch_uav_fwd = -uroot.global_transform.basis.z
+				_scratch_uav_fwd = uroot.global_transform.basis.z
 				_scratch_uav_fwd.y = 0.0
 				if _scratch_uav_fwd.length_squared() < 0.01:
 					_scratch_uav_fwd = Vector3.FORWARD
@@ -1737,8 +1738,8 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"idx": 2, "start": 16.0, "end": 30.0, "time_label": "06:30",
-			"title": "Nhịp Sống Sớm Mai Đảo Tiền Tiêu", "location": "Đường Ven Biển & Nhà Công Vụ Chỉ Huy Trưởng",
-			"hour": 6.50, "weather": "calm", "wave_level": 2, "music_movement": 1, "snap_ai_schedule": true,
+			"title": "Nhịp Sống Sớm Mai Đảo Tiền Tiêu", "location": "Vườn Tăng Gia Trường Sa & Nhà Công Vụ Chỉ Huy Trưởng",
+			"hour": 6.50, "ai_hour": 6.08, "weather": "calm", "wave_level": 2, "music_movement": 1, "snap_ai_schedule": true,
 		},
 		{
 			"idx": 3, "start": 30.0, "end": 44.0, "time_label": "06:45",
@@ -1809,7 +1810,7 @@ func _init_timeline_data() -> void:
 		# --- ACT 2 (16..30s) ---
 		{
 			"tag": "2A", "start": 16.0, "end": 23.0, "mode": DynamicMode.STATIC_WORLD, "interior_id": "",
-			"pos_start": Vector3(-205.5, 7.6, -224.0), "pos_end": Vector3(-169.0, 8.4, -226.0),
+			"pos_start": Vector3(-201.5, 7.6, -224.0), "pos_end": Vector3(-169.0, 8.4, -226.0),
 			"look_start": Vector3(-187.0, 3.2, -234.0), "look_end": Vector3(-184.0, 3.6, -236.0),
 			"fov_start": 48.0, "fov_end": 46.0, "ease": 1, "sway": 0.06, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},

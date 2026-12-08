@@ -19,7 +19,7 @@ const MODE_STORM_HOLD: String = "STORM_HOLD"
 
 const STORM_HOLD_ENTER_THRESHOLD: float = 0.60
 const STORM_HOLD_CLEAR_THRESHOLD: float = 0.48
-const RUNWAY_LOCK_TIMEOUT_SEC: float = 115.0
+const RUNWAY_LOCK_TIMEOUT_SEC: float = 180.0
 const POLL_INTERVAL_SEC: float = 0.25
 
 const DEFAULT_FLEET_ORDER: PackedStringArray = ["casa212", "vn8618", "ec225", "uav01"]
@@ -115,7 +115,8 @@ func _process(delta: float) -> void:
 	var base_deg := 65.0 + storm_f * 20.0 + sin(_anim_t * 0.07) * 9.0
 	_wind_dir_rad = deg_to_rad(base_deg)
 
-	if not runway_locked_by.is_empty():
+	var cine_playing := _game_state != null and bool(_game_state.get("cinematic_playing"))
+	if not runway_locked_by.is_empty() and not cine_playing:
 		_runway_lock_timer += dt
 		if _runway_lock_timer >= RUNWAY_LOCK_TIMEOUT_SEC:
 			var stale := runway_locked_by
@@ -124,6 +125,13 @@ func _process(delta: float) -> void:
 			_runway_lock_timer = 0.0
 			runway_lock_changed.emit("")
 			atc_clearance_issued.emit("[ATC 09/27] Tự động giải phóng khóa đường băng quá hạn (%s) -> TRỐNG." % stale)
+
+	# Auto-prune stale un-refreshed queue entries (e.g. aborted takeoffs/approaches) after 15s so airfield can never deadlock
+	if not _runway_queue.is_empty() and not cine_playing:
+		for qi in range(_runway_queue.size() - 1, -1, -1):
+			var last_t := float(_runway_queue[qi].get("last_seen_t", _anim_t))
+			if _anim_t - last_t > 15.0:
+				_runway_queue.remove_at(qi)
 
 	_poll_accum += dt
 	if _poll_accum >= POLL_INTERVAL_SEC:
@@ -271,9 +279,9 @@ func request_takeoff_clearance(callsign: String) -> bool:
 	if runway_locked_by == cs:
 		return true
 
-	# Storm hold blocks all new takeoffs for safety
+	# Storm hold blocks all new takeoffs for safety (do not enqueue deadlocked takeoff requests during storm hold)
 	if airspace_mode == MODE_STORM_HOLD:
-		_enqueue_unique(cs, "TAKEOFF", 1)
+		_remove_from_queue(cs)
 		return false
 
 	# Military lockdown restricts civilian departures while allowing military sorties
@@ -334,6 +342,17 @@ func release_runway(callsign: String) -> void:
 		_runway_lock_timer = 0.0
 		runway_lock_changed.emit("")
 		atc_clearance_issued.emit("[ATC 09/27] %s đã thoát đường băng -> ĐB 09/27 TRỐNG." % prev)
+
+
+func refresh_runway_lock(callsign: String) -> void:
+	if runway_locked_by.is_empty():
+		return
+	if runway_locked_by == callsign:
+		_runway_lock_timer = 0.0
+		return
+	var cs := callsign.strip_edges()
+	if not cs.is_empty() and runway_locked_by == cs:
+		_runway_lock_timer = 0.0
 
 
 func is_runway_busy() -> bool:
@@ -694,14 +713,36 @@ func _poll_bound_aircraft() -> void:
 			var uav_kts := float(_uav01_poll_scratch.get("knots", 0.0))
 			var uav_mode := str(_uav01_poll_scratch.get("status", "STANDBY"))
 			var uav_phase := "Trực sẵn sàng"
+			var uav_stand := "UAV-H1"
 			if uav_active:
 				if uav_mode == "MANUAL":
 					uav_phase = "Điều khiển tay"
+					uav_stand = "AIR"
 				elif uav_mode == "RTH":
 					uav_phase = "Quay về quỹ đạo"
+					uav_stand = "AIR"
+				elif uav_mode == "TAXI_OUT":
+					uav_phase = "Lăn ra đường băng 09"
+					uav_stand = "TWY"
+				elif uav_mode == "TAKEOFF":
+					uav_phase = "Chạy đà cất cánh ĐB 09"
+					uav_stand = "RWY-09"
+				elif uav_mode == "CLIMB":
+					uav_phase = "Lấy độ cao tuần tra"
+					uav_stand = "AIR"
+				elif uav_mode == "APPROACH":
+					uav_phase = "Tiếp cận hạ cánh ĐB 09"
+					uav_stand = "AIR"
+				elif uav_mode == "LANDING":
+					uav_phase = "Tiếp đất giảm tốc ĐB 09"
+					uav_stand = "RWY-09"
+				elif uav_mode == "TAXI_IN":
+					uav_phase = "Lăn về Hangar UAV"
+					uav_stand = "TWY"
 				else:
 					uav_phase = "Tuần tra biển đảo"
-			update_aircraft_status("uav01", uav_phase, "AIR" if uav_active else "UAV-H1", uav_pos, uav_alt, uav_kts)
+					uav_stand = "AIR"
+			update_aircraft_status("uav01", uav_phase, uav_stand, uav_pos, uav_alt, uav_kts)
 		elif _airfield_uav.has_method("get_uav01_telemetry"):
 			var uav_tel_v: Variant = _airfield_uav.call("get_uav01_telemetry")
 			if uav_tel_v is Dictionary:
@@ -712,14 +753,36 @@ func _poll_bound_aircraft() -> void:
 				var uav_kmh := float(uav_tel.get("speed_kmh", 0.0))
 				var uav_mode := str(uav_tel.get("mode", "STANDBY"))
 				var uav_phase := "Trực sẵn sàng"
+				var uav_stand := "UAV-H1"
 				if uav_active:
 					if uav_mode == "MANUAL":
 						uav_phase = "Điều khiển tay"
+						uav_stand = "AIR"
 					elif uav_mode == "RTH":
 						uav_phase = "Quay về quỹ đạo"
+						uav_stand = "AIR"
+					elif uav_mode == "TAXI_OUT":
+						uav_phase = "Lăn ra đường băng 09"
+						uav_stand = "TWY"
+					elif uav_mode == "TAKEOFF":
+						uav_phase = "Chạy đà cất cánh ĐB 09"
+						uav_stand = "RWY-09"
+					elif uav_mode == "CLIMB":
+						uav_phase = "Lấy độ cao tuần tra"
+						uav_stand = "AIR"
+					elif uav_mode == "APPROACH":
+						uav_phase = "Tiếp cận hạ cánh ĐB 09"
+						uav_stand = "AIR"
+					elif uav_mode == "LANDING":
+						uav_phase = "Tiếp đất giảm tốc ĐB 09"
+						uav_stand = "RWY-09"
+					elif uav_mode == "TAXI_IN":
+						uav_phase = "Lăn về Hangar UAV"
+						uav_stand = "TWY"
 					else:
 						uav_phase = "Tuần tra biển đảo"
-				update_aircraft_status("uav01", uav_phase, "AIR" if uav_active else "UAV-H1", uav_pos, uav_alt, uav_kmh * 0.539957)
+						uav_stand = "AIR"
+				update_aircraft_status("uav01", uav_phase, uav_stand, uav_pos, uav_alt, uav_kmh * 0.539957)
 
 
 func _refresh_derived_status(rec: Dictionary) -> void:
@@ -797,6 +860,7 @@ func _enqueue_unique(callsign: String, purpose: String, priority: int, allow_dow
 		return
 	for i in range(_runway_queue.size()):
 		if str(_runway_queue[i].get("callsign", "")) == callsign:
+			_runway_queue[i]["last_seen_t"] = _anim_t
 			var cur_prio := int(_runway_queue[i].get("priority", 0))
 			if allow_downgrade or priority > cur_prio:
 				_runway_queue[i]["priority"] = priority
@@ -806,6 +870,7 @@ func _enqueue_unique(callsign: String, purpose: String, priority: int, allow_dow
 		"callsign": callsign,
 		"purpose": purpose,
 		"priority": priority,
+		"last_seen_t": _anim_t,
 	})
 
 

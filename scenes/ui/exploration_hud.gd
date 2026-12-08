@@ -618,6 +618,7 @@ const DEFAULT_CHAUFFEUR_DEST_DEFS: Array = [
 	["Quân Cảng", "anchor"],
 	["Cảng Khách", "port"],
 	["Âu Tàu", "fish"],
+	["Dầu Khí", "fuel"],
 ]
 
 var _chauffeur_layer: Control = null

@@ -1042,14 +1042,16 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 		return true
 	if px >= 136.0 and px <= 207.5 and pz >= -150.2 and pz <= -147.0:
 		return true
-	if px >= 142.5 and px <= 218.5 and pz >= -200.0 and pz <= -186.0:
+	if px >= 142.5 and px <= 218.5 and pz >= -199.0 and pz <= -185.0:
 		return true
 	if px >= 81.0 and px <= 106.0 and pz >= -197.0 and pz <= -178.0:
 		return true
 	if px >= -73.0 and px <= -56.0 and pz >= -233.0 and pz <= -215.0:
 		return true
 	# 3B. Military Technical Spurs to S-400 NW / S-400 NE + Connector/West Link & Defense Concrete Pads
-	if px >= -195.2 and px <= -188.0 and pz >= -283.5 and pz <= -243.5:
+	if px >= -195.2 and px <= -188.0 and pz >= -283.5 and pz <= -243.8:
+		return true
+	if px >= -203.5 and px <= -193.0 and pz >= -247.8 and pz <= -243.8:
 		return true
 	if px >= 188.0 and px <= 195.2 and pz >= -281.5 and pz <= -245.2:
 		return true
@@ -1076,7 +1078,9 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 	# West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza & Extended Solar Park Connector
 	if px >= -254.0 and px <= -208.0 and pz >= -231.0 and pz <= -188.0:
 		return true
-	if px >= -245.5 and px <= -239.0 and pz >= -246.5 and pz <= -229.5:
+	if px >= -245.5 and px <= -239.0 and pz >= -238.0 and pz <= -229.5:
+		return true
+	if px >= -254.6 and px <= -251.0 and pz >= -249.0 and pz <= -229.5:
 		return true
 	# Unified Culture Cluster East Spur North/South + House #6 Rear Walkway, West Lane, Cross-N & Cross-S
 	if px >= -209.5 and px <= -202.5 and pz >= -244.5 and pz <= -209.0:

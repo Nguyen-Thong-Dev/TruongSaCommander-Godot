@@ -37,26 +37,80 @@ enum UAVState {
 	AUTO_PATROL = 1,
 	MANUAL_PILOT = 2,
 	RETURN_TO_ORBIT = 3,
+	TAXI_OUT = 4,
+	RUNWAY_TAKEOFF = 5,
+	CLIMB_TO_ORBIT = 6,
+	APPROACH_LANDING = 7,
+	LANDING_ROLLOUT = 8,
+	TAXI_IN = 9,
 }
 
+const UAV01_CALLSIGN: String = "UAV-01"
+const UAV01_AIRCRAFT_ID: String = "uav01"
 const UAV01_HANGAR_POS := Vector3(-116.0, GROUND_Y, -274.5)
 const UAV01_HANGAR_YAW: float = PI
-const UAV01_LAUNCH_POS := Vector3(-116.0, 155.0, -240.0) # Clear of Runway 09/27 centerline (-326) & rotorcraft altitudes
+const UAV01_LAUNCH_POS := Vector3(-116.0, 164.0, -240.0) # Clear of Runway 09/27 centerline (-326) & rotorcraft altitudes
 const UAV01_LAUNCH_YAW: float = PI * 0.5 # Heading East (+X) parallel to Runway 09/27
-const UAV01_LAUNCH_SPEED_MPS: float = 28.0
-const UAV01_ORBIT_CENTER := Vector3(0.0, 160.0, -180.0)
-const UAV01_ORBIT_RX: float = 210.0
-const UAV01_ORBIT_RZ: float = 165.0
-const UAV01_ALTITUDE_M: float = 160.0
-const UAV01_ALT_WAVE_M: float = 4.5 # Gentle wave strictly inside Y = 155.5..164.5m (clear of RWY 09/27 & helis)
-const UAV01_CRUISE_SPEED_MPS: float = 31.0 # 111.6 km/h
+const UAV01_LAUNCH_SPEED_MPS: float = 25.8
+const UAV01_ORBIT_CENTER := Vector3(0.0, 164.0, -180.0)
+const UAV01_ORBIT_RX: float = 260.0 # Widened ellipse so physical bank stays smooth <= 22 deg!
+const UAV01_ORBIT_RZ: float = 210.0
+const UAV01_ALTITUDE_M: float = 164.0
+const UAV01_ALT_WAVE_M: float = 4.0 # Gentle wave strictly inside Y = 160..168m (clear of C-295M 195m & CASA 95/125m)
+const UAV01_CRUISE_SPEED_MPS: float = 25.8 # 92.9 km/h authentic MALE endurance loiter speed (bank <= 21.8 deg!)
 const UAV01_MIN_SPEED_MPS: float = 16.0
 const UAV01_MAX_SPEED_MPS: float = 48.0
 const UAV01_MIN_ALT_M: float = 18.0
 const UAV01_MAX_ALT_M: float = 260.0
 const UAV01_MAX_FLIGHT_RADIUS_M: float = 2600.0
 const UAV01_SOFT_RADIUS_M: float = 2550.0
+const UAV01_RWY_Y: float = 2.60
+const UAV01_RWY_Z: float = -326.0
+const UAV01_VR_MPS: float = 22.0
+const UAV01_GLIDE_SLOPE_TAN: float = 0.0629 # 3.60 deg glideslope matching calibrated PAPI-4!
+const UAV01_TOUCHDOWN_AIM_X: float = -124.0
+const UAV01_FLARE_START_AGL_M: float = 7.5
+const UAV01_MAX_CLIMB_AUTO_MPS: float = 5.5
+const UAV01_MAX_CLIMB_MANUAL_MPS: float = 7.5
+const UAV01_MAX_PITCH_MANUAL_RAD: float = 0.2443461 # deg_to_rad(14.0)
+const UAV01_MAX_BANK_MANUAL_RAD: float = 0.4537856  # deg_to_rad(26.0)
+const UAV01_MAX_BANK_AUTO_RAD: float = 0.3839724    # deg_to_rad(22.0)
+const UAV01_TAXI_SPEED_MPS: float = 5.2
+const UAV01_APRON_TAXI_SPEED_MPS: float = 2.0 # Slow apron speed guarantees >= 11m clearance from all 3 parked UAVs!
+const UAV01_TAXI_TURN_RATE: float = 0.52
+const UAV01_RWY_TURN_RADIUS_M: float = 1.0
+const UAV01_HOLD_CENTER := Vector3(-1580.0, 112.0, -620.0)
+const UAV01_HOLD_RADIUS: float = 230.0
 const UAV01_LOOK_TARGET := Vector3(0.0, 3.0, -180.0)
+
+## Pre-allocated zero-collision UAV-01 ground & approach routes (Z=-285.5 clears Hangar roof -279.35 by +1.03m & UAV-02/03 tails by +2.68m!)
+const UAV_TAXI_OUT_PRE_HOLD: Array[Vector3] = [
+	Vector3(-116.0, GROUND_Y, -285.5),
+	Vector3(-80.0, GROUND_Y, -285.5),
+	Vector3(-80.0, GROUND_Y, -301.5),
+	Vector3(-68.0, 2.57, -301.5),
+]
+const UAV_TAXI_OUT_RWY09: Array[Vector3] = [
+	Vector3(-46.0, 2.57, -304.2),
+	Vector3(-46.0, 2.60, -326.0),
+	Vector3(-130.0, 2.60, -326.0),
+	Vector3(-152.0, 2.60, -327.0),
+]
+const UAV_APPROACH_VECTOR_PTS: Array[Vector3] = [
+	Vector3(-820.0, 132.0, -760.0),
+	Vector3(-1780.0, 112.0, -760.0),
+	Vector3(-2180.0, 102.0, -620.0),
+	Vector3(-2020.0, 96.0, -326.0),
+	Vector3(-1560.0, 94.0, -326.0),
+]
+const UAV_TAXI_IN_PTS: Array[Vector3] = [
+	Vector3(-46.0, 2.60, -326.0),
+	Vector3(-46.0, 2.59, -314.0),
+	Vector3(-46.0, 2.57, -304.2),
+	Vector3(-80.0, GROUND_Y, -301.5),
+	Vector3(-80.0, GROUND_Y, -285.5),
+	Vector3(-116.0, GROUND_Y, -285.5),
+]
 const UAV_APRON_CAM_POS := Vector3(-90.0, 14.0, -274.0)
 const UAV_APRON_CAM_TARGET := Vector3(-118.0, 3.0, -296.0)
 const UAV_AUDIO_SAMPLE_RATE: int = 22050
@@ -177,8 +231,21 @@ var _touch_vert_in: float = 0.0
 var _pending_look_delta_px: Vector2 = Vector2.ZERO
 var _rmb_dragging: bool = false
 var _c4isr_net_ref: Node = null
+var _atc_ref: AirfieldATCController = null
 var _last_tag_status: String = ""
 var _last_tag_timer: float = 0.0
+
+## Autonomous lifecycle state (taxi -> STOL takeoff -> climb -> patrol -> 3.6 deg landing -> hangar; zero-alloc)
+var _uav_sub_stage: int = 0
+var _uav_wp_idx: int = 0
+var _uav_phase_t: float = 0.0
+var _uav_has_rwy_lock: bool = false
+var _uav_clearance_retry_t: float = 0.0
+var _uav_lock_refresh_accum: float = 0.0
+var _uav_touchdown_pitch_rad: float = 0.0
+var _uav_rwy_turn_phi: float = 0.0
+var _uav_rwy_turn_start: Vector3 = Vector3.ZERO
+var _uav_backtrack_x: float = -46.0
 
 ## Draw-call diagnostic breakdown
 var _fence_dc_count: int = 0
@@ -188,6 +255,7 @@ var _parked_uav_xforms: Array[Transform3D] = []
 
 func _ready() -> void:
 	add_to_group("uav_airfield_system")
+	add_to_group("airfield_aircraft")
 	_is_headless = (DisplayServer.get_name() == "headless")
 	_game_state = get_node_or_null("/root/GameState")
 
@@ -270,6 +338,12 @@ func _exit_tree() -> void:
 	_kamaz_ref = null
 	_traffic_root = null
 	_c4isr_net_ref = null
+	if _atc_ref != null and is_instance_valid(_atc_ref):
+		_atc_ref.set_aircraft_landing_state(UAV01_AIRCRAFT_ID, false, false)
+		if _uav_has_rwy_lock:
+			_atc_ref.release_runway(UAV01_CALLSIGN)
+	_uav_has_rwy_lock = false
+	_atc_ref = null
 	_last_tag_status = ""
 	_last_tag_timer = 0.0
 	_m_gate_led = null
@@ -292,6 +366,58 @@ func set_kamaz_ref(truck: Node3D) -> void:
 		_ground_vehicles.append(truck)
 
 
+func set_atc_controller(atc: AirfieldATCController) -> void:
+	_atc_ref = atc
+
+
+func _ensure_atc_ref() -> AirfieldATCController:
+	if _atc_ref != null and is_instance_valid(_atc_ref):
+		return _atc_ref
+	var tree := get_tree()
+	if tree != null:
+		_atc_ref = tree.get_first_node_in_group("airfield_atc_controller") as AirfieldATCController
+	return _atc_ref
+
+
+func get_aircraft_world_pos() -> Vector3:
+	if _uav01_root != null and is_instance_valid(_uav01_root):
+		return _uav01_root.global_position
+	return global_position
+
+
+func _is_west_twy_clear_of_other_aircraft() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return true
+	for node in tree.get_nodes_in_group("airfield_aircraft"):
+		if node == self or not is_instance_valid(node) or not node.has_method("get_aircraft_world_pos"):
+			continue
+		var apos: Vector3 = node.call("get_aircraft_world_pos")
+		if apos.y < 7.5 and apos.x >= -59.0 and apos.x <= -34.0 and apos.z >= -313.0 and apos.z <= -289.0:
+			return false
+	return true
+
+
+func _release_uav_atc_lock() -> void:
+	var atc := _ensure_atc_ref()
+	if atc != null:
+		atc.set_aircraft_landing_state(UAV01_AIRCRAFT_ID, false, false)
+		# Always call release_runway unconditionally so even queued/ungranted takeoff/landing requests are pruned!
+		atc.release_runway(UAV01_CALLSIGN)
+	_uav_has_rwy_lock = false
+
+
+func _is_uav_airborne_state() -> bool:
+	return (
+		_uav01_state == UAVState.AUTO_PATROL
+		or _uav01_state == UAVState.MANUAL_PILOT
+		or _uav01_state == UAVState.RETURN_TO_ORBIT
+		or _uav01_state == UAVState.CLIMB_TO_ORBIT
+		or _uav01_state == UAVState.APPROACH_LANDING
+		or (_uav01_state == UAVState.RUNWAY_TAKEOFF and _pilot_pos.y > UAV01_RWY_Y + 1.0)
+	)
+
+
 # ==============================================================================
 # REQUIRED CROSS-WORKER PUBLIC CONTRACT (uav_ops Live Feed & V5.0 Live Pilot API)
 # ==============================================================================
@@ -302,10 +428,11 @@ func get_uav01_live_camera_transform() -> Transform3D:
 
 func get_uav01_telemetry() -> Dictionary:
 	var pos: Vector3 = _uav01_root.global_position if _uav01_root != null else UAV01_HANGAR_POS
-	var airborne: bool = _uav01_state != UAVState.STANDBY
-	var alt_m: float = pos.y if airborne else 0.0
-	var spd_kmh: float = _uav01_speed_kmh if airborne else 0.0
-	var hdg: float = _uav01_heading_deg if airborne else 0.0
+	var active_now: bool = _uav01_state != UAVState.STANDBY
+	var airborne: bool = _is_uav_airborne_state()
+	var alt_m: float = maxf(pos.y - UAV01_RWY_Y, 0.0) if airborne else 0.0
+	var spd_kmh: float = _uav01_speed_kmh if active_now else 0.0
+	var hdg: float = _uav01_heading_deg if active_now else 0.0
 	var mode_str: String = "STANDBY"
 	match _uav01_state:
 		UAVState.AUTO_PATROL:
@@ -314,13 +441,25 @@ func get_uav01_telemetry() -> Dictionary:
 			mode_str = "MANUAL"
 		UAVState.RETURN_TO_ORBIT:
 			mode_str = "RTH"
+		UAVState.TAXI_OUT:
+			mode_str = "TAXI_OUT"
+		UAVState.RUNWAY_TAKEOFF:
+			mode_str = "TAKEOFF"
+		UAVState.CLIMB_TO_ORBIT:
+			mode_str = "CLIMB"
+		UAVState.APPROACH_LANDING:
+			mode_str = "APPROACH"
+		UAVState.LANDING_ROLLOUT:
+			mode_str = "LANDING"
+		UAVState.TAXI_IN:
+			mode_str = "TAXI_IN"
 	var status_str: String = (
 		"UAV-01 LIVE · ALT %dM · SPD %d KM/H · TRƯỜNG SA" % [roundi(alt_m), roundi(spd_kmh)]
-		if airborne
+		if active_now
 		else "UAV-01 STANDBY · SÂN ĐỖ HANGAR"
 	)
 	return {
-		"active": airborne,
+		"active": active_now,
 		"mode": mode_str,
 		"altitude_m": alt_m,
 		"speed_kmh": spd_kmh,
@@ -332,11 +471,12 @@ func get_uav01_telemetry() -> Dictionary:
 
 func fill_uav01_c4isr_unit(out_unit: Dictionary) -> void:
 	var pos: Vector3 = _uav01_root.global_position if _uav01_root != null else UAV01_HANGAR_POS
-	var airborne: bool = _uav01_state != UAVState.STANDBY
+	var active_now: bool = _uav01_state != UAVState.STANDBY
+	var airborne: bool = _is_uav_airborne_state()
 	out_unit["pos"] = pos
-	out_unit["alt_m"] = pos.y if airborne else 0.0
-	out_unit["knots"] = (_uav01_speed_kmh * 0.539957) if airborne else 0.0
-	out_unit["active"] = airborne
+	out_unit["alt_m"] = maxf(pos.y - UAV01_RWY_Y, 0.0) if airborne else 0.0
+	out_unit["knots"] = (_uav01_speed_kmh * 0.539957) if active_now else 0.0
+	out_unit["active"] = active_now
 	match _uav01_state:
 		UAVState.AUTO_PATROL:
 			out_unit["status"] = "PATROL"
@@ -344,6 +484,18 @@ func fill_uav01_c4isr_unit(out_unit: Dictionary) -> void:
 			out_unit["status"] = "MANUAL"
 		UAVState.RETURN_TO_ORBIT:
 			out_unit["status"] = "RTH"
+		UAVState.TAXI_OUT:
+			out_unit["status"] = "TAXI_OUT"
+		UAVState.RUNWAY_TAKEOFF:
+			out_unit["status"] = "TAKEOFF"
+		UAVState.CLIMB_TO_ORBIT:
+			out_unit["status"] = "CLIMB"
+		UAVState.APPROACH_LANDING:
+			out_unit["status"] = "APPROACH"
+		UAVState.LANDING_ROLLOUT:
+			out_unit["status"] = "LANDING"
+		UAVState.TAXI_IN:
+			out_unit["status"] = "TAXI_IN"
 		_:
 			out_unit["status"] = "STANDBY"
 
@@ -383,8 +535,9 @@ func sync_uav01_state_immediate() -> void:
 func enter_uav_manual_control() -> void:
 	if _uav01_root == null:
 		return
-	var was_standby := (_uav01_state == UAVState.STANDBY)
-	if was_standby:
+	var need_air_launch := not _is_uav_airborne_state()
+	_release_uav_atc_lock()
+	if need_air_launch:
 		_pilot_pos = UAV01_LAUNCH_POS
 		_pilot_yaw = UAV01_LAUNCH_YAW
 		_pilot_speed_mps = UAV01_LAUNCH_SPEED_MPS
@@ -439,11 +592,18 @@ func exit_uav_manual_control() -> void:
 		_uav_eoir_cam.environment = null
 
 	if _is_uav01_grounded_condition():
-		_uav01_state = UAVState.STANDBY
-		_flight_mode = "manual"
-		_post_manual_patrol_timer = 0.0
-		_uav01_active = false
-		_reset_wingtip_trails()
+		if _game_state != null and bool(_game_state.get("cinematic_playing")):
+			_release_uav_atc_lock()
+			_uav01_state = UAVState.STANDBY
+			_flight_mode = "manual"
+			_post_manual_patrol_timer = 0.0
+			_uav01_active = false
+			_reset_wingtip_trails()
+		else:
+			_start_uav01_approach_landing()
+			_flight_mode = "rth"
+			_post_manual_patrol_timer = 0.0
+			_uav01_active = true
 	elif _uav01_state != UAVState.STANDBY:
 		_uav01_state = UAVState.RETURN_TO_ORBIT
 		_flight_mode = "rth"
@@ -465,6 +625,18 @@ func get_uav01_state_name() -> String:
 			return "MANUAL_PILOT"
 		UAVState.RETURN_TO_ORBIT:
 			return "RETURN_TO_ORBIT"
+		UAVState.TAXI_OUT:
+			return "TAXI_OUT"
+		UAVState.RUNWAY_TAKEOFF:
+			return "RUNWAY_TAKEOFF"
+		UAVState.CLIMB_TO_ORBIT:
+			return "CLIMB_TO_ORBIT"
+		UAVState.APPROACH_LANDING:
+			return "APPROACH_LANDING"
+		UAVState.LANDING_ROLLOUT:
+			return "LANDING_ROLLOUT"
+		UAVState.TAXI_IN:
+			return "TAXI_IN"
 	return "STANDBY"
 
 
@@ -592,6 +764,18 @@ func get_uav_telemetry_dict() -> Dictionary:
 				status_txt = "UAV-01 · QUAY VỀ QUỸ ĐẠO TUẦN TRA · ALT %dM" % roundi(alt_m)
 			UAVState.AUTO_PATROL:
 				status_txt = "UAV-01 · TUẦN TRA TỰ ĐỘNG · ALT %dM · %d M/S" % [roundi(alt_m), roundi(spd_mps)]
+			UAVState.TAXI_OUT:
+				status_txt = "UAV-01 · LĂN RA ĐƯỜNG BĂNG 09"
+			UAVState.RUNWAY_TAKEOFF:
+				status_txt = "UAV-01 · CHẠY ĐÀ CẤT CÁNH ĐB 09 · %d M/S" % roundi(spd_mps)
+			UAVState.CLIMB_TO_ORBIT:
+				status_txt = "UAV-01 · LẤY ĐỘ CAO QUỸ ĐẠO · ALT %dM" % roundi(alt_m)
+			UAVState.APPROACH_LANDING:
+				status_txt = "UAV-01 · TIẾP CẬN HẠ CÁNH ĐB 09 · ALT %dM" % roundi(alt_m)
+			UAVState.LANDING_ROLLOUT:
+				status_txt = "UAV-01 · TIẾP ĐẤT GIẢM TỐC ĐB 09"
+			UAVState.TAXI_IN:
+				status_txt = "UAV-01 · LĂN VỀ NHÀ VÒM UAV"
 	return {
 		"heading_deg": hdg_deg,
 		"alt_m": alt_m,
@@ -645,18 +829,18 @@ func _process(delta: float) -> void:
 		var in_uav_ops := in_interior and InteriorManager.current_building_id == "uav_ops"
 		var throttle_interval := 0.0
 		if in_interior and not in_uav_ops:
-			throttle_interval = 0.35 if _uav01_state == UAVState.STANDBY else 0.20
+			throttle_interval = 0.35 if _uav01_state == UAVState.STANDBY else 0.10
 		elif not in_interior:
 			var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
 			if cam != null and is_instance_valid(cam):
 				var air_dist_sq := cam.global_position.distance_squared_to(Vector3(0.0, GROUND_Y, -280.0))
 				if air_dist_sq > 1400.0 * 1400.0:
-					throttle_interval = 0.40 if _uav01_state == UAVState.STANDBY else 0.20
+					throttle_interval = 0.40 if _uav01_state == UAVState.STANDBY else 0.10
 		if throttle_interval > 0.0:
 			_idle_throttle_accum += dt
 			if _idle_throttle_accum < throttle_interval:
 				return
-			dt = minf(_idle_throttle_accum, 0.25)
+			dt = minf(_idle_throttle_accum, 0.10)
 			_idle_throttle_accum = 0.0
 		else:
 			_idle_throttle_accum = 0.0
@@ -952,7 +1136,7 @@ func _step_uav01_auto_patrol(dt: float, snap: bool) -> void:
 	var dydt := cos(_uav01_orbit_angle * 2.0) * (2.0 * UAV01_ALT_WAVE_M) * (UAV01_CRUISE_SPEED_MPS / tang_len)
 	var target_pitch := clampf(atan2(dydt, UAV01_CRUISE_SPEED_MPS), -0.14, 0.14)
 	var kappa := (UAV01_ORBIT_RX * UAV01_ORBIT_RZ) / pow(tang_len, 3.0)
-	var target_bank := clampf(atan((UAV01_CRUISE_SPEED_MPS * UAV01_CRUISE_SPEED_MPS * kappa) / 9.81), deg_to_rad(14.0), deg_to_rad(24.0))
+	var target_bank := clampf(atan((UAV01_CRUISE_SPEED_MPS * UAV01_CRUISE_SPEED_MPS * kappa) / 9.81), deg_to_rad(10.0), UAV01_MAX_BANK_AUTO_RAD)
 
 	if snap or _orbit_blend_timer <= 0.0:
 		_pilot_pos = target_pos
@@ -994,9 +1178,10 @@ func _step_uav01_manual_pilot(dt: float) -> void:
 	if absf(throttle_in) > 0.02:
 		_pilot_speed_mps = clampf(_pilot_speed_mps + throttle_in * 16.0 * dt, UAV01_MIN_SPEED_MPS, UAV01_MAX_SPEED_MPS)
 
-	# Smooth aerodynamic banked turn (+-32 deg roll)
-	var max_bank := deg_to_rad(32.0)
-	var desired_yaw_rate := turn_in * 0.72
+	# Realistic MALE coordinated banked turn: bank <= 26 deg, omega = -(g * tan(bank)) / V (+bank = LEFT bank -> CCW)
+	var max_bank := UAV01_MAX_BANK_MANUAL_RAD
+	var eff_v := maxf(_pilot_speed_mps, UAV01_MIN_SPEED_MPS)
+	var target_bank := -turn_in * max_bank
 
 	# Gentle automatic inward bank if exceeding 2550m from (0, 0, -180)
 	var off_x := _pilot_pos.x - UAV01_ORBIT_CENTER.x
@@ -1006,24 +1191,24 @@ func _step_uav01_manual_pilot(dt: float) -> void:
 		var inward_yaw := atan2(-off_x, off_z)
 		var inward_err := _angle_diff_rad(_pilot_yaw, inward_yaw)
 		var blend_w := clampf((dist_xz - UAV01_SOFT_RADIUS_M) / maxf(UAV01_MAX_FLIGHT_RADIUS_M - UAV01_SOFT_RADIUS_M, 1.0), 0.0, 1.0)
-		var inward_rate := clampf(inward_err * 1.4, -0.68, 0.68)
-		desired_yaw_rate = lerpf(desired_yaw_rate, inward_rate, clampf(0.35 + blend_w * 0.65, 0.0, 1.0))
+		var inward_bank := clampf(-inward_err * 1.15, -max_bank, max_bank)
+		target_bank = lerpf(target_bank, inward_bank, clampf(0.35 + blend_w * 0.65, 0.0, 1.0))
 
-	_pilot_yaw = wrapf(_pilot_yaw + desired_yaw_rate * dt, 0.0, TAU)
-	var target_bank := clampf(-desired_yaw_rate / 0.72 * max_bank, -max_bank, max_bank)
-	_pilot_bank_rad = lerpf(_pilot_bank_rad, target_bank, clampf(1.0 - exp(-5.5 * dt), 0.0, 1.0))
+	_pilot_bank_rad = lerpf(_pilot_bank_rad, target_bank, clampf(1.0 - exp(-4.8 * dt), 0.0, 1.0))
+	var coord_omega := -(9.81 * tan(_pilot_bank_rad)) / eff_v
+	_pilot_yaw = wrapf(_pilot_yaw + coord_omega * dt, 0.0, TAU)
 
-	# Smooth altitude climb/descend within [18m .. 260m]
-	var max_climb_mps := 15.5
-	var vy := climb_in * max_climb_mps
+	# Realistic MALE altitude climb/descend limits: climb rate <= 7.5 m/s, pitch +-14 deg
+	var vy := climb_in * UAV01_MAX_CLIMB_MANUAL_MPS
 	if (_pilot_pos.y <= UAV01_MIN_ALT_M + 1.5 and vy < 0.0) or (_pilot_pos.y >= UAV01_MAX_ALT_M - 1.5 and vy > 0.0):
 		vy = 0.0
-	var target_pitch := clampf(asin(clampf(vy / maxf(_pilot_speed_mps, 1.0), -0.42, 0.42)), deg_to_rad(-24.0), deg_to_rad(24.0))
-	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(1.0 - exp(-6.0 * dt), 0.0, 1.0))
+	var target_pitch := clampf(asin(clampf(vy / eff_v, -0.242, 0.242)), -UAV01_MAX_PITCH_MANUAL_RAD, UAV01_MAX_PITCH_MANUAL_RAD)
+	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(1.0 - exp(-5.2 * dt), 0.0, 1.0))
 
 	var fwd_xz := Vector3(sin(_pilot_yaw), 0.0, -cos(_pilot_yaw))
 	var cp := cos(_pilot_pitch_rad)
-	var vel := Vector3(fwd_xz.x * cp * _pilot_speed_mps, sin(_pilot_pitch_rad) * _pilot_speed_mps, fwd_xz.z * cp * _pilot_speed_mps)
+	var vel_y := clampf(sin(_pilot_pitch_rad) * _pilot_speed_mps, -UAV01_MAX_CLIMB_MANUAL_MPS, UAV01_MAX_CLIMB_MANUAL_MPS)
+	var vel := Vector3(fwd_xz.x * cp * _pilot_speed_mps, vel_y, fwd_xz.z * cp * _pilot_speed_mps)
 	_pilot_pos += vel * dt
 	_pilot_pos.y = clampf(_pilot_pos.y, UAV01_MIN_ALT_M, UAV01_MAX_ALT_M)
 
@@ -1049,33 +1234,31 @@ func _step_uav01_return_to_orbit(dt: float) -> void:
 	var dist_xz := sqrt(dx_near * dx_near + dz_near * dz_near)
 
 	# Aim smoothly at lead point ahead along CCW orbit
-	var lead_rad := clampf(0.18 + (1.0 - clampf(dist_xz / 240.0, 0.0, 1.0)) * 0.26, 0.16, 0.44)
+	var lead_rad := clampf(0.20 + (1.0 - clampf(dist_xz / 260.0, 0.0, 1.0)) * 0.28, 0.18, 0.48)
 	var lead_theta := wrapf(near_theta + lead_rad, 0.0, TAU)
 	var lead_pt := _sample_orbit_pos(lead_theta)
 
 	var to_lead_x := lead_pt.x - _pilot_pos.x
 	var to_lead_z := lead_pt.z - _pilot_pos.z
-	var desired_yaw := atan2(to_lead_x, -to_lead_z)
-	var yaw_err := _angle_diff_rad(_pilot_yaw, desired_yaw)
-	var yaw_rate := clampf(yaw_err * 1.45, -0.58, 0.58)
-	_pilot_yaw = wrapf(_pilot_yaw + yaw_rate * dt, 0.0, TAU)
-
-	var max_bank := deg_to_rad(28.0)
-	var target_bank := clampf(-yaw_rate / 0.58 * max_bank, -max_bank, max_bank)
-	_pilot_bank_rad = lerpf(_pilot_bank_rad, target_bank, clampf(1.0 - exp(-5.0 * dt), 0.0, 1.0))
+	var desired_yaw := wrapf(atan2(to_lead_x, -to_lead_z), 0.0, TAU)
+	var turn_res := _uav_coordinated_turn_step(_pilot_yaw, desired_yaw, _pilot_bank_rad, _pilot_speed_mps, UAV01_MAX_BANK_AUTO_RAD, 3.0, dt)
+	_pilot_yaw = turn_res.x
+	_pilot_bank_rad = turn_res.y
 
 	# Cruise slightly faster if far out (e.g. returning from DK1), easing smoothly to patrol speed near orbit
-	var target_spd := UAV01_CRUISE_SPEED_MPS + clampf((dist_xz - 260.0) / 800.0, 0.0, 1.0) * 10.0
+	var target_spd := UAV01_CRUISE_SPEED_MPS + clampf((dist_xz - 280.0) / 800.0, 0.0, 1.0) * 9.0
 	_pilot_speed_mps = lerpf(_pilot_speed_mps, target_spd, clampf(1.0 - exp(-2.5 * dt), 0.0, 1.0))
 
 	var alt_err := lead_pt.y - _pilot_pos.y
-	var desired_vy := clampf(alt_err * 0.45, -12.0, 12.0)
-	var target_pitch := clampf(asin(clampf(desired_vy / maxf(_pilot_speed_mps, 1.0), -0.34, 0.34)), deg_to_rad(-20.0), deg_to_rad(20.0))
-	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(1.0 - exp(-5.0 * dt), 0.0, 1.0))
+	var desired_vy := clampf(alt_err * 0.32, -UAV01_MAX_CLIMB_AUTO_MPS, UAV01_MAX_CLIMB_AUTO_MPS)
+	var eff_v := maxf(_pilot_speed_mps, UAV01_MIN_SPEED_MPS)
+	var target_pitch := clampf(asin(clampf(desired_vy / eff_v, -0.24, 0.24)), -UAV01_MAX_PITCH_MANUAL_RAD, UAV01_MAX_PITCH_MANUAL_RAD)
+	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(1.0 - exp(-4.8 * dt), 0.0, 1.0))
 
 	var fwd_xz := Vector3(sin(_pilot_yaw), 0.0, -cos(_pilot_yaw))
 	var cp := cos(_pilot_pitch_rad)
-	var vel := Vector3(fwd_xz.x * cp * _pilot_speed_mps, sin(_pilot_pitch_rad) * _pilot_speed_mps, fwd_xz.z * cp * _pilot_speed_mps)
+	var vy_act := clampf(sin(_pilot_pitch_rad) * _pilot_speed_mps, -UAV01_MAX_CLIMB_AUTO_MPS, UAV01_MAX_CLIMB_AUTO_MPS)
+	var vel := Vector3(fwd_xz.x * cp * _pilot_speed_mps, vy_act, fwd_xz.z * cp * _pilot_speed_mps)
 	_pilot_pos += vel * dt
 	_pilot_pos.y = clampf(_pilot_pos.y, UAV01_MIN_ALT_M, UAV01_MAX_ALT_M)
 
@@ -1086,14 +1269,599 @@ func _step_uav01_return_to_orbit(dt: float) -> void:
 	# Check seamless handoff condition onto patrol ellipse
 	var sa := sin(near_theta)
 	var ca := cos(near_theta)
-	var tang_yaw := atan2(-UAV01_ORBIT_RX * sa, UAV01_ORBIT_RZ * ca)
+	var tang_yaw := wrapf(atan2(-UAV01_ORBIT_RX * sa, UAV01_ORBIT_RZ * ca), 0.0, TAU)
 	var hdg_err := absf(_angle_diff_rad(_pilot_yaw, tang_yaw))
-	if dist_xz < 26.0 and absf(_pilot_pos.y - near_pt.y) < 4.5 and hdg_err < deg_to_rad(26.0):
+	if dist_xz < 28.0 and absf(_pilot_pos.y - near_pt.y) < 5.0 and hdg_err < deg_to_rad(28.0):
 		_uav01_orbit_angle = near_theta
 		_orbit_blend_timer = 0.90
 		_uav01_state = UAVState.AUTO_PATROL
 		if _pilot_session_active and _flight_mode == "rth":
 			_flight_mode = "orbit"
+
+
+func _uav_coordinated_turn_step(
+	cur_yaw: float,
+	desired_yaw: float,
+	cur_bank: float,
+	speed_mps: float,
+	max_bank_rad: float,
+	bank_response: float,
+	dt: float
+) -> Vector2:
+	# UAV compass yaw (+yaw = RIGHT turn), +bank = LEFT bank -> omega = -(g * tan(bank)) / V
+	var yaw_err := _angle_diff_rad(cur_yaw, desired_yaw)
+	var eff_v := maxf(speed_mps, UAV01_MIN_SPEED_MPS)
+	var target_bank := clampf(-yaw_err * 1.15, -max_bank_rad, max_bank_rad)
+	var next_bank := lerpf(cur_bank, target_bank, clampf(1.0 - exp(-bank_response * dt), 0.0, 1.0))
+	var phys_omega := -(9.81 * tan(next_bank)) / eff_v
+	var max_step := absf(phys_omega) * dt
+	var yaw_step: float
+	if absf(yaw_err) <= max_step and signf(yaw_err) == signf(phys_omega):
+		yaw_step = yaw_err
+	else:
+		yaw_step = phys_omega * dt
+	return Vector2(wrapf(cur_yaw + yaw_step, 0.0, TAU), next_bank)
+
+
+func _start_uav01_taxi_out() -> void:
+	_uav01_state = UAVState.TAXI_OUT
+	_uav_sub_stage = 0
+	_uav_wp_idx = 0
+	_uav_phase_t = 0.0
+	_uav_clearance_retry_t = 0.0
+	_uav_lock_refresh_accum = 0.0
+	_pilot_pos = UAV01_HANGAR_POS
+	_pilot_yaw = 0.0 # North (-Z) in compass-heading convention matching Hangar exit!
+	_pilot_pitch_rad = 0.0
+	_pilot_bank_rad = 0.0
+	_pilot_speed_mps = 0.0
+	_reset_wingtip_trails()
+
+
+func _start_uav01_approach_landing() -> void:
+	_uav01_state = UAVState.APPROACH_LANDING
+	_uav_sub_stage = 0
+	_uav_wp_idx = 0
+	_uav_phase_t = 0.0
+	_uav_clearance_retry_t = 0.0
+	_uav_lock_refresh_accum = 0.0
+
+
+func _start_uav01_taxi_in(start_stage: int, start_wp: int) -> void:
+	_uav01_state = UAVState.TAXI_IN
+	_uav_sub_stage = start_stage
+	_uav_wp_idx = start_wp
+	_uav_phase_t = 0.0
+	_uav_backtrack_x = clampf(_pilot_pos.x, -42.0, 140.0)
+	_uav_rwy_turn_phi = 0.0
+	_uav_rwy_turn_start = _pilot_pos
+
+
+func _uav_steer_ground_toward(target: Vector3, max_spd: float, turn_rate: float, dt: float, slow_to_stop: bool) -> void:
+	var to_x := target.x - _pilot_pos.x
+	var to_z := target.z - _pilot_pos.z
+	var dist := sqrt(to_x * to_x + to_z * to_z)
+	var desired_yaw := wrapf(atan2(to_x, -to_z), 0.0, TAU)
+	var yaw_err := _angle_diff_rad(_pilot_yaw, desired_yaw)
+	_pilot_yaw = wrapf(_pilot_yaw + clampf(yaw_err, -turn_rate * dt, turn_rate * dt), 0.0, TAU)
+
+	var corner_scale := clampf(1.0 - absf(yaw_err) * 0.80, 0.16, 1.0)
+	var target_spd := max_spd * corner_scale
+	if slow_to_stop and dist < 8.0:
+		target_spd = minf(target_spd, maxf(dist * 0.45, 0.85))
+	_pilot_speed_mps = move_toward(_pilot_speed_mps, target_spd, 4.2 * dt)
+
+	_pilot_pos.x += sin(_pilot_yaw) * _pilot_speed_mps * dt
+	_pilot_pos.z += -cos(_pilot_yaw) * _pilot_speed_mps * dt
+	_pilot_pos.y = lerpf(_pilot_pos.y, target.y, clampf(dt * 4.5, 0.0, 1.0))
+	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_pilot_bank_rad = lerpf(_pilot_bank_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+
+func _uav_follow_ground_waypoints(pts: Array[Vector3], max_spd: float, turn_rate: float, dt: float) -> bool:
+	if _uav_wp_idx >= pts.size():
+		return true
+	var target := pts[_uav_wp_idx]
+	var dx := target.x - _pilot_pos.x
+	var dz := target.z - _pilot_pos.z
+	var dist := sqrt(dx * dx + dz * dz)
+	var pass_r := 0.9 if _uav_wp_idx == pts.size() - 1 else 1.2
+	if dist < pass_r:
+		_uav_wp_idx += 1
+		if _uav_wp_idx >= pts.size():
+			return true
+		target = pts[_uav_wp_idx]
+		dx = target.x - _pilot_pos.x
+		dz = target.z - _pilot_pos.z
+		dist = sqrt(dx * dx + dz * dz)
+
+	# Cap apron speed near parked UAVs (-96/-116/-136, -296) and brake before corners so R <= 1.8m (zero overshoot!)
+	var leg_spd := max_spd
+	if _pilot_pos.z > -306.0 and _pilot_pos.x < -64.0:
+		leg_spd = minf(leg_spd, UAV01_APRON_TAXI_SPEED_MPS)
+	if _uav_wp_idx < pts.size() - 1 and dist < 6.0:
+		var nxt := pts[_uav_wp_idx + 1]
+		var in_v := Vector2(dx, dz)
+		var out_v := Vector2(nxt.x - target.x, nxt.z - target.z)
+		if in_v.length_squared() > 0.01 and out_v.length_squared() > 0.01:
+			var dot_c := in_v.normalized().dot(out_v.normalized())
+			if dot_c < 0.7:
+				leg_spd = minf(leg_spd, maxf(0.85, dist * 0.35))
+	_uav_steer_ground_toward(target, leg_spd, turn_rate, dt, _uav_wp_idx == pts.size() - 1)
+	return false
+
+
+static func _uav_should_advance_air_wp(pts: Array[Vector3], idx: int, pos: Vector3, pass_rad: float, r_min: float) -> bool:
+	var wp := pts[idx]
+	var dx := wp.x - pos.x
+	var dz := wp.z - pos.z
+	var dist := sqrt(dx * dx + dz * dz)
+	if dist < pass_rad:
+		return true
+	if idx >= pts.size() - 1:
+		if idx > 0:
+			var prev_f := pts[idx - 1]
+			var sf := Vector2(wp.x - prev_f.x, wp.z - prev_f.z)
+			var sfl := sf.length()
+			if sfl > 1.0:
+				var uf := sf / sfl
+				var relf := Vector2(pos.x - wp.x, pos.z - wp.z)
+				if relf.dot(uf) >= 0.0 and dist < 180.0:
+					return true
+		return false
+	var nxt := pts[idx + 1]
+	var out_v := Vector2(nxt.x - wp.x, nxt.z - wp.z)
+	var out_len := out_v.length()
+	if out_len > 1.0:
+		var u_out := out_v / out_len
+		var rel := Vector2(pos.x - wp.x, pos.z - wp.z)
+		if idx == 0:
+			if dist < maxf(pass_rad, r_min * 0.5) or (rel.dot(u_out) >= 0.0 and dist < maxf(r_min * 1.6, 260.0)):
+				return true
+			return false
+		var prev := pts[idx - 1]
+		var in_v := Vector2(wp.x - prev.x, wp.z - prev.z)
+		var in_len := in_v.length()
+		if in_len > 1.0:
+			var u_in := in_v / in_len
+			var turn_ang := acos(clampf(u_in.dot(u_out), -1.0, 1.0))
+			var lead_d := clampf(r_min * 1.12 * tan(minf(turn_ang * 0.5, 1.2)), pass_rad, minf(in_len * 0.45, out_len * 0.45))
+			if dist <= lead_d:
+				return true
+			if rel.dot(u_in) >= 0.0 and dist < maxf(r_min * 1.8, 280.0):
+				return true
+	return false
+
+
+func _step_uav01_taxi_out(dt: float) -> void:
+	_uav_phase_t += dt
+	var atc := _ensure_atc_ref()
+
+	# Sub-stage 0: Roll slowly out of Hangar (-116, -274.5) -> Z=-282.5 corridor (>= 12m clear of UAV-03!) -> UAV Hold-Short (-56, -304.2)
+	if _uav_sub_stage == 0:
+		var done0 := _uav_follow_ground_waypoints(UAV_TAXI_OUT_PRE_HOLD, UAV01_TAXI_SPEED_MPS, UAV01_TAXI_TURN_RATE, dt)
+		if done0:
+			_uav_sub_stage = 1
+			_uav_wp_idx = 0
+			_uav_clearance_retry_t = 0.0
+		return
+
+	# Sub-stage 1: Hold short on UAV apron (-68, -301.5, clear of FuelTanker Z=-307.2 & CASA-212 X=-46) awaiting ATC takeoff clearance
+	if _uav_sub_stage == 1:
+		_pilot_speed_mps = move_toward(_pilot_speed_mps, 0.0, 3.6 * dt)
+		_pilot_pos.x = minf(_pilot_pos.x + sin(_pilot_yaw) * _pilot_speed_mps * dt, -67.0)
+		_pilot_pos.z = lerpf(_pilot_pos.z - cos(_pilot_yaw) * _pilot_speed_mps * dt, -301.5, clampf(dt * 2.5, 0.0, 1.0))
+		_pilot_pitch_rad = lerpf(_pilot_pitch_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+		_pilot_bank_rad = lerpf(_pilot_bank_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+		_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+		_uav01_speed_kmh = _pilot_speed_mps * 3.6
+		_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+		if not _is_west_twy_clear_of_other_aircraft():
+			return
+
+		if atc == null:
+			_uav_has_rwy_lock = true
+			_uav_sub_stage = 2
+			_uav_wp_idx = 0
+			return
+
+		_uav_clearance_retry_t -= dt
+		if _uav_clearance_retry_t <= 0.0:
+			_uav_clearance_retry_t = 1.0
+			if atc.request_takeoff_clearance(UAV01_CALLSIGN):
+				_uav_has_rwy_lock = true
+				_uav_sub_stage = 2
+				_uav_wp_idx = 0
+		return
+
+	# Sub-stage 2: Taxi via West TWY onto RWY 09 & back-taxi West to (-152, -327)
+	if _uav_sub_stage == 2:
+		var done2 := _uav_follow_ground_waypoints(UAV_TAXI_OUT_RWY09, UAV01_TAXI_SPEED_MPS + 0.8, UAV01_TAXI_TURN_RATE, dt)
+		if done2:
+			_uav_sub_stage = 3
+			_uav_rwy_turn_phi = 0.0
+			_uav_rwy_turn_start = _pilot_pos
+			_uav_phase_t = 0.0
+		return
+
+	# Sub-stage 3: Settle heading dead West (3*PI/2) & execute tight R=1.0m 180-deg left pivot onto Eastbound centerline!
+	if _uav_sub_stage == 3:
+		if _uav_rwy_turn_phi <= 0.001 and (_pilot_speed_mps > 0.6 or absf(_angle_diff_rad(_pilot_yaw, 1.5 * PI)) > 0.06):
+			_pilot_speed_mps = move_toward(_pilot_speed_mps, 0.0, 3.8 * dt)
+			var w_err := _angle_diff_rad(_pilot_yaw, 1.5 * PI)
+			_pilot_yaw = wrapf(_pilot_yaw + clampf(w_err, -UAV01_TAXI_TURN_RATE * dt, UAV01_TAXI_TURN_RATE * dt), 0.0, TAU)
+			_pilot_pos.x = maxf(_pilot_pos.x + sin(_pilot_yaw) * _pilot_speed_mps * dt, -153.5)
+			_pilot_pos.z = clampf(lerpf(_pilot_pos.z, UAV01_RWY_Z - UAV01_RWY_TURN_RADIUS_M, clampf(dt * 2.5, 0.0, 1.0)), UAV01_RWY_Z - 1.2, UAV01_RWY_Z + 1.2)
+			_pilot_pos.y = UAV01_RWY_Y
+			_uav_rwy_turn_start = _pilot_pos
+			_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, 0.0, 0.0)
+			_uav01_speed_kmh = _pilot_speed_mps * 3.6
+			_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+			return
+		# CCW left pivot in compass yaw: yaw goes 3*PI/2 -> PI -> PI/2 (decreasing by phi!)
+		_uav_rwy_turn_phi = minf(_uav_rwy_turn_phi + UAV01_TAXI_TURN_RATE * dt, PI)
+		_pilot_yaw = wrapf(1.5 * PI - _uav_rwy_turn_phi, 0.0, TAU)
+		_pilot_pos.x = _uav_rwy_turn_start.x - UAV01_RWY_TURN_RADIUS_M * sin(_uav_rwy_turn_phi)
+		_pilot_pos.z = _uav_rwy_turn_start.z + UAV01_RWY_TURN_RADIUS_M * (1.0 - cos(_uav_rwy_turn_phi))
+		_pilot_pos.y = UAV01_RWY_Y
+		_pilot_speed_mps = UAV01_RWY_TURN_RADIUS_M * UAV01_TAXI_TURN_RATE
+		_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, 0.0, 0.0)
+		_uav01_speed_kmh = _pilot_speed_mps * 3.6
+		_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+		if _uav_rwy_turn_phi >= PI - 0.001:
+			_uav_sub_stage = 4
+			_uav_phase_t = 0.0
+		return
+
+	# Sub-stage 4: Roll smoothly 4m East onto RWY 09 centerline & spool pusher prop
+	_pilot_speed_mps = move_toward(_pilot_speed_mps, 0.0, 3.6 * dt)
+	_pilot_pos.x += sin(_pilot_yaw) * _pilot_speed_mps * dt
+	_pilot_pos.z = lerpf(_pilot_pos.z - cos(_pilot_yaw) * _pilot_speed_mps * dt, UAV01_RWY_Z, clampf(dt * 2.5, 0.0, 1.0))
+	_pilot_pos.y = lerpf(_pilot_pos.y, UAV01_RWY_Y, clampf(dt * 4.0, 0.0, 1.0))
+	var ly_err := _angle_diff_rad(_pilot_yaw, PI * 0.5)
+	_pilot_yaw = wrapf(_pilot_yaw + clampf(ly_err, -UAV01_TAXI_TURN_RATE * dt, UAV01_TAXI_TURN_RATE * dt), 0.0, TAU)
+	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_pilot_bank_rad = lerpf(_pilot_bank_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+	if _uav_phase_t >= 1.2 and absf(ly_err) <= 0.04 and _pilot_speed_mps <= 0.25:
+		_uav01_state = UAVState.RUNWAY_TAKEOFF
+		_uav_phase_t = 0.0
+
+
+func _step_uav01_runway_takeoff(dt: float) -> void:
+	_uav_phase_t += dt
+	# STOL takeoff roll <= 160m: smooth 1.2s spool -> accel ~2.45 m/s^2 -> Vr = 22.0 m/s around X = -30m!
+	var spool := clampf(_uav_phase_t / 1.2, 0.0, 1.0)
+	var thrust_a := 2.45 * lerpf(0.25, 1.0, spool * spool * (3.0 - 2.0 * spool))
+	var drag_a := 0.0006 * _pilot_speed_mps * _pilot_speed_mps
+	_pilot_speed_mps = minf(_pilot_speed_mps + maxf(thrust_a - drag_a, 0.5) * dt, 29.0)
+
+	var y_err := _angle_diff_rad(_pilot_yaw, PI * 0.5)
+	_pilot_yaw = wrapf(_pilot_yaw + clampf(y_err, -1.2 * dt, 1.2 * dt), 0.0, TAU)
+	_pilot_bank_rad = lerpf(_pilot_bank_rad, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+
+	var vy := 0.0
+	if _pilot_speed_mps >= UAV01_VR_MPS:
+		_pilot_pitch_rad = move_toward(_pilot_pitch_rad, deg_to_rad(9.5), deg_to_rad(3.5) * dt)
+		var excess_v := maxf(_pilot_speed_mps - UAV01_VR_MPS, 0.0)
+		var pitch_frac := clampf(_pilot_pitch_rad / deg_to_rad(9.0), 0.0, 1.0)
+		vy = clampf((0.75 + excess_v * 0.70) * pitch_frac, 0.0, UAV01_MAX_CLIMB_AUTO_MPS)
+		_pilot_pos.y += vy * dt
+	else:
+		_pilot_pos.y = UAV01_RWY_Y
+		_pilot_pitch_rad = move_toward(_pilot_pitch_rad, 0.0, deg_to_rad(4.0) * dt)
+
+	var horiz_spd := sqrt(maxf(_pilot_speed_mps * _pilot_speed_mps - vy * vy, 0.0))
+	_pilot_pos.x += sin(_pilot_yaw) * horiz_spd * dt
+	_pilot_pos.z = lerpf(_pilot_pos.z - cos(_pilot_yaw) * horiz_spd * dt, UAV01_RWY_Z, clampf(dt * 3.0, 0.0, 1.0))
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+	if _pilot_pos.y >= 14.0 or _pilot_pos.x >= 140.0:
+		_release_uav_atc_lock()
+		_uav01_state = UAVState.CLIMB_TO_ORBIT
+		_uav_phase_t = 0.0
+
+
+func _step_uav01_climb_to_orbit(dt: float) -> void:
+	_uav_phase_t += dt
+	_pilot_speed_mps = move_toward(_pilot_speed_mps, UAV01_CRUISE_SPEED_MPS, 2.5 * dt)
+
+	# Climb East past island end first, then smoothly join widened patrol ellipse at 164m (climb <= 5.5 m/s)
+	var near_theta := _nearest_orbit_angle(_pilot_pos)
+	var lead_theta := wrapf(near_theta + 0.36, 0.0, TAU)
+	var target_pt := _sample_orbit_pos(lead_theta)
+	if _pilot_pos.y < 52.0 and _pilot_pos.x < 340.0:
+		target_pt = Vector3(360.0, UAV01_ALTITUDE_M, -260.0)
+
+	var desired_yaw := wrapf(atan2(target_pt.x - _pilot_pos.x, -(target_pt.z - _pilot_pos.z)), 0.0, TAU)
+	var turn_res := _uav_coordinated_turn_step(_pilot_yaw, desired_yaw, _pilot_bank_rad, _pilot_speed_mps, UAV01_MAX_BANK_AUTO_RAD, 3.0, dt)
+	_pilot_yaw = turn_res.x
+	_pilot_bank_rad = turn_res.y
+
+	var desired_vy := clampf((target_pt.y - _pilot_pos.y) * 0.25, -4.0, UAV01_MAX_CLIMB_AUTO_MPS)
+	var eff_v := maxf(_pilot_speed_mps, UAV01_MIN_SPEED_MPS)
+	var target_pitch := clampf(asin(clampf(desired_vy / eff_v, -0.20, 0.23)), -UAV01_MAX_PITCH_MANUAL_RAD, UAV01_MAX_PITCH_MANUAL_RAD)
+	_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(1.0 - exp(-4.0 * dt), 0.0, 1.0))
+
+	var vy_act := clampf(sin(_pilot_pitch_rad) * _pilot_speed_mps, -4.5, UAV01_MAX_CLIMB_AUTO_MPS)
+	var horiz_spd := sqrt(maxf(_pilot_speed_mps * _pilot_speed_mps - vy_act * vy_act, 0.0))
+	_pilot_pos.x += sin(_pilot_yaw) * horiz_spd * dt
+	_pilot_pos.z += -cos(_pilot_yaw) * horiz_spd * dt
+	_pilot_pos.y = clampf(_pilot_pos.y + vy_act * dt, UAV01_RWY_Y + 8.0, UAV01_ALTITUDE_M + 8.0)
+
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+	var near_pt := _sample_orbit_pos(near_theta)
+	var dx := near_pt.x - _pilot_pos.x
+	var dz := near_pt.z - _pilot_pos.z
+	if (dx * dx + dz * dz) < 34.0 * 34.0 and absf(_pilot_pos.y - near_pt.y) < 6.0:
+		_uav01_orbit_angle = near_theta
+		_orbit_blend_timer = 0.90
+		_uav01_state = UAVState.AUTO_PATROL
+
+
+func _step_uav01_approach_landing(dt: float) -> void:
+	_uav_phase_t += dt
+	var atc := _ensure_atc_ref()
+
+	# Sub-stage 0: Descend along wide NW vectoring path to RWY 09 Final entry (-1560, 94, -326) Eastbound
+	if _uav_sub_stage == 0:
+		var leg_spd := 22.5 if _uav_wp_idx >= UAV_APPROACH_VECTOR_PTS.size() - 3 else UAV01_CRUISE_SPEED_MPS
+		_pilot_speed_mps = move_toward(_pilot_speed_mps, leg_spd, 3.2 * dt)
+		var target := UAV_APPROACH_VECTOR_PTS[_uav_wp_idx]
+		var r_min := (_pilot_speed_mps * _pilot_speed_mps) / (9.81 * tan(UAV01_MAX_BANK_AUTO_RAD))
+		var pass_r := 85.0 if _uav_wp_idx < UAV_APPROACH_VECTOR_PTS.size() - 1 else 65.0
+		if _uav_should_advance_air_wp(UAV_APPROACH_VECTOR_PTS, _uav_wp_idx, _pilot_pos, pass_r, r_min):
+			_uav_wp_idx += 1
+			if _uav_wp_idx >= UAV_APPROACH_VECTOR_PTS.size():
+				# Request ATC RWY 09 landing clearance ONLY when turning onto Final Eastbound (X ~ -1560)!
+				if atc == null or atc.request_landing_clearance(UAV01_CALLSIGN):
+					_uav_has_rwy_lock = true
+					_uav_sub_stage = 2
+					if atc != null:
+						atc.set_aircraft_landing_state(UAV01_AIRCRAFT_ID, true, false)
+				else:
+					_uav_sub_stage = 1
+					_uav_clearance_retry_t = 0.0
+				return
+			target = UAV_APPROACH_VECTOR_PTS[_uav_wp_idx]
+		var dx := target.x - _pilot_pos.x
+		var dz := target.z - _pilot_pos.z
+
+		var desired_yaw := wrapf(atan2(dx, -dz), 0.0, TAU)
+		var turn_res := _uav_coordinated_turn_step(_pilot_yaw, desired_yaw, _pilot_bank_rad, _pilot_speed_mps, UAV01_MAX_BANK_AUTO_RAD, 3.0, dt)
+		_pilot_yaw = turn_res.x
+		_pilot_bank_rad = turn_res.y
+
+		var desired_vy := clampf((target.y - _pilot_pos.y) * 0.22, -4.5, UAV01_MAX_CLIMB_AUTO_MPS)
+		var eff_v := maxf(_pilot_speed_mps, UAV01_MIN_SPEED_MPS)
+		var target_pitch := clampf(asin(clampf(desired_vy / eff_v, -0.20, 0.20)), -UAV01_MAX_PITCH_MANUAL_RAD, UAV01_MAX_PITCH_MANUAL_RAD)
+		_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(dt * 3.0, 0.0, 1.0))
+
+		var vy_act := clampf(sin(_pilot_pitch_rad) * _pilot_speed_mps, -4.8, UAV01_MAX_CLIMB_AUTO_MPS)
+		var h_spd := sqrt(maxf(_pilot_speed_mps * _pilot_speed_mps - vy_act * vy_act, 0.0))
+		_pilot_pos.x += sin(_pilot_yaw) * h_spd * dt
+		_pilot_pos.z += -cos(_pilot_yaw) * h_spd * dt
+		_pilot_pos.y = clampf(_pilot_pos.y + vy_act * dt, 60.0, UAV01_MAX_ALT_M)
+		_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+		_uav01_speed_kmh = _pilot_speed_mps * 3.6
+		_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+		return
+
+	# Sub-stage 1: Holding circle NW of RWY 09 (-1580, 112, -570, R=230m) while RWY 09 is occupied (never hogs lock!)
+	if _uav_sub_stage == 1:
+		_pilot_speed_mps = move_toward(_pilot_speed_mps, 25.0, 3.0 * dt)
+		var near_a := atan2(-(_pilot_pos.z - UAV01_HOLD_CENTER.z), _pilot_pos.x - UAV01_HOLD_CENTER.x)
+		var lead_a := wrapf(near_a + 0.45, 0.0, TAU)
+		var hx := UAV01_HOLD_CENTER.x + cos(lead_a) * UAV01_HOLD_RADIUS
+		var hz := UAV01_HOLD_CENTER.z - sin(lead_a) * UAV01_HOLD_RADIUS
+		var desired_yaw := wrapf(atan2(hx - _pilot_pos.x, -(hz - _pilot_pos.z)), 0.0, TAU)
+		var turn_res := _uav_coordinated_turn_step(_pilot_yaw, desired_yaw, _pilot_bank_rad, _pilot_speed_mps, UAV01_MAX_BANK_AUTO_RAD, 3.0, dt)
+		_pilot_yaw = turn_res.x
+		_pilot_bank_rad = turn_res.y
+
+		var desired_vy := clampf((UAV01_HOLD_CENTER.y - _pilot_pos.y) * 0.22, -4.0, 4.5)
+		var target_pitch := clampf(asin(clampf(desired_vy / maxf(_pilot_speed_mps, 16.0), -0.18, 0.18)), -UAV01_MAX_PITCH_MANUAL_RAD, UAV01_MAX_PITCH_MANUAL_RAD)
+		_pilot_pitch_rad = lerpf(_pilot_pitch_rad, target_pitch, clampf(dt * 3.0, 0.0, 1.0))
+
+		var vy_act := clampf(sin(_pilot_pitch_rad) * _pilot_speed_mps, -4.5, 4.8)
+		var h_spd := sqrt(maxf(_pilot_speed_mps * _pilot_speed_mps - vy_act * vy_act, 0.0))
+		_pilot_pos.x += sin(_pilot_yaw) * h_spd * dt
+		_pilot_pos.z += -cos(_pilot_yaw) * h_spd * dt
+		_pilot_pos.y = clampf(_pilot_pos.y + vy_act * dt, 85.0, UAV01_MAX_ALT_M)
+		_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+		_uav01_speed_kmh = _pilot_speed_mps * 3.6
+		_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+		# Leave hold only when RWY 09 is free on West/SW arc -> descends cleanly onto (-1560, 94, -326) Eastbound!
+		if _pilot_pos.x <= -1620.0 and _pilot_pos.z >= -680.0:
+			_uav_clearance_retry_t -= dt
+			if _uav_clearance_retry_t <= 0.0:
+				_uav_clearance_retry_t = 1.0
+				if atc == null or not atc.is_runway_busy():
+					_uav_sub_stage = 0
+					_uav_wp_idx = 2
+		return
+
+	# Sub-stage 2: Committed RWY 09 Final Approach on 3.60 deg glideslope + continuous exponential flare!
+	var rem_x := UAV01_TOUCHDOWN_AIM_X - _pilot_pos.x
+	var h_agl := maxf(_pilot_pos.y - UAV01_RWY_Y, 0.0)
+	var in_flare := (h_agl <= UAV01_FLARE_START_AGL_M and _pilot_pos.x >= -280.0)
+
+	var app_t := clampf((_pilot_pos.x - (-1560.0)) / (UAV01_TOUCHDOWN_AIM_X - (-1560.0)), 0.0, 1.0)
+	var target_spd := lerpf(26.5, 20.0, app_t)
+	if in_flare:
+		var flare_u := clampf(1.0 - (h_agl / UAV01_FLARE_START_AGL_M), 0.0, 1.0)
+		target_spd = lerpf(20.0, 17.5, flare_u)
+	_pilot_speed_mps = move_toward(_pilot_speed_mps, target_spd, 3.2 * dt)
+
+	# True heading localizer alignment onto RWY 09 centerline (Z = -326.0, Eastbound yaw = PI/2)
+	var z_err := UAV01_RWY_Z - _pilot_pos.z
+	var look_x := clampf(absf(z_err) * 3.4, 140.0, 360.0)
+	var loc_yaw := wrapf(atan2(look_x, -z_err), 0.0, TAU)
+	var loc_diff := clampf(_angle_diff_rad(PI * 0.5, loc_yaw), -deg_to_rad(20.0), deg_to_rad(20.0))
+	var desired_yaw := wrapf(PI * 0.5 + loc_diff, 0.0, TAU)
+	if h_agl < 10.0:
+		_pilot_bank_rad = lerpf(_pilot_bank_rad, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+		var r_err := _angle_diff_rad(_pilot_yaw, desired_yaw)
+		_pilot_yaw = wrapf(_pilot_yaw + clampf(r_err, -0.25 * dt, 0.25 * dt), 0.0, TAU)
+	else:
+		var turn_res := _uav_coordinated_turn_step(_pilot_yaw, desired_yaw, _pilot_bank_rad, _pilot_speed_mps, deg_to_rad(14.0), 3.2, dt)
+		_pilot_yaw = turn_res.x
+		_pilot_bank_rad = turn_res.y
+
+	var glide_y := UAV01_RWY_Y + maxf(rem_x, 0.0) * UAV01_GLIDE_SLOPE_TAN
+	var vy_glide := -_pilot_speed_mps * UAV01_GLIDE_SLOPE_TAN
+	var vy_cmd := clampf(vy_glide + (glide_y - _pilot_pos.y) * 0.42, -3.6, 0.4)
+	if in_flare:
+		var flare_u := clampf(1.0 - (h_agl / UAV01_FLARE_START_AGL_M), 0.0, 1.0)
+		var vy_exp := -clampf(h_agl * 0.55 + 0.45, 0.45, 2.6)
+		vy_cmd = maxf(vy_cmd, vy_exp)
+		var flare_pitch := lerpf(deg_to_rad(1.5), deg_to_rad(5.6), flare_u * flare_u * (3.0 - 2.0 * flare_u))
+		_pilot_pitch_rad = lerpf(_pilot_pitch_rad, flare_pitch, clampf(dt * 3.8, 0.0, 1.0))
+	else:
+		var app_pitch := deg_to_rad(1.2) + clampf((glide_y - _pilot_pos.y) * 0.004, -deg_to_rad(2.5), deg_to_rad(2.5))
+		_pilot_pitch_rad = lerpf(_pilot_pitch_rad, app_pitch, clampf(dt * 2.5, 0.0, 1.0))
+
+	var h_spd := sqrt(maxf(_pilot_speed_mps * _pilot_speed_mps - vy_cmd * vy_cmd, 0.0))
+	_pilot_pos.x += sin(_pilot_yaw) * h_spd * dt
+	_pilot_pos.z += -cos(_pilot_yaw) * h_spd * dt
+	_pilot_pos.y = maxf(_pilot_pos.y + vy_cmd * dt, UAV01_RWY_Y)
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+	if _pilot_pos.y <= UAV01_RWY_Y + 0.015 and _pilot_pos.x >= -170.0:
+		_pilot_pos.y = UAV01_RWY_Y
+		_uav_touchdown_pitch_rad = maxf(_pilot_pitch_rad, deg_to_rad(5.0))
+		_uav01_state = UAVState.LANDING_ROLLOUT
+		_uav_phase_t = 0.0
+		if atc != null:
+			atc.set_aircraft_landing_state(UAV01_AIRCRAFT_ID, false, false)
+
+
+func _step_uav01_landing_rollout(dt: float) -> void:
+	_uav_phase_t += dt
+	# Smooth nosewheel derotation over 1.5s + realistic braking ~3.2 m/s^2
+	var derot_u := clampf(_uav_phase_t / 1.5, 0.0, 1.0)
+	_pilot_pitch_rad = lerpf(_uav_touchdown_pitch_rad, 0.0, derot_u * derot_u * (3.0 - 2.0 * derot_u))
+	_pilot_speed_mps = move_toward(_pilot_speed_mps, 0.0, 3.2 * dt)
+	_pilot_bank_rad = lerpf(_pilot_bank_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+
+	var z_err := UAV01_RWY_Z - _pilot_pos.z
+	var steer_yaw := wrapf(PI * 0.5 + clampf(_angle_diff_rad(PI * 0.5, atan2(26.0, -z_err)), -0.18, 0.18), 0.0, TAU)
+	var y_err := _angle_diff_rad(_pilot_yaw, steer_yaw)
+	_pilot_yaw = wrapf(_pilot_yaw + clampf(y_err, -UAV01_TAXI_TURN_RATE * dt, UAV01_TAXI_TURN_RATE * dt), 0.0, TAU)
+	_pilot_pos.x += sin(_pilot_yaw) * _pilot_speed_mps * dt
+	_pilot_pos.z += -cos(_pilot_yaw) * _pilot_speed_mps * dt
+	_pilot_pos.y = UAV01_RWY_Y
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, _pilot_pitch_rad, _pilot_bank_rad)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+
+	# Slow to taxi speed near West Taxiway (-46) -> vacate directly if West of -43, else smooth runway backtrack!
+	if _pilot_speed_mps <= 2.2 or (_pilot_pos.x >= -48.0 and _pilot_pos.x <= -43.0 and _pilot_speed_mps <= 4.5):
+		if _pilot_pos.x > -42.0:
+			_start_uav01_taxi_in(0, 0) # Backtrack turnaround on RWY 09 -> West TWY
+		else:
+			_start_uav01_taxi_in(2, 0) # Roll forward to West TWY (-46, -326) and exit South!
+
+
+func _step_uav01_taxi_in(dt: float) -> void:
+	_uav_phase_t += dt
+	# Release ATC Runway 09/27 lock immediately upon vacating South onto West Taxiway (Z >= -314.0)!
+	if _uav_has_rwy_lock and _pilot_pos.z >= -314.0:
+		_release_uav_atc_lock()
+
+	# Sub-stage 0: Smooth tight R=1.0m 180-deg differential-brake turnaround if rolled East of West Taxiway (-46)
+	if _uav_sub_stage == 0:
+		if _uav_rwy_turn_phi <= 0.001 and (_pilot_speed_mps > 0.6 or absf(_angle_diff_rad(_pilot_yaw, PI * 0.5)) > 0.08):
+			_pilot_speed_mps = move_toward(_pilot_speed_mps, 0.0, 3.8 * dt)
+			var e_err := _angle_diff_rad(_pilot_yaw, PI * 0.5)
+			_pilot_yaw = wrapf(_pilot_yaw + clampf(e_err, -UAV01_TAXI_TURN_RATE * dt, UAV01_TAXI_TURN_RATE * dt), 0.0, TAU)
+			_pilot_pos.x += sin(_pilot_yaw) * _pilot_speed_mps * dt
+			_pilot_pos.z = clampf(lerpf(_pilot_pos.z, UAV01_RWY_Z + UAV01_RWY_TURN_RADIUS_M, clampf(dt * 2.5, 0.0, 1.0)), UAV01_RWY_Z - 1.2, UAV01_RWY_Z + 1.2)
+			_pilot_pos.y = UAV01_RWY_Y
+			_uav_rwy_turn_start = _pilot_pos
+			_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, 0.0, 0.0)
+			_uav01_speed_kmh = _pilot_speed_mps * 3.6
+			_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+			return
+		# CCW left pivot in compass yaw: PI/2 -> 0 -> 3*PI/2 (decreasing by phi!)
+		_uav_rwy_turn_phi = minf(_uav_rwy_turn_phi + UAV01_TAXI_TURN_RATE * dt, PI)
+		_pilot_yaw = wrapf(PI * 0.5 - _uav_rwy_turn_phi, 0.0, TAU)
+		_pilot_pos.x = _uav_rwy_turn_start.x + UAV01_RWY_TURN_RADIUS_M * sin(_uav_rwy_turn_phi)
+		_pilot_pos.z = _uav_rwy_turn_start.z - UAV01_RWY_TURN_RADIUS_M * (1.0 - cos(_uav_rwy_turn_phi))
+		_pilot_pos.y = UAV01_RWY_Y
+		_pilot_speed_mps = UAV01_RWY_TURN_RADIUS_M * UAV01_TAXI_TURN_RATE
+		_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, 0.0, 0.0)
+		_uav01_speed_kmh = _pilot_speed_mps * 3.6
+		_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+		if _uav_rwy_turn_phi >= PI - 0.001:
+			_uav_sub_stage = 1
+		return
+
+	# Sub-stage 1: Backtrack West along RWY 09 centerline to West Taxiway (-46, -326)
+	if _uav_sub_stage == 1:
+		var exit_pt := Vector3(-44.0, UAV01_RWY_Y, UAV01_RWY_Z)
+		var dx := exit_pt.x - _pilot_pos.x
+		var dz := exit_pt.z - _pilot_pos.z
+		if sqrt(dx * dx + dz * dz) < 2.2 or _pilot_pos.x <= -45.0:
+			_uav_sub_stage = 2
+			_uav_wp_idx = 1
+			return
+		_uav_steer_ground_toward(exit_pt, UAV01_TAXI_SPEED_MPS, UAV01_TAXI_TURN_RATE, dt, false)
+		return
+
+	# Sub-stage 2: Taxi along West TWY -> UAV taxi strip -> Hangar entrance (-116, -285.5)
+	if _uav_sub_stage == 2:
+		var done2 := _uav_follow_ground_waypoints(UAV_TAXI_IN_PTS, UAV01_TAXI_SPEED_MPS, UAV01_TAXI_TURN_RATE, dt)
+		if done2:
+			_uav_sub_stage = 3
+			_uav_phase_t = 0.0
+		return
+
+	# Sub-stage 3: Align facing North (yaw = 0.0) outside Hangar portal before straight reverse tow-in
+	if _uav_sub_stage == 3:
+		_pilot_speed_mps = move_toward(_pilot_speed_mps, 0.0, 3.6 * dt)
+		var y_err := _angle_diff_rad(_pilot_yaw, 0.0)
+		_pilot_yaw = wrapf(_pilot_yaw + clampf(y_err, -UAV01_TAXI_TURN_RATE * dt, UAV01_TAXI_TURN_RATE * dt), 0.0, TAU)
+		_pilot_pos.x = lerpf(_pilot_pos.x, UAV01_HANGAR_POS.x, clampf(dt * 2.5, 0.0, 1.0))
+		_pilot_pos.y = GROUND_Y
+		_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, 0.0, 0.0)
+		_uav01_speed_kmh = 0.0
+		_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
+		if absf(y_err) <= 0.03 and _pilot_speed_mps <= 0.15:
+			_pilot_yaw = 0.0
+			_uav_sub_stage = 4
+			_uav_phase_t = 0.0
+		return
+
+	# Sub-stage 4: Straight reverse tow-in South into UAV Maintenance Hangar (-116, 2.52, -274.5) facing North!
+	var rem_z := UAV01_HANGAR_POS.z - _pilot_pos.z
+	var tow_spd := clampf(rem_z * 0.55, 1.0, 2.4)
+	_pilot_speed_mps = move_toward(_pilot_speed_mps, tow_spd, 3.0 * dt)
+	_pilot_pos.x = lerpf(_pilot_pos.x, UAV01_HANGAR_POS.x, clampf(dt * 4.0, 0.0, 1.0))
+	_pilot_pos.z = move_toward(_pilot_pos.z, UAV01_HANGAR_POS.z, _pilot_speed_mps * dt)
+	_pilot_pos.y = GROUND_Y
+	_pilot_yaw = 0.0
+	_apply_uav01_airframe_pose(_pilot_pos, _pilot_yaw, 0.0, 0.0)
+	_uav01_speed_kmh = _pilot_speed_mps * 3.6
+	_uav01_heading_deg = 0.0
+	if absf(_pilot_pos.z - UAV01_HANGAR_POS.z) <= 0.06:
+		_release_uav_atc_lock()
+		_uav01_state = UAVState.STANDBY
+		_reset_wingtip_trails()
 
 
 func _consume_pilot_look_input(dt: float) -> void:
@@ -1302,7 +2070,8 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 				_uav01_state = UAVState.MANUAL_PILOT
 				_step_uav01_manual_pilot(dt)
 	else:
-		var in_cine_uav := (_game_state != null and bool(_game_state.get("cinematic_playing")) and _post_manual_patrol_timer > 0.0)
+		var cine_active := (_game_state != null and bool(_game_state.get("cinematic_playing")))
+		var in_cine_uav := (cine_active and _post_manual_patrol_timer > 0.0)
 		if force_snap and not in_cine_uav:
 			_post_manual_patrol_timer = 0.0
 		elif _post_manual_patrol_timer > 0.0:
@@ -1311,7 +2080,9 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 		var grounded := _is_uav01_grounded_condition()
 		var want_patrol := (not grounded) and (_is_uav01_patrol_hour(cur_hour) or (_post_manual_patrol_timer > 0.0))
 		if force_snap:
+			_release_uav_atc_lock()
 			if want_patrol:
+				# CRITICAL: Intro Act 5B & direct load jump straight into AUTO_PATROL (Y > 14m)!
 				_uav01_state = UAVState.AUTO_PATROL
 				_orbit_blend_timer = 0.0
 				_reset_wingtip_trails()
@@ -1320,34 +2091,112 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 				_uav01_state = UAVState.STANDBY
 				_reset_wingtip_trails()
 		else:
-			if grounded:
+			if cine_active and not in_cine_uav:
+				# Cinematic playing outside Act 5B -> keep UAV-01 parked cleanly in Hangar
 				if _uav01_state != UAVState.STANDBY:
+					_release_uav_atc_lock()
 					_uav01_state = UAVState.STANDBY
 					_reset_wingtip_trails()
-			elif _uav01_state == UAVState.RETURN_TO_ORBIT:
-				_step_uav01_return_to_orbit(dt)
 			elif want_patrol:
-				if _uav01_state == UAVState.STANDBY:
-					_uav01_state = UAVState.AUTO_PATROL
-					_orbit_blend_timer = 0.0
-					_reset_wingtip_trails()
-					_step_uav01_auto_patrol(0.0, true)
-				else:
-					_step_uav01_auto_patrol(dt, false)
+				match _uav01_state:
+					UAVState.STANDBY:
+						_start_uav01_taxi_out()
+						_step_uav01_taxi_out(dt)
+					UAVState.TAXI_OUT:
+						_step_uav01_taxi_out(dt)
+					UAVState.RUNWAY_TAKEOFF:
+						_step_uav01_runway_takeoff(dt)
+					UAVState.CLIMB_TO_ORBIT:
+						_step_uav01_climb_to_orbit(dt)
+					UAVState.RETURN_TO_ORBIT:
+						_step_uav01_return_to_orbit(dt)
+					UAVState.AUTO_PATROL:
+						_step_uav01_auto_patrol(dt, false)
+					UAVState.APPROACH_LANDING:
+						# Storm cleared or new patrol shift started while still airborne -> rejoin patrol!
+						_release_uav_atc_lock()
+						_uav01_state = UAVState.CLIMB_TO_ORBIT
+						_step_uav01_climb_to_orbit(dt)
+					UAVState.LANDING_ROLLOUT:
+						_step_uav01_landing_rollout(dt)
+					UAVState.TAXI_IN:
+						_step_uav01_taxi_in(dt)
 			else:
-				if _uav01_state != UAVState.STANDBY:
-					_uav01_state = UAVState.STANDBY
-					_reset_wingtip_trails()
+				# Shift ended or storm hold -> recover via real approach, landing rollout & taxi back to Hangar!
+				match _uav01_state:
+					UAVState.STANDBY:
+						pass
+					UAVState.AUTO_PATROL, UAVState.CLIMB_TO_ORBIT, UAVState.RETURN_TO_ORBIT:
+						_start_uav01_approach_landing()
+						_step_uav01_approach_landing(dt)
+					UAVState.APPROACH_LANDING:
+						_step_uav01_approach_landing(dt)
+					UAVState.LANDING_ROLLOUT:
+						_step_uav01_landing_rollout(dt)
+					UAVState.TAXI_IN:
+						_step_uav01_taxi_in(dt)
+					UAVState.TAXI_OUT:
+						if _uav_sub_stage == 0 and _pilot_pos.z > -290.0:
+							# Still on South Hangar apron -> reverse straight back along Z=-285.5 to Hangar (never clip UAV-02/03!)
+							_release_uav_atc_lock()
+							_start_uav01_taxi_in(2, 5)
+							_step_uav01_taxi_in(dt)
+						elif _uav_sub_stage <= 1:
+							_release_uav_atc_lock()
+							_start_uav01_taxi_in(2, 3) # Return along UAV taxi strip straight to Hangar!
+							_step_uav01_taxi_in(dt)
+						elif _uav_sub_stage == 2 and _pilot_pos.z >= -314.0:
+							# Still South of RWY 09 on West TWY -> release ATC lock & turn West off West TWY (never drive onto RWY 09!)
+							_release_uav_atc_lock()
+							_start_uav01_taxi_in(2, 2)
+							_step_uav01_taxi_in(dt)
+						else:
+							# Already on RWY 09 -> vacate cleanly via West TWY to Hangar (holding ATC lock until Z >= -314)
+							_start_uav01_taxi_in(2 if _pilot_pos.x <= -42.0 else 0, 0)
+							_step_uav01_taxi_in(dt)
+					UAVState.RUNWAY_TAKEOFF:
+						if _pilot_pos.y > UAV01_RWY_Y + 2.0:
+							_release_uav_atc_lock()
+							_start_uav01_approach_landing()
+							_step_uav01_approach_landing(dt)
+						else:
+							_uav_touchdown_pitch_rad = _pilot_pitch_rad
+							_uav01_state = UAVState.LANDING_ROLLOUT
+							_uav_phase_t = 0.0
+							_step_uav01_landing_rollout(dt)
 
-	var airborne := (_uav01_state != UAVState.STANDBY)
-	_uav01_active = airborne
+	# Periodically refresh active ATC runway lock while genuinely progressing on/approaching RWY 09
+	if _uav_has_rwy_lock:
+		_uav_lock_refresh_accum += dt
+		if _uav_lock_refresh_accum >= 0.5:
+			_uav_lock_refresh_accum = 0.0
+			var atc_r := _ensure_atc_ref()
+			if atc_r != null:
+				var prog := (
+					_uav01_state == UAVState.RUNWAY_TAKEOFF
+					or (_uav01_state == UAVState.APPROACH_LANDING and _uav_sub_stage == 2)
+					or _uav01_state == UAVState.LANDING_ROLLOUT
+					or (_uav01_state == UAVState.TAXI_OUT and ((_uav_sub_stage == 2 and _pilot_speed_mps > 0.3) or _uav_sub_stage == 3 or (_uav_sub_stage == 4 and _uav_phase_t < 4.0)))
+					or (_uav01_state == UAVState.TAXI_IN and (_uav_sub_stage == 0 or _pilot_speed_mps > 0.3))
+				)
+				if prog:
+					atc_r.refresh_runway_lock(UAV01_CALLSIGN)
 
-	if airborne:
-		_uav01_battery_pct = maxf(12.0, _uav01_battery_pct - dt * 0.025)
+	var active_now := (_uav01_state != UAVState.STANDBY)
+	var airborne := _is_uav_airborne_state()
+	_uav01_active = active_now
 
-		# Clearly spinning rear 3-blade pusher propeller (RPM scales with airspeed!)
+	if active_now:
+		if airborne:
+			_uav01_battery_pct = maxf(12.0, _uav01_battery_pct - dt * 0.025)
+
+		# Clearly spinning rear 3-blade pusher propeller (smooth idle-to-cruise RPM!)
 		if _uav01_prop_pivot != null:
-			var prop_rate := lerpf(42.0, 74.0, clampf((_pilot_speed_mps - UAV01_MIN_SPEED_MPS) / (UAV01_MAX_SPEED_MPS - UAV01_MIN_SPEED_MPS), 0.0, 1.0))
+			var prop_rate := (
+				lerpf(42.0, 74.0, clampf((_pilot_speed_mps - UAV01_MIN_SPEED_MPS) / (UAV01_MAX_SPEED_MPS - UAV01_MIN_SPEED_MPS), 0.0, 1.0))
+				if airborne
+				else lerpf(16.0, 38.0, clampf(_pilot_speed_mps / UAV01_VR_MPS, 0.0, 1.0))
+			)
 			_uav01_prop_pivot.rotation.z = wrapf(_uav01_prop_pivot.rotation.z + dt * prop_rate, 0.0, TAU)
 
 		# Stronger emissive wingtip nav lights (red port, green starboard) + white tail/dorsal double-strobe (0 dynamic lights!)
@@ -1360,20 +2209,22 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 			_m_uav_nav_shader.set_shader_parameter("u_energy", nav_energy)
 			_m_uav_nav_shader.set_shader_parameter("u_strobe", 2.8 if strobe_on else 0.08)
 
-		# Wingtip white contrail / vortex ribbon trails (1 DC, 0 dynamic lights!)
-		_update_wingtip_trails(dt, true, cur_night)
+		# Wingtip white contrail / vortex ribbon trails ONLY when truly airborne above 8m AGL!
+		_update_wingtip_trails(dt, airborne and _pilot_pos.y > GROUND_Y + 8.0 and _pilot_speed_mps > 16.0, cur_night)
 
 		# Update live pilot cameras (TPP chase + belly EO/IR gimbal)
 		_update_uav_pilot_cameras(dt, force_snap)
 
-		# Wall-screen Live EO/IR camera transform (mirrors pilot EO/IR gimbal while piloting, island overview otherwise)
+		# Wall-screen Live EO/IR camera transform (mirrors pilot EO/IR gimbal while piloting, island overview airborne, apron overview while taxiing)
 		if _pilot_session_active and _uav_eoir_cam != null:
 			_uav01_live_cam_xform = _uav_eoir_cam.global_transform if _uav_eoir_cam.is_inside_tree() else _uav_eoir_cam.transform
-		else:
+		elif airborne:
 			var world_uav_xf := _uav01_root.global_transform if _uav01_root.is_inside_tree() else _uav01_root.transform
 			var turret_world := world_uav_xf * Vector3(0.0, 0.52, 1.78)
 			var cam_world_pos := turret_world + Vector3(0.0, -0.46, 0.0)
 			_uav01_live_cam_xform = Transform3D(Basis.IDENTITY, cam_world_pos).looking_at(UAV01_LOOK_TARGET, Vector3.UP)
+		else:
+			_uav01_live_cam_xform = Transform3D(Basis.IDENTITY, UAV_APRON_CAM_POS).looking_at(UAV_APRON_CAM_TARGET, Vector3.UP)
 		if _uav01_camera != null and _uav01_camera.is_inside_tree():
 			_uav01_camera.global_transform = _uav01_live_cam_xform
 
@@ -1386,7 +2237,7 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 				if _uav01_audio.playing:
 					_uav01_audio.stop()
 			else:
-				_uav01_audio.pitch_scale = lerpf(0.86, 1.24, clampf((_pilot_speed_mps - UAV01_MIN_SPEED_MPS) / (UAV01_MAX_SPEED_MPS - UAV01_MIN_SPEED_MPS), 0.0, 1.0))
+				_uav01_audio.pitch_scale = lerpf(0.76, 1.24, clampf(_pilot_speed_mps / UAV01_MAX_SPEED_MPS, 0.0, 1.0))
 				if not _uav01_audio.playing:
 					_uav01_audio.play()
 	else:
