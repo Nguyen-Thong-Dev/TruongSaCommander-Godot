@@ -349,6 +349,17 @@ func _build_zone_a_piers_and_gates() -> void:
 	for ix in [168, 182, 196, 236]:
 		WorldBuilderUtils.add_box(self, Vector3(float(ix), 1.5, 6.26), Vector3(1.1, 1.8, 0.55), m_rubber, false, false)
 
+	# Tier B Unified Marine Pier Lamps (6.5m steel mast + concrete plinth + dark fixture hood -> folds into IslandMergedMajorBatches = +0 DC!)
+	var add_marine_pier_lamp := func(lx: float, lz: float) -> void:
+		WorldBuilderUtils.add_box(self, Vector3(lx, py + 0.15, lz), Vector3(0.42, 0.30, 0.42), m_dark, false, false)
+		WorldBuilderUtils.add_cylinder(self, Vector3(lx, py + 3.22, lz), 0.08, 0.14, 6.20, m_steel, false, false, 8)
+		WorldBuilderUtils.add_box(self, Vector3(lx, py + 6.46, lz), Vector3(0.96, 0.14, 0.52), m_dark, false, false)
+		bulb_xforms.append(Transform3D(Basis.IDENTITY, Vector3(lx, py + 6.32, lz)))
+
+	# Main Pier 1 & Extended Naval Spine North curb (7 lamps migrated from IslandStreetLife + 4 Spine lamps = 100% uniform marine lamps!)
+	for lx: float in [34.0, 64.0, 94.0, 120.0, 139.0, 153.0, 167.0, 181.0, 195.0, 223.0, 237.0]:
+		add_marine_pier_lamp.call(lx, -9.2)
+
 	# Finger Pier 2 (x=142..158, z=6..100) — exact bollard Z matching HQ-377 mooring lines (26, 47.5, 56.5, 78)!
 	var fp2_zs: Array[float] = [16.0, 26.0, 36.5, 47.5, 56.5, 67.5, 78.0, 88.5, 97.0]
 	for fz in fp2_zs:
@@ -358,8 +369,7 @@ func _build_zone_a_piers_and_gates() -> void:
 		WorldBuilderUtils.add_box(self, Vector3(141.74, 1.5, float(fz)), Vector3(0.55, 1.8, 1.1), m_rubber, false, false)
 		WorldBuilderUtils.add_box(self, Vector3(158.26, 1.5, float(fz)), Vector3(0.55, 1.8, 1.1), m_rubber, false, false)
 	for fz in [22.0, 48.0, 74.0, 94.0]:
-		WorldBuilderUtils.add_cylinder(self, Vector3(150.0, py + 3.1, fz), 0.08, 0.14, 6.2, m_steel, false, false, 8)
-		bulb_xforms.append(Transform3D(Basis.IDENTITY, Vector3(150.0, py + 6.22, fz)))
+		add_marine_pier_lamp.call(150.0, fz)
 	for fz in [32.0, 62.0, 84.0]:
 		WorldBuilderUtils.add_box(self, Vector3(150.0, py + 0.72, fz), Vector3(1.10, 1.44, 0.76), m_dark, false, false)
 
@@ -372,8 +382,7 @@ func _build_zone_a_piers_and_gates() -> void:
 		WorldBuilderUtils.add_box(self, Vector3(209.74, 1.5, float(fz)), Vector3(0.55, 1.8, 1.1), m_rubber, false, false)
 		WorldBuilderUtils.add_box(self, Vector3(226.26, 1.5, float(fz)), Vector3(0.55, 1.8, 1.1), m_rubber, false, false)
 	for fz in [22.0, 48.0, 74.0, 100.0]:
-		WorldBuilderUtils.add_cylinder(self, Vector3(218.0, py + 3.1, fz), 0.08, 0.14, 6.2, m_steel, false, false, 8)
-		bulb_xforms.append(Transform3D(Basis.IDENTITY, Vector3(218.0, py + 6.22, fz)))
+		add_marine_pier_lamp.call(218.0, fz)
 	for fz in [32.0, 64.0, 90.0]:
 		WorldBuilderUtils.add_box(self, Vector3(218.0, py + 0.72, fz), Vector3(1.10, 1.44, 0.76), m_dark, false, false)
 
@@ -381,12 +390,8 @@ func _build_zone_a_piers_and_gates() -> void:
 	for ix in [258, 270, 282, 292, 316, 328, 340]:
 		bol_xforms.append(Transform3D(Basis.IDENTITY, Vector3(float(ix), py + 0.36, 13.1)))
 		WorldBuilderUtils.add_box(self, Vector3(float(ix), 1.5, 14.26), Vector3(1.1, 1.8, 0.55), m_rubber, false, false)
-	for lx in [139.0, 167.0, 195.0, 237.0]:
-		WorldBuilderUtils.add_cylinder(self, Vector3(lx, py + 3.1, -9.2), 0.08, 0.14, 6.2, m_steel, false, false, 8)
-		bulb_xforms.append(Transform3D(Basis.IDENTITY, Vector3(lx, py + 6.22, -9.2)))
 	for lx in [260.0, 320.0, 344.0]:
-		WorldBuilderUtils.add_cylinder(self, Vector3(lx, py + 3.1, -13.1), 0.08, 0.14, 6.2, m_steel, false, false, 8)
-		bulb_xforms.append(Transform3D(Basis.IDENTITY, Vector3(lx, py + 6.22, -13.1)))
+		add_marine_pier_lamp.call(lx, -13.1)
 
 	var bol_mesh := CylinderMesh.new()
 	bol_mesh.top_radius = 0.25
@@ -396,12 +401,12 @@ func _build_zone_a_piers_and_gates() -> void:
 	bol_mesh.material = m_yellow
 	WorldBuilderUtils.create_multimesh(self, "NavalPierBollardsMM", bol_mesh, bol_xforms, false, 380.0)
 
-	# Night-synced Pier Floodlight Bulbs (1 MultiMesh = 1 DC, 0 Dynamic Lights!)
+	# Night-synced Tier B Pier Floodlight Bulbs — Bright White Marine LED 4500K (1 MultiMesh = 1 DC, 0 Dynamic Lights!)
 	_pier_lamp_bulb_mat = StandardMaterial3D.new()
-	_pier_lamp_bulb_mat.albedo_color = Color(1.0, 0.94, 0.80)
-	_pier_lamp_bulb_mat.roughness = 0.28
+	_pier_lamp_bulb_mat.albedo_color = Color(0.96, 0.98, 1.0)
+	_pier_lamp_bulb_mat.roughness = 0.24
 	_pier_lamp_bulb_mat.emission_enabled = true
-	_pier_lamp_bulb_mat.emission = Color(1.0, 0.84, 0.52)
+	_pier_lamp_bulb_mat.emission = Color(0.95, 0.97, 1.0) # Crisp 4500K marine floodlight LED
 	_pier_lamp_bulb_mat.emission_energy_multiplier = 0.12
 	var bulb_mesh := BoxMesh.new()
 	bulb_mesh.size = Vector3(0.86, 0.18, 0.42)

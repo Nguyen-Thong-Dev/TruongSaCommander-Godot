@@ -12,30 +12,27 @@ class_name FloraMultiMesh
 ## 7. Coastal Coral Boulders, Beach Pebbles & 3 Breakwater Wave-Splash GPUParticles3D
 
 const JOG_TRACK_POINTS: Array[Vector2] = [
-	Vector2(-186.0, -248.0),
-	Vector2(-112.0, -248.0),
-	Vector2(-108.0, -238.0),
-	Vector2(-80.0, -238.0),
-	Vector2(-74.0, -249.5),
-	Vector2(186.0, -249.5),
-	Vector2(186.0, -347.0),
-	Vector2(177.0, -356.0),
+	Vector2(-186.0, -249.0),
+	Vector2( 186.0, -249.0),
+	Vector2( 186.0, -347.0),
+	Vector2( 177.0, -356.0),
 	Vector2(-177.0, -356.0),
 	Vector2(-186.0, -347.0),
 ]
 
-# V4.0 Wave 5: Shared obstacle registries (1:1 synced with IslandTraffic, IslandStreetLife & InteriorManager)
+# Shared obstacle registries (1:1 synced with IslandTraffic Kamaz6x6Cargo waypoints, IslandStreetLife & InteriorManager)
 const KAMAZ_ROUTE_2D: Array[Vector2] = [
 	Vector2( 17.5, -106.0), Vector2( 17.5,  -38.0), Vector2( 14.0,  -26.0),
 	Vector2( 10.5,  -38.0), Vector2( 10.5, -108.0), Vector2( 28.0, -118.0),
-	Vector2( 55.5, -120.0), Vector2( 56.5, -148.0), Vector2( 82.0, -153.0),
-	Vector2(122.0, -153.0), Vector2(136.0, -162.0), Vector2(143.0, -178.0),
-	Vector2(143.0, -192.0), Vector2(143.0, -210.0), Vector2(138.0, -229.0),
-	Vector2( 90.0, -230.0), Vector2( 44.0, -230.0), Vector2( 28.0, -220.0),
+	Vector2( 55.5, -120.0), Vector2( 56.5, -148.0), Vector2( 56.5, -182.0),
+	Vector2( 56.5, -196.0), Vector2( 72.5, -196.0), Vector2( 72.5, -175.5),
+	Vector2(106.0, -175.5), Vector2(139.5, -175.5), Vector2(139.5, -192.0),
+	Vector2(139.5, -210.0), Vector2(139.5, -230.0), Vector2(120.0, -230.0),
+	Vector2( 76.0, -230.0), Vector2( 44.0, -230.0), Vector2( 28.0, -220.0),
 	Vector2( 24.0, -196.0), Vector2(-18.0, -196.0), Vector2(-78.0, -196.0),
 	Vector2(-142.0, -196.0), Vector2(-142.0, -168.0), Vector2(-142.0, -146.0),
-	Vector2(-92.0, -146.0), Vector2(-64.0, -124.0), Vector2(-24.0, -116.0),
-	Vector2( 12.0, -112.0),
+	Vector2( -92.0, -145.5), Vector2( -64.0, -145.5), Vector2( -52.0, -145.5),
+	Vector2( -24.0, -116.0), Vector2(  12.0, -112.0),
 ]
 
 const AVENUE_STREET_FURNITURE_2D: Array[Vector2] = [
@@ -975,15 +972,38 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	# Keep relocated Airfield Main Gate approach avenue (center x=+24, z in [-256, -229]) clear of trees!
 	if wx >= 14.5 and wx <= 33.5 and wz >= -256.0 and wz <= -229.0:
 		return false
-	# Keep Air Terminal Landside Forecourt (Plot P6: X[+62..+90], Z[-247..-233]) & Passenger Gate walkway clear of trees!
+	# Keep Air Terminal Landside Forecourt (Plot P6: X[+62..+90], Z[-247..-233]), P6 Flare & Passenger Gate walkway clear!
 	if wx >= 62.0 and wx <= 90.0 and wz >= -247.0 and wz <= -233.0:
+		return false
+	if wx >= 70.0 and wx <= 82.0 and wz >= -236.0 and wz <= -231.5:
 		return false
 	if wx >= 71.0 and wx <= 81.0 and wz >= -255.0 and wz <= -246.0:
 		return false
-	# Keep main E-W avenue z in [-202, -190], East Bypass Road, Chief's House walkway & Town lanes clear
+	# Keep Oil & Gas & Aviation Blvd (X[57..143], Z[-233.5..-226.5]), HQ Apron, KamAZ Fuel Bay & East Ring Road North clear!
+	if wx >= 55.5 and wx <= 144.5 and wz >= -235.5 and wz <= -224.5:
+		return false
+	if wx >= 124.5 and wx <= 138.0 and wz >= -235.0 and wz <= -224.0:
+		return false
+	if wx >= 134.0 and wx <= 145.0 and wz >= -235.5 and wz <= -170.5:
+		return false
+	# Keep Brigade 147 West Gate Flare (X[143..149.5], Z[-199.5..-186.5]) clear!
+	if wx >= 141.5 and wx <= 151.0 and wz >= -201.0 and wz <= -185.0:
+		return false
+	# Keep S-400 NW & NE Military Technical Spurs, Gate Stubs, E-W Shoulder & West Link (X[138..143], Z[-247.2..-233.5]) clear!
+	if wx >= -196.0 and wx <= -186.5 and wz >= -284.5 and wz <= -242.5:
+		return false
+	if wx >= 186.5 and wx <= 196.0 and wz >= -282.5 and wz <= -244.0:
+		return false
+	if wx >= 141.5 and wx <= 195.0 and wz >= -249.0 and wz <= -244.0:
+		return false
+	if wx >= 136.5 and wx <= 144.5 and wz >= -249.0 and wz <= -232.0:
+		return false
+	# Keep main E-W avenue z in [-202, -190], East Bypass Road, SW Promenade->Plaza, Chief's House walkway & Town lanes clear
 	if absf(wz - (-196.0)) < 6.5 and wx > -230.0 and wx < 155.0:
 		return false
 	if wx >= 67.0 and wx <= 145.0 and wz >= -181.0 and wz <= -170.0:
+		return false
+	if wx >= -81.5 and wx <= -55.5 and wz >= -150.5 and wz <= -140.5:
 		return false
 	if wx >= 55.0 and wx <= 105.0 and wz >= -130.0 and wz <= -119.0:
 		return false
@@ -992,12 +1012,18 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx >= 102.0 and wx <= 136.5 and wz >= -143.0 and wz <= -111.0:
 		return false
-	# Keep adjusted West Town Service Lane & West Town Cultural/Volleyball/Canteen Complex + Solar path clear
+	# Keep West Town Service Lanes, Unified Culture East Spur, Cross-N/Cross-S, Cultural Complex & Extended Solar Connector clear
 	if wx >= -235.0 and wx <= -225.0 and wz >= -185.0 and wz <= -146.0:
 		return false
 	if wx >= -254.0 and wx <= -208.0 and wz >= -231.0 and wz <= -188.0:
 		return false
-	if wx >= -245.5 and wx <= -238.5 and wz >= -238.5 and wz <= -229.5:
+	if wx >= -246.5 and wx <= -238.0 and wz >= -247.5 and wz <= -228.5:
+		return false
+	if wx >= -210.8 and wx <= -201.2 and wz >= -245.5 and wz <= -147.0:
+		return false
+	if wx >= -210.5 and wx <= -174.5 and wz >= -211.0 and wz <= -202.0:
+		return false
+	if wx >= -234.0 and wx <= -174.5 and wz >= -190.5 and wz <= -181.5:
 		return false
 	if absf(wx - (-142.0)) < 7.0 and wz > -246.0 and wz < -140.0:
 		return false
@@ -1007,8 +1033,9 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 	# Keep expanded Primary & Middle School campus (54m x 18m) clear of procedural trees
 	if wx >= -171.0 and wx <= -115.0 and wz >= -246.0 and wz <= -226.0:
 		return false
-	# Keep V7.9.2 Civilian Houses #7..#11, walkways & Hospital South Emergency Canopy clear of trees
-	# (Old volleyball court exclusion at (-116, -125) removed in favor of Houses #10 & #11!)
+	# Keep Civilian Houses #7..#11, all 8 Civilian House access paths & expanded Clinic Yard/Emergency Bay clear of trees
+	if _is_in_civilian_house_path(wx, wz, 1.2):
+		return false
 	if wx >= -223.5 and wx <= -208.5 and wz >= -178.5 and wz <= -165.5:
 		return false
 	if wx >= -194.8 and wx <= -181.2 and wz >= -178.5 and wz <= -166.5:
@@ -1023,9 +1050,9 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -106.5 and wx <= -101.5 and wz >= -144.0 and wz <= -130.0:
 		return false
-	if wx >= -135.5 and wx <= -115.5 and wz >= -174.5 and wz <= -156.5:
+	if wx >= -139.5 and wx <= -130.0 and wz >= -172.5 and wz <= -152.5:
 		return false
-	if wx >= -139.0 and wx <= -130.0 and wz >= -163.8 and wz <= -157.5:
+	if wx >= -135.5 and wx <= -115.5 and wz >= -174.5 and wz <= -152.5:
 		return false
 	# Keep Cho Thi Tran Truong Sa hall, North entry forecourt & South veranda slab clear (preserves shade Bang Vuong at (-84, -162)!)
 	if wx >= -93.5 and wx <= -72.5 and wz >= -192.5 and wz <= -170.5:
@@ -1055,13 +1082,14 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx >= 134.5 and wx <= 207.5 and wz >= -151.0 and wz <= -146.0:
 		return false
-	if wx >= 134.5 and wx <= 141.5 and wz >= -172.5 and wz <= -147.0:
+	# Keep East Ring SE Spur (X[136..143], Z[-172..-149.8]) & Bastion-P SE Concrete Spur (X[137..143], Z[-149.8..-138.0]) clear!
+	if wx >= 134.5 and wx <= 145.0 and wz >= -173.5 and wz <= -136.5:
 		return false
 	# Keep V7.1.1 Bang Vuong Mini-Garden paved courtyard (86, -192) clear of random trees (centerpiece planted explicitly!)
 	if wx >= 76.0 and wx <= 96.0 and wz >= -201.5 and wz <= -182.5:
 		return false
-	# Keep v8.4.0 Offshore Oil & Gas Operations HQ (oil_gas_hq_exterior.gd) slab, North walkway bevel & fuel skid clear of trees
-	if wx >= 105.5 and wx <= 134.5 and wz >= -227.8 and wz <= -205.0:
+	# Keep Offshore Oil & Gas Operations HQ slab, North Granite Apron, Fuel Skid & East Sidewalk (X[132.8..136.0]) clear of trees
+	if wx >= 105.5 and wx <= 137.5 and wz >= -227.8 and wz <= -205.0:
 		return false
 	var dx_hp := wx - 128.0
 	var dz_hp := wz + 266.0
@@ -1127,9 +1155,26 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= 68.0 and wx <= 144.0 and wz >= -180.0 and wz <= -171.0:
 		return false
-	if wx >= 135.0 and wx <= 144.0 and wz >= -200.5 and wz <= -178.5:
+	# Full East Ring Road (North Z[-233.5..-199.5] + Mid + SE Spur) & Brigade 147 West Gate Flare (Z[-199.5..-186.5])
+	if wx >= 135.2 and wx <= 143.8 and wz >= -234.2 and wz <= -171.0:
 		return false
-	if wx >= 142.5 and wx <= 150.0 and wz >= -200.5 and wz <= -191.5:
+	if wx >= 142.2 and wx <= 150.2 and wz >= -200.3 and wz <= -185.7:
+		return false
+	# Oil & Gas & Aviation Blvd (X[57..143], Z[-233.5..-226.5]), P6 Flare (X[71.5..80.5], Z[-234.5..-233.0]) & KamAZ Fuel Bay
+	if wx >= 56.2 and wx <= 143.8 and wz >= -234.4 and wz <= -225.6:
+		return false
+	if wx >= 70.8 and wx <= 81.2 and wz >= -235.2 and wz <= -232.2:
+		return false
+	if wx >= 125.2 and wx <= 137.2 and wz >= -234.2 and wz <= -224.5:
+		return false
+	# S-400 NW & NE Military Technical Spurs, Gate Stubs, E-W Shoulder & West Link (X[138..143], Z[-247.2..-233.5])
+	if wx >= -195.5 and wx <= -187.7 and wz >= -283.8 and wz <= -243.2:
+		return false
+	if wx >= 187.7 and wx <= 195.5 and wz >= -281.8 and wz <= -244.7:
+		return false
+	if wx >= 142.2 and wx <= 194.3 and wz >= -248.2 and wz <= -244.8:
+		return false
+	if wx >= 137.2 and wx <= 143.8 and wz >= -248.2 and wz <= -232.8:
 		return false
 	# Bang Vuong Mini-Garden courtyard + entry footpaths (86, -192) & Pagoda courtyard pad (118, -192)
 	if wx >= 77.5 and wx <= 94.5 and wz >= -200.5 and wz <= -183.5:
@@ -1165,28 +1210,30 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 	# 6. Town Paved Roads, Courtyards, Fishing Quay & ALL Building Footprints (fishing_lock_and_town.gd)
 	if wx >= -146.8 and wx <= -137.2 and wz >= -227.5 and wz <= -147.5:
 		return false
-	if wx >= -233.5 and wx <= -79.0 and wz >= -149.5 and wz <= -142.5:
+	# Coastal Promenade + SW Coastal Promenade -> Plaza SW Connector (X[-80.0..-57.0], Z[-148.5..-142.5])
+	if wx >= -233.5 and wx <= -56.2 and wz >= -149.5 and wz <= -141.7:
 		return false
 	if wx >= -193.0 and wx <= -175.0 and wz >= -205.0 and wz <= -187.0:
 		return false
 	# Expanded Primary & Middle School Courtyard (v7.9.2: X[-170..-116], Z[-245..-227])
 	if wx >= -171.0 and wx <= -115.0 and wz >= -246.0 and wz <= -226.0:
 		return false
-	# West Town Cultural Hall + Relocated Volleyball Court + Open-Air Canteen Plaza & Solar Park path
+	# West Town Cultural Hall + Relocated Volleyball Court + Open-Air Canteen Plaza & Extended Solar Park Connector
 	if wx >= -254.0 and wx <= -208.0 and wz >= -231.0 and wz <= -188.0:
 		return false
-	if wx >= -245.0 and wx <= -239.0 and wz >= -238.5 and wz <= -229.5:
+	if wx >= -245.8 and wx <= -238.7 and wz >= -246.8 and wz <= -229.2:
 		return false
-	# Adjusted West service lanes (trimmed West Lane & Cross-N)
+	# Unified Culture Cluster East Spur (X[-209..-203], Z[-244..-148.5]), West Lane, Cross-N & Cross-S
 	if wx >= -233.5 and wx <= -226.5 and wz >= -184.0 and wz <= -147.5:
 		return false
-	if wx >= -210.0 and wx <= -203.0 and wz >= -231.0 and wz <= -202.0:
+	if wx >= -209.8 and wx <= -202.2 and wz >= -244.8 and wz <= -147.7:
 		return false
-	if wx >= -209.5 and wx <= -202.5 and wz >= -190.0 and wz <= -147.5:
+	if wx >= -209.8 and wx <= -175.2 and wz >= -210.3 and wz <= -202.7:
 		return false
-	if wx >= -210.0 and wx <= -191.0 and wz >= -211.0 and wz <= -203.0:
+	if wx >= -233.3 and wx <= -175.2 and wz >= -189.8 and wz <= -182.2:
 		return false
-	if wx >= -233.5 and wx <= -191.0 and wz >= -190.0 and wz <= -182.0:
+	# 8 Civilian House 2.6m concrete access paths (#1, #2, #3, #4, #5, #6, #8, #9)
+	if _is_in_civilian_house_path(wx, wz, 0.6):
 		return false
 	# Fishing Lock Ramp & Quay
 	if wx >= -247.0 and wx <= -146.0 and wz >= -145.5:
@@ -1218,10 +1265,10 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -106.5 and wx <= -101.5 and wz >= -144.0 and wz <= -130.0:
 		return false
-	# Medical Clinic + South Emergency Canopy & West ambulance bay, Vegetable Garden, Solar/RO, Guest House West edge
-	if wx >= -135.0 and wx <= -115.5 and wz >= -174.5 and wz <= -156.8:
+	# Medical Clinic Concrete Yard (X[-138.2..-131.0], Z[-171..-154]) & Expanded Emergency Bay (X[-131..-118], Z[-163..-154])
+	if wx >= -139.0 and wx <= -130.2 and wz >= -171.8 and wz <= -153.2:
 		return false
-	if wx >= -138.8 and wx <= -130.0 and wz >= -163.5 and wz <= -157.5:
+	if wx >= -135.0 and wx <= -115.5 and wz >= -174.5 and wz <= -153.2:
 		return false
 	if wx >= -103.5 and wx <= -84.5 and wz >= -253.5 and wz <= -238.5:
 		return false
@@ -1249,17 +1296,15 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -24.0 and wx <= -16.0 and wz >= -362.0 and wz <= -357.0:
 		return false
-	# 9. V7.1.1 SE Lighthouse Cape Stone Terrace (216, -138) & SE Coastal Walkway
+	# 9. SE Lighthouse Cape Stone Terrace (216, -138), SE Coastal Walkway, East Ring SE Spur & Bastion-P SE Concrete Spur
 	if wx >= 202.5 and wx <= 236.8 and wz >= -148.2 and wz <= -122.4:
 		return false
 	if wx >= 135.8 and wx <= 207.5 and wz >= -150.3 and wz <= -146.9:
 		return false
-	if wx >= 135.8 and wx <= 140.7 and wz >= -172.5 and wz <= -147.0:
+	if wx >= 135.2 and wx <= 143.8 and wz >= -172.8 and wz <= -137.2:
 		return false
-	# 10. v8.4.0 Offshore Oil & Gas Operations HQ (oil_gas_hq_exterior.gd) slab, North walkway bevel, fuel skid & KamAZ Fuel Pickup lane
-	if wx >= 105.5 and wx <= 134.5 and wz >= -227.8 and wz <= -205.0:
-		return false
-	if wx >= 122.0 and wx <= 140.0 and wz >= -231.5 and wz <= -226.5:
+	# 10. Offshore Oil & Gas Operations HQ slab, North Granite Apron, Fuel Skid & East Sidewalk (X[132.8..136.0])
+	if wx >= 106.5 and wx <= 136.8 and wz >= -227.4 and wz <= -205.6:
 		return false
 	return true
 
@@ -1278,15 +1323,32 @@ static func _is_in_worker1_welcome_zone(wx: float, wz: float) -> bool:
 	return wx >= -34.0 and wx <= -14.0 and wz >= -114.0 and wz <= -44.0
 
 
-static func _is_in_house_driveway(wx: float, wz: float) -> bool:
-	# Civilian House 1..5 front driveways linking doors to Main E-W Spine curb openings
-	if wx >= -170.8 and wx <= -165.2 and wz >= -213.5 and wz <= -176.5:
+static func _is_in_civilian_house_path(wx: float, wz: float, pad: float = 0.0) -> bool:
+	# 8 Civilian House 2.6m concrete access paths (#1, #2, #3, #4, #5, #6, #8, #9) synced 1:1 with fishing_lock_and_town.gd
+	# #1: X[-105.3..-102.7], Z[-213.5..-199.5] & #4: X[-105.3..-102.7], Z[-192.5..-176.5]
+	if wx >= -105.3 - pad and wx <= -102.7 + pad:
+		if (wz >= -213.5 - pad and wz <= -199.5 + pad) or (wz >= -192.5 - pad and wz <= -176.5 + pad):
+			return true
+	# #2: X[-125.3..-122.7], Z[-213.5..-199.5]
+	if wx >= -125.3 - pad and wx <= -122.7 + pad and wz >= -213.5 - pad and wz <= -199.5 + pad:
 		return true
-	if wx >= -126.8 and wx <= -121.2 and wz >= -213.5 and wz <= -199.0:
+	# #3: X[-169.3..-166.7], Z[-213.5..-199.5] & #5: X[-169.3..-166.7], Z[-192.5..-176.5]
+	if wx >= -169.3 - pad and wx <= -166.7 + pad:
+		if (wz >= -213.5 - pad and wz <= -199.5 + pad) or (wz >= -192.5 - pad and wz <= -176.5 + pad):
+			return true
+	# #6: X[-197.5..-192.0], Z[-197.3..-194.7]
+	if wx >= -197.5 - pad and wx <= -192.0 + pad and wz >= -197.3 - pad and wz <= -194.7 + pad:
 		return true
-	if wx >= -106.8 and wx <= -101.2 and wz >= -213.5 and wz <= -176.5:
-		return true
+	# #8: X[-189.3..-186.7], Z[-183.0..-176.5] & #9: X[-189.3..-186.7], Z[-213.5..-209.5]
+	if wx >= -189.3 - pad and wx <= -186.7 + pad:
+		if (wz >= -183.0 - pad and wz <= -176.5 + pad) or (wz >= -213.5 - pad and wz <= -209.5 + pad):
+			return true
 	return false
+
+
+static func _is_in_house_driveway(wx: float, wz: float) -> bool:
+	# Civilian House #1..#6, #8, #9 concrete paths & driveways linking doors to road openings
+	return _is_in_civilian_house_path(wx, wz, 1.5)
 
 
 static func _dist_to_kamaz_sq(p2: Vector2) -> float:
@@ -1483,13 +1545,15 @@ func _append_coconut_tree(wx: float, wz: float, wy: float, sc: float, yaw: float
 # ==============================================================================
 
 func _build_bang_vuong() -> void:
+	# Relocated hardcoded trees strictly clear of East Ring Road (138,-208 -> Plot P-C 98,-214),
+	# SW Coastal Promenade->Plaza (-60,-142 -> -61.5,-138), and Culture East Spur (-202,-234 -> -214,-242)
 	var tree_spots: Array[Vector2] = [
-		Vector2(-60.0, -142.0), Vector2(-60.0, -184.0), Vector2(-60.0, -206.0),
+		Vector2(-61.5, -138.0), Vector2(-60.0, -184.0), Vector2(-60.0, -206.0),
 		Vector2(65.5, -144.5), Vector2(62.0, -166.0), Vector2(62.0, -212.0),
 		Vector2(98.0, -164.0), Vector2(102.0, -210.0), Vector2(131.5, -163.5),
-		Vector2(138.0, -208.0), Vector2(-84.0, -162.0), Vector2(-84.0, -208.0),
+		Vector2(98.0, -214.0), Vector2(-84.0, -162.0), Vector2(-84.0, -208.0),
 		Vector2(-114.0, -206.0), Vector2(-156.0, -206.0), Vector2(-156.0, -184.0),
-		Vector2(-202.0, -234.0), Vector2(-197.0, -164.0), Vector2(-256.0, -202.0),
+		Vector2(-214.0, -242.0), Vector2(-197.0, -164.0), Vector2(-256.0, -202.0),
 		Vector2(-42.0, -104.5), Vector2(46.0, -106.0),
 	]
 
@@ -1567,18 +1631,19 @@ func _build_phi_lao() -> void:
 # ==============================================================================
 
 func _build_coconut_palms() -> void:
+	# Palms colliding with new roads (East Ring N/SE, Bastion-P spur, Oil & Gas Blvd, Culture Spur, Solar Connector) relocated to clear verges
 	var spots: Array[Vector2] = [
-		Vector2(142.0, -162.0), Vector2(138.0, -142.0), Vector2(145.5, -220.0),
+		Vector2(131.5, -155.5), Vector2(132.5, -144.5), Vector2(106.0, -238.5),
 		Vector2(102.0, -164.0), Vector2(74.0, -166.0), Vector2(76.0, -214.0),
 		Vector2(-74.0, -152.0), Vector2(-92.0, -152.0), Vector2(-110.0, -152.0),
-		Vector2(-156.0, -152.0), Vector2(-176.0, -152.0), Vector2(-202.0, -154.0),
+		Vector2(-156.0, -152.0), Vector2(-176.0, -152.0), Vector2(-199.0, -154.0),
 		Vector2(-236.0, -162.0), Vector2(-246.0, -182.0), Vector2(-257.0, -218.0),
 		Vector2(-72.0, -116.0), Vector2(-52.0, -102.0), Vector2(54.0, -112.0),
-		Vector2(76.0, -116.0), Vector2(92.0, -114.0), Vector2(136.0, -146.0),
+		Vector2(76.0, -116.0), Vector2(92.0, -114.0), Vector2(126.0, -145.5),
 		Vector2(86.0, -148.0), Vector2(112.0, -148.5), Vector2(126.0, -152.0),
 		Vector2(-132.0, -188.0), Vector2(-174.0, -232.0), Vector2(-188.0, -234.0),
-		Vector2(-237.5, -233.0), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
-		Vector2(96.0, -234.0),
+		Vector2(-234.0, -233.5), Vector2(-218.0, -236.0), Vector2(-78.0, -234.0),
+		Vector2(96.0, -238.5),
 	]
 
 	var gy := OceanPhysics.ISLAND_GROUND_Y

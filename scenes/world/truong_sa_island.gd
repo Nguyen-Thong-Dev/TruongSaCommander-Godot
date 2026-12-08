@@ -5,13 +5,10 @@ class_name TruongSaIsland
 ## 1.05km Perimeter Jogging Track, 30m Lighthouse with Rotating Beam, and Coastal Tetrapods.
 ## Reserves SE coastal plot (120, -124) [x in [108,132], z in [-134,-114]] strictly unobstructed.
 
+const JOG_TRACK_Y: float = 2.488
 const JOG_TRACK_POINTS: Array[Vector2] = [
-	Vector2(-186.0, -248.0),
-	Vector2(-112.0, -248.0),
-	Vector2(-108.0, -238.0),
-	Vector2(-80.0, -238.0),
-	Vector2(-74.0, -249.5),
-	Vector2(186.0, -249.5),
+	Vector2(-186.0, -249.0),
+	Vector2(186.0, -249.0),
 	Vector2(186.0, -347.0),
 	Vector2(177.0, -356.0),
 	Vector2(-177.0, -356.0),
@@ -335,45 +332,83 @@ func _build_plaza_and_roads() -> void:
 	var m_plaza := WorldBuilderUtils.get_mat("plaza")
 	var m_road := WorldBuilderUtils.get_mat("road_asphalt")
 	var m_conc := WorldBuilderUtils.get_mat("concrete")
-	var py := OceanPhysics.ISLAND_PLAZA_Y
-	var ry := OceanPhysics.ISLAND_BRANCH_ROAD_Y
-	var gy := OceanPhysics.ISLAND_GROUND_Y
-	var ry_ns := ry + 0.015 # +15mm N-S / bypass link tier -> 0 Z-fighting!
+	var m_granite := WorldBuilderUtils.get_mat("granite_plinth")
+	var py := OceanPhysics.ISLAND_PLAZA_Y # 2.520m
+	var ry := OceanPhysics.ISLAND_BRANCH_ROAD_Y # 2.480m standardized Tier-1/Tier-2 asphalt
+	var gy := OceanPhysics.ISLAND_GROUND_Y # 2.400m
+	var ry_ped := ry + 0.008 # 2.488m (<= 8mm pedestrian courtyard transition)
 
-	# Central Military Parade Plaza x in [-57, 57], z in [-232, -108] — REAL Layer-1 collider + 0.45m beveled curbs!
+	# Central Military Parade Plaza x in [-57, 57], z in [-232, -108] -- REAL Layer-1 collider + 0.45m beveled curbs
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -57.0, 57.0, -232.0, -108.0, py, 0.14, m_plaza, gy, 0.45, 15)
 
-	# East-West Island Spine Avenue (REAL Layer-1 asphalt colliders + 0.45m beveled grass-shoulder curbs!)
-	# 1. West Spine: West Turnaround Square (-192) -> Central Plaza (-57)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -192.0, -57.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
-	# 2. East Spine: Plaza East (57) -> West of Bang Vuong Garden (76) -> South Bypass around Garden & Pagoda -> Brigade 147 West Gate (148)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 76.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 14)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 76.0, -192.5, -172.0, ry_ns, 0.10, m_road, gy, 0.45, 3)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 143.0, -179.0, -172.0, ry, 0.10, m_road, gy, 0.45, 12)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.0, 143.0, -199.5, -179.0, ry_ns, 0.10, m_road, gy, 0.45, 3)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 143.0, 148.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
+	# 1. West Spine Avenue: West Turnaround Square (-176) -> Central Plaza (-57), cleanly cut at Town N-S Ave (0 Z-fighting!)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -176.0, -145.8, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -145.8, -138.2, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 0)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -138.2, -57.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
+	# SW Coastal Promenade -> Central Plaza SW Connector (W = 6.0m, Y = 2.480m)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -80.0, -57.0, -148.5, -142.5, ry, 0.10, m_road, gy, 0.45, 12)
 
-	# Non-piercing pedestrian forecourts to Bang Vuong Garden (86, -192), Pagoda Tam Quan (105, -192) & Radar (-64, -226)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 83.5, 88.5, -184.0, -179.0, ry_ns, 0.10, m_plaza, gy, 0.45, 3)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 76.0, 78.0, -194.2, -189.8, ry_ns, 0.10, m_plaza, gy, 0.35, 12)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 94.0, 96.0, -194.2, -189.8, ry_ns, 0.10, m_plaza, gy, 0.35, 12)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 96.0, 105.0, -196.0, -179.0, ry_ns, 0.10, m_conc, gy, 0.45, 7)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -72.0, -57.0, -232.0, -216.0, ry_ns, 0.10, m_conc, gy, 0.45, 13)
+	# 2. East Spine & South Bypass around Bang Vuong Garden & Pagoda (cleanly cut at Y = 2.480m -> 0 Z-fighting!)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 69.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 76.0, -199.5, -192.5, ry, 0.10, m_road, gy, 0.45, 6)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 76.0, -192.5, -179.0, ry, 0.10, m_road, gy, 0.45, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 69.0, 136.0, -179.0, -172.0, ry, 0.10, m_road, gy, 0.45, 13)
+
+	# 3. Oil & Gas & Aviation Blvd (New North Axis X[57.0..143.0], Z[-233.5..-226.5], W = 7.0m, Y = 2.480m)
+	# Cleanly cut around KamAZ concrete fuel bay X[126.0..136.0] so zero slabs overlap!
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 126.0, -233.5, -226.5, ry, 0.10, m_road, gy, 0.45, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.0, 143.0, -233.5, -226.5, ry, 0.10, m_road, gy, 0.45, 6)
+	# 9.0m Flared Junction from Oil & Gas Blvd into Air Terminal P6 Forecourt (exact gap Z[-234.0..-233.5], Y = 2.480m)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 71.5, 80.5, -234.0, -233.5, ry, 0.10, m_road, gy, 0.45, 3)
+	# Granite entry apron linking Oil & Gas HQ North gate (118, -226.45) cleanly to Oil & Gas Blvd (Y = 2.485m, stops flush at HQ carpet -225.16)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 115.0, 121.0, -226.8, -225.16, 2.485, 0.10, m_granite, gy, 0.35, 3)
+	# Flat concrete KamAZ Fuel Bay covering fuel point (132.0, 2.48, -229.0) cleanly at Y = 2.482m (0 overlap w/ asphalt)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 126.0, 136.0, -233.5, -225.2, 2.482, 0.10, m_conc, gy, 0.45, 4)
+
+	# 4. East Ring Road (X[136.0..143.0], Z[-226.5..-149.8], W = 7.0m, Y = 2.480m) linking Oil & Gas Blvd -> Brigade 147 Flare -> East Bypass -> SE Spur
+	# (Note: Brigade 147 West Gate flare X[143.0..149.5], Z[-199.5..-186.5] is built in marine_base_and_defense.gd -> 0 overlap!)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.0, 143.0, -226.5, -149.8, ry, 0.10, m_road, gy, 0.45, 3)
+	# Sidewalk strip bridging Oil & Gas HQ East yard edge (X=132.8) to East Ring Road (X=136.0)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 132.8, 136.0, -225.2, -206.6, ry, 0.10, m_plaza, gy, 0.35, 8)
+	# SE Military Concrete Spur -> Bastion-P SE gate (144.0, -138.0), W = 6.0m, Y = 2.480m
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 137.0, 143.0, -149.8, -138.0, ry, 0.10, m_conc, gy, 0.45, 11)
+	# E-W coastal walkway along clear corridor between Brigade 147 South fence (z=-150.5) & Bastion-P SE North berm (z=-147.0), flush w/ spur at X=143.0
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 143.0, 207.0, -149.8, -147.4, ry, 0.10, m_plaza, gy, 0.26, 12)
+	_build_lighthouse_cape_terrace(m_plaza, m_granite, WorldBuilderUtils.get_mat("white_paint"))
+
+	# 5. Military Technical Concrete Spurs to S-400 NW & S-400 NE (6.20m corridor between Jog Track |X|=187.8 & S-400 sites |X|=194.0)
+	# S-400 NW Spur (W = 5.0m, Y = 2.480m) + short gate threshold stub meeting S-400 NW pad at X = -194.8
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -193.5, -188.5, -283.0, -244.0, ry, 0.10, m_conc, gy, 0.45, 15)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -194.8, -193.5, -283.0, -277.0, ry, 0.10, m_conc, gy, 0.35, 12)
+	# S-400 NE Spur (W = 5.0m, Y = 2.480m, stops 0.2m clear North of Brigade 147 North fence Z=-245.5) + gate stub to S-400 NE pad X=194.8
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 188.5, 193.5, -281.0, -245.7, ry, 0.10, m_conc, gy, 0.45, 15)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 193.5, 194.8, -281.0, -275.0, ry, 0.10, m_conc, gy, 0.35, 12)
+	# S-400 NE E-W concrete shoulder strictly North of Brigade 147 fence (Z=-245.5) & flush w/ Jog Track South (Z=-247.2) -> 5.1m corridor
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 143.0, 188.5, -247.2, -245.7, ry, 0.10, m_conc, gy, 0.35, 8)
+	# S-400 NE West Link connecting Oil & Gas Blvd / East Ring (Z=-233.5) straight North to the Jog Track / S-400 NE corridor (Z=-247.2)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 138.0, 143.0, -247.2, -233.5, ry, 0.10, m_conc, gy, 0.45, 3)
+
+	# 6. Non-piercing pedestrian forecourts to Bang Vuong Garden (86, -192), Pagoda Tam Quan (105, -192), Radar (-64, -226) & Commander Residence
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 83.5, 88.5, -184.0, -179.0, ry_ped, 0.10, m_plaza, gy, 0.45, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 76.0, 78.0, -194.2, -189.8, ry_ped, 0.10, m_plaza, gy, 0.35, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 94.0, 96.0, -194.2, -189.8, ry_ped, 0.10, m_plaza, gy, 0.35, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 96.0, 105.0, -196.0, -179.0, ry, 0.10, m_conc, gy, 0.45, 7)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -72.0, -57.0, -232.0, -216.0, ry, 0.10, m_conc, gy, 0.45, 13)
 	# Concrete Jeep UAZ-469 driveway X[57.0..103.0], Z[-137.4..-132.8] from Plaza straight into Commander's carport gate (X=103.0)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 103.0, -137.4, -132.8, ry, 0.10, m_conc, gy, 0.45, 12)
-	# Narrowed pedestrian walkway X[57.0..103.0], Z[-126.4..-122.6] matching Commander's pedestrian fence gate (3.8m opening)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 103.0, -126.4, -122.6, ry, 0.10, m_conc, gy, 0.45, 12)
+	# Synced 3.4m pedestrian walkway X[57.0..103.0], Z[-126.35..-122.95] matching commander_residence.gd:187 100%
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 57.0, 103.0, -126.35, -122.95, ry, 0.10, m_conc, gy, 0.45, 12)
 
-	# V7.1.1 Wave 3: SE Coastal Walkway & Stone Cape Terrace connecting East Bypass Road -> Relocated Lighthouse Cape (216, -138)
-	# N-S link from East Bypass South edge (z=-172) down to corridor North of Bastion-P SE (z=-149.8), clearing Residence & Bastion-P!
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.5, 140.0, -172.0, -149.8, ry_ns, 0.10, m_conc, gy, 0.40, 3)
-	# E-W coastal walkway along clear corridor between Brigade 147 South fence (z=-150.5) & Bastion-P SE North berm (z=-147.0)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 136.5, 207.0, -149.8, -147.4, ry, 0.10, m_plaza, gy, 0.26, 13)
-	_build_lighthouse_cape_terrace(m_plaza, WorldBuilderUtils.get_mat("granite_plinth"), WorldBuilderUtils.get_mat("white_paint"))
+	# 7. North-South asphalt approach from Plaza directly through relocated Airfield Main Gate (center x=+24.0, z=-254.0)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 17.5, 30.5, -255.0, -232.0, ry, 0.10, m_road, gy, 0.45, 3)
 
-	# North-South asphalt approach from Plaza directly through relocated Airfield Main Gate (center x=+24.0, z=-254.0)!
-	# Uses ry (2.48m) strictly below red Jog Track (2.495m) for 0 Z-fighting + beveled grass shoulders!
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 17.5, 30.5, -255.0, -232.0, ry, 0.10, m_road, gy, 0.45, 7)
+	# Smooth 0.45m collider-only transition ramps (2.480 -> 2.520, 0 DC!) at all arterial Plaza gateways
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-57.45, ry, -196.0), Vector3(-57.0, py, -196.0), 7.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-57.45, ry, -145.5), Vector3(-57.0, py, -145.5), 6.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(24.0, ry, -232.45), Vector3(24.0, py, -232.0), 13.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(57.45, ry, -229.25), Vector3(57.0, py, -229.25), 5.5, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(57.45, ry, -196.0), Vector3(57.0, py, -196.0), 7.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(57.45, ry, -135.1), Vector3(57.0, py, -135.1), 4.6, 0.14)
 
 	# South Causeway linking Plaza South (0, -108) out across lagoon to Main Naval Pier (x in [10, 26], z = -10)
 	var m_pier := WorldBuilderUtils.get_mat("pier_concrete")
@@ -2005,21 +2040,28 @@ func _build_airfield_and_jog_track() -> void:
 	var m_cream := WorldBuilderUtils.get_mat("stucco_cream")
 	var m_metal := WorldBuilderUtils.get_mat("roof_metal")
 
-	# Unified Airfield Concrete Foundation Pad (Y = 2.52, clean 12cm above grass -> 0 Z-fighting!)
-	WorldBuilderUtils.add_slab(self, -180.0, 180.0, -347.0, -255.0, OceanPhysics.ISLAND_PLAZA_Y, 0.16, m_apron, false)
+	# Unified Airfield Concrete Foundation Pad (Y = 2.52, real Layer-1 collider, 0 added DC!)
+	WorldBuilderUtils.add_slab(self, -180.0, 180.0, -347.0, -255.0, OceanPhysics.ISLAND_PLAZA_Y, 0.16, m_apron, true)
+	# Smooth collider-only entrance ramps at Airfield Main Gate & Heli Crew Gate (0 DC!)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(24.0, OceanPhysics.ISLAND_BRANCH_ROAD_Y, -254.55), Vector3(24.0, OceanPhysics.ISLAND_PLAZA_Y, -255.0), 13.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(122.0, OceanPhysics.ISLAND_GROUND_Y, -254.55), Vector3(122.0, OceanPhysics.ISLAND_PLAZA_Y, -255.0), 3.6, 0.14)
 
-	# Runway 09/27: 340m x 24m centered at (0, -326), Y = 2.60 (clean 8cm above foundation)
+	# Runway 09/27: 340m x 24m centered at (0, -326), Y = 2.60 (real Layer-1 collider!)
 	var rwy_y := 2.60
-	WorldBuilderUtils.add_slab(self, -170.0, 170.0, -338.0, -314.0, rwy_y, 0.08, m_rwy, false)
+	WorldBuilderUtils.add_slab(self, -170.0, 170.0, -338.0, -314.0, rwy_y, 0.08, m_rwy, true)
 
-	# Taxiways linking Runway to Hangar/Apron (clipped at z=-296 & tiered 0.015m -> 0 Z-fighting!)
-	WorldBuilderUtils.add_slab(self, -54.0, -38.0, -314.0, -296.0, 2.570, 0.06, m_rwy, false)
-	WorldBuilderUtils.add_slab(self, 44.0, 60.0, -314.0, -296.0, 2.570, 0.06, m_rwy, false)
-	WorldBuilderUtils.add_slab(self, -58.0, 60.0, -296.0, -284.0, 2.585, 0.06, m_rwy, false)
+	# Taxiways linking Runway to Hangar/Apron (real Layer-1 colliders, clipped at z=-296 -> 0 Z-fighting!)
+	WorldBuilderUtils.add_slab(self, -54.0, -38.0, -314.0, -296.0, 2.570, 0.06, m_rwy, true)
+	WorldBuilderUtils.add_slab(self, 44.0, 60.0, -314.0, -296.0, 2.570, 0.06, m_rwy, true)
+	WorldBuilderUtils.add_slab(self, -58.0, 60.0, -296.0, -284.0, 2.585, 0.06, m_rwy, true)
 
-	# V6.2.0 Wave 1: East Heavy Apron Expansion X[+60.0..+172.0], Z[-311.0..-280.0] flush at Y = 2.585
-	# (0 Z-fighting against Apron Taxiway X[-58..60]; 2.2m North of HelipadH Z=-277.8; 1.8m South of RWY lights Z=-312.8!)
-	WorldBuilderUtils.add_slab(self, 60.0, 172.0, -311.0, -280.0, 2.585, 0.065, m_rwy, false)
+	# V6.2.0 Wave 1: East Heavy Apron Expansion X[+60.0..+172.0], Z[-311.0..-280.0] flush at Y = 2.585 (real Layer-1 collider!)
+	WorldBuilderUtils.add_slab(self, 60.0, 172.0, -311.0, -280.0, 2.585, 0.065, m_rwy, true)
+	# Smooth collider-only apron & taxiway transition ramps (0 DC!)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(1.0, OceanPhysics.ISLAND_PLAZA_Y, -283.55), Vector3(1.0, 2.585, -284.0), 118.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(116.0, OceanPhysics.ISLAND_PLAZA_Y, -279.55), Vector3(116.0, 2.585, -280.0), 112.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-46.0, 2.570, -313.65), Vector3(-46.0, rwy_y, -314.0), 16.0, 0.12)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(52.0, 2.570, -313.65), Vector3(52.0, rwy_y, -314.0), 16.0, 0.12)
 
 	# MultiMeshInstance3D: ICAO White Runway 09/27 Markings (centerline, piano bars, 09/27 designators, aiming & TDZ bars, edge stripes — 1 DC!)
 	var stripe_mesh := BoxMesh.new()
@@ -2124,12 +2166,12 @@ func _build_airfield_and_jog_track() -> void:
 	if _atc_controller != null and _atc_live_displays != null and _atc_live_displays.has_method("set_atc_controller"):
 		_atc_live_displays.call("set_atc_controller", _atc_controller)
 
-	# Helipad H (128, -266)
+	# Helipad H (128, -266), top Y = 2.68m with real Layer-1 cylinder collider
 	var heli := Node3D.new()
 	heli.name = "HelipadH"
 	heli.position = Vector3(128.0, OceanPhysics.ISLAND_PLAZA_Y, -266.0)
 	add_child(heli)
-	WorldBuilderUtils.add_cylinder(heli, Vector3(0, 0.08, 0), 11.5, 11.8, 0.16, m_rwy, false, false, 24)
+	WorldBuilderUtils.add_cylinder(heli, Vector3(0, 0.08, 0), 11.5, 11.8, 0.16, m_rwy, true, false, 24)
 	WorldBuilderUtils.add_cylinder(heli, Vector3(0, 0.165, 0), 9.6, 9.6, 0.02, m_yellow, false, false, 24)
 	WorldBuilderUtils.add_cylinder(heli, Vector3(0, 0.172, 0), 8.9, 8.9, 0.02, m_rwy, false, false, 24)
 	# Bold Yellow 'H'
@@ -2149,42 +2191,142 @@ func _build_airfield_and_jog_track() -> void:
 	WorldBuilderUtils.add_box(heli_sup, Vector3( 2.1, 0.160, 0), Vector3(0.92, 0.016, 6.2), m_yellow, false, false)
 	WorldBuilderUtils.add_box(heli_sup, Vector3( 0.0, 0.160, 0), Vector3(4.6, 0.016, 0.92), m_yellow, false, false)
 
-	# 1.05km Closed Perimeter Jogging Track (x in [-186,+186], z in [-356,-250], Y = 2.495 -> 0 Z-fighting!)
-	var track_y := OceanPhysics.ISLAND_JOG_TRACK_Y
+	# Unified Perimeter Jogging Track (Y = 2.488m everywhere, real Layer-1 colliders, mitered corners -> 0 Z-fighting!)
+	# Straight South leg along Z = -249.0 (Z[-250.8..-247.2]), cleanly split at Airfield Gate Road X[17.5..30.5] & P6 Walkway X[72.0..80.0]
+	var track_y := JOG_TRACK_Y # 2.488m
+	var gy_jog := OceanPhysics.ISLAND_GROUND_Y # 2.400m
 	var half_w := 1.8
+	var m_granite_jog := WorldBuilderUtils.get_mat("granite_plinth")
+
+	# South Jog Track Segment A: West of Airfield Gate Road (X[-187.8..17.5])
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -187.8, 17.5, -250.8, -247.2, track_y, 0.10, m_jog, gy_jog, 0.35, 13)
+	# Airfield Gate Road Intersection Crosswalk Slab (X[17.5..30.5], granite Y = 2.495m + 8 zebra stripes Y = 2.502m)
+	WorldBuilderUtils.add_slab(self, 17.5, 30.5, -250.8, -247.2, 2.495, 0.03, m_granite_jog, true)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(24.0, OceanPhysics.ISLAND_BRANCH_ROAD_Y, -251.10), Vector3(24.0, 2.495, -250.8), 13.0, 0.10)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(24.0, OceanPhysics.ISLAND_BRANCH_ROAD_Y, -246.90), Vector3(24.0, 2.495, -247.2), 13.0, 0.10)
+	for z_idx: int in range(8):
+		var zx := 19.1 + float(z_idx) * 1.40
+		WorldBuilderUtils.add_box(self, Vector3(zx, 2.502, -249.0), Vector3(0.65, 0.008, 2.80), m_white, false, false)
+	# South Jog Track Segment B: Between Airfield Gate Road & P6 Walkway (X[30.5..72.0])
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 30.5, 72.0, -250.8, -247.2, track_y, 0.10, m_jog, gy_jog, 0.35, 12)
+	# (Gap X[72.0..80.0] is paved cleanly by AirfieldExpansionBuilder granite crosswalk Y = 2.495m + 5 zebra stripes Y = 2.502m)
+	# South Jog Track Segment C: East of P6 Walkway (X[80.0..187.8])
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 80.0, 187.8, -250.8, -247.2, track_y, 0.10, m_jog, gy_jog, 0.35, 14)
+
+	# Mitered East + NE Chamfer + North + NW Chamfer + West Loop Strip (exact single Y = 2.488m, 0 corner overlap!)
+	var miter := half_w * 0.41421356 # half_w * tan(22.5 deg) = 0.745584m
+	var outer_ring: Array[Vector2] = [
+		Vector2( 187.8, -250.8),
+		Vector2( 187.8, -347.0 - miter),
+		Vector2( 177.0 + miter, -357.8),
+		Vector2(-177.0 - miter, -357.8),
+		Vector2(-187.8, -347.0 - miter),
+		Vector2(-187.8, -250.8),
+	]
+	var inner_ring: Array[Vector2] = [
+		Vector2( 184.2, -250.8),
+		Vector2( 184.2, -347.0 + miter),
+		Vector2( 177.0 - miter, -354.2),
+		Vector2(-177.0 + miter, -354.2),
+		Vector2(-184.2, -347.0 + miter),
+		Vector2(-184.2, -250.8),
+	]
+	var st_jog := SurfaceTool.new()
+	st_jog.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var jog_bot_y := track_y - 0.10
+	var jog_uv_s := 0.42
+	for qi: int in range(outer_ring.size() - 1):
+		var o0: Vector2 = outer_ring[qi]
+		var o1: Vector2 = outer_ring[qi + 1]
+		var i0: Vector2 = inner_ring[qi]
+		var i1: Vector2 = inner_ring[qi + 1]
+		var to0 := Vector3(o0.x, track_y, o0.y)
+		var to1 := Vector3(o1.x, track_y, o1.y)
+		var ti0 := Vector3(i0.x, track_y, i0.y)
+		var ti1 := Vector3(i1.x, track_y, i1.y)
+		var bo0 := Vector3(o0.x, jog_bot_y, o0.y)
+		var bo1 := Vector3(o1.x, jog_bot_y, o1.y)
+		var bi0 := Vector3(i0.x, jog_bot_y, i0.y)
+		var bi1 := Vector3(i1.x, jog_bot_y, i1.y)
+		# Top walkable surface quad
+		WorldBuilderUtils._st_add_quad_outward(
+			st_jog, to0, to1, ti1, ti0, Vector3.UP,
+			Vector2(o0.x * jog_uv_s, o0.y * jog_uv_s),
+			Vector2(o1.x * jog_uv_s, o1.y * jog_uv_s),
+			Vector2(i1.x * jog_uv_s, i1.y * jog_uv_s),
+			Vector2(i0.x * jog_uv_s, i0.y * jog_uv_s)
+		)
+		# Outer & inner concrete/track vertical edge skirts
+		var od := o1 - o0
+		var o_out := Vector3(-od.y, 0.0, od.x).normalized()
+		if o_out.dot(Vector3(o0.x - i0.x, 0.0, o0.y - i0.y)) < 0.0:
+			o_out = -o_out
+		WorldBuilderUtils._st_add_quad_outward(st_jog, to0, to1, bo1, bo0, o_out)
+		WorldBuilderUtils._st_add_quad_outward(st_jog, ti1, ti0, bi0, bi1, -o_out)
+	var jog_loop_mi := MeshInstance3D.new()
+	jog_loop_mi.name = "JogTrackMiteredLoopMesh"
+	jog_loop_mi.mesh = _commit_batchable_st(st_jog, m_jog)
+	jog_loop_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(jog_loop_mi)
+
+	# Real Layer-1 lightweight box colliders for East, NE Chamfer, North, NW Chamfer & West Jog Track legs (0 added DC!)
+	var jog_col_body := StaticBody3D.new()
+	jog_col_body.name = "JogTrackPerimeterColliders"
+	jog_col_body.collision_layer = 1
+	jog_col_body.collision_mask = 0
+	add_child(jog_col_body)
+	var jog_col_segs: Array[Array] = [
+		[Vector2(186.0, -250.8), Vector2(186.0, -347.0)],
+		[Vector2(186.0, -347.0), Vector2(177.0, -356.0)],
+		[Vector2(177.0, -356.0), Vector2(-177.0, -356.0)],
+		[Vector2(-177.0, -356.0), Vector2(-186.0, -347.0)],
+		[Vector2(-186.0, -347.0), Vector2(-186.0, -250.8)],
+	]
+	for cs: Array in jog_col_segs:
+		var ca: Vector2 = cs[0]
+		var cb: Vector2 = cs[1]
+		var cd := cb - ca
+		var clen := cd.length()
+		var cmid := (ca + cb) * 0.5
+		var ccol := CollisionShape3D.new()
+		var csh := BoxShape3D.new()
+		csh.size = Vector3(half_w * 2.0, 0.10, clen + 1.2)
+		ccol.shape = csh
+		ccol.position = Vector3(cmid.x, track_y - 0.05, cmid.y)
+		ccol.rotation.y = atan2(cd.x, cd.y)
+		jog_col_body.add_child(ccol)
+	# Beveled grass-to-track collider ramps along East, North & West perimeter legs (0 DC!)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(188.15, gy_jog, -298.9), Vector3(187.8, track_y, -298.9), 96.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(183.85, gy_jog, -298.9), Vector3(184.2, track_y, -298.9), 96.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(0.0, gy_jog, -358.15), Vector3(0.0, track_y, -357.8), 354.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(0.0, gy_jog, -353.85), Vector3(0.0, track_y, -354.2), 354.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-188.15, gy_jog, -298.9), Vector3(-187.8, track_y, -298.9), 96.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-183.85, gy_jog, -298.9), Vector3(-184.2, track_y, -298.9), 96.2, 0.14)
+
+	# Place distance marker posts every 100m (up to 10 posts around loop), clear of crossings & S-400 spurs
 	var n := JOG_TRACK_POINTS.size()
 	var total_len := 0.0
 	var post_xforms: Array[Transform3D] = []
 	var next_marker_dist := 100.0
-
 	for i in range(n):
 		var a := JOG_TRACK_POINTS[i]
 		var b := JOG_TRACK_POINTS[(i + 1) % n]
 		var seg := b - a
 		var seg_len := seg.length()
-		var mid := (a + b) * 0.5
-		var yaw := atan2(seg.x, seg.y)
-
-		var seg_y := track_y + (0.015 if (i % 2 == 1) else 0.0)
-		var bm := BoxMesh.new()
-		bm.size = Vector3(half_w * 2.0, 0.04, seg_len + half_w * 1.4)
-		bm.material = m_jog
-		var mi := MeshInstance3D.new()
-		mi.mesh = bm
-		mi.position = Vector3(mid.x, seg_y - 0.02, mid.y)
-		mi.rotation.y = yaw
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		add_child(mi)
-
-		# Place distance marker posts every 100m (10 posts around the 1.05km loop)
 		var seg_dir := seg / maxf(seg_len, 0.01)
 		var side_n := Vector2(-seg_dir.y, seg_dir.x)
 		while next_marker_dist <= total_len + seg_len and post_xforms.size() < 10:
 			var frac := (next_marker_dist - total_len) / maxf(seg_len, 0.01)
 			var pt := a.lerp(b, frac) + side_n * 2.4
-			# Shift any white distance marker post that lands in front of the old/new Airfield Gate approach cleanly to roadside!
-			if pt.y > -256.0 and pt.y < -244.0 and pt.x >= -12.0 and pt.x <= 36.0:
-				pt = Vector2(-14.0, -246.4)
+			# Shift any marker post clear of Airfield Gate Road X[15..33], P6 Walkway X[70..82], and S-400 NW/NE spurs
+			if pt.y > -256.0 and pt.y < -244.0 and pt.x >= 15.0 and pt.x <= 33.0:
+				pt = Vector2(14.0, -246.4)
+			elif pt.y > -256.0 and pt.y < -244.0 and pt.x >= 70.0 and pt.x <= 82.0:
+				pt = Vector2(83.5, -246.4)
+			elif pt.x > 187.5 and pt.y >= -285.0:
+				pt.x = 183.6
+			elif pt.x < -187.5 and pt.y >= -285.0:
+				pt.x = -183.6
 			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(pt.x, track_y + 0.55, pt.y)))
 			next_marker_dist += 100.0
 		total_len += seg_len

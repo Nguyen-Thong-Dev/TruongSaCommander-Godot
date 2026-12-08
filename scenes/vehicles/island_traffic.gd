@@ -140,37 +140,43 @@ void fragment() {
 
 
 func _spawn_kamaz_6x6() -> void:
-	# Clean obstacle-free loop: Causeway (14,-28) -> Plaza South -> Warehouse (42,-136)
-	# -> Marine Base Gate (143,-192) -> North Pagoda Corridor -> Town Boulevard (-142,-196..-146) -> Causeway
+	# 100% asphalt obstacle-free loop (0% grass driving, preserves Plot P-D & removes SW grass shortcut):
+	# Causeway (14,-26) -> Plaza SE -> Plaza East (56.5,-196) -> East Axis (72.5,-196) -> South Bypass (72.5..139.5,-175.5)
+	# -> East Ring (139.5,-192..-230) -> Oil & Gas Blvd (120..44,-230) -> Plaza North Spine -> Town Blvd (-142,-196..-146)
+	# -> Coastal Promenade & SW Connector (-92..-52,-145.5) -> Plaza SW -> Causeway!
 	var pts: Array[Vector3] = [
-		Vector3( 17.5, 2.52, -106.0),
-		Vector3( 17.5, 2.52,  -38.0),
-		Vector3( 14.0, 2.52,  -26.0),
-		Vector3( 10.5, 2.52,  -38.0),
-		Vector3( 10.5, 2.52, -108.0),
-		Vector3( 28.0, 2.52, -118.0),
-		Vector3( 55.5, 2.52, -120.0),
-		Vector3( 56.5, 2.52, -148.0),
-		Vector3( 82.0, 2.40, -153.0),
-		Vector3(122.0, 2.40, -153.0),
-		Vector3(136.0, 2.48, -162.0),
-		Vector3(143.0, 2.48, -178.0),
-		Vector3(143.0, 2.495, -192.0), # Stop near Marine Base West Gate (149.4, -192)
-		Vector3(143.0, 2.40, -210.0),
-		Vector3(138.0, 2.40, -229.0),
-		Vector3( 90.0, 2.40, -230.0),
-		Vector3( 44.0, 2.52, -230.0),
-		Vector3( 28.0, 2.52, -220.0),
-		Vector3( 24.0, 2.52, -196.0),
-		Vector3(-18.0, 2.52, -196.0),
-		Vector3(-78.0, 2.48, -196.0),
-		Vector3(-142.0, 2.495, -196.0),
-		Vector3(-142.0, 2.495, -168.0), # Town N-S Boulevard past Medical Clinic
-		Vector3(-142.0, 2.48, -146.0),
-		Vector3(-92.0, 2.48, -146.0),  # Coastal Promenade
-		Vector3(-64.0, 2.40, -124.0),
-		Vector3(-24.0, 2.52, -116.0),
-		Vector3( 12.0, 2.52, -112.0),
+		Vector3( 17.5, 2.52, -106.0), # 0:  South Naval Causeway East lane entry
+		Vector3( 17.5, 2.52,  -38.0), # 1:  South Naval Causeway East lane South
+		Vector3( 14.0, 2.52,  -26.0), # 2:  Causeway turnaround North of Naval Pier
+		Vector3( 10.5, 2.52,  -38.0), # 3:  South Naval Causeway West lane North
+		Vector3( 10.5, 2.52, -108.0), # 4:  Causeway -> Plaza South
+		Vector3( 28.0, 2.52, -118.0), # 5:  Plaza SE approach
+		Vector3( 55.5, 2.52, -120.0), # 6:  Plaza SE corner (South of Logistics Warehouse)
+		Vector3( 56.5, 2.52, -148.0), # 7:  Plaza East South
+		Vector3( 56.5, 2.52, -182.0), # 8:  Plaza East straight North (clear of East Plaza lamps X=53.5)
+		Vector3( 56.5, 2.52, -196.0), # 9:  East Plaza -> East Axis junction
+		Vector3( 72.5, 2.48, -196.0), # 10: East Axis -> South Bypass NW corner
+		Vector3( 72.5, 2.48, -175.5), # 11: South Bypass SW corner (preserves green Plot P-D)
+		Vector3(106.0, 2.48, -175.5), # 12: South Bypass mid-straight
+		Vector3(139.5, 2.48, -175.5), # 13: South Bypass SE corner -> East Ring
+		Vector3(139.5, 2.48, -192.0), # 14: Stop near Marine Base 147 West Gate (149.4, -192)
+		Vector3(139.5, 2.48, -210.0), # 15: East Ring North (Oil & Gas HQ <-> Brigade 147)
+		Vector3(139.5, 2.48, -230.0), # 16: East Ring NE corner -> Oil & Gas Blvd
+		Vector3(120.0, 2.48, -230.0), # 17: Oil & Gas & Aviation Blvd (Oil & Gas HQ North Gate)
+		Vector3( 76.0, 2.48, -230.0), # 18: Oil & Gas & Aviation Blvd (Air Terminal P6 junction)
+		Vector3( 44.0, 2.52, -230.0), # 19: Plaza NE North corridor
+		Vector3( 28.0, 2.52, -220.0), # 20: Plaza North curve
+		Vector3( 24.0, 2.52, -196.0), # 21: Plaza North Spine
+		Vector3(-18.0, 2.52, -196.0), # 22: Plaza Center-West Spine
+		Vector3(-78.0, 2.48, -196.0), # 23: West Spine (Market)
+		Vector3(-142.0, 2.48, -196.0), # 24: Town Main Crossroads
+		Vector3(-142.0, 2.48, -168.0), # 25: Town N-S Boulevard past Medical Clinic
+		Vector3(-142.0, 2.48, -146.0), # 26: Coastal Promenade East corner
+		Vector3( -92.0, 2.48, -145.5), # 27: Coastal Promenade
+		Vector3( -64.0, 2.48, -145.5), # 28: SW Coastal Promenade -> Plaza SW connector
+		Vector3( -52.0, 2.52, -145.5), # 29: SW Plaza entry (no grass shortcut)
+		Vector3( -24.0, 2.52, -116.0), # 30: Plaza SW
+		Vector3(  12.0, 2.52, -112.0), # 31: Plaza South -> closes cleanly to 0
 	]
 	_create_autonomous_vehicle({
 		"name": "Kamaz6x6Cargo",
@@ -192,7 +198,7 @@ func _spawn_kamaz_6x6() -> void:
 		"fallback_wheel_z": [-2.35, 0.95, 2.35],
 		"fallback_wheel_x": 1.08,
 		"start_ratio": 0.08,
-		"pause_point_idx": 12,
+		"pause_point_idx": 14,
 		"pause_duration": 2.4,
 		"has_amber_beacon": false,
 	})

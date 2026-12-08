@@ -1178,17 +1178,17 @@ func _build_air_terminal_and_forecourt(
 	_st_box(st_vc, Vector3(80.5, FORECOURT_Y + 0.010, -240.0), Vector3(0.20, 0.012, 10.6), c_yellow)
 
 	# Continuous Paved Pedestrian Walkway X[72..80] leading North from Forecourt -> Jog Track -> Passenger Gate (Z=-254) -> Terminal Door!
-	# Tiered cleanly to avoid Z-fighting with Jog Track (Y=2.495 at Z[-251.3..-247.7]) & Airfield Pad (Y=2.52 at Z<=-255):
-	WorldBuilderUtils.add_slab(_static_root, 72.0, 80.0, -247.7, -246.0, 2.488, 0.12, m_plaza, false)
-	WorldBuilderUtils.add_slab(_static_root, 72.0, 80.0, -251.3, -247.7, 2.512, 0.05, m_granite, false)
-	WorldBuilderUtils.add_slab(_static_root, 72.0, 80.0, -255.0, -251.3, 2.515, 0.12, m_plaza, false)
+	# Synced cleanly to straightened Jog Track (Y=2.488 at Z[-250.8..-247.2], stopped cleanly at X=72 & X=80) & Airfield Pad (Y=2.52 at Z<=-255):
+	WorldBuilderUtils.add_slab(_static_root, 72.0, 80.0, -247.2, -246.0, 2.488, 0.12, m_plaza, false)
+	WorldBuilderUtils.add_slab(_static_root, 72.0, 80.0, -250.8, -247.2, 2.495, 0.12, m_granite, false)
+	WorldBuilderUtils.add_slab(_static_root, 72.0, 80.0, -255.0, -250.8, 2.508, 0.12, m_plaza, false)
 	WorldBuilderUtils.add_slab(_static_root, 71.2, 80.8, -260.6, -255.0, 2.532, 0.04, m_granite, false)
 	# Smooth flat floor collider along walkway (0 vertical walls blocking X[72..80]!)
-	_add_box_collider(Vector3(76.0, 2.505 - 0.06, -250.5), Vector3(8.0, 0.12, 9.0))
-	# White zebra crosswalk bars across Jog Track crossing (Z = -249.5, Y = 2.520)
+	_add_box_collider(Vector3(76.0, 2.495 - 0.06, -250.5), Vector3(8.0, 0.12, 9.0))
+	# 5 White zebra crosswalk bars across straightened Jog Track crossing (Z = -249.0, Y = 2.502 cleanly above 2.495 granite!)
 	for zi in range(5):
 		var zx := 73.2 + float(zi) * 1.40
-		_st_box(st_vc, Vector3(zx, 2.520, -249.5), Vector3(0.65, 0.012, 2.80), c_white)
+		_st_box(st_vc, Vector3(zx, 2.502, -249.0), Vector3(0.65, 0.008, 2.80), c_white)
 
 	# Twin Landside Passenger Waiting Shelter Canopies flanking West (X[65.5..70.5]) & East (X[81.5..86.5]) wings
 	# Central X[71.0..81.0] stays 100% open for pedestrians & Commander Jeep!

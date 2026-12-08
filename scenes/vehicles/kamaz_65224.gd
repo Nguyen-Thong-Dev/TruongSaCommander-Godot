@@ -44,18 +44,18 @@ const SAFE_RECOVERY_NODES: Array[Vector3] = [
 	Vector3(225.65, 2.60, -214.20), # 0:  Marine Base 147 Motor Pool Bay 1
 	Vector3(172.0,  2.54, -196.0),  # 1:  Marine Base 147 Internal Parade Avenue
 	Vector3(145.0,  2.54, -196.0),  # 2:  Marine Base 147 West Gate Approach
-	Vector3(132.0,  2.48, -229.0),  # 3:  Oil & Gas HQ Fuel Depot Apron
-	Vector3( 72.5,  2.54, -175.5),  # 4:  East Spine South Bypass
+	Vector3(132.0,  2.48, -229.0),  # 3:  Oil & Gas HQ KamAZ Fuel Bay (X[126..136], Z[-233.5..-225.2])
+	Vector3( 76.0,  2.52, -175.5),  # 4:  East Spine South Bypass (100% centered on E-W asphalt)
 	Vector3( 44.8,  2.56, -124.0),  # 5:  Logistics Warehouse Apron
-	Vector3( 56.0,  2.56, -152.0),  # 6:  Central Plaza East Avenue
+	Vector3( 55.5,  2.56, -152.0),  # 6:  Central Plaza East Avenue (inside slab & clear of X=53.5 lamps)
 	Vector3( 24.0,  2.56, -196.0),  # 7:  Central Plaza North Spine
 	Vector3( 24.0,  2.56, -261.0),  # 8:  Airfield South Service Road
-	Vector3( 76.0,  2.56, -240.0),  # 9:  Air Terminal Forecourt
+	Vector3( 76.0,  2.56, -240.0),  # 9:  Air Terminal Forecourt (Plot P6)
 	Vector3(-56.0,  2.56, -196.0),  # 10: Plaza West Spine
 	Vector3(-142.0, 2.54, -196.0),  # 11: Town Main Crossroads
 	Vector3(-142.0, 2.54, -224.0),  # 12: Primary-Middle School Gate Road
-	Vector3(-198.0, 2.54, -218.0),  # 13: Cultural Hall Road
-	Vector3(-124.0, 2.54, -155.0),  # 14: Medical Clinic Apron
+	Vector3(-206.0, 2.48, -218.0),  # 13: Unified Culture Cluster East Spur North (X[-209..-203])
+	Vector3(-124.0, 2.48, -155.5),  # 14: Expanded Medical Clinic Emergency Bay Apron (Z[-163..-154])
 	Vector3(-174.0, 2.54, -146.0),  # 15: Fishing Lock Promenade
 	Vector3(-24.0,  2.56,  -72.0),  # 16: Mainland Port Causeway
 	Vector3(-34.0,  2.90,  -38.5),  # 17: Mainland Port Quay
@@ -65,6 +65,9 @@ const SAFE_RECOVERY_NODES: Array[Vector3] = [
 	Vector3(259.0,  2.90,   -2.0),  # 21: Zone B Heavy Apron (clear of dockyard building)
 	Vector3(382.0,  3.00,   -3.0),  # 22: FlagshipApproachTrestle Mid
 	Vector3(411.0,  3.00,   42.0),  # 23: OuterFrigatePier Mid
+	Vector3( 96.0,  2.48, -230.0),  # 24: Oil & Gas & Aviation Blvd Mid
+	Vector3(139.5,  2.48, -160.0),  # 25: East Ring SE Spur
+	Vector3(-68.0,  2.48, -145.5),  # 26: SW Coastal Promenade -> Plaza SW Connector
 ]
 
 # Road-segment tangent yaw (+Z forward) paired 1:1 with SAFE_RECOVERY_NODES so recovery always aligns along road/pier!
@@ -72,8 +75,8 @@ const SAFE_RECOVERY_YAWS: PackedFloat32Array = [
 	-PI * 0.5,  # 0:  Bay 1 -> West out of bay
 	-PI * 0.5,  # 1:  E-W Marine Base Parade Ave
 	-PI * 0.5,  # 2:  E-W Marine Base West Gate
-	-PI * 0.5,  # 3:  E-W North Corridor
-	-1.08,      # 4:  SW-NE East Spine Bypass
+	-PI * 0.5,  # 3:  E-W Oil & Gas HQ KamAZ Fuel Bay
+	 PI * 0.5,  # 4:  E-W East Spine South Bypass
 	 PI * 0.5,  # 5:  E-W Logistics Warehouse Apron
 	 0.0,       # 6:  N-S Plaza East Avenue
 	-PI * 0.5,  # 7:  E-W Plaza North Spine
@@ -82,8 +85,8 @@ const SAFE_RECOVERY_YAWS: PackedFloat32Array = [
 	-PI * 0.5,  # 10: E-W Plaza West Spine
 	-PI * 0.5,  # 11: E-W Town Main Crossroads
 	 0.0,       # 12: N-S School Gate Road
-	-PI * 0.5,  # 13: E-W Cultural Hall Road
-	 PI * 0.5,  # 14: E-W Medical Clinic Apron
+	 0.0,       # 13: N-S Unified Culture Cluster East Spur
+	 PI * 0.5,  # 14: E-W Medical Clinic Expanded Emergency Apron
 	 PI * 0.5,  # 15: E-W Fishing Lock Promenade
 	 0.0,       # 16: N-S Mainland Port Causeway
 	 PI * 0.5,  # 17: E-W Mainland Port Quay (parallel to waterfront edge)
@@ -93,6 +96,9 @@ const SAFE_RECOVERY_YAWS: PackedFloat32Array = [
 	 PI * 0.5,  # 21: E-W Zone B Heavy Apron
 	 PI * 0.5,  # 22: E-W FlagshipApproachTrestle
 	 0.0,       # 23: N-S OuterFrigatePier
+	-PI * 0.5,  # 24: E-W Oil & Gas & Aviation Blvd
+	 0.0,       # 25: N-S East Ring SE Spur
+	 PI * 0.5,  # 26: E-W SW Coastal Promenade -> Plaza SW Connector
 ]
 
 @export var interact_radius: float = 6.2
@@ -1001,7 +1007,7 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 	# 1. Central Parade Plaza
 	if px >= -58.0 and px <= 58.0 and pz >= -233.0 and pz <= -107.0:
 		return true
-	# 2. Airfield Runway, Apron, East Heavy Apron, Air Terminal Forecourt & N-S connectors
+	# 2. Airfield Runway, Apron, East Heavy Apron, Air Terminal P6 Forecourt, P6 Flare & N-S connectors
 	if px >= -190.0 and px <= 190.0 and pz >= -358.0 and pz <= -246.0:
 		return true
 	if px >= 60.0 and px <= 172.0 and pz >= -311.0 and pz <= -280.0:
@@ -1010,53 +1016,91 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 		return true
 	if px >= 64.0 and px <= 88.0 and pz >= -246.0 and pz <= -234.0:
 		return true
+	if px >= 71.0 and px <= 81.0 and pz >= -235.0 and pz <= -232.5:
+		return true
 	if px >= 72.0 and px <= 80.0 and pz >= -260.0 and pz <= -246.0:
 		return true
-	if px >= -11.0 and px <= 11.0 and pz >= -256.0 and pz <= -231.0:
+	# 2B. Oil & Gas & Aviation Blvd, Oil & Gas HQ Granite Apron, KamAZ Fuel Bay, Yard & East Sidewalk
+	if px >= 56.5 and px <= 143.5 and pz >= -234.0 and pz <= -226.0:
 		return true
-	# 3. East-West Island Spine Avenue & Lighthouse / Pagoda Bypass
+	if px >= 114.5 and px <= 121.5 and pz >= -227.2 and pz <= -224.5:
+		return true
+	if px >= 125.5 and px <= 137.0 and pz >= -234.0 and pz <= -224.8:
+		return true
+	if px >= 107.0 and px <= 136.5 and pz >= -225.6 and pz <= -206.0:
+		return true
+	# 3. East-West Spine, East Bypass, Full East Ring (N & SE), Bastion-P SE Spur & Brigade 147 Flare
 	if px >= -194.0 and px <= 78.0 and pz >= -201.0 and pz <= -191.0:
 		return true
-	if px >= 68.0 and px <= 145.0 and pz >= -180.0 and pz <= -171.0:
+	if px >= 68.0 and px <= 144.0 and pz >= -180.0 and pz <= -171.0:
 		return true
 	if px >= 68.0 and px <= 78.0 and pz >= -194.0 and pz <= -171.0:
 		return true
-	if px >= 135.0 and px <= 150.0 and pz >= -201.0 and pz <= -178.0:
+	if px >= 135.5 and px <= 143.5 and pz >= -234.0 and pz <= -149.2:
+		return true
+	if px >= 136.5 and px <= 144.5 and pz >= -150.2 and pz <= -137.5:
+		return true
+	if px >= 136.0 and px <= 207.5 and pz >= -150.2 and pz <= -147.0:
+		return true
+	if px >= 142.5 and px <= 218.5 and pz >= -200.0 and pz <= -186.0:
 		return true
 	if px >= 81.0 and px <= 106.0 and pz >= -197.0 and pz <= -178.0:
 		return true
 	if px >= -73.0 and px <= -56.0 and pz >= -233.0 and pz <= -215.0:
 		return true
-	# 4. Residential Town Asphalt Roads, Expanded School Courtyard, Cultural/Volleyball/Canteen Plaza & Hospital Apron
+	# 3B. Military Technical Spurs to S-400 NW / S-400 NE + Connector/West Link & Defense Concrete Pads
+	if px >= -195.2 and px <= -188.0 and pz >= -283.5 and pz <= -243.5:
+		return true
+	if px >= 188.0 and px <= 195.2 and pz >= -281.5 and pz <= -245.2:
+		return true
+	if px >= 142.5 and px <= 194.0 and pz >= -247.8 and pz <= -245.2:
+		return true
+	if px >= 137.5 and px <= 143.5 and pz >= -247.8 and pz <= -233.0:
+		return true
+	if px >= -248.5 and px <= -193.5 and pz >= -300.5 and pz <= -259.5:
+		return true
+	if px >= 193.5 and px <= 248.5 and pz >= -300.5 and pz <= -255.5:
+		return true
+	if px >= 141.5 and px <= 196.5 and pz >= -147.5 and pz <= -120.5:
+		return true
+	# 4. Residential Town Asphalt Roads, SW Promenade->Plaza, School, Cultural Plaza, Solar Connector & Clinic Yard
 	if px >= -147.0 and px <= -137.0 and pz >= -232.0 and pz <= -147.0:
 		return true
-	if px >= -234.0 and px <= -79.0 and pz >= -150.0 and pz <= -142.0:
+	if px >= -234.0 and px <= -56.5 and pz >= -149.5 and pz <= -142.0:
 		return true
 	if px >= -193.0 and px <= -175.0 and pz >= -205.0 and pz <= -187.0:
 		return true
 	# Expanded Primary & Middle School Courtyard (X[-170..-116], Z[-245..-227]) + Gate Approach
 	if px >= -171.0 and px <= -115.0 and pz >= -246.0 and pz <= -220.0:
 		return true
-	# West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza & Solar Path
+	# West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza & Extended Solar Park Connector
 	if px >= -254.0 and px <= -208.0 and pz >= -231.0 and pz <= -188.0:
 		return true
-	if px >= -245.0 and px <= -239.0 and pz >= -238.5 and pz <= -229.5:
+	if px >= -245.5 and px <= -239.0 and pz >= -246.5 and pz <= -229.5:
 		return true
-	if px >= -234.0 and px <= -190.0 and pz >= -237.0 and pz <= -147.0:
+	# Unified Culture Cluster East Spur North/South + House #6 Rear Walkway, West Lane, Cross-N & Cross-S
+	if px >= -209.5 and px <= -202.5 and pz >= -244.5 and pz <= -209.0:
 		return true
-	# Hospital Emergency Canopy Concrete Receiving Bay & West Ambulance Apron
-	if px >= -138.5 and px <= -117.5 and pz >= -163.5 and pz <= -157.0:
+	if px >= -209.5 and px <= -202.5 and pz >= -183.5 and pz <= -148.0:
 		return true
-	if px >= -138.5 and px <= -131.0 and pz >= -174.0 and pz <= -163.0:
+	if px >= -209.5 and px <= -206.0 and pz >= -204.0 and pz <= -188.5:
+		return true
+	if px >= -233.5 and px <= -226.5 and pz >= -184.0 and pz <= -147.5:
+		return true
+	if px >= -209.5 and px <= -175.5 and pz >= -210.0 and pz <= -203.0:
+		return true
+	if px >= -233.0 and px <= -175.5 and pz >= -189.5 and pz <= -182.5:
+		return true
+	# Medical Clinic Concrete Yard (X[-138.2..-131.0], Z[-171..-154]) & Expanded Emergency Bay (X[-131..-118], Z[-163..-154])
+	if px >= -138.8 and px <= -130.5 and pz >= -174.0 and pz <= -153.5:
+		return true
+	if px >= -131.5 and px <= -117.5 and pz >= -163.5 and pz <= -153.5:
 		return true
 	# 5. Commander Residence Driveway & Courtyard
 	if px >= 56.0 and px <= 135.0 and pz >= -141.0 and pz <= -112.0:
 		return true
 	# 6. Marine Brigade 147 Paved Base & Motor Pool
 	if px >= 147.0 and px <= 248.0 and pz >= -247.0 and pz <= -149.0:
-		return true
-	# 7. Oil & Gas HQ Concrete Apron & Fuel Loading Lane
-	if px >= 106.0 and px <= 142.0 and pz >= -236.0 and pz <= -206.0:
 		return true
 	return false
 

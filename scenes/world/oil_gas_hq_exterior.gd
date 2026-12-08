@@ -90,6 +90,9 @@ func _ready() -> void:
 	# 5. East Internal Fuel Transfer Skid (X[128.2..132.4], Z[-221.0..-211.0]) serving KamAZ lane (132, 2.48, -229)
 	_build_east_fuel_transfer_skid()
 
+	# 5b. North-East 1F Roof-Wall Electrical Service Cabinet, Ceramic Insulator Bracket & 22kV/0.4kV Service Drop
+	_build_electrical_service_drop()
+
 	# 6. Hardware Occluder AABB (center (118.0, 6.2, -215.0), size (18.2, 7.2, 12.2), strictly inside solid core)
 	_populate_hardware_occluders()
 
@@ -767,6 +770,109 @@ func _add_safety_bollard(base_pos: Vector3, m_yellow: Material, m_black: Materia
 
 
 # ==============================================================================
+# 5B. ELECTRICAL SERVICE CABINET, ROOF-WALL CERAMIC INSULATOR BRACKET & DROP
+#     Mounted on NE 1F roof-wall band near world (125.0, 5.6, -221.5),
+#     receiving 1 clean twin-conductor catenary from East Line pole (120.0, -235.2).
+#     100% shared PBR materials inside _static_root -> +0 net island DC!
+# ==============================================================================
+
+func _build_electrical_service_drop() -> void:
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_stainless := WorldBuilderUtils.get_mat("stainless")
+	var m_white := WorldBuilderUtils.get_mat("white_paint")
+	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
+	var m_black := WorldBuilderUtils.get_mat("rubber_black")
+
+	# Convert world coordinates safely to local frame in case root origin ever shifts
+	var p_bracket := to_local(Vector3(125.38, 5.64, -221.62))
+	var p_ins_a := to_local(Vector3(125.18, 5.74, -221.90))
+	var p_ins_b := to_local(Vector3(125.58, 5.74, -221.90))
+	var p_pole_a := to_local(Vector3(120.00, 9.85, -234.62))
+	var p_pole_b := to_local(Vector3(120.00, 9.85, -235.78))
+
+	# 1. Galvanized steel wall mounting bracket & weatherhead rack at NE 1F roof-wall (clears orange fin X=124.867!)
+	WorldBuilderUtils.add_box(_static_root, p_bracket, Vector3(0.84, 0.16, 0.22), m_steel, false, false)
+	WorldBuilderUtils.add_box(_static_root, p_bracket + Vector3(0.0, 0.02, -0.18), Vector3(0.76, 0.08, 0.24), m_stainless, false, false)
+	# Twin white ceramic spool insulators mounted horizontally on bracket arms
+	for ins_p: Vector3 in [p_ins_a, p_ins_b]:
+		WorldBuilderUtils.add_cylinder(_static_root, ins_p + Vector3(0.0, -0.05, 0.0), 0.024, 0.024, 0.12, m_steel, false, false, 6)
+		WorldBuilderUtils.add_cylinder(_static_root, ins_p, 0.048, 0.062, 0.09, m_white, false, false, 8)
+		WorldBuilderUtils.add_cylinder(_static_root, ins_p + Vector3(0.0, 0.075, 0.0), 0.060, 0.044, 0.08, m_white, false, false, 8)
+	# Weatherhead gooseneck entry cap on East side of bracket -> feeds conduit down corner pier X=126.68
+	var p_conduit_top := to_local(Vector3(126.68, 5.64, -221.58))
+	var bus_horiz := WorldBuilderUtils.add_cylinder(_static_root, (p_bracket + p_conduit_top) * 0.5, 0.036, 0.036, 1.34, m_stainless, false, false, 8)
+	bus_horiz.rotation.z = PI * 0.5
+	# Vertical galvanized steel riser conduit hugging solid NE corner pier (X=126.68, cleanly clear of 1F window X<=126.50!)
+	var p_conduit_mid := to_local(Vector3(126.68, 4.32, -221.58))
+	WorldBuilderUtils.add_cylinder(_static_root, p_conduit_mid, 0.038, 0.038, 2.68, m_stainless, false, false, 8)
+	var p_conduit_bot := to_local(Vector3(126.12, 3.00, -221.62))
+	var bus_bot := WorldBuilderUtils.add_cylinder(_static_root, p_conduit_bot, 0.036, 0.036, 1.16, m_stainless, false, false, 8)
+	bus_bot.rotation.z = PI * 0.5
+
+	# 2. Weatherproof Main Electrical Distribution Cabinet mounted cleanly below 1F window sill (Y=2.56..3.44m)
+	var p_cab := to_local(Vector3(125.55, 3.00, -221.68))
+	WorldBuilderUtils.add_box(_static_root, p_cab, Vector3(0.74, 0.88, 0.34), m_steel, false, false)
+	WorldBuilderUtils.add_box(_static_root, p_cab + Vector3(0.0, 0.45, -0.02), Vector3(0.80, 0.05, 0.40), m_stainless, false, false)
+	WorldBuilderUtils.add_box(_static_root, p_cab + Vector3(0.0, 0.16, -0.175), Vector3(0.58, 0.14, 0.02), m_yellow, false, false)
+	WorldBuilderUtils.add_box(_static_root, p_cab + Vector3(0.24, -0.06, -0.18), Vector3(0.05, 0.16, 0.04), m_stainless, false, false)
+	WorldBuilderUtils.add_box(_static_root, p_cab + Vector3(0.0, -0.24, -0.175), Vector3(0.52, 0.18, 0.02), m_black, false, false)
+
+	# 3. Clean Service Drop Catenary Cable from East Line pole (120.0, -235.2) into roof ceramic insulators
+	#    Built purely on CPU with _commit_with_cpu_arrays -> folds into rubber_black batch (+0 DC!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_service_drop_wire(st, p_pole_a, p_ins_a, 0.44, 0.022)
+	_append_service_drop_wire(st, p_pole_b, p_ins_b, 0.44, 0.020)
+	st.generate_normals()
+	var drop_mesh := WorldBuilderUtils._commit_with_cpu_arrays(st, m_black)
+	var drop_mi := MeshInstance3D.new()
+	drop_mi.name = "OilGasHQServiceDropCable"
+	drop_mi.mesh = drop_mesh
+	drop_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_static_root.add_child(drop_mi)
+
+
+static func _append_service_drop_wire(
+	st: SurfaceTool,
+	p0: Vector3,
+	p1: Vector3,
+	sag: float,
+	radius: float
+) -> void:
+	var segs: int = 10
+	var pts: Array[Vector3] = []
+	for i in range(segs + 1):
+		var t: float = float(i) / float(segs)
+		var pt: Vector3 = p0.lerp(p1, t)
+		pt.y -= sag * 4.0 * t * (1.0 - t)
+		pts.append(pt)
+
+	var sides: int = 4
+	for i in range(segs):
+		var a: Vector3 = pts[i]
+		var b_pt: Vector3 = pts[i + 1]
+		var fwd: Vector3 = (b_pt - a).normalized()
+		var right: Vector3 = fwd.cross(Vector3.UP)
+		if right.length_squared() < 0.0001:
+			right = Vector3.RIGHT
+		else:
+			right = right.normalized()
+		var up: Vector3 = right.cross(fwd).normalized()
+		for s in range(sides):
+			var ang0: float = (float(s) / float(sides)) * TAU
+			var ang1: float = (float(s + 1) / float(sides)) * TAU
+			var off0: Vector3 = (right * cos(ang0) + up * sin(ang0)) * radius
+			var off1: Vector3 = (right * cos(ang1) + up * sin(ang1)) * radius
+			var v0: Vector3 = a + off0
+			var v1: Vector3 = a + off1
+			var v2: Vector3 = b_pt + off1
+			var v3: Vector3 = b_pt + off0
+			var hint: Vector3 = (off0 + off1).normalized()
+			_st_add_tri_outward(st, v0, v1, v2, hint)
+			_st_add_tri_outward(st, v0, v2, v3, hint)
+
+
+# ==============================================================================
 # 6. HARDWARE OCCLUDER REGISTRATION (MATCHES MAINWORLD._BUILD_HARDWARE_OCCLUDER)
 # ==============================================================================
 
@@ -1350,6 +1456,8 @@ static func _px_draw_glyph_strokes(img: Image, ch: String, x: float, y: float, w
 			segs = [[0.84, 0.0, 0.84, 0.80], [0.84, 0.80, 0.64, 1.0], [0.64, 1.0, 0.24, 1.0], [0.24, 1.0, 0.06, 0.82]]
 		"K":
 			segs = [[0.0, 0.0, 0.0, 1.0], [0.96, 0.0, 0.06, 0.52], [0.28, 0.42, 1.0, 1.0]]
+		"k":
+			segs = [[0.10, 0.24, 0.10, 1.0], [0.88, 0.44, 0.14, 0.74], [0.34, 0.65, 0.92, 1.0]]
 		"L":
 			segs = [[0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.96, 1.0]]
 		"M":

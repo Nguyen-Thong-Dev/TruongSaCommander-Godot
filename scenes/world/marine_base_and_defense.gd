@@ -510,10 +510,11 @@ func _build_marine_brigade_147_base() -> void:
 	var st_brigade_signs := SurfaceTool.new()
 	st_brigade_signs.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Base concrete compound apron & central East-West access lane connecting to West Gate (tiered 0.015m -> 0 Z-fighting)
-	WorldBuilderUtils.add_slab(root, 148.5, 245.5, -245.0, -151.0, GROUND_Y, 0.08, m_conc, false)
-	WorldBuilderUtils.add_slab(root, 148.0, 218.0, -206.0, -192.0, PAD_Y, 0.06, m_road, false)
-	WorldBuilderUtils.add_slab(root, 168.0, 214.0, -219.0, -206.0, PAD_Y + 0.015, 0.06, m_conc, false)
+	# Base concrete compound apron (Y=2.46), West Gate flare (X[143.0..149.5]), aligned 13m internal E-W road (Z[-199.5..-186.5], Y=2.48) & Parade Apron (Y=2.495) -- all with real Layer-1 colliders!
+	WorldBuilderUtils.add_slab(root, 148.5, 245.5, -245.0, -151.0, GROUND_Y, 0.08, m_conc, true)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(root, 143.0, 149.5, -199.5, -186.5, PAD_Y, 0.10, m_road, OceanPhysics.ISLAND_GROUND_Y, 0.45, 12)
+	WorldBuilderUtils.add_slab(root, 149.5, 218.0, -199.5, -186.5, PAD_Y, 0.06, m_road, true)
+	WorldBuilderUtils.add_slab(root, 168.0, 214.0, -219.0, -206.0, PAD_Y + 0.015, 0.06, m_conc, true)
 
 	# Perimeter fence posts & rails via MultiMeshInstance3D (leaving wide gate z in [-198.5, -185.5] open!)
 	# Grounded flush on OceanPhysics.ISLAND_GROUND_Y (2.40m) to close exterior/interior bottom gaps completely.
@@ -1713,14 +1714,21 @@ func _build_s400_site(
 	var gate_side: float = -sign_x
 	var m_dark := WorldBuilderUtils.get_mat("concrete_dark")
 
-	# Reinforced combat apron concrete pad (batched across all 3 sites into 1 wet-pavement DC!)
+	# Reinforced combat apron concrete pad (top Y = 2.54m with real Layer-1 collider + gate bevel ramp, 0 added DC!)
 	WorldBuilderUtils.add_box(
 		site,
 		Vector3(0.0, 0.04, 0.0),
 		Vector3(size_x - 1.6, 0.08, size_z - 1.6),
 		m_dark,
-		false,
+		true,
 		false
+	)
+	WorldBuilderUtils.add_collider_ramp(
+		site,
+		Vector3(gate_side * (hx - 0.35), 0.02, 0.5),
+		Vector3(gate_side * (hx - 0.80), 0.08, 0.5),
+		20.6,
+		0.12
 	)
 
 	var st := SurfaceTool.new()
@@ -1874,8 +1882,9 @@ func _build_bastion_se_site() -> void:
 
 	var m_dark := WorldBuilderUtils.get_mat("concrete_dark")
 
-	# Coastal reinforced concrete firing pad (52.4m x 24.4m -> world x in [142.8, 195.2], z in [-146.2, -121.8] <= -118!)
-	WorldBuilderUtils.add_box(site, Vector3(0.0, 0.04, 0.0), Vector3(52.4, 0.08, 24.4), m_dark, false, false)
+	# Coastal reinforced concrete firing pad (52.4m x 24.4m -> world x in [142.8, 195.2], z in [-146.2, -121.8] <= -118!, top Y = 2.54m with real Layer-1 collider + NW gate bevel ramp!)
+	WorldBuilderUtils.add_box(site, Vector3(0.0, 0.04, 0.0), Vector3(52.4, 0.08, 24.4), m_dark, true, false)
+	WorldBuilderUtils.add_collider_ramp(site, Vector3(-26.65, 0.02, -2.7), Vector3(-26.20, 0.08, -2.7), 14.6, 0.12)
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

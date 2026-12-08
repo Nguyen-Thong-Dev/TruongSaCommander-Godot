@@ -14,6 +14,8 @@ const LAMP_VIS_END: float = 260.0
 
 const RY_EW: float = 2.480  # Matches OceanPhysics.ISLAND_BRANCH_ROAD_Y
 const RY_NS: float = 2.495  # Matches OceanPhysics.ISLAND_BRANCH_ROAD_Y + 0.015
+const MARK_CL_Y: float = 2.488 # Standardized dashed centerline elevation on 2.480m asphalt
+const MARK_CW_Y: float = 2.492 # Standardized zebra crosswalk elevation on 2.480m asphalt
 const PY: float = 2.520     # Matches OceanPhysics.ISLAND_PLAZA_Y
 const GY: float = 2.400     # Matches OceanPhysics.ISLAND_GROUND_Y
 const PIER_Y: float = 2.850 # Matches OceanPhysics.ISLAND_PIER_Y
@@ -21,6 +23,9 @@ const QUAY_Y: float = 2.650 # Matches OceanPhysics.FISHING_QUAY_Y
 
 var _game_state: Node = null
 var _streetlamp_bulb_mat: StandardMaterial3D = null
+var _park_lamp_bulb_mat: StandardMaterial3D = null
+var _power_grid_sign_mat: StandardMaterial3D = null
+var _power_grid_sign_tex: ImageTexture = null
 var _draw_call_count: int = 0
 var _prop_counts: Dictionary = {}
 var _sittable_anchors: Array[Dictionary] = []
@@ -44,6 +49,11 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_game_state = null
 	_streetlamp_bulb_mat = null
+	_park_lamp_bulb_mat = null
+	if _power_grid_sign_mat != null:
+		_power_grid_sign_mat.albedo_texture = null
+	_power_grid_sign_mat = null
+	_power_grid_sign_tex = null
 	_prop_counts.clear()
 	_sittable_anchors.clear()
 
@@ -67,7 +77,7 @@ func get_sittable_anchors() -> Array[Dictionary]:
 
 
 func _sync_streetlamp_glow(force: bool = false) -> void:
-	if _streetlamp_bulb_mat == null:
+	if _streetlamp_bulb_mat == null and _park_lamp_bulb_mat == null:
 		return
 	var nf := 0.0
 	var sf := 0.0
@@ -78,7 +88,10 @@ func _sync_streetlamp_glow(force: bool = false) -> void:
 	var target_e := lerpf(0.12, 4.20, glow)
 	if force or absf(target_e - _last_lamp_energy) > 0.008:
 		_last_lamp_energy = target_e
-		_streetlamp_bulb_mat.emission_energy_multiplier = target_e
+		if _streetlamp_bulb_mat != null:
+			_streetlamp_bulb_mat.emission_energy_multiplier = target_e
+		if _park_lamp_bulb_mat != null:
+			_park_lamp_bulb_mat.emission_energy_multiplier = lerpf(0.10, 3.10, glow)
 
 
 func _add_mm(
@@ -545,12 +558,12 @@ func _build_curbstones() -> void:
 	_append_curb_line(red_xf, white_xf, Vector3(105.8, RY_EW, -179.2), Vector3(135.2, RY_EW, -179.2), true)
 	_append_curb_line(red_xf, white_xf, Vector3( 76.8, RY_EW, -171.8), Vector3(135.2, RY_EW, -171.8), false)
 
-	# 3. Town N-S Avenue (x = -146.0 & -138.0, z in [-223.8, -149.2], open at School gate, E-W Spine, Medical Clinic & ER Bay!)
-	_append_curb_line(red_xf, white_xf, Vector3(-146.0, RY_NS, -223.8), Vector3(-146.0, RY_NS, -201.0), true)
-	_append_curb_line(red_xf, white_xf, Vector3(-146.0, RY_NS, -191.0), Vector3(-146.0, RY_NS, -149.2), false)
-	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_NS, -223.8), Vector3(-138.0, RY_NS, -201.0), false)
-	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_NS, -191.0), Vector3(-138.0, RY_NS, -171.0), true)
-	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_NS, -157.8), Vector3(-138.0, RY_NS, -149.2), false)
+	# 3. Town N-S Avenue (x = -146.0 & -138.0, flat Y=2.480, open at School gate, E-W Spine, & expanded Clinic yard Z[-171.0..-153.8]!)
+	_append_curb_line(red_xf, white_xf, Vector3(-146.0, RY_EW, -223.8), Vector3(-146.0, RY_EW, -201.0), true)
+	_append_curb_line(red_xf, white_xf, Vector3(-146.0, RY_EW, -191.0), Vector3(-146.0, RY_EW, -149.2), false)
+	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_EW, -223.8), Vector3(-138.0, RY_EW, -201.0), false)
+	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_EW, -191.0), Vector3(-138.0, RY_EW, -171.0), true)
+	_append_curb_line(red_xf, white_xf, Vector3(-138.0, RY_EW, -153.8), Vector3(-138.0, RY_EW, -149.2), false)
 
 	# 4. West Turnaround Square Rim (x in [-192, -176], z in [-204, -188], open at E-W Spine & House 6 entry!)
 	_append_curb_line(red_xf, white_xf, Vector3(-191.5, PY, -204.1), Vector3(-176.5, PY, -204.1), true)
@@ -564,15 +577,50 @@ func _build_curbstones() -> void:
 	# North edge (z = -232.1), open cleanly at relocated Airfield Gate driveway x in [+16.8, +31.2]
 	_append_curb_line(red_xf, white_xf, Vector3(-56.0, PY, -232.1), Vector3(16.8, PY, -232.1), true)
 	_append_curb_line(red_xf, white_xf, Vector3( 31.2, PY, -232.1), Vector3(56.0, PY, -232.1), false)
-	# West edge (x = -57.1), open at Radar (-232..-216), E-W Spine (-201..-191), Guest House (-180..-164), Kamaz SW (-129..-115)
+	# West edge (x = -57.1), open at Radar (-232..-216), E-W Spine (-201..-191), Guest House (-180..-164), SW Connector (-149.2..-141.8), Kamaz SW (-129..-115)
 	_append_curb_line(red_xf, white_xf, Vector3(-57.1, PY, -215.2), Vector3(-57.1, PY, -201.0), true)
 	_append_curb_line(red_xf, white_xf, Vector3(-57.1, PY, -191.0), Vector3(-57.1, PY, -180.4), false)
-	_append_curb_line(red_xf, white_xf, Vector3(-57.1, PY, -163.8), Vector3(-57.1, PY, -129.0), true)
+	_append_curb_line(red_xf, white_xf, Vector3(-57.1, PY, -163.8), Vector3(-57.1, PY, -149.2), true)
+	_append_curb_line(red_xf, white_xf, Vector3(-57.1, PY, -141.8), Vector3(-57.1, PY, -129.0), false)
 	_append_curb_line(red_xf, white_xf, Vector3(-57.1, PY, -115.2), Vector3(-57.1, PY, -108.5), false)
 	# East edge (x = +57.1), open at Kamaz North (-232..-224), East Spine (-201..-191), Kamaz SE & Chief Path (-156..-115)
 	_append_curb_line(red_xf, white_xf, Vector3( 57.1, PY, -223.8), Vector3( 57.1, PY, -201.0), false)
 	_append_curb_line(red_xf, white_xf, Vector3( 57.1, PY, -191.0), Vector3( 57.1, PY, -156.8), true)
 	_append_curb_line(red_xf, white_xf, Vector3( 57.1, PY, -115.2), Vector3( 57.1, PY, -108.5), false)
+
+	# 6. Oil & Gas & Aviation Blvd (X[57..143], Z[-233.5..-226.5], open at P6 turnoff X[71.5..80.5], HQ gate X[115..121] & fuel bay X[126..136.5])
+	_append_curb_line(red_xf, white_xf, Vector3( 59.5, RY_EW, -233.7), Vector3( 71.0, RY_EW, -233.7), true)
+	_append_curb_line(red_xf, white_xf, Vector3( 81.0, RY_EW, -233.7), Vector3(135.5, RY_EW, -233.7), false)
+	_append_curb_line(red_xf, white_xf, Vector3( 59.5, RY_EW, -226.3), Vector3(114.5, RY_EW, -226.3), false)
+	_append_curb_line(red_xf, white_xf, Vector3(121.5, RY_EW, -226.3), Vector3(125.6, RY_EW, -226.3), true)
+
+	# 7. East Ring Road (X[136..143], Z[-233.5..-149.8]) & Bastion-P SE Spur (X[137..143], Z[-149.8..-138.0])
+	#    Open at East Bypass Z[-179..-172], Brigade 147 flare Z[-199.5..-186.5], SE walkway Z[-149.8..-147.4] & Bastion-P gate Z[-141..-135]
+	_append_curb_line(red_xf, white_xf, Vector3(135.8, RY_EW, -225.0), Vector3(135.8, RY_EW, -200.0), true)
+	_append_curb_line(red_xf, white_xf, Vector3(135.8, RY_EW, -199.5), Vector3(135.8, RY_EW, -179.5), false)
+	_append_curb_line(red_xf, white_xf, Vector3(135.8, RY_EW, -171.5), Vector3(135.8, RY_EW, -150.2), true)
+	_append_curb_line(red_xf, white_xf, Vector3(136.8, RY_EW, -147.0), Vector3(136.8, RY_EW, -138.5), false)
+	_append_curb_line(red_xf, white_xf, Vector3(143.2, RY_EW, -233.2), Vector3(143.2, RY_EW, -200.0), false)
+	_append_curb_line(red_xf, white_xf, Vector3(143.2, RY_EW, -186.0), Vector3(143.2, RY_EW, -150.2), true)
+	_append_curb_line(red_xf, white_xf, Vector3(143.2, RY_EW, -147.0), Vector3(143.2, RY_EW, -142.0), false)
+
+	# 8. East Bypass West N-S Branch (X[69..76], Z[-192.5..-172.0], East curb leaves Bang Vuong Garden footpath Z[-194.2..-189.8] open)
+	_append_curb_line(red_xf, white_xf, Vector3( 68.8, RY_EW, -192.0), Vector3( 68.8, RY_EW, -172.0), true)
+	_append_curb_line(red_xf, white_xf, Vector3( 76.2, RY_EW, -189.5), Vector3( 76.2, RY_EW, -179.5), false)
+
+	# 9. Airfield Gate Road (X[17.5..30.5], Z[-255..-232], open across Jog Track crossing Z[-250.5..-247.5])
+	_append_curb_line(red_xf, white_xf, Vector3( 17.3, RY_EW, -247.2), Vector3( 17.3, RY_EW, -232.4), true)
+	_append_curb_line(red_xf, white_xf, Vector3( 17.3, RY_EW, -254.2), Vector3( 17.3, RY_EW, -250.8), false)
+	_append_curb_line(red_xf, white_xf, Vector3( 30.7, RY_EW, -247.2), Vector3( 30.7, RY_EW, -232.4), false)
+	_append_curb_line(red_xf, white_xf, Vector3( 30.7, RY_EW, -254.2), Vector3( 30.7, RY_EW, -250.8), true)
+
+	# 10. SW Coastal Promenade -> Plaza SW Connector (X[-80..-57], Z[-148.5..-142.5])
+	_append_curb_line(red_xf, white_xf, Vector3(-79.5, RY_EW, -148.7), Vector3(-57.5, RY_EW, -148.7), true)
+	_append_curb_line(red_xf, white_xf, Vector3(-79.5, RY_EW, -142.3), Vector3(-57.5, RY_EW, -142.3), false)
+
+	# 11. Commander Residence Driveway (X[57..103], Z[-137.4..-132.8])
+	_append_curb_line(red_xf, white_xf, Vector3( 58.0, RY_EW, -137.6), Vector3(102.2, RY_EW, -137.6), true)
+	_append_curb_line(red_xf, white_xf, Vector3( 58.0, RY_EW, -132.6), Vector3(102.2, RY_EW, -132.6), false)
 
 	_add_mm("CurbstonesRedMM", red_mesh, red_xf, STREET_VIS_END)
 	_add_mm("CurbstonesWhiteMM", white_mesh, white_xf, STREET_VIS_END)
@@ -590,69 +638,129 @@ func _build_road_markings() -> void:
 	m_paint.metallic_specular = 0.16
 
 	var stripe_mesh := BoxMesh.new()
-	stripe_mesh.size = Vector3(1.0, 0.012, 1.0)
+	stripe_mesh.size = Vector3(1.0, 0.016, 1.0)
 	stripe_mesh.material = m_paint
 
 	var xforms: Array[Transform3D] = []
+	var plaza_cl_y := PY + 0.008 # 2.528m (flush on 2.520m Plaza -> 0 Z-fighting)
+	var plaza_cw_y := PY + 0.012 # 2.532m
 
-	# Helper for dashed centerlines (Y = road_y + 0.025 -> ZERO Z-fighting!)
-	# 1. Main E-W Spine Avenue (z = -196.0, road_y = 2.48)
+	# Dashed centerlines on asphalt roads (Y = 2.488m, top 2.496m -> flush & 0 Z-fighting!)
+	# 1. Main E-W Spine Avenue (z = -196.0)
 	var x := -172.5
 	while x <= -63.0:
 		if not (x > -148.5 and x < -135.5):
-			xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 1.0, 0.16)), Vector3(x, RY_EW + 0.025, -196.0)))
+			xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 1.0, 0.16)), Vector3(x, MARK_CL_Y, -196.0)))
 		x += 5.2
 	# Short East Spine link
-	xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.6, 1.0, 0.16)), Vector3(63.2, RY_EW + 0.025, -196.0)))
+	xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.6, 1.0, 0.16)), Vector3(63.2, MARK_CL_Y, -196.0)))
 
-	# 2. East Bypass Road (z = -175.5, road_y = 2.48)
+	# 2. East Bypass Road (z = -175.5) & West N-S Branch (x = 72.5)
 	x = 78.5
 	while x <= 133.5:
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 1.0, 0.16)), Vector3(x, RY_EW + 0.025, -175.5)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 1.0, 0.16)), Vector3(x, MARK_CL_Y, -175.5)))
 		x += 5.2
+	for bz: float in [-189.5, -184.5]:
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.16, 1.0, 2.4)), Vector3(72.5, MARK_CL_Y, bz)))
 
-	# 3. Town N-S Avenue (x = -142.0, road_y = 2.495)
+	# 3. Town N-S Avenue (x = -142.0)
 	var z := -222.2
 	while z <= -152.0:
 		var in_spine := (z > -201.5 and z < -190.5)
 		var in_clinic_cw := (z > -171.2 and z < -164.8)
 		if not in_spine and not in_clinic_cw:
-			xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.16, 1.0, 2.4)), Vector3(-142.0, RY_NS + 0.025, z)))
+			xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.16, 1.0, 2.4)), Vector3(-142.0, MARK_CL_Y, z)))
 		z += 5.2
 
 	# 4. South Naval Causeway (x = 14.0, road_y = 2.52, stops before ramp z=-18 & Plaza crosswalk z=-109)
 	z = -102.5
 	while z <= -22.5:
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.18, 1.0, 2.6)), Vector3(14.0, PY + 0.025, z)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.18, 1.0, 2.6)), Vector3(14.0, plaza_cl_y, z)))
 		z += 5.4
 
-	# 5 Zebra Crosswalks:
-	# CW 1: Main Spine Road in front of Command HQ gate (0, -196.0 — strictly outside HQ courtyard!)
+	# 5. Oil & Gas & Aviation Blvd (X[57..143], Z = -230.0, skipping Blvd junction CW X=60 & HQ gate CW X=118)
+	x = 64.5
+	while x <= 134.5:
+		if not (x > 114.8 and x < 121.2):
+			xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 1.0, 0.16)), Vector3(x, MARK_CL_Y, -230.0)))
+		x += 5.2
+
+	# 6. East Ring Road (X = 139.5, Z[-230..-150], includes East Bypass East N-S branch; skips Brigade 147 gate & East Bypass junction)
+	z = -226.5
+	while z <= -152.5:
+		var in_b147_gate := (z > -196.5 and z < -187.5)
+		var in_bypass_jct := (z > -179.5 and z < -171.5)
+		if not in_b147_gate and not in_bypass_jct:
+			xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.16, 1.0, 2.4)), Vector3(139.5, MARK_CL_Y, z)))
+		z += 5.2
+	# Short Bastion-P SE spur centerline dash South of CW 9
+	xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.16, 1.0, 2.4)), Vector3(140.0, MARK_CL_Y, -142.5)))
+
+	# 7. Airfield Gate Road (X = 24.0, Z[-255..-232], skipping Jog Track crossing Z[-250.5..-247.5])
+	for gz: float in [-252.2, -244.5, -239.3, -234.3]:
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.16, 1.0, 2.2)), Vector3(24.0, MARK_CL_Y, gz)))
+
+	# 8. SW Coastal Promenade -> Plaza SW Connector (X[-80..-57], Z = -145.5)
+	x = -77.5
+	while x <= -60.0:
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 1.0, 0.16)), Vector3(x, MARK_CL_Y, -145.5)))
+		x += 5.2
+
+	# 9. Commander Residence Driveway (X[57..103], Z = -135.1)
+	x = 61.5
+	while x <= 99.5:
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 1.0, 0.16)), Vector3(x, MARK_CL_Y, -135.1)))
+		x += 5.4
+
+	# 10 Zebra Crosswalks (Y = 2.492m on asphalt, 2.532m on Plaza):
+	# CW 1: Tidied Command HQ Gate main walkway crossing (0, -198.5 -> aligned cleanly before HQ Gate!)
 	for bi in range(-6, 7):
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.4)), Vector3(float(bi) * 0.85, PY + 0.025, -196.0)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.4)), Vector3(float(bi) * 0.85, plaza_cw_y, -198.5)))
 
 	# CW 2: School (-142, -225.4) directly South of expanded School Front Gate (Z = -227.0)
 	for bi in range(-3, 4):
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.2)), Vector3(-142.0 + float(bi) * 0.88, RY_NS + 0.025, -225.4)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.2)), Vector3(-142.0 + float(bi) * 0.88, MARK_CW_Y, -225.4)))
 
-	# CW 3: Medical Clinic (-142, -168) connecting West curb directly to Medical Clinic East entry (-136, -168)
+	# CW 3: Medical Clinic (-142, -168) connecting West curb directly to Medical Clinic West entry (-136, -168)
 	for bi in range(-3, 4):
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(5.6, 1.0, 0.42)), Vector3(-142.0, RY_NS + 0.025, -168.0 + float(bi) * 0.86)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(5.6, 1.0, 0.42)), Vector3(-142.0, MARK_CW_Y, -168.0 + float(bi) * 0.86)))
 
 	# CW 4: Plaza West Entry (-58.2, -196), bars along X across E-W Spine width z in [-198.6, -193.4]
 	for bi in range(-3, 4):
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.3, 1.0, 0.42)), Vector3(-58.2, RY_EW + 0.025, -196.0 + float(bi) * 0.86)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.3, 1.0, 0.42)), Vector3(-58.2, MARK_CW_Y, -196.0 + float(bi) * 0.86)))
 
 	# CW 5: Plaza South Entry (14, -109.2), bars along Z across South Causeway entrance x in [7.6, 20.4]
 	for bi in range(-7, 8):
-		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.44, 1.0, 2.5)), Vector3(14.0 + float(bi) * 0.90, PY + 0.025, -109.2)))
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.44, 1.0, 2.5)), Vector3(14.0 + float(bi) * 0.90, plaza_cw_y, -109.2)))
+
+	# CW 6: Oil & Gas HQ North Gate (118, -230), crossing E-W Oil & Gas Blvd
+	for bi in range(-3, 4):
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.4, 1.0, 0.42)), Vector3(118.0, MARK_CW_Y, -230.0 + float(bi) * 0.88)))
+
+	# CW 7: Oil & Gas Blvd West Junction (60, -230), crossing E-W Oil & Gas Blvd at Plaza NE
+	for bi in range(-3, 4):
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.3, 1.0, 0.42)), Vector3(60.0, MARK_CW_Y, -230.0 + float(bi) * 0.88)))
+
+	# CW 8: Brigade 147 Main Gate (143.5, -192), spanning gate throat across Z[-196.8..-187.2]
+	for bi in range(-5, 6):
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(2.3, 1.0, 0.42)), Vector3(143.5, MARK_CW_Y, -192.0 + float(bi) * 0.96)))
+
+	# CW 9: Bastion-P SE Gate / SE Coastal Walkway Crossing (140.0, -148), bars along Z strictly inside Bastion-P spur X[137..143]
+	for bi in range(-3, 4):
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.42, 1.0, 2.2)), Vector3(140.0 + float(bi) * 0.82, MARK_CW_Y, -148.0)))
+
+	# CW 10: Mainland Pier Approach (-24, -109.5), bars along Z across West Port Causeway throat X[-28.4..-19.6]
+	for bi in range(-5, 6):
+		xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.44, 1.0, 2.4)), Vector3(-24.0 + float(bi) * 0.88, plaza_cw_y, -109.5)))
 
 	_add_mm("RoadMarkingsMM", stripe_mesh, xforms, STREET_VIS_END)
 	_prop_counts["road_markings"] = xforms.size()
 
 
 # ==============================================================================
-# (3) SOLAR STREETLAMPS (3 Draw Calls, vis_end = 260.0, 0 OmniLights!)
+# (3) 3-TIER STREET LIGHTING: TIER A (6.0m SOLAR ARTERIAL) & TIER C (3.6m PARK)
+#     (Tier B 6.5m 4500K Marine Pier Lamps unified in NavalDockyard!)
+#     STRICTLY 0 Dynamic OmniLight3D / SpotLight3D!
 # ==============================================================================
 
 func _build_streetlamp_pole_mesh() -> ArrayMesh:
@@ -664,19 +772,19 @@ func _build_streetlamp_pole_mesh() -> ArrayMesh:
 	var c_frame := Color(0.84, 0.87, 0.90)
 	var c_solar := Color(0.08, 0.16, 0.34)
 
-	# Concrete pedestal & tapered galvanized mast
+	# 6.0m Tier A Solar-Hybrid Arterial Streetlight: concrete pedestal & tapered galvanized mast
 	_st_add_cyl(st, Vector3(0.0, 0.22, 0.0), 0.20, 0.16, 0.44, c_base, 8)
-	_st_add_cyl(st, Vector3(0.0, 2.85, 0.0), 0.105, 0.065, 4.90, c_pole, 8)
+	_st_add_cyl(st, Vector3(0.0, 3.10, 0.0), 0.108, 0.065, 5.40, c_pole, 8)
 
-	# Outreach gooseneck arm extending toward local +Z
-	_st_add_cyl(st, Vector3(0.0, 4.96, 0.52), 0.042, 0.036, 1.12, c_pole, 6, Vector3(PI * 0.5 - 0.26, 0.0, 0.0))
+	# Outreach gooseneck arm extending toward local +Z (5.65m luminaire height -> 5.5m+ truck clearance!)
+	_st_add_cyl(st, Vector3(0.0, 5.46, 0.52), 0.042, 0.036, 1.12, c_pole, 6, Vector3(PI * 0.5 - 0.26, 0.0, 0.0))
 	# Diagonal brace strut under arm
-	_st_add_cyl(st, Vector3(0.0, 4.62, 0.32), 0.024, 0.024, 0.72, c_pole, 6, Vector3(0.72, 0.0, 0.0))
+	_st_add_cyl(st, Vector3(0.0, 5.12, 0.32), 0.024, 0.024, 0.72, c_pole, 6, Vector3(0.72, 0.0, 0.0))
 
-	# Top monocrystalline solar panel cap tilted gently to catch Truong Sa sun
-	_st_add_cyl(st, Vector3(0.0, 5.36, 0.0), 0.055, 0.055, 0.22, c_pole, 6)
-	_st_add_box(st, Vector3(0.0, 5.50, 0.0), Vector3(0.68, 0.04, 0.48), c_frame, Vector3(0.24, 0.0, 0.0))
-	_st_add_box(st, Vector3(0.0, 5.525, 0.0), Vector3(0.62, 0.02, 0.42), c_solar, Vector3(0.24, 0.0, 0.0))
+	# Top monocrystalline solar panel cap at 6.0m tilted gently to catch Truong Sa sun
+	_st_add_cyl(st, Vector3(0.0, 5.86, 0.0), 0.055, 0.055, 0.22, c_pole, 6)
+	_st_add_box(st, Vector3(0.0, 5.99, 0.0), Vector3(0.68, 0.04, 0.48), c_frame, Vector3(0.24, 0.0, 0.0))
+	_st_add_box(st, Vector3(0.0, 6.015, 0.0), Vector3(0.62, 0.02, 0.42), c_solar, Vector3(0.24, 0.0, 0.0))
 
 	var m := st.commit()
 	m.surface_set_material(0, _make_vertex_color_mat(0.38, 0.45))
@@ -688,9 +796,9 @@ func _build_streetlamp_housing_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c_dark := Color(0.14, 0.17, 0.21)
 	var c_trim := Color(0.24, 0.28, 0.34)
-	# Sleek LED cobra-head fixture at arm tip (0, 5.14, 1.05)
-	_st_add_box(st, Vector3(0.0, 5.15, 1.06), Vector3(0.32, 0.09, 0.56), c_dark)
-	_st_add_box(st, Vector3(0.0, 5.20, 1.02), Vector3(0.26, 0.04, 0.44), c_trim)
+	# Sleek LED cobra-head fixture at arm tip (0, 5.65, 1.06)
+	_st_add_box(st, Vector3(0.0, 5.65, 1.06), Vector3(0.32, 0.09, 0.56), c_dark)
+	_st_add_box(st, Vector3(0.0, 5.70, 1.02), Vector3(0.26, 0.04, 0.44), c_trim)
 	var m := st.commit()
 	m.surface_set_material(0, _make_vertex_color_mat(0.42, 0.35))
 	return m
@@ -700,17 +808,65 @@ func _build_streetlamp_bulb_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var c_bulb := Color(1.0, 0.96, 0.85)
-	# Warm glowing LED diffuser + small side glow lip so lamp reads from any horizontal angle
-	_st_add_box(st, Vector3(0.0, 5.085, 1.08), Vector3(0.26, 0.055, 0.44), c_bulb)
+	# Warm 3200K glowing LED diffuser + small side glow lip so lamp reads from any horizontal angle
+	_st_add_box(st, Vector3(0.0, 5.585, 1.08), Vector3(0.26, 0.055, 0.44), c_bulb)
 	var m := st.commit()
 
 	_streetlamp_bulb_mat = StandardMaterial3D.new()
 	_streetlamp_bulb_mat.albedo_color = Color(1.0, 0.94, 0.80)
 	_streetlamp_bulb_mat.roughness = 0.24
 	_streetlamp_bulb_mat.emission_enabled = true
-	_streetlamp_bulb_mat.emission = Color(1.0, 0.835, 0.533) # #ffd588 warm golden coastal LED
+	_streetlamp_bulb_mat.emission = Color(1.0, 0.835, 0.533) # 3200K warm golden coastal LED
 	_streetlamp_bulb_mat.emission_energy_multiplier = 0.12
 	m.surface_set_material(0, _streetlamp_bulb_mat)
+	return m
+
+
+func _build_park_lamp_post_mesh() -> ArrayMesh:
+	# Tier C: 3.6m Vietnamese Coastal Park & Promenade Landscape Lantern Post (zero aviation obstruction!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var c_plinth := Color(0.58, 0.60, 0.61)
+	var c_iron := Color(0.16, 0.21, 0.25)
+	var c_trim := Color(0.34, 0.40, 0.44)
+
+	# Compact concrete footing + decorative dark cast-iron tapered column (0..3.06m)
+	_st_add_cyl(st, Vector3(0.0, 0.16, 0.0), 0.14, 0.11, 0.32, c_plinth, 8)
+	_st_add_cyl(st, Vector3(0.0, 0.42, 0.0), 0.095, 0.075, 0.24, c_iron, 8)
+	_st_add_cyl(st, Vector3(0.0, 1.76, 0.0), 0.068, 0.048, 2.48, c_iron, 8)
+	_st_add_cyl(st, Vector3(0.0, 2.98, 0.0), 0.075, 0.11, 0.12, c_trim, 8)
+
+	# 4 slim lantern cage ribs framing frosted glass diffuser (y = 3.04..3.42m)
+	for ai in range(4):
+		var a := float(ai) * (PI * 0.5) + PI * 0.25
+		_st_add_cyl(st, Vector3(cos(a) * 0.135, 3.23, sin(a) * 0.135), 0.012, 0.012, 0.38, c_iron, 5)
+
+	# Tiered coastal pagoda-style rain hood & spire finial reaching exact 3.60m
+	_st_add_cyl(st, Vector3(0.0, 3.46, 0.0), 0.25, 0.14, 0.10, c_iron, 8)
+	_st_add_cyl(st, Vector3(0.0, 3.54, 0.0), 0.13, 0.03, 0.09, c_trim, 8)
+	_st_add_cyl(st, Vector3(0.0, 3.60, 0.0), 0.025, 0.012, 0.05, c_trim, 6)
+
+	var m := st.commit()
+	m.surface_set_material(0, _make_vertex_color_mat(0.46, 0.36))
+	return m
+
+
+func _build_park_lamp_globe_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_warm := Color(1.0, 0.93, 0.78)
+	# Warm frosted lantern diffuser cylinder (y = 3.06..3.41m)
+	_st_add_cyl(st, Vector3(0.0, 3.235, 0.0), 0.105, 0.125, 0.35, c_warm, 8)
+	var m := st.commit()
+
+	_park_lamp_bulb_mat = StandardMaterial3D.new()
+	_park_lamp_bulb_mat.albedo_color = Color(1.0, 0.92, 0.76)
+	_park_lamp_bulb_mat.roughness = 0.26
+	_park_lamp_bulb_mat.emission_enabled = true
+	_park_lamp_bulb_mat.emission = Color(1.0, 0.79, 0.45) # Soft warm 2800K park lantern glow
+	_park_lamp_bulb_mat.emission_energy_multiplier = 0.10
+	m.surface_set_material(0, _park_lamp_bulb_mat)
 	return m
 
 
@@ -728,23 +884,26 @@ func _build_solar_streetlamps() -> void:
 	for lx in [-160.0, -132.0, -108.0, -77.5]:
 		_add_lamp(xforms, Vector3(lx, GY, -191.6), PI)
 
-	# 2. East Bypass Road (z=-179.9 facing +Z & z=-171.1 facing -Z, clearing Bang Vuong Garden/Pagoda forecourts)
+	# 2. East Bypass Road & West N-S Branch corner (clearing Bang Vuong Garden/Pagoda forecourts)
 	_add_lamp(xforms, Vector3( 79.0, GY, -179.9), 0.0)
 	_add_lamp(xforms, Vector3(114.0, GY, -179.9), 0.0)
 	_add_lamp(xforms, Vector3( 96.0, GY, -171.1), PI)
 	_add_lamp(xforms, Vector3(130.0, GY, -171.1), PI)
+	_add_lamp(xforms, Vector3( 68.2, GY, -184.0), PI * 0.5) # West N-S Bypass branch corner
 
-	# 3. Town N-S Avenue (staggered West x=-146.7 facing +X & East x=-137.3 facing -X, offset from utility poles!)
+	# 3. Town N-S Avenue (staggered West x=-146.7 facing +X & East x=-137.3 facing -X; -153.0 clears expanded Clinic yard Z[-171..-154]!)
 	for lz in [-220.0, -178.0, -158.0]:
 		_add_lamp(xforms, Vector3(-146.7, GY, lz), PI * 0.5)
-	for lz in [-210.0, -184.0, -156.0]:
+	for lz in [-210.0, -184.0, -153.0]:
 		_add_lamp(xforms, Vector3(-137.3, GY, lz), -PI * 0.5)
 
-	# 4. Coastal Promenade (seaside edge z=-143.0 facing -Z over promenade, clear of Kamaz SE turn!)
+	# 4. Coastal Promenade (seaside edge z=-142.8 facing -Z) & SW Promenade -> Plaza Connector
 	for lx in [-222.0, -196.0, -168.0, -136.0, -110.0, -96.0]:
 		_add_lamp(xforms, Vector3(lx, GY, -142.8), PI)
+	_add_lamp(xforms, Vector3(-72.0, GY, -149.3), 0.0)
+	_add_lamp(xforms, Vector3(-60.0, GY, -149.3), 0.0)
 
-	# 5. Central Parade Plaza 4 sides (Y = 2.52, arms reaching inward over Plaza, clear of Kamaz loop & new Airfield Gate x=24!)
+	# 5. Central Parade Plaza 4 sides (Y = 2.52, arms reaching inward over Plaza, clear of Kamaz loop & Airfield Gate x=24!)
 	for lx in [-46.0, -24.0, 14.5, 33.5]:
 		_add_lamp(xforms, Vector3(lx, PY, -230.5), 0.0)
 	_add_lamp(xforms, Vector3(46.0, GY, -233.6), 0.0) # Just North of Plaza curb, 3.6m clear of Kamaz z=-230!
@@ -762,11 +921,7 @@ func _build_solar_streetlamps() -> void:
 		_add_lamp(xforms, Vector3( 6.5, PY, lz), PI * 0.5)
 		_add_lamp(xforms, Vector3(21.5, PY, lz), -PI * 0.5)
 
-	# 7. Main Naval Pier & Expanded Naval Port Spine (Y = 2.85, clear of CQ-01 boarding, bollards & NavalPierLampPolesMM!)
-	for lx in [34.0, 64.0, 94.0, 120.0]:
-		_add_lamp(xforms, Vector3(lx, PIER_Y, -9.2), 0.0)
-	for lx in [153.0, 181.0, 223.0]:
-		_add_lamp(xforms, Vector3(lx, PIER_Y, -9.2), 0.0)
+	# 7. Naval Pier 1 & Spine: 7 former solar lamps migrated to unified Tier B 4500K Marine Pier Lamps in NavalDockyard!
 
 	# 8. Mainland Port Quay & West Causeway (3 symmetrical sidewalk pairs at Y=2.60 clearing roadway + east pier corner!)
 	for lz in [-91.7, -77.7, -63.7]:
@@ -782,20 +937,58 @@ func _build_solar_streetlamps() -> void:
 	_add_lamp(xforms, Vector3(-213.4, QUAY_Y, -104.0), PI * 0.5)
 	_add_lamp(xforms, Vector3(-206.6, QUAY_Y,  -84.0), -PI * 0.5)
 
-	# 10. 1.05km Perimeter Jogging Track (Y = 2.58, cleanly outside track & clearing Runway/Helipad!)
+	# 10. Perimeter Jogging Track North/West/East runs (South run upgraded to Tier C 3.6m park lamps along Z=-251.4!)
 	for lx in [-150.0, -90.0, -30.0, 30.0, 90.0, 150.0]:
 		_add_lamp(xforms, Vector3(lx, GY, -358.8), 0.0) # North run facing South into track
-	for lz in [-330.0, -290.0, -260.0]:
+	for lz in [-330.0, -290.0]:
 		_add_lamp(xforms, Vector3(-188.8, GY, lz), PI * 0.5)  # West run facing East
 		_add_lamp(xforms, Vector3( 188.8, GY, lz), -PI * 0.5) # East run facing West
-	for lx in [-152.0, -62.0, 11.0, 88.0, 166.0]:
-		_add_lamp(xforms, Vector3(lx, GY, -252.4), 0.0) # South run facing South into track (clears Airfield Gate x in [16,32]!)
+	# Shifted Z=-260 pair 0.6m inward to +-188.2 to sit cleanly between Jog Track (187.8) & S-400 spurs (188.5)!
+	_add_lamp(xforms, Vector3(-188.2, GY, -260.0), PI * 0.5)
+	_add_lamp(xforms, Vector3( 188.2, GY, -260.0), -PI * 0.5)
 
-	# 11. V7.1.1 SE Lighthouse Cape Terrace & Coastal Walkway (0 dynamic lights, reuses Solar Streetlamp MultiMesh!)
+	# 11. SE Lighthouse Cape Headland Terrace (walkway lamp replaced by 6 evenly spaced Tier C lamps!)
 	_add_lamp(xforms, Vector3(204.2, RY_NS, -146.2), 0.0)
 	_add_lamp(xforms, Vector3(226.5, RY_NS, -146.2), 0.0)
 	_add_lamp(xforms, Vector3(204.2, RY_NS, -126.0), PI * 0.5)
-	_add_lamp(xforms, Vector3(172.0, GY,    -149.9), 0.0)
+
+	# 12. Oil & Gas & Aviation Blvd (Z[-233.5..-226.5], avoiding HQ gate X[114..122], P6 turnoff X[71..81] & KamAZ fuel bay X[126..136])
+	_add_lamp(xforms, Vector3( 66.0, RY_EW, -234.3), 0.0)
+	_add_lamp(xforms, Vector3( 86.0, RY_EW, -234.3), 0.0)
+	_add_lamp(xforms, Vector3(106.0, GY,    -234.3), 0.0)
+	_add_lamp(xforms, Vector3(126.0, GY,    -234.3), 0.0)
+	for lx in [66.0, 86.0, 106.0, 124.8]:
+		_add_lamp(xforms, Vector3(lx, GY, -225.7), PI)
+
+	# 13. East Ring Road (X[136..143], avoiding Brigade 147 gate Z[-198.5..-185.5] & Bastion-P berm/gate)
+	for lz in [-222.0, -204.0, -184.0, -162.0]:
+		_add_lamp(xforms, Vector3(135.25, GY, lz), PI * 0.5)
+	_add_lamp(xforms, Vector3(136.2, GY, -144.0), PI * 0.5) # West side of Bastion-P spur (clears Bastion-P berm X>=143.75!)
+	for lz in [-222.0, -204.0, -162.0]:
+		_add_lamp(xforms, Vector3(143.75, GY, lz), -PI * 0.5)
+	_add_lamp(xforms, Vector3(143.8, GY, -184.0), -PI * 0.5) # East Ring / East Bypass corner
+
+	# 14. Air Terminal P6 Forecourt South Corners & Airfield Gate Road (X[17.5..30.5])
+	for lz in [-240.0, -251.0]:
+		_add_lamp(xforms, Vector3(16.7, GY, lz),  PI * 0.5)
+		_add_lamp(xforms, Vector3(31.3, GY, lz), -PI * 0.5)
+	_add_lamp(xforms, Vector3(63.2, GY, -234.8),  PI * 0.75)
+	_add_lamp(xforms, Vector3(88.8, GY, -234.8), -PI * 0.75)
+
+	# 15. Commander Residence Driveway North Edge (X[57..103], Z = -138.2)
+	for lx in [68.0, 84.0, 99.0]:
+		_add_lamp(xforms, Vector3(lx, GY, -138.2), 0.0)
+
+	# 16. West Town, Turnaround Plaza, Culture Spur, Solar/RO Spur & S-400 NW/NE Spurs
+	_add_lamp(xforms, Vector3(-192.8, GY, -202.8),  PI * 0.25) # NW Turnaround corner (clears Cross-N Z[-209.5..-203.5]!)
+	_add_lamp(xforms, Vector3(-175.2, GY, -187.5), -PI * 0.75) # SE Turnaround corner
+	_add_lamp(xforms, Vector3(-209.8, GY, -234.0),  PI * 0.5)
+	_add_lamp(xforms, Vector3(-209.8, PY, -214.0),  PI * 0.5)
+	_add_lamp(xforms, Vector3(-209.8, PY, -196.0),  PI * 0.5)
+	_add_lamp(xforms, Vector3(-209.8, GY, -175.0),  PI * 0.5)  # Clears House 7 walkway Z[-173.4..-170.6] & return (-210.4,-172)!
+	_add_lamp(xforms, Vector3(-238.8, GY, -236.8), -PI * 0.5)  # Solar/RO spur (clears Solar panel collider Z[-245.8..-237.6]!)
+	_add_lamp(xforms, Vector3(-194.2, GY, -254.0),  PI * 0.5)  # S-400 NW spur (clears S400_Site_NW berm Z<=-260!)
+	_add_lamp(xforms, Vector3( 194.2, GY, -252.0), -PI * 0.5)  # S-400 NE spur (clears S400_Site_NE berm Z<=-256!)
 
 	var pole_mesh := _build_streetlamp_pole_mesh()
 	var housing_mesh := _build_streetlamp_housing_mesh()
@@ -806,10 +999,157 @@ func _build_solar_streetlamps() -> void:
 	_add_mm("StreetlampBulbsMM", bulb_mesh, xforms, LAMP_VIS_END)
 	_prop_counts["solar_streetlamps"] = xforms.size()
 
+	# ---- TIER C: 3.6m Park & Promenade Landscape Lamps (2 compact MultiMeshes = +2 DC total, 0 OmniLights!) ----
+	var park_pts: Array[Vector3] = [
+		# C1. SE Lighthouse Coastal Walkway (6 evenly spaced lamps @ 14m along Z=-150.2 bridging to Lighthouse headland!)
+		Vector3(144.0, GY, -150.2),
+		Vector3(158.0, GY, -150.2),
+		Vector3(172.0, GY, -150.2),
+		Vector3(186.0, GY, -150.2),
+		Vector3(200.0, GY, -150.2),
+		Vector3(214.0, GY, -150.2),
+		# C2. Straightened South Jog Track Row (Z=-251.4, clearing Airfield Gate X[17..31] & P6 Walkway X[71..81]!)
+		Vector3(-152.0, GY, -251.4),
+		Vector3(-112.0, GY, -251.4),
+		Vector3( -62.0, GY, -251.4),
+		Vector3( -24.0, GY, -251.4),
+		Vector3(  11.0, GY, -251.4),
+		Vector3(  48.0, GY, -251.4),
+		Vector3(  88.0, GY, -251.4),
+		Vector3( 128.0, GY, -251.4),
+		Vector3( 166.0, GY, -251.4),
+		# C3. Plot P-B (Wave 2 Vegetable Garden X[-202..-172], Z[-244..-224]) 4 Outer Fence Corners
+		Vector3(-202.8, GY, -223.4),
+		Vector3(-171.2, GY, -223.4),
+		Vector3(-202.8, GY, -244.6),
+		Vector3(-171.2, GY, -244.6),
+	]
+	var park_min := park_pts[0]
+	var park_max := park_pts[0]
+	for pp: Vector3 in park_pts:
+		park_min = park_min.min(pp)
+		park_max = park_max.max(pp)
+	var park_cent := (park_min + park_max) * 0.5
+	var park_max_r := 0.0
+	var park_local_xf: Array[Transform3D] = []
+	park_local_xf.resize(park_pts.size())
+	for pi in range(park_pts.size()):
+		var rel := park_pts[pi] - park_cent
+		park_max_r = maxf(park_max_r, rel.length())
+		park_local_xf[pi] = Transform3D(Basis.IDENTITY, rel)
+
+	var park_post_mesh := _build_park_lamp_post_mesh()
+	var park_globe_mesh := _build_park_lamp_globe_mesh()
+	var park_vis := park_max_r + 180.0
+	var mmi_pp := WorldBuilderUtils.create_multimesh(self, "ParkLampPostsMM", park_post_mesh, park_local_xf, false, park_vis)
+	mmi_pp.position = park_cent
+	var mmi_pg := WorldBuilderUtils.create_multimesh(self, "ParkLampGlobesMM", park_globe_mesh, park_local_xf, false, park_vis)
+	mmi_pg.position = park_cent
+	_draw_call_count += 2
+	_prop_counts["park_landscape_lamps"] = park_pts.size()
+
 
 # ==============================================================================
-# (4) UTILITY POLES & CATENARY POWER CABLES (2 Draw Calls, vis_end = 90.0)
+# (4) ISLAND-WIDE POWER GRID: 3 KIOSK SUBSTATIONS, 7.8m ANGLE-BISECTOR POLES,
+#     2-TIER JUNCTION POLES, UNDERGROUND 22kV MARKERS & CATENARY CABLES
+#     Net added DC: +2 (PowerGridSubstationsMesh + PowerGridSignageMesh), 0 Lights!
 # ==============================================================================
+
+static func _st_add_box_xf(
+	st: SurfaceTool,
+	xf: Transform3D,
+	center: Vector3,
+	size: Vector3,
+	col: Color,
+	rot_euler: Vector3 = Vector3.ZERO
+) -> void:
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var b := xf.basis * Basis.from_euler(rot_euler)
+	var orig := xf * center
+	var v: Array[Vector3] = [
+		orig + b * Vector3(-hx, -hy,  hz),
+		orig + b * Vector3(-hx,  hy,  hz),
+		orig + b * Vector3( hx,  hy,  hz),
+		orig + b * Vector3( hx, -hy,  hz),
+		orig + b * Vector3(-hx, -hy, -hz),
+		orig + b * Vector3(-hx,  hy, -hz),
+		orig + b * Vector3( hx,  hy, -hz),
+		orig + b * Vector3( hx, -hy, -hz),
+	]
+	_st_quad_cw(st, v[0], v[1], v[2], v[3], col)
+	_st_quad_cw(st, v[7], v[6], v[5], v[4], col)
+	_st_quad_cw(st, v[3], v[2], v[6], v[7], col)
+	_st_quad_cw(st, v[4], v[5], v[1], v[0], col)
+	_st_quad_cw(st, v[1], v[5], v[6], v[2], col)
+	_st_quad_cw(st, v[4], v[0], v[3], v[7], col)
+
+
+static func _st_add_cyl_xf(
+	st: SurfaceTool,
+	xf: Transform3D,
+	center: Vector3,
+	r_bot: float,
+	r_top: float,
+	height: float,
+	col: Color,
+	segs: int = 8,
+	rot_euler: Vector3 = Vector3.ZERO
+) -> void:
+	var b := xf.basis * Basis.from_euler(rot_euler)
+	var orig := xf * center
+	var y0 := -height * 0.5
+	var y1 := height * 0.5
+	var c_bot := orig + b * Vector3(0.0, y0, 0.0)
+	var c_top := orig + b * Vector3(0.0, y1, 0.0)
+	var n_bot := (b * Vector3.DOWN).normalized()
+	var n_top := (b * Vector3.UP).normalized()
+	for s in range(segs):
+		var a0 := (float(s) / float(segs)) * TAU
+		var a1 := (float(s + 1) / float(segs)) * TAU
+		var ca0 := cos(a0)
+		var sa0 := sin(a0)
+		var ca1 := cos(a1)
+		var sa1 := sin(a1)
+		var p_b0 := orig + b * Vector3(ca0 * r_bot, y0, sa0 * r_bot)
+		var p_b1 := orig + b * Vector3(ca1 * r_bot, y0, sa1 * r_bot)
+		var p_t0 := orig + b * Vector3(ca0 * r_top, y1, sa0 * r_top)
+		var p_t1 := orig + b * Vector3(ca1 * r_top, y1, sa1 * r_top)
+		_st_quad_cw(st, p_b1, p_t1, p_t0, p_b0, col)
+		if r_top > 0.0005:
+			st.set_color(col); st.set_normal(n_top); st.add_vertex(c_top)
+			st.set_color(col); st.set_normal(n_top); st.add_vertex(p_t0)
+			st.set_color(col); st.set_normal(n_top); st.add_vertex(p_t1)
+		if r_bot > 0.0005:
+			st.set_color(col); st.set_normal(n_bot); st.add_vertex(c_bot)
+			st.set_color(col); st.set_normal(n_bot); st.add_vertex(p_b1)
+			st.set_color(col); st.set_normal(n_bot); st.add_vertex(p_b0)
+
+
+static func _st_add_uv_quad_cw(
+	st: SurfaceTool,
+	xf: Transform3D,
+	size: Vector2,
+	u0: float,
+	v0: float,
+	u1: float,
+	v1: float
+) -> void:
+	var hw := size.x * 0.5
+	var hh := size.y * 0.5
+	var p0 := xf * Vector3(-hw, -hh, 0.0)
+	var p1 := xf * Vector3(-hw,  hh, 0.0)
+	var p2 := xf * Vector3( hw,  hh, 0.0)
+	var p3 := xf * Vector3( hw, -hh, 0.0)
+	var n := (xf.basis * Vector3(0.0, 0.0, 1.0)).normalized()
+	st.set_normal(n); st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
+	st.set_normal(n); st.set_uv(Vector2(u0, v0)); st.add_vertex(p1)
+	st.set_normal(n); st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
+	st.set_normal(n); st.set_uv(Vector2(u0, v1)); st.add_vertex(p0)
+	st.set_normal(n); st.set_uv(Vector2(u1, v0)); st.add_vertex(p2)
+	st.set_normal(n); st.set_uv(Vector2(u1, v1)); st.add_vertex(p3)
+
 
 func _build_utility_pole_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -820,25 +1160,262 @@ func _build_utility_pole_mesh() -> ArrayMesh:
 	var c_steel := Color(0.42, 0.45, 0.48)
 	var c_porc := Color(0.95, 0.96, 0.98)
 
-	# 7.4m coastal concrete utility pole
-	_st_add_cyl(st, Vector3(0.0, 3.70, 0.0), 0.16, 0.095, 7.40, c_conc, 8)
-	# Subtle weathered concrete collar bands
-	_st_add_cyl(st, Vector3(0.0, 0.45, 0.0), 0.18, 0.18, 0.20, c_band, 8)
-	_st_add_cyl(st, Vector3(0.0, 6.75, 0.0), 0.12, 0.12, 0.18, c_steel, 8)
+	# 7.8m spun concrete coastal utility pole (wire attachment at local y=7.45m -> world 9.85m!)
+	_st_add_cyl(st, Vector3(0.0, 3.90, 0.0), 0.165, 0.095, 7.80, c_conc, 8)
+	# Weathered concrete base collar & upper galvanized mounting bands
+	_st_add_cyl(st, Vector3(0.0, 0.45, 0.0), 0.19, 0.19, 0.22, c_band, 8)
+	_st_add_cyl(st, Vector3(0.0, 7.16, 0.0), 0.12, 0.12, 0.18, c_steel, 8)
 
-	# Galvanized steel crossarm along local X (width 1.56m) + diagonal V-braces
-	_st_add_box(st, Vector3(0.0, 6.82, 0.0), Vector3(1.56, 0.09, 0.09), c_steel)
-	_st_add_cyl(st, Vector3(-0.34, 6.50, 0.0), 0.02, 0.02, 0.88, c_steel, 5, Vector3(0.0, 0.0, -0.78))
-	_st_add_cyl(st, Vector3( 0.34, 6.50, 0.0), 0.02, 0.02, 0.88, c_steel, 5, Vector3(0.0, 0.0,  0.78))
+	# Galvanized steel crossarm along local X (width 1.60m, y=7.22) + diagonal V-braces
+	_st_add_box(st, Vector3(0.0, 7.22, 0.0), Vector3(1.60, 0.09, 0.09), c_steel)
+	_st_add_cyl(st, Vector3(-0.34, 6.90, 0.0), 0.02, 0.02, 0.88, c_steel, 5, Vector3(0.0, 0.0, -0.78))
+	_st_add_cyl(st, Vector3( 0.34, 6.90, 0.0), 0.02, 0.02, 0.88, c_steel, 5, Vector3(0.0, 0.0,  0.78))
 
-	# Twin crisp white ceramic porcelain insulators at x = +-0.58, y = 7.02
+	# Twin crisp white ceramic porcelain insulators at x = +-0.58, wire seat y = 7.45
 	for ix in [-0.58, 0.58]:
-		_st_add_cyl(st, Vector3(ix, 6.94, 0.0), 0.045, 0.065, 0.10, c_porc, 8)
-		_st_add_cyl(st, Vector3(ix, 7.02, 0.0), 0.065, 0.048, 0.10, c_porc, 8)
+		_st_add_cyl(st, Vector3(ix, 7.34, 0.0), 0.045, 0.065, 0.10, c_porc, 8)
+		_st_add_cyl(st, Vector3(ix, 7.42, 0.0), 0.065, 0.048, 0.10, c_porc, 8)
 
 	var m := st.commit()
 	m.surface_set_material(0, _make_vertex_color_mat(0.86, 0.06, "concrete_plaza", Vector3(0.4, 0.4, 0.4), 0.30, 0.20, false))
 	return m
+
+
+func _append_two_tier_junction_pole(st: SurfaceTool, world_pos: Vector3) -> void:
+	# 7.8m spun concrete 2-tier junction pole:
+	#   Upper tier (world Y = 9.85m, local y=7.45): crossarm along Z -> carries East-West Run 1
+	#   Lower tier (world Y = 9.20m, local y=6.80): crossarm along X -> carries North-South Run 2 / West Line
+	var xf := Transform3D(Basis.IDENTITY, world_pos)
+	var c_conc := Color(0.68, 0.69, 0.67)
+	var c_band := Color(0.54, 0.56, 0.55)
+	var c_steel := Color(0.42, 0.45, 0.48)
+	var c_porc := Color(0.95, 0.96, 0.98)
+
+	_st_add_cyl_xf(st, xf, Vector3(0.0, 3.90, 0.0), 0.175, 0.100, 7.80, c_conc, 8)
+	_st_add_cyl_xf(st, xf, Vector3(0.0, 0.45, 0.0), 0.20, 0.20, 0.24, c_band, 8)
+	# Upper crossarm along Z (local y=7.22 -> insulators at y=7.45 -> world 9.85m)
+	_st_add_cyl_xf(st, xf, Vector3(0.0, 7.18, 0.0), 0.125, 0.125, 0.18, c_steel, 8)
+	_st_add_box_xf(st, xf, Vector3(0.0, 7.22, 0.0), Vector3(0.09, 0.09, 1.60), c_steel)
+	_st_add_cyl_xf(st, xf, Vector3(0.0, 6.92, -0.34), 0.02, 0.02, 0.86, c_steel, 5, Vector3( 0.78, 0.0, 0.0))
+	_st_add_cyl_xf(st, xf, Vector3(0.0, 6.92,  0.34), 0.02, 0.02, 0.86, c_steel, 5, Vector3(-0.78, 0.0, 0.0))
+	for iz: float in [-0.58, 0.58]:
+		_st_add_cyl_xf(st, xf, Vector3(0.0, 7.34, iz), 0.045, 0.065, 0.10, c_porc, 8)
+		_st_add_cyl_xf(st, xf, Vector3(0.0, 7.42, iz), 0.065, 0.048, 0.10, c_porc, 8)
+
+	# Lower crossarm along X (local y=6.57 -> insulators at y=6.80 -> world 9.20m)
+	_st_add_cyl_xf(st, xf, Vector3(0.0, 6.53, 0.0), 0.132, 0.132, 0.18, c_steel, 8)
+	_st_add_box_xf(st, xf, Vector3(0.0, 6.57, 0.0), Vector3(1.60, 0.09, 0.09), c_steel)
+	_st_add_cyl_xf(st, xf, Vector3(-0.34, 6.27, 0.0), 0.02, 0.02, 0.86, c_steel, 5, Vector3(0.0, 0.0, -0.78))
+	_st_add_cyl_xf(st, xf, Vector3( 0.34, 6.27, 0.0), 0.02, 0.02, 0.86, c_steel, 5, Vector3(0.0, 0.0,  0.78))
+	for ix: float in [-0.58, 0.58]:
+		_st_add_cyl_xf(st, xf, Vector3(ix, 6.69, 0.0), 0.045, 0.065, 0.10, c_porc, 8)
+		_st_add_cyl_xf(st, xf, Vector3(ix, 6.77, 0.0), 0.065, 0.048, 0.10, c_porc, 8)
+
+
+func _append_underground_riser_hardware(st: SurfaceTool, world_pos: Vector3) -> void:
+	# Galvanized steel 22kV underground transition conduit, twin termination potheads & concrete cable vault collar
+	var xf := Transform3D(Basis.IDENTITY, world_pos)
+	var c_conc := Color(0.56, 0.58, 0.57)
+	var c_steel := Color(0.42, 0.46, 0.50)
+	var c_dark := Color(0.18, 0.20, 0.22)
+	var c_porc := Color(0.95, 0.96, 0.98)
+	var c_warn := Color(0.92, 0.74, 0.12)
+
+	# Concrete underground cable transition collar on East side of pole
+	_st_add_box_xf(st, xf, Vector3(0.24, 0.12, 0.0), Vector3(0.62, 0.24, 0.62), c_conc)
+	# Steel conduit shroud running down pole face (local y=0.20..7.00) + mounting straps
+	_st_add_cyl_xf(st, xf, Vector3(0.24, 3.60, 0.0), 0.048, 0.048, 6.80, c_steel, 8)
+	for sy: float in [1.2, 2.8, 4.4, 6.0]:
+		_st_add_box_xf(st, xf, Vector3(0.14, sy, 0.0), Vector3(0.32, 0.06, 0.16), c_dark)
+	# Yellow warning band at eye level + twin cable termination potheads near crossarm
+	_st_add_cyl_xf(st, xf, Vector3(0.24, 1.85, 0.0), 0.056, 0.056, 0.24, c_warn, 8)
+	_st_add_box_xf(st, xf, Vector3(0.24, 6.96, 0.0), Vector3(0.14, 0.16, 0.44), c_dark)
+	for iz: float in [-0.16, 0.16]:
+		_st_add_cyl_xf(st, xf, Vector3(0.24, 7.08, iz), 0.042, 0.052, 0.16, c_porc, 8)
+
+
+func _append_kiosk_substation(
+	st_geo: SurfaceTool,
+	st_sign: SurfaceTool,
+	col_name: String,
+	world_pos: Vector3,
+	yaw: float,
+	sign_tile_idx: int,
+	has_riser_plinth: bool,
+	portal_world_pos: Vector3,
+	portal_yaw: float
+) -> void:
+	# 4.2m (W) x 3.2m (H) x 2.6m (D) Vietnamese EVN Coastal Kiosk Transformer Substation (TBA-1/2/3)
+	var xf := Transform3D(Basis(Vector3.UP, yaw), world_pos)
+	var c_plinth := Color(0.52, 0.54, 0.53)
+	var c_body := Color(0.76, 0.79, 0.77)
+	var c_trim := Color(0.40, 0.45, 0.48)
+	var c_roof := Color(0.24, 0.29, 0.34)
+	var c_door := Color(0.62, 0.66, 0.65)
+	var c_louver := Color(0.22, 0.25, 0.28)
+	var c_yellow := Color(0.94, 0.76, 0.10)
+	var c_black := Color(0.13, 0.14, 0.15)
+	var c_steel := Color(0.46, 0.50, 0.54)
+	var c_porc := Color(0.95, 0.96, 0.98)
+
+	# 1. Grounded reinforced concrete plinth pad (4.5 x 0.26 x 2.9m) + safety yellow-black chevron curb
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 0.13, 0.0), Vector3(4.50, 0.26, 2.90), c_plinth)
+	for ci in range(7):
+		var bx := -1.80 + float(ci) * 0.60
+		var bc := c_yellow if (ci % 2 == 0) else c_black
+		_st_add_box_xf(st_geo, xf, Vector3(bx, 0.15, 1.46), Vector3(0.58, 0.12, 0.04), bc)
+
+	# 2. Main steel-concrete transformer kiosk housing (4.2 x 2.68 x 2.6m, top = 2.94m)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 1.60, 0.0), Vector3(4.20, 2.68, 2.60), c_body)
+	# Corner steel pilasters & upper fascia collar
+	for sx: float in [-2.06, 2.06]:
+		for sz: float in [-1.26, 1.26]:
+			_st_add_box_xf(st_geo, xf, Vector3(sx, 1.60, sz), Vector3(0.14, 2.68, 0.14), c_trim)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 2.88, 0.0), Vector3(4.26, 0.14, 2.66), c_trim)
+
+	# 3. Overhanging weatherproof pitched coastal roof cap (reaches exact 3.20m total height!)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 3.04, 0.0), Vector3(4.56, 0.18, 2.96), c_roof)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 3.16, 0.0), Vector3(3.80, 0.10, 2.20), c_trim)
+
+	# 4. Front (+Z) twin louvered switchgear & transformer compartment doors + handles
+	for dx: float in [-1.05, 0.95]:
+		_st_add_box_xf(st_geo, xf, Vector3(dx, 1.52, 1.31), Vector3(1.56, 2.24, 0.05), c_door)
+		_st_add_box_xf(st_geo, xf, Vector3(dx, 2.08, 1.345), Vector3(1.22, 0.62, 0.03), c_louver)
+		_st_add_box_xf(st_geo, xf, Vector3(dx, 0.88, 1.345), Vector3(1.22, 0.44, 0.03), c_louver)
+		_st_add_box_xf(st_geo, xf, Vector3(dx + 0.64, 1.44, 1.36), Vector3(0.05, 0.24, 0.05), c_black)
+	# Side cooling radiator louver grilles (-X & +X) + rear (-Z) inspection louvers
+	for side_x: float in [-1.0, 1.0]:
+		_st_add_box_xf(st_geo, xf, Vector3(side_x * 2.11, 1.62, 0.0), Vector3(0.05, 1.48, 1.68), c_louver)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 1.62, -1.31), Vector3(2.80, 1.36, 0.05), c_louver)
+
+	# 5. Optional Underground 22kV Cable Riser Plinth on West (-X) flank (TBA-2!)
+	if has_riser_plinth:
+		_st_add_box_xf(st_geo, xf, Vector3(-2.45, 0.24, 0.0), Vector3(0.76, 0.48, 1.36), c_plinth)
+		_st_add_box_xf(st_geo, xf, Vector3(-2.45, 0.50, 0.0), Vector3(0.82, 0.06, 1.42), c_yellow)
+		for rz: float in [-0.30, 0.30]:
+			_st_add_cyl_xf(st_geo, xf, Vector3(-2.42, 0.96, rz), 0.055, 0.055, 0.92, c_steel, 8)
+			_st_add_box_xf(st_geo, xf, Vector3(-2.22, 1.38, rz), Vector3(0.44, 0.11, 0.11), c_steel)
+
+	# 6. Roof Ceramic Output/Receiving Insulator Portal Frame (aligns 1:1 with overhead wire endpoints!)
+	var p_xf := Transform3D(Basis(Vector3.UP, portal_yaw), Vector3(portal_world_pos.x, world_pos.y + 3.16, portal_world_pos.z))
+	var portal_h := maxf(0.40, portal_world_pos.y - (world_pos.y + 3.16) - 0.18)
+	for ix: float in [-0.54, 0.54]:
+		_st_add_cyl_xf(st_geo, p_xf, Vector3(ix, portal_h * 0.5, 0.0), 0.042, 0.042, portal_h, c_steel, 6)
+	_st_add_box_xf(st_geo, p_xf, Vector3(0.0, portal_h, 0.0), Vector3(1.36, 0.08, 0.08), c_steel)
+	for ix: float in [-0.48, 0.48]:
+		_st_add_cyl_xf(st_geo, p_xf, Vector3(ix, portal_h + 0.08, 0.0), 0.048, 0.068, 0.10, c_porc, 8)
+		_st_add_cyl_xf(st_geo, p_xf, Vector3(ix, portal_h + 0.16, 0.0), 0.066, 0.048, 0.10, c_porc, 8)
+
+	# 7. High-Voltage Yellow-Black Warning Sign Plaque (front +Z fascia & back -Z fascia -> UV tile from shared atlas!)
+	var u0 := 0.5 if (sign_tile_idx % 2 == 1) else 0.0
+	var v0 := 0.5 if (sign_tile_idx >= 2) else 0.0
+	var u1 := u0 + 0.5
+	var v1 := v0 + 0.5
+	# Front sign backing bezel + UV quad centered cleanly on front door header
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 2.52, 1.33), Vector3(1.52, 0.78, 0.04), c_black)
+	var sign_f_xf := xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 2.52, 1.362))
+	_st_add_uv_quad_cw(st_sign, sign_f_xf, Vector2(1.44, 0.72), u0, v0, u1, v1)
+	# Secondary plaque on rear face so TBA-1/2/3 reads cleanly from both sides
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 2.52, -1.33), Vector3(1.52, 0.78, 0.04), c_black)
+	var sign_b_xf := xf * Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 2.52, -1.362))
+	_st_add_uv_quad_cw(st_sign, sign_b_xf, Vector2(1.44, 0.72), u0, v0, u1, v1)
+
+	# 8. Solid Layer-1 StaticBody3D collider matching kiosk footprint
+	_add_static_box_collider(col_name, world_pos + Vector3(0.0, 1.60, 0.0), Vector3(4.45, 3.20, 2.85), yaw)
+
+
+func _append_cable_marker_post(st_geo: SurfaceTool, st_sign: SurfaceTool, world_pos: Vector3) -> void:
+	# Authentic Vietnamese EVN concrete underground 22kV cable warning post ("CAP NGAM 22kV")
+	var xf := Transform3D(Basis.IDENTITY, world_pos)
+	var c_base := Color(0.56, 0.58, 0.57)
+	var c_white := Color(0.88, 0.89, 0.87)
+	var c_red := Color(0.78, 0.14, 0.12)
+	var c_black := Color(0.14, 0.15, 0.16)
+
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 0.08, 0.0), Vector3(0.46, 0.16, 0.26), c_base)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 0.48, 0.0), Vector3(0.38, 0.68, 0.16), c_white)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 0.87, 0.0), Vector3(0.40, 0.12, 0.18), c_red)
+	# Crisp 2:1 "CAP NGAM 22kV" plaques on South (+Z, facing Plaza) & North (-Z, facing Jog Track)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 0.58,  0.084), Vector3(0.35, 0.19, 0.014), c_black)
+	_st_add_box_xf(st_geo, xf, Vector3(0.0, 0.58, -0.084), Vector3(0.35, 0.19, 0.014), c_black)
+	# Tile (1, 1) -> u[0.5..1.0], v[0.5..1.0] (512x256 = 2:1 aspect ratio)
+	var sf_xf := xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.58, 0.095))
+	var sb_xf := xf * Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 0.58, -0.095))
+	_st_add_uv_quad_cw(st_sign, sf_xf, Vector2(0.33, 0.17), 0.5, 0.5, 1.0, 1.0)
+	_st_add_uv_quad_cw(st_sign, sb_xf, Vector2(0.33, 0.17), 0.5, 0.5, 1.0, 1.0)
+
+
+static func _draw_hv_warning_tile(img: Image, ox: int, oy: int, title_line: String) -> void:
+	# 512x256 supersampled yellow-black high-voltage warning plaque for TBA-1 / TBA-2 / TBA-3
+	var c_yellow := Color(0.98, 0.80, 0.10, 1.0)
+	var c_black := Color(0.09, 0.10, 0.11, 1.0)
+	var c_red := Color(0.82, 0.12, 0.10, 1.0)
+	var c_white := Color(0.98, 0.98, 0.96, 1.0)
+
+	img.fill_rect(Rect2i(ox, oy, 512, 256), c_yellow)
+	# Outer black frame & industrial top/bottom black hazard stripes
+	img.fill_rect(Rect2i(ox, oy, 512, 12), c_black)
+	img.fill_rect(Rect2i(ox, oy + 244, 512, 12), c_black)
+	img.fill_rect(Rect2i(ox, oy, 12, 256), c_black)
+	img.fill_rect(Rect2i(ox + 500, oy, 12, 256), c_black)
+	for si in range(8):
+		var sx := ox + 16 + si * 62
+		img.fill_rect(Rect2i(sx, oy + 14, 30, 12), c_black)
+		img.fill_rect(Rect2i(sx + 16, oy + 230, 30, 12), c_black)
+
+	# Left safety warning triangle with black border & high-voltage lightning bolt
+	var tri_out := PackedVector2Array([
+		Vector2(ox + 78.0, oy + 52.0),
+		Vector2(ox + 26.0, oy + 196.0),
+		Vector2(ox + 130.0, oy + 196.0),
+	])
+	var tri_in := PackedVector2Array([
+		Vector2(ox + 78.0, oy + 72.0),
+		Vector2(ox + 40.0, oy + 184.0),
+		Vector2(ox + 116.0, oy + 184.0),
+	])
+	OilGasHQExterior._px_fill_polygon(img, tri_out, c_black)
+	OilGasHQExterior._px_fill_polygon(img, tri_in, c_yellow)
+	OilGasHQExterior._px_thick_line(img, ox + 84.0, oy + 92.0, ox + 66.0, oy + 136.0, 5.0, c_red)
+	OilGasHQExterior._px_thick_line(img, ox + 66.0, oy + 136.0, ox + 90.0, oy + 136.0, 4.5, c_red)
+	OilGasHQExterior._px_thick_line(img, ox + 90.0, oy + 136.0, ox + 72.0, oy + 178.0, 5.0, c_red)
+
+	# Header red danger bar + crisp Vietnamese stroke typography
+	img.fill_rect(Rect2i(ox + 142, oy + 40, 344, 58), c_red)
+	OilGasHQExterior._px_draw_text_fit(img, title_line, ox + 314.0, oy + 52.0, 326.0, 18.0, 36.0, 3.6, 4.4, c_white)
+	OilGasHQExterior._px_draw_text_fit(img, "NGUY HIỂM · ĐIỆN CAO ÁP", ox + 314.0, oy + 114.0, 336.0, 14.5, 34.0, 3.2, 4.0, c_black)
+	OilGasHQExterior._px_draw_text_fit(img, "22kV · CẤM LẠI GẦN", ox + 314.0, oy + 168.0, 320.0, 15.5, 36.0, 3.6, 4.4, c_red)
+
+
+static func _draw_underground_cable_tile(img: Image, ox: int, oy: int) -> void:
+	# 512x256 supersampled marker plaque for the 6 "CÁP NGẦM 22kV" concrete warning posts
+	var c_yellow := Color(0.98, 0.82, 0.12, 1.0)
+	var c_black := Color(0.09, 0.10, 0.11, 1.0)
+	var c_red := Color(0.84, 0.12, 0.10, 1.0)
+	var c_white := Color(0.98, 0.98, 0.96, 1.0)
+
+	img.fill_rect(Rect2i(ox, oy, 512, 256), c_yellow)
+	img.fill_rect(Rect2i(ox, oy, 512, 14), c_black)
+	img.fill_rect(Rect2i(ox, oy + 242, 512, 14), c_black)
+	img.fill_rect(Rect2i(ox, oy, 14, 256), c_black)
+	img.fill_rect(Rect2i(ox + 498, oy, 14, 256), c_black)
+	img.fill_rect(Rect2i(ox + 18, oy + 20, 476, 62), c_red)
+
+	OilGasHQExterior._px_draw_text_fit(img, "CÁP NGẦM", ox + 256.0, oy + 32.0, 430.0, 28.0, 42.0, 6.0, 6.4, c_white)
+	OilGasHQExterior._px_draw_text_fit(img, "22kV", ox + 256.0, oy + 104.0, 380.0, 46.0, 74.0, 10.0, 9.0, c_black)
+	OilGasHQExterior._px_draw_text_fit(img, "NGUY HIỂM ĐIỆN ÁP CAO", ox + 256.0, oy + 194.0, 454.0, 16.0, 32.0, 3.6, 4.2, c_red)
+
+
+func _build_power_grid_signage_tex() -> ImageTexture:
+	var img := Image.create(1024, 512, false, Image.FORMAT_RGBA8)
+	_draw_hv_warning_tile(img,   0,   0, "TRẠM BIẾN ÁP TBA-1")
+	_draw_hv_warning_tile(img, 512,   0, "TRẠM BIẾN ÁP TBA-2")
+	_draw_hv_warning_tile(img,   0, 256, "TRẠM BIẾN ÁP TBA-3")
+	_draw_underground_cable_tile(img, 512, 256)
+	# Lanczos 2x downscale -> 512x256 (~524 KB VRAM, razor-sharp Vietnamese text!)
+	img.resize(512, 256, Image.INTERPOLATE_LANCZOS)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 func _append_catenary_wire(st: SurfaceTool, p0: Vector3, p1: Vector3, sag: float, radius: float, col: Color) -> void:
@@ -871,75 +1448,254 @@ func _append_catenary_wire(st: SurfaceTool, p0: Vector3, p1: Vector3, sag: float
 			_st_quad_cw(st, a + off0, a + off1, b_pt + off1, b_pt + off0, col)
 
 
+func _append_power_line_run(
+	nodes: Array[Dictionary],
+	pole_xforms: Array[Transform3D],
+	span_records: Array[Dictionary],
+	bounds: Array[Vector3]
+) -> void:
+	var n := nodes.size()
+	if n < 2:
+		return
+
+	# Step 1: Compute exact angle-bisector crossarm yaw & dual-insulator attachment points for every node
+	var ins_left: Array[Vector3] = []
+	var ins_right: Array[Vector3] = []
+	var ax_list: Array[Vector3] = []
+	ins_left.resize(n)
+	ins_right.resize(n)
+	ax_list.resize(n)
+
+	for i in range(n):
+		var nd: Dictionary = nodes[i]
+		var pos: Vector3 = nd["pos"] as Vector3
+		var ntype: String = str(nd["type"])
+		bounds[0] = bounds[0].min(pos)
+		bounds[1] = bounds[1].max(pos)
+
+		var yaw := 0.0
+		var attach_y := pos.y + 7.45 # Standard 7.8m pole wire height = 9.85m
+		var half_spread := 0.58
+
+		if ntype == "pole":
+			var d_in := Vector3.ZERO
+			var d_out := Vector3.ZERO
+			if i > 0:
+				var prev_p: Vector3 = nodes[i - 1]["pos"] as Vector3
+				d_in = Vector3(pos.x - prev_p.x, 0.0, pos.z - prev_p.z)
+				if d_in.length_squared() > 0.0001:
+					d_in = d_in.normalized()
+			if i < n - 1:
+				var next_p: Vector3 = nodes[i + 1]["pos"] as Vector3
+				d_out = Vector3(next_p.x - pos.x, 0.0, next_p.z - pos.z)
+				if d_out.length_squared() > 0.0001:
+					d_out = d_out.normalized()
+			var tangent := d_out if i == 0 else (d_in if i == n - 1 else (d_in + d_out))
+			if tangent.length_squared() < 0.0001:
+				tangent = d_in if d_in.length_squared() > 0.0001 else Vector3(0.0, 0.0, 1.0)
+			else:
+				tangent = tangent.normalized()
+			# Local crossarm is along local X; wire tangent aligns with local Z -> yaw = atan2(t.x, t.z)
+			yaw = atan2(tangent.x, tangent.z)
+			pole_xforms.append(Transform3D(Basis(Vector3.UP, yaw), pos))
+		elif ntype == "junction_upper":
+			yaw = PI * 0.5 # Crossarm along Z -> carries East-West Run 1 at Y = 9.85m
+			attach_y = pos.y + 7.45
+		elif ntype == "junction_lower":
+			yaw = 0.0      # Crossarm along X -> carries North-South line at Y = 9.20m
+			attach_y = pos.y + 6.80
+		elif ntype == "portal":
+			yaw = float(nd.get("yaw", 0.0))
+			attach_y = pos.y
+			half_spread = float(nd.get("spread", 0.48))
+
+		var b := Basis(Vector3.UP, yaw)
+		var arm_axis := b.x
+		ax_list[i] = arm_axis
+		var seat := Vector3(pos.x, attach_y, pos.z)
+		ins_left[i] = seat + arm_axis * half_spread
+		ins_right[i] = seat - arm_axis * half_spread
+
+	# Step 2: Emit non-crossing catenary spans pairing consistent side insulators (dot >= 0 guarantees 0 wire twists!)
+	for i in range(n - 1):
+		var p_a: Vector3 = nodes[i]["pos"] as Vector3
+		var p_b: Vector3 = nodes[i + 1]["pos"] as Vector3
+		var span_len := Vector2(p_b.x - p_a.x, p_b.z - p_a.z).length()
+		var sag := clampf(span_len * 0.028, 0.35, 0.78)
+		var flip := ax_list[i].dot(ax_list[i + 1]) < 0.0
+		var a0 := ins_left[i]
+		var b0 := ins_right[i + 1] if flip else ins_left[i + 1]
+		var a1 := ins_right[i]
+		var b1 := ins_left[i + 1] if flip else ins_right[i + 1]
+		span_records.append({"a": a0, "b": b0, "mid": (a0 + b0) * 0.5, "sag": sag})
+		span_records.append({"a": a1, "b": b1, "mid": (a1 + b1) * 0.5, "sag": sag})
+
+
+func _append_vertical_jumpers(
+	span_records: Array[Dictionary],
+	world_pos: Vector3
+) -> void:
+	# 2 clean vertical tap jumper loops connecting Upper Tier (Y=9.85, Z+-0.58) to Lower Tier (Y=9.20, X+-0.58)
+	# Routed outside the concrete pole shaft on opposite quadrants -> 0 pole clipping & 0 mid-air wire crossings!
+	var up_n := Vector3(world_pos.x, world_pos.y + 7.45, world_pos.z - 0.58)
+	var up_s := Vector3(world_pos.x, world_pos.y + 7.45, world_pos.z + 0.58)
+	var lo_w := Vector3(world_pos.x - 0.58, world_pos.y + 6.80, world_pos.z)
+	var lo_e := Vector3(world_pos.x + 0.58, world_pos.y + 6.80, world_pos.z)
+	var mid_nw := Vector3(world_pos.x - 0.44, world_pos.y + 7.12, world_pos.z - 0.44)
+	var mid_se := Vector3(world_pos.x + 0.44, world_pos.y + 7.12, world_pos.z + 0.44)
+	span_records.append({"a": up_n,   "b": mid_nw, "mid": (up_n + mid_nw) * 0.5, "sag": 0.04})
+	span_records.append({"a": mid_nw, "b": lo_w,   "mid": (mid_nw + lo_w) * 0.5, "sag": 0.04})
+	span_records.append({"a": up_s,   "b": mid_se, "mid": (up_s + mid_se) * 0.5, "sag": 0.04})
+	span_records.append({"a": mid_se, "b": lo_e,   "mid": (mid_se + lo_e) * 0.5, "sag": 0.04})
+
+
 func _build_utility_poles_and_wires() -> void:
 	var pole_xforms: Array[Transform3D] = []
-	var c_wire := Color(0.11, 0.12, 0.13)
-
-	# 3 Town residential runs: [array_of_world_positions, yaw_radians]
-	# Note: crossarm is along local X, so yaw=PI*0.5 makes crossarm perpendicular to E-W wire run!
-	var runs: Array[Dictionary] = [
-		{
-			# Run 1: North side of Main E-W Spine (z = -201.0)
-			"yaw": PI * 0.5,
-			"pts": [
-				Vector3(-174.0, GY, -201.0),
-				Vector3(-152.0, GY, -201.0),
-				Vector3(-132.0, GY, -201.0),
-				Vector3(-112.0, GY, -201.0),
-				Vector3( -92.0, GY, -201.0),
-				Vector3( -72.0, GY, -201.0),
-			],
-		},
-		{
-			# Run 2: Town N-S lane (North pole relocated West to (-155.5, -225.0) opening 100% of School facade & gate sign!)
-			"yaw": 0.0,
-			"pts": [
-				Vector3(-155.5, GY, -225.0),
-				Vector3(-147.2, GY, -206.0),
-				Vector3(-147.2, GY, -186.0),
-				Vector3(-147.2, GY, -166.0),
-				Vector3(-147.2, GY, -149.5),
-			],
-		},
-		{
-			# Run 3: West service lane (2 middle poles relocated West to x=-254.2 clearing Cultural/Volleyball complex!)
-			"yaw": 0.0,
-			"pts": [
-				Vector3(-233.2, GY, -234.0),
-				Vector3(-254.2, GY, -214.0),
-				Vector3(-254.2, GY, -194.0),
-				Vector3(-233.2, GY, -174.0),
-				Vector3(-233.2, GY, -154.0),
-			],
-		},
-	]
-
 	var span_records: Array[Dictionary] = []
-	var min_p := Vector3(INF, INF, INF)
-	var max_p := Vector3(-INF, -INF, -INF)
-	for run in runs:
-		var yaw: float = float(run["yaw"])
-		var pts: Array = run["pts"]
-		var basis := Basis(Vector3.UP, yaw)
-		for i in range(pts.size()):
-			var p: Vector3 = pts[i]
-			pole_xforms.append(Transform3D(basis, p))
-			min_p = min_p.min(p)
-			max_p = max_p.max(p)
-			if i < pts.size() - 1:
-				var p_next: Vector3 = pts[i + 1]
-				var span_len := p.distance_to(p_next)
-				var sag := clampf(span_len * 0.032, 0.45, 0.85)
-				for ix in [-0.58, 0.58]:
-					var ins_off := basis * Vector3(ix, 7.06, 0.0)
-					var a := p + ins_off
-					var b := p_next + ins_off
-					span_records.append({"a": a, "b": b, "mid": (a + b) * 0.5, "sag": sag})
+	var c_wire := Color(0.11, 0.12, 0.13)
+	var bounds: Array[Vector3] = [Vector3(INF, INF, INF), Vector3(-INF, -INF, -INF)]
 
+	# Consolidated CPU-batched static power grid geometry (3 TBA kiosks + 2 two-tier junction poles + riser + 6 cable posts = 1 DC!)
+	var st_grid := SurfaceTool.new()
+	st_grid.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_signs := SurfaceTool.new()
+	st_signs.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# ------------------------------------------------------------------
+	# A. 3 Kiosk Substations (4.2 x 3.2 x 2.6m) w/ Roof Ceramic Insulators & HV Warning Signs
+	# ------------------------------------------------------------------
+	# 1. TBA-1 (Solar/RO Source): placed at (-230.0, 2.40, -244.0), 1.2m East of SolarAndROStation array (X[-250.7..-233.3]) -> 0 panel overlap!
+	var tba1_pos := Vector3(-230.0, GY, -244.0)
+	var tba1_dir := Vector3(-202.4 - tba1_pos.x, 0.0, -236.0 - tba1_pos.z).normalized()
+	var tba1_portal_yaw := atan2(tba1_dir.x, tba1_dir.z)
+	var tba1_portal := Vector3(-228.5, 6.55, -243.4)
+	_append_kiosk_substation(st_grid, st_signs, "Substation_TBA1_Col", tba1_pos, 0.0, 0, false, tba1_portal, tba1_portal_yaw)
+
+	# 2. TBA-2 (Central - Oil & Gas / Aviation): (59.5, 2.40, -235.5) NE Plaza corner w/ West underground 22kV riser plinth!
+	var tba2_pos := Vector3(59.5, GY, -235.5)
+	var tba2_portal := Vector3(61.1, 6.55, -235.2)
+	_append_kiosk_substation(st_grid, st_signs, "Substation_TBA2_Col", tba2_pos, 0.0, 1, true, tba2_portal, PI * 0.5)
+
+	# 3. TBA-3 (Brigade 147 - Naval Port): (145.2, 2.40, -172.0) East edge of East Ring (yaw = -PI/2 fits cleanly between road X=143 & fence X=148.5!)
+	var tba3_pos := Vector3(145.2, GY, -172.0)
+	var tba3_portal := Vector3(145.2, 6.55, -173.6)
+	_append_kiosk_substation(st_grid, st_signs, "Substation_TBA3_Col", tba3_pos, -PI * 0.5, 2, false, tba3_portal, 0.0)
+
+	# ------------------------------------------------------------------
+	# B. 2-Tier Crossarm Junction Poles & Underground Riser Pole Hardware (0 mid-air wire crossings!)
+	# ------------------------------------------------------------------
+	var j1_pos := Vector3(-147.2, GY, -201.0) # Critical fix: Run 1 (Y=9.85m) & Run 2 (Y=9.20m) separated cleanly!
+	var j2_pos := Vector3(-210.2, PY, -201.0) # Seated flush on Cultural Plaza (PY=2.52m): West Line (lower) & Run 1 (upper)!
+	var riser_pos := Vector3(-60.0, GY, -201.0)
+	_append_two_tier_junction_pole(st_grid, j1_pos)
+	_append_two_tier_junction_pole(st_grid, j2_pos)
+	_append_underground_riser_hardware(st_grid, riser_pos)
+
+	# ------------------------------------------------------------------
+	# C. 6 Concrete "CÁP NGẦM 22kV" Warning Posts across North Plaza Edge (Z = -233.5, 0 overhead wires across Plaza/Airfield!)
+	# ------------------------------------------------------------------
+	var marker_xs: Array[float] = [-56.0, -34.0, -12.0, 12.0, 35.0, 54.0]
+	for mx: float in marker_xs:
+		_append_cable_marker_post(st_grid, st_signs, Vector3(mx, GY, -233.5))
+
+	# ------------------------------------------------------------------
+	# D. 4 Non-Intersecting Overhead Lines (Exact Angle-Bisector Crossarms at Every Corner!)
+	# ------------------------------------------------------------------
+	# Line 1: West Line (TBA-1 -> East of CultureSpur_N clearing CulturalHallLibrary eave by >6m -> J2 -> West Town -> Fishing Lock)
+	var west_line: Array[Dictionary] = [
+		{"pos": tba1_portal,                 "type": "portal", "yaw": tba1_portal_yaw, "spread": 0.48},
+		{"pos": Vector3(-202.4, GY, -236.0), "type": "pole"},
+		{"pos": Vector3(-202.4, GY, -213.5), "type": "pole"},
+		{"pos": j2_pos,                      "type": "junction_lower"},
+		{"pos": Vector3(-210.2, GY, -182.0), "type": "pole"},
+		{"pos": Vector3(-210.2, GY, -162.0), "type": "pole"},
+		{"pos": Vector3(-210.2, GY, -149.3), "type": "pole"},
+		{"pos": Vector3(-233.2, GY, -144.0), "type": "pole"},
+	]
+	_append_power_line_run(west_line, pole_xforms, span_records, bounds)
+
+	# Line 2: Main E-W Spine Run 1 (Z = -201.0, from J2 -> J1 Upper Tier -> Underground Riser Pole (-60, -201))
+	var spine_run1: Array[Dictionary] = [
+		{"pos": j2_pos,                      "type": "junction_upper"},
+		{"pos": Vector3(-194.0, GY, -201.0), "type": "pole"},
+		{"pos": Vector3(-174.0, GY, -201.0), "type": "pole"},
+		{"pos": j1_pos,                      "type": "junction_upper"},
+		{"pos": Vector3(-128.0, GY, -201.0), "type": "pole"},
+		{"pos": Vector3(-108.0, GY, -201.0), "type": "pole"},
+		{"pos": Vector3( -84.0, GY, -201.0), "type": "pole"},
+		{"pos": riser_pos,                   "type": "pole"},
+	]
+	_append_power_line_run(spine_run1, pole_xforms, span_records, bounds)
+
+	# Line 3: Town N-S Run 2 (X = -147.2, passing cleanly underneath Run 1 via J1 Lower Tier Y = 9.20m!)
+	var town_ns_run2: Array[Dictionary] = [
+		{"pos": Vector3(-155.5, GY, -225.0), "type": "pole"},
+		{"pos": j1_pos,                      "type": "junction_lower"},
+		{"pos": Vector3(-147.2, GY, -184.0), "type": "pole"},
+		{"pos": Vector3(-147.2, GY, -166.0), "type": "pole"},
+		{"pos": Vector3(-147.2, GY, -149.5), "type": "pole"},
+	]
+	_append_power_line_run(town_ns_run2, pole_xforms, span_records, bounds)
+
+	# Line 4: East Line (TBA-2 -> Oil & Gas Blvd Z=-235.2 -> 45-deg bisector corner (144.8,-235.2) -> East Ring -> TBA-3)
+	var east_line: Array[Dictionary] = [
+		{"pos": tba2_portal,                "type": "portal", "yaw": PI * 0.5, "spread": 0.48},
+		{"pos": Vector3( 82.0, GY, -235.2), "type": "pole"},
+		{"pos": Vector3(102.0, GY, -235.2), "type": "pole"},
+		{"pos": Vector3(120.0, GY, -235.2), "type": "pole"}, # Feeds Oil & Gas HQ service drop!
+		{"pos": Vector3(144.8, GY, -235.2), "type": "pole"}, # Exact 45-deg angle-bisector crossarm!
+		{"pos": Vector3(144.8, GY, -216.0), "type": "pole"},
+		{"pos": Vector3(144.8, GY, -201.0), "type": "pole"},
+		{"pos": Vector3(144.8, GY, -184.0), "type": "pole"},
+		{"pos": tba3_portal,                "type": "portal", "yaw": 0.0, "spread": 0.48},
+	]
+	_append_power_line_run(east_line, pole_xforms, span_records, bounds)
+
+	# Vertical Jumper Loops at both 2-tier junction poles + Riser Pole pothead jumper leads
+	_append_vertical_jumpers(span_records, j1_pos)
+	_append_vertical_jumpers(span_records, j2_pos)
+	span_records.append({"a": Vector3(-60.0, GY + 7.45, -201.58), "b": Vector3(-59.76, GY + 7.16, -201.16), "mid": Vector3(-59.88, GY + 7.30, -201.37), "sag": 0.05})
+	span_records.append({"a": Vector3(-60.0, GY + 7.45, -200.42), "b": Vector3(-59.76, GY + 7.16, -200.84), "mid": Vector3(-59.88, GY + 7.30, -200.63), "sag": 0.05})
+
+	# Commit consolidated static substations + junction poles + cable marker posts (1 DC!)
+	var grid_mesh := st_grid.commit()
+	grid_mesh.surface_set_material(0, _make_vertex_color_mat(0.84, 0.12, "concrete_plaza", Vector3(0.4, 0.4, 0.4), 0.28, 0.22, false))
+	var grid_mi := MeshInstance3D.new()
+	grid_mi.name = "PowerGridSubstationsMesh"
+	grid_mi.mesh = grid_mesh
+	grid_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	grid_mi.visibility_range_end = 0.0
+	grid_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	add_child(grid_mi)
+	_draw_call_count += 1
+
+	# Commit shared 512x256 procedural Vietnamese HV & "CÁP NGẦM 22kV" signage atlas mesh (1 DC, culled @ 120m!)
+	_power_grid_sign_tex = _build_power_grid_signage_tex()
+	_power_grid_sign_mat = StandardMaterial3D.new()
+	_power_grid_sign_mat.albedo_color = Color(0.96, 0.96, 0.95)
+	_power_grid_sign_mat.albedo_texture = _power_grid_sign_tex
+	_power_grid_sign_mat.roughness = 0.74
+	_power_grid_sign_mat.metallic_specular = 0.20
+	_power_grid_sign_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	var sign_mesh := st_signs.commit()
+	sign_mesh.surface_set_material(0, _power_grid_sign_mat)
+	var sign_mi := MeshInstance3D.new()
+	sign_mi.name = "PowerGridSignageMesh"
+	sign_mi.mesh = sign_mesh
+	sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sign_mi.visibility_range_end = 340.0
+	sign_mi.visibility_range_end_margin = 16.0
+	sign_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	add_child(sign_mi)
+	_draw_call_count += 1
+
+	# Commit standard 7.8m spun concrete poles via existing 3x3 chunked UtilityPolesMM
 	var pole_mesh := _build_utility_pole_mesh()
 	_add_mm("UtilityPolesMM", pole_mesh, pole_xforms, STREET_VIS_END)
 
 	# Chunk CatenaryCablesMesh across a 3x3 spatial grid just like _add_mm() for tight frustum & distance culling!
+	var min_p := bounds[0]
+	var max_p := bounds[1]
 	var cable_mat := StandardMaterial3D.new()
 	cable_mat.albedo_color = c_wire
 	cable_mat.roughness = 0.82
@@ -990,7 +1746,9 @@ func _build_utility_poles_and_wires() -> void:
 		add_child(cable_mi)
 		_draw_call_count += 1
 
-	_prop_counts["utility_poles"] = pole_xforms.size()
+	_prop_counts["substations"] = 3
+	_prop_counts["cable_marker_posts"] = marker_xs.size()
+	_prop_counts["utility_poles"] = pole_xforms.size() + 2 # Includes 2 two-tier junction poles
 	_prop_counts["catenary_wires"] = span_records.size()
 
 
@@ -1042,9 +1800,9 @@ func _build_stone_park_benches() -> void:
 		[Vector3( 42.0, PY, -111.5),  PI,       "Ghế đá Quảng trường"],
 		[Vector3(-26.0, PY, -188.0),  0.0,      "Ghế đá Quảng trường"],
 		[Vector3( 26.0, PY, -188.0),  0.0,      "Ghế đá Quảng trường"],
-		# 2. Pagoda West Forecourt (facing Tam Quan entrance East)
-		[Vector3( 97.5, RY_NS, -184.0), PI * 0.5, "Ghế đá Chùa Trường Sa"],
-		[Vector3( 97.5, RY_NS, -194.5), PI * 0.5, "Ghế đá Chùa Trường Sa"],
+		# 2. Pagoda West Forecourt (facing Tam Quan entrance East, flush on flattened Y=2.480m slab)
+		[Vector3( 97.5, RY_EW, -184.0), PI * 0.5, "Ghế đá Chùa Trường Sa"],
+		[Vector3( 97.5, RY_EW, -194.5), PI * 0.5, "Ghế đá Chùa Trường Sa"],
 		# 3. School Courtyard (flanking outer courtyard, facing inward, >= 10m from door!)
 		[Vector3(-154.0, PY, -230.2),  PI * 0.5, "Ghế đá Sân trường Tiểu - Trung học"],
 		[Vector3(-130.0, PY, -230.2), -PI * 0.5, "Ghế đá Sân trường Tiểu - Trung học"],
@@ -1461,7 +2219,7 @@ func _build_trash_bins_and_boards() -> void:
 		[Vector3(  28.0, PY,     -187.5),  0.0],      # Plaza North benches
 		[Vector3( -18.5, PY,     -210.5),  0.0],      # Command HQ West apron
 		[Vector3( -35.0, PY,     -164.5),  PI * 0.5], # Guest House South corner
-		[Vector3(  97.0, RY_NS,  -181.2),  PI * 0.5], # Pagoda Forecourt
+		[Vector3(  97.0, RY_EW,  -181.2),  PI * 0.5], # Pagoda Forecourt (flush on flattened Y=2.480m slab)
 		[Vector3(  82.5, RY_NS,  -181.2),  0.0],      # Bang Vuong Garden Forecourt
 		[Vector3(-129.0, PY,     -228.5), -PI * 0.5], # Expanded School Courtyard South-East
 		[Vector3(-131.5, GY,     -174.2), -PI * 0.5], # Medical Clinic North flank

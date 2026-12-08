@@ -1239,29 +1239,32 @@ func _build_residential_town_roads_and_buildings() -> void:
 	var m_wood := WorldBuilderUtils.get_mat("wood_brown")
 	var m_steel := WorldBuilderUtils.get_mat("stainless")
 
-	# Town Roads (REAL Layer-1 colliders + 0.45m beveled curbs + 15mm tier hierarchy -> 0 Z-fighting & flush tire contact!)
-	var ry_ns := ry + 0.015
-	# North-South Avenue: x in [-145.8, -138.2], z in [-227.0, -148.5] — pulled back to Z=-227.0 for expanded School Campus!
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -145.8, -138.2, -227.0, -148.5, ry_ns, 0.10, m_road, g, 0.45, 3)
-	# Coastal Promenade: x in [-232.5, -80.0], z in [-148.5, -143.5]
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -80.0, -148.5, -143.5, ry, 0.10, m_plaza, g, 0.45, 15)
+	# Town Roads (REAL Layer-1 colliders + 0.45m beveled curbs, unified Y = 2.480m cleanly cut at junctions -> 0 Z-fighting!)
+	var m_conc := WorldBuilderUtils.get_mat("concrete")
+	# North-South Avenue: x in [-145.8, -138.2], split cleanly around West Spine Z[-199.5..-192.5] (0 overlap!)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -145.8, -138.2, -227.0, -199.5, ry, 0.10, m_road, g, 0.45, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -145.8, -138.2, -192.5, -148.5, ry, 0.10, m_road, g, 0.45, 3)
+	# Coastal Promenade: x in [-232.5, -80.0], z in [-148.5, -143.5] (meets SW Plaza connector flush at X = -80.0)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -80.0, -148.5, -143.5, ry, 0.10, m_plaza, g, 0.45, 13)
 	# West Turnaround Square (-184, -196)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -192.0, -176.0, -204.0, -188.0, py, 0.12, m_plaza, g, 0.45, 15)
 	# Expanded Primary & Middle School Courtyard (v7.9.2: X[-170.0..-116.0], Z[-245.0..-227.0], 54m x 18m, top_y = 2.52)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -170.0, -116.0, -245.0, -227.0, py, 0.12, m_plaza, g, 0.45, 15)
 	# Shared West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza (X[-253.0..-209.0], Z[-230.0..-189.0], Y = 2.52)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -253.0, -209.0, -230.0, -189.0, py, 0.14, m_plaza, g, 0.45, 15)
-	# Adjusted West Service Lanes cleanly hugging the Community Complex & Solar Park:
-	# - West Lane trimmed to Z[-183.0..-148.5]
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -227.5, -183.0, -148.5, ry_ns, 0.10, m_road, g, 0.45, 3)
-	# - East-of-Complex North & South service lanes
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -204.0, -230.0, -204.0, ry_ns, 0.10, m_road, g, 0.45, 7)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -208.5, -203.5, -189.0, -148.5, ry_ns, 0.10, m_road, g, 0.45, 3)
-	# - Cross-N trimmed to X[-209.0..-192.0], Cross-S hugging Complex South edge X[-232.5..-192.0]
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -192.0, -210.0, -204.0, ry, 0.10, m_road, g, 0.45, 12)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -192.0, -189.0, -183.0, ry, 0.10, m_road, g, 0.45, 13)
-	# - Solar Park connector path X[-244.0..-240.0], Z[-237.5..-230.0]
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -244.0, -240.0, -237.5, -230.0, ry, 0.10, m_plaza, g, 0.35, 3)
+	# West Town Service Lanes & Unified Culture Cluster East Spur (all flat Y = 2.480m, 0 Z-fighting!):
+	# - West Lane: X[-232.5..-227.5], Z[-183.0..-148.5]
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -227.5, -183.0, -148.5, ry, 0.10, m_road, g, 0.45, 3)
+	# - Unified Culture Cluster East Spur X[-209.0..-203.0] (W = 6.0m, 0.5m jog removed, extended North to Plot P-B Z=-244.0)
+	#   Cleanly cut at Cross-N (Z=-209.5) & Cross-S (Z=-183.0), with 2.6m pedestrian walkway behind CivilianHouse_6 (X[-206..-198])!
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -203.0, -244.0, -209.5, ry, 0.10, m_road, g, 0.45, 7)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -203.0, -183.0, -148.5, ry, 0.10, m_road, g, 0.45, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -206.4, -203.5, -189.0, ry, 0.10, m_plaza, g, 0.35, 2)
+	# - Cross-N & Cross-S extended flush against North & South edges of West Turnaround Plaza (X[-192..-176], Z[-204..-188])
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -209.0, -176.0, -209.5, -203.5, ry, 0.10, m_road, g, 0.45, 14)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -232.5, -176.0, -189.0, -183.0, ry, 0.10, m_road, g, 0.45, 15)
+	# - Solar Park Connector extended by 8.5m to Solar & RO Station gate (-242, -246): X[-245.0..-239.5], Z[-246.0..-230.0] (W = 5.5m)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -245.0, -239.5, -246.0, -230.0, ry, 0.10, m_plaza, g, 0.35, 7)
 
 	# 11 Civilian Red-Roof Houses (#1..#6 original + #7..#11 new v7.9.2 residential plots!)
 	# Pitched 2-slope & 4-slope tiled roofs, plinth/pilasters, recessed front doors + porch canopies + steps,
@@ -1320,10 +1323,20 @@ func _build_residential_town_roads_and_buildings() -> void:
 		var occ_sz := 10.0 if is_rot_90 else 7.6
 		occluder_boxes.append(AABB(Vector3(hp.x - occ_sx * 0.5, g, hp.y - occ_sz * 0.5), Vector3(occ_sx, 4.1, occ_sz)))
 
-	# Concrete entry walkways for CivilianHouse_7 (East lane) & 3m walkways for Houses 10 & 11 -> Coastal Promenade (Z=-143.5)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -213.5, -208.5, -173.4, -170.6, ry, 0.10, m_plaza, g, 0.35, 12)
+	# Concrete entry walkways for all 11 Civilian Houses (Y = 2.480m, 0 overlap with roads!)
+	# Existing Houses #7 (trimmed flush to unified spur X=-209.0), #10 & #11 -> Coastal Promenade (Z=-143.5)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -213.5, -209.0, -173.4, -170.6, ry, 0.10, m_plaza, g, 0.35, 12)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -125.5, -122.5, -143.5, -130.5, ry, 0.10, m_plaza, g, 0.35, 3)
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -105.5, -102.5, -143.5, -130.5, ry, 0.10, m_plaza, g, 0.35, 3)
+	# 2.6m concrete access paths for the 8 Civilian Houses (#1, #2, #3, #4, #5, #6, #8, #9)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -105.3, -102.7, -213.5, -199.5, ry, 0.10, m_conc, g, 0.35, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -125.3, -122.7, -213.5, -199.5, ry, 0.10, m_conc, g, 0.35, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -169.3, -166.7, -213.5, -199.5, ry, 0.10, m_conc, g, 0.35, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -105.3, -102.7, -192.5, -176.5, ry, 0.10, m_conc, g, 0.35, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -169.3, -166.7, -192.5, -176.5, ry, 0.10, m_conc, g, 0.35, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -197.5, -192.0, -197.3, -194.7, ry, 0.10, m_conc, g, 0.35, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -189.3, -186.7, -183.0, -176.5, ry, 0.10, m_conc, g, 0.35, 3)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -189.3, -186.7, -213.5, -209.5, ry, 0.10, m_conc, g, 0.35, 3)
 
 	# Truong Tieu - Trung Hoc Truong Sa (-142.0, 2.52, -239.3) — 2-Wing Classroom Block (36.0m x 8.6m):
 	# West Wing (Khoi Tieu Hoc) + Tall Central Hall + East Wing (Khoi Trung Hoc Co So)
@@ -2115,9 +2128,9 @@ func _build_hospital_emergency_canopy_and_benches(med: Node3D, g: float, ry: flo
 	var m_yellow := WorldBuilderUtils.get_mat("yellow_paint")
 	var m_wood := WorldBuilderUtils.get_mat("wood_door")
 
-	# Concrete Ambulance Receiving Bay Apron (X[-130.0..-118.0], Z[-163.0..-157.4]) & West exit to Town N-S Ave
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -130.0, -118.0, -163.0, -157.4, ry, 0.10, m_conc, g, 0.35, 10)
-	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -138.2, -130.0, -163.0, -158.2, ry, 0.10, m_conc, g, 0.35, 12)
+	# Concrete Yard from CW3 into Clinic West main door (X[-138.2..-131.0], Z[-171.0..-154.0]) + Expanded South Emergency Apron (X[-131.0..-118.0], Z[-163.0..-154.0]) at Y = 2.480m (0 overlap!)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -138.2, -131.0, -171.0, -154.0, ry, 0.10, m_conc, g, 0.35, 12)
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, -131.0, -118.0, -163.0, -154.0, ry, 0.10, m_conc, g, 0.35, 10)
 
 	# White-and-Red Emergency Ambulance Portico centered at world (-124.0, g, -160.8) = med local (0.0, 0.0, +7.2)
 	var port := Node3D.new()
@@ -2166,7 +2179,8 @@ func _build_hospital_emergency_canopy_and_benches(med: Node3D, g: float, ry: flo
 	var bench_zs: Array[float] = [-163.8, -172.2]
 	for bi: int in range(bench_zs.size()):
 		var bz := bench_zs[bi]
-		var bpos := Vector3(-133.5, g, bz)
+		var bench_y := ry if (bz >= -171.0 and bz <= -154.0) else g
+		var bpos := Vector3(-133.5, bench_y, bz)
 		var bh := Node3D.new()
 		bh.name = "HospitalWaitingBench_%d" % (bi + 1)
 		bh.position = bpos

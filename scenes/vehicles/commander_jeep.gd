@@ -85,19 +85,20 @@ const ORDERLY_APPEARANCE: Dictionary = {
 }
 
 const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
-	{"id": "home", "short": "Nhà Riêng", "name": "Nhà Riêng Thủ Trưởng", "pos": Vector3(103.0, 2.48, -135.2)},
-	{"id": "hq", "short": "Đài Chỉ Huy", "name": "Đài Chỉ Huy", "pos": Vector3(12.0, 2.52, -196.0)},
-	{"id": "airfield", "short": "Sân Bay", "name": "Sân Bay / UAV", "pos": Vector3(24.0, 2.52, -261.0)},
-	{"id": "market", "short": "Chợ Đảo", "name": "Chợ Thị Trấn Trường Sa", "pos": Vector3(-83.0, 2.52, -196.0)},
-	{"id": "town", "short": "Thị Trấn", "name": "Bệnh Xá / Thị Trấn", "pos": Vector3(-142.0, 2.48, -172.0)},
-	{"id": "pier", "short": "Quân Cảng", "name": "Đầu Cầu Cảng Quân Sự", "pos": Vector3(18.5, 2.88, -6.0)},
-	{"id": "mainland_port", "short": "Cảng Khách", "name": "Cảng Hành Khách", "pos": Vector3(-34.0, 2.85, -38.5)},
-	{"id": "lock", "short": "Âu Tàu", "name": "Âu Tàu", "pos": Vector3(-174.0, 2.48, -146.0)},
+	{"id": "home",          "short": "Nhà Riêng",   "name": "Nhà Riêng Thủ Trưởng",     "icon": "home",   "pos": Vector3(103.0, 2.48, -135.2)},
+	{"id": "hq",            "short": "Đài Chỉ Huy", "name": "Đài Chỉ Huy",              "icon": "hq",     "pos": Vector3( 12.0, 2.52, -196.0)},
+	{"id": "airfield",      "short": "Sân Bay",     "name": "Sân Bay / UAV",            "icon": "plane",  "pos": Vector3( 24.0, 2.52, -261.0)},
+	{"id": "market",        "short": "Chợ Đảo",     "name": "Chợ Thị Trấn Trường Sa",   "icon": "market", "pos": Vector3(-83.0, 2.52, -196.0)},
+	{"id": "town",          "short": "Thị Trấn",    "name": "Bệnh Xá / Thị Trấn",       "icon": "clinic", "pos": Vector3(-142.0, 2.48, -172.0)},
+	{"id": "pier",          "short": "Quân Cảng",   "name": "Đầu Cầu Cảng Quân Sự",     "icon": "anchor", "pos": Vector3( 18.5, 2.88,   -6.0)},
+	{"id": "mainland_port", "short": "Cảng Khách",  "name": "Cảng Hành Khách",          "icon": "port",   "pos": Vector3(-34.0, 2.85,  -38.5)},
+	{"id": "lock",          "short": "Âu Tàu",      "name": "Âu Tàu",                   "icon": "fish",   "pos": Vector3(-174.0, 2.48, -146.0)},
+	{"id": "oil_hq",        "short": "Dầu Khí",     "name": "Trụ Sở Dầu Khí Biển Đông", "icon": "fuel",   "pos": Vector3(118.0, 2.48, -230.0)},
 ]
 
-# V5.0 Wave 2 — Verified 100% Asphalt & Causeway Centerline Road Graph (PRIMARY Dijkstra router!)
+# Verified 100% Asphalt & Causeway Centerline Road Graph (PRIMARY Dijkstra router!)
 # ZERO diagonal grass shortcuts; strictly honors Welcome Gate (-24,-106), Airfield Gate (24,-254),
-# and East Spine South Bypass around Lighthouse (86,-192) & Pagoda (105..118,-192)!
+# Oil & Gas Blvd (57..143, -230), East Ring (139.5, -230..-138), and SW Promenade->Plaza (-80..-57, -145.5)!
 const ROAD_GRAPH_NODES: Array[Vector3] = [
 	Vector3(103.0, 2.48, -135.2),  # 0:  Commander Residence Carport West Gate & Driveway
 	Vector3( 56.0, 2.52, -135.0),  # 1:  Plaza East-South Junction
@@ -124,16 +125,24 @@ const ROAD_GRAPH_NODES: Array[Vector3] = [
 	Vector3( 24.0, 2.52, -254.0),  # 22: Relocated Airfield Main Gate Center
 	Vector3( 24.0, 2.52, -261.0),  # 23: Airfield South Service Road
 	Vector3(-84.0, 2.52, -261.0),  # 24: UAV Battalion Apron Stand
-	Vector3( 72.5, 2.48, -196.0),  # 25: East Spine Bypass NW (West of Lighthouse)
-	Vector3( 72.5, 2.48, -175.5),  # 26: East Spine Bypass SW (South of Lighthouse)
-	Vector3(139.5, 2.48, -175.5),  # 27: East Spine Bypass SE (South of Pagoda)
-	Vector3(139.5, 2.48, -196.0),  # 28: East Spine Bypass NE (East of Pagoda)
+	Vector3( 72.5, 2.48, -196.0),  # 25: East Spine Bypass NW (West of Bang Vuong Garden)
+	Vector3( 72.5, 2.48, -175.5),  # 26: East Spine Bypass SW (South of Bang Vuong Garden)
+	Vector3(139.5, 2.48, -175.5),  # 27: East Ring / South Bypass SE (South of Pagoda)
+	Vector3(139.5, 2.48, -196.0),  # 28: East Ring Mid (Brigade 147 Gate Axis)
 	Vector3(145.0, 2.48, -196.0),  # 29: Brigade 147 West Gate Approach
 	Vector3( 24.0, 2.52, -226.0),  # 30: Plaza North / Air Terminal Turnoff
-	Vector3( 44.0, 2.52, -227.5),  # 31: Plaza NE North Corridor (clears lamps & pots)
-	Vector3( 76.0, 2.48, -229.0),  # 32: Air Terminal Forecourt South Entry (Kamaz North corridor)
-	Vector3( 76.0, 2.52, -240.0),  # 33: Air Terminal Forecourt Drop-Off (Plot P6)
+	Vector3( 44.0, 2.52, -228.5),  # 31: Plaza NE North Corridor (clears lamps & pots)
+	Vector3( 76.0, 2.48, -230.0),  # 32: Oil & Gas Blvd / Air Terminal P6 Junction
+	Vector3( 76.0, 2.48, -240.0),  # 33: Air Terminal Forecourt Drop-Off (Plot P6)
 	Vector3( 76.0, 2.52, -258.0),  # 34: Air Terminal Passenger Gate Approach (through X[72..80], Z=-254)
+	Vector3(118.0, 2.48, -230.0),  # 35: Oil & Gas Blvd / Oil & Gas HQ North Gate
+	Vector3(139.5, 2.48, -230.0),  # 36: Oil & Gas Blvd / East Ring NE Corner
+	Vector3(139.5, 2.48, -150.0),  # 37: East Ring SE Junction (Lighthouse & Bastion-P SE)
+	Vector3(140.0, 2.48, -138.0),  # 38: Bastion-P SE Military Gate Approach
+	Vector3(-92.0, 2.48, -145.5),  # 39: Coastal Promenade East-Mid
+	Vector3(-64.0, 2.48, -145.5),  # 40: SW Coastal Promenade -> Plaza SW Connector
+	Vector3(-52.0, 2.52, -145.5),  # 41: Plaza SW Entry
+	Vector3(-38.0, 2.52, -135.0),  # 42: Plaza SW Clear Approach -> Node 16
 ]
 
 const ROAD_GRAPH_EDGES: Array[Array] = [
@@ -147,10 +156,12 @@ const ROAD_GRAPH_EDGES: Array[Array] = [
 	[8, 9], [9, 10], [10, 11], [11, 12], [12, 13], [13, 14], [14, 15],
 	# Airfield & UAV Battalion Branch (via Airfield Gate 24,-254)
 	[9, 30], [30, 21], [21, 22], [22, 23], [23, 24],
-	# Air Terminal Landside Forecourt & Passenger Gate Branch (clears Plaza North lamps/curbs & ARFF!)
-	[30, 31], [8, 31], [31, 32], [32, 33], [33, 34],
-	# East Brigade 147 South Bypass (clears Lighthouse & Pagoda cleanly!)
-	[8, 25], [25, 26], [26, 27], [27, 28], [28, 29],
+	# Oil & Gas & Aviation Blvd + Air Terminal P6 Forecourt + East Ring North Loop
+	[30, 31], [8, 31], [31, 32], [32, 33], [33, 34], [32, 35], [35, 36], [36, 28],
+	# East Brigade 147 South Bypass + East Ring SE Spur -> Bastion-P SE
+	[8, 25], [25, 26], [26, 27], [27, 28], [28, 29], [27, 37], [37, 38],
+	# SW Coastal Promenade -> Plaza SW Connector Loop
+	[14, 39], [39, 40], [40, 41], [41, 42], [42, 16],
 ]
 
 @export var interact_radius: float = 5.5
@@ -438,58 +449,98 @@ func _is_on_paved_surface(px: float, pz: float) -> bool:
 	# 1. Central Parade Plaza
 	if px >= -58.0 and px <= 58.0 and pz >= -233.0 and pz <= -107.0:
 		return true
-	# 2. Airfield Runway, Apron, East Heavy Apron, UAV Battalion Complex & Jogging Track perimeter + N-S connectors
+	# 2. Airfield Runway, Apron, East Heavy Apron, UAV Battalion Complex & Straightened Jog Track + N-S connectors
 	if px >= -190.0 and px <= 190.0 and pz >= -358.0 and pz <= -246.0:
 		return true
 	if px >= 60.0 and px <= 172.0 and pz >= -311.0 and pz <= -280.0:
 		return true
 	if px >= 17.0 and px <= 31.0 and pz >= -255.5 and pz <= -231.5:
 		return true
-	# 2B. Air Terminal Landside Forecourt (Plot P6) & Passenger Gate Drop-Off Connector
+	# 2B. Air Terminal Landside Forecourt (Plot P6), P6 Flare & Passenger Gate Drop-Off Connector
 	if px >= 64.0 and px <= 88.0 and pz >= -246.0 and pz <= -234.0:
+		return true
+	if px >= 71.0 and px <= 81.0 and pz >= -235.0 and pz <= -232.5:
 		return true
 	if px >= 72.0 and px <= 80.0 and pz >= -260.0 and pz <= -246.0:
 		return true
-	if px >= -11.0 and px <= 11.0 and pz >= -256.0 and pz <= -231.0:
+	# 2C. Oil & Gas & Aviation Blvd, Oil & Gas HQ Granite Apron, KamAZ Fuel Bay, Yard & East Sidewalk
+	if px >= 56.5 and px <= 143.5 and pz >= -234.0 and pz <= -226.0:
 		return true
-	# 3. East-West Island Spine Avenue & Lighthouse / Pagoda Bypass + Radar forecourt
+	if px >= 114.5 and px <= 121.5 and pz >= -227.2 and pz <= -224.5:
+		return true
+	if px >= 125.5 and px <= 137.0 and pz >= -234.0 and pz <= -224.8:
+		return true
+	if px >= 107.0 and px <= 136.5 and pz >= -225.6 and pz <= -206.0:
+		return true
+	# 3. East-West Spine, East Bypass, East Ring N & SE, Bastion-P SE Spur, Brigade 147 Flare & Radar Forecourt
 	if px >= -194.0 and px <= 78.0 and pz >= -201.0 and pz <= -191.0:
 		return true
-	if px >= 68.0 and px <= 145.0 and pz >= -180.0 and pz <= -171.0:
+	if px >= 68.0 and px <= 144.0 and pz >= -180.0 and pz <= -171.0:
 		return true
 	if px >= 68.0 and px <= 78.0 and pz >= -194.0 and pz <= -171.0:
 		return true
-	if px >= 135.0 and px <= 150.0 and pz >= -201.0 and pz <= -178.0:
+	# Full East Ring Road (North Z[-233.5..-199.5] + Mid + SE Ring Spur Z[-172.0..-149.8]) & Bastion-P SE Spur
+	if px >= 135.5 and px <= 143.5 and pz >= -234.0 and pz <= -149.2:
+		return true
+	if px >= 136.5 and px <= 144.5 and pz >= -150.2 and pz <= -137.5:
+		return true
+	if px >= 136.0 and px <= 207.5 and pz >= -150.2 and pz <= -147.0:
+		return true
+	# Brigade 147 West Gate Flare & Internal E-W Road (Z[-199.5..-186.5])
+	if px >= 142.5 and px <= 218.5 and pz >= -200.0 and pz <= -186.0:
 		return true
 	if px >= 81.0 and px <= 106.0 and pz >= -197.0 and pz <= -178.0:
 		return true
 	if px >= -73.0 and px <= -56.0 and pz >= -233.0 and pz <= -215.0:
 		return true
-	# 4. Residential Town Asphalt Roads, Turnaround Square, School Courtyard & Coastal Promenade
+	# 3B. Military Technical Spurs to S-400 NW / S-400 NE + Connector/West Link & Defense Concrete Pads
+	if px >= -195.2 and px <= -188.0 and pz >= -283.5 and pz <= -243.5:
+		return true
+	if px >= 188.0 and px <= 195.2 and pz >= -281.5 and pz <= -245.2:
+		return true
+	if px >= 142.5 and px <= 194.0 and pz >= -247.8 and pz <= -245.2:
+		return true
+	if px >= 137.5 and px <= 143.5 and pz >= -247.8 and pz <= -233.0:
+		return true
+	if px >= -248.5 and px <= -193.5 and pz >= -300.5 and pz <= -259.5:
+		return true
+	if px >= 193.5 and px <= 248.5 and pz >= -300.5 and pz <= -255.5:
+		return true
+	if px >= 141.5 and px <= 196.5 and pz >= -147.5 and pz <= -120.5:
+		return true
+	# 4. Residential Town Roads, SW Promenade->Plaza, Turnaround, School, Cultural Plaza, Solar Connector & Clinic Yard
 	if px >= -147.0 and px <= -137.0 and pz >= -230.0 and pz <= -147.0:
 		return true
-	if px >= -234.0 and px <= -79.0 and pz >= -150.0 and pz <= -142.0:
+	# Coastal Promenade + SW Coastal Promenade -> Plaza SW Connector (X[-80.0..-57.0], Z[-148.5..-142.5])
+	if px >= -234.0 and px <= -56.5 and pz >= -149.5 and pz <= -142.0:
 		return true
 	if px >= -193.0 and px <= -175.0 and pz >= -205.0 and pz <= -187.0:
 		return true
 	# Expanded Primary & Middle School Courtyard (X[-170..-116], Z[-245..-227]) + Gate Approach
 	if px >= -171.0 and px <= -115.0 and pz >= -246.0 and pz <= -226.0:
 		return true
-	# West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza & Solar Path
+	# West Town Cultural Hall + Volleyball Court + Open-Air Canteen Plaza & Extended Solar Park Connector
 	if px >= -254.0 and px <= -208.0 and pz >= -231.0 and pz <= -188.0:
 		return true
-	if px >= -245.0 and px <= -239.0 and pz >= -238.5 and pz <= -229.5:
+	if px >= -245.5 and px <= -239.0 and pz >= -246.5 and pz <= -229.5:
 		return true
-	# Hospital Emergency Canopy Concrete Receiving Bay & West Ambulance Apron
-	if px >= -138.5 and px <= -117.5 and pz >= -163.5 and pz <= -157.0:
+	# Unified Culture Cluster East Spur North/South + House #6 Rear Walkway, West Lane, Cross-N & Cross-S
+	if px >= -209.5 and px <= -202.5 and pz >= -244.5 and pz <= -209.0:
 		return true
-	if px >= -138.5 and px <= -131.0 and pz >= -174.0 and pz <= -163.0:
+	if px >= -209.5 and px <= -202.5 and pz >= -183.5 and pz <= -148.0:
 		return true
-	if px >= -234.0 and px <= -226.0 and pz >= -237.0 and pz <= -147.0:
+	if px >= -209.5 and px <= -206.0 and pz >= -204.0 and pz <= -188.5:
 		return true
-	if px >= -210.0 and px <= -203.0 and pz >= -231.0 and pz <= -147.0:
+	if px >= -233.5 and px <= -226.5 and pz >= -184.0 and pz <= -147.5:
 		return true
-	if px >= -229.0 and px <= -191.0 and ((pz >= -211.0 and pz <= -203.0) or (pz >= -190.0 and pz <= -182.0)):
+	if px >= -209.5 and px <= -175.5 and pz >= -210.0 and pz <= -203.0:
+		return true
+	if px >= -233.0 and px <= -175.5 and pz >= -189.5 and pz <= -182.5:
+		return true
+	# Medical Clinic Concrete Yard (X[-138.2..-131.0], Z[-171..-154]) & Expanded Emergency Bay (X[-131..-118], Z[-163..-154])
+	if px >= -138.8 and px <= -130.5 and pz >= -174.0 and pz <= -153.5:
+		return true
+	if px >= -131.5 and px <= -117.5 and pz >= -163.5 and pz <= -153.5:
 		return true
 	# 5. Commander Residence Paved Walkway, Concrete Jeep Driveway, Carport & Courtyard
 	if px >= 56.0 and px <= 135.0 and pz >= -141.0 and pz <= -112.0:
@@ -2705,8 +2756,22 @@ func select_quick_destination(dest_idx: int) -> bool:
 	return set_chauffeur_destination(d["pos"] as Vector3, str(d["name"]), dest_idx)
 
 
+func select_quick_destination_by_id(dest_id: String) -> bool:
+	for i in range(CHAUFFEUR_DESTINATIONS.size()):
+		if str(CHAUFFEUR_DESTINATIONS[i].get("id", "")) == dest_id:
+			return select_quick_destination(i)
+	return false
+
+
 func get_quick_destinations() -> Array[Dictionary]:
 	return CHAUFFEUR_DESTINATIONS
+
+
+func get_chauffeur_profile_defs() -> Array:
+	var defs: Array = []
+	for d in CHAUFFEUR_DESTINATIONS:
+		defs.append([str(d.get("short", "")), str(d.get("icon", "gps"))])
+	return defs
 
 
 func is_chauffeur_mode() -> bool:
