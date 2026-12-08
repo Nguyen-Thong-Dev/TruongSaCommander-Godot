@@ -174,3 +174,151 @@ static func compute_coordinated_turn_omega(
 	var omega_phys := (GRAVITY_MPS2 * tan(bank)) / maxf(speed_mps, 14.0)
 	var lim := minf(omega_phys, maxf(max_omega, 0.05))
 	return clampf(yaw_err * 2.0, -lim, lim)
+
+
+## Coordinated fixed-wing fighter turn step (60 Hz zero-alloc).
+## Coordinate frame: Godot -Z nose forward, +X starboard right, +roll = left wing down (+omega).
+## Returns Vector2(next_yaw_rad, next_roll_rad) using omega = (GRAVITY_MPS2 * tan(next_roll)) / max(speed_mps, 32.0).
+static func compute_jet_turn_step(
+	cur_yaw: float,
+	desired_yaw: float,
+	cur_roll: float,
+	speed_mps: float,
+	max_bank_rad: float,
+	bank_rate: float,
+	dt: float
+) -> Vector2:
+	var cur_y := wrapf(cur_yaw, -PI, PI)
+	if dt <= 0.0:
+		return Vector2(cur_y, cur_roll)
+	var yaw_err := angle_difference(cur_y, desired_yaw)
+	var eff_v := maxf(speed_mps, 32.0)
+	var bank_lim := clampf(absf(max_bank_rad), 0.05, 1.32)
+	var target_bank := clampf(yaw_err * 1.45, -bank_lim, bank_lim)
+	var rate_c := maxf(bank_rate, 0.1)
+	var smooth_roll := lerpf(cur_roll, target_bank, clampf(1.0 - exp(-rate_c * 2.2 * dt), 0.0, 1.0))
+	var next_roll := move_toward(cur_roll, smooth_roll, rate_c * dt)
+	var omega := (GRAVITY_MPS2 * tan(next_roll)) / eff_v
+	var yaw_step := omega * dt
+	if absf(yaw_err) <= absf(yaw_step) and signf(yaw_err) == signf(omega):
+		yaw_step = yaw_err
+	return Vector2(wrapf(cur_y + yaw_step, -PI, PI), next_roll)
+
+
+## Linear lead-pursuit intercept point avoiding high-speed overshoot circling (zero-alloc).
+static func compute_lead_pursuit_point(
+	shooter_pos: Vector3,
+	target_pos: Vector3,
+	target_vel: Vector3,
+	shooter_speed: float,
+	max_lead_s: float = 4.5
+) -> Vector3:
+	var cap_s := clampf(max_lead_s, 0.0, 12.0)
+	if cap_s <= 0.0:
+		return target_pos
+	var rel := target_pos - shooter_pos
+	var dist := rel.length()
+	if dist < 1.0 or target_vel.length_squared() < 0.01:
+		return target_pos
+	var spd := maxf(shooter_speed, 32.0)
+	var a := target_vel.length_squared() - spd * spd
+	var b := 2.0 * rel.dot(target_vel)
+	var c := dist * dist
+	var t_lead := dist / spd
+	if absf(a) < 0.001:
+		if b < -0.001:
+			t_lead = -c / b
+	else:
+		var disc := b * b - 4.0 * a * c
+		if disc >= 0.0:
+			var sqrt_d := sqrt(disc)
+			var t1 := (-b - sqrt_d) / (2.0 * a)
+			var t2 := (-b + sqrt_d) / (2.0 * a)
+			if t1 > 0.0 and t2 > 0.0:
+				t_lead = minf(t1, t2)
+			elif t1 > 0.0:
+				t_lead = t1
+			elif t2 > 0.0:
+				t_lead = t2
+	var close_taper := clampf((dist - 40.0) / 140.0, 0.25, 1.0)
+	t_lead = clampf(t_lead * close_taper, 0.0, cap_s)
+	return target_pos + target_vel * t_lead
+
+
+## Right-echelon formation slot coordinate in Godot -Z forward / +X right / +Y up frame (zero-alloc).
+## Positive right_m = starboard (+X local), positive aft_m = behind leader (+Z local), positive up_m = above (+Y).
+static func compute_formation_slot_pos(
+	lead_pos: Vector3,
+	lead_yaw: float,
+	right_m: float,
+	aft_m: float,
+	up_m: float
+) -> Vector3:
+	var sy := sin(lead_yaw)
+	var cy := cos(lead_yaw)
+	var right_x := cy
+	var right_z := -sy
+	var aft_x := sy
+	var aft_z := cy
+	return Vector3(
+		lead_pos.x + right_x * right_m + aft_x * aft_m,
+		lead_pos.y + up_m,
+		lead_pos.z + right_z * right_m + aft_z * aft_m
+	)
+
+
+## FMS turn-anticipation + abeam capture for high-speed fighter jet waypoints (zero-alloc).
+static func should_advance_air_wp(
+	pts: PackedVector3Array,
+	idx: int,
+	pos: Vector3,
+	pass_rad: float,
+	r_min: float
+) -> bool:
+	var count := pts.size()
+	if idx < 0 or idx >= count:
+		return false
+	var wp := pts[idx]
+	var dx := wp.x - pos.x
+	var dz := wp.z - pos.z
+	var dist := sqrt(dx * dx + dz * dz)
+	if dist <= pass_rad:
+		return true
+	if idx >= count - 1:
+		if idx > 0:
+			var prev_f := pts[idx - 1]
+			var sf := Vector2(wp.x - prev_f.x, wp.z - prev_f.z)
+			var sfl := sf.length()
+			if sfl > 1.0:
+				var uf := sf / sfl
+				var relf := Vector2(pos.x - wp.x, pos.z - wp.z)
+				if relf.dot(uf) >= 0.0 and dist < maxf(pass_rad * 2.2, minf(r_min * 0.75, 520.0)):
+					return true
+		return false
+	var nxt := pts[idx + 1]
+	var out_v := Vector2(nxt.x - wp.x, nxt.z - wp.z)
+	var out_len := out_v.length()
+	if out_len > 1.0:
+		var u_out := out_v / out_len
+		var rel := Vector2(pos.x - wp.x, pos.z - wp.z)
+		if idx == 0:
+			var lead0 := maxf(pass_rad, minf(r_min * 0.45, out_len * 0.42))
+			if dist <= lead0 or (rel.dot(u_out) >= 0.0 and dist < maxf(r_min * 1.45, 520.0)):
+				return true
+			return false
+		var prev := pts[idx - 1]
+		var in_v := Vector2(wp.x - prev.x, wp.z - prev.z)
+		var in_len := in_v.length()
+		if in_len > 1.0:
+			var u_in := in_v / in_len
+			var turn_ang := acos(clampf(u_in.dot(u_out), -1.0, 1.0))
+			var lead_d := clampf(
+				r_min * 1.12 * tan(minf(turn_ang * 0.5, 1.22)),
+				pass_rad,
+				minf(in_len * 0.45, out_len * 0.45)
+			)
+			if dist <= lead_d:
+				return true
+			if rel.dot(u_in) >= 0.0 and dist < maxf(r_min * 1.7, 520.0):
+				return true
+	return false

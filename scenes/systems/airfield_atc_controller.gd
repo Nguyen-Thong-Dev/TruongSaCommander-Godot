@@ -270,7 +270,7 @@ func has_landing_aircraft(runway_end: int) -> bool:
 # ==============================================================================
 # RUNWAY 09/27 LOCK & QUEUE MANAGEMENT (ZERO CONFLICT)
 # ==============================================================================
-func request_takeoff_clearance(callsign: String) -> bool:
+func request_takeoff_clearance(callsign: String, priority_override: int = -1) -> bool:
 	var cs := callsign.strip_edges()
 	if cs.is_empty():
 		return false
@@ -289,8 +289,10 @@ func request_takeoff_clearance(callsign: String) -> bool:
 		_enqueue_unique(cs, "TAKEOFF", 0, true)
 		return false
 
+	var req_prio := priority_override if priority_override >= 0 else 1
+
 	if runway_locked_by.is_empty():
-		if _runway_queue.is_empty() or str(_runway_queue[0].get("callsign", "")) == cs or _has_higher_or_equal_queue_turn(cs, 1):
+		if _runway_queue.is_empty() or _has_higher_or_equal_queue_turn(cs, req_prio):
 			_remove_from_queue(cs)
 			runway_locked_by = cs
 			runway_lock_purpose = "TAKEOFF"
@@ -301,7 +303,7 @@ func request_takeoff_clearance(callsign: String) -> bool:
 			)
 			return true
 
-	_enqueue_unique(cs, "TAKEOFF", 1)
+	_enqueue_unique(cs, "TAKEOFF", req_prio)
 	return false
 
 
@@ -798,7 +800,7 @@ func _refresh_derived_status(rec: Dictionary) -> void:
 	elif ph.contains("cất cánh") or ph.contains("chạy đà") or ph.contains("tăng lực"):
 		rec["status_short"] = "CẤT CÁNH"
 		rec["color_tag"] = "amber"
-	elif ph.contains("hạ cánh") or ph.contains("tiếp cận") or ph.contains("tiếp đất"):
+	elif ph.contains("hạ cánh") or ph.contains("tiếp cận") or ph.contains("tiếp đất") or ph.contains("xả đà"):
 		rec["status_short"] = "HẠ CÁNH"
 		rec["color_tag"] = "cyan"
 	elif ph.contains("lăn"):
@@ -821,6 +823,8 @@ func _refresh_derived_status(rec: Dictionary) -> void:
 func _is_military_callsign(cs: String) -> bool:
 	var up := cs.to_upper()
 	# Priority military combat/recon/SAR/MEDEVAC flights cleared during MODE_MILITARY_LOCKDOWN
+	if up.contains("SU-30") or up.contains("SU30") or up.contains("8581") or up.contains("8582"):
+		return true
 	if up.contains("AEW") or up.contains("CASA") or up.contains("UAV") or up.contains("EC-225") or up.contains("EC225") or up.contains("MEDEVAC"):
 		return true
 	# Routine resupply helicopter VN-8618 held during MODE_MILITARY_LOCKDOWN
@@ -881,12 +885,19 @@ func _remove_from_queue(callsign: String) -> void:
 
 
 func _has_higher_or_equal_queue_turn(callsign: String, priority: int) -> bool:
+	var seen_self := false
 	for entry in _runway_queue:
 		var cs := str(entry.get("callsign", ""))
 		if cs == callsign:
-			return true
+			seen_self = true
+			continue
 		if airspace_mode == MODE_MILITARY_LOCKDOWN and str(entry.get("purpose", "")) == "TAKEOFF" and not _is_military_callsign(cs):
 			continue
-		if int(entry.get("priority", 0)) >= priority:
-			return false
+		var e_prio := int(entry.get("priority", 0))
+		if not seen_self:
+			if e_prio >= priority:
+				return false
+		else:
+			if e_prio > priority:
+				return false
 	return true

@@ -161,6 +161,8 @@ var _dk1_heli_ref: Node = null
 var _csb8002_ref: Node = null
 var _c295_transport_ref: Node = null
 var _c295_aewc_ref: Node = null
+var _su30_fighter_1_ref: Node = null
+var _su30_fighter_2_ref: Node = null
 var _c4isr_ref: Node = null
 var _exercise_dir_ref: Node = null
 
@@ -379,6 +381,8 @@ func _exit_tree() -> void:
 	_csb8002_ref = null
 	_c295_transport_ref = null
 	_c295_aewc_ref = null
+	_su30_fighter_1_ref = null
+	_su30_fighter_2_ref = null
 	_c4isr_ref = null
 	_exercise_dir_ref = null
 	_missiles.clear()
@@ -411,6 +415,11 @@ func bind_world_aircraft_sources(
 func bind_c295_aircraft(c295_transport: Node = null, c295_aewc: Node = null) -> void:
 	_c295_transport_ref = c295_transport
 	_c295_aewc_ref = c295_aewc
+
+
+func bind_su30_fighters(j1: Node = null, j2: Node = null) -> void:
+	_su30_fighter_1_ref = j1
+	_su30_fighter_2_ref = j2
 
 
 func spawn_target_barge(preset_id: String = "east") -> Vector2:
@@ -1469,6 +1478,75 @@ func get_friendly_aircraft_contacts() -> Array[Dictionary]:
 			"icon": "radar",
 			"airborne": aewc_air,
 			"active": aewc_air,
+			"iff": "FRIENDLY",
+		})
+
+	# 8 & 9. Su-30MK2 QRA Fighter Pair (8581 & 8582) - Friendly IFF (lazy group "su30_fighter" / "su30_squadron" fallback)
+	var j1: Node = _su30_fighter_1_ref if (_su30_fighter_1_ref != null and is_instance_valid(_su30_fighter_1_ref)) else null
+	var j2: Node = _su30_fighter_2_ref if (_su30_fighter_2_ref != null and is_instance_valid(_su30_fighter_2_ref)) else null
+	var tree_f := get_tree()
+	if (j1 == null or j2 == null) and tree_f != null:
+		var f_nodes := tree_f.get_nodes_in_group("su30_fighter")
+		for fn: Node in f_nodes:
+			if fn == null or not is_instance_valid(fn):
+				continue
+			if j1 == null:
+				j1 = fn
+			elif j2 == null and fn != j1:
+				j2 = fn
+		if j1 == null or j2 == null:
+			var sq := tree_f.get_first_node_in_group("su30_squadron")
+			if sq != null and is_instance_valid(sq) and sq.has_method("get_jet_node"):
+				if j1 == null:
+					var j1v: Variant = sq.call("get_jet_node", 0)
+					if j1v is Node and is_instance_valid(j1v as Node):
+						j1 = j1v as Node
+				if j2 == null:
+					var j2v: Variant = sq.call("get_jet_node", 1)
+					if j2v is Node and is_instance_valid(j2v as Node):
+						j2 = j2v as Node
+
+	if j1 != null and is_instance_valid(j1):
+		var s1_pos: Vector3 = Vector3(43.0, 2.585, -378.0)
+		if j1.has_method("get_aircraft_world_pos"):
+			var p1v: Variant = j1.call("get_aircraft_world_pos")
+			if p1v is Vector3:
+				s1_pos = p1v as Vector3
+		elif j1 is Node3D:
+			s1_pos = (j1 as Node3D).global_position
+		var s1_alt: float = float(j1.call("get_altitude_m")) if j1.has_method("get_altitude_m") else maxf(s1_pos.y - 2.585, 0.0)
+		var s1_air: bool = bool(j1.call("is_airborne")) if j1.has_method("is_airborne") else (s1_alt > 8.0)
+		list.append({
+			"id": "su30_1",
+			"name": "SU30-8581",
+			"callsign": "SU30-8581",
+			"pos": s1_pos,
+			"alt_m": maxf(s1_alt, 0.0),
+			"icon": "fighter",
+			"airborne": s1_air,
+			"active": s1_air,
+			"iff": "FRIENDLY",
+		})
+
+	if j2 != null and is_instance_valid(j2):
+		var s2_pos: Vector3 = Vector3(77.0, 2.585, -378.0)
+		if j2.has_method("get_aircraft_world_pos"):
+			var p2v: Variant = j2.call("get_aircraft_world_pos")
+			if p2v is Vector3:
+				s2_pos = p2v as Vector3
+		elif j2 is Node3D:
+			s2_pos = (j2 as Node3D).global_position
+		var s2_alt: float = float(j2.call("get_altitude_m")) if j2.has_method("get_altitude_m") else maxf(s2_pos.y - 2.585, 0.0)
+		var s2_air: bool = bool(j2.call("is_airborne")) if j2.has_method("is_airborne") else (s2_alt > 8.0)
+		list.append({
+			"id": "su30_2",
+			"name": "SU30-8582",
+			"callsign": "SU30-8582",
+			"pos": s2_pos,
+			"alt_m": maxf(s2_alt, 0.0),
+			"icon": "fighter",
+			"airborne": s2_air,
+			"active": s2_air,
 			"iff": "FRIENDLY",
 		})
 

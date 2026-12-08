@@ -2062,6 +2062,25 @@ func _build_airfield_and_jog_track() -> void:
 
 	# V6.2.0 Wave 1: East Heavy Apron Expansion X[+60.0..+172.0], Z[-311.0..-280.0] flush at Y = 2.585 (real Layer-1 collider!)
 	WorldBuilderUtils.add_slab(self, 60.0, 172.0, -311.0, -280.0, 2.585, 0.065, m_rwy, true)
+	# QRA Hard Apron Lot P-I: X[+28.0..+90.0], Z[-390.5..-360.5] (62m x 30m, Y = 2.585m, same apron material as East Heavy Apron)
+	var gy_qra := OceanPhysics.ISLAND_GROUND_Y
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 28.0, 90.0, -390.5, -360.5, 2.585, 0.22, m_rwy, gy_qra, 0.45, 7)
+	# South grass bevel curbs flanking QRA taxiway throat (clearing North Jog Track lamps at X=30,90 Z=-358.8)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(40.0, gy_qra, -360.05), Vector3(40.0, 2.585, -360.5), 24.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(79.0, gy_qra, -360.05), Vector3(79.0, 2.585, -360.5), 22.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.570, -360.15), Vector3(60.0, 2.585, -360.5), 16.0, 0.12)
+	# North QRA Connecting Taxiway: X[+52.0..+68.0], Z[-360.5..-338.0] (16m x 22.5m, CL X=+60.0, Y = 2.570m)
+	# Cleanly split around North Jog Track crossing gap Z[-357.8..-354.2] (Y = 2.495m) -> 0 overlap / 0 z-fighting!
+	# Threads cleanly between Runway Edge Lights X=+48 and X=+72 (Z=-339.2).
+	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 52.0, 68.0, -360.5, -357.8, 2.570, 0.21, m_rwy, gy_qra, 0.45, 3)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.495, -357.40), Vector3(60.0, 2.570, -357.8), 16.0, 0.12)
+	WorldBuilderUtils.add_slab(self, 52.0, 68.0, -354.2, -338.0, 2.570, 0.21, m_rwy, true)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(51.55, gy_qra, -350.6), Vector3(52.0, 2.570, -350.6), 7.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(68.45, gy_qra, -350.6), Vector3(68.0, 2.570, -350.6), 7.2, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(51.65, OceanPhysics.ISLAND_PLAZA_Y, -342.5), Vector3(52.0, 2.570, -342.5), 9.0, 0.12)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(68.35, OceanPhysics.ISLAND_PLAZA_Y, -342.5), Vector3(68.0, 2.570, -342.5), 9.0, 0.12)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.495, -354.60), Vector3(60.0, 2.570, -354.2), 16.0, 0.12)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.570, -338.35), Vector3(60.0, rwy_y, -338.0), 16.0, 0.12)
 	# Smooth collider-only apron & taxiway transition ramps (0 DC!)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(1.0, OceanPhysics.ISLAND_PLAZA_Y, -283.55), Vector3(1.0, 2.585, -284.0), 118.0, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-58.45, OceanPhysics.ISLAND_PLAZA_Y, -290.0), Vector3(-58.0, 2.585, -290.0), 12.0, 0.14)
@@ -2227,63 +2246,101 @@ func _build_airfield_and_jog_track() -> void:
 	# South Jog Track Segment C: East of P6 Walkway (X[80.0..187.8])
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 80.0, 187.8, -250.8, -247.2, track_y, 0.10, m_jog, gy_jog, 0.35, 14)
 
-	# Mitered East + NE Chamfer + North + NW Chamfer + West Loop Strip (exact single Y = 2.488m, 0 corner overlap!)
+	# Mitered East + NE Chamfer + North (split at QRA Taxiway X[52..68]) + NW Chamfer + West Loop Strip (Y = 2.488m, 0 overlap!)
 	var miter := half_w * 0.41421356 # half_w * tan(22.5 deg) = 0.745584m
-	var outer_ring: Array[Vector2] = [
-		Vector2( 187.8, -250.8),
-		Vector2( 187.8, -347.0 - miter),
-		Vector2( 177.0 + miter, -357.8),
-		Vector2(-177.0 - miter, -357.8),
-		Vector2(-187.8, -347.0 - miter),
-		Vector2(-187.8, -250.8),
-	]
-	var inner_ring: Array[Vector2] = [
-		Vector2( 184.2, -250.8),
-		Vector2( 184.2, -347.0 + miter),
-		Vector2( 177.0 - miter, -354.2),
-		Vector2(-177.0 + miter, -354.2),
-		Vector2(-184.2, -347.0 + miter),
-		Vector2(-184.2, -250.8),
+	var jog_chains: Array[Array] = [
+		# Chain A: East leg -> NE Chamfer -> North-East leg stopping cleanly at X = +68.0
+		[
+			[
+				Vector2( 187.8, -250.8),
+				Vector2( 187.8, -347.0 - miter),
+				Vector2( 177.0 + miter, -357.8),
+				Vector2(  68.0, -357.8),
+			],
+			[
+				Vector2( 184.2, -250.8),
+				Vector2( 184.2, -347.0 + miter),
+				Vector2( 177.0 - miter, -354.2),
+				Vector2(  68.0, -354.2),
+			],
+		],
+		# Chain B: North-West leg resuming cleanly at X = +52.0 -> NW Chamfer -> West leg
+		[
+			[
+				Vector2(  52.0, -357.8),
+				Vector2(-177.0 - miter, -357.8),
+				Vector2(-187.8, -347.0 - miter),
+				Vector2(-187.8, -250.8),
+			],
+			[
+				Vector2(  52.0, -354.2),
+				Vector2(-177.0 + miter, -354.2),
+				Vector2(-184.2, -347.0 + miter),
+				Vector2(-184.2, -250.8),
+			],
+		],
 	]
 	var st_jog := SurfaceTool.new()
 	st_jog.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var jog_bot_y := track_y - 0.10
 	var jog_uv_s := 0.42
-	for qi: int in range(outer_ring.size() - 1):
-		var o0: Vector2 = outer_ring[qi]
-		var o1: Vector2 = outer_ring[qi + 1]
-		var i0: Vector2 = inner_ring[qi]
-		var i1: Vector2 = inner_ring[qi + 1]
-		var to0 := Vector3(o0.x, track_y, o0.y)
-		var to1 := Vector3(o1.x, track_y, o1.y)
-		var ti0 := Vector3(i0.x, track_y, i0.y)
-		var ti1 := Vector3(i1.x, track_y, i1.y)
-		var bo0 := Vector3(o0.x, jog_bot_y, o0.y)
-		var bo1 := Vector3(o1.x, jog_bot_y, o1.y)
-		var bi0 := Vector3(i0.x, jog_bot_y, i0.y)
-		var bi1 := Vector3(i1.x, jog_bot_y, i1.y)
-		# Top walkable surface quad
-		WorldBuilderUtils._st_add_quad_outward(
-			st_jog, to0, to1, ti1, ti0, Vector3.UP,
-			Vector2(o0.x * jog_uv_s, o0.y * jog_uv_s),
-			Vector2(o1.x * jog_uv_s, o1.y * jog_uv_s),
-			Vector2(i1.x * jog_uv_s, i1.y * jog_uv_s),
-			Vector2(i0.x * jog_uv_s, i0.y * jog_uv_s)
-		)
-		# Outer & inner concrete/track vertical edge skirts
-		var od := o1 - o0
-		var o_out := Vector3(-od.y, 0.0, od.x).normalized()
-		if o_out.dot(Vector3(o0.x - i0.x, 0.0, o0.y - i0.y)) < 0.0:
-			o_out = -o_out
-		WorldBuilderUtils._st_add_quad_outward(st_jog, to0, to1, bo1, bo0, o_out)
-		WorldBuilderUtils._st_add_quad_outward(st_jog, ti1, ti0, bi0, bi1, -o_out)
+	for ch: Array in jog_chains:
+		var outer_ring: Array = ch[0]
+		var inner_ring: Array = ch[1]
+		for qi: int in range(outer_ring.size() - 1):
+			var o0: Vector2 = outer_ring[qi]
+			var o1: Vector2 = outer_ring[qi + 1]
+			var i0: Vector2 = inner_ring[qi]
+			var i1: Vector2 = inner_ring[qi + 1]
+			var to0 := Vector3(o0.x, track_y, o0.y)
+			var to1 := Vector3(o1.x, track_y, o1.y)
+			var ti0 := Vector3(i0.x, track_y, i0.y)
+			var ti1 := Vector3(i1.x, track_y, i1.y)
+			var bo0 := Vector3(o0.x, jog_bot_y, o0.y)
+			var bo1 := Vector3(o1.x, jog_bot_y, o1.y)
+			var bi0 := Vector3(i0.x, jog_bot_y, i0.y)
+			var bi1 := Vector3(i1.x, jog_bot_y, i1.y)
+			# Top walkable surface quad
+			WorldBuilderUtils._st_add_quad_outward(
+				st_jog, to0, to1, ti1, ti0, Vector3.UP,
+				Vector2(o0.x * jog_uv_s, o0.y * jog_uv_s),
+				Vector2(o1.x * jog_uv_s, o1.y * jog_uv_s),
+				Vector2(i1.x * jog_uv_s, i1.y * jog_uv_s),
+				Vector2(i0.x * jog_uv_s, i0.y * jog_uv_s)
+			)
+			# Outer & inner concrete/track vertical edge skirts
+			var od := o1 - o0
+			var o_out := Vector3(-od.y, 0.0, od.x).normalized()
+			if o_out.dot(Vector3(o0.x - i0.x, 0.0, o0.y - i0.y)) < 0.0:
+				o_out = -o_out
+			WorldBuilderUtils._st_add_quad_outward(st_jog, to0, to1, bo1, bo0, o_out)
+			WorldBuilderUtils._st_add_quad_outward(st_jog, ti1, ti0, bi0, bi1, -o_out)
+	# Vertical end-cap skirts at North QRA crossing cut edges X=+68.0 (-X face) and X=+52.0 (+X face)
+	WorldBuilderUtils._st_add_quad_outward(
+		st_jog,
+		Vector3(68.0, track_y, -357.8), Vector3(68.0, track_y, -354.2),
+		Vector3(68.0, jog_bot_y, -354.2), Vector3(68.0, jog_bot_y, -357.8),
+		Vector3(-1.0, 0.0, 0.0)
+	)
+	WorldBuilderUtils._st_add_quad_outward(
+		st_jog,
+		Vector3(52.0, track_y, -354.2), Vector3(52.0, track_y, -357.8),
+		Vector3(52.0, jog_bot_y, -357.8), Vector3(52.0, jog_bot_y, -354.2),
+		Vector3(1.0, 0.0, 0.0)
+	)
 	var jog_loop_mi := MeshInstance3D.new()
 	jog_loop_mi.name = "JogTrackMiteredLoopMesh"
 	jog_loop_mi.mesh = _commit_batchable_st(st_jog, m_jog)
 	jog_loop_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(jog_loop_mi)
 
-	# Real Layer-1 lightweight box colliders for East, NE Chamfer, North, NW Chamfer & West Jog Track legs (0 added DC!)
+	# North QRA Taxiway Jog Track Crossing Slab (X[+52.0..+68.0], Z[-357.8..-354.2], granite Y = 2.495m + 5 white crosswalk stripes Y = 2.502m)
+	WorldBuilderUtils.add_slab(self, 52.0, 68.0, -357.8, -354.2, 2.495, 0.12, m_granite_jog, true)
+	for qz_i: int in range(5):
+		var qzx := 54.4 + float(qz_i) * 2.80
+		WorldBuilderUtils.add_box(self, Vector3(qzx, 2.502, -356.0), Vector3(1.20, 0.008, 2.80), m_white, false, false)
+
+	# Real Layer-1 lightweight box colliders for East, NE Chamfer, North (split at X=52..68), NW Chamfer & West Jog Track legs (0 added DC!)
 	var jog_col_body := StaticBody3D.new()
 	jog_col_body.name = "JogTrackPerimeterColliders"
 	jog_col_body.collision_layer = 1
@@ -2292,7 +2349,8 @@ func _build_airfield_and_jog_track() -> void:
 	var jog_col_segs: Array[Array] = [
 		[Vector2(186.0, -250.8), Vector2(186.0, -347.0)],
 		[Vector2(186.0, -347.0), Vector2(177.0, -356.0)],
-		[Vector2(177.0, -356.0), Vector2(-177.0, -356.0)],
+		[Vector2(177.0, -356.0), Vector2(68.6, -356.0)],
+		[Vector2(51.4, -356.0), Vector2(-177.0, -356.0)],
 		[Vector2(-177.0, -356.0), Vector2(-186.0, -347.0)],
 		[Vector2(-186.0, -347.0), Vector2(-186.0, -250.8)],
 	]
@@ -2309,19 +2367,21 @@ func _build_airfield_and_jog_track() -> void:
 		ccol.position = Vector3(cmid.x, track_y - 0.05, cmid.y)
 		ccol.rotation.y = atan2(cd.x, cd.y)
 		jog_col_body.add_child(ccol)
-	# Beveled grass-to-track collider ramps along East, NE/NW Chamfers, North & West perimeter legs (0 DC!)
+	# Beveled grass-to-track collider ramps along East, NE/NW Chamfers, North (split around QRA crossing X[52..68]) & West perimeter legs (0 DC!)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(188.15, gy_jog, -298.9), Vector3(187.8, track_y, -298.9), 96.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(183.85, gy_jog, -298.9), Vector3(184.2, track_y, -298.9), 96.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(183.1, gy_jog, -353.1), Vector3(182.8, track_y, -352.8), 14.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(179.9, gy_jog, -349.9), Vector3(180.2, track_y, -350.2), 14.2, 0.14)
-	WorldBuilderUtils.add_collider_ramp(self, Vector3(0.0, gy_jog, -358.15), Vector3(0.0, track_y, -357.8), 354.0, 0.14)
-	WorldBuilderUtils.add_collider_ramp(self, Vector3(0.0, gy_jog, -353.85), Vector3(0.0, track_y, -354.2), 354.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-62.5, gy_jog, -358.15), Vector3(-62.5, track_y, -357.8), 229.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-62.5, gy_jog, -353.85), Vector3(-62.5, track_y, -354.2), 229.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(122.5, gy_jog, -358.15), Vector3(122.5, track_y, -357.8), 109.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(122.5, gy_jog, -353.85), Vector3(122.5, track_y, -354.2), 109.0, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-183.1, gy_jog, -353.1), Vector3(-182.8, track_y, -352.8), 14.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-179.9, gy_jog, -349.9), Vector3(-180.2, track_y, -350.2), 14.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-188.15, gy_jog, -298.9), Vector3(-187.8, track_y, -298.9), 96.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-183.85, gy_jog, -298.9), Vector3(-184.2, track_y, -298.9), 96.2, 0.14)
 
-	# Place distance marker posts every 100m (up to 10 posts around loop), clear of crossings & S-400 spurs
+	# Place distance marker posts every 100m (up to 10 posts around loop), clear of crossings, QRA taxiway & S-400 spurs
 	var n := JOG_TRACK_POINTS.size()
 	var total_len := 0.0
 	var post_xforms: Array[Transform3D] = []
@@ -2336,11 +2396,13 @@ func _build_airfield_and_jog_track() -> void:
 		while next_marker_dist <= total_len + seg_len and post_xforms.size() < 10:
 			var frac := (next_marker_dist - total_len) / maxf(seg_len, 0.01)
 			var pt := a.lerp(b, frac) + side_n * 2.4
-			# Shift any marker post clear of Airfield Gate Road X[15..33], P6 Walkway X[70..82], and S-400 NW/NE spurs
+			# Shift any marker post clear of Airfield Gate Road X[15..33], P6 Walkway X[70..82], North QRA Taxiway X[49..71] & S-400 spurs
 			if pt.y > -256.0 and pt.y < -244.0 and pt.x >= 15.0 and pt.x <= 33.0:
 				pt = Vector2(14.0, -246.4)
 			elif pt.y > -256.0 and pt.y < -244.0 and pt.x >= 70.0 and pt.x <= 82.0:
 				pt = Vector2(83.5, -246.4)
+			elif pt.y < -354.0 and pt.x >= 49.0 and pt.x <= 71.0:
+				pt = Vector2(74.0, -358.4)
 			elif pt.x > 187.5 and pt.y >= -285.0:
 				pt.x = 183.6
 			elif pt.x < -187.5 and pt.y >= -285.0:

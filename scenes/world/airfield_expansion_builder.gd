@@ -51,7 +51,7 @@ const CREW_PHOTO_DIST_SQ: float = 18.0 * 18.0
 const CREW_PHOTO_MIN_DOT: float = 0.30
 
 const ATLAS_W: int = 1024
-const ATLAS_H: int = 512
+const ATLAS_H: int = 768
 
 ## Hardware occluder AABBs consumed by MainWorld._build_hardware_occluder()
 var occluder_boxes: Array[AABB] = []
@@ -87,6 +87,10 @@ var _m_arff_red_beacon: StandardMaterial3D = null
 var _m_arff_blue_beacon: StandardMaterial3D = null
 var _m_gpu1_beacon: StandardMaterial3D = null
 var _m_gpu2_beacon: StandardMaterial3D = null
+var _m_qra_cross_beacon: StandardMaterial3D = null
+var _m_qra_stop_bar: StandardMaterial3D = null
+var _atc_ref: Node = null
+var _last_qra_stop_red: int = -1
 
 ## Lightweight non-NavMesh Airfield Ground Crew (Stand 1/2 Marshallers + ARFF Firefighter, < 65m culled)
 var _crew_root: Node3D = null
@@ -167,6 +171,9 @@ func _ready() -> void:
 	# 5. Ground Support Equipment (GSE) Park (Plot P4a) & Live Stand 1 / Stand 2 Service Cluster
 	_build_gse_park_and_service_cluster(st_vc, st_emit, st_signs)
 
+	# 6. QRA Fighter Alert Complex (Lot P-I: Bays F1/F2, Blast Wall, JBDs, Open Canopy, Gate & Crossing Beacons)
+	build_qra_fighter_complex(st_vc, st_emit, st_signs)
+
 	# Batch all static PBR architecture via pure-CPU WorldBuilderUtils (merges cleanly into island batches!)
 	var b_stats: Dictionary = WorldBuilderUtils.batch_static_meshes(_static_root, 0.0, true)
 	_static_batched_dc = int(b_stats.get("after", 0))
@@ -236,6 +243,10 @@ func _exit_tree() -> void:
 	_m_arff_blue_beacon = null
 	_m_gpu1_beacon = null
 	_m_gpu2_beacon = null
+	_m_qra_cross_beacon = null
+	_m_qra_stop_bar = null
+	_atc_ref = null
+	_last_qra_stop_red = -1
 	occluder_boxes.clear()
 
 
@@ -331,8 +342,8 @@ func get_draw_call_estimate() -> Dictionary:
 		"static_batched_local": _static_batched_dc,
 		"consolidated_layers": 4,
 		"movable_vehicles": 6,
-		"animated_beacons": 4,
-		"estimated_net_island_dc": 14,
+		"animated_beacons": 6,
+		"estimated_net_island_dc": 16,
 	}
 
 
@@ -392,6 +403,32 @@ func _sync_dynamic_beacons(_dt: float, force: bool) -> void:
 			_m_gpu2_beacon.emission_energy_multiplier = lerpf(1.4, 5.4, p2)
 		elif force or night_f > 0.02:
 			_m_gpu2_beacon.emission_energy_multiplier = 0.28 + night_f * 0.45
+
+	# 4. QRA Jog Track Crossing Warning Beacons (amber flashing, 0 dynamic lights)
+	if _m_qra_cross_beacon != null:
+		if _alert_mode:
+			var q_cyc := fmod(_anim_t * 2.8, 1.0)
+			var q_flash := (q_cyc < 0.18) or (q_cyc >= 0.30 and q_cyc < 0.48)
+			_m_qra_cross_beacon.emission_energy_multiplier = 6.6 if q_flash else 0.50
+		else:
+			var q_wave := 0.5 + 0.5 * sin(_anim_t * TAU * 1.25)
+			_m_qra_cross_beacon.emission_energy_multiplier = lerpf(0.75 + night_f * 0.45, 3.85 + night_f * 1.35, q_wave)
+
+	# 5. QRA North Taxiway Hold-Short Stop-Bar Light Strip (syncs Red <-> Green with AirfieldATCController)
+	if _m_qra_stop_bar != null:
+		var qra_red: int = 0
+		if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_hold_short_red"):
+			qra_red = 1 if bool(_atc_ref.call("get_hold_short_red")) else 0
+		if force or qra_red != _last_qra_stop_red:
+			_last_qra_stop_red = qra_red
+			if qra_red == 1:
+				_m_qra_stop_bar.albedo_color = Color(1.0, 0.16, 0.10)
+				_m_qra_stop_bar.emission = Color(1.0, 0.14, 0.08)
+				_m_qra_stop_bar.emission_energy_multiplier = 3.6
+			else:
+				_m_qra_stop_bar.albedo_color = Color(0.14, 0.98, 0.42)
+				_m_qra_stop_bar.emission = Color(0.14, 0.98, 0.42)
+				_m_qra_stop_bar.emission_energy_multiplier = 2.6
 
 
 # ==============================================================================
@@ -502,6 +539,9 @@ func _poll_c295_marshaller_auto_wave(dt: float, force: bool) -> void:
 		var p_node := tree.get_first_node_in_group("player")
 		if p_node is Node3D:
 			_player_ref = p_node as Node3D
+
+	if _atc_ref == null or not is_instance_valid(_atc_ref):
+		_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
 
 	if _c295_transport_ref == null or not is_instance_valid(_c295_transport_ref):
 		_c295_transport_ref = tree.get_first_node_in_group("c295_transport")
@@ -979,7 +1019,23 @@ func _init_materials() -> void:
 	_m_gpu2_beacon.emission_energy_multiplier = 0.30
 	_m_gpu2_beacon.roughness = 0.28
 
-	# ONE shared 1024x512 RGBA8 Vietnamese signage atlas
+	# Dynamic QRA Jog Track Crossing Flashing Amber Beacons (1 shared DC, 0 dynamic lights)
+	_m_qra_cross_beacon = StandardMaterial3D.new()
+	_m_qra_cross_beacon.albedo_color = Color(1.0, 0.68, 0.08)
+	_m_qra_cross_beacon.emission_enabled = true
+	_m_qra_cross_beacon.emission = Color(1.0, 0.62, 0.06)
+	_m_qra_cross_beacon.emission_energy_multiplier = 2.20
+	_m_qra_cross_beacon.roughness = 0.24
+
+	# Dynamic QRA North Taxiway Hold-Short Stop-Bar Light Strip (1 shared DC, 0 dynamic lights)
+	_m_qra_stop_bar = StandardMaterial3D.new()
+	_m_qra_stop_bar.albedo_color = Color(0.14, 0.98, 0.42)
+	_m_qra_stop_bar.emission_enabled = true
+	_m_qra_stop_bar.emission = Color(0.14, 0.98, 0.42)
+	_m_qra_stop_bar.emission_energy_multiplier = 2.60
+	_m_qra_stop_bar.roughness = 0.26
+
+	# ONE shared 1024x768 RGBA8 Vietnamese signage atlas
 	_sign_atlas_tex = _generate_signage_atlas_texture()
 	_m_sign_atlas = StandardMaterial3D.new()
 	_m_sign_atlas.albedo_color = Color(0.96, 0.96, 0.95)
@@ -2420,6 +2476,496 @@ func _append_cargo_dolly_static(st_vc: SurfaceTool, pos: Vector3) -> void:
 
 
 # ==============================================================================
+# 6. QRA FIGHTER ALERT COMPLEX [LOT P-I: X[+28..+90], Z[-390.5..-360.5], Y=2.585]
+#    - North B40 perimeter gate posts (49.6, -348.0) & (70.4, -348.0) + 2 open sliding leaves
+#    - Bays F1 (+43,-378, 155 deg SSE) & F2 (+77,-378, 205 deg SSW) w/ yellow V guide lines
+#    - Central Fragment Dividing Wall X[58.8..61.2], Z[-390.5..-370.5], H=3.8m (1 collider)
+#    - 2 North Jet Blast Deflectors (JBD) at Z=-390.0 (F1 X[31..55], F2 X[65..87], 45 deg UP-North)
+#    - Open Steel QRA Canopy (H_clear=8.4m, apex<=9.4m, 4 rows at X=29.2, 59.6, 88.8)
+#    - Hold-Short at Z=-341.0 + Stop-Bar at Z=-340.6 (+1 DC), 2 Amber Crossing Beacons (+1 DC)
+#    - 2 GPU Carts (31.5, -372) & (87.5, -372), 2 Red Fire Extinguisher Carts
+#    Net draw calls added: strictly +2 DC (<= +4 target), 0 dynamic lights!
+# ==============================================================================
+
+func build_qra_fighter_complex(
+	st_vc: SurfaceTool,
+	st_emit: SurfaceTool,
+	st_signs: SurfaceTool
+) -> void:
+	var m_conc := WorldBuilderUtils.get_mat("concrete")
+	var m_conc_dark := WorldBuilderUtils.get_mat("concrete_dark")
+	var m_steel := WorldBuilderUtils.get_mat("navy_steel")
+	var m_roof_blue := WorldBuilderUtils.get_mat("roof_blue")
+	var m_roof_metal := WorldBuilderUtils.get_mat("roof_metal")
+
+	var c_yellow := Color(0.94, 0.76, 0.12)
+	var c_red := Color(0.84, 0.14, 0.12)
+	var c_white := Color(0.93, 0.94, 0.95)
+	var c_black := Color(0.13, 0.14, 0.16)
+	var c_slate := Color(0.18, 0.21, 0.25)
+	var c_navy := Color(0.15, 0.26, 0.42)
+	var c_steel_mid := Color(0.32, 0.37, 0.43)
+	var c_jbd_grey := Color(0.28, 0.31, 0.35)
+	var c_jbd_orange := Color(0.88, 0.36, 0.10)
+	var c_silver := Color(0.70, 0.74, 0.78)
+	var c_led_bay := Color(0.88, 0.96, 1.0)
+	var c_red_obst := Color(1.0, 0.16, 0.10)
+	var c_amber := Color(1.0, 0.72, 0.12)
+
+	var ay: float = APRON_Y # 2.585m
+	var twy_mark_y: float = 2.592 # flush above 2.570m taxiway
+	var rwy_mark_y: float = 2.626 # flush above 2.600m runway
+
+	# ---- A. North B40 Perimeter Fence Gate Posts (49.6, -348) & (70.4, -348) + 2 Open Sliding Leaves ----
+	var gate_z: float = -348.0
+	var gate_base_y: float = GROUND_Y # 2.52m (airfield pad boundary)
+	for g_side: int in range(2):
+		var gx: float = 49.6 if g_side == 0 else 70.4
+		var collar_x: float = 49.82 if g_side == 0 else 70.18
+		# Grounded concrete plinth spanning grass (2.40) -> pad (2.52) -> 0 floating gap
+		_st_box(st_vc, Vector3(gx, gate_base_y + 0.08, gate_z), Vector3(0.68, 0.44, 0.68), c_slate)
+		# Red-white striped military steel gate pillar (H = 3.18m above pad)
+		for seg_g: int in range(6):
+			var gy_seg := gate_base_y + 0.52 + float(seg_g) * 0.46
+			var g_col := c_red if (seg_g % 2 == 0) else c_white
+			_st_box(st_vc, Vector3(gx, gy_seg, gate_z), Vector3(0.44, 0.46, 0.44), g_col)
+		# Top cap plate + emissive red gate marker beacon (0 dynamic lights)
+		_st_box(st_vc, Vector3(gx, gate_base_y + 3.10, gate_z), Vector3(0.54, 0.10, 0.54), c_navy)
+		_st_sphere(st_emit, Vector3(gx, gate_base_y + 3.28, gate_z), 0.12, c_red_obst, 8, 5)
+		# Steel tie-in rails bridging post (49.6 / 70.4) cleanly to B40 fence end (50.0 / 70.0)
+		for rail_y: float in [gate_base_y + 0.56, gate_base_y + 1.46, gate_base_y + 2.36]:
+			_st_box(st_vc, Vector3(collar_x, rail_y, gate_z), Vector3(0.36, 0.09, 0.09), c_navy)
+		_add_box_collider(Vector3(gx, gate_base_y + 1.60, gate_z), Vector3(0.62, 3.20, 0.62))
+
+		# Parked-open sliding military gate leaf on outer North side (Z = -348.62, clear of X[50..70] opening!)
+		var leaf_x0: float = 39.8 if g_side == 0 else 71.0
+		var leaf_x1: float = 49.0 if g_side == 0 else 80.2
+		var leaf_cx: float = (leaf_x0 + leaf_x1) * 0.5
+		var leaf_len: float = leaf_x1 - leaf_x0 # 9.2m
+		var leaf_z: float = -348.62
+		var leaf_y: float = GRASS_Y # 2.40m grass verge just North of airfield pad
+		# Ground slide track rail & twin steel bottom roller wheels
+		_st_box(st_vc, Vector3(leaf_cx, leaf_y + 0.04, leaf_z), Vector3(leaf_len + 0.40, 0.08, 0.18), c_steel_mid)
+		for r_off: float in [-3.4, 3.4]:
+			_st_cyl_z(st_vc, Vector3(leaf_cx + r_off, leaf_y + 0.16, leaf_z), 0.12, 0.12, c_black, 8)
+		# Gate leaf outer steel frame (bottom, mid, top rails + end stiles)
+		_st_box(st_vc, Vector3(leaf_cx, leaf_y + 0.30, leaf_z), Vector3(leaf_len, 0.10, 0.12), c_navy)
+		_st_box(st_vc, Vector3(leaf_cx, leaf_y + 2.52, leaf_z), Vector3(leaf_len, 0.12, 0.12), c_navy)
+		_st_box(st_vc, Vector3(leaf_x0 + 0.06, leaf_y + 1.41, leaf_z), Vector3(0.12, 2.28, 0.12), c_navy)
+		_st_box(st_vc, Vector3(leaf_x1 - 0.06, leaf_y + 1.41, leaf_z), Vector3(0.12, 2.28, 0.12), c_navy)
+		# Vertical steel pickets + alternating red-white reflective center hazard bar
+		for pk_i: int in range(13):
+			var pk_x := lerpf(leaf_x0 + 0.42, leaf_x1 - 0.42, float(pk_i) / 12.0)
+			_st_box(st_vc, Vector3(pk_x, leaf_y + 1.41, leaf_z), Vector3(0.06, 2.16, 0.06), c_steel_mid)
+		for hb_i: int in range(10):
+			var hb_x := lerpf(leaf_x0 + 0.50, leaf_x1 - 0.50, float(hb_i) / 9.0)
+			var hb_col := c_red if (hb_i % 2 == 0) else c_white
+			_st_box(st_vc, Vector3(hb_x, leaf_y + 1.42, leaf_z), Vector3(0.86, 0.24, 0.14), hb_col)
+		_add_box_collider(Vector3(leaf_cx, leaf_y + 1.32, leaf_z), Vector3(leaf_len + 0.10, 2.64, 0.34))
+
+	# ---- B. Hold-Short Line at Z = -341.0 & Emissive Stop-Bar Light Strip at Z = -340.6 (+1 DC) ----
+	# Pattern-A Hold-Short spanning X[52.4..67.6] (15.2m wide on 16m North QRA Connecting Taxiway)
+	_st_box(st_vc, Vector3(60.0, twy_mark_y, -341.35), Vector3(15.2, 0.014, 0.24), c_yellow)
+	_st_box(st_vc, Vector3(60.0, twy_mark_y, -340.95), Vector3(15.2, 0.014, 0.24), c_yellow)
+	var hs_x: float = 53.3
+	while hs_x <= 66.8:
+		_st_box(st_vc, Vector3(hs_x, twy_mark_y, -340.55), Vector3(1.50, 0.014, 0.24), c_yellow)
+		_st_box(st_vc, Vector3(hs_x, twy_mark_y, -340.15), Vector3(1.50, 0.014, 0.24), c_yellow)
+		hs_x += 2.80
+
+	var st_stop := SurfaceTool.new()
+	st_stop.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sb_i: int in range(7):
+		var sbx: float = 53.4 + float(sb_i) * 2.20
+		_st_cyl(st_vc, Vector3(sbx, 2.586, -340.60), 0.24, 0.28, 0.04, c_slate, 8)
+		_st_cyl(st_stop, Vector3(sbx, 2.604, -340.60), 0.18, 0.21, 0.05, Color.WHITE, 8)
+	var stop_mi := _commit_st_mesh(st_stop, _m_qra_stop_bar, "QRAHoldShortStopBar", false)
+	stop_mi.set_meta("no_batch", true)
+	stop_mi.visibility_range_end = 520.0
+	stop_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	add_child(stop_mi)
+
+	# ---- C. 2 Amber Flashing Jog Track Crossing Warning Beacons at (51.2, -356.0) & (68.8, -356.0) (+1 DC) ----
+	# Flush glowing threshold LED bars right at (51.2, -356.0) & (68.8, -356.0) (0 obstacle on track centerline!)
+	# paired with yellow-black warning stanchions seated cleanly on North shoulder Z = -358.05 (clear of joggers & 14.7m wingspan!)
+	var st_cross := SurfaceTool.new()
+	st_cross.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for bc_x: float in [51.2, 68.8]:
+		# Flush recessed warning threshold bezel + amber flashing LED strip right on (bc_x, -356.0)
+		_st_box(st_vc, Vector3(bc_x, 2.497, -356.0), Vector3(0.30, 0.012, 2.76), c_black)
+		_st_box(st_cross, Vector3(bc_x, 2.506, -356.0), Vector3(0.18, 0.012, 2.60), Color.WHITE)
+		# Roadside striped warning beacon post cleanly off the track on North verge (Z = -358.05)
+		var post_z: float = -358.05
+		_st_box(st_vc, Vector3(bc_x, GRASS_Y + 0.14, post_z), Vector3(0.42, 0.28, 0.42), c_slate)
+		for b_seg: int in range(5):
+			var b_y := GRASS_Y + 0.46 + float(b_seg) * 0.36
+			_st_cyl(st_vc, Vector3(bc_x, b_y, post_z), 0.075, 0.082, 0.36, c_yellow if (b_seg % 2 == 0) else c_black, 8)
+		# Warning beacon housing & visor atop post + twin flashing amber domes (0 dynamic lights!)
+		_st_box(st_vc, Vector3(bc_x, GRASS_Y + 2.26, post_z), Vector3(0.28, 0.38, 0.28), c_black)
+		_st_cyl(st_cross, Vector3(bc_x, GRASS_Y + 2.54, post_z), 0.13, 0.15, 0.24, Color.WHITE, 10)
+		_st_box(st_cross, Vector3(bc_x, GRASS_Y + 2.26, post_z + 0.16), Vector3(0.22, 0.22, 0.06), Color.WHITE)
+		_st_box(st_cross, Vector3(bc_x, GRASS_Y + 2.26, post_z - 0.16), Vector3(0.22, 0.22, 0.06), Color.WHITE)
+		_add_box_collider(Vector3(bc_x, GRASS_Y + 1.20, post_z), Vector3(0.38, 2.40, 0.38))
+
+	var cross_mi := _commit_st_mesh(st_cross, _m_qra_cross_beacon, "QRACrossingBeacons", false)
+	cross_mi.set_meta("no_batch", true)
+	cross_mi.visibility_range_end = 260.0
+	cross_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	add_child(cross_mi)
+
+	# ---- D. Bay F1 (+43,-378, 155 deg SSE) & Bay F2 (+77,-378, 205 deg SSW) Markings & Yellow V Guide Lines ----
+	# Bay F1 yellow V taxi guide line: (43.0, -378.0) -> (60.0, -362.0) + tail stem & nosewheel stop T-bar
+	_append_ground_stripe_2d(st_vc, Vector2(41.2, -381.9), Vector2(43.0, -378.0), MARKING_Y, 0.28, c_yellow)
+	_append_ground_stripe_2d(st_vc, Vector2(43.0, -378.0), Vector2(60.0, -362.0), MARKING_Y, 0.30, c_yellow)
+	# Perpendicular nosewheel stop bar for Bay F1 (155 deg SSE -> perp right vector (-0.9063, 0.4226))
+	var f1_nose := Vector2(45.2, -373.3)
+	var f1_perp := Vector2(-0.9063, 0.4226)
+	_append_ground_stripe_2d(st_vc, f1_nose - f1_perp * 1.80, f1_nose + f1_perp * 1.80, MARKING_TOP_Y, 0.34, c_yellow)
+	_append_ground_stripe_2d(st_vc, f1_nose - f1_perp * 1.95, f1_nose - f1_perp * 1.55, MARKING_TOP_Y + 0.002, 0.85, c_red)
+	_append_ground_stripe_2d(st_vc, f1_nose + f1_perp * 1.55, f1_nose + f1_perp * 1.95, MARKING_TOP_Y + 0.002, 0.85, c_red)
+
+	# Bay F2 yellow V taxi guide line: (77.0, -378.0) -> (60.0, -362.0) + tail stem & nosewheel stop T-bar
+	_append_ground_stripe_2d(st_vc, Vector2(78.8, -381.9), Vector2(77.0, -378.0), MARKING_Y, 0.28, c_yellow)
+	_append_ground_stripe_2d(st_vc, Vector2(77.0, -378.0), Vector2(60.0, -362.0), MARKING_Y, 0.30, c_yellow)
+	# Perpendicular nosewheel stop bar for Bay F2 (205 deg SSW -> perp vector (-0.9063, -0.4226))
+	var f2_nose := Vector2(74.8, -373.3)
+	var f2_perp := Vector2(-0.9063, -0.4226)
+	_append_ground_stripe_2d(st_vc, f2_nose - f2_perp * 1.80, f2_nose + f2_perp * 1.80, MARKING_TOP_Y, 0.34, c_yellow)
+	_append_ground_stripe_2d(st_vc, f2_nose - f2_perp * 1.95, f2_nose - f2_perp * 1.55, MARKING_TOP_Y + 0.002, 0.85, c_red)
+	_append_ground_stripe_2d(st_vc, f2_nose + f2_perp * 1.55, f2_nose + f2_perp * 1.95, MARKING_TOP_Y + 0.002, 0.85, c_red)
+
+	# Shared yellow taxiway centerline: (60.0, -362.0) -> (60.0, -326.0)
+	# Cleanly skips Jog Track crossing gap Z[-357.8..-354.2] so zero floating line over the 5 white crosswalk stripes!
+	_append_ground_stripe_2d(st_vc, Vector2(60.0, -362.0), Vector2(60.0, -360.5), MARKING_Y, 0.30, c_yellow)
+	_append_ground_stripe_2d(st_vc, Vector2(60.0, -360.5), Vector2(60.0, -357.9), twy_mark_y, 0.30, c_yellow)
+	_append_ground_stripe_2d(st_vc, Vector2(60.0, -354.1), Vector2(60.0, -338.1), twy_mark_y, 0.30, c_yellow)
+	_append_ground_stripe_2d(st_vc, Vector2(60.0, -338.0), Vector2(60.0, -326.0), rwy_mark_y, 0.30, c_yellow)
+
+	# Painted Ground Bay Markings "F1 - 8581" (Bay F1) & "F2 - 8582" (Bay F2) on dark slate stencil pads
+	_st_box(st_vc, Vector3(40.2, MARKING_Y - 0.004, -363.6), Vector3(12.2, 0.010, 2.40), c_slate)
+	_append_ground_label(st_vc, "F1 - 8581", 40.2, MARKING_Y + 0.005, -363.6, 1.05, 1.76, c_yellow)
+	_st_box(st_vc, Vector3(79.8, MARKING_Y - 0.004, -363.6), Vector3(12.2, 0.010, 2.40), c_slate)
+	_append_ground_label(st_vc, "F2 - 8582", 79.8, MARKING_Y + 0.005, -363.6, 1.05, 1.76, c_yellow)
+
+	# Alternating Red-White Safety Perimeter Boxes framing Bay F1 (X[31.2..57.4]) & Bay F2 (X[62.6..86.8])
+	for bay_idx: int in range(2):
+		var bx0: float = 31.2 if bay_idx == 0 else 62.6
+		var bx1: float = 57.4 if bay_idx == 0 else 86.8
+		var bz0: float = -387.8
+		var bz1: float = -366.6
+		# West & East sides
+		for si_z: int in range(11):
+			var pz := lerpf(bz0 + 0.8, bz1 - 0.8, float(si_z) / 10.0)
+			var pcol := c_red if (si_z % 2 == 0) else c_white
+			_st_box(st_vc, Vector3(bx0, MARKING_Y, pz), Vector3(0.32, 0.014, 1.45), pcol)
+			_st_box(st_vc, Vector3(bx1, MARKING_Y, pz), Vector3(0.32, 0.014, 1.45), pcol)
+		# North & South sides (leave taxiway V-exit mouth open on inner South corner!)
+		for si_x: int in range(11):
+			var px := lerpf(bx0 + 0.9, bx1 - 0.9, float(si_x) / 10.0)
+			var pcol2 := c_red if (si_x % 2 == 0) else c_white
+			_st_box(st_vc, Vector3(px, MARKING_Y, bz0), Vector3(1.55, 0.014, 0.32), pcol2)
+			var in_exit: bool = (bay_idx == 0 and px > 49.0) or (bay_idx == 1 and px < 71.0)
+			if not in_exit:
+				_st_box(st_vc, Vector3(px, MARKING_Y, bz1), Vector3(1.55, 0.014, 0.32), pcol2)
+
+	# ---- E. Central Fragment Dividing Wall: X[+58.8..+61.2], Z[-390.5..-370.5], H = 3.8m (1 collider) ----
+	var wall_h: float = 3.80
+	WorldBuilderUtils.add_box(_static_root, Vector3(60.0, ay + wall_h * 0.5, -380.5), Vector3(2.40, wall_h, 20.0), m_conc, false, true)
+	WorldBuilderUtils.add_box(_static_root, Vector3(60.0, ay + wall_h + 0.11, -380.5), Vector3(2.58, 0.22, 20.16), m_conc_dark, false, false)
+	# Side concrete reinforcement buttress ribs aligned with canopy columns
+	for pil_z: float in [-389.2, -383.2, -377.2, -371.2]:
+		WorldBuilderUtils.add_box(_static_root, Vector3(58.72, ay + wall_h * 0.5, pil_z), Vector3(0.24, wall_h, 0.66), m_conc_dark, false, false)
+		WorldBuilderUtils.add_box(_static_root, Vector3(61.28, ay + wall_h * 0.5, pil_z), Vector3(0.24, wall_h, 0.66), m_conc_dark, false, false)
+	# Yellow-black aviation warning stripes on South nose end of central wall (Z = -370.46)
+	for ws_i: int in range(6):
+		var wy := ay + 0.38 + float(ws_i) * 0.58
+		_st_box(st_vc, Vector3(60.0, wy, -370.44), Vector3(2.36, 0.44, 0.10), c_yellow if (ws_i % 2 == 0) else c_black)
+	# Single box collider & conservative hardware occluder box
+	_add_box_collider(Vector3(60.0, ay + wall_h * 0.5, -380.5), Vector3(2.40, wall_h, 20.0))
+	occluder_boxes.append(AABB(Vector3(59.0, ay + 0.1, -390.0), Vector3(2.0, 3.5, 19.0)))
+
+	# ---- F. 2 North Jet Blast Deflectors (JBD) at Z = -390.0 behind F1 X[31..55] & F2 X[65..87] ----
+	# Tilted 45 deg upward toward North (rotation.x = -45 deg -> vents South->North exhaust UP & NORTH out to sea!)
+	var jbd_specs: Array[Array] = [
+		[31.0, 55.0], # Behind Bay F1 (24m wide, center 43.0)
+		[65.0, 87.0], # Behind Bay F2 (22m wide, center 76.0)
+	]
+	var jbd_tilt := deg_to_rad(-45.0)
+	var jbd_basis := Basis(Vector3.RIGHT, jbd_tilt)
+	for js: Array in jbd_specs:
+		var jx0: float = float(js[0])
+		var jx1: float = float(js[1])
+		var jcx: float = (jx0 + jx1) * 0.5
+		var jw: float = jx1 - jx0
+		var jz: float = -389.65
+		# Ground concrete anchor plinth
+		WorldBuilderUtils.add_box(_static_root, Vector3(jcx, ay + 0.28, jz + 0.40), Vector3(jw, 0.56, 1.65), m_conc_dark, false, true)
+		# Main 45-deg tilted heavy steel blast plate (batched into _static_root!)
+		var jbd_plate := WorldBuilderUtils.add_box(_static_root, Vector3(jcx, ay + 1.92, jz), Vector3(jw, 4.10, 0.24), m_steel, false, true)
+		jbd_plate.rotation.x = jbd_tilt
+		# Grey-orange heat-resistant steel structural ribs & corrugated exhaust louvers on South blast face (st_vc)
+		var rib_count: int = int(round(jw / 2.0))
+		for ri: int in range(rib_count + 1):
+			var rx := lerpf(jx0 + 0.45, jx1 - 0.45, float(ri) / float(rib_count))
+			var rib_col := c_jbd_orange if (ri % 2 == 0) else c_jbd_grey
+			var rib_xf := Transform3D(jbd_basis, Vector3(rx, ay + 1.98, jz + 0.14))
+			_st_box_xf(st_vc, rib_xf, Vector3(0.24, 3.96, 0.22), rib_col)
+			# Rear North triangular steel support strut anchoring JBD back onto apron
+			_st_box(st_vc, Vector3(rx, ay + 1.45, jz - 0.92), Vector3(0.18, 2.90, 0.24), c_jbd_grey)
+			_st_box(st_vc, Vector3(rx, ay + 0.92, jz - 0.36), Vector3(0.16, 0.18, 1.25), c_jbd_grey)
+		# Horizontal heat-resistant orange/grey blast deflection louvers across tilted face
+		for lv_i: int in range(5):
+			var lv_off := lerpf(-1.45, 1.45, float(lv_i) / 4.0)
+			var lv_pos := Vector3(jcx, ay + 1.92, jz) + jbd_basis * Vector3(0.0, lv_off, 0.20)
+			var lv_col := c_jbd_orange if (lv_i == 0 or lv_i == 4) else c_jbd_grey
+			_st_box_xf(st_vc, Transform3D(jbd_basis, lv_pos), Vector3(jw - 0.30, 0.28, 0.12), lv_col)
+		# Warning signboard "CANH BAO LUONG PHAN LUC" (Tile 8) mounted on twin uprights cleanly above 45-deg top lip (ay + 3.37m)
+		var sign_top_y: float = ay + 4.10
+		var sign_z: float = jz - 0.92
+		_st_box(st_vc, Vector3(jcx - 1.9, ay + 3.45, sign_z), Vector3(0.14, 0.95, 0.14), c_jbd_grey)
+		_st_box(st_vc, Vector3(jcx + 1.9, ay + 3.45, sign_z), Vector3(0.14, 0.95, 0.14), c_jbd_grey)
+		_st_box(st_vc, Vector3(jcx, sign_top_y, sign_z), Vector3(5.10, 1.32, 0.12), c_yellow)
+		_add_atlas_sign_quad(st_signs, Vector3(jcx, sign_top_y, sign_z + 0.08), Vector2(4.86, 1.18), 0.0, 520, 520, 504, 168)
+		_add_atlas_sign_quad(st_signs, Vector3(jcx, sign_top_y, sign_z - 0.08), Vector2(4.86, 1.18), PI, 520, 520, 504, 168)
+		# Single clean box collider for each JBD
+		_add_box_collider(Vector3(jcx, ay + 1.80, jz), Vector3(jw, 3.60, 2.40))
+
+	# ---- G. Open Steel QRA Sun/Rain Shelter Canopy (H_clear = 8.4m, apex <= 9.4m) ----
+	# 4 Z column rows (Z = -389.2, -383.2, -377.2, -371.2) placed strictly outside wingtips at X = 29.2, 59.6, 88.8!
+	# Strictly NO columns South of Z = -370.5 -> 100% unobstructed for 14.7m wingspan taxiing straight South!
+	var col_zs: Array[float] = [-389.2, -383.2, -377.2, -371.2]
+	var col_xs: Array[float] = [29.2, 59.6, 88.8]
+	var h_clear: float = 8.40 # Bottom truss soffit at APRON_Y + 8.40m (2.04m clear above 6.36m Su-30MK2 tail!)
+	var h_eave: float = 8.60
+	var h_apex: float = 9.26  # Ridge cap top = 9.35m, strictly <= 9.40m!
+
+	for cz_r: float in col_zs:
+		for cx_r: float in col_xs:
+			if absf(cx_r - 59.6) < 0.5:
+				# Center row rises cleanly from top of Central Fragment Dividing Wall (Y = ay + 3.80 -> ay + 9.20)
+				var mid_h: float = h_apex - wall_h - 0.12
+				WorldBuilderUtils.add_box(_static_root, Vector3(cx_r, ay + wall_h + mid_h * 0.5, cz_r), Vector3(0.42, mid_h, 0.42), m_steel, false, true)
+			else:
+				# Outer West (29.2) & East (88.8) steel H-columns with concrete impact pedestals & caution collars
+				WorldBuilderUtils.add_box(_static_root, Vector3(cx_r, ay + 0.44, cz_r), Vector3(0.76, 0.88, 0.76), m_conc_dark, false, true)
+				WorldBuilderUtils.add_box(_static_root, Vector3(cx_r, ay + 4.74, cz_r), Vector3(0.42, 7.76, 0.42), m_steel, false, true)
+				_st_box(st_vc, Vector3(cx_r, ay + 1.05, cz_r), Vector3(0.50, 0.28, 0.50), c_yellow)
+				_st_box(st_vc, Vector3(cx_r, ay + 1.33, cz_r), Vector3(0.50, 0.28, 0.50), c_black)
+				_add_box_collider(Vector3(cx_r, ay + 4.30, cz_r), Vector3(0.78, 8.60, 0.78))
+
+		# Open steel Pratt truss spanning West (29.0 -> 59.6) & East (59.6 -> 89.0) bays at each Z row
+		# Lower horizontal chord soffit strictly at ay + 8.40m (center ay + 8.48, height 0.16)
+		_st_box(st_vc, Vector3(59.0, ay + h_clear + 0.08, cz_r), Vector3(60.4, 0.16, 0.26), c_navy)
+		# Sloped upper truss chords (West eave 8.62 -> Ridge 9.22 -> East eave 8.62)
+		var west_span: float = 30.6
+		var east_span: float = 29.4
+		var west_slope: float = atan2(h_apex - 0.10 - h_eave, west_span)
+		var east_slope: float = atan2(h_apex - 0.10 - h_eave, east_span)
+		_st_box(st_vc, Vector3(44.3, ay + (h_eave + h_apex - 0.10) * 0.5, cz_r), Vector3(west_span, 0.16, 0.26), c_navy, Vector3(0.0, 0.0, west_slope))
+		_st_box(st_vc, Vector3(74.3, ay + (h_eave + h_apex - 0.10) * 0.5, cz_r), Vector3(east_span, 0.16, 0.26), c_navy, Vector3(0.0, 0.0, -east_slope))
+		# Vertical truss web posts between bottom & top chords
+		for ti: int in range(1, 10):
+			var tx: float = lerpf(29.2, 88.8, float(ti) / 10.0)
+			var t_frac: float = 1.0 - clampf(absf(tx - 59.6) / 30.4, 0.0, 1.0)
+			var top_y: float = lerpf(h_eave, h_apex - 0.10, t_frac)
+			var web_h: float = maxf(top_y - (h_clear + 0.10), 0.16)
+			_st_box(st_vc, Vector3(tx, ay + h_clear + 0.10 + web_h * 0.5, cz_r), Vector3(0.12, web_h, 0.14), c_steel_mid)
+
+	# Longitudinal steel tie beams along X = 29.2, 59.6, 88.8 connecting all 4 Z column rows
+	for lx_beam: float in col_xs:
+		var beam_y: float = (h_apex - 0.14) if absf(lx_beam - 59.6) < 0.5 else (h_clear + 0.14)
+		_st_box(st_vc, Vector3(lx_beam, ay + beam_y, -380.2), Vector3(0.24, 0.22, 19.2), c_navy)
+
+	# Pitched Naval-Blue Corrugated Shelter Roof Deck (West X[28.6..59.6] & East X[59.6..89.4], apex = 9.32m <= 9.4m!)
+	var roof_d: float = 19.6 # Z[-390.0..-370.4]
+	var roof_cz: float = -380.2
+	var roof_w_span: float = 31.0
+	var roof_e_span: float = 29.8
+	var roof_w_ang: float = atan2(h_apex - h_eave, roof_w_span)
+	var roof_e_ang: float = atan2(h_apex - h_eave, roof_e_span)
+	var roof_mid_y: float = ay + (h_eave + h_apex) * 0.5
+
+	var r_west_top := WorldBuilderUtils.add_box(_static_root, Vector3(44.1, roof_mid_y + 0.07, roof_cz), Vector3(roof_w_span + 0.15, 0.12, roof_d), m_roof_blue, false, true)
+	r_west_top.rotation.z = roof_w_ang
+	var r_west_bot := WorldBuilderUtils.add_box(_static_root, Vector3(44.1, roof_mid_y - 0.05, roof_cz), Vector3(roof_w_span, 0.08, roof_d - 0.2), m_roof_metal, false, false)
+	r_west_bot.rotation.z = roof_w_ang
+
+	var r_east_top := WorldBuilderUtils.add_box(_static_root, Vector3(74.5, roof_mid_y + 0.07, roof_cz), Vector3(roof_e_span + 0.15, 0.12, roof_d), m_roof_blue, false, true)
+	r_east_top.rotation.z = -roof_e_ang
+	var r_east_bot := WorldBuilderUtils.add_box(_static_root, Vector3(74.5, roof_mid_y - 0.05, roof_cz), Vector3(roof_e_span, 0.08, roof_d - 0.2), m_roof_metal, false, false)
+	r_east_bot.rotation.z = -roof_e_ang
+
+	# Ridge cap flashing strictly at Y = ay + 9.34m (<= 9.40m!)
+	WorldBuilderUtils.add_box(_static_root, Vector3(59.6, ay + h_apex + 0.04, roof_cz), Vector3(0.64, 0.10, roof_d + 0.10), m_steel, false, false)
+
+	# South Portal Aviation Fascia Trim & High-Visibility Corner Hazard Bands (Z = -370.42)
+	_st_box(st_vc, Vector3(59.0, ay + h_clear + 0.28, -370.42), Vector3(60.8, 0.52, 0.14), c_navy)
+	for f_x: float in [29.6, 30.8, 87.2, 88.4]:
+		_st_box(st_vc, Vector3(f_x, ay + h_clear + 0.28, -370.34), Vector3(0.58, 0.44, 0.06), c_red)
+		_st_box(st_vc, Vector3(f_x + 0.58, ay + h_clear + 0.28, -370.34), Vector3(0.58, 0.44, 0.06), c_white)
+
+	# Overhead Emissive LED Bay Strip Lights under canopy (0 dynamic lights!) + 4 Red Corner Obstruction Lights
+	for bay_lx: float in [37.5, 48.5, 71.5, 82.5]:
+		for bay_lz: float in [-386.2, -380.2, -374.2]:
+			_st_box(st_vc, Vector3(bay_lx, ay + h_clear + 0.06, bay_lz), Vector3(0.38, 0.08, 3.60), c_slate)
+			_st_box(st_emit, Vector3(bay_lx, ay + h_clear, bay_lz), Vector3(0.26, 0.05, 3.40), c_led_bay)
+	for ox_c: float in [29.0, 89.0]:
+		for oz_c: float in [-389.6, -370.8]:
+			_st_sphere(st_emit, Vector3(ox_c, ay + h_eave + 0.30, oz_c), 0.14, c_red_obst, 8, 5)
+
+	# Main QRA Fascia Signboard "SAN DO TIEM KICH QRA - SU-30MK2" (Tile 7) + Bay Plaques F1-8581 & F2-8582 (Tiles 9 & 10)
+	_st_box(st_vc, Vector3(59.6, ay + 8.84, -370.30), Vector3(11.60, 1.06, 0.12), c_navy)
+	_add_atlas_sign_quad(st_signs, Vector3(59.6, ay + 8.84, -370.22), Vector2(11.30, 0.96), 0.0, 0, 520, 512, 168)
+	_st_box(st_vc, Vector3(43.0, ay + 8.76, -370.30), Vector3(3.96, 0.78, 0.12), c_navy)
+	_add_atlas_sign_quad(st_signs, Vector3(43.0, ay + 8.76, -370.22), Vector2(3.76, 0.68), 0.0, 0, 696, 512, 68)
+	_st_box(st_vc, Vector3(77.0, ay + 8.76, -370.30), Vector3(3.96, 0.78, 0.12), c_navy)
+	_add_atlas_sign_quad(st_signs, Vector3(77.0, ay + 8.76, -370.22), Vector2(3.76, 0.68), 0.0, 520, 696, 504, 68)
+
+	# ---- H. 2 GPU Carts tucked near outer walls (31.5, -372.0) & (87.5, -372.0) + 2 Red Fire Extinguisher Carts ----
+	_append_qra_gpu_cart_static(st_vc, st_emit, Vector3(31.5, ay, -372.0), deg_to_rad(28.0), c_yellow, c_navy, c_black, c_silver, c_amber)
+	_append_qra_gpu_cart_static(st_vc, st_emit, Vector3(87.5, ay, -372.0), deg_to_rad(-28.0), c_yellow, c_navy, c_black, c_silver, c_amber)
+
+	_append_qra_fire_extinguisher_cart(st_vc, Vector3(57.8, ay, -373.2), deg_to_rad(-20.0), c_red, c_yellow, c_black, c_silver)
+	_append_qra_fire_extinguisher_cart(st_vc, Vector3(62.2, ay, -373.2), deg_to_rad(20.0), c_red, c_yellow, c_black, c_silver)
+
+
+func _append_qra_gpu_cart_static(
+	st_vc: SurfaceTool,
+	st_emit: SurfaceTool,
+	world_pos: Vector3,
+	yaw: float,
+	c_yel: Color,
+	c_navy: Color,
+	c_dark: Color,
+	c_silver: Color,
+	c_amber: Color
+) -> void:
+	# Compact QRA 400Hz Diesel GPU Trailer (batched in st_vc + st_emit -> +0 extra DC, 0 lights!)
+	var xf := Transform3D(Basis(Vector3.UP, yaw), world_pos)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.42, 0.0)), Vector3(1.36, 0.22, 2.38), c_dark)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.98, -0.08)), Vector3(1.28, 0.92, 2.04), c_yel)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.46, -0.08)), Vector3(1.32, 0.09, 2.10), c_navy)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.65, 1.02, -0.08)), Vector3(0.05, 0.56, 1.25), c_dark)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(-0.65, 1.02, -0.08)), Vector3(0.05, 0.56, 1.25), c_dark)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.44, 1.56)), Vector3(0.10, 0.08, 0.95), c_silver)
+	_st_cyl_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.58, 1.05)), 0.26, 0.26, 0.16, c_dark, 10)
+	for wx: float in [-0.66, 0.66]:
+		for wz: float in [-0.74, 0.74]:
+			_st_cyl_xf(st_vc, xf * Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(wx, 0.25, wz)), 0.25, 0.25, 0.20, c_dark, 8)
+	_st_cyl_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.66, -0.68)), 0.04, 0.05, 0.34, c_silver, 6)
+	_st_cyl_xf(st_emit, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 1.90, -0.68)), 0.09, 0.11, 0.20, c_amber, 8)
+	_add_box_collider(world_pos + Vector3(0.0, 0.78, 0.0), Vector3(1.45, 1.56, 2.50), yaw)
+
+
+func _append_qra_fire_extinguisher_cart(
+	st_vc: SurfaceTool,
+	world_pos: Vector3,
+	yaw: float,
+	c_red: Color,
+	c_yel: Color,
+	c_dark: Color,
+	c_silver: Color
+) -> void:
+	# Wheeled Twin-Bottle Airfield Halon/CO2 Flightline Fire Extinguisher Cart (+0 DC!)
+	var xf := Transform3D(Basis(Vector3.UP, yaw), world_pos)
+	# Steel tubular cart chassis & push handle
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.28, 0.0)), Vector3(0.82, 0.10, 0.96), c_dark)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(-0.36, 0.72, -0.44)), Vector3(0.06, 0.88, 0.06), c_yel)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3( 0.36, 0.72, -0.44)), Vector3(0.06, 0.88, 0.06), c_yel)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3( 0.00, 1.14, -0.44)), Vector3(0.78, 0.06, 0.06), c_yel)
+	# Twin red pressurized extinguisher cylinders + brass/silver discharge valves
+	for cx_c: float in [-0.20, 0.20]:
+		_st_cyl_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(cx_c, 0.76, 0.06)), 0.17, 0.17, 0.92, c_red, 10)
+		_st_cyl_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(cx_c, 1.28, 0.06)), 0.06, 0.12, 0.16, c_silver, 8)
+	# Coiled black discharge hose drum & nozzle horn
+	_st_cyl_xf(st_vc, xf * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, 0.74, -0.34)), 0.22, 0.22, 0.14, c_dark, 10)
+	_st_cyl_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.36, 0.92, 0.26)), 0.07, 0.03, 0.34, c_dark, 8)
+	# 2 Main rubber wheels + front support foot
+	for wx: float in [-0.46, 0.46]:
+		_st_cyl_xf(st_vc, xf * Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(wx, 0.24, -0.18)), 0.24, 0.24, 0.10, c_dark, 10)
+		_st_cyl_xf(st_vc, xf * Transform3D(Basis(Vector3.FORWARD, PI * 0.5), Vector3(wx, 0.24, -0.18)), 0.12, 0.12, 0.12, c_yel, 8)
+	_st_box_xf(st_vc, xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.12, 0.38)), Vector3(0.54, 0.24, 0.08), c_dark)
+	_add_box_collider(world_pos + Vector3(0.0, 0.64, 0.0), Vector3(0.95, 1.28, 1.15), yaw)
+
+
+func _append_ground_stripe_2d(
+	st: SurfaceTool,
+	p0: Vector2,
+	p1: Vector2,
+	y: float,
+	width: float,
+	col: Color
+) -> void:
+	var diff := p1 - p0
+	var seg_len := diff.length()
+	if seg_len < 0.02:
+		return
+	var mid := (p0 + p1) * 0.5
+	var yaw := atan2(diff.x, diff.y) # Local +Z aligns along p0 -> p1
+	_st_box_xf(st, Transform3D(Basis(Vector3.UP, yaw), Vector3(mid.x, y, mid.y)), Vector3(width, 0.014, seg_len), col)
+
+
+func _append_ground_label(
+	st: SurfaceTool,
+	text: String,
+	center_x: float,
+	y: float,
+	center_z: float,
+	char_w: float,
+	char_h: float,
+	col: Color
+) -> void:
+	# Crisp flat painted apron stencil glyphs oriented upright for viewer looking North (-Z = top, +Z = bottom)
+	var gap := char_w * 0.28
+	var total_w := 0.0
+	for mi_l: int in range(text.length()):
+		var mc := text.substr(mi_l, 1)
+		total_w += (char_w * 0.42) if mc == " " else char_w
+		if mi_l < text.length() - 1:
+			total_w += gap
+	var cur_x := center_x - total_w * 0.5
+	var sw := char_w * 0.24
+	var hh := char_h * 0.5
+	var hw := char_w * 0.5
+	for i: int in range(text.length()):
+		var ch := text.substr(i, 1)
+		if ch == " ":
+			cur_x += char_w * 0.42 + gap
+			continue
+		var gx := cur_x + hw
+		match ch:
+			"F":
+				_st_box(st, Vector3(gx - hw + sw * 0.5, y, center_z), Vector3(sw, 0.014, char_h), col)
+				_st_box(st, Vector3(gx, y, center_z - hh + sw * 0.5), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx - hw * 0.12, y, center_z - hh * 0.04), Vector3(char_w * 0.76, 0.014, sw), col)
+			"1":
+				_st_box(st, Vector3(gx, y, center_z), Vector3(sw, 0.014, char_h), col)
+				_st_box(st, Vector3(gx - hw * 0.38, y, center_z - hh + sw * 1.15), Vector3(char_w * 0.46, 0.014, sw), col)
+				_st_box(st, Vector3(gx, y, center_z + hh - sw * 0.5), Vector3(char_w * 0.88, 0.014, sw), col)
+			"2":
+				_st_box(st, Vector3(gx, y, center_z - hh + sw * 0.5), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx, y, center_z), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx, y, center_z + hh - sw * 0.5), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx + hw - sw * 0.5, y, center_z - hh * 0.5), Vector3(sw, 0.014, hh), col)
+				_st_box(st, Vector3(gx - hw + sw * 0.5, y, center_z + hh * 0.5), Vector3(sw, 0.014, hh), col)
+			"5":
+				_st_box(st, Vector3(gx, y, center_z - hh + sw * 0.5), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx, y, center_z), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx, y, center_z + hh - sw * 0.5), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx - hw + sw * 0.5, y, center_z - hh * 0.5), Vector3(sw, 0.014, hh), col)
+				_st_box(st, Vector3(gx + hw - sw * 0.5, y, center_z + hh * 0.5), Vector3(sw, 0.014, hh), col)
+			"8":
+				_st_box(st, Vector3(gx, y, center_z - hh + sw * 0.5), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx, y, center_z), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx, y, center_z + hh - sw * 0.5), Vector3(char_w, 0.014, sw), col)
+				_st_box(st, Vector3(gx - hw + sw * 0.5, y, center_z), Vector3(sw, 0.014, char_h), col)
+				_st_box(st, Vector3(gx + hw - sw * 0.5, y, center_z), Vector3(sw, 0.014, char_h), col)
+			"-":
+				_st_box(st, Vector3(gx, y, center_z), Vector3(char_w * 0.68, 0.014, sw), col)
+		cur_x += char_w + gap
+
+
+# ==============================================================================
 # GROUND MARKING GLYPHS ("S", "1", "2") & ARCHITECTURAL WINDOW HELPER
 # ==============================================================================
 
@@ -2612,6 +3158,44 @@ static func _generate_signage_atlas_texture() -> ImageTexture:
 	img.fill_rect(Rect2i(784, 502, 240, 10), c_yellow)
 	_px_draw_text_fit(img, "SẢNH ĐÓN KHÁCH · GSE", 904.0, 388.0, 218.0, 11.5, 26.0, 2.6, 2.8, c_white)
 	_px_draw_text_fit(img, "KHU THIẾT BỊ MẶT ĐẤT", 904.0, 444.0, 218.0, 10.5, 22.0, 2.4, 2.4, c_yellow)
+
+	# ---- TILE 7 [0..512, 520..688]: QRA Fighter Alert Complex Main Fascia Signboard ----
+	img.fill_rect(Rect2i(0, 520, 512, 168), c_navy)
+	img.fill_rect(Rect2i(0, 520, 512, 12), c_gold)
+	img.fill_rect(Rect2i(0, 676, 512, 12), c_gold)
+	img.fill_rect(Rect2i(8, 536, 496, 4), c_white)
+	img.fill_rect(Rect2i(8, 668, 496, 4), c_white)
+	_px_fill_star5(img, 36.0, 604.0, 18.0, 7.5, c_gold)
+	_px_fill_star5(img, 476.0, 604.0, 18.0, 7.5, c_gold)
+	_px_draw_text_fit(img, "SÂN ĐỖ TIÊM KÍCH QRA - SU-30MK2", 256.0, 558.0, 404.0, 15.5, 34.0, 3.4, 3.6, c_gold)
+	_px_draw_text_fit(img, "TRỰC CHIẾN PHÒNG KHÔNG - ĐẢO TRƯỜNG SA", 256.0, 616.0, 404.0, 11.0, 22.0, 2.6, 2.4, c_white)
+
+	# ---- TILE 8 [520..1024, 520..688]: Jet Blast Deflector (JBD) Warning Signboard ----
+	img.fill_rect(Rect2i(520, 520, 504, 168), c_yellow)
+	img.fill_rect(Rect2i(520, 520, 504, 14), c_ink)
+	img.fill_rect(Rect2i(520, 674, 504, 14), c_ink)
+	img.fill_rect(Rect2i(520, 520, 12, 168), c_ink)
+	img.fill_rect(Rect2i(1012, 520, 12, 168), c_ink)
+	# Warning triangle icon on left (cx=576, cy=604)
+	_px_thick_line(img, 576.0, 560.0, 542.0, 642.0, 4.2, c_red)
+	_px_thick_line(img, 576.0, 560.0, 610.0, 642.0, 4.2, c_red)
+	_px_thick_line(img, 542.0, 642.0, 610.0, 642.0, 4.2, c_red)
+	_px_thick_line(img, 576.0, 584.0, 576.0, 616.0, 3.8, c_ink)
+	_px_fill_circle(img, 576.0, 629.0, 4.8, c_ink)
+	_px_draw_text_fit(img, "CẢNH BÁO LUỒNG PHẢN LỰC", 814.0, 558.0, 366.0, 15.5, 34.0, 3.2, 3.8, c_red)
+	_px_draw_text_fit(img, "NGUY HIỂM NHIỆT ĐỘ CAO - GIỮ KHOẢNG CÁCH", 814.0, 618.0, 366.0, 10.5, 22.0, 2.4, 2.6, c_ink)
+
+	# ---- TILE 9 [0..512, 696..764]: QRA Bay F1 Fascia Plaque ----
+	img.fill_rect(Rect2i(0, 696, 512, 68), c_navy_light)
+	img.fill_rect(Rect2i(0, 696, 512, 6), c_gold)
+	img.fill_rect(Rect2i(0, 758, 512, 6), c_gold)
+	_px_draw_text_fit(img, "F1 - 8581", 256.0, 712.0, 460.0, 28.0, 36.0, 8.0, 5.2, c_yellow)
+
+	# ---- TILE 10 [520..1024, 696..764]: QRA Bay F2 Fascia Plaque ----
+	img.fill_rect(Rect2i(520, 696, 504, 68), c_navy_light)
+	img.fill_rect(Rect2i(520, 696, 504, 6), c_gold)
+	img.fill_rect(Rect2i(520, 758, 504, 6), c_gold)
+	_px_draw_text_fit(img, "F2 - 8582", 772.0, 712.0, 452.0, 28.0, 36.0, 8.0, 5.2, c_yellow)
 
 	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()

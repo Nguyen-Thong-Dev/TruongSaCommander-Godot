@@ -1112,6 +1112,11 @@ func _is_clear_for_tree(wx: float, wz: float) -> bool:
 		return false
 	if wx >= -24.0 and wx <= -16.0 and wz >= -362.0 and wz <= -357.0:
 		return false
+	# Keep QRA Fighter Alert Complex (Lot P-I) & North QRA Connecting Taxiway corridor clear of trees
+	if wx >= 24.0 and wx <= 94.0 and wz >= -394.5 and wz <= -358.5:
+		return false
+	if wx >= 49.0 and wx <= 71.0 and wz >= -361.0 and wz <= -337.0:
+		return false
 	# Keep V7.1.1 SE Lighthouse Cape (216, -138), stone terrace & SE coastal walkway clear of procedural trees
 	var dx_lh := wx - 216.0
 	var dz_lh := wz + 138.0
@@ -1345,6 +1350,11 @@ func _is_clear_for_grass(wx: float, wz: float) -> bool:
 	if wx >= -50.0 and wx <= 10.0 and wz >= -397.0 and wz <= -362.0:
 		return false
 	if wx >= -24.0 and wx <= -16.0 and wz >= -362.0 and wz <= -357.0:
+		return false
+	# 8B. QRA Fighter Alert Complex (Lot P-I) & North QRA Connecting Taxiway corridor
+	if wx >= 24.0 and wx <= 94.0 and wz >= -394.5 and wz <= -358.5:
+		return false
+	if wx >= 49.0 and wx <= 71.0 and wz >= -361.0 and wz <= -337.0:
 		return false
 	# 9. SE Lighthouse Cape Stone Terrace (216, -138), SE Coastal Walkway, East Ring SE Spur & Bastion-P SE Concrete Spur
 	if wx >= 202.5 and wx <= 236.8 and wz >= -148.2 and wz <= -122.4:
@@ -1878,7 +1888,6 @@ func _append_roadside_avenue_trees() -> void:
 		[-102.0, "phong_ba"],
 		[ -64.0, "phi_lao"],
 		[  18.0, "phi_lao"],
-		[  58.0, "phong_ba"],
 		[ 100.0, "phi_lao"],
 		[ 134.0, "phong_ba"],
 	]

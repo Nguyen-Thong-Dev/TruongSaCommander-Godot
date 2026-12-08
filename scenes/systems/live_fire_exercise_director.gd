@@ -65,7 +65,7 @@ const SCENARIO_CONFIGS: Dictionary = {
 }
 
 const FORCE_IDS: PackedStringArray = [
-	"hq179", "csb8002", "kilo636", "s400", "bastion", "aewc", "uav01", "ka27pl",
+	"hq179", "csb8002", "kilo636", "s400", "bastion", "aewc", "uav01", "ka27pl", "su30mk2",
 ]
 
 const TRANSIENT_CAM_NAMES: PackedStringArray = [
@@ -100,6 +100,7 @@ var _marine_base: Node = null
 var _aewc: Node = null
 var _uav01: Node = null
 var _ka27pl: Node = null
+var _su30_squadron: Node = null
 
 ## Exercise state
 var _active: bool = false
@@ -136,6 +137,7 @@ var _forces: Dictionary = {
 	"aewc": true,
 	"uav01": true,
 	"ka27pl": true,
+	"su30mk2": true,
 }
 
 ## Pre-allocated 14-slot target pool & BDA snapshot views (0 runtime allocations)
@@ -228,6 +230,7 @@ func _exit_tree() -> void:
 	_aewc = null
 	_uav01 = null
 	_ka27pl = null
+	_su30_squadron = null
 	_targets.clear()
 	_bda_targets_view.clear()
 	_fallback_shore_anchors.clear()
@@ -260,6 +263,10 @@ func bind_world_systems(
 	_uav01 = uav01
 	_ka27pl = null
 	_resolve_missing_refs()
+
+
+func bind_su30_squadron(sq: Node) -> void:
+	_su30_squadron = sq
 
 
 func is_exercise_active() -> bool:
@@ -1065,6 +1072,11 @@ func _orchestrate_participating_forces(sea_cnt: int, air_cnt: int, shore_cnt: in
 		if (k_st == "hangar_stowed" or k_st == "deck_spotted_ready" or k_st == "taxi_out_to_pad" or k_st == "taxi_in_to_hangar") and _ka27pl.has_method("command_launch_asw"):
 			_ka27pl.call("command_launch_asw", _zone_center_xz)
 
+	# 3b. Su-30MK2 QRA Fighter Pair (8581/8582) Live-Fire Air-Sea Exercise Support
+	if bool(_forces.get("su30mk2", false)) and _su30_squadron != null and is_instance_valid(_su30_squadron):
+		if _su30_squadron.has_method("scramble_exercise"):
+			_su30_squadron.call("scramble_exercise", true)
+
 	# 4. Pre-elevate Shore Missile Batteries if enabled and valid targets exist
 	if _missile_sim != null and is_instance_valid(_missile_sim) and _missile_sim.has_method("elevate_site"):
 		if bool(_forces["s400"]) and air_cnt > 0:
@@ -1410,6 +1422,9 @@ func _stow_and_reload_exercise_forces() -> void:
 				_ka27pl.call("command_recall")
 			elif _ka27pl.has_method("command_return_and_stow"):
 				_ka27pl.call("command_return_and_stow")
+	if _su30_squadron != null and is_instance_valid(_su30_squadron):
+		if _su30_squadron.has_method("recall_to_base"):
+			_su30_squadron.call("recall_to_base", false)
 
 
 func _on_exercise_completed() -> void:
@@ -1961,6 +1976,8 @@ func _resolve_missing_refs() -> void:
 			_ka27pl = _hq179.call("get_ka27_heli") as Node
 		if _ka27pl == null or not is_instance_valid(_ka27pl):
 			_ka27pl = tree.get_first_node_in_group("ka27pl_ship_heli")
+	if _su30_squadron == null or not is_instance_valid(_su30_squadron):
+		_su30_squadron = tree.get_first_node_in_group("su30_squadron")
 
 
 # ==============================================================================

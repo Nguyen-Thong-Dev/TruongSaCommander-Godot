@@ -47,7 +47,12 @@ const ISLAND_REF_XZ := Vector2(0.0, -240.0)
 const GROUND_RADAR_RANGE_M: float = 2250.0
 const GROUND_RADAR_BOOST_RANGE_M: float = 3100.0
 const POLIMENT_AESA_RANGE_M: float = 3600.0
+const BARS_N011M_RADAR_RANGE_M: float = 4000.0
 const AEWC_RADAR_RANGE_M: float = 4500.0
+const SU30_1_BAY_POS := Vector3(43.0, 2.585, -378.0)
+const SU30_2_BAY_POS := Vector3(77.0, 2.585, -378.0)
+const SU30_1_DEFAULT_HDG: float = 155.0
+const SU30_2_DEFAULT_HDG: float = 205.0
 
 const ORGANIC_INITIAL_DELAY_SEC: float = 28.0
 const ORGANIC_INTERVAL_MIN_SEC: float = 78.0
@@ -75,6 +80,7 @@ var _missile_sim_ref: MissileDefenseSimulator = null
 var _marine_base_ref: Node = null
 var _hq179_ref: Node = null
 var _ka27pl_ref: Node = null
+var _su30_squadron_ref: Node = null
 
 ## Pre-allocated zero-alloc pools
 var _friendly_units: Array[Dictionary] = []
@@ -108,6 +114,12 @@ var _sea_bogey_mi: MeshInstance3D = null
 var _sea_bogey_meshes: Array[MeshInstance3D] = []
 var _sea_bogey_mat: StandardMaterial3D = null
 
+## Pooled lightweight 3D airborne bogey / civil-unid silhouettes (2 slots, 1 DC each, cast_shadow OFF, 0 dynamic lights!)
+const AIR_BOGEY_POOL_SIZE: int = 2
+var _air_bogey_meshes: Array[MeshInstance3D] = []
+var _air_bogey_mat: StandardMaterial3D = null
+var _air_bogey_emissive_tex: ImageTexture = null
+
 
 func _ready() -> void:
 	add_to_group("airspace_c4isr_network")
@@ -119,6 +131,7 @@ func _ready() -> void:
 	_audio_mgr = get_node_or_null("/root/AudioManager")
 	_init_preallocated_pools()
 	_build_pooled_sea_bogey_visual()
+	_build_pooled_air_bogey_visual()
 	_refresh_c4isr_snapshot(0.0)
 
 
@@ -132,6 +145,12 @@ func _exit_tree() -> void:
 	_sea_bogey_meshes.clear()
 	_sea_bogey_mi = null
 	_sea_bogey_mat = null
+	for ami: MeshInstance3D in _air_bogey_meshes:
+		if ami != null and is_instance_valid(ami):
+			ami.mesh = null
+	_air_bogey_meshes.clear()
+	_air_bogey_mat = null
+	_air_bogey_emissive_tex = null
 	_game_state = null
 	_cmd_mgr = null
 	_interior_mgr = null
@@ -151,6 +170,7 @@ func _exit_tree() -> void:
 	_marine_base_ref = null
 	_hq179_ref = null
 	_ka27pl_ref = null
+	_su30_squadron_ref = null
 	_friendly_units.clear()
 	_track_pool.clear()
 	_active_tracks_view.clear()
@@ -208,6 +228,11 @@ func bind_hq179_assets(hq179: Node, ka27pl: Node = null) -> void:
 	_refresh_c4isr_snapshot(0.0)
 
 
+func bind_su30_squadron(sq: Node) -> void:
+	_su30_squadron_ref = sq
+	_refresh_c4isr_snapshot(0.0)
+
+
 func reset_network() -> void:
 	for i: int in range(_track_pool.size()):
 		_clear_track_slot(_track_pool[i])
@@ -227,6 +252,9 @@ func reset_network() -> void:
 	for mi: MeshInstance3D in _sea_bogey_meshes:
 		if mi != null and is_instance_valid(mi):
 			mi.visible = false
+	for ami: MeshInstance3D in _air_bogey_meshes:
+		if ami != null and is_instance_valid(ami):
+			ami.visible = false
 	_refresh_c4isr_snapshot(0.0)
 
 
@@ -274,11 +302,27 @@ func _init_preallocated_pools() -> void:
 		["hq375", "Molniya 375", "HQ-375", "SEA", Vector3(303.0, 0.0, 58.0)],
 		["hq179", "HQ-179 Đinh Tiên Hoàng", "HQ-179", "SEA", Vector3(433.0, 0.0, 65.0)],
 		["ka27pl", "Ka-27PL Săn Ngầm", "Ka-27PL", "AIR", Vector3(433.0, 5.44, 24.5)],
+		["su30_1", "Su-30MK2 8581", "SU30-81", "AIR", SU30_1_BAY_POS],
+		["su30_2", "Su-30MK2 8582", "SU30-82", "AIR", SU30_2_BAY_POS],
 	]
 	for spec: Array in unit_specs:
 		var u_id := str(spec[0])
 		var u_name := str(spec[1])
 		var u_dom := str(spec[3])
+		var def_hdg := 0.0
+		if u_id == "hq179":
+			def_hdg = 180.0
+		elif u_id == "su30_1":
+			def_hdg = SU30_1_DEFAULT_HDG
+		elif u_id == "su30_2":
+			def_hdg = SU30_2_DEFAULT_HDG
+		var def_status := "Sẵn sàng"
+		if u_id == "ka27pl":
+			def_status = "hangar_stowed"
+		elif u_id == "su30_1":
+			def_status = "Trực QRA Sân Đỗ F1"
+		elif u_id == "su30_2":
+			def_status = "Trực QRA Sân Đỗ F2"
 		_friendly_units.append({
 			"id": u_id,
 			"callsign": u_name,
@@ -287,11 +331,11 @@ func _init_preallocated_pools() -> void:
 			"domain": u_dom,
 			"kind": u_dom,
 			"pos": spec[4] as Vector3,
-			"heading_deg": 180.0 if u_id == "hq179" else 0.0,
+			"heading_deg": def_hdg,
 			"alt_m": 0.0,
 			"knots": 0.0,
 			"active": false,
-			"status": "hangar_stowed" if u_id == "ka27pl" else "Sẵn sàng",
+			"status": def_status,
 			"sortie_state": "hangar_stowed" if u_id == "ka27pl" else "",
 			"iff": IFF_FRIENDLY,
 		})
@@ -379,13 +423,21 @@ func _init_preallocated_pools() -> void:
 		"poliment_aesa_pos": Vector3(433.0, 0.0, 65.0),
 		"poliment_aesa_range_m": 0.0,
 		"hq179_available": false,
+		"bars_radar_active": false,
+		"su30_airborne_count": 0,
+		"su30_1_airborne": false,
+		"su30_1_pos": SU30_1_BAY_POS,
+		"su30_1_radar_range_m": 0.0,
+		"su30_2_airborne": false,
+		"su30_2_pos": SU30_2_BAY_POS,
+		"su30_2_radar_range_m": 0.0,
 		"aewc_range_advantage": 1.0,
 		"atc_mode": AirfieldATCController.MODE_CIVIL_MILITARY,
 		"user_airspace_mode": AirfieldATCController.MODE_CIVIL_MILITARY,
 		"atc_mode_short": "DÂN SỰ - QS",
 		"runway_status": "TRỐNG · THÔNG THOÁNG",
 		"friendly_units": _friendly_units,
-		"friendly_air_count": 7,
+		"friendly_air_count": 9,
 		"friendly_sea_count": 7,
 		"active_tracks": _active_tracks_view,
 		"active_track_count": 0,
@@ -486,6 +538,12 @@ func _tick_dynamic_tracks(dt: float) -> void:
 	var hq179_valid := (_hq179_ref != null and is_instance_valid(_hq179_ref) and _hq179_ref is Node3D)
 	var hq179_xz := _get_hq179_xz() if (poliment_active or hq179_valid) else Vector2.ZERO
 	var poliment_r2 := POLIMENT_AESA_RANGE_M * POLIMENT_AESA_RANGE_M
+	var su1_radar_r := _get_su30_radar_range_m(0)
+	var su1_xz := _get_su30_xz(0) if su1_radar_r > 1.0 else Vector2.ZERO
+	var su1_r2 := su1_radar_r * su1_radar_r
+	var su2_radar_r := _get_su30_radar_range_m(1)
+	var su2_xz := _get_su30_xz(1) if su2_radar_r > 1.0 else Vector2.ZERO
+	var su2_r2 := su2_radar_r * su2_radar_r
 	var rig_radar_r2 := OIL_RIG_RADAR_RANGE_M * OIL_RIG_RADAR_RANGE_M
 	var csb_valid := (_csb8002_ref != null and is_instance_valid(_csb8002_ref) and _csb8002_ref is Node3D)
 	var csb_pos := _get_csb8002_xz()
@@ -499,6 +557,14 @@ func _tick_dynamic_tracks(dt: float) -> void:
 	var sea1_score: int = -1
 	var sea1_pos := Vector3.ZERO
 	var sea1_hdg := 0.0
+	var air0_active := false
+	var air0_score: int = -1
+	var air0_pos := Vector3.ZERO
+	var air0_hdg := 0.0
+	var air1_active := false
+	var air1_score: int = -1
+	var air1_pos := Vector3.ZERO
+	var air1_hdg := 0.0
 	var needs_snapshot_refresh := false
 
 	for i: int in range(_track_pool.size()):
@@ -608,6 +674,29 @@ func _tick_dynamic_tracks(dt: float) -> void:
 				sea1_pos = pos
 				sea1_hdg = hdg_now
 
+		# Prioritize highest-threat active airborne bogeys / civil-unid across 2 pooled 3D aircraft meshes (1 DC each, 0 DC idle!)
+		if domain == "AIR" and not (assigned_act == "handoff_s400" and drone_c4_live):
+			var air_prio: int = (1000 if not retreating else 0) + int(tr["threat_level"]) * 100
+			if t_type == TRACK_BOGEY_AIR and not retreating:
+				air_prio += 60
+			air_prio -= mini(int(rng_m * 0.01), 49)
+			var air_hdg_now := float(tr["heading_deg"])
+			if not air0_active or air_prio > air0_score:
+				if air0_active:
+					air1_active = true
+					air1_score = air0_score
+					air1_pos = air0_pos
+					air1_hdg = air0_hdg
+				air0_active = true
+				air0_score = air_prio
+				air0_pos = pos
+				air0_hdg = air_hdg_now
+			elif not air1_active or air_prio > air1_score:
+				air1_active = true
+				air1_score = air_prio
+				air1_pos = pos
+				air1_hdg = air_hdg_now
+
 		# Check CSB 8002 / HQ-179 physical close intercept & live intercept course update on moving sea bogeys
 		if domain == "SEA" and not retreating:
 			if t_type == TRACK_RIG_INTRUDER:
@@ -674,7 +763,7 @@ func _tick_dynamic_tracks(dt: float) -> void:
 						_refresh_csb8002_intercept_course(pos, str(tr["callsign"]))
 					tr["retarget_t"] = rt_csb
 
-		# Sensor detection check: C-295 AEW&C 8904 (4500m), HQ-179 5P-20K Poliment AESA (3600m mobile!), Rig Radar (1200m), & Ground Radar (2250m)!
+		# Sensor detection check: C-295 AEW&C 8904 (4500m), Su-30MK2 Bars N011M (4000m mobile!), HQ-179 Poliment AESA (3600m), Rig Radar (1200m), & Ground Radar (2250m)!
 		if not bool(tr["detected"]):
 			var hit_aewc := aewc_airborne and rng_m <= aewc_rng
 			var hit_ground := rng_m <= ground_rng
@@ -683,27 +772,46 @@ func _tick_dynamic_tracks(dt: float) -> void:
 				var dx_h := pos.x - hq179_xz.x
 				var dz_h := pos.z - hq179_xz.y
 				hit_poliment = (dx_h * dx_h + dz_h * dz_h) <= poliment_r2
+			var hit_su1 := false
+			if su1_radar_r > 1.0:
+				var dx_s1 := pos.x - su1_xz.x
+				var dz_s1 := pos.z - su1_xz.y
+				hit_su1 = (dx_s1 * dx_s1 + dz_s1 * dz_s1) <= su1_r2
+			var hit_su2 := false
+			if su2_radar_r > 1.0:
+				var dx_s2 := pos.x - su2_xz.x
+				var dz_s2 := pos.z - su2_xz.y
+				hit_su2 = (dx_s2 * dx_s2 + dz_s2 * dz_s2) <= su2_r2
 			var hit_rig_radar := false
 			if t_type == TRACK_RIG_INTRUDER:
 				var dx_rr := pos.x - OIL_RIG_XZ.x
 				var dz_rr := pos.z - OIL_RIG_XZ.y
 				hit_rig_radar = (dx_rr * dx_rr + dz_rr * dz_rr) <= rig_radar_r2
-			if hit_aewc or hit_poliment or hit_ground or hit_rig_radar:
+			if hit_aewc or hit_poliment or hit_su1 or hit_su2 or hit_ground or hit_rig_radar:
 				tr["detected"] = true
 				tr["stage"] = STAGE_DETECTED
 				if hit_rig_radar and not hit_ground:
 					tr["detected_by"] = "RADAR GIÀN ĐẠI HÙNG-TS"
+				elif hit_su1 and rng_m > ground_rng and not (hit_aewc and rng_m > su1_radar_r):
+					tr["detected_by"] = "SU-30MK2 8581 (BARS N011M)"
+				elif hit_su2 and rng_m > ground_rng and not (hit_aewc and rng_m > su2_radar_r):
+					tr["detected_by"] = "SU-30MK2 8582 (BARS N011M)"
 				elif hit_poliment and rng_m > ground_rng and not (hit_aewc and rng_m > POLIMENT_AESA_RANGE_M):
 					tr["detected_by"] = "HQ-179 5P-20K POLIMENT AESA"
 				elif hit_aewc:
 					tr["detected_by"] = "C-295 AEW&C 8904 (260m)"
 				elif hit_ground:
 					tr["detected_by"] = "RADAR ĐẢO TRƯỜNG SA"
+				elif hit_su1:
+					tr["detected_by"] = "SU-30MK2 8581 (BARS N011M)"
+				elif hit_su2:
+					tr["detected_by"] = "SU-30MK2 8582 (BARS N011M)"
 				else:
 					tr["detected_by"] = "HQ-179 5P-20K POLIMENT AESA"
 				_on_track_newly_detected(tr)
 
 	_update_pooled_sea_bogey_visuals(sea0_active, sea0_pos, sea0_hdg, sea1_active, sea1_pos, sea1_hdg)
+	_update_pooled_air_bogey_visuals(air0_active, air0_pos, air0_hdg, air1_active, air1_pos, air1_hdg)
 	if needs_snapshot_refresh:
 		_refresh_c4isr_snapshot(0.0)
 
@@ -757,9 +865,15 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 	var aewc_rng := _get_aewc_radar_range_m()
 	var poliment_active := _is_poliment_aesa_active()
 	var hq179_xz := _get_hq179_xz() if poliment_active else Vector2(433.0, 65.0)
-	var eff_rng := maxf(aewc_rng if _is_aewc_radar_active() else ground_rng, POLIMENT_AESA_RANGE_M if poliment_active else 0.0)
+	var su1_radar_r := _get_su30_radar_range_m(0)
+	var su2_radar_r := _get_su30_radar_range_m(1)
+	var bars_max_r := maxf(su1_radar_r, su2_radar_r)
+	var eff_rng := maxf(
+		maxf(aewc_rng if _is_aewc_radar_active() else ground_rng, POLIMENT_AESA_RANGE_M if poliment_active else 0.0),
+		bars_max_r
+	)
 
-	# 1. Refresh all 14 friendly forces in-place (zero-alloc)
+	# 1. Refresh all 16 friendly forces in-place (zero-alloc)
 	_poll_friendly_units_in_place()
 
 	# 2. Rebuild active detected track view & tick HQ 10s auto-relay when Commander is inside hq_command
@@ -870,10 +984,23 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 	_snapshot["aewc_link_status"] = aewc_link
 	_snapshot["sensor_range_m"] = eff_rng
 	_snapshot["ground_radar_range_m"] = ground_rng
+	var su1_air := bool(_friendly_units[14]["active"]) if _friendly_units.size() > 14 else false
+	var su2_air := bool(_friendly_units[15]["active"]) if _friendly_units.size() > 15 else false
+	var su1_pos_v: Vector3 = _friendly_units[14]["pos"] as Vector3 if _friendly_units.size() > 14 else SU30_1_BAY_POS
+	var su2_pos_v: Vector3 = _friendly_units[15]["pos"] as Vector3 if _friendly_units.size() > 15 else SU30_2_BAY_POS
+
 	_snapshot["poliment_aesa_active"] = poliment_active
 	_snapshot["poliment_aesa_pos"] = Vector3(hq179_xz.x, 0.0, hq179_xz.y)
 	_snapshot["poliment_aesa_range_m"] = POLIMENT_AESA_RANGE_M if poliment_active else 0.0
 	_snapshot["hq179_available"] = poliment_active
+	_snapshot["bars_radar_active"] = (su1_radar_r > 1.0 or su2_radar_r > 1.0)
+	_snapshot["su30_airborne_count"] = int(su1_air) + int(su2_air)
+	_snapshot["su30_1_airborne"] = su1_air
+	_snapshot["su30_1_pos"] = su1_pos_v
+	_snapshot["su30_1_radar_range_m"] = su1_radar_r
+	_snapshot["su30_2_airborne"] = su2_air
+	_snapshot["su30_2_pos"] = su2_pos_v
+	_snapshot["su30_2_radar_range_m"] = su2_radar_r
 	_snapshot["aewc_range_advantage"] = eff_rng / maxf(GROUND_RADAR_RANGE_M, 1.0)
 	_snapshot["atc_mode"] = atc_mode
 	_snapshot["user_airspace_mode"] = user_atc_mode
@@ -924,6 +1051,19 @@ func is_track_active(track_id: String) -> bool:
 		if bool(tr["active"]) and not bool(tr["retreating"]) and str(tr["id"]) == track_id:
 			return true
 	return false
+
+
+func is_track_resolved(track_id: String) -> bool:
+	if track_id.is_empty():
+		return true
+	var tr := _find_track_by_id(track_id)
+	if tr.is_empty():
+		return true
+	return bool(tr["retreating"]) or str(tr["iff"]) == IFF_CIVIL_SAFE
+
+
+func get_track_by_id(track_id: String) -> Dictionary:
+	return _find_track_by_id(track_id)
 
 
 func get_track_live_pos(track_id: String, fallback: Vector3 = Vector3.ZERO) -> Vector3:
@@ -1260,6 +1400,12 @@ func boost_ground_radar_scan(duration_sec: float = 45.0) -> Dictionary:
 	var poliment_active := _is_poliment_aesa_active()
 	var hq179_xz := _get_hq179_xz() if poliment_active else Vector2.ZERO
 	var poliment_r2 := POLIMENT_AESA_RANGE_M * POLIMENT_AESA_RANGE_M
+	var su1_radar_r := _get_su30_radar_range_m(0)
+	var su1_xz := _get_su30_xz(0) if su1_radar_r > 1.0 else Vector2.ZERO
+	var su1_r2 := su1_radar_r * su1_radar_r
+	var su2_radar_r := _get_su30_radar_range_m(1)
+	var su2_xz := _get_su30_xz(1) if su2_radar_r > 1.0 else Vector2.ZERO
+	var su2_r2 := su2_radar_r * su2_radar_r
 	var eff_rng := maxf(GROUND_RADAR_BOOST_RANGE_M, _get_aewc_radar_range_m())
 	var detected_count := 0
 	var newly_detected_count := 0
@@ -1284,10 +1430,24 @@ func boost_ground_radar_scan(duration_sec: float = 45.0) -> Dictionary:
 			var dx_h := pos.x - hq179_xz.x
 			var dz_h := pos.z - hq179_xz.y
 			hit_poliment = (dx_h * dx_h + dz_h * dz_h) <= poliment_r2
-		if not bool(tr["detected"]) and (rng_m <= eff_rng or hit_poliment):
+		var hit_su1 := false
+		if su1_radar_r > 1.0:
+			var dx_s1 := pos.x - su1_xz.x
+			var dz_s1 := pos.z - su1_xz.y
+			hit_su1 = (dx_s1 * dx_s1 + dz_s1 * dz_s1) <= su1_r2
+		var hit_su2 := false
+		if su2_radar_r > 1.0:
+			var dx_s2 := pos.x - su2_xz.x
+			var dz_s2 := pos.z - su2_xz.y
+			hit_su2 = (dx_s2 * dx_s2 + dz_s2 * dz_s2) <= su2_r2
+		if not bool(tr["detected"]) and (rng_m <= eff_rng or hit_poliment or hit_su1 or hit_su2):
 			tr["detected"] = true
 			tr["stage"] = STAGE_DETECTED
-			if hit_poliment and rng_m > GROUND_RADAR_BOOST_RANGE_M and not (aewc_active and rng_m > POLIMENT_AESA_RANGE_M):
+			if hit_su1 and rng_m > GROUND_RADAR_BOOST_RANGE_M and not (aewc_active and rng_m > su1_radar_r):
+				tr["detected_by"] = "SU-30MK2 8581 (BARS N011M)"
+			elif hit_su2 and rng_m > GROUND_RADAR_BOOST_RANGE_M and not (aewc_active and rng_m > su2_radar_r):
+				tr["detected_by"] = "SU-30MK2 8582 (BARS N011M)"
+			elif hit_poliment and rng_m > GROUND_RADAR_BOOST_RANGE_M and not (aewc_active and rng_m > POLIMENT_AESA_RANGE_M):
 				tr["detected_by"] = "HQ-179 5P-20K POLIMENT AESA"
 			elif aewc_active and rng_m > GROUND_RADAR_BOOST_RANGE_M:
 				tr["detected_by"] = "C-295 AEW&C 8904 (260m)"
@@ -1654,6 +1814,30 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 				else:
 					msg = "[HQ -> HQ-179] Chiến hạm HQ-179 chưa sẵn sàng xuất kích bảo vệ giàn khoan."
 
+		"scramble_su30":
+			if tr.is_empty() or bool(tr["retreating"]):
+				tr = _find_best_track_for_domain("AIR", false)
+			if tr.is_empty():
+				tr = _find_best_track_for_domain("SEA", false)
+			var su_tid := str(tr["id"]) if not tr.is_empty() else track_id
+			var su_lbl := ("%s (%s)" % [str(tr["callsign"]), su_tid]) if not tr.is_empty() else "khu vực ADIZ Bắc"
+			if _su30_squadron_ref != null and is_instance_valid(_su30_squadron_ref) and _su30_squadron_ref.has_method("scramble_intercept"):
+				var storm_hold_su := (_atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD)
+				var launched_su := bool(_su30_squadron_ref.call("scramble_intercept", su_tid, true))
+				if launched_su:
+					ok = true
+					if not tr.is_empty():
+						_clear_prior_assigned_action("scramble_su30", str(tr["id"]))
+						tr["stage"] = STAGE_ASSIGNED
+						tr["assigned_action"] = "scramble_su30"
+					msg = "[HQ -> BIÊN ĐỘI SU-30MK2] Lệnh xuất kích khẩn cấp QRA biên đội Su-30MK2 (8581/8582) đánh chặn %s!" % su_lbl
+				elif storm_hold_su:
+					msg = "[HQ -> BIÊN ĐỘI SU-30MK2] Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ) -> Giữ biên đội Su-30MK2 trực chiến tại Sân đỗ QRA!"
+				else:
+					msg = "[HQ -> BIÊN ĐỘI SU-30MK2] Biên đội Su-30MK2 (8581/8582) đang nạp nhiên liệu/bận nhiệm vụ, chưa thể cất cánh ngay!"
+			else:
+				msg = "[HQ -> BIÊN ĐỘI SU-30MK2] Chưa kết nối được biên đội tiêm kích Su-30MK2."
+
 		"scramble_aewc":
 			if _c295_aewc_ref != null and is_instance_valid(_c295_aewc_ref):
 				var storm_hold_a := (_atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD)
@@ -1724,6 +1908,104 @@ func approve_hq_response(track_id: String, action_type: String, announce: bool =
 	if announce:
 		c4isr_announced.emit(msg)
 	return {"ok": ok, "track_id": out_tid, "action": act, "toast": msg}
+
+
+func resolve_track_by_aircraft_escort(track_id: String, escorts_label: String) -> bool:
+	var tr := _find_track_by_id(track_id)
+	if tr.is_empty() or bool(tr["retreating"]):
+		return false
+	var label := escorts_label.strip_edges()
+	if label.is_empty():
+		label = "Biên đội Su-30MK2 (8581/8582)"
+	var t_type := str(tr["type"])
+	var cs := str(tr["callsign"])
+
+	if t_type == TRACK_CIVIL_UNID:
+		var ver_res := verify_civil_track_atc(track_id, false)
+		tr["classified_by"] = label
+		var msg_civ := "[C4ISR · %s] Đã bay kèm xác minh thị giác chuyến bay dân sự %s (%s) -> XANH (DÂN SỰ AN TOÀN · +2 Uy tín)!" % [label, cs, track_id]
+		c4isr_announced.emit(msg_civ)
+		return bool(ver_res.get("ok", false))
+
+	if t_type == TRACK_BOGEY_AIR or t_type == TRACK_BOGEY_SEA or t_type == TRACK_RIG_INTRUDER:
+		var prev_act := str(tr["assigned_action"])
+		if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+			if prev_act == "handoff_s400" and _missile_sim_ref.has_method("despawn_c4isr_air_target"):
+				_missile_sim_ref.call("despawn_c4isr_air_target")
+			elif prev_act == "handoff_bastion" and _missile_sim_ref.has_method("despawn_c4isr_sea_target"):
+				_missile_sim_ref.call("despawn_c4isr_sea_target")
+		tr["retreating"] = true
+		tr["iff"] = IFF_CIVIL_SAFE
+		tr["threat_level"] = 0
+		tr["stage"] = STAGE_ASSIGNED
+		tr["classified_by"] = label
+
+		var pos: Vector3 = tr["pos"] as Vector3
+		var cur_vel: Vector3 = tr["vel"] as Vector3
+		var is_air := (str(tr["domain"]) == "AIR")
+		var origin_xz := OIL_RIG_XZ if t_type == TRACK_RIG_INTRUDER else ISLAND_REF_XZ
+		var away_xz := Vector2(pos.x - origin_xz.x, pos.z - origin_xz.y)
+		var min_spd := 84.0 if is_air else 14.5
+		var inv_vel := Vector3(-cur_vel.x, 0.0, -cur_vel.z)
+		if inv_vel.length_squared() < 0.25:
+			var away_dir := away_xz.normalized() if away_xz.length_squared() > 1.0 else Vector2(0.0, -1.0)
+			inv_vel = Vector3(away_dir.x * min_spd, 0.0, away_dir.y * min_spd)
+		else:
+			if away_xz.length_squared() > 1.0 and Vector2(inv_vel.x, inv_vel.z).dot(away_xz) < 0.0:
+				var away_dir2 := away_xz.normalized()
+				inv_vel = Vector3(away_dir2.x, 0.0, away_dir2.y) * maxf(cur_vel.length(), min_spd)
+			else:
+				inv_vel = inv_vel.normalized() * maxf(cur_vel.length(), min_spd)
+		tr["vel"] = inv_vel
+		tr["speed_mps"] = inv_vel.length()
+		tr["heading_deg"] = fposmod(rad_to_deg(atan2(inv_vel.x, -inv_vel.z)), 360.0)
+		tr["ttl_s"] = float(tr["age_s"]) + 26.0
+
+		if _game_state != null and _game_state.has_method("add_prestige"):
+			_game_state.call("add_prestige", 4.0)
+		if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == track_id:
+			_reset_latest_hq_packet()
+			_hq_banner_timer = 0.0
+
+		track_updated.emit(tr)
+		_refresh_c4isr_snapshot(0.0)
+		c4isr_announced.emit("[C4ISR · %s] Đã áp sát hộ tống & xua đuổi thành công %s (%s) rời khỏi vùng trời/biển Trường Sa (+4 Uy tín)!" % [label, cs, track_id])
+		return true
+
+	return false
+
+
+func neutralize_track_by_aircraft(track_id: String, shooter_label: String, weapon_label: String) -> bool:
+	var tr := _find_track_by_id(track_id)
+	if tr.is_empty():
+		return false
+	var cs := str(tr["callsign"])
+	var pos: Vector3 = tr["pos"] as Vector3
+	var domain := str(tr["domain"])
+	var shooter := shooter_label.strip_edges()
+	if shooter.is_empty():
+		shooter = "Su-30MK2 8581"
+	var wpn := weapon_label.strip_edges()
+	if wpn.is_empty():
+		wpn = "R-77" if domain == "AIR" else "Kh-31A"
+
+	var prev_act_n := str(tr["assigned_action"])
+	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+		if prev_act_n == "handoff_s400" and _missile_sim_ref.has_method("despawn_c4isr_air_target"):
+			_missile_sim_ref.call("despawn_c4isr_air_target")
+		elif prev_act_n == "handoff_bastion" and _missile_sim_ref.has_method("despawn_c4isr_sea_target"):
+			_missile_sim_ref.call("despawn_c4isr_sea_target")
+	_retire_track_cleanly(tr, true)
+	if _missile_sim_ref != null and is_instance_valid(_missile_sim_ref):
+		if domain == "SEA" and _missile_sim_ref.has_method("spawn_shore_or_water_impact"):
+			_missile_sim_ref.call("spawn_shore_or_water_impact", pos, false, 1.2)
+		elif _missile_sim_ref.has_method("spawn_airburst_impact"):
+			_missile_sim_ref.call("spawn_airburst_impact", pos, 1.25)
+	if _game_state != null and _game_state.has_method("add_prestige"):
+		_game_state.call("add_prestige", 5.0)
+	_refresh_c4isr_snapshot(0.0)
+	c4isr_announced.emit("[C4ISR · %s] ĐÁNH CHẶN THÀNH CÔNG! %s khai hỏa %s tiêu diệt %s -> Khôi phục vùng trời/biển Trường Sa an toàn (+5 Uy tín)!" % [shooter, shooter, wpn, cs])
+	return true
 
 
 func handoff_to_sam_batteries(announce: bool = true) -> Dictionary:
@@ -1988,22 +2270,44 @@ func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom
 		var dx_hp := pos.x - hq_xz.x
 		var dz_hp := pos.z - hq_xz.y
 		hit_poliment = (dx_hp * dx_hp + dz_hp * dz_hp) <= (POLIMENT_AESA_RANGE_M * POLIMENT_AESA_RANGE_M)
+	var su1_r := _get_su30_radar_range_m(0)
+	var hit_su1 := false
+	if su1_r > 1.0:
+		var s1_xz := _get_su30_xz(0)
+		var dx_s1 := pos.x - s1_xz.x
+		var dz_s1 := pos.z - s1_xz.y
+		hit_su1 = (dx_s1 * dx_s1 + dz_s1 * dz_s1) <= (su1_r * su1_r)
+	var su2_r := _get_su30_radar_range_m(1)
+	var hit_su2 := false
+	if su2_r > 1.0:
+		var s2_xz := _get_su30_xz(1)
+		var dx_s2 := pos.x - s2_xz.x
+		var dz_s2 := pos.z - s2_xz.y
+		hit_su2 = (dx_s2 * dx_s2 + dz_s2 * dz_s2) <= (su2_r * su2_r)
 	var hit_rig_radar := false
 	if scenario_type == TRACK_RIG_INTRUDER:
 		var dx_rr := pos.x - OIL_RIG_XZ.x
 		var dz_rr := pos.z - OIL_RIG_XZ.y
 		hit_rig_radar = (dx_rr * dx_rr + dz_rr * dz_rr) <= (OIL_RIG_RADAR_RANGE_M * OIL_RIG_RADAR_RANGE_M)
-	var detected_now := force_detect_now or hit_aewc or hit_poliment or hit_ground or hit_rig_radar
+	var detected_now := force_detect_now or hit_aewc or hit_poliment or hit_su1 or hit_su2 or hit_ground or hit_rig_radar
 
 	var det_src := "CẢNH GIỚI ADIZ"
 	if hit_rig_radar and not hit_ground:
 		det_src = "RADAR GIÀN ĐẠI HÙNG-TS"
+	elif hit_su1 and not hit_ground and not (hit_aewc and rng_m > su1_r):
+		det_src = "SU-30MK2 8581 (BARS N011M)"
+	elif hit_su2 and not hit_ground and not (hit_aewc and rng_m > su2_r):
+		det_src = "SU-30MK2 8582 (BARS N011M)"
 	elif hit_poliment and not hit_ground and not (hit_aewc and rng_m > POLIMENT_AESA_RANGE_M):
 		det_src = "HQ-179 5P-20K POLIMENT AESA"
 	elif hit_aewc:
 		det_src = "C-295 AEW&C 8904 (260m)"
 	elif hit_ground:
 		det_src = "RADAR ĐẢO TRƯỜNG SA"
+	elif hit_su1:
+		det_src = "SU-30MK2 8581 (BARS N011M)"
+	elif hit_su2:
+		det_src = "SU-30MK2 8582 (BARS N011M)"
 	elif hit_poliment:
 		det_src = "HQ-179 5P-20K POLIMENT AESA"
 
@@ -2541,6 +2845,45 @@ func _poll_friendly_units_in_place() -> void:
 			_friendly_units[13]["alt_m"] = 0.0
 			_friendly_units[13]["status"] = "Trong hầm chứa"
 			_friendly_units[13]["sortie_state"] = "hangar_stowed"
+	# 14 & 15: Su-30MK2 8581 & 8582 QRA Fighter Pair (Bars N011M 4,000m mobile airborne radar!)
+	if _friendly_units.size() > 14:
+		_update_su30_unit_slot(_friendly_units[14], _get_su30_jet(0), SU30_1_BAY_POS, SU30_1_DEFAULT_HDG, "Trực QRA Sân Đỗ F1")
+	if _friendly_units.size() > 15:
+		_update_su30_unit_slot(_friendly_units[15], _get_su30_jet(1), SU30_2_BAY_POS, SU30_2_DEFAULT_HDG, "Trực QRA Sân Đỗ F2")
+
+
+func _update_su30_unit_slot(unit_slot: Dictionary, jet: Node, bay_pos: Vector3, default_hdg: float, default_status: String) -> void:
+	if jet == null or not is_instance_valid(jet):
+		unit_slot["pos"] = bay_pos
+		unit_slot["heading_deg"] = default_hdg
+		unit_slot["alt_m"] = 0.0
+		unit_slot["knots"] = 0.0
+		unit_slot["active"] = false
+		unit_slot["status"] = default_status
+		return
+	var pos := bay_pos
+	if jet.has_method("get_aircraft_world_pos"):
+		var pv: Variant = jet.call("get_aircraft_world_pos")
+		if pv is Vector3:
+			pos = pv as Vector3
+	elif jet is Node3D:
+		pos = (jet as Node3D).global_position
+	var hdg_deg := default_hdg
+	if jet.has_method("get_aircraft_yaw"):
+		hdg_deg = fposmod(rad_to_deg(-float(jet.call("get_aircraft_yaw"))), 360.0)
+	elif jet is Node3D:
+		var jfwd := -(jet as Node3D).global_transform.basis.z
+		hdg_deg = fposmod(rad_to_deg(atan2(jfwd.x, -jfwd.z)), 360.0)
+	var alt_m := float(jet.call("get_altitude_m")) if jet.has_method("get_altitude_m") else maxf(pos.y - 2.585, 0.0)
+	var knots := float(jet.call("get_airspeed_knots")) if jet.has_method("get_airspeed_knots") else 0.0
+	var airborne := bool(jet.call("is_airborne")) if jet.has_method("is_airborne") else (alt_m > 8.0)
+	var phase_s := str(jet.call("get_flight_phase")) if jet.has_method("get_flight_phase") else (default_status if not airborne else "BAY QRA")
+	unit_slot["pos"] = pos
+	unit_slot["heading_deg"] = hdg_deg
+	unit_slot["alt_m"] = maxf(alt_m, 0.0)
+	unit_slot["knots"] = maxf(knots, 0.0)
+	unit_slot["active"] = airborne
+	unit_slot["status"] = phase_s if not phase_s.is_empty() else default_status
 
 
 func _update_air_unit_from_node(unit_slot: Dictionary, node: Node, fallback_pos: Vector3) -> void:
@@ -2662,6 +3005,135 @@ func _update_pooled_sea_bogey_visuals(
 		_sync_sea_bogey_slot(_sea_bogey_meshes[1], active1 and not hide_indoors, pos1, hdg1)
 
 
+func _build_pooled_air_bogey_visual() -> void:
+	# Lightweight 18m swept-wing intruder / unidentified aircraft silhouette (1 DC per visible slot, 0 DC idle, 0 dynamic lights!)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var uv_matte := Vector2(0.25, 0.5)
+	var uv_strobe := Vector2(0.75, 0.5)
+	var c_body := Color(0.32, 0.36, 0.42)
+	var c_belly := Color(0.56, 0.60, 0.65)
+	var c_nose := Color(0.22, 0.25, 0.30)
+	var c_canopy := Color(0.12, 0.18, 0.26)
+	var c_wing := Color(0.38, 0.42, 0.48)
+	var c_tail := Color(0.64, 0.24, 0.18)
+	var c_nozzle := Color(0.18, 0.19, 0.22)
+	var c_strobe := Color(1.0, 0.32, 0.16)
+
+	# Fuselage, tapered radar nose, belly keel, dark canopy & twin aft exhausts (nose along -Z)
+	_append_vc_uv_box(st, Vector3(0.0, 0.05, 0.2), Vector3(1.55, 1.25, 13.6), c_body, uv_matte)
+	_append_vc_uv_box(st, Vector3(0.0, -0.45, 0.0), Vector3(1.35, 0.38, 12.2), c_belly, uv_matte)
+	_append_vc_uv_box(st, Vector3(0.0, 0.0, -8.1), Vector3(1.02, 0.90, 3.2), c_nose, uv_matte)
+	_append_vc_uv_box(st, Vector3(0.0, -0.04, -10.3), Vector3(0.46, 0.44, 1.8), c_nose, uv_matte)
+	_append_vc_uv_box(st, Vector3(0.0, 0.84, -3.2), Vector3(1.05, 0.66, 3.8), c_canopy, uv_matte)
+	_append_vc_uv_box(st, Vector3(-0.62, -0.05, 7.4), Vector3(0.68, 0.66, 1.5), c_nozzle, uv_matte)
+	_append_vc_uv_box(st, Vector3(0.62, -0.05, 7.4), Vector3(0.68, 0.66, 1.5), c_nozzle, uv_matte)
+
+	# Genuine swept main wings (left & right swept trapezoids, 14.6m span)
+	_append_vc_uv_swept_slab(
+		st,
+		Vector3(-0.75, 0.0, -2.2), Vector3(-0.75, 0.0, 2.4),
+		Vector3(-7.30, 0.0, 2.3), Vector3(-7.30, 0.0, 4.1),
+		0.24, c_wing, uv_matte
+	)
+	_append_vc_uv_swept_slab(
+		st,
+		Vector3(0.75, 0.0, -2.2), Vector3(0.75, 0.0, 2.4),
+		Vector3(7.30, 0.0, 2.3), Vector3(7.30, 0.0, 4.1),
+		0.24, c_wing, uv_matte
+	)
+
+	# Swept horizontal tailplanes (8.0m span)
+	_append_vc_uv_swept_slab(
+		st,
+		Vector3(-0.75, 0.05, 5.2), Vector3(-0.75, 0.05, 7.4),
+		Vector3(-4.00, 0.05, 7.1), Vector3(-4.00, 0.05, 8.3),
+		0.16, c_body, uv_matte
+	)
+	_append_vc_uv_swept_slab(
+		st,
+		Vector3(0.75, 0.05, 5.2), Vector3(0.75, 0.05, 7.4),
+		Vector3(4.00, 0.05, 7.1), Vector3(4.00, 0.05, 8.3),
+		0.16, c_body, uv_matte
+	)
+
+	# Twin vertical tail fins with red-orange high-vis warning tips
+	_append_vc_uv_box(st, Vector3(-1.35, 1.55, 6.2), Vector3(0.20, 2.45, 2.2), c_body, uv_matte)
+	_append_vc_uv_box(st, Vector3(1.35, 1.55, 6.2), Vector3(0.20, 2.45, 2.2), c_body, uv_matte)
+	_append_vc_uv_box(st, Vector3(-1.35, 2.65, 6.5), Vector3(0.22, 0.55, 1.5), c_tail, uv_matte)
+	_append_vc_uv_box(st, Vector3(1.35, 2.65, 6.5), Vector3(0.22, 0.55, 1.5), c_tail, uv_matte)
+
+	# Small emissive navigation strobes (wingtips + dorsal anti-collision beacon -> same 1 DC via emission texture!)
+	_append_vc_uv_box(st, Vector3(-7.35, 0.02, 3.2), Vector3(0.42, 0.34, 0.68), c_strobe, uv_strobe)
+	_append_vc_uv_box(st, Vector3(7.35, 0.02, 3.2), Vector3(0.42, 0.34, 0.68), c_strobe, uv_strobe)
+	_append_vc_uv_box(st, Vector3(0.0, 0.86, 1.9), Vector3(0.38, 0.34, 0.52), c_strobe, uv_strobe)
+	st.generate_normals()
+
+	var em_img := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	em_img.set_pixel(0, 0, Color(0.0, 0.0, 0.0, 1.0))
+	em_img.set_pixel(1, 0, Color(1.0, 0.28, 0.12, 1.0))
+	_air_bogey_emissive_tex = ImageTexture.create_from_image(em_img)
+
+	_air_bogey_mat = StandardMaterial3D.new()
+	_air_bogey_mat.vertex_color_use_as_albedo = true
+	_air_bogey_mat.roughness = 0.74
+	_air_bogey_mat.metallic = 0.22
+	_air_bogey_mat.metallic_specular = 0.20
+	_air_bogey_mat.emission_enabled = true
+	_air_bogey_mat.emission = Color(1.0, 1.0, 1.0, 1.0)
+	_air_bogey_mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	_air_bogey_mat.emission_texture = _air_bogey_emissive_tex
+	_air_bogey_mat.emission_energy_multiplier = 2.8
+	_air_bogey_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+
+	var air_mesh := st.commit()
+	air_mesh.surface_set_material(0, _air_bogey_mat)
+	_air_bogey_meshes.clear()
+	for idx: int in range(AIR_BOGEY_POOL_SIZE):
+		var ami := MeshInstance3D.new()
+		ami.name = "C4ISRAirBogeyPooled" if idx == 0 else ("C4ISRAirBogeyPooled_%d" % idx)
+		ami.mesh = air_mesh
+		ami.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ami.layers = 1
+		ami.extra_cull_margin = 120.0
+		ami.visible = false
+		add_child(ami)
+		_air_bogey_meshes.append(ami)
+
+
+func _update_pooled_air_bogey_visuals(
+	active0: bool, pos0: Vector3, hdg0: float,
+	active1: bool, pos1: Vector3, hdg1: float
+) -> void:
+	if _air_bogey_meshes.is_empty():
+		return
+	var hide_indoors := false
+	if (
+		_interior_mgr != null
+		and bool(_interior_mgr.get("is_inside_interior"))
+		and not (_interior_mgr.has_method("is_external_uav_pilot_view_active") and bool(_interior_mgr.call("is_external_uav_pilot_view_active")))
+	):
+		var bid := str(_interior_mgr.get("current_building_id"))
+		if bid != "uav_ops" and bid != "bastion_ops" and bid != "s400_ops_nw" and bid != "s400_ops_ne" and bid != "commander_home" and bid != "hq179_interior":
+			hide_indoors = true
+	_sync_air_bogey_slot(_air_bogey_meshes[0], active0 and not hide_indoors, pos0, hdg0)
+	if _air_bogey_meshes.size() > 1:
+		_sync_air_bogey_slot(_air_bogey_meshes[1], active1 and not hide_indoors, pos1, hdg1)
+
+
+func _sync_air_bogey_slot(mi: MeshInstance3D, show_slot: bool, pos: Vector3, heading_deg: float) -> void:
+	if mi == null or not is_instance_valid(mi):
+		return
+	if not show_slot:
+		if mi.visible:
+			mi.visible = false
+		return
+	mi.global_position = Vector3(pos.x, maxf(pos.y, 45.0), pos.z)
+	mi.rotation = Vector3(0.0, -deg_to_rad(heading_deg), 0.0)
+	if not mi.visible:
+		mi.visible = true
+
+
 func _sync_sea_bogey_slot(mi: MeshInstance3D, show_slot: bool, pos: Vector3, heading_deg: float) -> void:
 	if mi == null or not is_instance_valid(mi):
 		return
@@ -2708,6 +3180,65 @@ static func _append_vc_box(st: SurfaceTool, center: Vector3, sz: Vector3, col: C
 		st.add_vertex(d)
 
 
+static func _append_vc_uv_box(st: SurfaceTool, center: Vector3, sz: Vector3, col: Color, uv: Vector2) -> void:
+	var h := sz * 0.5
+	var c0 := center + Vector3(-h.x, -h.y, -h.z)
+	var c1 := center + Vector3( h.x, -h.y, -h.z)
+	var c2 := center + Vector3( h.x,  h.y, -h.z)
+	var c3 := center + Vector3(-h.x,  h.y, -h.z)
+	var c4 := center + Vector3(-h.x, -h.y,  h.z)
+	var c5 := center + Vector3( h.x, -h.y,  h.z)
+	var c6 := center + Vector3( h.x,  h.y,  h.z)
+	var c7 := center + Vector3(-h.x,  h.y,  h.z)
+	_append_vc_uv_quad(st, c0, c1, c2, c3, col, uv)
+	_append_vc_uv_quad(st, c5, c4, c7, c6, col, uv)
+	_append_vc_uv_quad(st, c4, c0, c3, c7, col, uv)
+	_append_vc_uv_quad(st, c1, c5, c6, c2, col, uv)
+	_append_vc_uv_quad(st, c3, c2, c6, c7, col, uv)
+	_append_vc_uv_quad(st, c4, c5, c1, c0, col, uv)
+
+
+static func _append_vc_uv_swept_slab(
+	st: SurfaceTool,
+	root_le: Vector3, root_te: Vector3,
+	tip_le: Vector3, tip_te: Vector3,
+	thickness: float, col: Color, uv: Vector2
+) -> void:
+	var hy := Vector3(0.0, thickness * 0.5, 0.0)
+	var rle_t := root_le + hy
+	var rte_t := root_te + hy
+	var tle_t := tip_le + hy
+	var tte_t := tip_te + hy
+	var rle_b := root_le - hy
+	var rte_b := root_te - hy
+	var tle_b := tip_le - hy
+	var tte_b := tip_te - hy
+	if tip_le.x < root_le.x:
+		# Port wing (-X): outward CW winding matching Godot SurfaceTool
+		_append_vc_uv_quad(st, rle_t, rte_t, tte_t, tle_t, col, uv)
+		_append_vc_uv_quad(st, rle_b, tle_b, tte_b, rte_b, col, uv)
+		_append_vc_uv_quad(st, tle_b, rle_b, rle_t, tle_t, col, uv)
+		_append_vc_uv_quad(st, rte_b, tte_b, tte_t, rte_t, col, uv)
+		_append_vc_uv_quad(st, tte_b, tle_b, tle_t, tte_t, col, uv)
+	else:
+		# Starboard wing (+X): outward CW winding matching Godot SurfaceTool
+		_append_vc_uv_quad(st, rle_t, tle_t, tte_t, rte_t, col, uv)
+		_append_vc_uv_quad(st, rle_b, rte_b, tte_b, tle_b, col, uv)
+		_append_vc_uv_quad(st, rle_b, tle_b, tle_t, rle_t, col, uv)
+		_append_vc_uv_quad(st, tte_b, rte_b, rte_t, tte_t, col, uv)
+		_append_vc_uv_quad(st, tle_b, tte_b, tte_t, tle_t, col, uv)
+
+
+static func _append_vc_uv_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, col: Color, uv: Vector2) -> void:
+	st.set_color(col)
+	st.set_uv(uv); st.add_vertex(a)
+	st.set_uv(uv); st.add_vertex(b)
+	st.set_uv(uv); st.add_vertex(c)
+	st.set_uv(uv); st.add_vertex(a)
+	st.set_uv(uv); st.add_vertex(c)
+	st.set_uv(uv); st.add_vertex(d)
+
+
 func _resolve_missing_world_refs() -> void:
 	var tree := get_tree()
 	if tree == null:
@@ -2730,6 +3261,44 @@ func _resolve_missing_world_refs() -> void:
 		_hq179_ref = tree.get_first_node_in_group("hq179_vessel")
 	if _ka27pl_ref == null or not is_instance_valid(_ka27pl_ref):
 		_ka27pl_ref = tree.get_first_node_in_group("ka27pl_ship_heli")
+	if _su30_squadron_ref == null or not is_instance_valid(_su30_squadron_ref):
+		_su30_squadron_ref = tree.get_first_node_in_group("su30_squadron")
+
+
+func _get_su30_jet(idx: int) -> Node:
+	if _su30_squadron_ref != null and is_instance_valid(_su30_squadron_ref):
+		if _su30_squadron_ref.has_method("get_jet_node"):
+			var jv: Variant = _su30_squadron_ref.call("get_jet_node", idx)
+			if jv is Node and is_instance_valid(jv as Node):
+				return jv as Node
+	return null
+
+
+func _get_su30_radar_range_m(idx: int) -> float:
+	var jet := _get_su30_jet(idx)
+	if jet == null or not is_instance_valid(jet):
+		return 0.0
+	var airborne := bool(jet.call("is_airborne")) if jet.has_method("is_airborne") else false
+	if not airborne:
+		return 0.0
+	if jet.has_method("get_radar_range_m"):
+		var r := float(jet.call("get_radar_range_m"))
+		return r if r > 1.0 else BARS_N011M_RADAR_RANGE_M
+	return BARS_N011M_RADAR_RANGE_M
+
+
+func _get_su30_xz(idx: int) -> Vector2:
+	var jet := _get_su30_jet(idx)
+	if jet != null and is_instance_valid(jet):
+		if jet.has_method("get_aircraft_world_pos"):
+			var pv: Variant = jet.call("get_aircraft_world_pos")
+			if pv is Vector3:
+				var p3 := pv as Vector3
+				return Vector2(p3.x, p3.z)
+		elif jet is Node3D:
+			var gp := (jet as Node3D).global_position
+			return Vector2(gp.x, gp.z)
+	return Vector2(SU30_1_BAY_POS.x, SU30_1_BAY_POS.z) if idx == 0 else Vector2(SU30_2_BAY_POS.x, SU30_2_BAY_POS.z)
 
 
 func _is_poliment_aesa_active() -> bool:
