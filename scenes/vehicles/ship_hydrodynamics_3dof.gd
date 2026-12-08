@@ -280,3 +280,25 @@ func compute_pd_rudder(yaw_err: float, kp: float = 1.45, kd: float = 1.85) -> fl
 	# yaw_err = angle_difference(cur_yaw, desired_yaw).
 	# Target to starboard -> yaw_err < 0 -> +steer_cmd; turning right -> yaw_rate < 0 -> damps +steer_cmd.
 	return clampf(-yaw_err * kp + yaw_rate * kd, -1.0, 1.0)
+
+
+func apply_harbor_thruster_assist(yaw_err: float, dt: float, max_yaw_rate_rps: float = 0.32, speed_cutoff_mps: float = 5.5) -> void:
+	if dt <= 0.0:
+		return
+	var spd_abs: float = absf(surge_mps)
+	if spd_abs < speed_cutoff_mps:
+		var blend: float = clampf(1.0 - spd_abs / maxf(speed_cutoff_mps, 0.5), 0.0, 1.0)
+		var target_r: float = clampf(yaw_err * 1.15, -max_yaw_rate_rps, max_yaw_rate_rps)
+		yaw_rate = move_toward(yaw_rate, target_r, max_yaw_rate_rps * 1.8 * blend * minf(dt, 0.05))
+
+
+func compute_approach_throttle(dist_m: float, abs_yaw_err: float, max_thr: float, min_crawl_thr: float = 0.08, brake_dist_m: float = 110.0) -> float:
+	if abs_yaw_err > 1.35:
+		if surge_mps > 2.2:
+			return -0.65
+		return min_crawl_thr
+	if abs_yaw_err > 0.95:
+		if surge_mps > 3.2:
+			return -0.35
+		return min_crawl_thr
+	return clampf(sqrt(maxf(dist_m, 0.0) / maxf(brake_dist_m, 1.0)) * max_thr, min_crawl_thr, maxf(max_thr, min_crawl_thr))

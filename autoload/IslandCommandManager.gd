@@ -488,6 +488,9 @@ var _ec225: HelicopterEC225 = null
 var _csb8002: Node = null
 var _hq179: Node = null
 var _hq179_boat: Node = null
+var _cq_boat: Node = null
+var _csb_rhib: Node = null
+var _airfield_uav: Node = null
 var _dk1_heli: Node = null
 var _c295_transport: Node = null
 var _c295_aewc: Node = null
@@ -499,6 +502,8 @@ var _empty_wp_kilo636: Array[Vector2] = []
 var _empty_fleet_waypoints: Dictionary = {}
 var _empty_dict: Dictionary = {}
 var _empty_c4isr_tracks: Array = []
+var _uav01_tmp_dict: Dictionary = {}
+var _empty_route_xz: PackedVector2Array = PackedVector2Array()
 const FLEET_SNAPSHOT_REFRESH_MS: int = 200
 var _fleet_snapshot: Dictionary = {}
 var _fleet_snapshot_last_msec: int = -1000
@@ -625,6 +630,8 @@ func _exit_tree() -> void:
 	_empty_fleet_waypoints.clear()
 	_empty_dict.clear()
 	_empty_c4isr_tracks.clear()
+	_uav01_tmp_dict.clear()
+	_empty_route_xz.clear()
 	_fleet_snapshot.clear()
 	_fleet_snapshot_last_msec = -1000
 	_fleet_snapshot_last_frame = -1
@@ -651,6 +658,9 @@ func _exit_tree() -> void:
 	_csb8002 = null
 	_hq179 = null
 	_hq179_boat = null
+	_cq_boat = null
+	_csb_rhib = null
+	_airfield_uav = null
 	_dk1_heli = null
 	_c295_transport = null
 	_c295_aewc = null
@@ -784,6 +794,75 @@ func register_hq179_vessel(hq179_node: Node, hq179_boat: Node = null) -> void:
 	_hq179_boat = hq179_boat
 	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
+
+
+func register_auxiliary_units(cq_boat: Node = null, csb_rhib: Node = null, airfield_uav: Node = null) -> void:
+	_cq_boat = cq_boat
+	_csb_rhib = csb_rhib
+	_airfield_uav = airfield_uav
+	invalidate_fleet_snapshot()
+
+
+func _clear_fleet_ship_orders(ship_id: String) -> void:
+	var mgr := get_fleet_command_manager()
+	if mgr != null and is_instance_valid(mgr) and mgr.has_method("clear_ship_orders"):
+		mgr.call("clear_ship_orders", ship_id)
+
+
+func _resolve_cq_boat() -> Node:
+	if _cq_boat != null and is_instance_valid(_cq_boat):
+		return _cq_boat
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree != null and tree.current_scene != null:
+		var found := tree.current_scene.get_node_or_null("CQBoat")
+		if found != null and is_instance_valid(found):
+			_cq_boat = found
+			return _cq_boat
+	return null
+
+
+func _resolve_csb_rhib() -> Node:
+	if _csb_rhib != null and is_instance_valid(_csb_rhib):
+		return _csb_rhib
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree != null and tree.current_scene != null:
+		var found := tree.current_scene.get_node_or_null("CSBRhibCano")
+		if found != null and is_instance_valid(found):
+			_csb_rhib = found
+			return _csb_rhib
+	return null
+
+
+func _resolve_hq179_boat() -> Node:
+	if _hq179_boat != null and is_instance_valid(_hq179_boat):
+		return _hq179_boat
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree != null:
+		var found := tree.get_first_node_in_group("hq179_boat")
+		if found != null and is_instance_valid(found):
+			_hq179_boat = found
+			return _hq179_boat
+	return null
+
+
+func _resolve_airfield_uav() -> Node:
+	if _airfield_uav != null and is_instance_valid(_airfield_uav):
+		return _airfield_uav
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree != null:
+		var found := tree.get_first_node_in_group("uav_airfield_system")
+		if found != null and is_instance_valid(found):
+			_airfield_uav = found
+			return _airfield_uav
+	return null
 
 
 func register_world_units(
@@ -988,6 +1067,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 						GameState.add_morale(3.0)
 						msg = "[CỨU HỘ] Kilo 636 HQ-182 Hà Nội: Xuất kích cứu hộ ngư dân ngoài khơi & tự quay về cầu cảng!"
 					_:
+						_clear_fleet_ship_orders("kilo636")
 						_ssn189.recall_to_berth()
 						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Đang thu hồi về neo Cầu Cảng 1 Quân Cảng Trường Sa."
 		"hq015", "csb8002":
@@ -1012,6 +1092,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 						_csb8002.call("start_autopilot_patrol", "stop")
 						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Đã tắt chế độ Thuyền Phó Tự Lái."
 					_:
+						_clear_fleet_ship_orders("csb8002")
 						_csb8002.call("start_autopilot_patrol", "return")
 						msg = "[HẠM ĐỘI] CSB 8002 · DN-2000: Đang quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!"
 			elif _ssn189 != null:
@@ -1026,6 +1107,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 							GameState.add_prestige(2.0)
 						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Xuất kích tuần tra bảo vệ vùng biển Quần đảo Trường Sa!"
 					_:
+						_clear_fleet_ship_orders("kilo636")
 						_ssn189.recall_to_berth()
 						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
 		"csb_heli_patrol", "csb_heli_rescue", "csb_heli_recall", "csb_heli_toggle":
@@ -1040,6 +1122,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 						GameState.add_prestige(2.0)
 						msg = "[KỲ HẠM HQ-179] HQ-179 Đinh Tiên Hoàng rời Cầu Cảng Kỳ Hạm xuất kích tuần tra Biển Đông (Poliment AESA 3.6 km)!"
 					"return", "rth", "dock":
+						_clear_fleet_ship_orders("hq179")
 						if _hq179.has_method("command_return_to_harbor"):
 							_hq179.call("command_return_to_harbor")
 						msg = "[KỲ HẠM HQ-179] HQ-179 Đinh Tiên Hoàng đang cơ động quay về cập Cầu Cảng Kỳ Hạm (433, 65)!"
@@ -1418,15 +1501,153 @@ func get_fleet_snapshot() -> Dictionary:
 		if trk_v is Array:
 			c4isr_tracks = trk_v as Array
 
+	var ssn189_pos: Vector2 = Vector2(68.0, 16.5)
+	var ssn189_heading: int = int(sub_tel.get("heading", 270)) % 360
+	var ssn189_knots: float = float(sub_tel.get("knots", 0.0))
+	var ssn189_depth: float = float(sub_tel.get("depth", 0.0))
+	var ssn189_mode: String = "moored"
+	var ssn189_active_route: PackedVector2Array = _empty_route_xz
+	if _ssn189 != null and is_instance_valid(_ssn189):
+		var sgp := _ssn189.global_position
+		ssn189_pos = Vector2(sgp.x, sgp.z)
+		var sub_ap_mode := str(sub_tel.get("autopilot_mode", "")).strip_edges().to_lower()
+		var sub_rth := (_ssn189.has_method("is_rth_active") and bool(_ssn189.call("is_rth_active"))) or sub_ap_mode == "return" or sub_ap_mode == "rth"
+		if sub_rth:
+			ssn189_mode = "rth"
+		elif bool(sub_tel.get("autopilot_active", false)):
+			ssn189_mode = "gps" if sub_ap_mode == "gps" else "patrol"
+		elif bool(sub_tel.get("moored", false)):
+			ssn189_mode = "moored"
+		else:
+			ssn189_mode = "manual"
+		if _ssn189.has_method("get_active_route_xz"):
+			var sr_v: Variant = _ssn189.call("get_active_route_xz")
+			if sr_v is PackedVector2Array:
+				ssn189_active_route = sr_v as PackedVector2Array
+
+	var hq179_active_route: PackedVector2Array = _empty_route_xz
+	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_active_route_xz"):
+		var hr_v: Variant = _hq179.call("get_active_route_xz")
+		if hr_v is PackedVector2Array:
+			hq179_active_route = hr_v as PackedVector2Array
+
+	var csb8002_active_route: PackedVector2Array = _empty_route_xz
+	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("get_active_route_xz"):
+		var cr_v: Variant = _csb8002.call("get_active_route_xz")
+		if cr_v is PackedVector2Array:
+			csb8002_active_route = cr_v as PackedVector2Array
+
+	var express_pos: Vector2 = Vector2(-19.5, -22.0)
+	var exp_v: Variant = fleet_pos.get("express_ferry", fleet_pos.get("express", null))
+	if exp_v is Vector2:
+		express_pos = exp_v as Vector2
+	elif _surface_fleet != null and is_instance_valid(_surface_fleet) and _surface_fleet.has_method("get_express_ferry_pos_xz"):
+		var ep_v: Variant = _surface_fleet.call("get_express_ferry_pos_xz")
+		if ep_v is Vector2:
+			express_pos = ep_v as Vector2
+	var express_status: String = "Đậu Bến Đông"
+	if _surface_fleet != null and is_instance_valid(_surface_fleet) and _surface_fleet.has_method("get_express_ferry_status"):
+		express_status = str(_surface_fleet.call("get_express_ferry_status"))
+
+	var cq01_pos: Vector2 = GameState.aux_pos if GameState != null else Vector2(106.0, -17.6)
+	var cq01_heading: int = 45
+	var cq01_knots: float = 0.0
+	if GameState != null:
+		var ad := GameState.aux_dir
+		if ad.length_squared() > 0.0001:
+			cq01_heading = int(round(fposmod(rad_to_deg(atan2(ad.x, -ad.y)), 360.0))) % 360
+	var cq_node := _resolve_cq_boat()
+	if cq_node != null and is_instance_valid(cq_node):
+		if cq_node.has_method("get_vessel_telemetry_dict"):
+			var cqt_v: Variant = cq_node.call("get_vessel_telemetry_dict")
+			if cqt_v is Dictionary:
+				var cqt := cqt_v as Dictionary
+				cq01_heading = int(cqt.get("heading", cq01_heading)) % 360
+				cq01_knots = float(cqt.get("knots", 0.0))
+
+	var rhib_pos: Vector2 = csb_pos
+	var rhib_deployed: bool = false
+	var rhib_node := _resolve_csb_rhib()
+	if rhib_node != null and is_instance_valid(rhib_node):
+		if rhib_node.has_method("is_deployed"):
+			rhib_deployed = bool(rhib_node.call("is_deployed"))
+		if rhib_deployed and rhib_node is Node3D:
+			var rgp := (rhib_node as Node3D).global_position
+			rhib_pos = Vector2(rgp.x, rgp.z)
+
+	var hq179_boat_pos: Vector2 = hq179_pos
+	var hq179_boat_deployed: bool = (hq179_boat_state != "stowed_in_bay")
+	var hb_node := _resolve_hq179_boat()
+	if hb_node != null and is_instance_valid(hb_node):
+		if hb_node.has_method("is_deployed"):
+			hq179_boat_deployed = bool(hb_node.call("is_deployed"))
+		if hq179_boat_deployed and hb_node is Node3D:
+			var bgp := (hb_node as Node3D).global_position
+			hq179_boat_pos = Vector2(bgp.x, bgp.z)
+
+	var uav01_pos: Vector3 = Vector3(-116.0, 2.52, -274.5)
+	var uav01_active: bool = false
+	var uav01_status: String = "STANDBY"
+	var uav_node := _resolve_airfield_uav()
+	if uav_node != null and is_instance_valid(uav_node):
+		if uav_node.has_method("fill_uav01_c4isr_unit"):
+			uav_node.call("fill_uav01_c4isr_unit", _uav01_tmp_dict)
+			var up_v: Variant = _uav01_tmp_dict.get("pos", uav01_pos)
+			if up_v is Vector3:
+				uav01_pos = up_v as Vector3
+			uav01_active = bool(_uav01_tmp_dict.get("active", false))
+			uav01_status = str(_uav01_tmp_dict.get("status", "STANDBY"))
+		elif uav_node.has_method("get_aircraft_world_pos"):
+			var up2_v: Variant = uav_node.call("get_aircraft_world_pos")
+			if up2_v is Vector3:
+				uav01_pos = up2_v as Vector3
+
+	var casa212_pos: Vector3 = _casa212.get_aircraft_world_pos() if _casa212 != null else Vector3(16.0, 2.57, -294.0)
+	var casa212_airborne: bool = false
+	if _casa212 != null and is_instance_valid(_casa212):
+		if _casa212.has_method("is_airborne"):
+			casa212_airborne = bool(_casa212.call("is_airborne"))
+		else:
+			var c212_ph: int = int(_casa212.get("_phase"))
+			casa212_airborne = (
+				c212_ph == Casa212Aviation.Phase.CLIMB_OUT
+				or c212_ph == Casa212Aviation.Phase.PATROL_ORBIT
+				or c212_ph == Casa212Aviation.Phase.FINAL_APPROACH
+				or (c212_ph == Casa212Aviation.Phase.TAKEOFF_ROLL and casa212_pos.y > Casa212Aviation.RWY_Y + 1.0)
+			)
+
+	var ec225_pos: Vector3 = _ec225.global_position if _ec225 != null else Vector3(128.0, 2.66, -266.0)
+	var ec225_airborne: bool = false
+	var ec225_heading: int = 45
+	if _ec225 != null and is_instance_valid(_ec225):
+		if _ec225.has_method("is_airborne"):
+			ec225_airborne = bool(_ec225.call("is_airborne"))
+		else:
+			var ec_fm: int = int(_ec225.get("_flight_mode"))
+			var ec_ph: int = int(_ec225.get("_phase"))
+			ec225_airborne = (ec_fm != HelicopterEC225.FlightMode.PARKED and ec_ph >= HelicopterEC225.FlightPhase.HOVER_CHECK)
+		var ec_yaw_v: Variant = _ec225.get("_cur_yaw")
+		var ec_yaw: float = float(ec_yaw_v) if (ec_yaw_v is float or ec_yaw_v is int) else _ec225.rotation.y
+		ec225_heading = int(round(fposmod(rad_to_deg(-ec_yaw), 360.0))) % 360
+
 	_fleet_snapshot["ssn189_status"] = str(sub_tel.get("mission_label", "Neo Cầu Cảng 1"))
 	_fleet_snapshot["ssn189_autopilot"] = bool(sub_tel.get("autopilot_active", false))
+	_fleet_snapshot["ssn189_pos"] = ssn189_pos
+	_fleet_snapshot["ssn189_heading"] = ssn189_heading
+	_fleet_snapshot["ssn189_knots"] = ssn189_knots
+	_fleet_snapshot["ssn189_depth"] = ssn189_depth
+	_fleet_snapshot["ssn189_mode"] = ssn189_mode
+	_fleet_snapshot["ssn189_active_route"] = ssn189_active_route
 	_fleet_snapshot["hq179_pos"] = hq179_pos
 	_fleet_snapshot["hq179_heading"] = hq179_heading
 	_fleet_snapshot["hq179_knots"] = hq179_knots
 	_fleet_snapshot["hq179_mode"] = hq179_mode
 	_fleet_snapshot["hq179_state"] = hq179_state
+	_fleet_snapshot["hq179_active_route"] = hq179_active_route
 	_fleet_snapshot["hq179_boat_state"] = hq179_boat_state
 	_fleet_snapshot["hq179_boat_label"] = hq179_boat_label
+	_fleet_snapshot["hq179_boat_pos"] = hq179_boat_pos
+	_fleet_snapshot["hq179_boat_deployed"] = hq179_boat_deployed
 	_fleet_snapshot["ka27pl_pos"] = ka27pl_pos
 	_fleet_snapshot["ka27pl_state"] = ka27pl_state
 	_fleet_snapshot["ka27pl_status"] = ka27pl_status
@@ -1436,19 +1657,33 @@ func get_fleet_snapshot() -> Dictionary:
 	_fleet_snapshot["csb8002_heading"] = csb_heading
 	_fleet_snapshot["csb8002_state"] = csb_state
 	_fleet_snapshot["csb8002_knots"] = csb_knots
+	_fleet_snapshot["csb8002_active_route"] = csb8002_active_route
 	_fleet_snapshot["csb_heli_pos"] = csb_heli_pos
 	_fleet_snapshot["csb_heli_airborne"] = csb_heli_airborne
 	_fleet_snapshot["csb_heli_state"] = csb_heli_state
 	_fleet_snapshot["csb_heli_status"] = csb_heli_status
+	_fleet_snapshot["rhib_pos"] = rhib_pos
+	_fleet_snapshot["rhib_deployed"] = rhib_deployed
+	_fleet_snapshot["cq01_pos"] = cq01_pos
+	_fleet_snapshot["cq01_heading"] = cq01_heading
+	_fleet_snapshot["cq01_knots"] = cq01_knots
+	_fleet_snapshot["express_pos"] = express_pos
+	_fleet_snapshot["express_status"] = express_status
 	_fleet_snapshot["hq377_pos"] = fleet_pos.get("hq377", Vector2(166.5, 52.0))
 	_fleet_snapshot["hq378_pos"] = fleet_pos.get("hq378", Vector2(201.5, 52.0))
 	_fleet_snapshot["hq375_pos"] = fleet_pos.get("hq375", Vector2(303.0, 58.0))
 	_fleet_snapshot["hq561_status"] = _surface_fleet.get_hq561_status() if _surface_fleet != null else "Đang hải trình"
 	_fleet_snapshot["hq561_pos"] = fleet_pos.get("hq561", Vector2(-66.0, 760.0))
 	_fleet_snapshot["casa212_phase"] = _casa212.get_flight_phase() if _casa212 != null else "Đậu sân đỗ"
-	_fleet_snapshot["casa212_pos"] = _casa212.get_aircraft_world_pos() if _casa212 != null else Vector3(16.0, 2.57, -294.0)
+	_fleet_snapshot["casa212_pos"] = casa212_pos
+	_fleet_snapshot["casa212_airborne"] = casa212_airborne
 	_fleet_snapshot["ec225_status"] = _ec225.get_status_label() if _ec225 != null else "Sẵn sàng tại Sân đỗ H"
-	_fleet_snapshot["ec225_pos"] = _ec225.global_position if _ec225 != null else Vector3(128.0, 2.66, -266.0)
+	_fleet_snapshot["ec225_pos"] = ec225_pos
+	_fleet_snapshot["ec225_airborne"] = ec225_airborne
+	_fleet_snapshot["ec225_heading"] = ec225_heading
+	_fleet_snapshot["uav01_pos"] = uav01_pos
+	_fleet_snapshot["uav01_active"] = uav01_active
+	_fleet_snapshot["uav01_status"] = uav01_status
 	_fleet_snapshot["dk1_heli_pos"] = dk1_heli_pos
 	_fleet_snapshot["dk1_heli_phase"] = dk1_heli_phase
 	_fleet_snapshot["dk1_heli_status"] = dk1_heli_status

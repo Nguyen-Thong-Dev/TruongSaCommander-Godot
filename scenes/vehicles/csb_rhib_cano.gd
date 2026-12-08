@@ -90,6 +90,11 @@ const DA_TAY_APPROACH_XZ := Vector2(-2950.0, 1534.0)
 const AN_BANG_LANDING_EXIT := Vector3(3250.0, 2.10, 2096.0)
 const AN_BANG_APPROACH_XZ := Vector2(3250.0, 2068.0)
 const TRUONG_SA_BEACH_XZ := Vector2(116.0, -98.0)
+const SHIP_COLLISION_ID: String = "csb_rhib"
+const MAINLAND_PORT_BERTH_XZ := Vector2(-56.0, -28.0)
+const MAINLAND_EXPRESS_BERTH_XZ := Vector2(-22.0, -28.0)
+const MAINLAND_EXPRESS_APPROACH_XZ := Vector2(-22.0, -24.0)
+const MAINLAND_WEST_BERTH_XZ := Vector2(-104.0, -28.0)
 
 const COXSWAIN_APPEARANCE: Dictionary = {
 	"face_style": "male_tanned",
@@ -146,6 +151,7 @@ var _camera_mode: int = 0  # 0 = 3rd-person orbit chase, 1 = 1st-person helm/com
 var _beacon_enabled: bool = true
 
 var _gps_autopilot: bool = false
+var _rth_autopilot: bool = false
 var _nav_route: Array[Vector2] = []
 var _nav_wp_idx: int = 0
 var _nav_dest_idx: int = -1
@@ -153,6 +159,8 @@ var _nav_dest_name: String = ""
 var _nav_target_xz: Vector2 = Vector2.ZERO
 var _carrier_replan_timer: float = 0.0
 var _carrier_bypass_end_z: float = 0.0
+var _mainland_recheck_timer: float = 0.0
+var _active_route_cache: PackedVector2Array = PackedVector2Array()
 var _stuck_timer: float = 0.0
 var _stuck_ref_xz: Vector2 = Vector2.ZERO
 var _stuck_reverse_timer: float = 0.0
@@ -225,6 +233,13 @@ var _chase_cam: Camera3D = null
 var _helm_cam: Camera3D = null
 
 var _action_buttons: Array[Dictionary] = [
+	{"id": "cam", "label": "Góc nhìn"},
+	{"id": "gps_auto", "label": "Chạy GPS"},
+	{"id": "return_mothership", "label": "Về Tàu Mẹ", "icon": "anchor"},
+	{"id": "hoist", "label": "Cẩu Lên Tàu"},
+	{"id": "beacon", "label": "Đèn"},
+]
+var _chauffeur_action_buttons: Array[Dictionary] = [
 	{"id": "cam", "label": "Góc nhìn"},
 	{"id": "gps_auto", "label": "Chạy GPS"},
 	{"id": "hoist", "label": "Cẩu Lên Tàu"},
@@ -325,6 +340,8 @@ func _exit_tree() -> void:
 	_coxswain_rig.clear()
 	_seated_commander_rig.clear()
 	_nav_route.clear()
+	_rth_autopilot = false
+	_active_route_cache.resize(0)
 
 
 # ==============================================================================
@@ -1088,6 +1105,8 @@ func request_lower_from_davit() -> bool:
 	_active_throttle = 0.0
 	_launch_port_drift_xz = Vector2.ZERO
 	_gps_autopilot = false
+	_rth_autopilot = false
+	_mainland_recheck_timer = 0.0
 	_nav_route.clear()
 	_reset_stuck_tracker()
 	if _hydro != null:
@@ -1123,6 +1142,8 @@ func request_hoist_to_davit() -> bool:
 	_active_throttle = 0.0
 	_launch_port_drift_xz = Vector2.ZERO
 	_gps_autopilot = false
+	_rth_autopilot = false
+	_mainland_recheck_timer = 0.0
 	_nav_route.clear()
 	_nav_dest_idx = -1
 	_nav_dest_name = ""
@@ -1395,7 +1416,7 @@ func _physics_process(delta: float) -> void:
 		_anim_t += delta
 		_step_davit_animation(delta)
 		return
-	if not _is_controlling and _drive_mode != DriveMode.COXSWAIN_DRIVING and not _gps_autopilot and absf(_speed_mps) < 0.05:
+	if not _is_controlling and _drive_mode != DriveMode.COXSWAIN_DRIVING and not _gps_autopilot and not _rth_autopilot and absf(_speed_mps) < 0.05:
 		var in_other_int_w := (
 			InteriorManager != null
 			and InteriorManager.is_in_interior()
@@ -1435,6 +1456,12 @@ func _physics_process(delta: float) -> void:
 			if _gps_autopilot:
 				_gps_autopilot = false
 				_nav_route.clear()
+			if _rth_autopilot:
+				_rth_autopilot = false
+				_nav_route.clear()
+				_nav_dest_idx = -1
+				_nav_dest_name = ""
+				_carrier_bypass_end_z = 0.0
 	elif _rmb_looking and blocked:
 		_rmb_looking = false
 		if _game_state != null:
@@ -1444,6 +1471,8 @@ func _physics_process(delta: float) -> void:
 		_step_coxswain_navigation(delta)
 	elif _drive_mode == DriveMode.COXSWAIN_IDLE and _nav_dest_idx == 0:
 		_step_coxswain_carrier_station_keep(delta)
+	elif _rth_autopilot:
+		_step_return_mothership_autopilot(delta)
 	elif _drive_mode == DriveMode.PLAYER_DRIVE and _gps_autopilot:
 		_step_gps_autopilot(delta)
 	else:
@@ -1509,6 +1538,7 @@ func _step_gps_autopilot(delta: float) -> void:
 	if _nav_route.is_empty():
 		_gps_autopilot = false
 		return
+	_check_live_mainland_berth_replan(delta)
 	var gps_reach := 4.5 if (_nav_route[_nav_route.size() - 1].distance_squared_to(OIL_RIG_CENTER) < 32.0 * 32.0) else 11.5
 	var arrived := _advance_marine_route(delta, 15.0, gps_reach, Vector2.ZERO, 15.0)
 	if arrived:
@@ -1628,66 +1658,120 @@ func _step_coxswain_carrier_station_keep(delta: float) -> void:
 		global_position.z = safe_p.y
 
 
+func _update_carrier_approach_route(delta: float) -> Vector2:
+	if _carrier == null or not is_instance_valid(_carrier):
+		return Vector2.ZERO
+	var cvel := _get_carrier_world_velocity()
+	var carrier_vel_xz := Vector2(cvel.x, cvel.z)
+	_carrier_replan_timer += delta
+	var live_pickup := _get_carrier_pickup_xz()
+	var cur_xz := Vector2(global_position.x, global_position.z)
+	var c_loc := _carrier.to_local(Vector3(cur_xz.x, _carrier.global_position.y, cur_xz.y))
+	var dist_pickup := cur_xz.distance_to(live_pickup)
+	if dist_pickup < 85.0:
+		_nav_target_xz = live_pickup
+		if c_loc.x > -2.0:
+			# RHIB is on carrier's starboard/centerline side -> round bow or stern (0, 0, +-52) before port pickup!
+			var end_z := _pick_carrier_bypass_end_z(c_loc, carrier_vel_xz)
+			_carrier_bypass_end_z = end_z
+			var bypass_w := _carrier.to_global(Vector3(0.0, 0.0, end_z))
+			var port_turn_w := _carrier.to_global(Vector3(-13.0, 0.0, signf(end_z) * 44.0))
+			var bypass_xz := Vector2(bypass_w.x, bypass_w.z)
+			var port_turn_xz := Vector2(port_turn_w.x, port_turn_w.z)
+			if _nav_route.size() != 3:
+				_nav_route.clear()
+				_nav_route.append(bypass_xz)
+				_nav_route.append(port_turn_xz)
+				_nav_route.append(live_pickup)
+				_nav_wp_idx = 0
+			else:
+				_nav_route[0] = bypass_xz
+				_nav_route[1] = port_turn_xz
+				_nav_route[2] = live_pickup
+				_nav_wp_idx = mini(_nav_wp_idx, 1)
+		elif c_loc.x > -8.5 and absf(c_loc.z) > 38.0:
+			var end_sign := -1.0 if c_loc.z < 0.0 else 1.0
+			var port_turn_w := _carrier.to_global(Vector3(-13.0, 0.0, end_sign * 44.0))
+			var port_turn_xz := Vector2(port_turn_w.x, port_turn_w.z)
+			if _nav_route.size() != 2:
+				_nav_route.clear()
+				_nav_route.append(port_turn_xz)
+				_nav_route.append(live_pickup)
+			else:
+				_nav_route[0] = port_turn_xz
+				_nav_route[1] = live_pickup
+			_nav_wp_idx = 0
+		else:
+			_carrier_bypass_end_z = 0.0
+			if _nav_route.size() != 1:
+				_nav_route.clear()
+				_nav_route.append(live_pickup)
+			else:
+				_nav_route[0] = live_pickup
+			_nav_wp_idx = 0
+	elif _carrier_replan_timer >= 1.0:
+		_carrier_replan_timer = 0.0
+		if live_pickup.distance_to(_nav_target_xz) > 12.0:
+			_nav_target_xz = live_pickup
+			_plan_shallow_route(live_pickup)
+	return carrier_vel_xz
+
+
+func _step_return_mothership_autopilot(delta: float) -> void:
+	var carrier_vel_xz := Vector2.ZERO
+	var max_chase_mps := COXSWAIN_CRUISE_MPS
+	if _carrier != null and is_instance_valid(_carrier):
+		carrier_vel_xz = _update_carrier_approach_route(delta)
+		max_chase_mps = COXSWAIN_PURSUIT_MAX_MPS
+	if _nav_route.is_empty():
+		_finish_manual_rth_arrival()
+		return
+	var arrived := _advance_marine_route(delta, COXSWAIN_CRUISE_MPS, 9.5, carrier_vel_xz, max_chase_mps)
+	if arrived:
+		if _carrier != null and is_instance_valid(_carrier):
+			var c_loc_end := _carrier.to_local(Vector3(global_position.x, _carrier.global_position.y, global_position.z))
+			var d_dav := Vector2(c_loc_end.x - HOIST_DAVIT_LOCAL_XZ.x, c_loc_end.z - HOIST_DAVIT_LOCAL_XZ.y).length()
+			if c_loc_end.x > HOIST_PORT_MAX_X or d_dav > 14.5:
+				_nav_wp_idx = maxi(0, _nav_route.size() - 1)
+				return
+		_finish_manual_rth_arrival()
+
+
+func _finish_manual_rth_arrival() -> void:
+	_rth_autopilot = false
+	_reset_stuck_tracker()
+	_carrier_bypass_end_z = 0.0
+	_steer_angle = 0.0
+	_active_throttle = 0.0
+	_nav_route.clear()
+	_nav_wp_idx = 0
+	_nav_dest_idx = -1
+	_nav_dest_name = ""
+	if _carrier != null and is_instance_valid(_carrier):
+		_yaw = _carrier.global_rotation.y
+		var cvel := _get_carrier_world_velocity()
+		var c_fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+		_speed_mps = clampf(Vector2(cvel.x, cvel.z).dot(c_fwd2), 0.0, MAX_FORWARD_MPS)
+		if _hydro != null:
+			_hydro.reset_motion(false)
+			_hydro.surge_mps = _speed_mps
+			_hydro.world_vel_xz = c_fwd2 * _speed_mps
+	else:
+		_speed_mps = 0.0
+		if _hydro != null:
+			_hydro.reset_motion(false)
+	rhib_announcement.emit("[XUỒNG CSB 8002-01] Đã áp sát mạn trái tàu CSB 8002 an toàn! Bấm Cẩu Lên Tàu để thu hồi xuồng.")
+
+
 func _step_coxswain_navigation(delta: float) -> void:
 	var carrier_vel_xz := Vector2.ZERO
 	var max_chase_mps := COXSWAIN_CRUISE_MPS
 	# Dynamically track moving CSB 8002 carrier when destination 0 ("Về Tàu CSB 8002") is active!
 	if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
-		var cvel := _get_carrier_world_velocity()
-		carrier_vel_xz = Vector2(cvel.x, cvel.z)
+		carrier_vel_xz = _update_carrier_approach_route(delta)
 		max_chase_mps = COXSWAIN_PURSUIT_MAX_MPS
-		_carrier_replan_timer += delta
-		var live_pickup := _get_carrier_pickup_xz()
-		var cur_xz := Vector2(global_position.x, global_position.z)
-		var c_loc := _carrier.to_local(Vector3(cur_xz.x, _carrier.global_position.y, cur_xz.y))
-		var dist_pickup := cur_xz.distance_to(live_pickup)
-		if dist_pickup < 85.0:
-			_nav_target_xz = live_pickup
-			if c_loc.x > -2.0:
-				# RHIB is on carrier's starboard/centerline side -> round bow or stern (0, 0, +-52) before port pickup!
-				var end_z := _pick_carrier_bypass_end_z(c_loc, carrier_vel_xz)
-				_carrier_bypass_end_z = end_z
-				var bypass_w := _carrier.to_global(Vector3(0.0, 0.0, end_z))
-				var port_turn_w := _carrier.to_global(Vector3(-13.0, 0.0, signf(end_z) * 44.0))
-				var bypass_xz := Vector2(bypass_w.x, bypass_w.z)
-				var port_turn_xz := Vector2(port_turn_w.x, port_turn_w.z)
-				if _nav_route.size() != 3:
-					_nav_route.clear()
-					_nav_route.append(bypass_xz)
-					_nav_route.append(port_turn_xz)
-					_nav_route.append(live_pickup)
-					_nav_wp_idx = 0
-				else:
-					_nav_route[0] = bypass_xz
-					_nav_route[1] = port_turn_xz
-					_nav_route[2] = live_pickup
-					_nav_wp_idx = mini(_nav_wp_idx, 2)
-			elif c_loc.x > -8.5 and absf(c_loc.z) > 38.0:
-				var end_sign := -1.0 if c_loc.z < 0.0 else 1.0
-				var port_turn_w := _carrier.to_global(Vector3(-13.0, 0.0, end_sign * 44.0))
-				var port_turn_xz := Vector2(port_turn_w.x, port_turn_w.z)
-				if _nav_route.size() != 2:
-					_nav_route.clear()
-					_nav_route.append(port_turn_xz)
-					_nav_route.append(live_pickup)
-					_nav_wp_idx = 0
-				else:
-					_nav_route[0] = port_turn_xz
-					_nav_route[1] = live_pickup
-					_nav_wp_idx = mini(_nav_wp_idx, 1)
-			else:
-				_carrier_bypass_end_z = 0.0
-				if _nav_route.size() != 1:
-					_nav_route.clear()
-					_nav_route.append(live_pickup)
-				else:
-					_nav_route[0] = live_pickup
-				_nav_wp_idx = 0
-		elif _carrier_replan_timer >= 1.0:
-			_carrier_replan_timer = 0.0
-			if live_pickup.distance_to(_nav_target_xz) > 12.0:
-				_nav_target_xz = live_pickup
-				_plan_shallow_route(live_pickup)
+	else:
+		_check_live_mainland_berth_replan(delta)
 
 	if _nav_route.is_empty():
 		_finish_coxswain_arrival()
@@ -1771,7 +1855,7 @@ func _advance_marine_route(
 	var to_wp := wp - cur
 	var dist := to_wp.length()
 	var is_last := (_nav_wp_idx >= _nav_route.size() - 1)
-	var reach_r := final_reach_r if is_last else 9.0
+	var reach_r := final_reach_r if is_last else (4.5 if _nav_dest_idx == 0 else 9.0)
 	if dist < reach_r:
 		_nav_wp_idx += 1
 		if _nav_wp_idx >= _nav_route.size():
@@ -1798,23 +1882,42 @@ func _advance_marine_route(
 			desired_yaw = atan2(-desired_vel.x, -desired_vel.y)
 		desired_spd = dvel_len
 	else:
-		desired_spd = clampf(dist * 0.34, 2.8, spd_cap) if (is_last and dist < 44.0) else spd_cap
+		if is_last and dist < 44.0:
+			desired_spd = clampf(dist * 0.34, 2.8, spd_cap)
+		elif _nav_dest_idx == 0 and not is_last and dist < 32.0:
+			desired_spd = clampf(dist * 0.30, 3.8, 8.5)
+		else:
+			desired_spd = spd_cap
 
 	var yaw_err := angle_difference(_yaw, desired_yaw)
-	if absf(yaw_err) > 0.78:
+	var abs_yaw_err := absf(yaw_err)
+	if abs_yaw_err > 1.05:
+		desired_spd = minf(desired_spd, maxf(carrier_vel_xz.length(), 2.4) if use_carrier_ff else 2.2)
+	elif abs_yaw_err > 0.78:
 		desired_spd *= 0.55 if use_carrier_ff else 0.48
 
 	if _hydro != null:
 		var ap_steer := _hydro.compute_pd_rudder(yaw_err, 1.65, 0.78)
-		var spd_ratio := desired_spd / maxf(_hydro.max_fwd_mps, 1.0)
-		var spd_err := desired_spd - _hydro.surge_mps
-		var ap_throttle := clampf(spd_ratio * spd_ratio + spd_err * 0.22, -0.55, 1.0)
-		if absf(yaw_err) > 0.65 and desired_spd > 1.5:
-			ap_throttle = maxf(ap_throttle, 0.28)
+		var ap_throttle := 0.0
+		if abs_yaw_err > 1.05 and _hydro.surge_mps > 2.5 and not use_carrier_ff:
+			ap_throttle = -0.45
+		elif abs_yaw_err > 1.05 and not use_carrier_ff:
+			ap_throttle = 0.14
+		else:
+			var spd_ratio := desired_spd / maxf(_hydro.max_fwd_mps, 1.0)
+			var spd_err := desired_spd - _hydro.surge_mps
+			ap_throttle = clampf(spd_ratio * spd_ratio + spd_err * 0.22, -0.55, 1.0)
+			if abs_yaw_err > 0.65 and desired_spd > 1.5 and _hydro.surge_mps < 3.2:
+				ap_throttle = maxf(ap_throttle, 0.24)
 		_active_throttle = ap_throttle
 		var wave_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y) if _has_ocean_orb_slope else Vector4.ZERO
 		var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur.x, cur.y)) if _has_ocean_calm else 1.0
 		_hydro.step(dt, ap_throttle, ap_steer, fwd2, right2, wave_orb_slope, _bow_slam_factor, calm_factor)
+		if abs_yaw_err > 1.05 and not use_carrier_ff:
+			var pivot_r := clampf(yaw_err * 1.60, -1.25, 1.25)
+			_hydro.yaw_rate = move_toward(_hydro.yaw_rate, pivot_r, 3.4 * dt)
+			_hydro.sway_mps *= exp(-3.5 * dt)
+			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
 		# Smoothly damp sway_mps (always) & yaw_rate (once aligned) during final port-side hoist approach so can_hoist_now() stays 100% reliable!
 		if _nav_dest_idx == 0 and is_last and dist < 24.0:
 			var align_t := 1.0 - smoothstep(6.0, 24.0, dist)
@@ -2267,6 +2370,8 @@ func enter_chauffeur_mode(player: Node3D) -> void:
 	_player_ref = player
 	_is_controlling = true
 	_gps_autopilot = false
+	_rth_autopilot = false
+	_mainland_recheck_timer = 0.0
 	_nav_route.clear()
 	_nav_wp_idx = 0
 	_nav_dest_idx = -1
@@ -2304,13 +2409,69 @@ func exit_chauffeur_mode() -> Vector3:
 	return exit_vehicle()
 
 
+func _resolve_mainland_port_berth(target_xz: Vector2, force_check: bool = false) -> Vector2:
+	if not force_check and target_xz.distance_squared_to(MAINLAND_PORT_BERTH_XZ) > 14.0 * 14.0:
+		return target_xz
+	var op: Node = _ocean_physics if _ocean_physics != null else (get_node_or_null("/root/OceanPhysics") if is_inside_tree() else null)
+	if op == null or not op.has_method("push_out_other_ships"):
+		return target_xz
+	var pushed_main: Vector2 = op.call("push_out_other_ships", SHIP_COLLISION_ID, MAINLAND_PORT_BERTH_XZ, 2.5)
+	if pushed_main.distance_to(MAINLAND_PORT_BERTH_XZ) <= 1.5:
+		return MAINLAND_PORT_BERTH_XZ if force_check else target_xz
+	# HQ-571 occupies main berth (-56, -28) -> check Express Pontoon (-22, -28) & its front approach (-22, -24)
+	var pushed_exp: Vector2 = op.call("push_out_other_ships", SHIP_COLLISION_ID, MAINLAND_EXPRESS_BERTH_XZ, 2.5)
+	var pushed_exp_app: Vector2 = op.call("push_out_other_ships", SHIP_COLLISION_ID, MAINLAND_EXPRESS_APPROACH_XZ, 2.5)
+	if pushed_exp.distance_to(MAINLAND_EXPRESS_BERTH_XZ) <= 1.5 and pushed_exp_app.distance_to(MAINLAND_EXPRESS_APPROACH_XZ) <= 1.5:
+		return MAINLAND_EXPRESS_BERTH_XZ
+	# Both main berth & Express Pontoon occupied -> fall back to clear West berth (-104, -28)
+	return MAINLAND_WEST_BERTH_XZ
+
+
+func _check_live_mainland_berth_replan(delta: float) -> void:
+	var near_main := _nav_target_xz.distance_squared_to(MAINLAND_PORT_BERTH_XZ) < 4.0
+	var near_exp := _nav_target_xz.distance_squared_to(MAINLAND_EXPRESS_BERTH_XZ) < 4.0
+	if not near_main and not near_exp:
+		_mainland_recheck_timer = 0.0
+		return
+	var cur := Vector2(global_position.x, global_position.z)
+	if cur.distance_squared_to(_nav_target_xz) > 75.0 * 75.0:
+		return
+	_mainland_recheck_timer += delta
+	if _mainland_recheck_timer < 0.5:
+		return
+	_mainland_recheck_timer = 0.0
+	var op: Node = _ocean_physics if _ocean_physics != null else (get_node_or_null("/root/OceanPhysics") if is_inside_tree() else null)
+	if op == null or not op.has_method("push_out_other_ships"):
+		return
+	var blocked := false
+	if near_main:
+		var pm: Vector2 = op.call("push_out_other_ships", SHIP_COLLISION_ID, MAINLAND_PORT_BERTH_XZ, 2.5)
+		blocked = pm.distance_to(MAINLAND_PORT_BERTH_XZ) > 1.5
+	elif near_exp:
+		var pe: Vector2 = op.call("push_out_other_ships", SHIP_COLLISION_ID, MAINLAND_EXPRESS_BERTH_XZ, 2.5)
+		var pea: Vector2 = op.call("push_out_other_ships", SHIP_COLLISION_ID, MAINLAND_EXPRESS_APPROACH_XZ, 2.5)
+		blocked = pe.distance_to(MAINLAND_EXPRESS_BERTH_XZ) > 1.5 or pea.distance_to(MAINLAND_EXPRESS_APPROACH_XZ) > 1.5
+	if blocked:
+		var alt_berth := _resolve_mainland_port_berth(MAINLAND_PORT_BERTH_XZ, true)
+		if alt_berth.distance_squared_to(_nav_target_xz) > 4.0:
+			_nav_target_xz = alt_berth
+			_plan_shallow_route(alt_berth)
+			rhib_announcement.emit("[XUỒNG CSB 8002-01] Bến Cảng Khách đang có tàu neo -> tự động chuyển sang bến trống (%.0f, %.0f)!" % [alt_berth.x, alt_berth.y])
+
+
 func drive_to_destination(idx: int) -> bool:
 	if not is_deployed() or idx < 0 or idx >= CHAUFFEUR_DESTINATIONS.size():
 		return false
 	if not is_chauffeur_mode():
 		_set_drive_mode(DriveMode.COXSWAIN_IDLE)
 	var d: Dictionary = CHAUFFEUR_DESTINATIONS[idx]
+	var dest_id := str(d.get("id", ""))
 	var target_xz: Vector2 = _get_carrier_pickup_xz() if bool(d.get("dynamic_carrier", false)) else (d["pos_xz"] as Vector2)
+	if dest_id == "mainland_port":
+		var safe_berth := _resolve_mainland_port_berth(target_xz, true)
+		if safe_berth.distance_squared_to(target_xz) > 4.0:
+			rhib_announcement.emit("[XUỒNG CSB 8002-01] Tàu HQ-571 đang neo bến chính Cảng Khách -> tự động cập bến trống (%.0f, %.0f)!" % [safe_berth.x, safe_berth.y])
+		target_xz = safe_berth
 	var dname: String = str(d.get("name", "Điểm đến"))
 	return set_chauffeur_destination(Vector3(target_xz.x, 0.0, target_xz.y), dname, idx)
 
@@ -2337,12 +2498,15 @@ func drive_to_gps() -> bool:
 func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: int = -1) -> bool:
 	if not is_deployed() or not is_chauffeur_mode():
 		return false
-	var target_xz := Vector2(world_pos.x, world_pos.z)
+	var is_mainland := (dest_idx >= 0 and dest_idx < CHAUFFEUR_DESTINATIONS.size() and str(CHAUFFEUR_DESTINATIONS[dest_idx].get("id", "")) == "mainland_port")
+	var target_xz := _resolve_mainland_port_berth(Vector2(world_pos.x, world_pos.z), is_mainland)
 	_nav_dest_idx = dest_idx
 	_nav_dest_name = dest_name
 	_nav_target_xz = target_xz
 	_carrier_replan_timer = 0.0
+	_mainland_recheck_timer = 0.0
 	_gps_autopilot = false
+	_rth_autopilot = false
 	_plan_shallow_route(target_xz)
 	_set_drive_mode(DriveMode.COXSWAIN_DRIVING)
 	rhib_announcement.emit("[XUỒNG CSB 8002-01] Thủy thủ Hải quân: 'Rõ thưa Thủ Trưởng! Xuất phát thẳng tiến tới %s!'" % dest_name)
@@ -2350,19 +2514,40 @@ func set_chauffeur_destination(world_pos: Vector3, dest_name: String, dest_idx: 
 
 
 func _start_player_gps_autopilot(target_xz: Vector2, label: String) -> void:
+	var safe_target := _resolve_mainland_port_berth(target_xz, false)
 	_nav_dest_idx = -1
 	_nav_dest_name = label
-	_nav_target_xz = target_xz
-	_plan_shallow_route(target_xz)
+	_nav_target_xz = safe_target
+	_rth_autopilot = false
+	_mainland_recheck_timer = 0.0
+	_plan_shallow_route(safe_target)
 	_gps_autopilot = true
-	var final_wp := _nav_route[_nav_route.size() - 1] if not _nav_route.is_empty() else target_xz
+	var final_wp := _nav_route[_nav_route.size() - 1] if not _nav_route.is_empty() else safe_target
 	var tag := ("[%s] " % label) if not label.is_empty() else ""
 	rhib_announcement.emit("[XUỒNG CSB 8002-01] Bắt đầu tự lái GPS %s(%.0f, %.0f)!" % [tag, final_wp.x, final_wp.y])
 
 
+func _start_return_mothership_autopilot() -> void:
+	if not is_deployed():
+		return
+	var live_pickup := _get_carrier_pickup_xz()
+	_gps_autopilot = false
+	_rth_autopilot = true
+	_nav_dest_idx = 0
+	_nav_dest_name = "Về Tàu CSB 8002"
+	_nav_target_xz = live_pickup
+	_carrier_replan_timer = 0.0
+	_carrier_bypass_end_z = 0.0
+	_mainland_recheck_timer = 0.0
+	_plan_shallow_route(live_pickup)
+	rhib_announcement.emit("[XUỒNG CSB 8002-01] Tự động quay về mạn trái tàu CSB 8002 (chạm lái/ga để hủy)!")
+
+
 func _plan_shallow_route(target_xz: Vector2) -> void:
 	var cur := Vector2(global_position.x, global_position.z)
-	var clamped_outer := target_xz.limit_length(6800.0)
+	var safe_target := _resolve_mainland_port_berth(target_xz, false)
+	_nav_target_xz = safe_target
+	var clamped_outer := safe_target.limit_length(6800.0)
 	var route: Array[Vector2] = []
 	if clamped_outer.length() > 5150.0:
 		# [H4] Allow RHIB to pursue CSB 8002 all the way out to 6800m deep open ocean without 5200m clamp truncation
@@ -2375,6 +2560,10 @@ func _plan_shallow_route(target_xz: Vector2) -> void:
 		route = _ocean_physics.call("build_safe_marine_route", cur, clamped_outer, true, true)
 	if route.is_empty():
 		route = [clamped_outer]
+	# When shifting across Mainland Port while HQ-571 is berthed, dip south of Z=-18.5 hull first
+	var is_alt_mainland := (safe_target.distance_squared_to(MAINLAND_EXPRESS_BERTH_XZ) < 4.0 or safe_target.distance_squared_to(MAINLAND_WEST_BERTH_XZ) < 4.0)
+	if is_alt_mainland and route.size() == 1 and cur.y < -8.0 and absf(cur.x - safe_target.x) > 18.0:
+		route.insert(0, Vector2(safe_target.x, -6.0))
 	# If approaching moving CSB 8002 from its starboard side, insert bow/stern bypass before final port pickup
 	if _nav_dest_idx == 0 and _carrier != null and is_instance_valid(_carrier):
 		var approach_from := route[route.size() - 2] if route.size() >= 2 else cur
@@ -2607,6 +2796,8 @@ func enter_vehicle(player: Node3D) -> void:
 	_player_ref = player
 	_is_controlling = true
 	_gps_autopilot = false
+	_rth_autopilot = false
+	_mainland_recheck_timer = 0.0
 	_nav_route.clear()
 	_nav_dest_idx = -1
 	_nav_dest_name = ""
@@ -2635,6 +2826,8 @@ func exit_vehicle() -> Vector3:
 	var disembark_pos := _find_smart_disembark_position()
 	_is_controlling = false
 	_gps_autopilot = false
+	_rth_autopilot = false
+	_mainland_recheck_timer = 0.0
 	_active_throttle = 0.0
 	_nav_route.clear()
 	_nav_dest_idx = -1
@@ -2699,8 +2892,27 @@ func set_touch_pedal(gas: float, brake: float) -> void:
 	_touch_brake_pedal = clampf(brake, 0.0, 1.0)
 
 
+func is_rth_active() -> bool:
+	return _rth_autopilot or (_drive_mode == DriveMode.COXSWAIN_DRIVING and _nav_dest_idx == 0)
+
+
+func get_active_route_xz() -> PackedVector2Array:
+	var active := is_deployed() and (_rth_autopilot or _gps_autopilot or _drive_mode == DriveMode.COXSWAIN_DRIVING)
+	if not active or _nav_route.is_empty():
+		if not _active_route_cache.is_empty():
+			_active_route_cache.resize(0)
+		return _active_route_cache
+	var start_i := clampi(_nav_wp_idx, 0, _nav_route.size() - 1)
+	var count := _nav_route.size() - start_i
+	if _active_route_cache.size() != count:
+		_active_route_cache.resize(count)
+	for i in range(count):
+		_active_route_cache[i] = _nav_route[start_i + i]
+	return _active_route_cache
+
+
 func get_action_buttons() -> Array[Dictionary]:
-	return _action_buttons
+	return _chauffeur_action_buttons if is_chauffeur_mode() else _action_buttons
 
 
 func trigger_action(action_id: String) -> void:
@@ -2716,7 +2928,22 @@ func trigger_action(action_id: String) -> void:
 				_nav_route.clear()
 				rhib_announcement.emit("[XUỒNG CSB 8002-01] Đã tắt chế độ Tự Lái GPS.")
 			else:
+				_rth_autopilot = false
 				drive_to_gps()
+		"return_mothership":
+			if not is_deployed():
+				return
+			if is_chauffeur_mode():
+				drive_to_destination(0)
+			elif _rth_autopilot:
+				_rth_autopilot = false
+				_nav_route.clear()
+				_nav_dest_idx = -1
+				_nav_dest_name = ""
+				_carrier_bypass_end_z = 0.0
+				rhib_announcement.emit("[XUỒNG CSB 8002-01] Đã tắt chế độ tự động quay về tàu CSB 8002.")
+			else:
+				_start_return_mothership_autopilot()
 		"hoist":
 			if not can_hoist_now():
 				rhib_announcement.emit("[XUỒNG CSB 8002-01] Cần áp sát mạn trái tàu CSB 8002 (< 16m) và giảm tốc (< 8.5 kt) trước khi cẩu lên tàu!")
@@ -2739,6 +2966,7 @@ func get_vessel_telemetry_dict() -> Dictionary:
 	_telemetry_dict["ukc_m"] = ukc_m
 	_telemetry_dict["draft_m"] = DRAFT_M
 	_telemetry_dict["gps_autopilot"] = _gps_autopilot
+	_telemetry_dict["rth_active"] = is_rth_active()
 	_telemetry_dict["can_hoist"] = can_hoist_now()
 	return _telemetry_dict
 
@@ -2747,7 +2975,7 @@ func get_hud_telemetry() -> String:
 	var knots := absf(_speed_mps) * MPS_TO_KNOTS
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
-	var mode_str := "TỰ LÁI GPS" if _gps_autopilot else ("THỦY THỦ LÁI" if is_chauffeur_mode() else ("CẦU LÁI" if _camera_mode == 1 else "CƠ ĐỘNG"))
+	var mode_str := "VỀ TÀU MẸ" if _rth_autopilot else ("TỰ LÁI GPS" if _gps_autopilot else ("THỦY THỦ LÁI" if is_chauffeur_mode() else ("CẦU LÁI" if _camera_mode == 1 else "CƠ ĐỘNG")))
 	return "CSB 8002-01 · %.1f KT · HDG %03d° · %s" % [knots, hdg, mode_str]
 
 
@@ -2762,6 +2990,8 @@ func get_save_state() -> Dictionary:
 
 func restore_save_state(data: Dictionary) -> void:
 	_gps_autopilot = false
+	_rth_autopilot = false
+	_mainland_recheck_timer = 0.0
 	_nav_route.clear()
 	_nav_wp_idx = 0
 	_nav_dest_idx = -1

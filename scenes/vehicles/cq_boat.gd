@@ -16,6 +16,10 @@ signal gps_pin_needed()
 const ShipBowWaveVFXScript := preload("res://scenes/vehicles/ship_bow_wave_vfx.gd")
 const BERTH_POS := Vector3(106.0, 0.0, -17.6)
 const BERTH_YAW: float = -PI * 0.25
+const CQ_PRE_BERTH := Vector2(116.0, -28.0)
+const CQ_OUTER_GATE := Vector2(510.0, -52.0)
+const CQ_BERTH_CAPTURE_R: float = 4.5
+const CQ_BERTH_GLIDE_MAX_MPS: float = 2.2
 const PIER_INTERACT_POS := Vector3(106.0, 2.85, -9.5)
 const PIER_EXIT_POS := Vector3(106.0, 3.05, -7.5)
 const DK1_CENTER := Vector2(1555.0, 1315.0)
@@ -69,6 +73,14 @@ var _gps_wp_idx: int = 0
 var _gps_target_label: String = ""
 var _dock_route: Array[Vector2] = []
 var _dock_wp_idx: int = 0
+var _dock_stall_timer: float = 0.0
+var _dock_stall_best_dist: float = INF
+var _dock_stall_wp_idx: int = -1
+var _dock_wall_hit_frames: int = 0
+var _dock_unstick_timer: float = 0.0
+var _dock_berthing_glide: bool = false
+var _last_obstacle_collided: bool = false
+var _active_route_cache: PackedVector2Array = PackedVector2Array()
 
 var _hydro: ShipHydrodynamics3DOF = null
 var _has_ocean_orb_slope: bool = false
@@ -676,6 +688,7 @@ func _exit_tree() -> void:
 	_ocean_physics = null
 	_gps_route.clear()
 	_dock_route.clear()
+	_active_route_cache.resize(0)
 
 
 func _build_fallback_hull() -> void:
@@ -824,6 +837,7 @@ func _physics_process(delta: float) -> void:
 		if absf(throttle) > 0.01 or absf(steer_in) > 0.01:
 			if _auto_docking:
 				_auto_docking = false
+				_reset_auto_dock_watchdog()
 			if _gps_autopilot:
 				_gps_autopilot = false
 	elif _rmb_looking:
@@ -902,6 +916,7 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 		route = [target_xz]
 	var final_wp := route[route.size() - 1]
 	_auto_docking = false
+	_reset_auto_dock_watchdog()
 	_gps_autopilot = true
 	_gps_route = route
 	_gps_wp_idx = 0
@@ -910,25 +925,49 @@ func start_gps_autopilot(target_xz: Vector2, label: String = "") -> void:
 	boat_announcement.emit("[Xuồng CQ-01] Bắt đầu tự lái tới điểm định vị GPS %s(%.0f, %.0f)!" % [tag, final_wp.x, final_wp.y])
 
 
-func start_auto_dock() -> void:
-	var cur := Vector2(global_position.x, global_position.z)
+func _reset_auto_dock_watchdog() -> void:
+	_dock_stall_timer = 0.0
+	_dock_stall_best_dist = INF
+	_dock_stall_wp_idx = -1
+	_dock_wall_hit_frames = 0
+	_dock_unstick_timer = 0.0
+	_dock_berthing_glide = false
+
+
+func _build_auto_dock_route(cur: Vector2) -> void:
 	var berth := Vector2(BERTH_POS.x, BERTH_POS.z)
-	_gps_autopilot = false
-	_auto_docking = true
 	_dock_route.clear()
 	_dock_wp_idx = 0
-	var in_cq_cove := (cur.x >= 26.0 and cur.x <= 345.0 and cur.y >= -95.0 and cur.y <= -12.0)
-	if not in_cq_cove and cur.distance_to(berth) > 45.0:
+	var in_cq_cove := (cur.x >= 18.0 and cur.x <= 402.0 and cur.y >= -95.0 and cur.y <= -10.0)
+	if not in_cq_cove:
 		if _ocean_physics != null and _ocean_physics.has_method("build_safe_marine_route"):
-			var routed: Array[Vector2] = _ocean_physics.call("build_safe_marine_route", cur, Vector2(428.0, -52.0), true)
+			var routed: Array[Vector2] = _ocean_physics.call("build_safe_marine_route", cur, CQ_OUTER_GATE, true)
 			for wp in routed:
 				_dock_route.append(wp)
 		else:
-			_dock_route.append(Vector2(428.0, -52.0))
+			_dock_route.append(CQ_OUTER_GATE)
 		_dock_route.append(Vector2(165.0, -52.0))
-	elif cur.distance_to(berth) > 36.0:
+		_dock_route.append(CQ_PRE_BERTH)
+		_dock_route.append(berth)
+		return
+	# Inside North CQ Cove: direct final berth ONLY if already very close (< 6.0 m) north of pier (Z <= -16.5)
+	if cur.distance_to(berth) < 6.0 and cur.y <= -16.5:
+		_dock_route.append(berth)
+		return
+	if cur.x > 175.0:
+		_dock_route.append(Vector2(165.0, -52.0))
+	if cur.distance_to(berth) > 36.0:
 		_dock_route.append(Vector2(138.0, -46.0))
+	_dock_route.append(CQ_PRE_BERTH)
 	_dock_route.append(berth)
+
+
+func start_auto_dock() -> void:
+	var cur := Vector2(global_position.x, global_position.z)
+	_gps_autopilot = false
+	_auto_docking = true
+	_reset_auto_dock_watchdog()
+	_build_auto_dock_route(cur)
 	boat_announcement.emit("[Xuồng CQ-01] Bắt đầu tự hành vòng tránh chướng ngại vật quay về neo Cầu Cảng!")
 
 
@@ -1009,12 +1048,22 @@ func _step_auto_dock(delta: float) -> void:
 	var berth := Vector2(BERTH_POS.x, BERTH_POS.z)
 	var dist := cur.distance_to(berth)
 
-	if dist < 2.4:
-		# Smooth final berth alignment to exact position & NE bow heading with hydrodynamic damping
-		global_position.x = lerpf(global_position.x, BERTH_POS.x, clampf(dt * 4.5, 0.0, 1.0))
-		global_position.z = lerpf(global_position.z, BERTH_POS.z, clampf(dt * 4.5, 0.0, 1.0))
-		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(dt * 4.2, 0.0, 1.0))
-		_speed_mps = move_toward(_speed_mps, 0.0, 8.0 * dt)
+	if _dock_route.is_empty():
+		_build_auto_dock_route(cur)
+
+	var on_final_leg := (_dock_wp_idx >= _dock_route.size() - 1)
+	if (_dock_berthing_glide or on_final_leg) and dist <= CQ_BERTH_CAPTURE_R:
+		# Smooth final berth glide (<= 2.2 m/s) to exact berth position & NE bow heading (-PI/4)
+		_dock_berthing_glide = true
+		_dock_stall_timer = 0.0
+		_dock_wall_hit_frames = 0
+		_dock_unstick_timer = 0.0
+		var glide_spd := clampf(dist * 1.15, 0.45, CQ_BERTH_GLIDE_MAX_MPS)
+		var next_glide := cur.move_toward(berth, glide_spd * dt)
+		global_position.x = next_glide.x
+		global_position.z = next_glide.y
+		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(dt * 3.2, 0.0, 1.0))
+		_speed_mps = move_toward(_speed_mps, minf(glide_spd, dist * 0.9), 8.0 * dt)
 		_steer_angle = lerpf(_steer_angle, 0.0, clampf(dt * 6.0, 0.0, 1.0))
 		_active_throttle = 0.0
 		if _hydro != null:
@@ -1026,7 +1075,8 @@ func _step_auto_dock(delta: float) -> void:
 			var f_d := Vector2(-sin(_yaw), -cos(_yaw))
 			var r_d := Vector2(cos(_yaw), -sin(_yaw))
 			_hydro.world_vel_xz = f_d * _hydro.surge_mps + r_d * _hydro.sway_mps
-		if dist < 0.35 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.04:
+		var post_dist := next_glide.distance_to(berth)
+		if post_dist < 0.35 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.04:
 			global_position.x = BERTH_POS.x
 			global_position.z = BERTH_POS.z
 			_yaw = BERTH_YAW
@@ -1036,6 +1086,7 @@ func _step_auto_dock(delta: float) -> void:
 			_auto_docking = false
 			_moored_idle = true
 			_dock_route.clear()
+			_reset_auto_dock_watchdog()
 			if _hydro != null:
 				_hydro.reset_motion(false)
 			if _game_state != null:
@@ -1045,41 +1096,115 @@ func _step_auto_dock(delta: float) -> void:
 			boat_announcement.emit("Xuồng CQ-01 đã cập bến Quân Cảng an toàn.")
 		return
 
-	if _dock_route.is_empty():
-		_dock_route = [Vector2(138.0, -46.0), berth] if dist > 38.0 else [berth]
-		_dock_wp_idx = 0
+	# Anti-Stall Watchdog unstick: reverse straight North (-Z) clear of Pier 1 for 1.8 s, then re-approach CQ_PRE_BERTH
+	if _dock_unstick_timer > 0.0:
+		_dock_unstick_timer -= dt
+		var esc_dir := Vector2(0.0, -1.0) if cur.y >= -70.0 else Vector2(0.0, 1.0)
+		var fwd_u := Vector2(-sin(_yaw), -cos(_yaw))
+		var right_u := Vector2(cos(_yaw), -sin(_yaw))
+		_active_throttle = -0.58
+		_steer_angle = 0.0
+		if _hydro != null:
+			_hydro.step(dt, -0.58, 0.0, fwd_u, right_u, Vector4.ZERO, 0.0, 1.0)
+			_hydro.damp_lateral_and_yaw(dt, 4.5)
+			_hydro.surge_mps = move_toward(_hydro.surge_mps, -3.4, 7.5 * dt)
+			_hydro.world_vel_xz = esc_dir * 3.4
+		_speed_mps = move_toward(_speed_mps, -3.4, 7.5 * dt)
+		var to_pre_u := CQ_PRE_BERTH - cur
+		if to_pre_u.length_squared() > 4.0:
+			var target_pre_yaw := atan2(-to_pre_u.x, -to_pre_u.y)
+			_yaw = lerp_angle(_yaw, target_pre_yaw, clampf(dt * 1.4, 0.0, 1.0))
+		var unstick_safe := _resolve_obstacle_avoidance(cur, cur + esc_dir * 3.4 * dt)
+		global_position.x = unstick_safe.x
+		global_position.z = unstick_safe.y
+		if _dock_unstick_timer <= 0.0:
+			_dock_stall_timer = 0.0
+			_dock_stall_best_dist = INF
+			_dock_stall_wp_idx = -1
+			_dock_wall_hit_frames = 0
+			if _hydro != null:
+				_hydro.damp_lateral_and_yaw(dt, 6.0)
+			var in_cove_after := (unstick_safe.x >= 18.0 and unstick_safe.x <= 402.0 and unstick_safe.y >= -95.0 and unstick_safe.y <= -10.0)
+			if in_cove_after:
+				_dock_route.clear()
+				_dock_route.append(CQ_PRE_BERTH)
+				_dock_route.append(berth)
+				_dock_wp_idx = 0
+			else:
+				_build_auto_dock_route(unstick_safe)
+		return
 
 	var goal := _dock_route[clampi(_dock_wp_idx, 0, _dock_route.size() - 1)]
 	var to_goal := goal - cur
 	var d_goal := to_goal.length()
-	if _dock_wp_idx < _dock_route.size() - 1 and d_goal < 20.0:
+	var is_pre_berth := goal.distance_squared_to(CQ_PRE_BERTH) < 4.0
+	var wp_reach_r := 6.5 if is_pre_berth else 18.0
+	if _dock_wp_idx < _dock_route.size() - 1 and d_goal < wp_reach_r:
 		_dock_wp_idx += 1
 		goal = _dock_route[_dock_wp_idx]
 		to_goal = goal - cur
 		d_goal = to_goal.length()
+		is_pre_berth = goal.distance_squared_to(CQ_PRE_BERTH) < 4.0
+		on_final_leg = (_dock_wp_idx >= _dock_route.size() - 1)
+
+	if _dock_wp_idx != _dock_stall_wp_idx:
+		_dock_stall_wp_idx = _dock_wp_idx
+		_dock_stall_best_dist = d_goal
+		_dock_stall_timer = 0.0
+	elif d_goal < _dock_stall_best_dist - 0.55:
+		_dock_stall_best_dist = d_goal
+		_dock_stall_timer = 0.0
+	else:
+		_dock_stall_timer += dt
 
 	var desired_yaw := atan2(-to_goal.x, -to_goal.y)
 	var yaw_err := angle_difference(_yaw, desired_yaw)
-	var desired_spd := clampf(d_goal * 0.45, 2.5, 14.2)
-	if absf(yaw_err) > 0.8:
+	var abs_yaw_err := absf(yaw_err)
+	var desired_spd: float
+	if on_final_leg:
+		desired_spd = clampf(d_goal * 0.28, 1.8, 5.2)
+	elif is_pre_berth:
+		desired_spd = clampf(d_goal * 0.35, 2.2, 8.5)
+	else:
+		desired_spd = clampf(d_goal * 0.45, 2.5, 14.2)
+	if abs_yaw_err > 1.05:
+		desired_spd = minf(desired_spd, 1.8)
+	elif abs_yaw_err > 0.8:
 		desired_spd *= 0.45
 
 	var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
 	var right2 := Vector2(cos(_yaw), -sin(_yaw))
 	if _hydro != null:
 		var ap_steer := _hydro.compute_pd_rudder(yaw_err, 1.55, 0.80)
-		var spd_ratio := desired_spd / maxf(_hydro.max_fwd_mps, 1.0)
-		var spd_err := desired_spd - _hydro.surge_mps
-		var ap_throttle := clampf(spd_ratio * spd_ratio + spd_err * 0.18, -0.45, 0.90)
-		if absf(yaw_err) > 0.65 and desired_spd > 1.5:
-			ap_throttle = maxf(ap_throttle, 0.25)
+		var need_rev_brake := (abs_yaw_err > 1.05 and _hydro.surge_mps > 2.2)
+		var ap_throttle := 0.0
+		if need_rev_brake:
+			ap_throttle = -0.55
+		elif abs_yaw_err > 1.05:
+			ap_throttle = -0.25 if _hydro.surge_mps > 1.6 else 0.08
+		else:
+			var spd_ratio := desired_spd / maxf(_hydro.max_fwd_mps, 1.0)
+			var spd_err := desired_spd - _hydro.surge_mps
+			ap_throttle = clampf(spd_ratio * spd_ratio + spd_err * 0.18, -0.55, 0.90)
+			if abs_yaw_err > 0.65 and desired_spd > 1.5 and _hydro.surge_mps < 3.0:
+				ap_throttle = maxf(ap_throttle, 0.22)
 		_active_throttle = ap_throttle
 		var wave_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y) if _has_ocean_orb_slope else Vector4.ZERO
 		var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur.x, cur.y)) if _has_ocean_calm else 1.0
 		_hydro.step(dt, ap_throttle, ap_steer, fwd2, right2, wave_orb_slope, _head_sea_chop, calm_factor)
-		if _dock_wp_idx >= _dock_route.size() - 1 and d_goal < 14.0:
-			var align_t := 1.0 - smoothstep(2.4, 14.0, d_goal)
-			var hdg_aligned := 1.0 - smoothstep(0.15, 0.55, absf(yaw_err))
+		# Low-speed pivot & braking turn assist so CQ-01 never carves an 18.5 m arc into Pier 1
+		if abs_yaw_err > 1.05:
+			var pivot_r := clampf(yaw_err * 1.55, -1.20, 1.20)
+			_hydro.yaw_rate = move_toward(_hydro.yaw_rate, pivot_r, 3.2 * dt)
+			_hydro.sway_mps *= exp(-3.5 * dt)
+			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
+		elif absf(_hydro.surge_mps) < 4.5 and (on_final_leg or is_pre_berth):
+			var pivot_blend := clampf(1.0 - absf(_hydro.surge_mps) / 4.5, 0.0, 1.0)
+			var assist_r := clampf(yaw_err * 1.25, -0.90, 0.90)
+			_hydro.yaw_rate = move_toward(_hydro.yaw_rate, assist_r, 2.2 * pivot_blend * dt)
+		if on_final_leg and d_goal < 14.0:
+			var align_t := 1.0 - smoothstep(CQ_BERTH_CAPTURE_R, 14.0, d_goal)
+			var hdg_aligned := 1.0 - smoothstep(0.15, 0.55, abs_yaw_err)
 			_hydro.sway_mps *= exp(-4.0 * align_t * dt)
 			_hydro.damp_lateral_and_yaw(dt, 3.6 * align_t * hdg_aligned)
 			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
@@ -1092,12 +1217,26 @@ func _step_auto_dock(delta: float) -> void:
 		global_position.z = safe_p.y
 	else:
 		_steer_angle = clampf(-yaw_err * 1.4, -1.0, 1.0)
-		_yaw = wrapf(_yaw + clampf(yaw_err, -1.55 * dt, 1.55 * dt), -PI, PI)
-		_speed_mps = move_toward(_speed_mps, desired_spd, 7.8 * dt)
+		_yaw = wrapf(_yaw + clampf(yaw_err, -1.65 * dt, 1.65 * dt), -PI, PI)
+		if abs_yaw_err > 1.05 and _speed_mps > 2.2:
+			_speed_mps = move_toward(_speed_mps, 0.0, 9.0 * dt)
+		else:
+			_speed_mps = move_toward(_speed_mps, desired_spd, 7.8 * dt)
 		var next_p := cur + fwd2 * _speed_mps * dt
 		var safe_p := _resolve_obstacle_avoidance(cur, next_p)
 		global_position.x = safe_p.x
 		global_position.z = safe_p.y
+
+	if _last_obstacle_collided:
+		_dock_wall_hit_frames += 1
+	else:
+		_dock_wall_hit_frames = maxi(0, _dock_wall_hit_frames - 1)
+	if _dock_stall_timer >= 3.0 or _dock_wall_hit_frames > 12:
+		_dock_unstick_timer = 1.8
+		_dock_stall_timer = 0.0
+		_dock_wall_hit_frames = 0
+		_dock_stall_best_dist = INF
+		_dock_stall_wp_idx = -1
 
 
 func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
@@ -1229,6 +1368,7 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 		p = p * (5200.0 / world_r)
 		collided = true
 
+	_last_obstacle_collided = collided or p.distance_squared_to(next_xz) > 0.0002
 	if collided or p.distance_squared_to(next_xz) > 0.002:
 		# Damp forward impact speed & coupled 3-DOF lateral/yaw rates gracefully so sliding feels marine & smooth
 		var move_len := p.distance_to(prev_xz)
@@ -1525,6 +1665,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_is_controlling = true
 	_auto_docking = false
 	_gps_autopilot = false
+	_reset_auto_dock_watchdog()
 	_touch_move = Vector2.ZERO
 	_touch_steer = 0.0
 	_touch_gas_pedal = 0.0
@@ -1545,6 +1686,7 @@ func exit_vehicle() -> Vector3:
 	_is_controlling = false
 	_auto_docking = false
 	_gps_autopilot = false
+	_reset_auto_dock_watchdog()
 	_active_throttle = 0.0
 	_rmb_looking = false
 	GameState.release_mouse_capture()
@@ -1695,6 +1837,32 @@ func is_auto_docking() -> bool:
 	return _auto_docking
 
 
+func is_rth_active() -> bool:
+	return _auto_docking
+
+
+func get_active_route_xz() -> PackedVector2Array:
+	if _auto_docking and not _dock_route.is_empty():
+		var start_d := clampi(_dock_wp_idx, 0, _dock_route.size() - 1)
+		var count_d := _dock_route.size() - start_d
+		if _active_route_cache.size() != count_d:
+			_active_route_cache.resize(count_d)
+		for i in range(count_d):
+			_active_route_cache[i] = _dock_route[start_d + i]
+		return _active_route_cache
+	if _gps_autopilot and not _gps_route.is_empty():
+		var start_g := clampi(_gps_wp_idx, 0, _gps_route.size() - 1)
+		var count_g := _gps_route.size() - start_g
+		if _active_route_cache.size() != count_g:
+			_active_route_cache.resize(count_g)
+		for i in range(count_g):
+			_active_route_cache[i] = _gps_route[start_g + i]
+		return _active_route_cache
+	if not _active_route_cache.is_empty():
+		_active_route_cache.resize(0)
+	return _active_route_cache
+
+
 func get_vessel_telemetry_dict() -> Dictionary:
 	var knots := absf(_speed_mps) * MPS_TO_KNOTS
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
@@ -1755,6 +1923,7 @@ func trigger_action(action_id: String) -> void:
 				_auto_docking = false
 				_moored_idle = true
 				_dock_route.clear()
+				_reset_auto_dock_watchdog()
 				if _hydro != null:
 					_hydro.reset_motion(false)
 				if _curved_wake != null and is_instance_valid(_curved_wake):
@@ -1806,6 +1975,7 @@ func restore_save_state(data: Dictionary = {}) -> void:
 	_gps_target_label = ""
 	_dock_route.clear()
 	_dock_wp_idx = 0
+	_reset_auto_dock_watchdog()
 
 	_touch_move = Vector2.ZERO
 	_touch_steer = 0.0

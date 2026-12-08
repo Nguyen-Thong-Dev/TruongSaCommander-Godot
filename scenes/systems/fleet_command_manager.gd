@@ -113,6 +113,8 @@ var _last_reissue_hq179: float = -10.0
 var _last_reissue_csb8002: float = -10.0
 var _last_reissue_kilo636: float = -10.0
 
+var _rth_detached_ships: Dictionary = {}
+
 # Timers & ROE cooldowns
 var _elapsed_t: float = 0.0
 var _tick_accum: float = 0.0
@@ -166,6 +168,7 @@ func _exit_tree() -> void:
 	_view_wps_csb8002.clear()
 	_view_wps_kilo636.clear()
 	_waypoints_dict.clear()
+	_rth_detached_ships.clear()
 	_state_snapshot.clear()
 	_tmp_target_out.clear()
 
@@ -177,6 +180,12 @@ func _init_preallocated_containers() -> void:
 	_view_wps_hq179.clear()
 	_view_wps_csb8002.clear()
 	_view_wps_kilo636.clear()
+
+	_rth_detached_ships = {
+		SHIP_HQ179: false,
+		SHIP_CSB8002: false,
+		SHIP_KILO636: false,
+	}
 
 	_waypoints_dict = {
 		SHIP_HQ179: _view_wps_hq179,
@@ -252,6 +261,9 @@ func reset_fleet_commands() -> void:
 	_last_reissue_hq179 = -10.0
 	_last_reissue_csb8002 = -10.0
 	_last_reissue_kilo636 = -10.0
+	_rth_detached_ships[SHIP_HQ179] = false
+	_rth_detached_ships[SHIP_CSB8002] = false
+	_rth_detached_ships[SHIP_KILO636] = false
 
 	_elapsed_t = 0.0
 	_tick_accum = 0.0
@@ -294,6 +306,7 @@ func add_ship_waypoint(ship_id: String, world_xz: Vector2, clear_existing: bool 
 		fleet_announcement.emit(full_msg)
 		return false
 
+	_rth_detached_ships[sid] = false
 	var was_empty := q.is_empty()
 	q.append(safe_xz)
 
@@ -313,6 +326,15 @@ func add_ship_waypoint(ship_id: String, world_xz: Vector2, clear_existing: bool 
 	]
 	fleet_announcement.emit(msg)
 	return true
+
+
+func clear_ship_orders(ship_id: String) -> void:
+	var sid := _normalize_ship_id(ship_id)
+	if sid.is_empty():
+		return
+	_rth_detached_ships[sid] = true
+	clear_ship_waypoints(sid)
+	_set_last_sent_xz(sid, Vector2.INF)
 
 
 func clear_ship_waypoints(ship_id: String) -> void:
@@ -391,6 +413,10 @@ func command_formation(formation_id: String, anchor_xz: Vector2 = Vector2.INF) -
 	_form_goal_kilo636 = Vector2.INF
 	_last_sent_xz_csb8002 = Vector2.INF
 	_last_sent_xz_kilo636 = Vector2.INF
+	if fid != FORMATION_NONE:
+		_rth_detached_ships[SHIP_HQ179] = false
+		_rth_detached_ships[SHIP_CSB8002] = false
+		_rth_detached_ships[SHIP_KILO636] = false
 
 	var msg := ""
 	match fid:
@@ -443,6 +469,9 @@ func command_fleet_waypoint(world_xz: Vector2, clear_existing: bool = false) -> 
 	if not world_xz.is_finite():
 		return
 	_resolve_missing_refs()
+	_rth_detached_ships[SHIP_HQ179] = false
+	_rth_detached_ships[SHIP_CSB8002] = false
+	_rth_detached_ships[SHIP_KILO636] = false
 	var safe_xz := _clamp_marine_xz(world_xz)
 
 	if _active_formation == FORMATION_SCREEN_PERIMETER:
@@ -697,6 +726,9 @@ func command_fleet_return_to_harbor() -> String:
 	_last_sent_xz_hq179 = Vector2.INF
 	_last_sent_xz_csb8002 = Vector2.INF
 	_last_sent_xz_kilo636 = Vector2.INF
+	_rth_detached_ships[SHIP_HQ179] = true
+	_rth_detached_ships[SHIP_CSB8002] = true
+	_rth_detached_ships[SHIP_KILO636] = true
 
 	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("command_return_to_harbor"):
 		_hq179.call("command_return_to_harbor")
@@ -788,6 +820,8 @@ func _step_ship_waypoint_queue(ship_id: String, queue: Array[Vector2]) -> bool:
 		return false
 	var ship := _get_ship_node(ship_id)
 	if ship == null or not is_instance_valid(ship) or not (ship is Node3D):
+		return false
+	if bool(_rth_detached_ships.get(ship_id, false)) or (ship.has_method("is_rth_active") and bool(ship.call("is_rth_active"))):
 		return false
 
 	var cur_p := (ship as Node3D).global_position
@@ -941,6 +975,8 @@ func _maybe_reissue_formation_ship(ship_id: String, station_xz: Vector2, leader_
 		return
 	var ship := _get_ship_node(ship_id)
 	if ship == null or not is_instance_valid(ship) or not (ship is Node3D):
+		return
+	if bool(_rth_detached_ships.get(ship_id, false)) or (ship.has_method("is_rth_active") and bool(ship.call("is_rth_active"))):
 		return
 
 	var cur_p := (ship as Node3D).global_position
@@ -1488,11 +1524,13 @@ func _stop_ship_gps_if_idle_and_allowed(ship_id: String) -> void:
 			if ship.has_method("stop_autopilot"):
 				ship.call("stop_autopilot")
 	elif ship_id == SHIP_CSB8002:
-		if bool(ship.get("autopilot_mission")) and str(ship.get("_ap_mode")) == "gps":
+		var csb_ap_v: Variant = ship.get("autopilot_mission")
+		if csb_ap_v is bool and bool(csb_ap_v) and str(ship.get("_ap_mode")) == "gps":
 			if ship.has_method("start_autopilot_patrol"):
 				ship.call("start_autopilot_patrol", "stop")
 	elif ship_id == SHIP_KILO636:
-		if bool(ship.get("autopilot_mission")) and str(ship.get("_ap_route_id")) == "gps":
+		var kilo_ap_v: Variant = ship.get("autopilot_mission")
+		if kilo_ap_v is bool and bool(kilo_ap_v) and str(ship.get("_ap_route_id")) == "gps":
 			if ship.has_method("trigger_action"):
 				ship.call("trigger_action", "gps_auto")
 
@@ -1509,7 +1547,7 @@ func _sync_ship_view_array(ship_id: String, manual_q: Array[Vector2], form_goal:
 		for i: int in range(manual_q.size()):
 			out_view.append(manual_q[i])
 		return
-	if _active_formation != FORMATION_NONE and form_goal.is_finite() and not _is_ship_manually_piloted(ship_id):
+	if _active_formation != FORMATION_NONE and form_goal.is_finite() and not _is_ship_manually_piloted(ship_id) and not bool(_rth_detached_ships.get(ship_id, false)):
 		var cur_xz := _get_ship_xz(ship_id, form_goal)
 		if cur_xz.distance_to(form_goal) > FORMATION_STATION_HOLD_M:
 			out_view.append(form_goal)

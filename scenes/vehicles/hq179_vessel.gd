@@ -61,18 +61,10 @@ const PIER_GANGWAY_RADIUS: float = 6.8
 const PIER_EXIT_POS := Vector3(416.5, 3.05, 65.0)
 const SWIM_BOARDING_MIN_DIST_SQ: float = 36.0
 
-# 4-Stage Parallel Lateral-Thruster RTH Docking Waypoints (0 deg bow sweep near pier!)
-const RTH_SOUTH_BASIN := Vector2(520.0, 240.0)
-const RTH_NORTH_GATE := Vector2(485.0, -90.0)
-const RTH_HOLD_POS := Vector2(472.0, 65.0)
-const RTH_LOOP_SOUTH: Array[Vector2] = [
-	Vector2(560.0, 50.0),
-	Vector2(520.0, -65.0),
-	Vector2(484.0, -35.0),
-]
-const RTH_LOOP_NORTH: Array[Vector2] = [
-	Vector2(484.0, -25.0),
-]
+# 4-Stage Parallel Lateral-Thruster RTH Docking Waypoints (clear offshore staging, 0 deg bow sweep near pier!)
+const RTH_STAGING_POS := Vector2(496.0, 65.0)
+const RTH_NORTH_ENTRY := Vector2(510.0, -140.0)
+const RTH_SOUTH_ENTRY := Vector2(510.0, 235.0)
 
 # 3-Point Hull Collision Stations along forward axis (-Z local = bow): [stern (-58m), midship (0m), bow (+58m)]
 const HULL_COLLISION_STATIONS: PackedFloat32Array = [-58.0, 0.0, 58.0]
@@ -420,6 +412,15 @@ var _rth_stage: int = 0
 var _rth_from_north: bool = false
 var _rth_stage1_step: int = 0
 var _rth_stage1_aligning: bool = false
+var _ap_route_cache: PackedVector2Array = PackedVector2Array()
+var _ap_thruster_active: bool = false
+var _ap_thruster_yaw_err: float = 0.0
+var _ap_thruster_max_rps: float = 0.28
+var _ap_stall_timer: float = 0.0
+var _ap_stall_anchor: Vector2 = Vector2.ZERO
+var _ap_collision_frames: int = 0
+var _ap_unstick_timer: float = 0.0
+var _ap_hit_this_frame: bool = false
 var _patrol_loop: PackedVector2Array = PackedVector2Array([
 	Vector2(560.0, 380.0),
 	Vector2(1060.0, -340.0),
@@ -3285,7 +3286,7 @@ func set_drone_remote_handover(active: bool) -> void:
 # NAVIGATION & AUTOPILOT (GPS, PATROL, PD-DAMPED RETURN TO OUTER FRIGATE PIER)
 # ==============================================================================
 
-func start_gps_autopilot(dest_xz: Vector2, label: String = "") -> void:
+func start_gps_autopilot(dest_xz: Vector2, label: String = "", silent: bool = false) -> void:
 	var from_xz := Vector2(global_position.x, global_position.z)
 	var clamped_dst: Vector2 = dest_xz
 	if OceanPhysics != null and OceanPhysics.has_method("clamp_marine_destination"):
@@ -3295,41 +3296,51 @@ func start_gps_autopilot(dest_xz: Vector2, label: String = "") -> void:
 	else:
 		_ap_waypoints = PackedVector2Array([clamped_dst])
 	_ap_wp_idx = 0
+	_rth_stage = 0
+	_rth_stage1_step = 0
+	_rth_stage1_aligning = false
+	_ap_stall_timer = 0.0
+	_ap_stall_anchor = from_xz
+	_ap_collision_frames = 0
+	_ap_unstick_timer = 0.0
+	_ap_hit_this_frame = false
+	_ap_thruster_active = false
 	_ap_dest_label = label if not label.is_empty() else "(%.0f, %.0f)" % [clamped_dst.x, clamped_dst.y]
 	_ap_speed_frac = 0.86
-	_ap_silent = false
+	_ap_silent = silent
+	var changed: bool = (_autopilot_mode != "gps")
 	_autopilot_mode = "gps"
-	autopilot_status_changed.emit(_autopilot_mode)
-	announcement_requested.emit("[HQ-179] Tự lái GPS -> %s (%d điểm chuyển hướng an toàn)." % [_ap_dest_label, _ap_waypoints.size()])
+	if changed or not silent:
+		autopilot_status_changed.emit(_autopilot_mode)
+	if not silent:
+		announcement_requested.emit("[HQ-179] Tự lái GPS -> %s (%d điểm chuyển hướng an toàn)." % [_ap_dest_label, _ap_waypoints.size()])
 
 
-func command_goto_world_xz(target_xz: Vector2, speed_frac: float = 0.85) -> void:
-	if _is_controlled:
-		return
-	var from_xz := Vector2(global_position.x, global_position.z)
+func command_goto_world_xz(target_xz: Vector2, speed_frac: float = 0.85, label: String = "") -> void:
 	var clamped_dst: Vector2 = target_xz
 	if OceanPhysics != null and OceanPhysics.has_method("clamp_marine_destination"):
 		clamped_dst = OceanPhysics.clamp_marine_destination(target_xz, false)
-	_ap_speed_frac = clampf(speed_frac, 0.25, 0.92)
+	var eff_speed: float = clampf(speed_frac, 0.25, 0.92)
 	if _autopilot_mode == "gps" and not _ap_waypoints.is_empty() and _ap_wp_idx < _ap_waypoints.size():
 		var cur_end: Vector2 = _ap_waypoints[_ap_waypoints.size() - 1]
 		if cur_end.distance_to(clamped_dst) < 28.0:
+			_ap_speed_frac = eff_speed
 			return
-	if OceanPhysics != null and OceanPhysics.has_method("build_safe_marine_route"):
-		_ap_waypoints = OceanPhysics.build_safe_marine_route(from_xz, clamped_dst, false)
-	else:
-		_ap_waypoints = PackedVector2Array([clamped_dst])
-	_ap_wp_idx = 0
-	_ap_dest_label = "(%.0f, %.0f)" % [clamped_dst.x, clamped_dst.y]
-	_ap_silent = true
-	var changed: bool = (_autopilot_mode != "gps")
-	_autopilot_mode = "gps"
-	if changed:
-		autopilot_status_changed.emit(_autopilot_mode)
+	start_gps_autopilot(clamped_dst, label, not _is_controlled)
+	_ap_speed_frac = eff_speed
 
 
 func start_autopilot_patrol() -> void:
 	_autopilot_mode = "patrol"
+	_rth_stage = 0
+	_rth_stage1_step = 0
+	_rth_stage1_aligning = false
+	_ap_stall_timer = 0.0
+	_ap_stall_anchor = Vector2(global_position.x, global_position.z)
+	_ap_collision_frames = 0
+	_ap_unstick_timer = 0.0
+	_ap_hit_this_frame = false
+	_ap_thruster_active = false
 	# Pick nearest upcoming patrol point
 	var cur := Vector2(global_position.x, global_position.z)
 	var best_i: int = 0
@@ -3344,16 +3355,43 @@ func start_autopilot_patrol() -> void:
 	announcement_requested.emit("[HQ-179] Kích hoạt Tự Lái Tuần Tra Biển Đông quanh quần đảo Trường Sa!")
 
 
-func command_return_to_harbor() -> void:
+static func _calc_route_length(start_xz: Vector2, pts: Array[Vector2]) -> float:
+	var total: float = 0.0
+	var prev: Vector2 = start_xz
+	for p: Vector2 in pts:
+		total += prev.distance_to(p)
+		prev = p
+	return total
+
+
+func command_return_to_harbor(toggle_cancel: bool = false) -> void:
+	if toggle_cancel and _autopilot_mode == "rth":
+		stop_autopilot()
+		announcement_requested.emit("[HQ-179] Đã hủy hành trình về cảng, chuyển về Lái Tay (CODAG).")
+		return
+
+	var tree := get_tree()
+	if tree != null:
+		var fleet_mgr := tree.get_first_node_in_group("fleet_command_manager")
+		if fleet_mgr != null and fleet_mgr.has_method("clear_ship_orders"):
+			fleet_mgr.call("clear_ship_orders", "hq179")
+
 	var from_xz := Vector2(global_position.x, global_position.z)
 	_rth_stage1_step = 0
 	_rth_stage1_aligning = false
-	# If already parallel in the lateral-slide corridor east of berth (facing South, 0 deg sweep!), enter Stage 2 directly
+	_ap_stall_timer = 0.0
+	_ap_stall_anchor = from_xz
+	_ap_collision_frames = 0
+	_ap_unstick_timer = 0.0
+	_ap_hit_this_frame = false
+	_ap_thruster_active = false
+
+	# Already parallel in the lateral-slide corridor east of berth (facing South, 0 deg sweep!) -> enter Stage 2 directly
 	if (
 		from_xz.x >= HOME_BERTH_POS.x - 0.5
-		and from_xz.x <= 495.0
+		and from_xz.x <= 502.0
 		and absf(from_xz.y - HOME_BERTH_POS.z) <= 20.0
-		and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.22
+		and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.16
 	):
 		_ap_waypoints = PackedVector2Array()
 		_ap_wp_idx = 0
@@ -3363,16 +3401,48 @@ func command_return_to_harbor() -> void:
 		_rudder_cmd = 0.0
 		if _hydro != null:
 			_hydro.reset_motion(false)
+	elif from_xz.x < 415.0 and from_xz.x >= 18.0 and from_xz.y >= -115.0 and from_xz.y < -12.0:
+		# Escaping North CQ Cove -> exit East around Outer Frigate Pier to RTH_NORTH_ENTRY
+		_ap_waypoints = PackedVector2Array([Vector2(510.0, -52.0), RTH_NORTH_ENTRY])
+		_ap_wp_idx = 0
+		_rth_from_north = true
+		_rth_stage = 0
+	elif from_xz.x >= 428.0 and from_xz.y >= -150.0 and from_xz.y <= 250.0:
+		# Already inside the deep-water corridor east of HQ-179 pier -> skip Stage 0 open-sea routing!
+		var stage1_wps := PackedVector2Array()
+		if from_xz.x < 486.0:
+			var sep_pt := Vector2(496.0, clampf(from_xz.y, -40.0, 150.0))
+			if sep_pt.distance_to(RTH_STAGING_POS) > 18.0:
+				stage1_wps.append(sep_pt)
+		stage1_wps.append(RTH_STAGING_POS)
+		_ap_waypoints = stage1_wps
+		_ap_wp_idx = 0
+		_rth_from_north = (from_xz.y < 0.0)
+		_rth_stage = 1
 	else:
-		# Stage 0: Route to wide offshore turning basin (520, 240) or North gate (485, -90) when coming from the North
-		_rth_from_north = (from_xz.y < 10.0)
-		var approach_pt: Vector2 = RTH_NORTH_GATE if _rth_from_north else RTH_SOUTH_BASIN
+		# Open sea: pick North vs South entry by actual route length (never blind from_xz.y < 10.0!)
+		var route_south: Array[Vector2] = []
+		var route_north: Array[Vector2] = []
 		if OceanPhysics != null and OceanPhysics.has_method("build_safe_marine_route"):
-			_ap_waypoints = OceanPhysics.build_safe_marine_route(from_xz, approach_pt, false)
-		else:
-			_ap_waypoints = PackedVector2Array([approach_pt])
+			route_south = OceanPhysics.build_safe_marine_route(from_xz, RTH_SOUTH_ENTRY, false)
+			route_north = OceanPhysics.build_safe_marine_route(from_xz, RTH_NORTH_ENTRY, false)
+		if route_south.is_empty():
+			route_south = [RTH_SOUTH_ENTRY]
+		if route_north.is_empty():
+			route_north = [RTH_NORTH_ENTRY]
+		var len_south: float = _calc_route_length(from_xz, route_south) + RTH_SOUTH_ENTRY.distance_to(RTH_STAGING_POS)
+		var north_mid := Vector2(496.0, -40.0)
+		var len_north: float = _calc_route_length(from_xz, route_north) + RTH_NORTH_ENTRY.distance_to(north_mid) + north_mid.distance_to(RTH_STAGING_POS)
+		var prefer_north_zone: bool = (from_xz.x >= 320.0 and from_xz.y < -40.0) or (from_xz.y < -380.0)
+		_rth_from_north = prefer_north_zone and (len_north <= len_south + 35.0)
+		var chosen_route: Array[Vector2] = route_north if _rth_from_north else route_south
+		var packed := PackedVector2Array()
+		for wp: Vector2 in chosen_route:
+			packed.append(wp)
+		_ap_waypoints = packed
 		_ap_wp_idx = 0
 		_rth_stage = 0
+
 	_autopilot_mode = "rth"
 	_ap_dest_label = "Cầu Cảng Kỳ Hạm HQ-179"
 	autopilot_status_changed.emit(_autopilot_mode)
@@ -3388,6 +3458,11 @@ func stop_autopilot() -> void:
 	_rth_stage = 0
 	_rth_stage1_step = 0
 	_rth_stage1_aligning = false
+	_ap_thruster_active = false
+	_ap_stall_timer = 0.0
+	_ap_collision_frames = 0
+	_ap_unstick_timer = 0.0
+	_ap_hit_this_frame = false
 	autopilot_status_changed.emit(_autopilot_mode)
 
 
@@ -3401,6 +3476,47 @@ func toggle_autopilot_patrol() -> void:
 
 func is_autopilot_active() -> bool:
 	return _autopilot_mode != "manual"
+
+
+func is_rth_active() -> bool:
+	return _autopilot_mode == "rth"
+
+
+func get_active_route_xz() -> PackedVector2Array:
+	_ap_route_cache.clear()
+	if _autopilot_mode == "manual":
+		return _ap_route_cache
+	if _autopilot_mode == "gps":
+		for i: int in range(_ap_wp_idx, _ap_waypoints.size()):
+			_ap_route_cache.append(_ap_waypoints[i])
+		return _ap_route_cache
+	if _autopilot_mode == "patrol":
+		var n: int = _patrol_loop.size()
+		for k: int in range(n):
+			_ap_route_cache.append(_patrol_loop[(_patrol_idx + k) % n])
+		return _ap_route_cache
+	if _autopilot_mode == "rth":
+		var berth_xz := Vector2(HOME_BERTH_POS.x, HOME_BERTH_POS.z)
+		if _rth_stage == 0:
+			for i: int in range(_ap_wp_idx, _ap_waypoints.size()):
+				_ap_route_cache.append(_ap_waypoints[i])
+			if _rth_from_north:
+				_ap_route_cache.append(Vector2(496.0, -40.0))
+			_ap_route_cache.append(RTH_STAGING_POS)
+			_ap_route_cache.append(berth_xz)
+		elif _rth_stage == 1:
+			if not _rth_stage1_aligning:
+				for i: int in range(_ap_wp_idx, _ap_waypoints.size()):
+					_ap_route_cache.append(_ap_waypoints[i])
+				if _ap_route_cache.is_empty() or _ap_route_cache[_ap_route_cache.size() - 1].distance_to(RTH_STAGING_POS) > 2.0:
+					_ap_route_cache.append(RTH_STAGING_POS)
+			else:
+				_ap_route_cache.append(RTH_STAGING_POS)
+			_ap_route_cache.append(berth_xz)
+		else:
+			_ap_route_cache.append(berth_xz)
+		return _ap_route_cache
+	return _ap_route_cache
 
 
 func get_autopilot_mode() -> String:
@@ -4444,6 +4560,11 @@ func _physics_process(delta: float) -> void:
 			wave_orb_slope = OceanPhysics.sample_wave_orbital_and_slope(global_position.x, global_position.z)
 			calm_factor = OceanPhysics.get_ocean_calm_factor(global_position.x, global_position.z)
 		_hydro.step(dt, _eot_norm, _rudder_cmd, fwd_xz, right_xz, wave_orb_slope, _bow_slam_factor, calm_factor)
+		if _autopilot_mode != "manual" and _ap_thruster_active:
+			_hydro.apply_harbor_thruster_assist(_ap_thruster_yaw_err, dt, _ap_thruster_max_rps, 5.5)
+			if absf(_ap_thruster_yaw_err) > 0.70 and absf(_hydro.surge_mps) < 4.5:
+				_hydro.sway_mps *= exp(-2.4 * dt)
+				_hydro.world_vel_xz = fwd_xz * _hydro.surge_mps + right_xz * _hydro.sway_mps
 		_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
 		var next_x: float = global_position.x + _hydro.world_vel_xz.x * dt
 		var next_z: float = global_position.z + _hydro.world_vel_xz.y * dt
@@ -4452,12 +4573,13 @@ func _physics_process(delta: float) -> void:
 		var pushed: Vector2 = _clamp_and_resolve_obstacles(Vector2(next_x, next_z), dt)
 		global_position = Vector3(pushed.x, 0.0, pushed.y)
 	else:
-		# Do NOT bypass 3-point obstacle resolution before |angle_diff| < 0.10 AND cur.x >= 472.0 (or aligned Stage 2/3!)
+		_ap_hit_this_frame = false
+		# Suppress artificial pier push-back while parallel in corridor X >= 432.5, |yaw - PI| < 0.08 or open-water pivot X >= 492.0
 		var rth_yaw_err: float = absf(angle_difference(_yaw, HOME_BERTH_YAW))
 		var rth_bypass_obs: bool = (
 			_rth_stage >= 3
-			or (_rth_stage == 2 and rth_yaw_err < 0.06)
-			or (_rth_stage == 1 and rth_yaw_err < 0.10 and global_position.x >= 472.0)
+			or (_rth_stage == 2 and rth_yaw_err < 0.08 and global_position.x >= 432.5)
+			or (_rth_stage == 1 and _rth_stage1_aligning and global_position.x >= 492.0)
 		)
 		if not rth_bypass_obs:
 			var rth_pushed: Vector2 = _clamp_and_resolve_obstacles(Vector2(global_position.x, global_position.z), dt)
@@ -6160,74 +6282,152 @@ func _handle_fuel_check_interact() -> void:
 
 func _step_autopilot(dt: float) -> void:
 	var cur := Vector2(global_position.x, global_position.z)
+	_ap_thruster_active = false
+	_ap_thruster_max_rps = 0.28
+
+	# Universal Anti-Stall Watchdog (active during transit legs; excluded from Stage 1B thruster align & Stage 2/3 berth slide)
+	var is_transit_leg: bool = not (_autopilot_mode == "rth" and (_rth_stage >= 2 or (_rth_stage == 1 and _rth_stage1_aligning)))
+	if is_transit_leg:
+		if _ap_unstick_timer > 0.0:
+			_ap_unstick_timer -= dt
+			var fwd_u := Vector2(-sin(_yaw), -cos(_yaw))
+			var near_pier_zone: bool = cur.x >= 340.0 and cur.x <= 520.0 and cur.y >= -80.0 and cur.y <= 220.0
+			var esc_yaw: float = -PI * 0.5
+			if not near_pier_zone and _ap_wp_idx < _ap_waypoints.size():
+				var to_esc: Vector2 = _ap_waypoints[_ap_wp_idx] - cur
+				if to_esc.length_squared() > 1.0:
+					esc_yaw = atan2(-to_esc.x, -to_esc.y)
+			# Reverse -0.65 unless bow already points East (+X) away from pier while stern brushed pier
+			_eot_norm = 0.40 if (near_pier_zone and fwd_u.x > 0.35 and cur.x < 465.0) else -0.65
+			var esc_yaw_err: float = angle_difference(_yaw, esc_yaw)
+			if _hydro != null:
+				_rudder_cmd = _hydro.compute_pd_rudder(esc_yaw_err, 1.40, 1.80)
+			else:
+				_rudder_cmd = clampf(-esc_yaw_err, -1.0, 1.0)
+			_ap_thruster_active = true
+			_ap_thruster_yaw_err = esc_yaw_err
+			_ap_thruster_max_rps = 0.32
+			if _ap_unstick_timer <= 0.0:
+				_ap_stall_timer = 0.0
+				_ap_collision_frames = 0
+				_ap_stall_anchor = cur
+			return
+
+		if _ap_hit_this_frame:
+			_ap_collision_frames += 1
+		else:
+			_ap_collision_frames = maxi(0, _ap_collision_frames - 2)
+
+		var yaw_rate_abs: float = absf(_hydro.yaw_rate) if _hydro != null else 0.0
+		if cur.distance_to(_ap_stall_anchor) > 4.5:
+			_ap_stall_anchor = cur
+			_ap_stall_timer = 0.0
+		elif yaw_rate_abs < 0.09 or _ap_hit_this_frame:
+			_ap_stall_timer += dt
+
+		if _ap_stall_timer > 3.5 or (_ap_collision_frames > 15 and cur.distance_to(_ap_stall_anchor) < 4.0):
+			_ap_unstick_timer = 2.6
+			_ap_stall_timer = 0.0
+			_ap_collision_frames = 0
+			return
 
 	if _autopilot_mode == "rth":
 		if _rth_stage == 0:
-			# Stage 0: Route safely to wide offshore turning basin (520, 240) or North gate (485, -90)
-			if _ap_wp_idx < _ap_waypoints.size():
+			# Stage 0: Open-sea safe route to RTH_SOUTH_ENTRY (510, 235) or RTH_NORTH_ENTRY (510, -140)
+			while _ap_wp_idx < _ap_waypoints.size():
 				var wp: Vector2 = _ap_waypoints[_ap_wp_idx]
-				if cur.distance_to(wp) < 42.0:
+				var is_entry_gate: bool = (_ap_wp_idx == _ap_waypoints.size() - 1)
+				var reach_r: float = 55.0 if is_entry_gate else 72.0
+				if cur.distance_to(wp) < reach_r:
 					_ap_wp_idx += 1
 				else:
-					_steer_toward_point(wp, 0.72, 0.35)
+					var brake_d: float = 95.0 if is_entry_gate else 75.0
+					_steer_toward_point(wp, dt, 1.0, 0.08, brake_d, true)
 					return
 			_rth_stage = 1
 			_rth_stage1_step = 0
 			_rth_stage1_aligning = false
+			if _rth_from_north:
+				_ap_waypoints = PackedVector2Array([Vector2(496.0, -40.0), RTH_STAGING_POS])
+			else:
+				_ap_waypoints = PackedVector2Array([RTH_STAGING_POS])
+			_ap_wp_idx = 0
 			return
 		elif _rth_stage == 1:
-			# Stage 1: Loop offshore at X >= 482 to pre-align heading yaw = PI at parallel holding point (472.0, 65.0)
-			var loop_arr: Array[Vector2] = RTH_LOOP_NORTH if _rth_from_north else RTH_LOOP_SOUTH
-			if _rth_stage1_step < loop_arr.size():
-				var lwp: Vector2 = loop_arr[_rth_stage1_step]
-				if cur.distance_to(lwp) < 34.0:
-					_rth_stage1_step += 1
-				else:
-					_steer_toward_point(lwp, 0.58, 0.28)
-					return
+			# North CQ Cove drift guard: escape East cleanly around Outer Frigate Pier before re-approaching!
+			if cur.x < 415.0 and cur.y < -12.0:
+				_ap_waypoints = PackedVector2Array([Vector2(510.0, -52.0), RTH_NORTH_ENTRY])
+				_ap_wp_idx = 0
+				_rth_from_north = true
+				_rth_stage = 0
+				_rth_stage1_aligning = false
+				return
+
 			if not _rth_stage1_aligning:
-				var d_hold: float = cur.distance_to(RTH_HOLD_POS)
-				if d_hold <= 18.0 or (cur.y >= 55.0 and cur.x >= 460.0):
+				var d_stage: float = cur.distance_to(RTH_STAGING_POS)
+				if d_stage <= 28.0 or (cur.x >= 478.0 and cur.x <= 525.0 and absf(cur.y - RTH_STAGING_POS.y) <= 22.0):
 					_rth_stage1_aligning = true
-					_eot_norm = 0.0
-					_rudder_cmd = 0.0
-					if _hydro != null:
-						_hydro.reset_motion(false)
+					_ap_stall_timer = 0.0
+					_ap_collision_frames = 0
 				else:
-					var hold_eot: float = clampf(d_hold / 95.0, 0.16, 0.44)
-					_steer_toward_point(RTH_HOLD_POS, hold_eot, 0.14)
+					var wp_s1: Vector2 = RTH_STAGING_POS
+					if _ap_wp_idx < _ap_waypoints.size():
+						wp_s1 = _ap_waypoints[_ap_wp_idx]
+						if _ap_wp_idx < _ap_waypoints.size() - 1:
+							if cur.distance_to(wp_s1) < 34.0 or (cur.x >= 488.0 and absf(cur.y - wp_s1.y) < 38.0):
+								_ap_wp_idx += 1
+								wp_s1 = _ap_waypoints[mini(_ap_wp_idx, _ap_waypoints.size() - 1)]
+					# Forbid crossing west X < 488.0 before aligned South at RTH_STAGING_POS!
+					var aim_s1: Vector2 = wp_s1
+					if wp_s1.distance_to(RTH_STAGING_POS) < 2.0 and cur.x < 488.0 and absf(cur.y - RTH_STAGING_POS.y) > 25.0:
+						aim_s1 = Vector2(496.0, lerpf(cur.y, RTH_STAGING_POS.y, 0.55))
+					_steer_toward_point(aim_s1, dt, 0.88, 0.08, 95.0, true)
 					return
-			# Offshore pre-alignment station-keeping: ONLY rotate _yaw toward PI once hull is clear outside X >= 492.0!
-			_eot_norm = 0.0
-			_rudder_cmd = 0.0
+
+			# Stage 1B (Open-Water Thruster Align): brake surge -> 0, hold near (496, 65) at X >= 492, pivot yaw -> PI (< 0.04 rad)
+			var spd_rem: float = 0.0
 			if _hydro != null:
-				_hydro.reset_motion(false)
+				_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 5.2 * dt)
+				_hydro.sway_mps = move_toward(_hydro.sway_mps, 0.0, 5.2 * dt)
+				spd_rem = _hydro.surge_mps
+			_eot_norm = clampf(-spd_rem * 0.35, -0.65, 0.0) if spd_rem > 0.25 else 0.0
+			_rudder_cmd = 0.0
 			var yaw_diff: float = angle_difference(_yaw, HOME_BERTH_YAW)
-			var needs_yaw_align: bool = absf(yaw_diff) >= 0.025
-			var hold_target_x: float = maxf(cur.x, 492.0) if needs_yaw_align else RTH_HOLD_POS.x
-			var step_x: float = move_toward(cur.x, hold_target_x, 4.50 * dt)
-			var step_z: float = move_toward(cur.y, RTH_HOLD_POS.y, 4.50 * dt)
+			var target_x: float = clampf(cur.x, 492.5, RTH_STAGING_POS.x)
+			var step_x: float = move_toward(cur.x, target_x, 5.0 * dt)
+			var step_z: float = move_toward(cur.y, RTH_STAGING_POS.y, 5.0 * dt)
 			global_position = Vector3(step_x, 0.0, step_z)
-			if needs_yaw_align and cur.x >= 492.0:
-				var yaw_step: float = clampf(yaw_diff, -0.62 * dt, 0.62 * dt)
-				_yaw = wrapf(_yaw + yaw_step, -PI, PI)
-			if Vector2(step_x, step_z).distance_to(RTH_HOLD_POS) < 1.2 and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.025:
+			if step_x >= 492.0:
+				if _hydro != null:
+					_hydro.apply_harbor_thruster_assist(yaw_diff, dt, 0.62, 5.5)
+					var yaw_step: float = _hydro.yaw_rate * dt
+					if absf(yaw_step) >= absf(yaw_diff):
+						_yaw = HOME_BERTH_YAW
+						_hydro.yaw_rate = 0.0
+					else:
+						_yaw = wrapf(_yaw + yaw_step, -PI, PI)
+				else:
+					_yaw = wrapf(_yaw + clampf(yaw_diff, -0.62 * dt, 0.62 * dt), -PI, PI)
+			if absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.04 and absf(spd_rem) < 0.35 and step_x >= 492.0 and absf(step_z - RTH_STAGING_POS.y) < 6.0:
 				_rth_stage1_aligning = false
 				_rth_stage = 2
+				if _hydro != null:
+					_hydro.reset_motion(false)
 			return
 		elif _rth_stage == 2:
-			# Stage 2: Smooth parallel lateral-thruster slide along X -> 433.0, Z -> 65.0 with smooth yaw convergence (zero snap!)
+			# Stage 2: Smooth parallel lateral-thruster side-slide X: 496 -> 433, Z -> 65 (~3.2 m/s avg, ease-out in last 12m)
 			_eot_norm = 0.0
 			_rudder_cmd = 0.0
 			if _hydro != null:
 				_hydro.reset_motion(false)
 			var rem_x: float = absf(cur.x - HOME_BERTH_POS.x)
-			var lat_spd: float = clampf(rem_x * 0.24, 0.90, 3.80)
+			var ease_t: float = clampf(rem_x / 12.0, 0.0, 1.0)
+			var lat_spd: float = lerpf(0.90, 3.55, ease_t)
 			var next_x: float = move_toward(cur.x, HOME_BERTH_POS.x, lat_spd * dt)
-			var next_z: float = move_toward(cur.y, HOME_BERTH_POS.z, 2.40 * dt)
-			_yaw = lerp_angle(_yaw, HOME_BERTH_YAW, minf(dt * 1.4, 1.0))
+			var next_z: float = move_toward(cur.y, HOME_BERTH_POS.z, 2.60 * dt)
+			_yaw = lerp_angle(_yaw, HOME_BERTH_YAW, minf(dt * 2.4, 1.0))
 			global_position = Vector3(next_x, 0.0, next_z)
-			if absf(next_x - HOME_BERTH_POS.x) < 0.35 and absf(next_z - HOME_BERTH_POS.z) < 0.35 and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.025:
+			if Vector2(next_x, next_z).distance_to(Vector2(HOME_BERTH_POS.x, HOME_BERTH_POS.z)) < 1.0 and absf(angle_difference(_yaw, HOME_BERTH_YAW)) < 0.04:
 				_rth_stage = 3
 			return
 		else:
@@ -6239,6 +6439,7 @@ func _step_autopilot(dt: float) -> void:
 			_rudder_cmd = 0.0
 			if _hydro != null:
 				_hydro.reset_motion(false)
+			_is_moored_at_berth = true
 			stop_autopilot()
 			reload_all_weapons(true)
 			_update_boarding_attachments()
@@ -6259,35 +6460,55 @@ func _step_autopilot(dt: float) -> void:
 		var is_last: bool = (_ap_wp_idx == _ap_waypoints.size() - 1)
 		var dist: float = cur.distance_to(wp)
 		var bow_xz: Vector2 = cur + Vector2(-sin(_yaw), -cos(_yaw)) * 58.0
-		if dist < (38.0 if is_last else 52.0) or (is_last and bow_xz.distance_to(wp) < 38.0):
+		if dist < (38.0 if is_last else 68.0) or (is_last and bow_xz.distance_to(wp) < 38.0):
 			_ap_wp_idx += 1
 			return
-		var cruise: float = clampf(dist / 220.0, 0.25, _ap_speed_frac) if is_last else _ap_speed_frac
-		_steer_toward_point(wp, cruise, 0.30)
+		var brake_d: float = 115.0 if is_last else 90.0
+		_steer_toward_point(wp, dt, _ap_speed_frac, 0.08, brake_d, true)
 
 	elif _autopilot_mode == "patrol":
 		var wp: Vector2 = _patrol_loop[_patrol_idx]
-		if cur.distance_to(wp) < 68.0:
+		if cur.distance_to(wp) < 72.0:
 			_patrol_idx = (_patrol_idx + 1) % _patrol_loop.size()
 			wp = _patrol_loop[_patrol_idx]
-		_steer_toward_point(wp, 0.62, 0.35)
+		_steer_toward_point(wp, dt, 0.68, 0.08, 110.0, true)
 
 
-func _steer_toward_point(target_xz: Vector2, cruise_eot: float, min_eot: float) -> void:
+func _steer_toward_point(
+	target_xz: Vector2,
+	dt: float,
+	max_thr: float,
+	min_crawl_thr: float = 0.08,
+	brake_dist_m: float = 110.0,
+	use_thruster: bool = true
+) -> void:
 	var cur := Vector2(global_position.x, global_position.z)
 	var to_t: Vector2 = target_xz - cur
-	if to_t.length_squared() < 1.0:
+	var dist_m: float = to_t.length()
+	if dist_m < 1.0:
 		_eot_norm = 0.0
 		_rudder_cmd = 0.0
+		_ap_thruster_active = false
 		return
 	var desired_yaw: float = atan2(-to_t.x, -to_t.y)
 	var yaw_err: float = angle_difference(_yaw, desired_yaw)
+	var abs_yaw_err: float = absf(yaw_err)
 	if _hydro != null:
 		_rudder_cmd = _hydro.compute_pd_rudder(yaw_err, 1.55, 2.15)
+		_eot_norm = _hydro.compute_approach_throttle(dist_m, abs_yaw_err, max_thr, min_crawl_thr, brake_dist_m)
+		if use_thruster and (abs_yaw_err > 0.35 or dist_m < 95.0):
+			_ap_thruster_active = true
+			_ap_thruster_yaw_err = yaw_err
+			_ap_thruster_max_rps = 0.28
+		else:
+			_ap_thruster_active = false
 	else:
 		_rudder_cmd = clampf(-yaw_err / 0.65, -1.0, 1.0)
-	var turn_slow: float = clampf(1.0 - absf(yaw_err) / PI, 0.35, 1.0)
-	_eot_norm = clampf(cruise_eot * turn_slow, min_eot, 0.92)
+		var turn_slow: float = clampf(1.0 - abs_yaw_err / PI, 0.20, 1.0)
+		_eot_norm = clampf(max_thr * turn_slow, min_crawl_thr, max_thr)
+		_ap_thruster_active = false
+	if dt <= 0.0:
+		return
 
 
 func _step_xo_temp_hold(dt: float) -> void:
@@ -6497,8 +6718,10 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2, dt: float = 0.0167) -> Vector
 			if p.distance_squared_to(before_p) > 0.0001:
 				hit_any = true
 
+	_ap_hit_this_frame = hit_any
 	if hit_any and _hydro != null:
 		var damp_f: float = exp(-maxf(dt, 0.001) * 2.5)
+		var thruster_turning: bool = (_autopilot_mode != "manual") and (_ap_thruster_active or _ap_unstick_timer > 0.0)
 		var push_vec: Vector2 = p - pre_obs_p
 		var push_len_sq: float = push_vec.length_squared()
 		if push_len_sq > 0.000001:
@@ -6510,9 +6733,11 @@ func _clamp_and_resolve_obstacles(pos_xz: Vector2, dt: float = 0.0167) -> Vector
 			var fwd_dot_n: float = fwd_xz.dot(push_n)
 			if absf(fwd_dot_n) > 0.35 and (_hydro.surge_mps * fwd_dot_n) < 0.0:
 				_hydro.surge_mps *= damp_f
-			_hydro.yaw_rate *= damp_f
+			# Do NOT damp yaw_rate while thruster/unstick is actively rotating the ship away from the pier!
+			if not thruster_turning:
+				_hydro.yaw_rate *= damp_f
 			_hydro.world_vel_xz = fwd_xz * _hydro.surge_mps + right_xz * _hydro.sway_mps
-		else:
+		elif not thruster_turning:
 			_hydro.yaw_rate *= damp_f
 	return p
 

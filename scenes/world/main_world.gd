@@ -289,6 +289,19 @@ var _modal_saved_sub_hud: bool = false
 var _modal_saved_csb_hud: bool = false
 var _modal_saved_hq179_hud: bool = false
 var _returning_to_main_menu: bool = false
+var _tablet_pos_sync_accum: float = 0.0
+var _suppress_gps_changed_hook: bool = false
+var _active_vessel_info_cache: Dictionary = {
+	"id": "foot",
+	"name": "Thủ Trưởng Quốc Thông",
+	"draft_m": 0.0,
+	"max_knots": 3.5,
+	"knots": 0.0,
+	"yaw": 0.0,
+	"pos": Vector3.ZERO,
+	"can_gps_sail": false,
+	"can_rth": false,
+}
 
 
 func _ready() -> void:
@@ -435,6 +448,11 @@ func _exit_tree() -> void:
 			_tablet.exercise_camera_toggle_requested.disconnect(_on_tablet_exercise_camera_toggle_requested)
 		if _tablet.has_signal("oil_scada_requested") and _tablet.is_connected("oil_scada_requested", _on_tablet_oil_scada_requested):
 			_tablet.disconnect("oil_scada_requested", _on_tablet_oil_scada_requested)
+		if _tablet.has_signal("sail_to_gps_requested") and _tablet.is_connected("sail_to_gps_requested", _on_tablet_sail_to_gps_requested):
+			_tablet.disconnect("sail_to_gps_requested", _on_tablet_sail_to_gps_requested)
+		if _tablet.has_signal("ship_action_requested") and _tablet.is_connected("ship_action_requested", _on_tablet_ship_action_requested):
+			_tablet.disconnect("ship_action_requested", _on_tablet_ship_action_requested)
+	_active_vessel_info_cache.clear()
 	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
 		if _fleet_cmd_mgr.fleet_announcement.is_connected(_on_fleet_command_announced):
 			_fleet_cmd_mgr.fleet_announcement.disconnect(_on_fleet_command_announced)
@@ -760,6 +778,8 @@ func _register_command_manager() -> void:
 	IslandCommandManager.register_c295_aircraft(_c295_transport, _c295_aewc)
 	if IslandCommandManager.has_method("register_hq179_vessel"):
 		IslandCommandManager.register_hq179_vessel(_hq179, _hq179_boat)
+	if IslandCommandManager.has_method("register_auxiliary_units"):
+		IslandCommandManager.call("register_auxiliary_units", _cq_boat, _csb_rhib_cano, _airfield_uav)
 	if _fleet_cmd_mgr != null and IslandCommandManager.has_method("register_fleet_command_manager"):
 		IslandCommandManager.register_fleet_command_manager(_fleet_cmd_mgr)
 	if not IslandCommandManager.command_announced.is_connected(_on_command_announced):
@@ -2512,10 +2532,11 @@ func _process(delta: float) -> void:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
 	elif not GameState.cinematic_playing and _active_vehicle != null:
+		# Keep player world position live while controlling ANY vehicle so ECDIS chart & HUD never stick to stale pier coords!
+		if _player != null and is_instance_valid(_player) and is_instance_valid(_active_vehicle) and _active_vehicle is Node3D and _active_vehicle != _helicopter:
+			_player.global_position = (_active_vehicle as Node3D).global_position
 		# Keep player position & Chauffeur HUD telemetry live while Orderly / Coxswain drives Thủ Trưởng!
 		if _is_active_vehicle_in_chauffeur_mode():
-			if _player != null and is_instance_valid(_player) and _active_vehicle is Node3D:
-				_player.global_position = (_active_vehicle as Node3D).global_position
 			_chauffeur_status_accum += delta
 			if _chauffeur_status_accum >= 0.15:
 				_chauffeur_status_accum = 0.0
@@ -2559,6 +2580,12 @@ func _process(delta: float) -> void:
 				IslandCommandManager.complete_civic_task("explore_abyss_wreck")
 				if IslandLifeEvents != null:
 					IslandLifeEvents.unlock_diary("d27")
+
+	if _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open():
+		_tablet_pos_sync_accum += delta
+		if _tablet_pos_sync_accum >= 0.10:
+			_tablet_pos_sync_accum = 0.0
+			_push_live_player_pos_to_tablet()
 
 
 func _connect_ui_and_player() -> void:
@@ -2811,6 +2838,10 @@ func _connect_ui_and_player() -> void:
 		_tablet.play_cinematic_intro_requested.connect(_on_tablet_play_cinematic_intro)
 	if _tablet.has_signal("oil_scada_requested") and not _tablet.is_connected("oil_scada_requested", _on_tablet_oil_scada_requested):
 		_tablet.connect("oil_scada_requested", _on_tablet_oil_scada_requested)
+	if _tablet.has_signal("sail_to_gps_requested") and not _tablet.is_connected("sail_to_gps_requested", _on_tablet_sail_to_gps_requested):
+		_tablet.connect("sail_to_gps_requested", _on_tablet_sail_to_gps_requested)
+	if _tablet.has_signal("ship_action_requested") and not _tablet.is_connected("ship_action_requested", _on_tablet_ship_action_requested):
+		_tablet.connect("ship_action_requested", _on_tablet_ship_action_requested)
 
 
 func _connect_world_announcements() -> void:
@@ -3031,6 +3062,9 @@ func _open_tablet_tab(tab_idx: int) -> void:
 		_hud.call("close_pet_dog_menu")
 	_hud.close_modal()
 	var was_already_open: bool = (_tablet != null and _tablet.is_tablet_open())
+	if was_already_open and int(_tablet.get("_active_tab")) == tab_idx:
+		_push_live_player_pos_to_tablet()
+		return
 	if not was_already_open:
 		_tablet_saved_hq179_hud = (_hq179_hud != null and is_instance_valid(_hq179_hud) and _hq179_hud.visible)
 		_tablet_saved_hq179_deck_prompt = false
@@ -3051,7 +3085,10 @@ func _open_tablet_tab(tab_idx: int) -> void:
 	if _hq179_hud != null and is_instance_valid(_hq179_hud):
 		_hq179_hud.visible = false
 	_hud.set_tablet_open(true)
+	_tablet_pos_sync_accum = 0.0
+	_push_live_player_pos_to_tablet()
 	_tablet.open_tablet(tab_idx)
+	_push_live_player_pos_to_tablet()
 	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("_update_deck_walk_prompt_ui"):
 		_hq179.call("_update_deck_walk_prompt_ui")
 	_set_tablet_background_cull(true)
@@ -4705,8 +4742,445 @@ func _on_chauffeur_dest_selected(dest_idx: int) -> void:
 			_hud.set_chauffeur_status(str(_active_vehicle.call("get_orderly_status_text")), dest_idx)
 
 
+func get_active_player_world_pos() -> Vector3:
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		if (
+			_active_vehicle == _hq179
+			or _active_vehicle == _csb8002
+			or _active_vehicle == _ssn189
+			or _active_vehicle == _cq_boat
+			or _active_vehicle == _csb_rhib_cano
+			or _active_vehicle == _hq179_boat
+			or _active_vehicle == _commander_jeep
+			or _active_vehicle == _kamaz_truck
+			or _active_vehicle == _helicopter
+		) and _active_vehicle is Node3D:
+			return (_active_vehicle as Node3D).global_position
+		if _active_vehicle is Node3D:
+			return (_active_vehicle as Node3D).global_position
+	if _player != null and is_instance_valid(_player):
+		return _player.global_position
+	return Vector3(118.0, 2.95, -118.5)
+
+
+func get_active_vessel_info() -> Dictionary:
+	var pos := get_active_player_world_pos()
+	var vid := "foot"
+	var vname := "Thủ Trưởng Quốc Thông"
+	var draft_m := 0.0
+	var max_kts := 3.5
+	var kts := 0.0
+	var yaw := 0.0
+	var can_gps := false
+	var can_rth := false
+
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		if _active_vehicle == _hq179 and _hq179 != null:
+			vid = "hq179"
+			vname = "Kỳ Hạm HQ-179"
+			draft_m = 4.5
+			max_kts = 29.5
+			var h_hydro: Variant = _hq179.get("_hydro")
+			if h_hydro != null and h_hydro is Object:
+				kts = absf(float((h_hydro as Object).get("surge_mps"))) * 1.94384
+			yaw = float(_hq179.get("_yaw"))
+			can_gps = true
+			can_rth = true
+		elif _active_vehicle == _csb8002 and _csb8002 != null:
+			vid = "csb8002"
+			vname = "Tàu CSB 8002"
+			draft_m = 3.4
+			max_kts = 28.2
+			kts = absf(float(_csb8002.get("_speed_mps"))) * 1.94384
+			yaw = float(_csb8002.get("_yaw"))
+			can_gps = true
+			can_rth = true
+		elif _active_vehicle == _ssn189 and _ssn189 != null:
+			vid = "kilo636"
+			vname = "Tàu Ngầm Kilo 636"
+			draft_m = 6.0
+			max_kts = 32.1
+			kts = absf(float(_ssn189.get("_speed_mps"))) * 1.94384
+			yaw = float(_ssn189.get("_yaw"))
+			can_gps = true
+			can_rth = true
+		elif _active_vehicle == _cq_boat and _cq_boat != null:
+			vid = "cq01"
+			vname = "Xuồng CQ-01"
+			draft_m = 0.8
+			max_kts = 36.0
+			kts = absf(float(_cq_boat.get("_speed_mps"))) * 1.94384
+			yaw = float(_cq_boat.get("_yaw"))
+			can_gps = true
+			can_rth = true
+		elif _active_vehicle == _csb_rhib_cano and _csb_rhib_cano != null:
+			vid = "rhib"
+			vname = "Xuồng CSB 8002-01"
+			draft_m = 0.8
+			max_kts = 35.0
+			kts = absf(float(_csb_rhib_cano.get("_speed_mps"))) * 1.94384
+			yaw = float(_csb_rhib_cano.get("_yaw"))
+			can_gps = true
+			can_rth = true
+		elif _active_vehicle == _hq179_boat and _hq179_boat != null:
+			vid = "hq179_boat"
+			vname = "Xuồng HQ-179-01"
+			draft_m = 0.8
+			max_kts = 37.0
+			kts = absf(float(_hq179_boat.get("_speed_mps"))) * 1.94384
+			yaw = float(_hq179_boat.get("_yaw"))
+			can_gps = true
+			can_rth = true
+		elif _active_vehicle == _commander_jeep and _commander_jeep != null:
+			vid = "jeep"
+			vname = "Xe UAZ-469"
+			draft_m = 0.0
+			max_kts = 34.0
+			kts = absf(float(_commander_jeep.get("_speed_kmh"))) * 0.539957
+			var j_fwd := _commander_jeep.global_transform.basis.z
+			yaw = atan2(-j_fwd.x, -j_fwd.z)
+			can_gps = _is_active_vehicle_in_chauffeur_mode()
+			can_rth = false
+		elif _active_vehicle == _kamaz_truck and _kamaz_truck != null:
+			vid = "kamaz"
+			vname = "Xe KamAZ-65224"
+			draft_m = 0.0
+			max_kts = 24.3
+			if _kamaz_truck.has_method("get_speed_kmh"):
+				kts = absf(float(_kamaz_truck.call("get_speed_kmh"))) * 0.539957
+			var k_fwd := _kamaz_truck.global_transform.basis.z
+			yaw = atan2(-k_fwd.x, -k_fwd.z)
+			can_gps = false
+			can_rth = false
+		elif _active_vehicle == _helicopter and _helicopter != null:
+			vid = "ec225"
+			vname = "Trực Thăng EC-225"
+			draft_m = 0.0
+			max_kts = 105.0
+			kts = absf(float(_helicopter.get("_cur_speed_mps"))) * 1.94384
+			yaw = float(_helicopter.get("_cur_yaw"))
+			can_gps = false
+			can_rth = false
+		elif _active_vehicle is Node3D:
+			yaw = (_active_vehicle as Node3D).rotation.y
+	elif _player != null and is_instance_valid(_player):
+		yaw = _player.rotation.y
+		if _player is CharacterBody3D:
+			var pv := (_player as CharacterBody3D).velocity
+			kts = Vector2(pv.x, pv.z).length() * 1.94384
+
+	_active_vessel_info_cache["id"] = vid
+	_active_vessel_info_cache["name"] = vname
+	_active_vessel_info_cache["draft_m"] = draft_m
+	_active_vessel_info_cache["max_knots"] = max_kts
+	_active_vessel_info_cache["knots"] = kts
+	_active_vessel_info_cache["yaw"] = yaw
+	_active_vessel_info_cache["pos"] = pos
+	_active_vessel_info_cache["can_gps_sail"] = can_gps
+	_active_vessel_info_cache["can_rth"] = can_rth
+	return _active_vessel_info_cache
+
+
+func _push_live_player_pos_to_tablet() -> void:
+	if _tablet == null or not is_instance_valid(_tablet):
+		return
+	var info := get_active_vessel_info()
+	var live_pos: Vector3 = info["pos"] as Vector3
+	var live_yaw: float = float(info["yaw"])
+	if _tablet.has_method("set_live_player_world_pos"):
+		_tablet.call("set_live_player_world_pos", live_pos, live_yaw, info)
+	var map_canvas: Variant = _tablet.get("_map_canvas")
+	if map_canvas != null and map_canvas is Object and is_instance_valid(map_canvas as Object):
+		(map_canvas as Object).set("player_pos", live_pos)
+
+
+func _on_tablet_sail_to_gps_requested(world_xz: Vector2, label: String) -> void:
+	if not world_xz.is_finite():
+		return
+	var pin_label := label.strip_edges()
+	if pin_label.is_empty():
+		pin_label = "Tọa độ GPS (%.0f, %.0f)" % [world_xz.x, world_xz.y]
+	var pin_y := 2.52 if _active_vehicle == _commander_jeep else 0.0
+	var pin_pos := Vector3(world_xz.x, pin_y, world_xz.y)
+
+	_suppress_gps_changed_hook = true
+	GameState.set_gps_pin(pin_label, pin_pos, "gps")
+	_suppress_gps_changed_hook = false
+
+	var dispatched := false
+	var veh_name := ""
+	if _active_vehicle != null and is_instance_valid(_active_vehicle):
+		if _is_active_vehicle_in_chauffeur_mode():
+			if _active_vehicle.has_method("set_chauffeur_destination"):
+				if bool(_active_vehicle.call("set_chauffeur_destination", pin_pos, pin_label, -1)):
+					dispatched = true
+					if _hud != null and _active_vehicle.has_method("get_orderly_status_text"):
+						_hud.set_chauffeur_status(str(_active_vehicle.call("get_orderly_status_text")), -1)
+					if _active_vehicle == _commander_jeep:
+						veh_name = "Xe UAZ-469"
+					elif _active_vehicle == _csb_rhib_cano:
+						veh_name = "Xuồng CSB 8002-01"
+					elif _active_vehicle == _hq179_boat:
+						veh_name = "Xuồng HQ-179-01"
+					else:
+						veh_name = "Phương tiện công vụ"
+		elif _active_vehicle == _hq179 and _hq179 != null:
+			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_waypoints"):
+				_fleet_cmd_mgr.call("clear_ship_waypoints", "hq179")
+			if _hq179.has_method("start_gps_autopilot"):
+				_hq179.call("start_gps_autopilot", world_xz, pin_label)
+				dispatched = true
+			elif _hq179.has_method("command_goto_world_xz"):
+				_hq179.call("command_goto_world_xz", world_xz)
+				dispatched = true
+			veh_name = "Kỳ Hạm HQ-179"
+		elif _active_vehicle == _csb8002 and _csb8002 != null:
+			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_waypoints"):
+				_fleet_cmd_mgr.call("clear_ship_waypoints", "csb8002")
+			if _csb8002.has_method("start_gps_autopilot"):
+				_csb8002.call("start_gps_autopilot", world_xz, pin_label, false)
+				dispatched = true
+			elif _csb8002.has_method("command_goto_world_xz"):
+				_csb8002.call("command_goto_world_xz", world_xz)
+				dispatched = true
+			veh_name = "Tàu CSB 8002"
+		elif _active_vehicle == _ssn189 and _ssn189 != null:
+			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_waypoints"):
+				_fleet_cmd_mgr.call("clear_ship_waypoints", "kilo636")
+			if _ssn189.has_method("start_gps_autopilot"):
+				_ssn189.call("start_gps_autopilot", world_xz, pin_label)
+				dispatched = true
+			elif _ssn189.has_method("command_goto_world_xz"):
+				_ssn189.call("command_goto_world_xz", world_xz)
+				dispatched = true
+			veh_name = "Tàu Ngầm Kilo 636"
+		elif _active_vehicle == _cq_boat and _cq_boat != null:
+			if _cq_boat.has_method("start_gps_autopilot"):
+				_cq_boat.call("start_gps_autopilot", world_xz, pin_label)
+				dispatched = true
+			veh_name = "Xuồng CQ-01"
+		elif _active_vehicle == _csb_rhib_cano and _csb_rhib_cano != null:
+			if _csb_rhib_cano.has_method("drive_to_gps"):
+				dispatched = bool(_csb_rhib_cano.call("drive_to_gps"))
+			veh_name = "Xuồng CSB 8002-01"
+		elif _active_vehicle == _hq179_boat and _hq179_boat != null:
+			if _hq179_boat.has_method("drive_to_gps"):
+				dispatched = bool(_hq179_boat.call("drive_to_gps"))
+			veh_name = "Xuồng HQ-179-01"
+
+	if _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open():
+		_tablet.close_tablet()
+
+	if _hud != null and is_instance_valid(_hud):
+		if dispatched:
+			_hud.show_toast("[GPS · TỰ HÀNH] %s đang cơ động tới %s (%.0f, %.0f)!" % [veh_name, pin_label, world_xz.x, world_xz.y], 4.8, "gps")
+		else:
+			_hud.show_toast("[GPS] Đã ghim tọa độ %s (%.0f, %.0f)!" % [pin_label, world_xz.x, world_xz.y], 4.2, "gps")
+
+
+func _get_fleet_cmd_mgr_node() -> Node:
+	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
+		return _fleet_cmd_mgr
+	var tree := get_tree()
+	if tree != null:
+		return tree.get_first_node_in_group("fleet_command_manager")
+	return null
+
+
+func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> void:
+	var sid := ship_id.strip_edges().to_lower()
+	var aid := action_id.strip_edges().to_lower()
+	if sid.is_empty() or aid.is_empty():
+		return
+
+	match aid:
+		"rth", "return", "dock", "return_mothership":
+			var fcm := _get_fleet_cmd_mgr_node()
+			match sid:
+				"hq179", "hq-179", "hq_179", "flagship":
+					if fcm != null and fcm.has_method("clear_ship_orders"):
+						fcm.call("clear_ship_orders", "hq179")
+					if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("command_return_to_harbor"):
+						_hq179.call("command_return_to_harbor")
+					IslandCommandManager.invalidate_fleet_snapshot()
+					IslandCommandManager.fleet_status_changed.emit()
+					if _hud != null:
+						_hud.show_toast("[KỲ HẠM HQ-179] Lệnh quay về neo Cầu Cảng Kỳ Hạm (433, 65)!", 4.5, "anchor")
+				"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
+					if fcm != null and fcm.has_method("clear_ship_orders"):
+						fcm.call("clear_ship_orders", "csb8002")
+					if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("start_autopilot_patrol"):
+						_csb8002.call("start_autopilot_patrol", "return")
+					IslandCommandManager.invalidate_fleet_snapshot()
+					IslandCommandManager.fleet_status_changed.emit()
+					if _hud != null:
+						_hud.show_toast("[CSB 8002] Lệnh quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!", 4.5, "anchor")
+				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
+					if fcm != null and fcm.has_method("clear_ship_orders"):
+						fcm.call("clear_ship_orders", "kilo636")
+					if _ssn189 != null and is_instance_valid(_ssn189) and _ssn189.has_method("recall_to_berth"):
+						_ssn189.call("recall_to_berth")
+					IslandCommandManager.invalidate_fleet_snapshot()
+					IslandCommandManager.fleet_status_changed.emit()
+					if _hud != null:
+						_hud.show_toast("[KILO 636] Lệnh thu hồi về neo Cầu Cảng 1 (68, 16.5)!", 4.5, "anchor")
+				"cq01", "cq-01", "cq_boat":
+					if _cq_boat != null and is_instance_valid(_cq_boat) and _cq_boat.has_method("start_auto_dock"):
+						_cq_boat.call("start_auto_dock")
+					if _hud != null:
+						_hud.show_toast("[XUỒNG CQ-01] Lệnh tự động quay về neo Bến Xuồng Bắc!", 4.2, "anchor")
+				"rhib", "csb_rhib", "csb_rhib_cano":
+					if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.has_method("trigger_action"):
+						_csb_rhib_cano.call("trigger_action", "return_mothership")
+				"hq179_boat":
+					if _hq179_boat != null and is_instance_valid(_hq179_boat) and _hq179_boat.has_method("trigger_action"):
+						_hq179_boat.call("trigger_action", "return_mothership")
+		"patrol":
+			match sid:
+				"hq179", "hq-179", "hq_179", "flagship":
+					IslandCommandManager.issue_fleet_order("hq179", "patrol")
+				"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
+					IslandCommandManager.issue_fleet_order("csb8002", "patrol")
+				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
+					IslandCommandManager.issue_fleet_order("ssn189", "north_patrol")
+				"casa212":
+					IslandCommandManager.issue_fleet_order("casa212", "recon")
+				"c295_aewc":
+					IslandCommandManager.issue_fleet_order("c295_aewc", "scramble")
+				"c295m":
+					IslandCommandManager.issue_fleet_order("c295m", "supply")
+				"dk1_heli":
+					IslandCommandManager.issue_fleet_order("dk1_heli", "supply")
+		"board":
+			if _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open():
+				_tablet.close_tablet()
+			match sid:
+				"hq179", "hq-179", "hq_179", "flagship":
+					await _command_direct_board_ship("hq179")
+				"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
+					await _command_direct_board_ship("csb8002")
+				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
+					await _command_direct_board_ship("kilo636")
+				"cq01", "cq-01", "cq_boat":
+					if _cq_boat != null and is_instance_valid(_cq_boat) and not InteriorManager.is_transitioning:
+						if InteriorManager.is_inside_interior:
+							InteriorManager.suppress_next_exit_autosave = true
+							await InteriorManager.exit_to_island(true)
+							InteriorManager.suppress_next_exit_autosave = false
+						if _active_vehicle != null and _active_vehicle != _cq_boat:
+							_exit_active_vehicle(true)
+						if _active_vehicle != _cq_boat:
+							_enter_vehicle(_cq_boat)
+				"rhib", "csb_rhib", "csb_rhib_cano":
+					if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.is_deployed():
+						if not InteriorManager.is_transitioning:
+							if InteriorManager.is_inside_interior:
+								InteriorManager.suppress_next_exit_autosave = true
+								await InteriorManager.exit_to_island(true)
+								InteriorManager.suppress_next_exit_autosave = false
+							if _active_vehicle != null and _active_vehicle != _csb_rhib_cano:
+								_exit_active_vehicle(true)
+							if _active_vehicle != _csb_rhib_cano:
+								_enter_vehicle(_csb_rhib_cano)
+					elif _hud != null:
+						_hud.show_toast("[XUỒNG CSB 8002-01] Xuồng đang thu trên cần cẩu CSB 8002 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+				"hq179_boat":
+					if _hq179_boat != null and is_instance_valid(_hq179_boat) and _hq179_boat.is_deployed():
+						if not InteriorManager.is_transitioning:
+							if InteriorManager.is_inside_interior:
+								InteriorManager.suppress_next_exit_autosave = true
+								await InteriorManager.exit_to_island(true)
+								InteriorManager.suppress_next_exit_autosave = false
+							if _active_vehicle != null and _active_vehicle != _hq179_boat:
+								_exit_active_vehicle(true)
+							if _active_vehicle != _hq179_boat:
+								_enter_vehicle(_hq179_boat)
+					elif _hud != null:
+						_hud.show_toast("[XUỒNG HQ-179-01] Xuồng đang ở trong khoang HQ-179 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+		"focus":
+			var focus_label := ship_id
+			var focus_xz := Vector2.ZERO
+			var has_pos := false
+			match sid:
+				"hq179", "hq-179", "hq_179", "flagship":
+					focus_label = "Kỳ Hạm HQ-179"
+					if _hq179 != null and is_instance_valid(_hq179):
+						focus_xz = Vector2(_hq179.global_position.x, _hq179.global_position.z)
+						has_pos = true
+				"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
+					focus_label = "Tàu CSB 8002"
+					if _csb8002 != null and is_instance_valid(_csb8002):
+						focus_xz = Vector2(_csb8002.global_position.x, _csb8002.global_position.z)
+						has_pos = true
+				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
+					focus_label = "Tàu Ngầm Kilo 636"
+					if _ssn189 != null and is_instance_valid(_ssn189):
+						focus_xz = Vector2(_ssn189.global_position.x, _ssn189.global_position.z)
+						has_pos = true
+				"cq01", "cq-01", "cq_boat":
+					focus_label = "Xuồng CQ-01"
+					if _cq_boat != null and is_instance_valid(_cq_boat):
+						focus_xz = Vector2(_cq_boat.global_position.x, _cq_boat.global_position.z)
+						has_pos = true
+				"rhib", "csb_rhib", "csb_rhib_cano":
+					focus_label = "Xuồng CSB 8002-01"
+					if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
+						focus_xz = Vector2(_csb_rhib_cano.global_position.x, _csb_rhib_cano.global_position.z)
+						has_pos = true
+				"hq179_boat":
+					focus_label = "Xuồng HQ-179-01"
+					if _hq179_boat != null and is_instance_valid(_hq179_boat):
+						focus_xz = Vector2(_hq179_boat.global_position.x, _hq179_boat.global_position.z)
+						has_pos = true
+				"express", "express_ferry":
+					focus_label = "Trường Sa Express"
+					if _surface_fleet != null and is_instance_valid(_surface_fleet) and _surface_fleet.has_method("get_express_ferry_pos_xz"):
+						focus_xz = _surface_fleet.call("get_express_ferry_pos_xz") as Vector2
+						has_pos = true
+				"hq561", "hq571":
+					focus_label = "Tàu HQ-571"
+					if _surface_fleet != null and is_instance_valid(_surface_fleet) and _surface_fleet.has_method("get_hq561_pos_xz"):
+						focus_xz = _surface_fleet.call("get_hq561_pos_xz") as Vector2
+						has_pos = true
+				"uav01":
+					focus_label = "UAV-01 Trinh Sát"
+					if _airfield_uav != null and is_instance_valid(_airfield_uav) and _airfield_uav.has_method("get_aircraft_world_pos"):
+						var up := _airfield_uav.call("get_aircraft_world_pos") as Vector3
+						focus_xz = Vector2(up.x, up.z)
+						has_pos = true
+				"ec225":
+					focus_label = "Trực Thăng EC-225"
+					if _helicopter != null and is_instance_valid(_helicopter):
+						focus_xz = Vector2(_helicopter.global_position.x, _helicopter.global_position.z)
+						has_pos = true
+				"casa212":
+					focus_label = "CASA-212 8981"
+					if _casa212 != null and is_instance_valid(_casa212):
+						var cp := _casa212.get_aircraft_world_pos()
+						focus_xz = Vector2(cp.x, cp.z)
+						has_pos = true
+			var fmsg := (
+				"[HẢI ĐỒ] Đang định vị %s tại tọa độ (%.0f, %.0f)!" % [focus_label, focus_xz.x, focus_xz.y]
+				if has_pos
+				else "[HẢI ĐỒ] Đang theo dõi đơn vị %s trên bản đồ tác chiến." % focus_label
+			)
+			if _tablet != null and is_instance_valid(_tablet) and _tablet.has_method("show_map_hint"):
+				_tablet.call("show_map_hint", fmsg)
+			if _hud != null:
+				_hud.show_toast(fmsg, 3.8, "gps")
+
+
 func _on_marine_gps_pin_needed() -> void:
-	_open_tablet_tab(0)
+	var already_open_tab0: bool = (
+		_tablet != null
+		and is_instance_valid(_tablet)
+		and _tablet.is_tablet_open()
+		and int(_tablet.get("_active_tab")) == 0
+	)
+	if not already_open_tab0:
+		_open_tablet_tab(0)
+	else:
+		_push_live_player_pos_to_tablet()
 	var msg := "Hãy chạm chọn điểm trên biển và bấm Ghim GPS!"
 	if _tablet != null and _tablet.has_method("show_map_hint"):
 		_tablet.call("show_map_hint", msg)
@@ -4715,6 +5189,8 @@ func _on_marine_gps_pin_needed() -> void:
 
 
 func _on_gps_changed(active: bool, label: String, world_pos: Vector3) -> void:
+	if _suppress_gps_changed_hook:
+		return
 	if active and _is_active_vehicle_in_chauffeur_mode():
 		var lbl := label if not label.is_empty() else "Điểm GPS đã ghim"
 		if bool(_active_vehicle.call("set_chauffeur_destination", world_pos, lbl, -1)):

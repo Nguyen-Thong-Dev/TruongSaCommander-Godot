@@ -765,9 +765,11 @@ func _is_point_in_truong_sa_complex(p: Vector2, is_small_boat: bool) -> bool:
 	if get_normalized_island_t(p.x, p.y) < min_t:
 		return true
 	var pad := 16.0 if is_small_boat else 36.0
-	var port_max_x := 424.0 if is_small_boat else 444.0
-	# Main Naval Port, Finger Piers 2 & 3, Zone B, Floating Drydock, SE Breakwater, Trestle, Relocated Outer Frigate Pier & HQ-179 Berth
-	if p.x >= (4.0 - pad) and p.x <= (port_max_x + pad) and p.y >= (-16.0 - pad) and p.y <= (154.0 + pad):
+	var east_pad := 16.0 if is_small_boat else 22.0
+	# Actual east edge of HQ-179 Outer Pier is X=420.0; keep 424.0 + 22.0 = 446.0 so berth corridor & staging (496, 65) have clear LOS
+	var port_max_x := 424.0
+	# Main Naval Port, Finger Piers 2 & 3, Zone B, Floating Drydock, SE Breakwater, Trestle & Relocated Outer Frigate Pier
+	if p.x >= (4.0 - pad) and p.x <= (port_max_x + east_pad) and p.y >= (-16.0 - pad) and p.y <= (154.0 + pad):
 		return true
 	# South Naval Causeway & Mainland Port & SW Fishing Lock
 	if p.x >= (-296.0 - pad) and p.x <= (24.0 + pad) and p.y >= (-142.0 - pad) and p.y <= (-16.0 + pad):
@@ -961,8 +963,8 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 			var safe_r := truong_sa_shore_radius(ang) * (min_t + 0.02)
 			p = ISLAND_CENTER + rel.normalized() * safe_r
 
-		# 2. Push out of Naval Port / Finger Piers / Zone B / SE Breakwater / Trestle / Relocated Outer Frigate Pier & HQ-179 AABB
-		var port_max_x := 424.0 if is_small_boat else 444.0
+		# 2. Push out of Naval Port / Finger Piers / Zone B / SE Breakwater / Trestle / Relocated Outer Frigate Pier (X=420)
+		var port_max_x := 424.0
 		var px0 := 4.0 - pad
 		var px1 := port_max_x + pad
 		var pz0 := -16.0 - pad
@@ -1075,6 +1077,13 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 			if cur.distance_to(exit_pt) > 20.0 and (goal_xz.distance_to(cur) > 35.0):
 				route.append(exit_pt)
 				cur = exit_pt
+	elif not small_mode and cur.x >= 424.0 and cur.x <= 450.0 and cur.y >= -15.0 and cur.y <= 155.0:
+		# Departing HQ-179 Outer Pier berth corridor: step cleanly east to X=480 when direct leg hits complex pad
+		if goal_xz.distance_to(cur) > 40.0 and _segment_hits_truong_sa_complex(cur, route_goal, false):
+			var hq_exit := Vector2(480.0, clampf(cur.y + (55.0 if route_goal.y >= cur.y - 30.0 else -55.0), -60.0, 175.0))
+			if hq_exit.distance_to(route_goal) >= 45.0:
+				route.append(hq_exit)
+				cur = hq_exit
 
 	# Entry gates when target is inside a sheltered harbor / cove / basin
 	if goal_in_lock and not start_in_lock:
@@ -1120,6 +1129,20 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 				best_arc.remove_at(best_arc.size() - 1)
 			if best_arc.size() == 1 and not _segment_hits_truong_sa_complex(cur, route_goal, small_mode):
 				best_arc.clear()
+			# Drop any backtracking or near-destination (< 45.0 m) trailing outer-ring waypoint
+			while not best_arc.is_empty():
+				var last_ring: Vector2 = best_arc[best_arc.size() - 1]
+				var prev_pt: Vector2 = best_arc[best_arc.size() - 2] if best_arc.size() >= 2 else cur
+				var d_to_goal: float = last_ring.distance_to(route_goal)
+				var seg_in: Vector2 = last_ring - prev_pt
+				var seg_out: Vector2 = route_goal - last_ring
+				var is_backtracking: bool = seg_in.length_squared() > 1.0 and seg_out.length_squared() > 1.0 and seg_in.dot(seg_out) < 0.0
+				if (d_to_goal < 45.0 or is_backtracking) and not _segment_hits_truong_sa_complex(prev_pt, route_goal, small_mode):
+					best_arc.remove_at(best_arc.size() - 1)
+				elif d_to_goal < 45.0 and not _segment_hits_truong_sa_complex(prev_pt, route_goal, true):
+					best_arc.remove_at(best_arc.size() - 1)
+				else:
+					break
 
 			for wp in best_arc:
 				route.append(wp)
@@ -1265,7 +1288,7 @@ func is_marine_point_clear(pt: Vector2, is_small_boat: bool = false, is_shallow_
 	if get_normalized_island_t(pt.x, pt.y) < min_t:
 		return false
 	var pad := 12.0 if is_small_boat else 22.0
-	var port_max_x := 424.0 if is_small_boat else 442.0
+	var port_max_x := 424.0
 	if _point_in_rect_xz(pt, 4.0 - pad, port_max_x + pad, -16.0 - pad, 152.0 + pad):
 		return false
 	if _point_in_rect_xz(pt, -296.0 - pad, 24.0 + pad, -142.0 - pad, -16.0 + pad):
@@ -1285,11 +1308,18 @@ func _find_offshore_detour(a: Vector2, b: Vector2, obstacles: Array[Vector4], is
 	var max_t := 0.94 if is_shallow_rhib else 1.0
 	var hit_thresh := 0.92 if is_shallow_rhib else 0.96
 	var clear_pad := 14.0 if is_shallow_rhib else 32.0
+	var ab_len := sqrt(ab_len_sq)
+	var ab_dir := ab / ab_len
 	for obs: Vector4 in obstacles:
 		var oc := Vector2(obs.x, obs.y)
 		var orx: float = obs.z
 		var orz: float = obs.w
 		var r_max := maxf(orx, orz)
+		# If start point `a` is already inside this offshore obstacle and `b` leads outward, leave straight along `ab` (no backward loop)
+		var a_rel := a - oc
+		var a_norm_sq := (a_rel.x / orx) * (a_rel.x / orx) + (a_rel.y / orz) * (a_rel.y / orz)
+		if a_norm_sq < 1.04 and (oc - a).dot(ab_dir) <= r_max * 0.35:
+			continue
 		var t := clampf((oc - a).dot(ab) / ab_len_sq, 0.0, max_t)
 		var closest := a + ab * t
 		var rel := closest - oc
