@@ -188,16 +188,23 @@ static func compute_jet_turn_step(
 	bank_rate: float,
 	dt: float
 ) -> Vector2:
+	if not is_finite(cur_yaw):
+		cur_yaw = 0.0
+	if not is_finite(desired_yaw):
+		desired_yaw = cur_yaw
+	if not is_finite(cur_roll):
+		cur_roll = 0.0
+	cur_roll = clampf(cur_roll, -1.25, 1.25)
 	var cur_y := wrapf(cur_yaw, -PI, PI)
-	if dt <= 0.0:
+	if not is_finite(dt) or dt <= 0.0:
 		return Vector2(cur_y, cur_roll)
 	var yaw_err := angle_difference(cur_y, desired_yaw)
-	var eff_v := maxf(speed_mps, 32.0)
-	var bank_lim := clampf(absf(max_bank_rad), 0.05, 1.32)
+	var eff_v := maxf(speed_mps if is_finite(speed_mps) else 32.0, 32.0)
+	var bank_lim := clampf(absf(max_bank_rad) if is_finite(max_bank_rad) else 0.78, 0.05, 1.25)
 	var target_bank := clampf(yaw_err * 1.45, -bank_lim, bank_lim)
-	var rate_c := maxf(bank_rate, 0.1)
+	var rate_c := maxf(bank_rate if is_finite(bank_rate) else 2.0, 0.1)
 	var smooth_roll := lerpf(cur_roll, target_bank, clampf(1.0 - exp(-rate_c * 2.2 * dt), 0.0, 1.0))
-	var next_roll := move_toward(cur_roll, smooth_roll, rate_c * dt)
+	var next_roll := clampf(move_toward(cur_roll, smooth_roll, rate_c * dt), -1.25, 1.25)
 	var omega := (GRAVITY_MPS2 * tan(next_roll)) / eff_v
 	var yaw_step := omega * dt
 	if absf(yaw_err) <= absf(yaw_step) and signf(yaw_err) == signf(omega):
@@ -312,10 +319,11 @@ static func should_advance_air_wp(
 		if in_len > 1.0:
 			var u_in := in_v / in_len
 			var turn_ang := acos(clampf(u_in.dot(u_out), -1.0, 1.0))
+			var max_lead := minf(in_len * 0.45, out_len * 0.45)
 			var lead_d := clampf(
 				r_min * 1.12 * tan(minf(turn_ang * 0.5, 1.22)),
-				pass_rad,
-				minf(in_len * 0.45, out_len * 0.45)
+				minf(pass_rad, max_lead),
+				maxf(pass_rad, max_lead)
 			)
 			if dist <= lead_d:
 				return true

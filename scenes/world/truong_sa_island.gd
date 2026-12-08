@@ -2070,16 +2070,16 @@ func _build_airfield_and_jog_track() -> void:
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(79.0, gy_qra, -360.05), Vector3(79.0, 2.585, -360.5), 22.0, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.570, -360.15), Vector3(60.0, 2.585, -360.5), 16.0, 0.12)
 	# North QRA Connecting Taxiway: X[+52.0..+68.0], Z[-360.5..-338.0] (16m x 22.5m, CL X=+60.0, Y = 2.570m)
-	# Cleanly split around North Jog Track crossing gap Z[-357.8..-354.2] (Y = 2.495m) -> 0 overlap / 0 z-fighting!
+	# Cleanly split around North Jog Track granite crossing Z[-357.8..-354.2] (Y = 2.568m, flush with 2.570m taxiway!) -> 0 overlap / 0 z-fighting!
 	# Threads cleanly between Runway Edge Lights X=+48 and X=+72 (Z=-339.2).
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 52.0, 68.0, -360.5, -357.8, 2.570, 0.21, m_rwy, gy_qra, 0.45, 3)
-	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.495, -357.40), Vector3(60.0, 2.570, -357.8), 16.0, 0.12)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.568, -357.40), Vector3(60.0, 2.570, -357.8), 16.0, 0.12)
 	WorldBuilderUtils.add_slab(self, 52.0, 68.0, -354.2, -338.0, 2.570, 0.21, m_rwy, true)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(51.55, gy_qra, -350.6), Vector3(52.0, 2.570, -350.6), 7.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(68.45, gy_qra, -350.6), Vector3(68.0, 2.570, -350.6), 7.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(51.65, OceanPhysics.ISLAND_PLAZA_Y, -342.5), Vector3(52.0, 2.570, -342.5), 9.0, 0.12)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(68.35, OceanPhysics.ISLAND_PLAZA_Y, -342.5), Vector3(68.0, 2.570, -342.5), 9.0, 0.12)
-	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.495, -354.60), Vector3(60.0, 2.570, -354.2), 16.0, 0.12)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.568, -354.60), Vector3(60.0, 2.570, -354.2), 16.0, 0.12)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(60.0, 2.570, -338.35), Vector3(60.0, rwy_y, -338.0), 16.0, 0.12)
 	# Smooth collider-only apron & taxiway transition ramps (0 DC!)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(1.0, OceanPhysics.ISLAND_PLAZA_Y, -283.55), Vector3(1.0, 2.585, -284.0), 118.0, 0.14)
@@ -2105,8 +2105,9 @@ func _build_airfield_and_jog_track() -> void:
 				Basis.IDENTITY.scaled(Vector3(9.0, 1.0, 1.1)),
 				Vector3(end_x, rwy_y + 0.025, -326.0 + float(iz) * 2.2)
 			))
-	# Continuous white runway side-edge stripes (Z = -337.2 & -314.8)
-	stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(338.0, 1.0, 0.46)), Vector3(0.0, rwy_y + 0.025, -337.2)))
+	# White runway side-edge stripes (North Z = -337.2 cleanly split at QRA taxiway throat X[+52..+68], South Z = -314.8 continuous)
+	stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(221.0, 1.0, 0.46)), Vector3(-58.5, rwy_y + 0.025, -337.2)))
+	stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(101.0, 1.0, 0.46)), Vector3(118.5, rwy_y + 0.025, -337.2)))
 	stripe_xforms.append(Transform3D(Basis.IDENTITY.scaled(Vector3(338.0, 1.0, 0.46)), Vector3(0.0, rwy_y + 0.025, -314.8)))
 	# ICAO Runway Designator Numbers: "09" at West (-150, -326) & "27" at East (+150, -326)
 	_append_rwy_digit_xforms(stripe_xforms, "0", -150.0, -328.7, 1.0, rwy_y + 0.026)
@@ -2246,34 +2247,34 @@ func _build_airfield_and_jog_track() -> void:
 	# South Jog Track Segment C: East of P6 Walkway (X[80.0..187.8])
 	WorldBuilderUtils.add_slab_with_beveled_curbs(self, 80.0, 187.8, -250.8, -247.2, track_y, 0.10, m_jog, gy_jog, 0.35, 14)
 
-	# Mitered East + NE Chamfer + North (split at QRA Taxiway X[52..68]) + NW Chamfer + West Loop Strip (Y = 2.488m, 0 overlap!)
+	# Mitered East + NE Chamfer + North (split cleanly at QRA Crossing + Granite Ramps X[50.6..69.4]) + NW Chamfer + West Loop Strip (Y = 2.488m, 0 overlap!)
 	var miter := half_w * 0.41421356 # half_w * tan(22.5 deg) = 0.745584m
 	var jog_chains: Array[Array] = [
-		# Chain A: East leg -> NE Chamfer -> North-East leg stopping cleanly at X = +68.0
+		# Chain A: East leg -> NE Chamfer -> North-East leg stopping cleanly at East ramp foot X = +69.4
 		[
 			[
 				Vector2( 187.8, -250.8),
 				Vector2( 187.8, -347.0 - miter),
 				Vector2( 177.0 + miter, -357.8),
-				Vector2(  68.0, -357.8),
+				Vector2(  69.4, -357.8),
 			],
 			[
 				Vector2( 184.2, -250.8),
 				Vector2( 184.2, -347.0 + miter),
 				Vector2( 177.0 - miter, -354.2),
-				Vector2(  68.0, -354.2),
+				Vector2(  69.4, -354.2),
 			],
 		],
-		# Chain B: North-West leg resuming cleanly at X = +52.0 -> NW Chamfer -> West leg
+		# Chain B: North-West leg resuming cleanly at West ramp foot X = +50.6 -> NW Chamfer -> West leg
 		[
 			[
-				Vector2(  52.0, -357.8),
+				Vector2(  50.6, -357.8),
 				Vector2(-177.0 - miter, -357.8),
 				Vector2(-187.8, -347.0 - miter),
 				Vector2(-187.8, -250.8),
 			],
 			[
-				Vector2(  52.0, -354.2),
+				Vector2(  50.6, -354.2),
 				Vector2(-177.0 + miter, -354.2),
 				Vector2(-184.2, -347.0 + miter),
 				Vector2(-184.2, -250.8),
@@ -2315,17 +2316,17 @@ func _build_airfield_and_jog_track() -> void:
 				o_out = -o_out
 			WorldBuilderUtils._st_add_quad_outward(st_jog, to0, to1, bo1, bo0, o_out)
 			WorldBuilderUtils._st_add_quad_outward(st_jog, ti1, ti0, bi0, bi1, -o_out)
-	# Vertical end-cap skirts at North QRA crossing cut edges X=+68.0 (-X face) and X=+52.0 (+X face)
+	# Vertical end-cap skirts at North QRA granite transition ramp edges X=+69.4 (-X face) and X=+50.6 (+X face)
 	WorldBuilderUtils._st_add_quad_outward(
 		st_jog,
-		Vector3(68.0, track_y, -357.8), Vector3(68.0, track_y, -354.2),
-		Vector3(68.0, jog_bot_y, -354.2), Vector3(68.0, jog_bot_y, -357.8),
+		Vector3(69.4, track_y, -357.8), Vector3(69.4, track_y, -354.2),
+		Vector3(69.4, jog_bot_y, -354.2), Vector3(69.4, jog_bot_y, -357.8),
 		Vector3(-1.0, 0.0, 0.0)
 	)
 	WorldBuilderUtils._st_add_quad_outward(
 		st_jog,
-		Vector3(52.0, track_y, -354.2), Vector3(52.0, track_y, -357.8),
-		Vector3(52.0, jog_bot_y, -357.8), Vector3(52.0, jog_bot_y, -354.2),
+		Vector3(50.6, track_y, -354.2), Vector3(50.6, track_y, -357.8),
+		Vector3(50.6, jog_bot_y, -357.8), Vector3(50.6, jog_bot_y, -354.2),
 		Vector3(1.0, 0.0, 0.0)
 	)
 	var jog_loop_mi := MeshInstance3D.new()
@@ -2334,13 +2335,52 @@ func _build_airfield_and_jog_track() -> void:
 	jog_loop_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(jog_loop_mi)
 
-	# North QRA Taxiway Jog Track Crossing Slab (X[+52.0..+68.0], Z[-357.8..-354.2], granite Y = 2.495m + 5 white crosswalk stripes Y = 2.502m)
-	WorldBuilderUtils.add_slab(self, 52.0, 68.0, -357.8, -354.2, 2.495, 0.12, m_granite_jog, true)
+	# North QRA Taxiway Jog Track Crossing Slab (X[+52.0..+68.0], Z[-357.8..-354.2], flush granite Y = 2.568m + 5 white crosswalk stripes Y = 2.574m)
+	var qra_cross_y: float = 2.568
+	WorldBuilderUtils.add_slab(self, 52.0, 68.0, -357.8, -354.2, qra_cross_y, 0.20, m_granite_jog, true)
 	for qz_i: int in range(5):
 		var qzx := 54.4 + float(qz_i) * 2.80
-		WorldBuilderUtils.add_box(self, Vector3(qzx, 2.502, -356.0), Vector3(1.20, 0.008, 2.80), m_white, false, false)
+		WorldBuilderUtils.add_box(self, Vector3(qzx, 2.574, -356.0), Vector3(1.20, 0.008, 2.80), m_white, false, false)
 
-	# Real Layer-1 lightweight box colliders for East, NE Chamfer, North (split at X=52..68), NW Chamfer & West Jog Track legs (0 added DC!)
+	# Smooth visual granite wedge ramps + Layer-1 collider ramps at West X[50.6..52.0] & East X[68.0..69.4] (2.488m -> 2.568m, +0 extra DC via batching!)
+	var st_qra_ramps := SurfaceTool.new()
+	st_qra_ramps.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ramp_specs: Array[Array] = [
+		[50.6, track_y, 52.0, qra_cross_y],
+		[68.0, qra_cross_y, 69.4, track_y],
+	]
+	for rs: Array in ramp_specs:
+		var rx0: float = float(rs[0])
+		var ry0: float = float(rs[1])
+		var rx1: float = float(rs[2])
+		var ry1: float = float(rs[3])
+		var p_n0 := Vector3(rx0, ry0, -357.8)
+		var p_n1 := Vector3(rx1, ry1, -357.8)
+		var p_s1 := Vector3(rx1, ry1, -354.2)
+		var p_s0 := Vector3(rx0, ry0, -354.2)
+		var b_n0 := Vector3(rx0, jog_bot_y, -357.8)
+		var b_n1 := Vector3(rx1, jog_bot_y, -357.8)
+		var b_s1 := Vector3(rx1, jog_bot_y, -354.2)
+		var b_s0 := Vector3(rx0, jog_bot_y, -354.2)
+		var slope_n := Vector3(-(ry1 - ry0), rx1 - rx0, 0.0).normalized()
+		WorldBuilderUtils._st_add_quad_outward(
+			st_qra_ramps, p_n0, p_n1, p_s1, p_s0, slope_n,
+			Vector2(rx0 * jog_uv_s, -357.8 * jog_uv_s),
+			Vector2(rx1 * jog_uv_s, -357.8 * jog_uv_s),
+			Vector2(rx1 * jog_uv_s, -354.2 * jog_uv_s),
+			Vector2(rx0 * jog_uv_s, -354.2 * jog_uv_s)
+		)
+		WorldBuilderUtils._st_add_quad_outward(st_qra_ramps, p_n0, p_n1, b_n1, b_n0, Vector3(0.0, 0.0, -1.0))
+		WorldBuilderUtils._st_add_quad_outward(st_qra_ramps, p_s1, p_s0, b_s0, b_s1, Vector3(0.0, 0.0, 1.0))
+	var qra_ramps_mi := MeshInstance3D.new()
+	qra_ramps_mi.name = "JogTrackQRAGraniteRampsMesh"
+	qra_ramps_mi.mesh = _commit_batchable_st(st_qra_ramps, m_granite_jog)
+	qra_ramps_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(qra_ramps_mi)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(50.6, track_y, -356.0), Vector3(52.0, qra_cross_y, -356.0), 3.6, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(69.4, track_y, -356.0), Vector3(68.0, qra_cross_y, -356.0), 3.6, 0.14)
+
+	# Real Layer-1 lightweight box colliders for East, NE Chamfer, North (split at X=50.6..69.4), NW Chamfer & West Jog Track legs (0 added DC!)
 	var jog_col_body := StaticBody3D.new()
 	jog_col_body.name = "JogTrackPerimeterColliders"
 	jog_col_body.collision_layer = 1
@@ -2349,8 +2389,8 @@ func _build_airfield_and_jog_track() -> void:
 	var jog_col_segs: Array[Array] = [
 		[Vector2(186.0, -250.8), Vector2(186.0, -347.0)],
 		[Vector2(186.0, -347.0), Vector2(177.0, -356.0)],
-		[Vector2(177.0, -356.0), Vector2(68.6, -356.0)],
-		[Vector2(51.4, -356.0), Vector2(-177.0, -356.0)],
+		[Vector2(177.0, -356.0), Vector2(70.0, -356.0)],
+		[Vector2(50.0, -356.0), Vector2(-177.0, -356.0)],
 		[Vector2(-177.0, -356.0), Vector2(-186.0, -347.0)],
 		[Vector2(-186.0, -347.0), Vector2(-186.0, -250.8)],
 	]
@@ -2367,15 +2407,19 @@ func _build_airfield_and_jog_track() -> void:
 		ccol.position = Vector3(cmid.x, track_y - 0.05, cmid.y)
 		ccol.rotation.y = atan2(cd.x, cd.y)
 		jog_col_body.add_child(ccol)
-	# Beveled grass-to-track collider ramps along East, NE/NW Chamfers, North (split around QRA crossing X[52..68]) & West perimeter legs (0 DC!)
+	# Beveled grass-to-track collider ramps along East, NE/NW Chamfers, North (split around QRA crossing X[50.6..69.4]) & West perimeter legs (0 DC!)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(188.15, gy_jog, -298.9), Vector3(187.8, track_y, -298.9), 96.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(183.85, gy_jog, -298.9), Vector3(184.2, track_y, -298.9), 96.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(183.1, gy_jog, -353.1), Vector3(182.8, track_y, -352.8), 14.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(179.9, gy_jog, -349.9), Vector3(180.2, track_y, -350.2), 14.2, 0.14)
-	WorldBuilderUtils.add_collider_ramp(self, Vector3(-62.5, gy_jog, -358.15), Vector3(-62.5, track_y, -357.8), 229.0, 0.14)
-	WorldBuilderUtils.add_collider_ramp(self, Vector3(-62.5, gy_jog, -353.85), Vector3(-62.5, track_y, -354.2), 229.0, 0.14)
-	WorldBuilderUtils.add_collider_ramp(self, Vector3(122.5, gy_jog, -358.15), Vector3(122.5, track_y, -357.8), 109.0, 0.14)
-	WorldBuilderUtils.add_collider_ramp(self, Vector3(122.5, gy_jog, -353.85), Vector3(122.5, track_y, -354.2), 109.0, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-63.2, gy_jog, -358.15), Vector3(-63.2, track_y, -357.8), 227.6, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(-63.2, gy_jog, -353.85), Vector3(-63.2, track_y, -354.2), 227.6, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(123.2, gy_jog, -358.15), Vector3(123.2, track_y, -357.8), 107.6, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(123.2, gy_jog, -353.85), Vector3(123.2, track_y, -354.2), 107.6, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(51.3, gy_jog, -358.15), Vector3(51.3, 2.528, -357.8), 1.4, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(51.3, gy_jog, -353.85), Vector3(51.3, 2.528, -354.2), 1.4, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(68.7, gy_jog, -358.15), Vector3(68.7, 2.528, -357.8), 1.4, 0.14)
+	WorldBuilderUtils.add_collider_ramp(self, Vector3(68.7, gy_jog, -353.85), Vector3(68.7, 2.528, -354.2), 1.4, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-183.1, gy_jog, -353.1), Vector3(-182.8, track_y, -352.8), 14.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-179.9, gy_jog, -349.9), Vector3(-180.2, track_y, -350.2), 14.2, 0.14)
 	WorldBuilderUtils.add_collider_ramp(self, Vector3(-188.15, gy_jog, -298.9), Vector3(-187.8, track_y, -298.9), 96.2, 0.14)
@@ -2407,7 +2451,7 @@ func _build_airfield_and_jog_track() -> void:
 				pt.x = 183.6
 			elif pt.x < -187.5 and pt.y >= -285.0:
 				pt.x = -183.6
-			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(pt.x, track_y + 0.55, pt.y)))
+			post_xforms.append(Transform3D(Basis.IDENTITY, Vector3(pt.x, gy_jog + 0.55, pt.y)))
 			next_marker_dist += 100.0
 		total_len += seg_len
 

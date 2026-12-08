@@ -166,9 +166,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v8.7.0)
+	# Subtitle + Release Version Badge (v8.8.0)
 	var sub := Label.new()
-	sub.text = "v8.7.0 - Hải Đồ Điện Tử ECDIS & Tự Vào Cảng Hạm Đội"
+	sub.text = "v8.8.0 - Biên Đội Su-30MK2 QRA & Tuần Tra Không - Biển"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -227,9 +227,9 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v8.7.0)
+	# Footer badge (v8.8.0)
 	var footer := Label.new()
-	footer.text = "v8.7.0 · Metal Native 30/60 FPS · Hải Đồ Điện Tử ECDIS · Tự Vào Cảng Hạm Đội · Hạ Tầng Đường/Điện · Vật Lý Bay · HQ-179 5 Tầng"
+	footer.text = "v8.8.0 · Metal 30/60 FPS · Su-30MK2 QRA Lô P-I · Tuần Tra"
 	footer.add_theme_font_size_override("font_size", 12)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -302,7 +302,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.7.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v8.8.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -387,8 +387,8 @@ func _build_modals() -> void:
 		],
 		[
 			"fuel",
-			"5. Hải Đồ Điện Tử ECDIS v8.7.0, Tự Vào Cảng Hạm Đội & Dầu Khí Biển Đông",
-			"- Điểm mới v8.7.0: Hải Đồ Điện Tử ECDIS toàn màn hình tại Tab 0 (giữ nguyên thanh 7 Tab) với 3 chế độ nhanh (Tối Giản / Hàng Hải / Tác Chiến), 7 lớp bản đồ bật/tắt độc lập, thẻ soi AIS sống kèm cảnh báo độ sâu/mớn nước, 1 chạm Lái Tới Đây / Tự Vào Cảng / Tuần Tra / Lên Tàu, thước đo hàng hải A <-> B, bản đồ 3 cụm cảng 1:1 + luồng Đất Liền Cam Ranh + địa hình đáy biển và tối ưu thu phóng chạm iPhone; đồng bộ toàn bộ HUD/Radar/Sonar & đại tu Tự Vào Cảng không lặp vòng cho HQ-179, Kilo 636, CSB 8002, CQ-01, RHIB và xuồng HQ-179-01 (1 chạm Về Tàu Mẹ).\n- Hạ tầng & Dầu Khí Biển Đông: Mạng đường nhựa Y=2.48m thống nhất, lưới điện TBA-1/2/3, Vườn Tăng Gia Lô P-B (-187, -234), vật lý bay thực tế toàn không lực (góc hạ cánh 3.6 độ đồng bộ PAPI-4), cùng tổ hợp Giàn Khoan ĐẠI HÙNG-TS (220, 2620), FSO Trường Sa-01 (550, 2710), PSV Trường Sa-09 và Trụ Sở Dầu Khí (120, -215) với Phòng SCADA giám sát 6 giếng WELL-01..WELL-06 (Choke, PSI, BOPD, BOP, ESD).",
+			"5. Biên Đội Su-30MK2 QRA v8.8.0, Tuần Tra Không - Biển, ECDIS & Dầu Khí Biển Đông",
+			"- Điểm mới v8.8.0: Sân đỗ Tiêm kích Trực chiến QRA Su-30MK2 (8581 & 8582) tại Lô P-I phía Bắc đường băng 09/27, xuất kích biên đội ưu tiên ATC, bay đội hình, hạ cánh PAPI-4 3.6 độ bung dù hãm, radar Bars N011M 4.000m & đánh chặn C4ISR 3D; hệ thống 6 nhiệm vụ Tuần Tra Không - Biển trên 5 khu vực trong Tab 1 ('Tuần Tra & Su-30'), lớp phủ QRA/CAP trên Hải Đồ ECDIS, chip Su-30MK2 ở Tab 5 Tập Trận, nút Xuất Kích Su-30MK2 ở Tab 6 & Camera Quan Sát 360 độ 3 chế độ cho đủ 6 máy bay (gồm CASA-212).\n- Hải Đồ ECDIS, Tự Vào Cảng & Dầu Khí Biển Đông: Hải Đồ ECDIS toàn màn hình tại Tab 0 (3 chế độ nhanh, 7 lớp bản đồ, thẻ soi AIS sống, thước đo A <-> B) & Tự Vào Cảng không lặp vòng cho HQ-179, Kilo 636, CSB 8002, CQ-01, RHIB, HQ-179-01; mạng đường nhựa Y=2.48m, lưới điện TBA-1/2/3, Vườn Tăng Gia Lô P-B, tổ hợp Giàn Khoan ĐẠI HÙNG-TS (220, 2620), FSO Trường Sa-01, PSV Trường Sa-09 và Trụ Sở Dầu Khí SCADA 6 giếng WELL-01..WELL-06.",
 		],
 	]
 	for sec: Array in guide_sections:

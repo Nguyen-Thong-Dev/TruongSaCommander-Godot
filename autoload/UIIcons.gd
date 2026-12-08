@@ -146,6 +146,10 @@ func resolve_icon_id(raw_id: String) -> String:
 			return "helicopter"
 		"plane", "aircraft", "casa212", "airfield":
 			return "plane"
+		"fighter", "jet", "su30", "su30mk2", "interceptor":
+			return "fighter"
+		"patrol", "mission", "target":
+			return "patrol"
 		"island", "archipelago":
 			return "island"
 		"eye", "view", "tpp", "fpp":
@@ -248,12 +252,16 @@ func infer_icon_from_text(msg: String) -> String:
 		return "csb"
 	if lo.contains("trực thăng") or lo.contains("ec-225"):
 		return "helicopter"
+	if lo.contains("su-30") or lo.contains("su30") or lo.contains("tiêm kích") or lo.contains("qra"):
+		return "fighter"
 	if lo.contains("casa-212") or lo.contains("sân bay") or lo.contains("đường băng"):
 		return "plane"
 	if lo.contains("xuồng") or lo.contains("cq-01") or lo.contains("tàu cá"):
 		return "boat"
 	if lo.contains("hq-571") or lo.contains("hq-561") or lo.contains("tàu ") or lo.contains("cầu cảng") or lo.contains("quân cảng"):
 		return "ship"
+	if lo.contains("tuần tra") or lo.contains("đánh chặn"):
+		return "patrol"
 	if lo.contains("xe tải") or lo.contains("vận tải") or lo.contains("ural") or lo.contains("kamaz"):
 		return "truck"
 	if lo.contains("uaz") or lo.contains("jeep") or lo.contains("xe ") or lo.contains("công vụ") or lo.contains("ghế phụ"):
@@ -603,6 +611,46 @@ func _draw_icon_geometry(img: Image, id: String) -> void:
 			_aa_line(img, Vector2(24, 6), Vector2(24, 41), 2.8, 1.0)
 			_aa_poly(img, PackedVector2Array([Vector2(24, 16), Vector2(43, 24), Vector2(43, 28), Vector2(24, 24), Vector2(5, 28), Vector2(5, 24)]), 0.96)
 			_aa_poly(img, PackedVector2Array([Vector2(24, 35), Vector2(33, 40), Vector2(33, 42), Vector2(24, 39), Vector2(15, 42), Vector2(15, 40)]), 0.92)
+		"fighter":
+			# Su-30MK2 Flanker-G twin-engine swept-wing fighter silhouette + twin vertical tails & exhaust nozzles
+			_aa_poly(img, PackedVector2Array([
+				Vector2(24.0, 4.0), Vector2(26.2, 11.2), Vector2(28.4, 15.8), Vector2(30.4, 19.2),
+				Vector2(43.0, 29.0), Vector2(43.0, 32.0), Vector2(31.2, 31.0), Vector2(30.8, 34.2),
+				Vector2(37.6, 38.6), Vector2(37.6, 41.0), Vector2(30.2, 39.2), Vector2(29.8, 41.2),
+				Vector2(26.2, 41.2), Vector2(25.4, 38.4), Vector2(24.0, 43.2), Vector2(22.6, 38.4),
+				Vector2(21.8, 41.2), Vector2(18.2, 41.2), Vector2(17.8, 39.2), Vector2(10.4, 41.0),
+				Vector2(10.4, 38.6), Vector2(17.2, 34.2), Vector2(16.8, 31.0), Vector2(5.0, 32.0),
+				Vector2(5.0, 29.0), Vector2(17.6, 19.2), Vector2(19.6, 15.8), Vector2(21.8, 11.2),
+			]), 0.98)
+			# Wingtip missile rails
+			_aa_line(img, Vector2(5.0, 27.0), Vector2(5.0, 33.4), 1.0, 0.95)
+			_aa_line(img, Vector2(43.0, 27.0), Vector2(43.0, 33.4), 1.0, 0.95)
+			# Tandem cockpit canopy cutout
+			_aa_rrect(img, 24.0, 14.8, 1.5, 4.2, 1.4, 0.30)
+			# Twin canted vertical tails with dark contrast channels
+			_aa_line(img, Vector2(19.8, 28.4), Vector2(19.4, 38.6), 1.25, 0.34)
+			_aa_line(img, Vector2(28.2, 28.4), Vector2(28.6, 38.6), 1.25, 0.34)
+			_aa_line(img, Vector2(18.5, 29.4), Vector2(18.1, 39.0), 1.2, 1.0)
+			_aa_line(img, Vector2(29.5, 29.4), Vector2(29.9, 39.0), 1.2, 1.0)
+			# Twin AL-31FP exhaust nozzles & afterburner cores
+			_aa_rrect(img, 20.0, 41.4, 1.9, 1.4, 0.6, 0.62)
+			_aa_rrect(img, 28.0, 41.4, 1.9, 1.4, 0.6, 0.62)
+			_aa_disk(img, 20.0, 43.3, 1.35, 1.0)
+			_aa_disk(img, 28.0, 43.3, 1.35, 1.0)
+		"patrol":
+			# Tactical radar reticle ring with clockwise orbital patrol arrow
+			_aa_arc(img, 24.0, 24.0, 16.5, -0.25, TAU - 1.05, 1.85, 1.0, 1.0, 28)
+			# Arrowhead at ang = -1.05 rad (upper-right, pointing clockwise)
+			_aa_poly(img, PackedVector2Array([
+				Vector2(36.2, 12.1), Vector2(31.2, 5.2), Vector2(27.5, 12.6),
+			]), 1.0)
+			# Inner reticle ring + 4 cardinal crosshair ticks + center lock dot
+			_aa_ring(img, 24.0, 24.0, 9.0, 1.4, 0.88)
+			_aa_line(img, Vector2(24.0, 11.2), Vector2(24.0, 17.6), 1.25, 0.96)
+			_aa_line(img, Vector2(24.0, 30.4), Vector2(24.0, 36.8), 1.25, 0.96)
+			_aa_line(img, Vector2(11.2, 24.0), Vector2(17.6, 24.0), 1.25, 0.96)
+			_aa_line(img, Vector2(30.4, 24.0), Vector2(36.8, 24.0), 1.25, 0.96)
+			_aa_disk(img, 24.0, 24.0, 2.6, 1.0)
 		"uav":
 			# Tactical fixed-wing twin-boom recon UAV (V-tail)
 			_aa_line(img, Vector2(24, 9), Vector2(24, 35), 2.5, 1.0)

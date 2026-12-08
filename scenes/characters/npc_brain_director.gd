@@ -43,6 +43,7 @@ const VEHICLE_CURB_OFFSET_EXTRA: float = 2.3
 
 const MISSILE_REACT_RADIUS_M: float = 260.0
 const AIRCRAFT_MAX_ALT_M: float = 100.0
+const SU30_SPECTACLE_MAX_ALT_M: float = 145.0
 const AIRCRAFT_MIN_ALT_M: float = 7.5
 const AIRCRAFT_REACT_RADIUS_M: float = 130.0
 const PHOTO_REACT_RADIUS_M: float = 18.0
@@ -296,6 +297,10 @@ const BARK_AIRCRAFT_VN8618: PackedStringArray = [
 	"Trực thăng VN-8618 đang bay tiếp tế Nhà Giàn DK1/15 kìa!",
 	"Chúc kíp bay VN-8618 hoàn thành nhiệm vụ an toàn!",
 ]
+const BARK_AIRCRAFT_SU30: PackedStringArray = [
+	"Tiêm kích Su-30MK2 cất cánh rồi!",
+	"Tiêm kích Su-30MK2 cất cánh rồi! Hổ Mang Chúa oai phong quá!",
+]
 
 const BARK_PHOTO_THANKS_MIL: PackedStringArray = [
 	"Cảm ơn Thủ Trưởng chụp tặng anh em tấm ảnh kỷ niệm đẹp quá!",
@@ -449,6 +454,9 @@ var _c295_aewc: Node3D = null
 var _casa212: Node3D = null
 var _helicopter: Node3D = null
 var _dk1_heli: Node3D = null
+var _su30_1: Node3D = null
+var _su30_2: Node3D = null
+var _su30_lookup_cd: float = 0.0
 var _missile_sim: Node = null
 var _living_ai: Node = null
 var _rainbow_mesh: Node3D = null
@@ -519,6 +527,9 @@ func _exit_tree() -> void:
 	_casa212 = null
 	_helicopter = null
 	_dk1_heli = null
+	_su30_1 = null
+	_su30_2 = null
+	_su30_lookup_cd = 0.0
 	_missile_sim = null
 	_living_ai = null
 	_rainbow_mesh = null
@@ -690,6 +701,17 @@ func bind_world_refs(ctx: Dictionary) -> void:
 		_helicopter = ctx.get("helicopter") as Node3D
 	if ctx.has("dk1_heli"):
 		_dk1_heli = ctx.get("dk1_heli") as Node3D
+	if ctx.has("su30_1"):
+		_su30_1 = ctx.get("su30_1") as Node3D
+	if ctx.has("su30_2"):
+		_su30_2 = ctx.get("su30_2") as Node3D
+	if ctx.has("su30_squadron"):
+		var sq := ctx.get("su30_squadron") as Node
+		if sq != null and is_instance_valid(sq) and sq.has_method("get_jet_node"):
+			if _su30_1 == null:
+				_su30_1 = sq.call("get_jet_node", 0) as Node3D
+			if _su30_2 == null:
+				_su30_2 = sq.call("get_jet_node", 1) as Node3D
 	if ctx.has("missile_sim"):
 		_disconnect_missile_sim()
 		_missile_sim = ctx.get("missile_sim") as Node
@@ -770,6 +792,7 @@ func reset_for_session() -> void:
 	_global_greet_cd = 3.0
 	_global_evade_bark_cd = 0.0
 	_global_aircraft_bark_cd = 0.0
+	_su30_lookup_cd = 0.0
 	_last_rainbow_trigger_t = -10.0
 
 	_refresh_weather_wet_cache()
@@ -1152,6 +1175,8 @@ func _tick_brain(step_dt: float) -> void:
 		_global_evade_bark_cd = maxf(0.0, _global_evade_bark_cd - step_dt)
 	if _global_aircraft_bark_cd > 0.0:
 		_global_aircraft_bark_cd = maxf(0.0, _global_aircraft_bark_cd - step_dt)
+	if _su30_lookup_cd > 0.0:
+		_su30_lookup_cd = maxf(0.0, _su30_lookup_cd - step_dt)
 	for i in range(_npc_count):
 		if _npc_greet_cd[i] > 0.0:
 			_npc_greet_cd[i] = maxf(0.0, _npc_greet_cd[i] - step_dt)
@@ -1810,6 +1835,46 @@ func _tick_low_flying_aircraft() -> void:
 		var air_d := dk1h.is_airborne() if dk1h != null else (pos_d.y > AIRCRAFT_MIN_ALT_M)
 		if air_d and pos_d.y > AIRCRAFT_MIN_ALT_M and pos_d.y < AIRCRAFT_MAX_ALT_M:
 			_react_npcs_to_aircraft(pos_d, BARK_AIRCRAFT_VN8618, ref_pos)
+
+	# 6 & 7. Su-30MK2 QRA Fighters (8581 & 8582) low-altitude takeoff/landing spectacle (< 145.0m)
+	var need_su30 := (_su30_1 == null or not is_instance_valid(_su30_1) or _su30_2 == null or not is_instance_valid(_su30_2))
+	if need_su30 and _su30_lookup_cd <= 0.0:
+		_su30_lookup_cd = 2.0
+		_resolve_su30_group_fallback()
+	_check_su30_jet_spectacle(_su30_1, ref_pos)
+	_check_su30_jet_spectacle(_su30_2, ref_pos)
+
+
+func _resolve_su30_group_fallback() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var sq := tree.get_first_node_in_group("su30_squadron")
+	if sq != null and is_instance_valid(sq) and sq.has_method("get_jet_node"):
+		if _su30_1 == null or not is_instance_valid(_su30_1):
+			_su30_1 = sq.call("get_jet_node", 0) as Node3D
+		if _su30_2 == null or not is_instance_valid(_su30_2):
+			_su30_2 = sq.call("get_jet_node", 1) as Node3D
+		return
+	var fighters := tree.get_nodes_in_group("su30_fighter")
+	for f in fighters:
+		if f is Node3D and is_instance_valid(f):
+			var fn := f as Node3D
+			var aid := str(fn.get("aircraft_id"))
+			if aid == "su30_1" and (_su30_1 == null or not is_instance_valid(_su30_1)):
+				_su30_1 = fn
+			elif aid == "su30_2" and (_su30_2 == null or not is_instance_valid(_su30_2)):
+				_su30_2 = fn
+
+
+func _check_su30_jet_spectacle(jet: Node3D, ref_pos: Vector3) -> void:
+	if jet == null or not is_instance_valid(jet):
+		return
+	var pos_j: Vector3 = jet.call("get_aircraft_world_pos") as Vector3 if jet.has_method("get_aircraft_world_pos") else jet.global_position
+	var air_j: bool = bool(jet.call("is_airborne")) if jet.has_method("is_airborne") else (pos_j.y > AIRCRAFT_MIN_ALT_M)
+	var alt_j: float = float(jet.call("get_altitude_m")) if jet.has_method("get_altitude_m") else maxf(pos_j.y - 2.6, 0.0)
+	if air_j and pos_j.y > AIRCRAFT_MIN_ALT_M and alt_j < SU30_SPECTACLE_MAX_ALT_M:
+		_react_npcs_to_aircraft(pos_j, BARK_AIRCRAFT_SU30, ref_pos)
 
 
 func _react_npcs_to_aircraft(ac_pos: Vector3, bark_pool: PackedStringArray, ref_pos: Vector3) -> void:

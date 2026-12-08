@@ -1964,8 +1964,11 @@ func resolve_track_by_aircraft_escort(track_id: String, escorts_label: String) -
 		if _game_state != null and _game_state.has_method("add_prestige"):
 			_game_state.call("add_prestige", 4.0)
 		if bool(_latest_hq_packet["has_packet"]) and str(_latest_hq_packet["track_id"]) == track_id:
-			_reset_latest_hq_packet()
-			_hq_banner_timer = 0.0
+			_latest_hq_packet["stage"] = STAGE_ASSIGNED
+			_latest_hq_packet["iff"] = IFF_FRIENDLY
+			_latest_hq_packet["resolved"] = true
+			_latest_hq_packet["summary_vi"] = "%s | %s ĐÃ XUA ĐUỔI THÀNH CÔNG %s!" % [str(_latest_hq_packet["packet_id"]), label, cs]
+			_hq_banner_timer = minf(_hq_banner_timer, 12.0)
 
 		track_updated.emit(tr)
 		_refresh_c4isr_snapshot(0.0)

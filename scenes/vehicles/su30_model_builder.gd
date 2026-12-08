@@ -27,7 +27,8 @@ const TAILERON_LEFT_POS := Vector3(-1.82, 1.98, 6.68)
 const TAILERON_RIGHT_POS := Vector3(1.82, 1.98, 6.68)
 const NOZZLE_LEFT_POS := Vector3(-1.18, 1.94, 6.85)
 const NOZZLE_RIGHT_POS := Vector3(1.18, 1.94, 6.85)
-const AFTERBURNER_ORIGIN_POS := Vector3(0.0, 0.0, 7.86)
+const NOZZLES_PIVOT_POS := Vector3(0.0, 1.94, 6.85)
+const AFTERBURNER_ORIGIN_POS := Vector3(0.0, 1.94, 7.86)
 const DRAG_CHUTE_ATTACH_POS := Vector3(0.0, 2.15, 10.54)
 
 # Static RefCounted caches (cleared via clear_caches() -> 0 ObjectDB leaks)
@@ -47,7 +48,6 @@ static func build_su30_visuals(tail_num: String = "8581") -> Dictionary:
 		clean_tail = "8581"
 
 	var airframe_mesh := _get_or_build_airframe_mesh(clean_tail)
-	var hud_mesh := _get_or_build_cockpit_hud_mesh()
 	var windscreen_mesh := _get_or_build_windscreen_glass_mesh()
 	var canopy_frame_mesh := _get_or_build_canopy_frame_mesh()
 	var canopy_glass_mesh := _get_or_build_canopy_glass_mesh()
@@ -55,7 +55,7 @@ static func build_su30_visuals(tail_num: String = "8581") -> Dictionary:
 	var gear_mesh := _get_or_build_gear_mesh()
 	var taileron_l_mesh := _get_or_build_taileron_mesh(-1.0)
 	var taileron_r_mesh := _get_or_build_taileron_mesh(1.0)
-	var nozzle_mesh := _get_or_build_nozzle_mesh()
+	var nozzles_mesh := _get_or_build_nozzles_mesh()
 	var lights_mesh := _get_or_build_aviation_lights_mesh()
 	var afterburner_mesh := _get_or_build_afterburner_mesh()
 	var chute_mesh := _get_or_build_drag_chute_mesh()
@@ -66,13 +66,9 @@ static func build_su30_visuals(tail_num: String = "8581") -> Dictionary:
 	root.name = "Su30MK2_%s" % clean_tail
 	root.set_meta("no_batch", true)
 
-	# 2. Main Airframe (1 DC: nose, fuselage, LERX, intakes, nacelles, wings, tails, cockpit, 8 missiles)
+	# 2. Main Airframe (1 DC: nose, fuselage, LERX, intakes, nacelles, wings, tails, cockpit+HUD/MFDs, 8 missiles)
 	var airframe_mi := _make_mi("AirframeMesh", airframe_mesh, 4200.0, 240.0)
 	root.add_child(airframe_mi)
-
-	# Close-range cockpit glowing green HUD & MFD instruments (0 DC beyond 65m)
-	var hud_mi := _make_mi("CockpitHudMesh", hud_mesh, 65.0, 12.0)
-	root.add_child(hud_mi)
 
 	# Fixed front armored windscreen translucent glass (stays fixed when bubble canopy opens)
 	var windscreen_mi := _make_mi("WindscreenGlassMesh", windscreen_mesh, 480.0, 40.0)
@@ -128,24 +124,15 @@ static func build_su30_visuals(tail_num: String = "8581") -> Dictionary:
 	var taileron_r_mi := _make_mi("TaileronRightMesh", taileron_r_mesh, 3600.0, 200.0)
 	taileron_right.add_child(taileron_r_mi)
 
-	# 8 & 9. Twin AL-31FP titanium petal exhaust nozzles (vectorable pivots)
-	var nozzle_left := Node3D.new()
-	nozzle_left.name = "NozzleLeft"
-	nozzle_left.position = NOZZLE_LEFT_POS
-	nozzle_left.set_meta("no_batch", true)
-	root.add_child(nozzle_left)
+	# 8 & 9. Consolidated Twin AL-31FP titanium petal exhaust nozzles (1 shared NozzlesPivot & 1 DC!)
+	var nozzles_pivot := Node3D.new()
+	nozzles_pivot.name = "NozzlesPivot"
+	nozzles_pivot.position = NOZZLES_PIVOT_POS
+	nozzles_pivot.set_meta("no_batch", true)
+	root.add_child(nozzles_pivot)
 
-	var nozzle_l_mi := _make_mi("NozzleLeftMesh", nozzle_mesh, 2200.0, 140.0)
-	nozzle_left.add_child(nozzle_l_mi)
-
-	var nozzle_right := Node3D.new()
-	nozzle_right.name = "NozzleRight"
-	nozzle_right.position = NOZZLE_RIGHT_POS
-	nozzle_right.set_meta("no_batch", true)
-	root.add_child(nozzle_right)
-
-	var nozzle_r_mi := _make_mi("NozzleRightMesh", nozzle_mesh, 2200.0, 140.0)
-	nozzle_right.add_child(nozzle_r_mi)
+	var nozzles_mi := _make_mi("NozzlesMesh", nozzles_mesh, 2200.0, 140.0)
+	nozzles_pivot.add_child(nozzles_mi)
 
 	# 10. Consolidated Aviation Nav Lights & Beacons (1 DC, per-instance lights_mat via 4x1 palette)
 	var lights_mat := _create_nav_lights_mat()
@@ -191,8 +178,8 @@ static func build_su30_visuals(tail_num: String = "8581") -> Dictionary:
 		"gear_root": gear_root,
 		"taileron_left": taileron_left,
 		"taileron_right": taileron_right,
-		"nozzle_left": nozzle_left,
-		"nozzle_right": nozzle_right,
+		"nozzle_left": nozzles_pivot,
+		"nozzle_right": null,
 		"lights_mat": lights_mat,
 		"afterburner_root": afterburner_root,
 		"drag_chute_root": drag_chute_root,
@@ -325,20 +312,6 @@ static func _get_nozzle_mat() -> StandardMaterial3D:
 	m.metallic = 0.42
 	m.metallic_specular = 0.32
 	_shared_mats["nozzle"] = m
-	return m
-
-
-static func _get_hud_glow_mat() -> StandardMaterial3D:
-	if _shared_mats.has("hud_glow"):
-		return _shared_mats["hud_glow"] as StandardMaterial3D
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.albedo_color = Color.WHITE
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_shared_mats["hud_glow"] = m
 	return m
 
 
@@ -1165,18 +1138,45 @@ static func _build_recessed_tandem_cockpit(st: SurfaceTool, pal: Dictionary) -> 
 	# Front pilot glare shield at Z = -5.92 (clears cockpit observer cam at (0, 3.05, -5.25)!)
 	_st_box(st, Vector3(0.0, 2.60, -5.92), Vector3(0.68, 0.34, 0.42), c_dark)
 	_st_box(st, Vector3(0.0, 2.79, -5.95), Vector3(0.60, 0.06, 0.46), c_dark, Vector3(0.08, 0.0, 0.0))
-	# Front HUD projector housing & frame pillars
-	_st_box(st, Vector3(0.0, 2.86, -5.88), Vector3(0.22, 0.10, 0.20), c_gun)
+	# Front HUD projector housing & frame pillars (lowered -0.045m & shifted +0.06m aft -> 100% inside windscreen!)
+	_st_box(st, Vector3(0.0, 2.84, -5.82), Vector3(0.22, 0.10, 0.20), c_gun)
 	for sx: float in [-0.11, 0.11]:
-		_st_beam(st, Vector3(sx, 2.88, -5.82), Vector3(sx, 3.10, -5.94), 0.016, 0.016, c_gun)
+		_st_beam(st, Vector3(sx, 2.86, -5.76), Vector3(sx, 3.055, -5.88), 0.015, 0.015, c_gun)
+	# Merged bright avionics green HUD combiner open rim + reticle & twin tactical MFDs (0 extra DC, 100% clear cockpit cam!)
+	var c_hud_bright: Color = pal["hud_green"]
+	var c_hud_sym := Color(0.48, 1.00, 0.64)
+	var c_mfd_screen := Color(0.18, 0.86, 0.42)
+	var f_hud := Vector3(0.0, 2.955, -5.82)
+	# Open thin HUD combiner glass frame bars (avoids solid opaque quad blocking cockpit observer cam!)
+	_st_beam(st, f_hud + Vector3(-0.095, -0.080, 0.030), f_hud + Vector3(-0.095, 0.080, -0.036), 0.008, 0.008, c_hud_bright)
+	_st_beam(st, f_hud + Vector3( 0.095, -0.080, 0.030), f_hud + Vector3( 0.095, 0.080, -0.036), 0.008, 0.008, c_hud_bright)
+	_st_beam(st, f_hud + Vector3(-0.095,  0.080, -0.036), f_hud + Vector3( 0.095, 0.080, -0.036), 0.008, 0.008, c_hud_bright)
+	_st_beam(st, f_hud + Vector3(-0.095, -0.080,  0.030), f_hud + Vector3( 0.095, -0.080, 0.030), 0.008, 0.008, c_hud_bright)
+	_st_box(st, f_hud + Vector3(0.0, 0.0, 0.004), Vector3(0.072, 0.007, 0.006), c_hud_sym)
+	_st_box(st, f_hud + Vector3(0.0, 0.032, -0.010), Vector3(0.046, 0.005, 0.006), c_hud_sym)
+	_st_box(st, f_hud + Vector3(0.0, -0.032, 0.014), Vector3(0.046, 0.005, 0.006), c_hud_sym)
+	for sx: float in [-0.17, 0.17]:
+		_st_box(st, Vector3(sx, 2.63, -5.70), Vector3(0.18, 0.15, 0.015), c_mfd_screen, Vector3(-0.20, 0.0, 0.0))
 	# Front center flight stick
 	_st_cyl(st, Vector3(0.0, 2.34, -5.42), 0.022, 0.018, 0.38, c_gun, 6, Vector3(0.15, 0.0, 0.0))
 
-	# Rear WSO stepped instrument coaming (+0.20m higher, Z = -4.26)
+	# Rear WSO stepped instrument coaming (+0.20m higher, Z = -4.26) + merged repeater HUD & twin MFDs
 	_st_box(st, Vector3(0.0, 2.78, -4.26), Vector3(0.66, 0.38, 0.38), c_dark)
 	_st_box(st, Vector3(0.0, 2.98, -4.28), Vector3(0.58, 0.06, 0.42), c_dark, Vector3(0.08, 0.0, 0.0))
 	_st_box(st, Vector3(0.0, 3.04, -4.24), Vector3(0.20, 0.08, 0.16), c_gun)
+	var r_hud := Vector3(0.0, 3.145, -4.23)
+	_st_beam(st, r_hud + Vector3(-0.085, -0.068, 0.024), r_hud + Vector3(-0.085, 0.068, -0.028), 0.008, 0.008, c_hud_bright)
+	_st_beam(st, r_hud + Vector3( 0.085, -0.068, 0.024), r_hud + Vector3( 0.085, 0.068, -0.028), 0.008, 0.008, c_hud_bright)
+	_st_beam(st, r_hud + Vector3(-0.085,  0.068, -0.028), r_hud + Vector3( 0.085, 0.068, -0.028), 0.008, 0.008, c_hud_bright)
+	_st_box(st, r_hud + Vector3(0.0, 0.0, 0.002), Vector3(0.064, 0.006, 0.006), c_hud_sym)
+	for sx: float in [-0.16, 0.16]:
+		_st_box(st, Vector3(sx, 2.82, -4.06), Vector3(0.17, 0.15, 0.015), c_mfd_screen, Vector3(-0.20, 0.0, 0.0))
 	_st_cyl(st, Vector3(0.0, 2.50, -3.90), 0.022, 0.018, 0.36, c_gun, 6, Vector3(0.15, 0.0, 0.0))
+
+	# Twin fixed aft hydraulic canopy lift jacks anchored inside rear cockpit tub (never float when canopy rotates!)
+	for side: float in [-1.0, 1.0]:
+		_st_beam(st, Vector3(side * 0.24, 2.50, -2.36), Vector3(side * 0.24, 2.74, -2.48), 0.036, 0.036, c_gun)
+		_st_beam(st, Vector3(side * 0.24, 2.74, -2.48), Vector3(side * 0.24, 2.90, -2.56), 0.020, 0.020, c_metal)
 
 	# 3. Two Detailed K-36DM Ejection Seats & Two VPAF Pilots (Front & Stepped Rear WSO)
 	# Note: Front pilot helmet center at Z=-4.96 (front face Z=-5.10) leaves 0.15m clearance
@@ -1250,17 +1250,17 @@ static func _build_recessed_tandem_cockpit(st: SurfaceTool, pal: Dictionary) -> 
 
 static func _build_ordnance_8_stations(st: SurfaceTool, pal: Dictionary) -> void:
 	for side: float in [-1.0, 1.0]:
-		# 1. Outer Wing Station: R-73 Archer IR AAM (|X| = 5.65m)
-		_build_pylon(st, Vector3(side * 5.65, 1.78, 3.15), 0.10, 0.30, 1.55, pal)
+		# 1. Outer Wing Station: R-73 Archer IR AAM (|X| = 5.65m; py_top = 2.005 seated into wingbox, py_bot = 1.630)
+		_build_pylon(st, Vector3(side * 5.65, 1.8175, 3.15), 0.10, 0.375, 1.55, pal)
 		_build_missile_r73(st, Vector3(side * 5.65, 1.54, 3.15), pal)
 
-		# 2. Mid Wing Station: R-77 Adder BVR AAM with black lattice tail fins (|X| = 4.35m)
-		_build_pylon(st, Vector3(side * 4.35, 1.76, 2.45), 0.12, 0.38, 2.10, pal)
-		_build_missile_r77(st, Vector3(side * 4.35, 1.44, 2.45), pal)
+		# 2. Mid Wing Station: R-77 Adder BVR AAM with black lattice tail fins (|X| = 4.35m; py_top = 2.025, shoe bot 1.5425)
+		_build_pylon(st, Vector3(side * 4.35, 1.7975, 2.45), 0.12, 0.455, 2.10, pal)
+		_build_missile_r77(st, Vector3(side * 4.35, 1.445, 2.45), pal)
 
-		# 3. Inner Wing Station: Kh-31A Supersonic Anti-Ship Missile (|X| = 2.95m)
-		_build_pylon(st, Vector3(side * 2.95, 1.74, 1.65), 0.16, 0.46, 2.65, pal)
-		_build_missile_kh31a(st, Vector3(side * 2.95, 1.24, 1.65), pal)
+		# 3. Inner Wing Station: Kh-31A Supersonic Anti-Ship Missile (|X| = 2.95m; py_top = 2.045, AKU-58 shoe bot 1.4825)
+		_build_pylon(st, Vector3(side * 2.95, 1.7775, 1.65), 0.16, 0.535, 2.65, pal)
+		_build_missile_kh31a(st, Vector3(side * 2.95, 1.305, 1.65), pal)
 
 		# 4. Under-Intake Station: R-27ER Alamo Extended-Range AAM (|X| = 1.18m)
 		_build_pylon(st, Vector3(side * 1.18, 1.16, -0.10), 0.13, 0.24, 2.40, pal)
@@ -1413,87 +1413,80 @@ static func _build_vpaf_insignia_and_numbers(st: SurfaceTool, pal: Dictionary, t
 	var c_num_sh: Color = pal["num_shadow"]
 
 	# 1. Both Upper Wings VPAF Insignia (Yellow Star on Red Disc + Flanking Red-Yellow Bars)
-	# Positioned cleanly over mid-wing upper surface (|X| = 4.65m, Z = +2.68m)
+	# Every vertex conforms directly to exact curved wing upper surface _wing_upper_y_at(absf(x), z) + 0.008..0.019!
 	for side: float in [-1.0, 1.0]:
 		var wx := side * 4.65
 		var wz := 2.68
-		var wy_top := _wing_upper_y_at(4.65, wz) + 0.016
 		var w_nrm := Vector3(side * 0.03, 0.999, 0.0).normalized()
-		var axis_u := Vector3(1.0, -side * 0.03, 0.0).normalized()
-		var axis_v := Vector3(0.0, 0.0, -1.0)
-		_st_draw_vpaf_insignia(st, Vector3(wx, wy_top, wz), axis_u, axis_v, w_nrm, 0.52, c_red, c_gold)
+		_st_draw_wing_vpaf_insignia(st, wx, wz, w_nrm, 0.52, c_red, c_gold)
 
-	# 2. Both Outer Vertical Tail Faces: VPAF Insignia (upper) + Raised Vector Tail Number (mid)
+	# 2. Both Outer Vertical Tail Faces: Surface-Conforming VPAF Insignia (upper) + Raised Vector Tail Number (mid)
 	for side: float in [-1.0, 1.0]:
 		var fin_nrm := Vector3(side * 0.999, -0.046, 0.0).normalized()
 		var fin_axis_u := Vector3(0.0, 0.0, -side) # Reads left-to-right from outside on both sides!
-		var fin_axis_v := Vector3(side * 0.046, 0.999, 0.0).normalized()
+		var fin_axis_v := Vector3(0.0, 1.0, 0.0)
 
-		# Upper vertical fin VPAF insignia (Y = 5.42, Z = +7.34)
-		var iy := 5.42
-		var iz := 7.34
-		var ix := side * (_fin_outer_abs_x(iy) + 0.015)
-		_st_draw_vpaf_insignia(st, Vector3(ix, iy, iz), fin_axis_u, fin_axis_v, fin_nrm, 0.30, c_red, c_gold)
+		# Upper vertical fin VPAF insignia conformed to tapered fin airfoil (Y = 5.42, Z = +7.34)
+		_st_draw_fin_vpaf_insignia(st, side, 5.42, 7.34, fin_nrm, 0.30, c_red, c_gold)
 
-		# Mid vertical fin crisp raised vector tail number ("8581" / "8582")
-		var ty := 4.18
-		var tz := 6.62
-		var tx := side * (_fin_outer_abs_x(ty) + 0.018)
-		var fin_ctr := Vector3(tx, ty, tz)
-		# Thin dark drop-backing for crisp silhouette contrast against South China Sea camo
-		_st_draw_numeral_string(
+		# Mid vertical fin crisp raised vector tail number ("8581" / "8582") conformed to exact fin thickness at (y, z) + 0.008!
+		var fin_ctr := Vector3(0.0, 4.18, 6.62)
+		_st_draw_conformed_numeral_string(
 			st, tail_num,
-			fin_ctr - fin_nrm * 0.005 - fin_axis_v * 0.018 + fin_axis_u * 0.014,
+			fin_ctr - fin_axis_v * 0.018 + fin_axis_u * 0.014,
 			fin_axis_u, fin_axis_v, fin_nrm,
-			0.58, 0.31, 0.075, c_num_sh
+			0.58, 0.31, 0.075, c_num_sh,
+			side, "fin", 0.008
 		)
-		_st_draw_numeral_string(
+		_st_draw_conformed_numeral_string(
 			st, tail_num,
 			fin_ctr,
 			fin_axis_u, fin_axis_v, fin_nrm,
-			0.58, 0.31, 0.075, c_num
+			0.58, 0.31, 0.075, c_num,
+			side, "fin", 0.011
 		)
 
 	# 3. Both Forward Nose Sides: Crisp Raised Vector Tail Number ("8581" / "8582")
-	# Placed forward of LERX root & below refueling probe (Z = -6.55 .. -5.64, Y = 1.96)
-	# Tangent plane conforms cleanly to nose taper on BOTH Port (-X) and Starboard (+X) faces!
+	# Every vertex conforms directly to superellipse nose fuselage radius at (y, z) + 0.008!
 	for side: float in [-1.0, 1.0]:
-		var ny := 1.96
-		var nz_center := -6.10
-		var nx := side * 0.684
 		var n_nrm := Vector3(side * 0.989, 0.0, -0.146).normalized()
-		var n_u := Vector3(-0.146, 0.0, -side * 0.989).normalized()
+		var n_u := Vector3(0.0, 0.0, -side) # Reads left-to-right from outside on both Port & Starboard!
 		var n_v := Vector3(0.0, 1.0, 0.0)
-		var nose_ctr := Vector3(nx, ny, nz_center)
-		_st_draw_numeral_string(
+		var nose_ctr := Vector3(0.0, 1.96, -6.10)
+		_st_draw_conformed_numeral_string(
 			st, tail_num,
-			nose_ctr - n_nrm * 0.005 - n_v * 0.012 + n_u * 0.010,
+			nose_ctr - n_v * 0.012 + n_u * 0.010,
 			n_u, n_v, n_nrm,
-			0.34, 0.19, 0.050, c_num_sh
+			0.34, 0.19, 0.050, c_num_sh,
+			side, "nose", 0.008
 		)
-		_st_draw_numeral_string(
+		_st_draw_conformed_numeral_string(
 			st, tail_num,
 			nose_ctr,
 			n_u, n_v, n_nrm,
-			0.34, 0.19, 0.050, c_num
+			0.34, 0.19, 0.050, c_num,
+			side, "nose", 0.011
 		)
 
 
 static func _wing_upper_y_at(abs_x: float, z: float) -> float:
 	var wst := _get_wing_stations()
+	var ax := clampf(abs_x, float(wst[0][0]), float(wst[wst.size() - 1][0]))
 	for i in range(wst.size() - 1):
 		var x0: float = float(wst[i][0])
 		var x1: float = float(wst[i + 1][0])
-		if abs_x >= x0 and abs_x <= x1:
-			var t := clampf((abs_x - x0) / maxf(x1 - x0, 0.001), 0.0, 1.0)
+		if ax >= x0 and ax <= x1:
+			var t := clampf((ax - x0) / maxf(x1 - x0, 0.001), 0.0, 1.0)
 			var ym := lerpf(float(wst[i][1]), float(wst[i + 1][1]), t)
 			var zle := lerpf(float(wst[i][2]), float(wst[i + 1][2]), t)
 			var zte := lerpf(float(wst[i][3]), float(wst[i + 1][3]), t)
 			var ht := lerpf(float(wst[i][4]), float(wst[i + 1][4]), t)
 			var cf := clampf((z - zle) / maxf(zte - zle, 0.01), 0.0, 1.0)
 			var h_mult := 1.0
-			if cf < 0.35:
-				h_mult = lerpf(0.72, 1.0, clampf((cf - 0.14) / 0.21, 0.0, 1.0))
+			if cf < 0.14:
+				h_mult = lerpf(0.0, 0.72, cf / 0.14)
+			elif cf < 0.35:
+				h_mult = lerpf(0.72, 1.0, (cf - 0.14) / 0.21)
 			elif cf < 0.68:
 				h_mult = lerpf(1.0, 0.62, (cf - 0.35) / 0.33)
 			else:
@@ -1502,88 +1495,210 @@ static func _wing_upper_y_at(abs_x: float, z: float) -> float:
 	return 2.15
 
 
-static func _fin_outer_abs_x(y: float) -> float:
-	var t := clampf((y - 2.38) / (5.96 - 2.38), 0.0, 1.0)
-	var center_x := lerpf(1.62, 1.86, t)
-	var half_thick := lerpf(0.145, 0.082, t)
-	return center_x + half_thick
+static func _fin_outer_abs_x_at(y: float, z: float) -> float:
+	var fst := _get_fin_stations()
+	var cy := clampf(y, float(fst[0][0]), float(fst[fst.size() - 1][0]))
+	for i in range(fst.size() - 1):
+		var y0: float = float(fst[i][0])
+		var y1: float = float(fst[i + 1][0])
+		if cy >= y0 and cy <= y1:
+			var t := clampf((cy - y0) / maxf(y1 - y0, 0.001), 0.0, 1.0)
+			var cx := lerpf(float(fst[i][1]), float(fst[i + 1][1]), t)
+			var zle := lerpf(float(fst[i][2]), float(fst[i + 1][2]), t)
+			var zte := lerpf(float(fst[i][3]), float(fst[i + 1][3]), t)
+			var ht := lerpf(float(fst[i][4]), float(fst[i + 1][4]), t)
+			var cf := clampf((z - zle) / maxf(zte - zle, 0.01), 0.0, 1.0)
+			var thick_m := 0.0
+			if cf < 0.30:
+				thick_m = lerpf(0.0, 1.0, cf / 0.30)
+			elif cf < 0.68:
+				thick_m = lerpf(1.0, 0.72, (cf - 0.30) / 0.38)
+			else:
+				thick_m = lerpf(0.72, 0.0, (cf - 0.68) / 0.32)
+			return cx + ht * thick_m
+	return 1.80
 
 
-static func _st_draw_vpaf_insignia(
+static func _fuselage_outer_abs_x_at(y: float, z: float) -> float:
+	var stations := _get_fuselage_stations()
+	var cz := clampf(z, float(stations[0][0]), float(stations[stations.size() - 1][0]))
+	for i in range(stations.size() - 1):
+		var z0: float = float(stations[i][0])
+		var z1: float = float(stations[i + 1][0])
+		if cz >= z0 and cz <= z1:
+			var t := clampf((cz - z0) / maxf(z1 - z0, 0.0001), 0.0, 1.0)
+			var yb := lerpf(float(stations[i][1]), float(stations[i + 1][1]), t)
+			var yt := lerpf(float(stations[i][2]), float(stations[i + 1][2]), t)
+			var hw := lerpf(float(stations[i][3]), float(stations[i + 1][3]), t)
+			var pwr := lerpf(float(stations[i][4]), float(stations[i + 1][4]), t)
+			var ym := (yb + yt) * 0.5
+			var hh := maxf((yt - yb) * 0.5, 0.001)
+			var ny := clampf(absf(y - ym) / hh, 0.0, 0.995)
+			return hw * pow(maxf(1.0 - pow(ny, pwr), 0.0), 1.0 / pwr)
+	return 0.64
+
+
+static func _wing_pt(x: float, z: float, y_off: float) -> Vector3:
+	return Vector3(x, _wing_upper_y_at(absf(x), z) + y_off, z)
+
+
+static func _st_draw_wing_vpaf_insignia(
 	st: SurfaceTool,
-	center: Vector3,
-	axis_u: Vector3,
-	axis_v: Vector3,
+	cx: float,
+	cz: float,
 	nrm: Vector3,
 	rad: float,
 	c_red: Color,
 	c_gold: Color
 ) -> void:
-	# 1. Flanking Red-Yellow Horizontal Bars
-	var b_off := center + nrm * 0.002
+	# 1. Flanking Red-Yellow Horizontal Bars (subdivided into 4 quads along X to drape smoothly over wing camber!)
 	var bar_in := rad * 0.72
 	var bar_out := rad * 1.82
 	var bar_hh := rad * 0.23
 	var str_hh := rad * 0.08
+	const BAR_SUBS := 4
 	for dir: float in [-1.0, 1.0]:
-		var u0 := axis_u * (dir * bar_in)
-		var u1 := axis_u * (dir * bar_out)
-		_st_quad_outward(
-			st,
-			b_off + u0 - axis_v * bar_hh,
-			b_off + u0 + axis_v * bar_hh,
-			b_off + u1 + axis_v * bar_hh,
-			b_off + u1 - axis_v * bar_hh,
-			c_red, nrm
-		)
-		var s_off := center + nrm * 0.005
-		_st_quad_outward(
-			st,
-			s_off + u0 - axis_v * str_hh,
-			s_off + u0 + axis_v * str_hh,
-			s_off + u1 + axis_v * str_hh,
-			s_off + u1 - axis_v * str_hh,
-			c_gold, nrm
-		)
+		for si in range(BAR_SUBS):
+			var u0 := lerpf(dir * bar_in, dir * bar_out, float(si) / float(BAR_SUBS))
+			var u1 := lerpf(dir * bar_in, dir * bar_out, float(si + 1) / float(BAR_SUBS))
+			var x0 := cx + u0
+			var x1 := cx + u1
+			_st_quad_outward(
+				st,
+				_wing_pt(x0, cz + bar_hh, 0.008),
+				_wing_pt(x0, cz - bar_hh, 0.008),
+				_wing_pt(x1, cz - bar_hh, 0.008),
+				_wing_pt(x1, cz + bar_hh, 0.008),
+				c_red, nrm
+			)
+			_st_quad_outward(
+				st,
+				_wing_pt(x0, cz + str_hh, 0.011),
+				_wing_pt(x0, cz - str_hh, 0.011),
+				_wing_pt(x1, cz - str_hh, 0.011),
+				_wing_pt(x1, cz + str_hh, 0.011),
+				c_gold, nrm
+			)
 
-	# 2. Crimson Red Disc (16-gon)
-	var d_off := center + nrm * 0.007
+	# 2. Crimson Red Disc (16-gon conformed vertex-by-vertex to wing camber)
 	const DISC_SEGS := 16
+	var d_ctr := _wing_pt(cx, cz, 0.013)
 	for i in range(DISC_SEGS):
 		var a0 := (float(i) / float(DISC_SEGS)) * TAU
 		var a1 := (float(i + 1) / float(DISC_SEGS)) * TAU
-		var pa := d_off + axis_u * (cos(a0) * rad) + axis_v * (sin(a0) * rad)
-		var pb := d_off + axis_u * (cos(a1) * rad) + axis_v * (sin(a1) * rad)
-		_st_tri_outward(st, d_off, pa, pb, c_red, nrm)
+		var pa := _wing_pt(cx + cos(a0) * rad, cz - sin(a0) * rad, 0.013)
+		var pb := _wing_pt(cx + cos(a1) * rad, cz - sin(a1) * rad, 0.013)
+		_st_tri_outward(st, d_ctr, pa, pb, c_red, nrm)
 
 	# 3. Crisp Gold Outer Ring
-	var r_off := center + nrm * 0.010
 	var r_in := rad * 0.83
 	var r_out := rad * 0.94
 	for i in range(DISC_SEGS):
 		var a0 := (float(i) / float(DISC_SEGS)) * TAU
 		var a1 := (float(i + 1) / float(DISC_SEGS)) * TAU
-		var i0 := r_off + axis_u * (cos(a0) * r_in) + axis_v * (sin(a0) * r_in)
-		var i1 := r_off + axis_u * (cos(a1) * r_in) + axis_v * (sin(a1) * r_in)
-		var o1 := r_off + axis_u * (cos(a1) * r_out) + axis_v * (sin(a1) * r_out)
-		var o0 := r_off + axis_u * (cos(a0) * r_out) + axis_v * (sin(a0) * r_out)
+		var i0 := _wing_pt(cx + cos(a0) * r_in, cz - sin(a0) * r_in, 0.016)
+		var i1 := _wing_pt(cx + cos(a1) * r_in, cz - sin(a1) * r_in, 0.016)
+		var o1 := _wing_pt(cx + cos(a1) * r_out, cz - sin(a1) * r_out, 0.016)
+		var o0 := _wing_pt(cx + cos(a0) * r_out, cz - sin(a0) * r_out, 0.016)
 		_st_quad_outward(st, i0, o0, o1, i1, c_gold, nrm)
 
 	# 4. Bold 5-Pointed Gold Star
-	var star_off := center + nrm * 0.013
+	var star_ctr := _wing_pt(cx, cz, 0.019)
 	var r_out_s := rad * 0.72
 	var r_in_s := rad * 0.28
 	var s_pts: Array[Vector3] = []
 	for i in range(10):
 		var ang := PI * 0.5 + (float(i) / 10.0) * TAU
 		var sr := r_out_s if (i % 2 == 0) else r_in_s
-		s_pts.append(star_off + axis_u * (cos(ang) * sr) + axis_v * (sin(ang) * sr))
+		s_pts.append(_wing_pt(cx + cos(ang) * sr, cz - sin(ang) * sr, 0.019))
 	for i in range(10):
 		var inext := (i + 1) % 10
-		_st_tri_outward(st, star_off, s_pts[i], s_pts[inext], c_gold, nrm)
+		_st_tri_outward(st, star_ctr, s_pts[i], s_pts[inext], c_gold, nrm)
 
 
-static func _st_draw_numeral_string(
+static func _fin_pt(side: float, y: float, z: float, x_off: float) -> Vector3:
+	return Vector3(side * (_fin_outer_abs_x_at(y, z) + x_off), y, z)
+
+
+static func _st_draw_fin_vpaf_insignia(
+	st: SurfaceTool,
+	side: float,
+	cy: float,
+	cz: float,
+	nrm: Vector3,
+	rad: float,
+	c_red: Color,
+	c_gold: Color
+) -> void:
+	# Horizontal axis along Z (-side reads left-to-right), vertical axis along Y; every vertex hugs fin airfoil!
+	var bar_in := rad * 0.72
+	var bar_out := rad * 1.82
+	var bar_hh := rad * 0.23
+	var str_hh := rad * 0.08
+	const BAR_SUBS := 4
+	for dir: float in [-1.0, 1.0]:
+		for si in range(BAR_SUBS):
+			var u0 := lerpf(dir * bar_in, dir * bar_out, float(si) / float(BAR_SUBS))
+			var u1 := lerpf(dir * bar_in, dir * bar_out, float(si + 1) / float(BAR_SUBS))
+			var z0 := cz - side * u0
+			var z1 := cz - side * u1
+			_st_quad_outward(
+				st,
+				_fin_pt(side, cy - bar_hh, z0, 0.008),
+				_fin_pt(side, cy + bar_hh, z0, 0.008),
+				_fin_pt(side, cy + bar_hh, z1, 0.008),
+				_fin_pt(side, cy - bar_hh, z1, 0.008),
+				c_red, nrm
+			)
+			_st_quad_outward(
+				st,
+				_fin_pt(side, cy - str_hh, z0, 0.010),
+				_fin_pt(side, cy + str_hh, z0, 0.010),
+				_fin_pt(side, cy + str_hh, z1, 0.010),
+				_fin_pt(side, cy - str_hh, z1, 0.010),
+				c_gold, nrm
+			)
+
+	const DISC_SEGS := 16
+	var d_ctr := _fin_pt(side, cy, cz, 0.012)
+	for i in range(DISC_SEGS):
+		var a0 := (float(i) / float(DISC_SEGS)) * TAU
+		var a1 := (float(i + 1) / float(DISC_SEGS)) * TAU
+		var pa := _fin_pt(side, cy + sin(a0) * rad, cz - side * cos(a0) * rad, 0.012)
+		var pb := _fin_pt(side, cy + sin(a1) * rad, cz - side * cos(a1) * rad, 0.012)
+		_st_tri_outward(st, d_ctr, pa, pb, c_red, nrm)
+
+	var r_in := rad * 0.83
+	var r_out := rad * 0.94
+	for i in range(DISC_SEGS):
+		var a0 := (float(i) / float(DISC_SEGS)) * TAU
+		var a1 := (float(i + 1) / float(DISC_SEGS)) * TAU
+		var i0 := _fin_pt(side, cy + sin(a0) * r_in, cz - side * cos(a0) * r_in, 0.014)
+		var i1 := _fin_pt(side, cy + sin(a1) * r_in, cz - side * cos(a1) * r_in, 0.014)
+		var o1 := _fin_pt(side, cy + sin(a1) * r_out, cz - side * cos(a1) * r_out, 0.014)
+		var o0 := _fin_pt(side, cy + sin(a0) * r_out, cz - side * cos(a0) * r_out, 0.014)
+		_st_quad_outward(st, i0, o0, o1, i1, c_gold, nrm)
+
+	var star_ctr := _fin_pt(side, cy, cz, 0.016)
+	var r_out_s := rad * 0.72
+	var r_in_s := rad * 0.28
+	var s_pts: Array[Vector3] = []
+	for i in range(10):
+		var ang := PI * 0.5 + (float(i) / 10.0) * TAU
+		var sr := r_out_s if (i % 2 == 0) else r_in_s
+		s_pts.append(_fin_pt(side, cy + sin(ang) * sr, cz - side * cos(ang) * sr, 0.016))
+	for i in range(10):
+		var inext := (i + 1) % 10
+		_st_tri_outward(st, star_ctr, s_pts[i], s_pts[inext], c_gold, nrm)
+
+
+static func _conform_side_pt(p: Vector3, side: float, surf_mode: String, surf_off: float) -> Vector3:
+	if surf_mode == "fin":
+		return Vector3(side * (_fin_outer_abs_x_at(p.y, p.z) + surf_off), p.y, p.z)
+	return Vector3(side * (_fuselage_outer_abs_x_at(p.y, p.z) + surf_off), p.y, p.z)
+
+
+static func _st_draw_conformed_numeral_string(
 	st: SurfaceTool,
 	text: String,
 	center: Vector3,
@@ -1593,7 +1708,10 @@ static func _st_draw_numeral_string(
 	char_h: float,
 	char_w: float,
 	gap: float,
-	col: Color
+	col: Color,
+	side: float,
+	surf_mode: String,
+	surf_off: float
 ) -> void:
 	var n := text.length()
 	if n == 0:
@@ -1604,10 +1722,10 @@ static func _st_draw_numeral_string(
 		var ch := text.substr(i, 1)
 		var cu := start_u + float(i) * (char_w + gap)
 		var origin := center + axis_u * cu - axis_v * (char_h * 0.5)
-		_st_draw_stencil_digit(st, ch, origin, axis_u, axis_v, nrm, char_w, char_h, col)
+		_st_draw_conformed_stencil_digit(st, ch, origin, axis_u, axis_v, nrm, char_w, char_h, col, side, surf_mode, surf_off)
 
 
-static func _st_draw_stencil_digit(
+static func _st_draw_conformed_stencil_digit(
 	st: SurfaceTool,
 	ch: String,
 	origin: Vector3,
@@ -1616,7 +1734,10 @@ static func _st_draw_stencil_digit(
 	nrm: Vector3,
 	w: float,
 	h: float,
-	col: Color
+	col: Color,
+	side: float,
+	surf_mode: String,
+	surf_off: float
 ) -> void:
 	var t := 0.22
 	var tv := 0.15
@@ -1670,64 +1791,21 @@ static func _st_draw_stencil_digit(
 		var v0: float = float(b[1]) * h
 		var u1: float = float(b[2]) * w
 		var v1: float = float(b[3]) * h
-		var p0 := origin + axis_u * u0 + axis_v * v0
-		var p1 := origin + axis_u * u0 + axis_v * v1
-		var p2 := origin + axis_u * u1 + axis_v * v1
-		var p3 := origin + axis_u * u1 + axis_v * v0
-		_st_quad_outward(st, p0, p1, p2, p3, col, nrm)
-
-
-# ==============================================================================
-# 2. COCKPIT GLOWING GREEN HUD & MFD INSTRUMENTS MESH (CULLED > 65m)
-# ==============================================================================
-
-static func _get_or_build_cockpit_hud_mesh() -> ArrayMesh:
-	if _shared_meshes.has("cockpit_hud"):
-		return _shared_meshes["cockpit_hud"] as ArrayMesh
-
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var c_hud := Color(0.22, 0.98, 0.48, 0.42)
-	var c_mfd := Color(0.18, 0.90, 0.40, 0.86)
-	var c_sym := Color(0.45, 1.00, 0.62, 0.85)
-
-	# Front pilot glowing green HUD combiner glass + bright green boresight reticle bars
-	var f_hud := Vector3(0.0, 3.00, -5.88)
-	_st_quad_outward(
-		st,
-		f_hud + Vector3(-0.10, -0.09, 0.03),
-		f_hud + Vector3(-0.10,  0.09, -0.04),
-		f_hud + Vector3( 0.10,  0.09, -0.04),
-		f_hud + Vector3( 0.10, -0.09, 0.03),
-		c_hud, Vector3.BACK
-	)
-	_st_box(st, f_hud + Vector3(0.0, 0.0, 0.005), Vector3(0.08, 0.008, 0.006), c_sym)
-	_st_box(st, f_hud + Vector3(0.0, 0.035, -0.008), Vector3(0.05, 0.006, 0.006), c_sym)
-	_st_box(st, f_hud + Vector3(0.0, -0.035, 0.015), Vector3(0.05, 0.006, 0.006), c_sym)
-
-	# Front twin glowing green tactical MFD screens on instrument panel (Z = -5.70)
-	for sx: float in [-0.17, 0.17]:
-		_st_box(st, Vector3(sx, 2.63, -5.70), Vector3(0.18, 0.15, 0.015), c_mfd, Vector3(-0.20, 0.0, 0.0))
-
-	# Rear WSO repeater glowing green HUD plate + twin tactical MFD displays (Z = -4.22 / -4.06)
-	var r_hud := Vector3(0.0, 3.16, -4.24)
-	_st_quad_outward(
-		st,
-		r_hud + Vector3(-0.09, -0.075, 0.025),
-		r_hud + Vector3(-0.09,  0.075, -0.03),
-		r_hud + Vector3( 0.09,  0.075, -0.03),
-		r_hud + Vector3( 0.09, -0.075, 0.025),
-		c_hud, Vector3.BACK
-	)
-	for sx: float in [-0.16, 0.16]:
-		_st_box(st, Vector3(sx, 2.82, -4.06), Vector3(0.17, 0.15, 0.015), c_mfd, Vector3(-0.20, 0.0, 0.0))
-
-	var mesh := st.commit()
-	if mesh != null and mesh.get_surface_count() > 0:
-		mesh.surface_set_material(0, _get_hud_glow_mat())
-	_shared_meshes["cockpit_hud"] = mesh
-	return mesh
+		var du := u1 - u0
+		var dv := v1 - v0
+		var sub_u: int = 3 if du >= dv else 1
+		var sub_v: int = 3 if dv > du else 1
+		for iu in range(sub_u):
+			var su0 := lerpf(u0, u1, float(iu) / float(sub_u))
+			var su1 := lerpf(u0, u1, float(iu + 1) / float(sub_u))
+			for iv in range(sub_v):
+				var sv0 := lerpf(v0, v1, float(iv) / float(sub_v))
+				var sv1 := lerpf(v0, v1, float(iv + 1) / float(sub_v))
+				var p0 := _conform_side_pt(origin + axis_u * su0 + axis_v * sv0, side, surf_mode, surf_off)
+				var p1 := _conform_side_pt(origin + axis_u * su0 + axis_v * sv1, side, surf_mode, surf_off)
+				var p2 := _conform_side_pt(origin + axis_u * su1 + axis_v * sv1, side, surf_mode, surf_off)
+				var p3 := _conform_side_pt(origin + axis_u * su1 + axis_v * sv0, side, surf_mode, surf_off)
+				_st_quad_outward(st, p0, p1, p2, p3, col, nrm)
 
 
 # ==============================================================================
@@ -1776,7 +1854,6 @@ static func _get_or_build_canopy_frame_mesh() -> ArrayMesh:
 	var pal := _get_palette()
 	var c_frame: Color = pal["gunmetal"]
 	var c_camo: Color = pal["camo_navy"]
-	var c_metal: Color = pal["metal"]
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1810,10 +1887,8 @@ static func _get_or_build_canopy_frame_mesh() -> ArrayMesh:
 			var p1 := Vector3(sin(a1) * hw, ys + cos(a1) * hh, zl)
 			_st_beam(st, p0, p1, 0.044, 0.044, c_frame)
 
-	# Aft turtleback hinge fairing cap + twin rear canopy lift struts
+	# Aft turtleback hinge fairing cap (hydraulic lift jacks are fixed inside static cockpit tub -> 0 floating struts!)
 	_st_box(st, Vector3(0.0, 0.04, -0.18), Vector3(0.64, 0.14, 0.42), c_camo)
-	for side: float in [-1.0, 1.0]:
-		_st_cyl(st, Vector3(side * 0.24, -0.10, -0.45), 0.022, 0.022, 0.42, c_metal, 6, Vector3(0.42, 0.0, 0.0))
 
 	var mesh := st.commit()
 	if mesh != null and mesh.get_surface_count() > 0:
@@ -1883,11 +1958,11 @@ static func _get_or_build_ladder_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Port (-X) cockpit side around Z = -5.12m: leans from sill (-0.82, 2.68) to ground (-1.66, 0.02)
-	var z_ctr := -5.12
+	# Port (-X) cockpit side at Z = -5.48m (Z[-5.78..-5.18], foot shifted outward -0.08m -> >= 5cm clear of LERX!)
+	var z_ctr := -5.48
 	var half_w := 0.24
 	var top_pt := Vector3(-0.84, 2.66, z_ctr)
-	var bot_pt := Vector3(-1.66, 0.02, z_ctr)
+	var bot_pt := Vector3(-1.74, 0.02, z_ctr)
 
 	for sz: float in [-half_w, half_w]:
 		var pa := top_pt + Vector3(0.0, 0.0, sz)
@@ -1899,7 +1974,7 @@ static func _get_or_build_ladder_mesh() -> ArrayMesh:
 		_st_beam(st, pa + Vector3(0.24, 0.12, 0.0), pa + Vector3(0.32, 0.02, 0.0), 0.042, 0.042, c_red)
 		# Fuselage standoff rubber bumper strut
 		var mid_p := pa.lerp(pb, 0.34)
-		_st_beam(st, mid_p, mid_p + Vector3(0.36, 0.04, 0.0), 0.036, 0.036, c_red)
+		_st_beam(st, mid_p, mid_p + Vector3(0.42, 0.04, 0.0), 0.036, 0.036, c_red)
 		# Bottom rubber footpad resting cleanly at Y = 0.000
 		_st_box(st, Vector3(pb.x, 0.02, pb.z), Vector3(0.14, 0.04, 0.10), c_dark)
 
@@ -2005,10 +2080,10 @@ static func _get_or_build_gear_mesh() -> ArrayMesh:
 		_st_beam(st, Vector3(mx_hub - side * 0.16, 0.96, mz + 0.06), Vector3(mx_hub - side * 0.16, 0.76, mz + 0.22), 0.036, 0.036, c_dark)
 		_st_beam(st, Vector3(mx_hub - side * 0.16, 0.76, mz + 0.22), Vector3(mx_hub - side * 0.16, 0.56, mz + 0.06), 0.036, 0.036, c_dark)
 
-		# Open Main Gear Bay Doors (outer strut door + inner fuselage bay door with zinc-chromate primer)
+		# Open Main Gear Bay Doors (outer strut door + inner fuselage bay door offset 55mm clear of nacelle wall 1.76!)
 		_st_box(st, Vector3(side * 2.46, 1.44, mz - 0.15), Vector3(0.042, 0.82, 1.32), c_belly, Vector3(0.0, 0.0, side * 0.12))
 		_st_box(st, Vector3(side * 2.43, 1.44, mz - 0.15), Vector3(0.014, 0.76, 1.26), c_primer, Vector3(0.0, 0.0, side * 0.12))
-		_st_box(st, Vector3(side * 1.76, 1.50, mz - 0.22), Vector3(0.038, 0.64, 1.42), c_belly)
+		_st_box(st, Vector3(side * 1.815, 1.50, mz - 0.22), Vector3(0.038, 0.64, 1.42), c_belly)
 
 	var mesh := st.commit()
 	if mesh != null and mesh.get_surface_count() > 0:
@@ -2064,12 +2139,12 @@ static func _get_or_build_taileron_mesh(side: float) -> ArrayMesh:
 
 
 # ==============================================================================
-# 8 & 9. TITANIUM PETAL AL-31FP EXHAUST NOZZLE (DARK / FAINT RED INTERIOR)
+# 8 & 9. CONSOLIDATED TWIN TITANIUM PETAL AL-31FP EXHAUST NOZZLES (1 DC!)
 # ==============================================================================
 
-static func _get_or_build_nozzle_mesh() -> ArrayMesh:
-	if _shared_meshes.has("nozzle"):
-		return _shared_meshes["nozzle"] as ArrayMesh
+static func _get_or_build_nozzles_mesh() -> ArrayMesh:
+	if _shared_meshes.has("nozzles"):
+		return _shared_meshes["nozzles"] as ArrayMesh
 
 	var pal := _get_palette()
 	var c_ti: Color = pal["titanium"]
@@ -2081,7 +2156,7 @@ static func _get_or_build_nozzle_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Local to NOZZLE_LEFT_POS / NOZZLE_RIGHT_POS: extends from Z = 0.0 to Z = +1.08m
+	# Local to NOZZLES_PIVOT_POS (0.0, 1.94, 6.85): Port at X=-1.18, Starboard at X=+1.18, Z = 0.0 .. +1.08m
 	const PETALS := 16
 	var r0 := 0.535
 	var r1 := 0.425
@@ -2091,59 +2166,62 @@ static func _get_or_build_nozzle_mesh() -> ArrayMesh:
 	var z_mid := 0.34
 	var z1 := 1.08
 
-	# Forward gimbal transition ring (Z = 0.0 .. +0.34)
-	for s in range(PETALS):
-		var a0 := (float(s) / float(PETALS)) * TAU
-		var a1 := (float(s + 1) / float(PETALS)) * TAU
-		var am := (a0 + a1) * 0.5
-		var p00 := Vector3(cos(a0) * r0, sin(a0) * r0, z0)
-		var p01 := Vector3(cos(a1) * r0, sin(a1) * r0, z0)
-		var p11 := Vector3(cos(a1) * (r0 * 0.96), sin(a1) * (r0 * 0.96), z_mid)
-		var p10 := Vector3(cos(a0) * (r0 * 0.96), sin(a0) * (r0 * 0.96), z_mid)
-		_st_quad_outward(st, p00, p01, p11, p10, c_heat, Vector3(cos(am), sin(am), 0.0))
+	for side: float in [-1.0, 1.0]:
+		var ox := side * 1.18
 
-	# 16 articulated overlapping titanium turkey-feather exhaust petals (Z = +0.34 .. +1.08)
-	for s in range(PETALS):
-		var a0 := (float(s) / float(PETALS)) * TAU
-		var a1 := (float(s + 1) / float(PETALS)) * TAU
-		var am := (a0 + a1) * 0.5
-		var pcol := c_ti if (s % 2 == 0) else c_gun
-		var ro_f := (r0 * 0.96) + (0.012 if s % 2 == 0 else 0.0)
-		var ro_a := r1 + (0.012 if s % 2 == 0 else 0.0)
+		# Forward gimbal transition ring (Z = 0.0 .. +0.34)
+		for s in range(PETALS):
+			var a0 := (float(s) / float(PETALS)) * TAU
+			var a1 := (float(s + 1) / float(PETALS)) * TAU
+			var am := (a0 + a1) * 0.5
+			var p00 := Vector3(ox + cos(a0) * r0, sin(a0) * r0, z0)
+			var p01 := Vector3(ox + cos(a1) * r0, sin(a1) * r0, z0)
+			var p11 := Vector3(ox + cos(a1) * (r0 * 0.96), sin(a1) * (r0 * 0.96), z_mid)
+			var p10 := Vector3(ox + cos(a0) * (r0 * 0.96), sin(a0) * (r0 * 0.96), z_mid)
+			_st_quad_outward(st, p00, p01, p11, p10, c_heat, Vector3(cos(am), sin(am), 0.0))
 
-		var p00 := Vector3(cos(a0) * ro_f, sin(a0) * ro_f, z_mid)
-		var p01 := Vector3(cos(a1) * ro_f, sin(a1) * ro_f, z_mid)
-		var p11 := Vector3(cos(a1) * ro_a, sin(a1) * ro_a, z1)
-		var p10 := Vector3(cos(a0) * ro_a, sin(a0) * ro_a, z1)
-		_st_quad_outward(st, p00, p01, p11, p10, pcol, Vector3(cos(am), sin(am), 0.12))
+		# 16 articulated overlapping titanium turkey-feather exhaust petals (Z = +0.34 .. +1.08)
+		for s in range(PETALS):
+			var a0 := (float(s) / float(PETALS)) * TAU
+			var a1 := (float(s + 1) / float(PETALS)) * TAU
+			var am := (a0 + a1) * 0.5
+			var pcol := c_ti if (s % 2 == 0) else c_gun
+			var ro_f := (r0 * 0.96) + (0.012 if s % 2 == 0 else 0.0)
+			var ro_a := r1 + (0.012 if s % 2 == 0 else 0.0)
 
-		# Thick beveled nozzle exit lip connecting outer petal to inner ceramic liner
-		var q0 := Vector3(cos(a0) * r_in1, sin(a0) * r_in1, z1)
-		var q1 := Vector3(cos(a1) * r_in1, sin(a1) * r_in1, z1)
-		_st_quad_outward(st, p10, p11, q1, q0, c_gun, Vector3.BACK)
+			var p00 := Vector3(ox + cos(a0) * ro_f, sin(a0) * ro_f, z_mid)
+			var p01 := Vector3(ox + cos(a1) * ro_f, sin(a1) * ro_f, z_mid)
+			var p11 := Vector3(ox + cos(a1) * ro_a, sin(a1) * ro_a, z1)
+			var p10 := Vector3(ox + cos(a0) * ro_a, sin(a0) * ro_a, z1)
+			_st_quad_outward(st, p00, p01, p11, p10, pcol, Vector3(cos(am), sin(am), 0.12))
 
-		# Inner recessed dark ceramic exhaust tunnel wall (facing inward!)
-		var qi0 := Vector3(cos(a0) * r_in0, sin(a0) * r_in0, z0 + 0.05)
-		var qi1 := Vector3(cos(a1) * r_in0, sin(a1) * r_in0, z0 + 0.05)
-		var inner_col := c_duct if (s % 2 == 0) else Color(0.11, 0.08, 0.08)
-		_st_quad_outward(st, q0, q1, qi1, qi0, inner_col, Vector3(-cos(am), -sin(am), 0.0))
+			# Thick beveled nozzle exit lip connecting outer petal to inner ceramic liner
+			var q0 := Vector3(ox + cos(a0) * r_in1, sin(a0) * r_in1, z1)
+			var q1 := Vector3(ox + cos(a1) * r_in1, sin(a1) * r_in1, z1)
+			_st_quad_outward(st, p10, p11, q1, q0, c_gun, Vector3.BACK)
 
-	# Deep turbine flameholder bulkhead disc with faint hot red-amber core ring
-	var core_ctr := Vector3(0.0, 0.0, z0 + 0.08)
-	for s in range(PETALS):
-		var a0 := (float(s) / float(PETALS)) * TAU
-		var a1 := (float(s + 1) / float(PETALS)) * TAU
-		var m0 := Vector3(cos(a0) * 0.24, sin(a0) * 0.24, z0 + 0.08)
-		var m1 := Vector3(cos(a1) * 0.24, sin(a1) * 0.24, z0 + 0.08)
-		var o0 := Vector3(cos(a0) * r_in0, sin(a0) * r_in0, z0 + 0.06)
-		var o1 := Vector3(cos(a1) * r_in0, sin(a1) * r_in0, z0 + 0.06)
-		_st_tri_outward(st, core_ctr, m1, m0, c_glow, Vector3.BACK)
-		_st_quad_outward(st, m0, m1, o1, o0, c_duct, Vector3.BACK)
+			# Inner recessed dark ceramic exhaust tunnel wall (facing inward!)
+			var qi0 := Vector3(ox + cos(a0) * r_in0, sin(a0) * r_in0, z0 + 0.05)
+			var qi1 := Vector3(ox + cos(a1) * r_in0, sin(a1) * r_in0, z0 + 0.05)
+			var inner_col := c_duct if (s % 2 == 0) else Color(0.11, 0.08, 0.08)
+			_st_quad_outward(st, q0, q1, qi1, qi0, inner_col, Vector3(-cos(am), -sin(am), 0.0))
+
+		# Deep turbine flameholder bulkhead disc with faint hot red-amber core ring
+		var core_ctr := Vector3(ox, 0.0, z0 + 0.08)
+		for s in range(PETALS):
+			var a0 := (float(s) / float(PETALS)) * TAU
+			var a1 := (float(s + 1) / float(PETALS)) * TAU
+			var m0 := Vector3(ox + cos(a0) * 0.24, sin(a0) * 0.24, z0 + 0.08)
+			var m1 := Vector3(ox + cos(a1) * 0.24, sin(a1) * 0.24, z0 + 0.08)
+			var o0 := Vector3(ox + cos(a0) * r_in0, sin(a0) * r_in0, z0 + 0.06)
+			var o1 := Vector3(ox + cos(a1) * r_in0, sin(a1) * r_in0, z0 + 0.06)
+			_st_tri_outward(st, core_ctr, m1, m0, c_glow, Vector3.BACK)
+			_st_quad_outward(st, m0, m1, o1, o0, c_duct, Vector3.BACK)
 
 	var mesh := st.commit()
 	if mesh != null and mesh.get_surface_count() > 0:
 		mesh.surface_set_material(0, _get_nozzle_mat())
-	_shared_meshes["nozzle"] = mesh
+	_shared_meshes["nozzles"] = mesh
 	return mesh
 
 
@@ -2233,8 +2311,8 @@ static func _get_or_build_afterburner_mesh() -> ArrayMesh:
 
 	for side: float in [-1.0, 1.0]:
 		var cx := side * 1.18
-		var cy := 1.94
-		var z_exit := 0.0  # Local to AFTERBURNER_ORIGIN_POS (0.0, 0.0, 7.86) so scale.z stays pinned at nozzle exit!
+		var cy := 0.0
+		var z_exit := 0.0  # Local to AFTERBURNER_ORIGIN_POS (0.0, 1.94, 7.86) so TVC pitch & scale.z stay pinned at nozzle exit!
 
 		# Bright glowing burner throat disc inside nozzle exit
 		var d_ctr := Vector3(cx, cy, z_exit - 0.14)

@@ -2391,9 +2391,9 @@ func _build_security_perimeter_fence() -> void:
 	# 3.2m Heli Crew opening centered at (122.0, -254.0) [120.4..123.6],
 	# and HelipadH concrete rim (south edge z=-254.2 -> SE Fence B shifted South to z=-253.60 for >=0.45m clearance)!
 	var segments: Array[Dictionary] = [
-		# North edge: z = -348.0, cleanly split at X[+50.0..+70.0] (20m clear QRA Taxiway gate opening!)
-		{"a": Vector2(-180.5, -348.0), "b": Vector2(50.0, -348.0), "low": false, "out": Vector2(0.0, -1.0)},
-		{"a": Vector2(70.0, -348.0), "b": Vector2(180.5, -348.0), "low": false, "out": Vector2(0.0, -1.0)},
+		# North edge: z = -348.0, cleanly split outside QRA gate pillars (49.6 / 70.4) at X=49.25 & X=70.75
+		{"a": Vector2(-180.5, -348.0), "b": Vector2(49.25, -348.0), "low": false, "out": Vector2(0.0, -1.0)},
+		{"a": Vector2(70.75, -348.0), "b": Vector2(180.5, -348.0), "low": false, "out": Vector2(0.0, -1.0)},
 		# East edge: x = +180.5 (split for CASA-212 Runway 27 approach safety z in [-341, -311]!)
 		{"a": Vector2(180.5, -348.0), "b": Vector2(180.5, -341.0), "low": false, "out": Vector2(1.0, 0.0)},
 		{"a": Vector2(180.5, -341.0), "b": Vector2(180.5, -311.0), "low": true,  "out": Vector2(1.0, 0.0)},

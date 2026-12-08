@@ -1422,8 +1422,13 @@ func _stow_and_reload_exercise_forces() -> void:
 				_ka27pl.call("command_recall")
 			elif _ka27pl.has_method("command_return_and_stow"):
 				_ka27pl.call("command_return_and_stow")
-	if _su30_squadron != null and is_instance_valid(_su30_squadron):
-		if _su30_squadron.has_method("recall_to_base"):
+	if bool(_forces.get("su30mk2", false)) and _su30_squadron != null and is_instance_valid(_su30_squadron):
+		var su_mission := ""
+		if _su30_squadron.has_method("get_squadron_status"):
+			var st_v: Variant = _su30_squadron.call("get_squadron_status")
+			if st_v is Dictionary:
+				su_mission = str((st_v as Dictionary).get("active_mission_type", ""))
+		if su_mission == "EXERCISE" and _su30_squadron.has_method("recall_to_base"):
 			_su30_squadron.call("recall_to_base", false)
 
 

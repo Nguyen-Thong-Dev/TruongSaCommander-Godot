@@ -81,6 +81,7 @@ var _wav_guitar_strum: AudioStreamWAV = null
 var _wav_siren: AudioStreamWAV = null
 var _wav_heli_rotor: AudioStreamWAV = null
 var _wav_prop_engine: AudioStreamWAV = null
+var _wav_jet_turbine: AudioStreamWAV = null
 var _wav_jeep_engine: AudioStreamWAV = null
 var _wav_kamaz_engine: AudioStreamWAV = null
 var _wav_cq_engine: AudioStreamWAV = null
@@ -310,6 +311,7 @@ func _exit_tree() -> void:
 	_wav_siren = null
 	_wav_heli_rotor = null
 	_wav_prop_engine = null
+	_wav_jet_turbine = null
 	_wav_jeep_engine = null
 	_wav_kamaz_engine = null
 	_wav_cq_engine = null
@@ -1448,6 +1450,13 @@ func play_oil_valve_click() -> void:
 	if _wav_oil_valve_click == null:
 		_wav_oil_valve_click = _gen_oil_valve_click_wav(0.18)
 	_play_cue(_wav_oil_valve_click, -8.5, true, _step_rng.randf_range(0.96, 1.04))
+
+
+## V8.8.0 Cached 2.0s seamless 16-bit PCM twin-turbofan jet turbine loop (0 external assets, cleaned in _exit_tree).
+func get_jet_turbine_wav() -> AudioStreamWAV:
+	if _wav_jet_turbine == null:
+		_wav_jet_turbine = _gen_jet_turbine_loop(2.0)
+	return _wav_jet_turbine
 
 
 # ==============================================================================
@@ -2738,6 +2747,38 @@ func _gen_turboprop_loop(duration: float) -> AudioStreamWAV:
 		var prop := sin(TAU * 85.0 * t) * 0.34 + sin(TAU * 170.0 * t) * 0.24 + sin(TAU * 255.0 * t) * 0.12
 		var beat := 0.82 + 0.18 * sin(TAU * (5.0 / duration) * t)
 		out[i] = clampf((prop + lp * 0.38) * beat * 0.56, -0.85, 0.85)
+	return _pack_pcm_wav(out, true)
+
+
+func _gen_jet_turbine_loop(duration: float = 2.0) -> AudioStreamWAV:
+	# Seamless 2.0s 16-bit PCM twin AL-31FP jet turbine loop: compressor whine + warm aerodynamic low rumble
+	var fade_n := int(LOOP_CROSSFADE_SEC * SAMPLE_RATE)
+	var base_n := int(round(duration * float(SAMPLE_RATE)))
+	var n := base_n + fade_n
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var lp_low := 0.0
+	var lp_mid := 0.0
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 308581
+	var inv_sr := 1.0 / float(SAMPLE_RATE)
+	for i in range(n):
+		var t := float(i) * inv_sr
+		var white := rng.randf_range(-1.0, 1.0)
+		lp_low += (white - lp_low) * 0.048
+		lp_mid += (white - lp_mid) * 0.22
+		var low_body := (
+			sin(TAU * 118.0 * t) * 0.14
+			+ sin(TAU * 236.0 * t + 0.35) * 0.09
+		)
+		var whine := (
+			sin(TAU * 680.0 * t) * 0.085
+			+ sin(TAU * 1360.0 * t + 0.50) * 0.055
+			+ sin(TAU * 2240.0 * t + 1.20) * 0.032
+			+ sin(TAU * 3120.0 * t + 2.10) * 0.016
+		)
+		var shimmer := 0.92 + 0.05 * sin(TAU * (2.0 / duration) * t) + 0.03 * sin(TAU * (3.0 / duration) * t + 0.70)
+		out[i] = clampf((lp_low * 0.66 + lp_mid * 0.32 + low_body * 0.42 + whine) * shimmer, -0.84, 0.84)
 	return _pack_pcm_wav(out, true)
 
 

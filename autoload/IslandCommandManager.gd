@@ -371,6 +371,30 @@ const ROUTINE_DOSSIER_TEMPLATES: Array[Dictionary] = [
 		"defer_label": "Để Sau",
 		"pos": Vector3(220.0, 24.50, 2600.0),
 	},
+	{
+		"kind": "patrol_adiz_su30",
+		"category": "defense",
+		"icon": "fighter",
+		"badge": "THƯỜNG KỲ · KHÔNG QUÂN QRA",
+		"title": "Kế Hoạch Bay Tuần Tra Phòng Không CAP (Su-30MK2)",
+		"sender": "Ban Tác Chiến Không Quân · Sân Đỗ QRA Lot P-I",
+		"summary": "Đề nghị Thủ Trưởng Quốc Thông phê duyệt xuất kích biên đội tiêm kích Su-30MK2 (8581/8582) bay tuần tra phòng không CAP bảo vệ vùng trời Bắc ADIZ (radar Bars N011M 4km).",
+		"approve_label": "Xuất Kích CAP Su-30",
+		"defer_label": "Để Sau",
+		"pos": Vector3(60.0, 2.585, -374.0),
+	},
+	{
+		"kind": "patrol_joint_sea",
+		"category": "defense",
+		"icon": "patrol",
+		"badge": "THƯỜNG KỲ · HIỆP ĐỒNG QUÂN BINH CHỦNG",
+		"title": "Lệnh Tuần Tra Hiệp Đồng Không - Hải Quân Toàn Quần Đảo",
+		"sender": "Sở Chỉ Huy Liên Hợp Không - Hải Quân Trường Sa",
+		"summary": "Đề nghị phê duyệt triển khai nhiệm vụ tuần tra hiệp đồng toàn lực: Biên đội Su-30MK2 yểm trợ trên không cho Kỳ Hạm HQ-179, Tàu CSB 8002 và Tàu Ngầm Kilo 636 tuần tra toàn quần đảo.",
+		"approve_label": "Triển Khai Hiệp Đồng",
+		"defer_label": "Để Sau",
+		"pos": Vector3(433.0, 3.0, 65.0),
+	},
 ]
 
 const GARRISON_ORDERS: Array[Dictionary] = [
@@ -494,6 +518,8 @@ var _airfield_uav: Node = null
 var _dk1_heli: Node = null
 var _c295_transport: Node = null
 var _c295_aewc: Node = null
+var _su30_squadron: Node = null
+var _patrol_mgr: Node = null
 var _fleet_cmd_mgr: Node = null
 var _c4isr_ref: Node = null
 var _empty_wp_hq179: Array[Vector2] = []
@@ -502,8 +528,11 @@ var _empty_wp_kilo636: Array[Vector2] = []
 var _empty_fleet_waypoints: Dictionary = {}
 var _empty_dict: Dictionary = {}
 var _empty_c4isr_tracks: Array = []
+var _empty_patrol_missions: Array = []
+var _empty_patrol_sectors: Array = []
 var _uav01_tmp_dict: Dictionary = {}
 var _empty_route_xz: PackedVector2Array = PackedVector2Array()
+var _pending_patrol_missions_save: Dictionary = {}
 const FLEET_SNAPSHOT_REFRESH_MS: int = 200
 var _fleet_snapshot: Dictionary = {}
 var _fleet_snapshot_last_msec: int = -1000
@@ -605,6 +634,14 @@ func _exit_tree() -> void:
 	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
 		if _fleet_cmd_mgr.has_signal("fleet_command_changed") and _fleet_cmd_mgr.is_connected("fleet_command_changed", _on_fleet_command_changed):
 			_fleet_cmd_mgr.disconnect("fleet_command_changed", _on_fleet_command_changed)
+	if _su30_squadron != null and is_instance_valid(_su30_squadron):
+		if _su30_squadron.has_signal("squadron_status_changed") and _su30_squadron.is_connected("squadron_status_changed", _on_su30_squadron_changed):
+			_su30_squadron.disconnect("squadron_status_changed", _on_su30_squadron_changed)
+	if _patrol_mgr != null and is_instance_valid(_patrol_mgr):
+		if _patrol_mgr.has_signal("mission_updated") and _patrol_mgr.is_connected("mission_updated", _on_patrol_mission_changed):
+			_patrol_mgr.disconnect("mission_updated", _on_patrol_mission_changed)
+		if _patrol_mgr.has_signal("mission_completed") and _patrol_mgr.is_connected("mission_completed", _on_patrol_mission_changed):
+			_patrol_mgr.disconnect("mission_completed", _on_patrol_mission_changed)
 	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
 		if IslandLifeEvents.has_signal("life_data_changed") and IslandLifeEvents.is_connected("life_data_changed", _on_life_events_changed):
 			IslandLifeEvents.disconnect("life_data_changed", _on_life_events_changed)
@@ -624,14 +661,19 @@ func _exit_tree() -> void:
 			OilGasManager.disconnect("blowout_alert_changed", _on_oil_blowout_alert_changed)
 	_fleet_cmd_mgr = null
 	_c4isr_ref = null
+	_su30_squadron = null
+	_patrol_mgr = null
 	_empty_wp_hq179.clear()
 	_empty_wp_csb8002.clear()
 	_empty_wp_kilo636.clear()
 	_empty_fleet_waypoints.clear()
 	_empty_dict.clear()
 	_empty_c4isr_tracks.clear()
+	_empty_patrol_missions.clear()
+	_empty_patrol_sectors.clear()
 	_uav01_tmp_dict.clear()
 	_empty_route_xz.clear()
+	_pending_patrol_missions_save.clear()
 	_fleet_snapshot.clear()
 	_fleet_snapshot_last_msec = -1000
 	_fleet_snapshot_last_frame = -1
@@ -787,6 +829,76 @@ func register_c295_aircraft(c295_transport: Node = null, c295_aewc: Node = null)
 	_c295_aewc = c295_aewc
 	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
+
+
+func register_su30_squadron(sq: Node) -> void:
+	if _su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron != sq:
+		if _su30_squadron.has_signal("squadron_status_changed") and _su30_squadron.is_connected("squadron_status_changed", _on_su30_squadron_changed):
+			_su30_squadron.disconnect("squadron_status_changed", _on_su30_squadron_changed)
+	_su30_squadron = sq
+	if _su30_squadron != null and is_instance_valid(_su30_squadron):
+		if _su30_squadron.has_signal("squadron_status_changed") and not _su30_squadron.is_connected("squadron_status_changed", _on_su30_squadron_changed):
+			_su30_squadron.connect("squadron_status_changed", _on_su30_squadron_changed)
+	invalidate_fleet_snapshot()
+	fleet_status_changed.emit()
+
+
+func _on_su30_squadron_changed() -> void:
+	invalidate_fleet_snapshot()
+	fleet_status_changed.emit()
+
+
+func get_su30_squadron() -> Node:
+	if _su30_squadron != null and is_instance_valid(_su30_squadron):
+		return _su30_squadron
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree != null:
+		var found := tree.get_first_node_in_group("su30_squadron")
+		if found != null and is_instance_valid(found):
+			register_su30_squadron(found)
+			return _su30_squadron
+	return null
+
+
+func register_patrol_manager(pm: Node) -> void:
+	if _patrol_mgr != null and is_instance_valid(_patrol_mgr) and _patrol_mgr != pm:
+		if _patrol_mgr.has_signal("mission_updated") and _patrol_mgr.is_connected("mission_updated", _on_patrol_mission_changed):
+			_patrol_mgr.disconnect("mission_updated", _on_patrol_mission_changed)
+		if _patrol_mgr.has_signal("mission_completed") and _patrol_mgr.is_connected("mission_completed", _on_patrol_mission_changed):
+			_patrol_mgr.disconnect("mission_completed", _on_patrol_mission_changed)
+	_patrol_mgr = pm
+	if _patrol_mgr != null and is_instance_valid(_patrol_mgr):
+		if _patrol_mgr.has_signal("mission_updated") and not _patrol_mgr.is_connected("mission_updated", _on_patrol_mission_changed):
+			_patrol_mgr.connect("mission_updated", _on_patrol_mission_changed)
+		if _patrol_mgr.has_signal("mission_completed") and not _patrol_mgr.is_connected("mission_completed", _on_patrol_mission_changed):
+			_patrol_mgr.connect("mission_completed", _on_patrol_mission_changed)
+		if not _pending_patrol_missions_save.is_empty() and _patrol_mgr.has_method("deserialize_state"):
+			var pending_copy: Dictionary = _pending_patrol_missions_save.duplicate(true)
+			_pending_patrol_missions_save.clear()
+			_patrol_mgr.call("deserialize_state", pending_copy)
+	invalidate_fleet_snapshot()
+	fleet_status_changed.emit()
+
+
+func _on_patrol_mission_changed(_mission: Dictionary) -> void:
+	invalidate_fleet_snapshot()
+	fleet_status_changed.emit()
+
+
+func get_patrol_manager() -> Node:
+	if _patrol_mgr != null and is_instance_valid(_patrol_mgr):
+		return _patrol_mgr
+	if not is_inside_tree():
+		return null
+	var tree := get_tree()
+	if tree != null:
+		var found := tree.get_first_node_in_group("patrol_mission_manager")
+		if found != null and is_instance_valid(found):
+			register_patrol_manager(found)
+			return _patrol_mgr
+	return null
 
 
 func register_hq179_vessel(hq179_node: Node, hq179_boat: Node = null) -> void:
@@ -1055,6 +1167,7 @@ func get_garrison_order_label(order_id: String = "") -> String:
 # ==============================================================================
 func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 	var msg := ""
+	var already_announced := false
 	match unit_id:
 		"ssn189":
 			if _ssn189 != null:
@@ -1291,10 +1404,90 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 						msg = "[KHÔNG QUÂN · LINK-T] C-295 AEW&C (8904): Duy trì trạng thái trực chiến cảnh giới."
 			else:
 				msg = "[KHÔNG QUÂN · LINK-T] Máy bay cảnh báo sớm C-295 AEW&C (8904) chưa sẵn sàng nhận lệnh."
+		"su30", "su30_1", "su30_2":
+			var sq := get_su30_squadron()
+			var pm := get_patrol_manager()
+			var su_act := mission_id.strip_edges().to_lower()
+			var pair_mode := (unit_id == "su30")
+			match su_act:
+				"cap", "patrol":
+					if pm != null and pm.has_method("dispatch_mission"):
+						var disp_v: Variant = pm.call("dispatch_mission", "CAP_ADIZ", "", {"pair_mode": pair_mode})
+						if disp_v is Dictionary:
+							var disp := disp_v as Dictionary
+							msg = str(disp.get("toast", ""))
+							var err_k := str(disp.get("error", ""))
+							if bool(disp.get("ok", false)) or err_k in ["duplicate_mission", "max_concurrent_reached", "storm_hold", "su30_unavailable", "recon_unavailable", "sea_assets_unavailable", "joint_assets_unavailable"]:
+								already_announced = true
+							if bool(disp.get("ok", false)) and msg.is_empty():
+								msg = "[KHÔNG QUÂN · SU-30MK2] Đã triển khai nhiệm vụ tuần tra phòng không CAP Bắc ADIZ!"
+					elif sq != null and sq.has_method("scramble_cap"):
+						var launched_cap := bool(sq.call("scramble_cap", "north_adiz", pair_mode))
+						if launched_cap:
+							play_sonar_ping()
+							if GameState != null:
+								GameState.add_prestige(2.0)
+							var su_lbl := "biên đội Su-30MK2 (8581/8582)" if pair_mode else ("tiêm kích Su-30MK2 " + ("8581" if unit_id == "su30_1" else "8582"))
+							msg = "[KHÔNG QUÂN · SU-30MK2] Xuất kích %s tuần tra phòng không CAP Bắc ADIZ!" % su_lbl
+						else:
+							var storm_su := (GameState != null and GameState.storm_factor > 0.60)
+							if storm_su:
+								msg = "[KHÔNG QUÂN · SU-30MK2] Tạm hoãn xuất kích CAP: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ)!"
+							else:
+								msg = "[KHÔNG QUÂN · SU-30MK2] Biên đội Su-30MK2 đang tái trang bị hoặc bận nhiệm vụ khác!"
+					else:
+						msg = "[KHÔNG QUÂN · SU-30MK2] Biên đội tiêm kích Su-30MK2 chưa sẵn sàng nhận lệnh."
+				"intercept":
+					if sq != null and sq.has_method("scramble_intercept"):
+						var launched_int := bool(sq.call("scramble_intercept", "", true))
+						if launched_int:
+							play_sonar_ping()
+							if GameState != null:
+								GameState.add_prestige(2.0)
+							msg = "[KHÔNG QUÂN · QRA] Lệnh xuất kích khẩn cấp biên đội Su-30MK2 (8581/8582) đánh chặn mục tiêu ADIZ!"
+						else:
+							var storm_int := (GameState != null and GameState.storm_factor > 0.60)
+							if storm_int:
+								msg = "[KHÔNG QUÂN · QRA] Tạm hoãn xuất kích đánh chặn: Không phận đang TẠM HOÃN DO BÃO (STOP BAR ĐỎ)!"
+							else:
+								msg = "[KHÔNG QUÂN · QRA] Biên đội Su-30MK2 (8581/8582) đang tái trang bị hoặc bận nhiệm vụ khác!"
+					else:
+						msg = "[KHÔNG QUÂN · QRA] Biên đội tiêm kích Su-30MK2 chưa sẵn sàng nhận lệnh đánh chặn."
+				"recon":
+					if pm != null and pm.has_method("dispatch_mission"):
+						var rec_v: Variant = pm.call("dispatch_mission", "RECON_ISR", "outer_islands", {"pair_mode": pair_mode})
+						if rec_v is Dictionary:
+							var rec_d := rec_v as Dictionary
+							msg = str(rec_d.get("toast", ""))
+							var rec_err := str(rec_d.get("error", ""))
+							if bool(rec_d.get("ok", false)) or rec_err in ["duplicate_mission", "max_concurrent_reached", "storm_hold", "su30_unavailable", "recon_unavailable", "sea_assets_unavailable", "joint_assets_unavailable"]:
+								already_announced = true
+					elif sq != null and sq.has_method("scramble_recon"):
+						var launched_rec := bool(sq.call("scramble_recon", "outer_islands", pair_mode))
+						msg = "[KHÔNG QUÂN · SU-30MK2] Xuất kích trinh sát chuỗi đảo ngoài khơi!" if launched_rec else "[KHÔNG QUÂN · SU-30MK2] Biên đội Su-30MK2 chưa thể xuất kích trinh sát lúc này."
+					else:
+						msg = "[KHÔNG QUÂN · SU-30MK2] Biên đội tiêm kích Su-30MK2 chưa sẵn sàng nhận lệnh."
+				"return", "recall", "rth", "land":
+					if sq != null and sq.has_method("recall_to_base"):
+						var recalled_su := bool(sq.call("recall_to_base", true))
+						if recalled_su:
+							msg = "[KHÔNG QUÂN · SU-30MK2] Lệnh thu hồi biên đội Su-30MK2 (8581/8582) quay về hạ cánh Sân đỗ QRA P-I!"
+						else:
+							msg = "[KHÔNG QUÂN · SU-30MK2] Biên đội Su-30MK2 hiện đã đậu sẵn sàng trực chiến tại Sân đỗ QRA P-I."
+					else:
+						msg = "[KHÔNG QUÂN · SU-30MK2] Biên đội tiêm kích Su-30MK2 chưa sẵn sàng nhận lệnh."
+				_:
+					if sq != null and sq.has_method("get_squadron_status"):
+						var st_v: Variant = sq.call("get_squadron_status")
+						var rdy_cnt := int((st_v as Dictionary).get("ready_count", 0)) if st_v is Dictionary else 0
+						var air_cnt := int((st_v as Dictionary).get("airborne_count", 0)) if st_v is Dictionary else 0
+						msg = "[KHÔNG QUÂN · SU-30MK2] Biên đội 8581/8582: %d sẵn sàng QRA · %d đang bay nhiệm vụ." % [rdy_cnt, air_cnt]
+					else:
+						msg = "[KHÔNG QUÂN · SU-30MK2] Biên đội tiêm kích Su-30MK2 chưa sẵn sàng nhận lệnh."
 
 	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
-	if not msg.is_empty():
+	if not msg.is_empty() and not already_announced:
 		command_announced.emit(msg)
 	return msg
 
@@ -1641,6 +1834,73 @@ func get_fleet_snapshot() -> Dictionary:
 		var ec_yaw: float = float(ec_yaw_v) if (ec_yaw_v is float or ec_yaw_v is int) else _ec225.rotation.y
 		ec225_heading = int(round(fposmod(rad_to_deg(-ec_yaw), 360.0))) % 360
 
+	var su30_1_pos: Vector3 = Vector3(43.0, 2.585, -378.0)
+	var su30_1_heading: int = 155
+	var su30_1_knots: float = 0.0
+	var su30_1_phase: String = "Đậu QRA P-I"
+	var su30_1_airborne: bool = false
+	var su30_1_alt_m: float = 0.0
+	var su30_2_pos: Vector3 = Vector3(77.0, 2.585, -378.0)
+	var su30_2_heading: int = 205
+	var su30_2_knots: float = 0.0
+	var su30_2_phase: String = "Đậu QRA P-I"
+	var su30_2_airborne: bool = false
+	var su30_2_alt_m: float = 0.0
+	var su30_ready_count: int = 0
+	var su_sq: Node = get_su30_squadron()
+	if su_sq != null and is_instance_valid(su_sq):
+		if su_sq.has_method("get_squadron_status"):
+			var sq_st_v: Variant = su_sq.call("get_squadron_status")
+			if sq_st_v is Dictionary:
+				var sq_st := sq_st_v as Dictionary
+				su30_ready_count = clampi(int(sq_st.get("ready_count", 0)), 0, 2)
+				var jets_v: Variant = sq_st.get("jets")
+				if jets_v is Array:
+					var jets_arr := jets_v as Array
+					if jets_arr.size() >= 1 and jets_arr[0] is Dictionary:
+						var j1 := jets_arr[0] as Dictionary
+						var jp1: Variant = j1.get("pos", su30_1_pos)
+						if jp1 is Vector3 and (jp1 as Vector3).is_finite():
+							su30_1_pos = jp1 as Vector3
+						var jy1 := float(j1.get("yaw", -PI + 0.436332))
+						if is_finite(jy1):
+							su30_1_heading = int(round(fposmod(rad_to_deg(-jy1), 360.0))) % 360
+						su30_1_knots = float(j1.get("speed_kt", 0.0))
+						if not is_finite(su30_1_knots) or absf(su30_1_knots) < 0.05:
+							su30_1_knots = 0.0
+						su30_1_phase = str(j1.get("phase_vi", su30_1_phase))
+						su30_1_airborne = bool(j1.get("airborne", false))
+						var ja1 := float(j1.get("alt_m", 0.0))
+						su30_1_alt_m = maxf(0.0, ja1) if is_finite(ja1) else 0.0
+					if jets_arr.size() >= 2 and jets_arr[1] is Dictionary:
+						var j2 := jets_arr[1] as Dictionary
+						var jp2: Variant = j2.get("pos", su30_2_pos)
+						if jp2 is Vector3 and (jp2 as Vector3).is_finite():
+							su30_2_pos = jp2 as Vector3
+						var jy2 := float(j2.get("yaw", PI - 0.436332))
+						if is_finite(jy2):
+							su30_2_heading = int(round(fposmod(rad_to_deg(-jy2), 360.0))) % 360
+						su30_2_knots = float(j2.get("speed_kt", 0.0))
+						if not is_finite(su30_2_knots) or absf(su30_2_knots) < 0.05:
+							su30_2_knots = 0.0
+						su30_2_phase = str(j2.get("phase_vi", su30_2_phase))
+						su30_2_airborne = bool(j2.get("airborne", false))
+						var ja2 := float(j2.get("alt_m", 0.0))
+						su30_2_alt_m = maxf(0.0, ja2) if is_finite(ja2) else 0.0
+
+	var active_patrol_missions: Array = _empty_patrol_missions
+	var active_patrol_sectors: Array = _empty_patrol_sectors
+	var pm_snap: Node = get_patrol_manager()
+	if pm_snap != null and is_instance_valid(pm_snap):
+		if pm_snap.has_method("get_active_missions"):
+			var am_v: Variant = pm_snap.call("get_active_missions")
+			if am_v is Array:
+				active_patrol_missions = am_v as Array
+		if pm_snap.has_method("get_active_sector_overlays"):
+			var as_v: Variant = pm_snap.call("get_active_sector_overlays")
+			if as_v is Array:
+				active_patrol_sectors = as_v as Array
+
 	_fleet_snapshot["ssn189_status"] = str(sub_tel.get("mission_label", "Neo Cầu Cảng 1"))
 	_fleet_snapshot["ssn189_autopilot"] = bool(sub_tel.get("autopilot_active", false))
 	_fleet_snapshot["ssn189_pos"] = ssn189_pos
@@ -1711,6 +1971,21 @@ func get_fleet_snapshot() -> Dictionary:
 	_fleet_snapshot["c295_aewc_airborne"] = c295_aewc_airborne
 	_fleet_snapshot["c295_aewc_on_station"] = c295_aewc_on_station
 	_fleet_snapshot["c295_aewc_knots"] = c295_aewc_knots
+	_fleet_snapshot["su30_1_pos"] = su30_1_pos
+	_fleet_snapshot["su30_1_heading"] = su30_1_heading
+	_fleet_snapshot["su30_1_knots"] = su30_1_knots
+	_fleet_snapshot["su30_1_phase"] = su30_1_phase
+	_fleet_snapshot["su30_1_airborne"] = su30_1_airborne
+	_fleet_snapshot["su30_1_alt_m"] = su30_1_alt_m
+	_fleet_snapshot["su30_2_pos"] = su30_2_pos
+	_fleet_snapshot["su30_2_heading"] = su30_2_heading
+	_fleet_snapshot["su30_2_knots"] = su30_2_knots
+	_fleet_snapshot["su30_2_phase"] = su30_2_phase
+	_fleet_snapshot["su30_2_airborne"] = su30_2_airborne
+	_fleet_snapshot["su30_2_alt_m"] = su30_2_alt_m
+	_fleet_snapshot["su30_ready_count"] = su30_ready_count
+	_fleet_snapshot["active_patrol_missions"] = active_patrol_missions
+	_fleet_snapshot["active_patrol_sectors"] = active_patrol_sectors
 	_fleet_snapshot["alert_active"] = _marine_base != null and _marine_base.is_combat_alert_active()
 	_fleet_snapshot["fleet_formation"] = fleet_formation
 	_fleet_snapshot["fleet_formation_label"] = fleet_formation_label
@@ -2340,6 +2615,7 @@ func get_pending_approvals() -> Array[Dictionary]:
 						primary_lbl = "Xác Minh IFF (ATC)"
 						actions_arr = [
 							{"id": "verify_civil_atc", "label": "Xác Minh IFF (ATC)"},
+							{"id": "scramble_su30", "label": "Xuất Kích Su-30MK2"},
 							{"id": "scramble_aewc", "label": "Cất Cánh AEW&C"},
 						]
 					elif ttype == "BOGEY-RIG":
@@ -2349,6 +2625,7 @@ func get_pending_approvals() -> Array[Dictionary]:
 						card_title = "Tàu Lạ Xâm Nhập Giàn Đại Hùng-TS: %s" % cs
 						actions_arr = [
 							{"id": "intercept_csb8002", "label": "Cử CSB 8002 Ngăn Chặn"},
+							{"id": "scramble_su30", "label": "Xuất Kích Su-30MK2"},
 							{"id": "escort_hq179_rig", "label": "Cử HQ-179 Hộ Tống Giàn"},
 						]
 					elif dom == "SEA":
@@ -2363,6 +2640,7 @@ func get_pending_approvals() -> Array[Dictionary]:
 						primary_lbl = "Bàn Giao S-400"
 						actions_arr = [
 							{"id": "handoff_s400", "label": "Bàn Giao S-400"},
+							{"id": "scramble_su30", "label": "Xuất Kích Su-30MK2"},
 							{"id": "scramble_aewc", "label": "Cất Cánh AEW&C"},
 						]
 					var pkt_pos: Vector3 = pkt.get("pos", Vector3(220.0, 0.0, 2620.0) if ttype == "BOGEY-RIG" else Vector3(0.0, 0.0, -240.0)) as Vector3
@@ -2387,6 +2665,7 @@ func get_pending_approvals() -> Array[Dictionary]:
 							"type": ttype,
 							"pos": pkt_pos,
 							"default_action": primary_act,
+							"can_scramble_su30": (dom == "AIR" or ttype == "BOGEY-RIG"),
 						},
 					})
 
@@ -2573,6 +2852,40 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 
 	if clean_id == "urgent_c4isr":
 		var c4 := _resolve_c4isr_network()
+		if clean_action == "scramble_su30":
+			var sq_c4 := get_su30_squadron()
+			if c4 != null and is_instance_valid(c4) and c4.has_method("approve_hq_response"):
+				if sq_c4 != null and c4.has_method("bind_su30_squadron") and c4.get("_su30_squadron_ref") == null:
+					c4.call("bind_su30_squadron", sq_c4)
+				var pkt_su_v: Variant = c4.call("get_latest_hq_packet") if c4.has_method("get_latest_hq_packet") else {}
+				var pkt_su: Dictionary = pkt_su_v as Dictionary if pkt_su_v is Dictionary else {}
+				var tid_su := str(pkt_su.get("track_id", ""))
+				_deferred_urgent_until.erase("urgent_c4isr")
+				var su_res_v: Variant = c4.call("approve_hq_response", tid_su, "scramble_su30", true)
+				var su_res: Dictionary = su_res_v as Dictionary if su_res_v is Dictionary else {}
+				var su_ok := bool(su_res.get("ok", false))
+				if su_ok:
+					play_sonar_ping()
+					invalidate_fleet_snapshot()
+					fleet_status_changed.emit()
+				_sync_approval_counts_if_changed(true)
+				return _approval_result(su_ok, clean_id, "scramble_su30", 1, str(su_res.get("toast", "")))
+			if sq_c4 != null and is_instance_valid(sq_c4) and sq_c4.has_method("scramble_intercept"):
+				_deferred_urgent_until.erase("urgent_c4isr")
+				var dir_ok := bool(sq_c4.call("scramble_intercept", "", true))
+				var dir_msg := (
+					"[HQ -> BIÊN ĐỘI SU-30MK2] Đã lệnh xuất kích khẩn cấp QRA biên đội Su-30MK2 (8581/8582) đánh chặn mục tiêu!"
+					if dir_ok else
+					"[HQ -> BIÊN ĐỘI SU-30MK2] Biên đội Su-30MK2 đang tái trang bị hoặc tạm hoãn do thời tiết!"
+				)
+				if dir_ok:
+					play_sonar_ping()
+					invalidate_fleet_snapshot()
+					fleet_status_changed.emit()
+				command_announced.emit(dir_msg)
+				_sync_approval_counts_if_changed(true)
+				return _approval_result(dir_ok, clean_id, "scramble_su30", 1, dir_msg)
+			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Chưa kết nối được biên đội tiêm kích Su-30MK2 hoặc mạng C4ISR.")
 		if c4 == null or not c4.has_method("approve_hq_response"):
 			return _approval_result(false, clean_id, clean_action, 1, "[PHÊ DUYỆT] Mạng C4ISR chưa sẵn sàng tiếp nhận lệnh.")
 		var pkt_v: Variant = c4.call("get_latest_hq_packet") if c4.has_method("get_latest_hq_packet") else {}
@@ -2685,6 +2998,47 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 			command_announced.emit(wait_heli_msg)
 			return _approval_result(false, clean_id, clean_action, 2, wait_heli_msg)
 
+	# Guard Tier 2 Air-Sea Patrol dossiers: dispatch BEFORE consuming dossier so storm hold or full queue keeps dossier pending!
+	var patrol_dispatch_res: Dictionary = {}
+	var patrol_already_announced := false
+	if kind == "patrol_adiz_su30" or kind == "patrol_joint_sea":
+		var pm_app := get_patrol_manager()
+		var target_mtype := "CAP_ADIZ" if kind == "patrol_adiz_su30" else "JOINT_AIR_SEA"
+		var target_sec := "north_adiz" if kind == "patrol_adiz_su30" else "archipelago"
+		if pm_app != null and pm_app.has_method("dispatch_mission"):
+			var pdr_v: Variant = pm_app.call("dispatch_mission", target_mtype, target_sec, {"pair_mode": true})
+			if pdr_v is Dictionary:
+				patrol_dispatch_res = pdr_v as Dictionary
+			var pdr_err := str(patrol_dispatch_res.get("error", ""))
+			if bool(patrol_dispatch_res.get("ok", false)) or pdr_err in ["duplicate_mission", "max_concurrent_reached", "storm_hold", "su30_unavailable", "recon_unavailable", "sea_assets_unavailable", "joint_assets_unavailable"]:
+				patrol_already_announced = true
+			if not bool(patrol_dispatch_res.get("ok", false)):
+				var p_fail_msg := str(patrol_dispatch_res.get("toast", "[PHÊ DUYỆT · TUẦN TRA] Chưa thể triển khai nhiệm vụ tuần tra lúc này."))
+				if not patrol_already_announced:
+					command_announced.emit(p_fail_msg)
+				return _approval_result(false, clean_id, clean_action, 2, p_fail_msg)
+		else:
+			var sq_fb := get_su30_squadron()
+			var fb_ok := false
+			if sq_fb != null and sq_fb.has_method("scramble_cap"):
+				fb_ok = bool(sq_fb.call("scramble_cap", target_sec, true))
+			if kind == "patrol_joint_sea" and _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("start_autopilot_patrol"):
+				_clear_fleet_ship_orders("hq179")
+				_hq179.call("start_autopilot_patrol")
+				fb_ok = true
+			if not fb_ok:
+				var no_pm_msg := "[PHÊ DUYỆT · TUẦN TRA] Hệ thống điều phối tuần tra & biên đội Su-30MK2 chưa sẵn sàng triển khai lúc này."
+				command_announced.emit(no_pm_msg)
+				return _approval_result(false, clean_id, clean_action, 2, no_pm_msg)
+			patrol_dispatch_res = {
+				"ok": true,
+				"toast": (
+					"[PHÊ DUYỆT · KHÔNG QUÂN QRA] Đã xuất kích biên đội Su-30MK2 (8581/8582) bay tuần tra phòng không CAP Bắc ADIZ!"
+					if kind == "patrol_adiz_su30" else
+					"[PHÊ DUYỆT · HIỆP ĐỒNG] Đã triển khai tuần tra hiệp đồng Không - Hải quân toàn Quần đảo Trường Sa!"
+				),
+			}
+
 	_routine_dossiers.remove_at(found_idx)
 	approvals_completed_count += 1
 
@@ -2782,6 +3136,20 @@ func approve_dossier(id: String, action: String = "approve") -> Dictionary:
 			else:
 				toast_msg = "[PHÊ DUYỆT · AN TOÀN HSE] Đã kiểm tra định kỳ cụm van chống phun trào BOP 6 giếng tại Giàn Đại Hùng-TS (áp suất và độ kín ổn định)."
 			command_announced.emit(toast_msg)
+		"patrol_adiz_su30":
+			started_mission = patrol_dispatch_res
+			toast_msg = str(patrol_dispatch_res.get("toast", "[PHÊ DUYỆT · KHÔNG QUÂN QRA] Đã duyệt lệnh xuất kích biên đội Su-30MK2 tuần tra CAP Bắc ADIZ!"))
+			invalidate_fleet_snapshot()
+			fleet_status_changed.emit()
+			if not patrol_already_announced:
+				command_announced.emit(toast_msg)
+		"patrol_joint_sea":
+			started_mission = patrol_dispatch_res
+			toast_msg = str(patrol_dispatch_res.get("toast", "[PHÊ DUYỆT · HIỆP ĐỒNG] Đã duyệt lệnh tuần tra hiệp đồng Không - Hải quân toàn Quần đảo Trường Sa!"))
+			invalidate_fleet_snapshot()
+			fleet_status_changed.emit()
+			if not patrol_already_announced:
+				command_announced.emit(toast_msg)
 		_:
 			if GameState != null:
 				GameState.add_prestige(2.0)
@@ -4042,10 +4410,16 @@ func reset_session_for_new_game() -> void:
 	_approval_poll_accum = 0.0
 	_seed_initial_routine_dossiers()
 	_reset_personnel_state_for_session(true)
+	_pending_patrol_missions_save.clear()
+	var pm_new: Node = get_patrol_manager()
+	if pm_new != null and is_instance_valid(pm_new) and pm_new.has_method("reset_for_new_game"):
+		pm_new.call("reset_for_new_game")
+	invalidate_fleet_snapshot()
 
 	civic_tasks_changed.emit()
 	logistics_mission_changed.emit({})
 	_emit_personnel_changed()
+	fleet_status_changed.emit()
 	_sync_approval_counts_if_changed(true)
 
 
@@ -4094,6 +4468,15 @@ func serialize_state() -> Dictionary:
 				m_dict["pos"] = [pv.x, pv.y, pv.z]
 		saved_routine_dossiers.append(rd_copy)
 
+	var patrol_missions_state: Dictionary = {}
+	var pm_ser: Node = get_patrol_manager()
+	if pm_ser != null and is_instance_valid(pm_ser) and pm_ser.has_method("serialize_state"):
+		var pm_v: Variant = pm_ser.call("serialize_state")
+		if pm_v is Dictionary:
+			patrol_missions_state = pm_v as Dictionary
+	elif not _pending_patrol_missions_save.is_empty():
+		patrol_missions_state = _pending_patrol_missions_save.duplicate(true)
+
 	return {
 		"active_order": active_garrison_order,
 		"active_order_timer": active_garrison_timer,
@@ -4116,6 +4499,7 @@ func serialize_state() -> Dictionary:
 			"template_cursor": _routine_template_cursor,
 		},
 		"personnel": _serialize_personnel_state(),
+		"patrol_missions": patrol_missions_state,
 	}
 
 
@@ -4141,9 +4525,15 @@ func deserialize_state(data: Dictionary) -> void:
 		approvals_completed_count = 0
 		_seed_initial_routine_dossiers()
 		_reset_personnel_state_for_session(true)
+		_pending_patrol_missions_save.clear()
+		var pm_empty: Node = get_patrol_manager()
+		if pm_empty != null and is_instance_valid(pm_empty) and pm_empty.has_method("reset_for_new_game"):
+			pm_empty.call("reset_for_new_game")
+		invalidate_fleet_snapshot()
 		civic_tasks_changed.emit()
 		logistics_mission_changed.emit({})
 		_emit_personnel_changed()
+		fleet_status_changed.emit()
 		_sync_approval_counts_if_changed(true)
 		return
 
@@ -4235,7 +4625,22 @@ func deserialize_state(data: Dictionary) -> void:
 	else:
 		_reset_personnel_state_for_session(true)
 
+	# 5. V8.8.0 Air-Sea Patrol Missions State (100% backward-compatible with v1..v8 saves!)
+	_pending_patrol_missions_save.clear()
+	var pm_data_v: Variant = data.get("patrol_missions")
+	var pm_node: Node = get_patrol_manager()
+	if pm_data_v is Dictionary and not (pm_data_v as Dictionary).is_empty():
+		if pm_node != null and is_instance_valid(pm_node) and pm_node.has_method("deserialize_state"):
+			pm_node.call("deserialize_state", pm_data_v as Dictionary)
+		else:
+			_pending_patrol_missions_save = (pm_data_v as Dictionary).duplicate(true)
+	else:
+		if pm_node != null and is_instance_valid(pm_node) and pm_node.has_method("reset_for_new_game"):
+			pm_node.call("reset_for_new_game")
+
+	invalidate_fleet_snapshot()
 	civic_tasks_changed.emit()
 	logistics_mission_changed.emit(get_active_logistics_mission())
 	_emit_personnel_changed()
+	fleet_status_changed.emit()
 	_sync_approval_counts_if_changed(true)

@@ -53,9 +53,9 @@ const BAY_F2_POS := Vector3(77.0, 2.585, -378.0)
 const BAY_F1_YAW: float = -PI + 0.436332
 const BAY_F2_YAW: float = PI - 0.436332
 
-const QRA_MERGE_POS := Vector3(60.0, 2.575, -362.0)
+const QRA_MERGE_POS := Vector3(60.0, 2.575, -361.8)
 const QRA_HOLD_SHORT_LINE_Z: float = -341.0
-const QRA_HOLD_SHORT_CENTER := Vector3(60.0, 2.570, -352.5) # Nose (+11.4m) sits cleanly at Z = -341.1
+const QRA_HOLD_SHORT_CENTER := Vector3(60.0, 2.575, -361.8) # Holds cleanly North of Jog Track (-357.8..-354.2)
 const QRA_RWY_CLEAR_Z: float = -338.0
 
 const RWY_Z: float = -326.0
@@ -101,13 +101,13 @@ const HOLD_ORBIT_RADIUS_M: float = 680.0
 const HOLD_ORBIT_SPEED_MPS: float = 72.0
 
 const GLIDE_SLOPE_TAN: float = 0.0629     # 3.60 deg calibrated PAPI-4 2W2R
-const TOUCHDOWN_AIM_X: float = -122.0
+const TOUCHDOWN_AIM_X: float = -142.0     # Touchdown lands squarely inside Aiming Bars X in [-132..-108m]
 const GEAR_DEPLOY_DIST_M: float = 900.0
 const FINAL_APPROACH_SPEED_MPS: float = 58.0
 const TOUCHDOWN_SPEED_MPS: float = 46.0
-const FLARE_START_AGL_M: float = 9.5
+const FLARE_START_AGL_M: float = 6.5
 const DEROTATE_DURATION_SEC: float = 1.4
-const ROLLOUT_BRAKE_DECEL_MPS2: float = 3.8
+const ROLLOUT_BRAKE_DECEL_MPS2: float = 4.2
 const CHUTE_JETTISON_SPEED_MPS: float = 18.0
 
 const VORTEX_ROLL_THRESHOLD_RAD: float = 0.56 # ~32 deg bank
@@ -119,56 +119,58 @@ const TAIL_CAM_LOCAL := Vector3(0.0, 6.4, 24.0)
 const PARKED_CAM_F1_LOCAL := Vector3(-10.5, 4.2, -16.5)
 const PARKED_CAM_F2_LOCAL := Vector3(10.5, 4.2, -16.5)
 
-# Pre-allocated const ground & air routes (100% zero-alloc)
+# Pre-allocated const ground & air routes (100% zero-alloc; clear of blast wall Z=-377.0, CrossBeacons 48.8/71.2 & Jog Track)
 const TAXI_F1_HOLD_PTS: PackedVector3Array = [
-	Vector3(52.0, 2.585, -369.5),
-	Vector3(60.0, 2.575, -362.0),
-	Vector3(60.0, 2.570, -352.5),
+	Vector3(48.5, 2.585, -369.5),
+	Vector3(56.5, 2.580, -366.5),
+	Vector3(60.0, 2.575, -361.8),
 ]
 
 const TAXI_F2_HOLD_PTS: PackedVector3Array = [
-	Vector3(68.0, 2.585, -369.5),
-	Vector3(60.0, 2.575, -362.0),
-	Vector3(60.0, 2.570, -352.5),
+	Vector3(71.5, 2.585, -369.5),
+	Vector3(63.5, 2.580, -366.5),
+	Vector3(60.0, 2.575, -361.8),
 ]
 
 const BACK_TAXI_SOLO_PTS: PackedVector3Array = [
-	Vector3(60.0, 2.585, -335.0),
-	Vector3(60.0, 2.600, -327.0),
+	Vector3(60.0, 2.570, -341.0),
+	Vector3(60.0, 2.600, -326.8),
 	Vector3(46.0, 2.600, -326.0),
 	Vector3(-130.0, 2.600, -326.0),
 	Vector3(-152.0, 2.600, -327.2),
 ]
 
 const BACK_TAXI_PAIR_LEAD_PTS: PackedVector3Array = [
-	Vector3(60.0, 2.585, -335.0),
-	Vector3(60.0, 2.600, -327.0),
+	Vector3(60.0, 2.570, -341.0),
+	Vector3(60.0, 2.600, -326.8),
 	Vector3(46.0, 2.600, -326.0),
 	Vector3(-104.0, 2.600, -326.0),
 	Vector3(-122.0, 2.600, -327.2),
 ]
 
 const BACK_TAXI_PAIR_WING_PTS: PackedVector3Array = [
-	Vector3(60.0, 2.585, -335.0),
-	Vector3(60.0, 2.600, -327.0),
+	Vector3(60.0, 2.570, -341.0),
+	Vector3(60.0, 2.600, -326.8),
 	Vector3(46.0, 2.600, -326.0),
 	Vector3(-138.0, 2.600, -326.0),
 	Vector3(-156.0, 2.600, -327.2),
 ]
 
 const TAXI_IN_F1_PTS: PackedVector3Array = [
-	Vector3(60.0, 2.590, -334.0),
-	Vector3(60.0, 2.575, -350.0),
-	Vector3(60.0, 2.575, -362.0),
-	Vector3(51.5, 2.585, -370.0),
+	Vector3(60.0, 2.600, -326.0),
+	Vector3(60.0, 2.575, -341.0),
+	Vector3(60.0, 2.575, -360.5),
+	Vector3(55.5, 2.580, -365.0),
+	Vector3(48.2, 2.585, -369.5),
 	Vector3(43.0, 2.585, -376.5),
 ]
 
 const TAXI_IN_F2_PTS: PackedVector3Array = [
-	Vector3(60.0, 2.590, -334.0),
-	Vector3(60.0, 2.575, -350.0),
-	Vector3(60.0, 2.575, -362.0),
-	Vector3(68.5, 2.585, -370.0),
+	Vector3(60.0, 2.600, -326.0),
+	Vector3(60.0, 2.575, -341.0),
+	Vector3(60.0, 2.575, -360.5),
+	Vector3(64.5, 2.580, -365.0),
+	Vector3(71.8, 2.585, -369.5),
 	Vector3(77.0, 2.585, -376.5),
 ]
 
@@ -245,6 +247,7 @@ var _trails_mesh: ImmediateMesh = null
 var _trails_mi: MeshInstance3D = null
 var _trails_mat: StandardMaterial3D = null
 var _trails_had_geom: bool = false
+var _trails_surf_open: bool = false
 
 # Pre-allocated vortex & contrail ring buffers (0 heap allocations per frame)
 var _vtx_l0: PackedVector3Array = PackedVector3Array()
@@ -316,7 +319,10 @@ func _ready() -> void:
 	_init_preallocated_pools()
 	_init_shared_vfx_mesh()
 	if not _is_headless:
-		_shared_jet_wav = _gen_al31fp_turbine_wav(AUDIO_DURATION_SEC)
+		if _audio_mgr != null and is_instance_valid(_audio_mgr) and _audio_mgr.has_method("get_jet_turbine_wav"):
+			_shared_jet_wav = _audio_mgr.call("get_jet_turbine_wav") as AudioStreamWAV
+		if _shared_jet_wav == null:
+			_shared_jet_wav = _gen_al31fp_turbine_wav(AUDIO_DURATION_SEC)
 
 	_jet_1 = Su30JetController.new()
 	_jet_1.name = "Su30Jet_8581"
@@ -340,6 +346,9 @@ func _exit_tree() -> void:
 	set_process(false)
 	_release_all_atc_locks()
 	if _trails_mesh != null:
+		if _trails_surf_open:
+			_trails_mesh.surface_end()
+			_trails_surf_open = false
 		_trails_mesh.clear_surfaces()
 	if _trails_mi != null and is_instance_valid(_trails_mi):
 		_trails_mi.mesh = null
@@ -626,13 +635,17 @@ func _dispatch_squadron_mission(mission_type: String, sector_id: String, track_i
 	_target_track_id = track_id
 	_squadron_rtb_active = false
 
-	# Case 1: One or both jets already airborne -> retask immediately (and scramble parked wingman if pair_mode!)
+	# Case 1: One or both jets already airborne -> retask immediately (and update any jet in takeoff sequence / scramble wingman!)
 	if j1_air or j2_air:
 		_pair_mode = pair_mode
 		if j1_air:
 			_jet_1.assign_airborne_mission(mission_type, sector_id, track_id)
+		elif _jet_1 != null and _jet_1.is_in_takeoff_sequence():
+			_jet_1.update_pending_mission(mission_type, sector_id, track_id)
 		if j2_air:
 			_jet_2.assign_airborne_mission(mission_type, sector_id, track_id)
+		elif _jet_2 != null and _jet_2.is_in_takeoff_sequence():
+			_jet_2.update_pending_mission(mission_type, sector_id, track_id)
 		if pair_mode and not _is_storm_hold_active():
 			if not j2_air and j2_ready:
 				_jet_2.start_scramble(mission_type, sector_id, track_id, false)
@@ -812,7 +825,7 @@ func _resolve_intercept_target_into_scratch(from_pos: Vector3, preferred_id: Str
 					var ep: Vector3 = _exercise.call("get_target_live_pos", preferred_id, Vector3.ZERO) as Vector3
 					var ev: Vector3 = _exercise.call("get_target_live_vel", preferred_id) as Vector3
 					var is_sea := preferred_id.contains("SEA")
-					var is_shore := preferred_id.contains("SHORE")
+					var is_shore := preferred_id.contains("SHR") or preferred_id.contains("SHORE")
 					_target_scratch["found"] = true
 					_target_scratch["id"] = preferred_id
 					_target_scratch["callsign"] = preferred_id
@@ -1155,6 +1168,9 @@ func _clear_all_vfx() -> void:
 	for i in range(MAX_MISSILES):
 		_msl_active[i] = 0
 	if _trails_mesh != null:
+		if _trails_surf_open:
+			_trails_mesh.surface_end()
+			_trails_surf_open = false
 		_trails_mesh.clear_surfaces()
 	if _trails_mi != null:
 		_trails_mi.visible = false
@@ -1235,23 +1251,28 @@ func _update_shared_vfx_mesh(dt: float) -> void:
 
 	if not any_alive:
 		if _trails_had_geom:
+			if _trails_surf_open:
+				_trails_mesh.surface_end()
+				_trails_surf_open = false
 			_trails_mesh.clear_surfaces()
 			_trails_mi.visible = false
 			_trails_had_geom = false
 		return
 
+	if _trails_surf_open:
+		_trails_mesh.surface_end()
+		_trails_surf_open = false
 	_trails_mesh.clear_surfaces()
-	_trails_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _trails_mat)
-	var emitted := false
-	emitted = _emit_ring_ribbon(_vtx_l0, _vtx_a0, _vtx_head_0, VORTEX_RING_LEN, VORTEX_MAX_AGE_S, 0.34, Color(0.86, 0.93, 1.0, 0.42)) or emitted
-	emitted = _emit_ring_ribbon(_vtx_r0, _vtx_a0, _vtx_head_0, VORTEX_RING_LEN, VORTEX_MAX_AGE_S, 0.34, Color(0.86, 0.93, 1.0, 0.42)) or emitted
-	emitted = _emit_ring_ribbon(_vtx_l1, _vtx_a1, _vtx_head_1, VORTEX_RING_LEN, VORTEX_MAX_AGE_S, 0.34, Color(0.86, 0.93, 1.0, 0.42)) or emitted
-	emitted = _emit_ring_ribbon(_vtx_r1, _vtx_a1, _vtx_head_1, VORTEX_RING_LEN, VORTEX_MAX_AGE_S, 0.34, Color(0.86, 0.93, 1.0, 0.42)) or emitted
 
-	emitted = _emit_ring_ribbon(_ctr_l0, _ctr_a0, _ctr_head_0, CONTRAIL_RING_LEN, CONTRAIL_MAX_AGE_S, 0.62, Color(0.92, 0.96, 1.0, 0.24)) or emitted
-	emitted = _emit_ring_ribbon(_ctr_r0, _ctr_a0, _ctr_head_0, CONTRAIL_RING_LEN, CONTRAIL_MAX_AGE_S, 0.62, Color(0.92, 0.96, 1.0, 0.24)) or emitted
-	emitted = _emit_ring_ribbon(_ctr_l1, _ctr_a1, _ctr_head_1, CONTRAIL_RING_LEN, CONTRAIL_MAX_AGE_S, 0.62, Color(0.92, 0.96, 1.0, 0.24)) or emitted
-	emitted = _emit_ring_ribbon(_ctr_r1, _ctr_a1, _ctr_head_1, CONTRAIL_RING_LEN, CONTRAIL_MAX_AGE_S, 0.62, Color(0.92, 0.96, 1.0, 0.24)) or emitted
+	_emit_ring_ribbon(_vtx_l0, _vtx_a0, _vtx_head_0, VORTEX_RING_LEN, VORTEX_MAX_AGE_S, 0.34, Color(0.86, 0.93, 1.0, 0.42))
+	_emit_ring_ribbon(_vtx_r0, _vtx_a0, _vtx_head_0, VORTEX_RING_LEN, VORTEX_MAX_AGE_S, 0.34, Color(0.86, 0.93, 1.0, 0.42))
+	_emit_ring_ribbon(_vtx_l1, _vtx_a1, _vtx_head_1, VORTEX_RING_LEN, VORTEX_MAX_AGE_S, 0.34, Color(0.86, 0.93, 1.0, 0.42))
+	_emit_ring_ribbon(_vtx_r1, _vtx_a1, _vtx_head_1, VORTEX_RING_LEN, VORTEX_MAX_AGE_S, 0.34, Color(0.86, 0.93, 1.0, 0.42))
+
+	_emit_ring_ribbon(_ctr_l0, _ctr_a0, _ctr_head_0, CONTRAIL_RING_LEN, CONTRAIL_MAX_AGE_S, 0.62, Color(0.92, 0.96, 1.0, 0.24))
+	_emit_ring_ribbon(_ctr_r0, _ctr_a0, _ctr_head_0, CONTRAIL_RING_LEN, CONTRAIL_MAX_AGE_S, 0.62, Color(0.92, 0.96, 1.0, 0.24))
+	_emit_ring_ribbon(_ctr_l1, _ctr_a1, _ctr_head_1, CONTRAIL_RING_LEN, CONTRAIL_MAX_AGE_S, 0.62, Color(0.92, 0.96, 1.0, 0.24))
+	_emit_ring_ribbon(_ctr_r1, _ctr_a1, _ctr_head_1, CONTRAIL_RING_LEN, CONTRAIL_MAX_AGE_S, 0.62, Color(0.92, 0.96, 1.0, 0.24))
 
 	# Emit bright pooled warning flares (cross-quads, 0 dynamic lights)
 	for i in range(MAX_FLARES):
@@ -1266,7 +1287,6 @@ func _update_shared_vfx_mesh(dt: float) -> void:
 		_emit_cross_diamond(p, sz, col_core)
 		var tail_p := p - _flare_vel[i].normalized() * (6.5 * frac)
 		_emit_ribbon_segment(p, tail_p, sz * 0.45, col_core, col_tail)
-		emitted = true
 
 	# Emit pooled missile / cannon streaks
 	for i in range(MAX_MISSILES):
@@ -1279,16 +1299,21 @@ func _update_shared_vfx_mesh(dt: float) -> void:
 		var p_tail := p_now - dir * 32.0
 		_emit_cross_diamond(p_now, 2.2, Color(1.0, 0.92, 0.68, 0.95))
 		_emit_ribbon_segment(p_now, p_tail, 0.85, Color(1.0, 0.72, 0.30, 0.88), Color(0.95, 0.95, 1.0, 0.08))
-		emitted = true
 
-	if emitted:
+	if _trails_surf_open:
 		_trails_mesh.surface_end()
+		_trails_surf_open = false
 		_trails_mi.visible = true
 		_trails_had_geom = true
 	else:
-		_trails_mesh.clear_surfaces()
 		_trails_mi.visible = false
 		_trails_had_geom = false
+
+
+func _ensure_trails_surface_open() -> void:
+	if not _trails_surf_open:
+		_trails_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, _trails_mat)
+		_trails_surf_open = true
 
 
 func _emit_ring_ribbon(
@@ -1322,6 +1347,7 @@ func _emit_ring_ribbon(
 
 
 func _emit_ribbon_segment(pa: Vector3, pb: Vector3, half_w: float, ca: Color, cb: Color) -> void:
+	_ensure_trails_surface_open()
 	var seg := pb - pa
 	var side := seg.cross(Vector3.UP)
 	if side.length_squared() < 0.0001:
@@ -1359,6 +1385,7 @@ func _emit_ribbon_segment(pa: Vector3, pb: Vector3, half_w: float, ca: Color, cb
 
 
 func _emit_cross_diamond(center: Vector3, radius: float, col: Color) -> void:
+	_ensure_trails_surface_open()
 	var rx := Vector3(radius, 0.0, 0.0)
 	var ry := Vector3(0.0, radius, 0.0)
 	var rz := Vector3(0.0, 0.0, radius)
@@ -1457,9 +1484,9 @@ static func _normalize_sector_id(raw: String) -> String:
 static func _get_sector_orbit_center(sector_id: String) -> Vector3:
 	match sector_id:
 		"se_dk1":
-			return Vector3(950.0, CAP_ALT_Y, 720.0)
+			return Vector3(1150.0, CAP_ALT_Y, 950.0)
 		"oil_rig":
-			return Vector3(220.0, CAP_ALT_Y, 1850.0)
+			return Vector3(220.0, CAP_ALT_Y, 2250.0)
 		"archipelago":
 			return Vector3(0.0, CAP_ALT_Y, -200.0)
 		_:
@@ -1468,6 +1495,10 @@ static func _get_sector_orbit_center(sector_id: String) -> Vector3:
 
 static func _get_sector_orbit_radius(sector_id: String) -> float:
 	match sector_id:
+		"oil_rig":
+			return 1350.0
+		"se_dk1":
+			return 1400.0
 		"archipelago":
 			return 2600.0
 		_:
@@ -1730,7 +1761,7 @@ class Su30JetController extends Node3D:
 			Phase.SPOOL_UP_SCRAMBLE:
 				return "Khởi Động Tua-bin"
 			Phase.TAXI_OUT_QRA:
-				return "Lăn Ra Đường Băng"
+				return "Chờ ATC ĐB 09" if _waiting_atc else "Lăn Ra Đường Băng"
 			Phase.TAKEOFF_AFTERBURNER:
 				return "Chạy Đà Tăng Lực"
 			Phase.PATROL_CAP:
@@ -1865,6 +1896,15 @@ class Su30JetController extends Node3D:
 		_set_phase(Phase.SPOOL_UP_SCRAMBLE)
 
 
+	func update_pending_mission(mission_type: String, sector_id: String, track_id: String) -> void:
+		_mission_type = mission_type
+		_sector_id = sector_id
+		_target_track_id = track_id
+		_rtb_after_liftoff = false
+		_rtb_hold_for_lead = false
+		_intercept_engaged = false
+
+
 	func assign_airborne_mission(mission_type: String, sector_id: String, track_id: String) -> void:
 		_mission_type = mission_type
 		_sector_id = sector_id
@@ -1905,9 +1945,15 @@ class Su30JetController extends Node3D:
 				if _has_rwy_lock and _squadron != null and _squadron._atc != null and is_instance_valid(_squadron._atc):
 					_squadron._atc.call("release_runway", callsign)
 				_has_rwy_lock = false
+				var cur_z := _aircraft_root.position.z
 				_set_phase(Phase.ROLLOUT_DRAG_CHUTE)
 				_sub_stage = 1
-				_wp_idx = 2
+				if cur_z <= -364.0:
+					_wp_idx = 4
+				elif cur_z <= -360.0:
+					_wp_idx = 3
+				else:
+					_wp_idx = 2
 			else:
 				# Already on Runway 09 -> abort back East to X=+60 and exit North cleanly
 				_set_phase(Phase.ROLLOUT_DRAG_CHUTE)
@@ -2095,13 +2141,13 @@ class Su30JetController extends Node3D:
 		var pair_front_jet := _in_pair_launch and jet_index == 1
 		var pair_trail_jet := _in_pair_launch and jet_index == 0
 
-		# Sub-stage 0: Taxi from Bay F1/F2 onto North QRA Connecting Taxiway (X = +60.0) to Hold-Short (Z = -352.5)
+		# Sub-stage 0: Taxi from Bay F1/F2 onto North QRA Connecting Taxiway (X = +60.0) to Hold-Short North of Jog Track (Z = -361.8)
 		if _sub_stage == 0:
 			_throttle = move_toward(_throttle, 0.46, dt * 0.4)
-			if pair_trail_jet and partner != null and partner._phase == Phase.TAXI_OUT_QRA and partner._sub_stage == 0:
+			if pair_trail_jet and partner != null and partner._phase == Phase.TAXI_OUT_QRA and partner._sub_stage <= 1:
 				var p_pos := partner.get_aircraft_world_pos()
-				if p_pos.z < -360.0:
-					# Wait cleanly in Bay F1 until 8582 clears the Y-merge at (60, -362)
+				if p_pos.z < -355.0:
+					# Wait cleanly in Bay F1 until 8582 clears the Y-merge & Hold-Short at (60, -361.8)
 					_speed_mps = move_toward(_speed_mps, 0.0, dt * 5.0)
 					return
 			var hold_pts := TAXI_F1_HOLD_PTS if jet_index == 0 else TAXI_F2_HOLD_PTS
@@ -2117,7 +2163,7 @@ class Su30JetController extends Node3D:
 				_clearance_retry_t = 0.0
 			return
 
-		# Sub-stage 1: Hold Short at Z = -341.0 (center Z = -352.5) & request QRA priority-2 ATC clearance
+		# Sub-stage 1: Hold Short North of Jog Track (Z = -361.8), align South (PI), & request QRA priority-2 ATC clearance
 		if _sub_stage == 1:
 			_throttle = move_toward(_throttle, 0.40, dt * 0.4)
 			_speed_mps = move_toward(_speed_mps, 0.0, dt * 5.0)
@@ -2161,6 +2207,7 @@ class Su30JetController extends Node3D:
 
 			if cleared:
 				_waiting_atc = false
+			if cleared and absf(sy_err) <= 0.12:
 				if pair_trail_jet and partner != null and partner._phase == Phase.TAXI_OUT_QRA:
 					var sep2 := _aircraft_root.position.distance_to(partner.get_aircraft_world_pos())
 					if sep2 < PAIR_TAXI_SEP_M * 0.88:
@@ -2266,7 +2313,8 @@ class Su30JetController extends Node3D:
 		_throttle = 1.0
 		_afterburner_on = true
 		var pos := _aircraft_root.position
-		var agl := maxf(pos.y - RWY_Y, 0.0)
+		var ground_y := RWY_Y + 1.65 * sin(maxf(_cur_pitch, 0.0))
+		var agl := maxf(pos.y - ground_y, 0.0)
 
 		var base_accel := TAKEOFF_ACCEL_PAIR_LEAD_MPS2 if (_in_pair_launch and jet_index == 0) else TAKEOFF_ACCEL_MPS2
 		var drag := 0.00024 * _speed_mps * _speed_mps
@@ -2280,17 +2328,18 @@ class Su30JetController extends Node3D:
 		if _speed_mps >= TAKEOFF_VR_MPS or agl > 0.25:
 			var target_pitch := TAKEOFF_CLIMB_PITCH_RAD if agl > 6.0 else TAKEOFF_ROTATE_PITCH_RAD
 			_cur_pitch = move_toward(_cur_pitch, target_pitch, deg_to_rad(8.5) * dt)
+			ground_y = RWY_Y + 1.65 * sin(maxf(_cur_pitch, 0.0))
 			var excess_v := maxf(_speed_mps - TAKEOFF_VR_MPS + 4.0, 0.0)
 			var p_frac := clampf(_cur_pitch / TAKEOFF_ROTATE_PITCH_RAD, 0.0, 1.25)
 			climb_vy = clampf(sin(_cur_pitch) * _speed_mps * clampf(p_frac, 0.0, 1.0), 0.0, 34.0)
 			if agl <= 0.25 and excess_v < 2.0:
 				climb_vy = minf(climb_vy, 4.0)
-			pos.y += climb_vy * dt
+			pos.y = maxf(pos.y + climb_vy * dt, ground_y)
 			if pos.y > RWY_Y + 2.0 and _in_pair_launch and jet_index == 0 and _squadron != null:
 				_squadron._on_pair_lead_liftoff()
 		else:
-			pos.y = RWY_Y
 			_cur_pitch = move_toward(_cur_pitch, 0.0, deg_to_rad(5.0) * dt)
+			pos.y = RWY_Y + 1.65 * sin(maxf(_cur_pitch, 0.0))
 
 		var horiz_spd := sqrt(maxf(_speed_mps * _speed_mps - climb_vy * climb_vy, 0.0))
 		pos.x += -sin(_cur_yaw) * horiz_spd * dt
@@ -2348,7 +2397,7 @@ class Su30JetController extends Node3D:
 			var along_err := to_slot.x * lead_fwd_x + to_slot.z * lead_fwd_z
 
 			var target_spd := clampf(partner._speed_mps + along_err * 0.42, FORM_SPEED_MIN_MPS, FORM_SPEED_MAX_MPS)
-			if dist_h > 320.0:
+			if dist_h > 320.0 and along_err > 120.0:
 				target_spd = clampf(partner._speed_mps + 48.0, 120.0, FORM_SPEED_MAX_MPS)
 			_speed_mps = move_toward(_speed_mps, target_spd, 14.0 * dt)
 			_throttle = clampf((_speed_mps - 55.0) / 115.0, 0.55, 1.0)
@@ -2410,17 +2459,29 @@ class Su30JetController extends Node3D:
 			var lp := partner.get_aircraft_world_pos()
 			var ly := partner.get_aircraft_yaw()
 			var cover_slot := AviationKinematics.compute_formation_slot_pos(lp, ly, 85.0, 140.0, 95.0)
-			cover_slot.y = maxf(cover_slot.y, _compute_safe_min_alt(pos, 260.0))
-			var dist_c := pos.distance_to(cover_slot)
-			var tgt_v := clampf(partner._speed_mps + clampf((dist_c - 60.0) * 0.35, -25.0, 30.0), 105.0, INTERCEPT_SPEED_MPS)
+			var cover_floor := _compute_safe_min_alt(pos, 260.0)
+			cover_slot.y = maxf(cover_slot.y, cover_floor)
+			var l_sy := sin(ly)
+			var l_cy := cos(ly)
+			var lead_fwd_x := -l_sy
+			var lead_fwd_z := -l_cy
+			var to_cov := cover_slot - pos
+			var dist_ch := sqrt(to_cov.x * to_cov.x + to_cov.z * to_cov.z)
+			var along_c := to_cov.x * lead_fwd_x + to_cov.z * lead_fwd_z
+			var tgt_v := clampf(partner._speed_mps + clampf(along_c * 0.40, -35.0, 42.0), 100.0, INTERCEPT_SPEED_MPS)
+			if dist_ch > 360.0 and along_c > 120.0:
+				tgt_v = clampf(partner._speed_mps + 45.0, 125.0, INTERCEPT_SPEED_MPS)
 			_speed_mps = move_toward(_speed_mps, tgt_v, 18.0 * dt)
-			_throttle = 0.96
+			_throttle = clampf((_speed_mps - 55.0) / 115.0, 0.65, 1.0)
 			_afterburner_on = (_speed_mps > 130.0)
-			var dy := atan2(-(cover_slot.x - pos.x), -(cover_slot.z - pos.z))
+			var blend_c := clampf(1.0 - (dist_ch / 340.0), 0.25, 1.0)
+			var aim_cx := cover_slot.x + lead_fwd_x * (240.0 * blend_c)
+			var aim_cz := cover_slot.z + lead_fwd_z * (240.0 * blend_c)
+			var dy := atan2(-(aim_cx - pos.x), -(aim_cz - pos.z))
 			var turn_c := AviationKinematics.compute_jet_turn_step(_cur_yaw, dy, _cur_roll, _speed_mps, INTERCEPT_MAX_BANK_RAD, 2.8, dt)
 			_cur_yaw = turn_c.x
 			_cur_roll = turn_c.y
-			_integrate_air_motion(pos, cover_slot.y, _compute_safe_min_alt(pos, 260.0), 32.0, dt)
+			_integrate_air_motion(pos, cover_slot.y, cover_floor, 32.0, dt)
 			return
 
 		var has_tgt := _squadron != null and _squadron._resolve_intercept_target_into_scratch(pos, _target_track_id, _mission_type)
@@ -2470,7 +2531,7 @@ class Su30JetController extends Node3D:
 			if dist_3d < 420.0:
 				desired_spd = clampf(t_vel.length() + 18.0, 88.0, 130.0)
 		elif t_dom == "AIR":
-			# BOGEY-AIR / EX-AIR: Lead pursuit down to target_alt + 22m (only descending outside island R>1650m or Z<-760m)
+			# BOGEY-AIR / EX-AIR: Lead pursuit down to target_alt + 22m (descending cleanly outside island R>750m)
 			aim_pt = AviationKinematics.compute_lead_pursuit_point(pos, t_pos, t_vel, _speed_mps, 4.5)
 			min_safe_alt = _compute_safe_min_alt(pos, 140.0)
 			target_alt = maxf(t_pos.y + 22.0, min_safe_alt)
@@ -2508,17 +2569,19 @@ class Su30JetController extends Node3D:
 
 		# Engagement / Escort Resolution Envelope
 		var engage_range := 260.0
-		if lethal_ok and t_dom != "AIR":
-			engage_range = 520.0 # Kh-31A standoff launch envelope
+		if lethal_ok:
+			engage_range = 650.0 if t_dom == "AIR" else 520.0 # R-77 BVR / Kh-31A standoff launch envelope
 		var in_range := (dist_3d <= engage_range) if t_dom == "AIR" else (horiz_dist <= engage_range)
 		if in_range:
 			if t_type == "CIVIL-UNID":
 				_civil_escort_timer += dt
 				if _civil_escort_timer >= 0.85 or dist_3d <= 165.0:
 					_civil_escort_timer = 0.0
+					var c4isr_resolved_civ := false
 					if _squadron._c4isr != null and is_instance_valid(_squadron._c4isr) and _squadron._c4isr.has_method("resolve_track_by_aircraft_escort"):
-						_squadron._c4isr.call("resolve_track_by_aircraft_escort", tid, callsign)
-					_squadron.radio_announced.emit("[SU-30MK2 %s] Đã bay áp sát xác minh bằng mắt thường %s -> IFF DÂN SỰ AN TOÀN! Mở hành lang không lưu." % [tail_num, t_cs])
+						c4isr_resolved_civ = bool(_squadron._c4isr.call("resolve_track_by_aircraft_escort", tid, callsign))
+					if not c4isr_resolved_civ:
+						_squadron.radio_announced.emit("[SU-30MK2 %s] Đã bay áp sát xác minh bằng mắt thường %s -> IFF DÂN SỰ AN TOÀN! Mở hành lang không lưu." % [tail_num, t_cs])
 					_target_track_id = ""
 					_deterrence_timer = 5.5
 					_set_phase(Phase.DETERRENCE_FLYBY)
@@ -2544,9 +2607,11 @@ class Su30JetController extends Node3D:
 				)
 				_squadron.radio_announced.emit("[SU-30MK2 %s] Khai hỏa %s vào mục tiêu %s!" % [tail_num, wpn, t_cs])
 			else:
+				var c4isr_resolved_esc := false
 				if _squadron._c4isr != null and is_instance_valid(_squadron._c4isr) and _squadron._c4isr.has_method("resolve_track_by_aircraft_escort"):
-					_squadron._c4isr.call("resolve_track_by_aircraft_escort", tid, escort_lbl)
-				_squadron.radio_announced.emit("[SU-30MK2 %s] Phóng pháo sáng răn đe & hộ tống xua đuổi %s rời khỏi vùng trời/biển Trường Sa!" % [tail_num, t_cs])
+					c4isr_resolved_esc = bool(_squadron._c4isr.call("resolve_track_by_aircraft_escort", tid, escort_lbl))
+				if not c4isr_resolved_esc:
+					_squadron.radio_announced.emit("[SU-30MK2 %s] Phóng pháo sáng răn đe & hộ tống xua đuổi %s rời khỏi vùng trời/biển Trường Sa!" % [tail_num, t_cs])
 
 			_target_track_id = ""
 			_deterrence_timer = 6.5
@@ -2631,10 +2696,11 @@ class Su30JetController extends Node3D:
 			_integrate_air_motion(pos, safe_alt, 95.0, 18.0, dt)
 			return
 
-		# Sub-stage 1: Committed PAPI-4 3.60 deg Final Approach -> Exponential Flare -> Touchdown X = -122m
+		# Sub-stage 1: Committed PAPI-4 3.60 deg Final Approach -> Exponential Flare -> Touchdown inside Aiming Bars [-132..-108m]
 		_throttle = 0.54
 		var rem_x := TOUCHDOWN_AIM_X - pos.x
-		var h_agl := maxf(pos.y - RWY_Y, 0.0)
+		var contact_y := RWY_Y + 1.65 * sin(maxf(_cur_pitch, 0.0))
+		var h_agl := maxf(pos.y - contact_y, 0.0)
 		var in_flare := (h_agl <= FLARE_START_AGL_M and pos.x >= -340.0)
 
 		var app_t := clampf((pos.x - (-1800.0)) / (TOUCHDOWN_AIM_X - (-1800.0)), 0.0, 1.0)
@@ -2659,12 +2725,12 @@ class Su30JetController extends Node3D:
 			_cur_yaw = turn_f.x
 			_cur_roll = turn_f.y
 
-		var glide_y := RWY_Y + maxf(rem_x, 0.0) * GLIDE_SLOPE_TAN
+		var glide_y := contact_y + maxf(rem_x, 0.0) * GLIDE_SLOPE_TAN
 		var vy_glide := -_speed_mps * GLIDE_SLOPE_TAN
 		var vy_cmd := clampf(vy_glide + (glide_y - pos.y) * 0.48, -6.5, 0.5)
 		if in_flare:
 			var flare_u2 := clampf(1.0 - (h_agl / FLARE_START_AGL_M), 0.0, 1.0)
-			var vy_exp := -clampf(h_agl * 0.58 + 0.48, 0.48, 3.8)
+			var vy_exp := -clampf(h_agl * 0.92 + 0.85, 0.85, 4.5)
 			vy_cmd = maxf(vy_cmd, vy_exp)
 			var flare_pitch := lerpf(deg_to_rad(3.0), deg_to_rad(9.0), flare_u2 * flare_u2 * (3.0 - 2.0 * flare_u2))
 			_cur_pitch = lerpf(_cur_pitch, flare_pitch, clampf(dt * 4.0, 0.0, 1.0))
@@ -2672,14 +2738,15 @@ class Su30JetController extends Node3D:
 			var app_pitch := deg_to_rad(3.0) + clampf((glide_y - pos.y) * 0.004, -deg_to_rad(2.5), deg_to_rad(3.0))
 			_cur_pitch = lerpf(_cur_pitch, app_pitch, clampf(dt * 2.8, 0.0, 1.0))
 
+		contact_y = RWY_Y + 1.65 * sin(maxf(_cur_pitch, 0.0))
 		var horiz_spd := sqrt(maxf(_speed_mps * _speed_mps - vy_cmd * vy_cmd, 0.0))
 		pos.x += -sin(_cur_yaw) * horiz_spd * dt
 		pos.z += -cos(_cur_yaw) * horiz_spd * dt
-		pos.y = maxf(pos.y + vy_cmd * dt, RWY_Y)
+		pos.y = maxf(pos.y + vy_cmd * dt, contact_y)
 		_aircraft_root.position = pos
 
-		if pos.y <= RWY_Y + 0.02 and pos.x >= -170.0:
-			pos.y = RWY_Y
+		if pos.y <= contact_y + 0.02 and pos.x >= -170.0:
+			pos.y = contact_y
 			_aircraft_root.position = pos
 			_set_phase(Phase.ROLLOUT_DRAG_CHUTE)
 
@@ -2730,6 +2797,51 @@ class Su30JetController extends Node3D:
 					_wp_idx = 0
 			return
 
+		# Sub-stage 4: Safety overrun brake-to-stop on RWY 27 & backtrack cleanly West to (60.0, -326.0)
+		if _sub_stage == 4:
+			_throttle = 0.36
+			_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 6.0, 0.0, 1.0))
+			if _pivot_stage == 0:
+				_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 4.5, 0.0, 1.0))
+				_speed_mps = move_toward(_speed_mps, 0.0, 10.5 * dt)
+				var chute_over := 1.0 if _speed_mps > CHUTE_JETTISON_SPEED_MPS else 0.0
+				_chute_deploy_t = move_toward(_chute_deploy_t, chute_over, dt * 4.5)
+				pos.x = minf(pos.x - sin(_cur_yaw) * _speed_mps * dt, 162.0)
+				pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 3.0, 0.0, 1.0))
+				pos.y = RWY_Y + 1.65 * sin(maxf(_cur_pitch, 0.0))
+				_aircraft_root.position = pos
+				if _speed_mps <= 0.35:
+					_speed_mps = 0.0
+					_chute_deploy_t = 0.0
+					_pivot_stage = 1
+					_pivot_phi = 0.0
+					_pivot_start_pos = pos
+				return
+			if _pivot_stage == 1:
+				_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+				_pivot_phi = minf(_pivot_phi + TAXI_TURN_RATE_RAD_S * 1.15 * dt, PI)
+				_cur_yaw = wrapf(-PI * 0.5 + _pivot_phi, -PI, PI)
+				var ox := _pivot_start_pos.x + RWY_PIVOT_RADIUS_M * sin(_pivot_phi)
+				var oz := _pivot_start_pos.z - RWY_PIVOT_RADIUS_M * (1.0 - cos(_pivot_phi))
+				_speed_mps = RWY_PIVOT_RADIUS_M * TAXI_TURN_RATE_RAD_S * 1.15
+				_aircraft_root.position = Vector3(ox, RWY_Y, oz)
+				if _pivot_phi >= PI - 0.002:
+					_pivot_stage = 2
+				return
+			var w_err4 := angle_difference(_cur_yaw, PI * 0.5)
+			_cur_yaw = wrapf(_cur_yaw + clampf(w_err4, -TAXI_TURN_RATE_RAD_S * dt, TAXI_TURN_RATE_RAD_S * dt), -PI, PI)
+			var rem_back := maxf(pos.x - RWY_EXIT_X, 0.0)
+			_speed_mps = move_toward(_speed_mps, clampf(rem_back * 0.5, 2.5, 7.5), 4.5 * dt)
+			pos.x += -sin(_cur_yaw) * _speed_mps * dt
+			pos.z = lerpf(pos.z, RWY_Z, clampf(dt * 3.0, 0.0, 1.0))
+			pos.y = RWY_Y
+			_aircraft_root.position = pos
+			if pos.x <= RWY_EXIT_X + 3.0:
+				_chute_deploy_t = 0.0
+				_sub_stage = 1
+				_wp_idx = 0
+			return
+
 		# Sub-stage 0: Touchdown derotation (1.4s) + Twin PTK-10MK Drag Chutes braking along RWY 09 to X = +60.0 (0 backtrack!)
 		if _sub_stage == 0:
 			_throttle = move_toward(_throttle, 0.30, dt * 0.5)
@@ -2737,16 +2849,14 @@ class Su30JetController extends Node3D:
 			var derot_s := derot_u * derot_u * (3.0 - 2.0 * derot_u)
 			_cur_pitch = lerpf(_touchdown_pitch_rad, 0.0, derot_s)
 
-			var rem := maxf(RWY_EXIT_X - pos.x, 0.0)
-			var req_decel := ROLLOUT_BRAKE_DECEL_MPS2
-			if rem > 4.0 and _speed_mps > 6.5:
-				req_decel = clampf((_speed_mps * _speed_mps - 36.0) / (2.0 * rem), ROLLOUT_BRAKE_DECEL_MPS2, 6.2)
-			var desired_spd := clampf(sqrt(maxf(2.0 * ROLLOUT_BRAKE_DECEL_MPS2 * rem, 0.0)), 4.5, TOUCHDOWN_SPEED_MPS)
-			_speed_mps = move_toward(_speed_mps, desired_spd, req_decel * dt)
+			var rem_x := maxf(RWY_EXIT_X - pos.x, 0.0)
+			var decel := clampf((_speed_mps * _speed_mps - 36.0) / maxf(2.0 * rem_x, 8.0), 4.2, 10.5)
+			var desired_spd := 6.0 if rem_x <= 240.0 else clampf(sqrt(maxf(2.0 * 4.5 * rem_x, 0.0)), 6.0, TOUCHDOWN_SPEED_MPS)
+			_speed_mps = move_toward(_speed_mps, desired_spd, decel * dt)
 
-			# Deploy twin drag chutes >= 18 m/s, jettison/hide cleanly < 18 m/s
-			var chute_want := 1.0 if _speed_mps >= CHUTE_JETTISON_SPEED_MPS else 0.0
-			_chute_deploy_t = move_toward(_chute_deploy_t, chute_want, dt * (3.2 if chute_want > 0.5 else 5.0))
+			# Deploy twin drag chutes > 18 m/s, jettison/hide naturally <= 18 m/s
+			var chute_want := 1.0 if _speed_mps > CHUTE_JETTISON_SPEED_MPS else 0.0
+			_chute_deploy_t = move_toward(_chute_deploy_t, chute_want, dt * (3.2 if chute_want > 0.5 else 4.2))
 
 			var z_err := RWY_Z - pos.z
 			var steer_yaw := wrapf(-PI * 0.5 + clampf(atan2(-28.0, -z_err) + PI * 0.5, -0.18, 0.18), -PI, PI)
@@ -2756,13 +2866,17 @@ class Su30JetController extends Node3D:
 
 			pos.x += -sin(_cur_yaw) * _speed_mps * dt
 			pos.z += -cos(_cur_yaw) * _speed_mps * dt
-			pos.y = RWY_Y
+			pos.y = RWY_Y + 1.65 * sin(maxf(_cur_pitch, 0.0))
 			_aircraft_root.position = pos
 
-			if pos.x >= RWY_EXIT_X - 3.5:
+			if pos.x >= RWY_EXIT_X - 4.0 and pos.x <= RWY_EXIT_X + 2.0 and _speed_mps <= 13.5:
 				_chute_deploy_t = 0.0
 				_sub_stage = 1
 				_wp_idx = 0
+			elif pos.x > RWY_EXIT_X + 2.0:
+				_sub_stage = 4
+				_pivot_stage = 0
+				_pivot_phi = 0.0
 			return
 
 		# Sub-stage 1: Direct Left Turn North onto X = +60.0 QRA Connecting Taxiway (0 backtrack!)
@@ -2771,14 +2885,29 @@ class Su30JetController extends Node3D:
 			_chute_deploy_t = 0.0
 			_cur_pitch = lerpf(_cur_pitch, 0.0, clampf(dt * 5.0, 0.0, 1.0))
 			_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 5.0, 0.0, 1.0))
+			_speed_mps = minf(_speed_mps, 7.8)
+			var max_in_spd := minf(TAXI_MAX_SPEED_MPS, 7.8)
+			var partner_in := _squadron._get_partner_jet(jet_index) if _squadron != null else null
+			if partner_in != null and not partner_in.is_airborne() and partner_in._phase != Phase.PARKED_QRA and partner_in._phase != Phase.REFUEL_REARM:
+				var to_pin := partner_in.get_aircraft_world_pos() - _aircraft_root.position
+				var sep_in := to_pin.length()
+				if sep_in < 34.0:
+					var my_fwd_x := -sin(_cur_yaw)
+					var my_fwd_z := -cos(_cur_yaw)
+					if (to_pin.x * my_fwd_x + to_pin.z * my_fwd_z) > 0.0:
+						max_in_spd = clampf((sep_in - 24.0) * 0.65, 0.0, max_in_spd)
 			var in_pts := TAXI_IN_F1_PTS if jet_index == 0 else TAXI_IN_F2_PTS
-			if _follow_ground_waypoints(in_pts, TAXI_MAX_SPEED_MPS, TAXI_TURN_RATE_RAD_S * 1.15, dt, 1.3):
+			if _follow_ground_waypoints(in_pts, max_in_spd, TAXI_TURN_RATE_RAD_S * 1.15, dt, 1.3):
 				_sub_stage = 2
 				_pivot_stage = 0
 				_pivot_phi = 0.0
 				_pivot_start_pos = _aircraft_root.position
 				_pivot_start_yaw = _cur_yaw
 				_pivot_dir = 1.0 if jet_index == 0 else -1.0
+
+			# Hard northern seawall boundary guard: NEVER cross off QRA apron into North ocean!
+			if _aircraft_root.position.z < -389.5:
+				_aircraft_root.position.z = -389.5
 
 			# IMMEDIATELY disable PAPI-4 and release Runway 09/27 lock once Z <= -338.0!
 			if _aircraft_root.position.z <= QRA_RWY_CLEAR_Z:
@@ -2804,8 +2933,9 @@ class Su30JetController extends Node3D:
 			_cur_yaw = wrapf(_cur_yaw + turn_s * minf(absf(ang_rem), step_a), -PI, PI)
 			_pivot_phi = minf(_pivot_phi + step_a, PI)
 			var swing := sin(_pivot_phi) * BAY_PIVOT_RADIUS_M
-			var px := parked_pos.x + (swing * 0.65 if jet_index == 0 else -swing * 0.65)
-			var pz := lerpf(_pivot_start_pos.z, parked_pos.z, clampf(_pivot_phi / PI, 0.0, 1.0)) + swing * 0.45
+			var u_piv := clampf(_pivot_phi / PI, 0.0, 1.0)
+			var px := lerpf(_pivot_start_pos.x, parked_pos.x, u_piv) + (swing * 0.65 if jet_index == 0 else -swing * 0.65)
+			var pz := lerpf(_pivot_start_pos.z, parked_pos.z, u_piv) + swing * 0.45
 			_aircraft_root.position = Vector3(px, APRON_Y, pz)
 			_speed_mps = BAY_PIVOT_RADIUS_M * TAXI_TURN_RATE_RAD_S
 			return
@@ -2848,13 +2978,14 @@ class Su30JetController extends Node3D:
 
 	func _compute_safe_min_alt(pos: Vector3, offshore_floor: float) -> float:
 		var d_isl := Vector2(pos.x - ISLAND_CENTER_XZ.x, pos.z - ISLAND_CENTER_XZ.y).length()
-		if d_isl <= 1650.0 and pos.z >= -760.0:
+		if d_isl <= 750.0:
 			return CAP_MIN_SAFE_ALT_Y
 		return offshore_floor
 
 
 	func _integrate_air_motion(pos: Vector3, target_alt: float, min_alt: float, max_climb: float, dt: float) -> void:
-		var alt_err := target_alt - pos.y
+		var eff_target_alt := maxf(target_alt, min_alt)
+		var alt_err := eff_target_alt - pos.y
 		var desired_vy := clampf(alt_err * 0.28, -max_climb * 0.75, max_climb)
 		var desired_pitch := clampf(asin(clampf(desired_vy / maxf(_speed_mps, 32.0), -0.30, 0.34)), deg_to_rad(-16.0), deg_to_rad(19.0))
 		_cur_pitch = lerpf(_cur_pitch, desired_pitch, clampf(dt * 3.0, 0.0, 1.0))
@@ -2862,7 +2993,8 @@ class Su30JetController extends Node3D:
 		var h_spd := sqrt(maxf(_speed_mps * _speed_mps - vy_act * vy_act, 0.0))
 		pos.x += -sin(_cur_yaw) * h_spd * dt
 		pos.z += -cos(_cur_yaw) * h_spd * dt
-		pos.y = clampf(pos.y + vy_act * dt, min_alt, 900.0)
+		var hard_floor := min_alt if pos.y >= min_alt else maxf(pos.y - 0.5, 22.0)
+		pos.y = clampf(pos.y + vy_act * dt, hard_floor, 900.0)
 		_aircraft_root.position = pos
 
 
@@ -2882,7 +3014,15 @@ class Su30JetController extends Node3D:
 		var dz := target.z - pos.z
 		var dist := sqrt(dx * dx + dz * dz)
 		var pass_r := end_pass_r if _wp_idx == count - 1 else 2.2
-		if dist <= pass_r:
+		var passed_abeam := false
+		if _wp_idx > 0 and _wp_idx < count - 1 and dist <= 4.2:
+			var prev_pt := pts[_wp_idx - 1]
+			var seg_x := target.x - prev_pt.x
+			var seg_z := target.z - prev_pt.z
+			if (seg_x * seg_x + seg_z * seg_z) > 1.0:
+				if ((pos.x - target.x) * seg_x + (pos.z - target.z) * seg_z) >= 0.0:
+					passed_abeam = true
+		if dist <= pass_r or passed_abeam:
 			_wp_idx += 1
 			if _wp_idx >= count:
 				return true
@@ -2908,7 +3048,8 @@ class Su30JetController extends Node3D:
 		var target_spd := leg_spd * corner_scale
 		if _wp_idx == count - 1 and dist < 12.0:
 			target_spd = minf(target_spd, maxf(dist * 0.5, 1.1))
-		_speed_mps = move_toward(_speed_mps, target_spd, 5.2 * dt)
+		var spd_rate := 8.5 if target_spd < _speed_mps else 5.2
+		_speed_mps = move_toward(_speed_mps, target_spd, spd_rate * dt)
 
 		pos.x += -sin(_cur_yaw) * _speed_mps * dt
 		pos.z += -cos(_cur_yaw) * _speed_mps * dt
@@ -2954,36 +3095,42 @@ class Su30JetController extends Node3D:
 			if show_g:
 				var sg := _gear_deploy_t * _gear_deploy_t * (3.0 - 2.0 * _gear_deploy_t)
 				_gear_root.scale = Vector3(1.0, lerpf(0.18, 1.0, sg), 1.0)
-				_gear_root.position.y = lerpf(1.10, 0.0, sg)
+				_gear_root.position.y = lerpf(1.65, 0.0, sg)
 
 		# 3. Differential all-moving tailerons & TVC thrust-vectoring nozzles
+		# Right-handed Godot (-Z forward, +X right): -rotation.x raises trailing edge (+Z).
+		# +pitch_cmd (nose up) -> both TE UP (-rot.x) & TVC exhaust UP (-rot.x).
+		# +roll_cmd (left wing down) -> left TE UP (-rot.x), right TE DOWN (+rot.x).
 		var pitch_cmd := clampf(_cur_pitch * 0.9 + (_cur_pitch - _prev_pitch) * 14.0, -0.45, 0.45)
 		var roll_cmd := clampf((_cur_roll - _prev_roll) * 12.0 + _cur_roll * 0.20, -0.40, 0.40)
 		if _taileron_left != null:
-			_taileron_left.rotation.x = clampf(-pitch_cmd * 0.55 + roll_cmd * 0.42, -0.38, 0.38)
+			_taileron_left.rotation.x = clampf(-pitch_cmd * 0.55 - roll_cmd * 0.42, -0.38, 0.38)
 		if _taileron_right != null:
-			_taileron_right.rotation.x = clampf(-pitch_cmd * 0.55 - roll_cmd * 0.42, -0.38, 0.38)
+			_taileron_right.rotation.x = clampf(-pitch_cmd * 0.55 + roll_cmd * 0.42, -0.38, 0.38)
 
 		_ab_blend = move_toward(_ab_blend, 1.0 if _afterburner_on else 0.0, dt * 4.5)
 		var iris := lerpf(0.96, 1.12, _ab_blend)
-		var tvc_pitch := clampf(pitch_cmd * 0.28, -0.22, 0.22)
+		var tvc_pitch := clampf(-pitch_cmd * 0.28, -0.22, 0.22)
+		var merged_nozzles := (_nozzle_right == null or _nozzle_right == _nozzle_left)
 		if _nozzle_left != null:
 			_nozzle_left.rotation.x = tvc_pitch
-			_nozzle_left.scale = Vector3(iris, iris, 1.0)
-		if _nozzle_right != null:
+			_nozzle_left.scale = Vector3(1.0, iris, 1.0) if merged_nozzles else Vector3(iris, iris, 1.0)
+		if not merged_nozzles and _nozzle_right != null:
 			_nozzle_right.rotation.x = tvc_pitch
 			_nozzle_right.scale = Vector3(iris, iris, 1.0)
 
-		# 4. Twin afterburner plumes (emissive additive, 0 lights)
+		# 4. Twin afterburner plumes (emissive additive, 0 lights, synced to TVC nozzle pitch)
 		if _afterburner_root != null:
 			var show_ab := _ab_blend > 0.05
 			if _afterburner_root.visible != show_ab:
 				_afterburner_root.visible = show_ab
 			if show_ab:
 				var flick := 0.92 + 0.16 * absf(sin(_anim_t * 37.0 + float(jet_index) * 1.7))
+				_afterburner_root.position = Vector3(0.0, 1.94 - 1.01 * sin(tvc_pitch), 6.85 + 1.01 * cos(tvc_pitch))
+				_afterburner_root.rotation.x = tvc_pitch
 				_afterburner_root.scale = Vector3(1.0, 1.0, _ab_blend * flick)
 
-		# 5. Twin PTK-10MK drag chutes
+		# 5. Twin PTK-10MK drag chutes (counter-pitched horizontal aft of tail stinger -> never clips runway!)
 		if _drag_chute_root != null:
 			var show_ch := _chute_deploy_t > 0.03
 			if _drag_chute_root.visible != show_ch:
@@ -2992,7 +3139,7 @@ class Su30JetController extends Node3D:
 				var sc := lerpf(0.22, 1.0, _chute_deploy_t)
 				_drag_chute_root.scale = Vector3(sc, sc, sc)
 				_drag_chute_root.rotation.y = sin(_anim_t * 11.5) * 0.05
-				_drag_chute_root.rotation.x = cos(_anim_t * 8.2) * 0.04
+				_drag_chute_root.rotation.x = -_cur_pitch
 
 
 	func _update_lights_and_audio(dt: float) -> void:
@@ -3091,7 +3238,7 @@ class Su30JetController extends Node3D:
 			_aircraft_root.add_child(_turbine_audio)
 		else:
 			add_child(_turbine_audio)
-		if not _is_headless and jet_wav != null:
+		if jet_wav != null:
 			_turbine_audio.stream = jet_wav
 
 
@@ -3161,7 +3308,7 @@ class Su30JetController extends Node3D:
 
 		var afterburner_root := Node3D.new()
 		afterburner_root.name = "AfterburnerRoot"
-		afterburner_root.position = Vector3(0.0, 2.0, 10.0)
+		afterburner_root.position = Vector3(0.0, 1.94, 7.86)
 		afterburner_root.visible = false
 		root.add_child(afterburner_root)
 

@@ -1,14 +1,14 @@
 extends Node
 
-## Wave 6 / V8.4.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v8)
+## Wave 6 / V8.8.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v9)
 ## Saves and restores complete island world state at `user://truongsa_save.json`:
 ## - Clock, Day, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
 ## - Player exterior position & yaw (safe even if saved indoors or on Oil Rig DAI HUNG-TS!)
 ## - CommanderJeep UAZ-469 & KamAZ-65224 position & yaw
 ## - Fleet & Vessels: SSN-189, CQ-01, HQ-561, CSB-8002, HQ-179, EC-225 Pad (0/1/2), PSV Truong Sa-09
 ## - OilGasManager offshore oil & gas state (6 wells, FSO cargo, energy fund, ESD/blowout, exports)
-## - IslandCommandManager garrison orders & civic tasks
-## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, Nhật Ký Thủ Trưởng)
+## - IslandCommandManager garrison orders, civic tasks, approvals, personnel & PatrolMissionManager air-sea patrol missions
+## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, 37-entry Nhật Ký Thủ Trưởng)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
 
 signal save_completed(ok: bool, reason: String)
@@ -17,7 +17,7 @@ signal load_completed(ok: bool)
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_TMP_PATH: String = "user://truongsa_save.json.tmp"
 const SAVE_BAK_PATH: String = "user://truongsa_save.json.bak"
-const SAVE_SCHEMA_VERSION: int = 8
+const SAVE_SCHEMA_VERSION: int = 9
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -166,6 +166,11 @@ func _cleanup_active_exercise_and_fleet() -> void:
 	if fcm != null and is_instance_valid(fcm) and fcm.has_method("reset_fleet_commands"):
 		fcm.call("reset_fleet_commands")
 
+	if tree != null:
+		var su_sq := tree.get_first_node_in_group("su30_squadron")
+		if su_sq != null and is_instance_valid(su_sq) and su_sq.has_method("reset_for_new_game"):
+			su_sq.call("reset_for_new_game")
+
 
 func get_last_loaded_active_vehicle() -> String:
 	return last_loaded_active_vehicle
@@ -224,7 +229,7 @@ func get_save_summary() -> String:
 		var dids: Variant = (life_v as Dictionary).get("unlocked_diary_ids")
 		if dids is Array:
 			diary_cnt = (dids as Array).size()
-	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 35
+	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 37
 	return "Ngày %d · %02d:%02d · Uy tín %d · Quân dân %d · %d/%d Nhật ký" % [day, hh, mm, p, m, diary_cnt, diary_total]
 
 
@@ -486,6 +491,18 @@ func save_game(reason: String = "manual") -> bool:
 			"civic_dismissed": cmd_dismissed,
 		}
 
+	var patrol_missions_dict: Dictionary = {}
+	if cmd_mgr_dict.get("patrol_missions") is Dictionary:
+		patrol_missions_dict = cmd_mgr_dict["patrol_missions"] as Dictionary
+	else:
+		var pm_tree := get_tree()
+		if pm_tree != null:
+			var pm_node := pm_tree.get_first_node_in_group("patrol_mission_manager")
+			if pm_node != null and is_instance_valid(pm_node) and pm_node.has_method("serialize_state"):
+				var pm_ser_v: Variant = pm_node.call("serialize_state")
+				if pm_ser_v is Dictionary:
+					patrol_missions_dict = pm_ser_v as Dictionary
+
 	var data := {
 		"version": SAVE_SCHEMA_VERSION,
 		"saved_at_unix": Time.get_unix_time_from_system(),
@@ -534,6 +551,7 @@ func save_game(reason: String = "manual") -> bool:
 		"vessels": vessels_dict,
 		"oil_gas": OilGasManager.serialize_state() if (OilGasManager != null and OilGasManager.has_method("serialize_state")) else {},
 		"command_mgr": cmd_mgr_dict,
+		"patrol_missions": patrol_missions_dict,
 		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
 	}
 
@@ -1036,11 +1054,17 @@ func load_game() -> bool:
 	if is_instance_valid(_living_ai) and _living_ai.has_method("reset_for_session"):
 		_living_ai.call("reset_for_session")
 
-	# 5. IslandCommandManager (restore garrison order, civic tasks, logistics routes & 2-tier approval queue!)
+	# 5. IslandCommandManager (restore garrison order, civic tasks, logistics routes, approvals, personnel & v9 patrol missions!)
 	var cm_v: Variant = d.get("command_mgr")
+	var top_pm_v: Variant = d.get("patrol_missions")
+	var patrol_restored_via_cmd := false
 	if IslandCommandManager != null:
 		if IslandCommandManager.has_method("deserialize_state"):
-			IslandCommandManager.call("deserialize_state", cm_v as Dictionary if cm_v is Dictionary else {})
+			var cm_payload: Dictionary = (cm_v as Dictionary).duplicate(false) if cm_v is Dictionary else {}
+			if not cm_payload.has("patrol_missions") and top_pm_v is Dictionary and not (top_pm_v as Dictionary).is_empty():
+				cm_payload["patrol_missions"] = top_pm_v as Dictionary
+			IslandCommandManager.call("deserialize_state", cm_payload)
+			patrol_restored_via_cmd = true
 		elif cm_v is Dictionary:
 			var cm := cm_v as Dictionary
 			var done_arr: Array = cm.get("civic_done", [])
@@ -1110,6 +1134,21 @@ func load_game() -> bool:
 		if psv_data.is_empty():
 			psv_data = {"state": "BERT_PORT"}
 		psv_load.call("import_save_dict", psv_data)
+
+	if not patrol_restored_via_cmd:
+		var pm_load_tree := get_tree()
+		if pm_load_tree != null:
+			var pm_load_node := pm_load_tree.get_first_node_in_group("patrol_mission_manager")
+			if pm_load_node != null and is_instance_valid(pm_load_node):
+				var fallback_pm_data: Dictionary = {}
+				if top_pm_v is Dictionary and not (top_pm_v as Dictionary).is_empty():
+					fallback_pm_data = top_pm_v as Dictionary
+				elif cm_v is Dictionary and (cm_v as Dictionary).get("patrol_missions") is Dictionary:
+					fallback_pm_data = (cm_v as Dictionary)["patrol_missions"] as Dictionary
+				if not fallback_pm_data.is_empty() and pm_load_node.has_method("deserialize_state"):
+					pm_load_node.call("deserialize_state", fallback_pm_data)
+				elif pm_load_node.has_method("reset_for_new_game"):
+					pm_load_node.call("reset_for_new_game")
 
 	_gameplay_started = true
 	load_completed.emit(true)

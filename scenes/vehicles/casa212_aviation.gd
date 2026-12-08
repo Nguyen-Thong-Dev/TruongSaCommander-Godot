@@ -46,6 +46,8 @@ const TAXI_MAX_SPEED_MPS: float = 6.5
 const TAXI_TURN_RATE_RAD_S: float = 0.48
 const RWY_TURN_START_X: float = -152.0
 const RWY_TURN_RADIUS_M: float = 1.0 # Differential-brake pivot arc: center stays Z[-327..-325], wingtips clear -339.2 & -312.8!
+const COCKPIT_EYE_LOCAL := Vector3(0.0, 2.95, -7.55)
+const TAIL_CAM_LOCAL := Vector3(0.0, 6.5, 22.0)
 
 ## Pre-allocated taxi routes (zero alloc at runtime)
 ## Back-taxi gently offsets 1.0m North to (-152, -327) then executes smooth R=1.0m 180-deg left pivot -> Z in [-327..-325]!
@@ -259,8 +261,38 @@ func get_aircraft_world_pos() -> Vector3:
 	return _aircraft_root.global_position if _aircraft_root != null else global_position
 
 
+func get_aircraft_yaw() -> float:
+	return _cur_yaw
+
+
 func get_airspeed_knots() -> float:
 	return _speed * 1.94384
+
+
+func get_observer_camera_transform(mode: String = "tail") -> Transform3D:
+	if _aircraft_root == null:
+		return Transform3D.IDENTITY
+	var xf := _aircraft_root.global_transform
+	var basis_ortho := xf.basis.orthonormalized()
+	var origin := xf.origin
+	if mode == "cockpit":
+		var cam_pos := origin + basis_ortho * COCKPIT_EYE_LOCAL
+		var target := origin + basis_ortho * (COCKPIT_EYE_LOCAL + Vector3(0.0, -1.0, -65.0))
+		var up_v := Vector3.UP.lerp(basis_ortho.y, 0.35).normalized()
+		if up_v.length_squared() < 0.001:
+			up_v = Vector3.UP
+		var look_dir := (target - cam_pos).normalized()
+		if look_dir.length_squared() < 0.0001:
+			look_dir = Vector3.FORWARD
+		return Transform3D(Basis.looking_at(look_dir, up_v), cam_pos)
+
+	var tail_pos := origin + basis_ortho * TAIL_CAM_LOCAL
+	tail_pos.y = maxf(tail_pos.y, 4.5)
+	var focus_pt := origin + basis_ortho * Vector3(0.0, 2.6, -1.5)
+	var chase_dir := (focus_pt - tail_pos).normalized()
+	if chase_dir.length_squared() < 0.0001:
+		chase_dir = Vector3.FORWARD
+	return Transform3D(Basis.looking_at(chase_dir, Vector3.UP), tail_pos)
 
 
 func _is_cinematic_playing() -> bool:

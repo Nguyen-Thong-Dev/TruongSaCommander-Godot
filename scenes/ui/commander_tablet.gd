@@ -1,13 +1,13 @@
 extends CanvasLayer
 class_name CommanderTablet
 
-## Wave 4 v8.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Full Apps in 1):
+## v8.8.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Full Apps in 1):
 ## - Tab 1 (0): Bản Đồ & GPS Hạm Đội (2-finger pinch zoom & pan, live fleet/island/KamAZ-65224/open-ocean map, multi-waypoint routes, Live-Fire overlay, Pin GPS & Fast Travel)
 ## - Tab 2 (1): Chỉ Huy Đảo & Hạm Đội (5 Garrison Orders + Logistics Warehouse & KamAZ-65224 Dispatch + Fleet Command Formation/ROE/Kilo Depth/Quick-Board + Autonomous Fleet/Aviation Missions)
 ## - Tab 3 (2): Dân Vận & Đời Sống (Living island civic requests, optional Pin GPS / Dismiss)
 ## - Tab 4 (3): Hồ Sơ Thủ Trưởng Quốc Thông & Nhật Ký (Commander stats, live 4-person Family Tracker, resources, 7 Wonders, user://photos/ Album, Diary, Save/Load)
 ## - Tab 5 (4): Cài Đặt (Graphics Mượt/Cao/Tối Đa, Touch Sensitivity, Audio Volume, Time Speed 1x-10x)
-## - Tab 6 (5): Tập Trận (Live-Fire Exercise Designer: 4 Scenarios, Target Steppers, 8 Forces, Live BDA Scoreboard, Exercise Camera)
+## - Tab 6 (5): Tập Trận (Live-Fire Exercise Designer: 4 Scenarios, Target Steppers, 9 Forces, Live BDA Scoreboard, Exercise Camera)
 ## - Tab 7 (6): Phê Duyệt (`TAB_APPROVALS = 6`: 2-Tier Official Dossiers, Live Urgent Alerts, Category Filters, 1-tap Approve/GPS/Defer)
 
 signal tablet_closed
@@ -138,7 +138,28 @@ const EXERCISE_FORCE_DEFS: Array[Dictionary] = [
 	{"id": "aewc", "label": "AEW&C 8904", "icon": "plane", "tint": Color(0.40, 0.98, 0.78)},
 	{"id": "uav01", "label": "UAV-01", "icon": "uav", "tint": Color(0.48, 0.96, 0.64)},
 	{"id": "ka27pl", "label": "Ka-27PL", "icon": "helicopter", "tint": Color(0.54, 0.94, 1.0)},
+	{"id": "su30mk2", "label": "Su-30MK2 (2)", "icon": "fighter", "tint": Color(0.42, 0.94, 1.0)},
 ]
+
+const PATROL_SECTOR_DEFS: Array[Dictionary] = [
+	{"id": "north_adiz", "label": "Bắc ADIZ", "center": Vector2(0.0, -900.0), "radius": 2200.0, "tint": Color(0.32, 0.88, 1.0)},
+	{"id": "se_dk1", "label": "Đông Nam DK1", "center": Vector2(1150.0, 950.0), "radius": 1400.0, "tint": Color(0.28, 0.94, 0.68)},
+	{"id": "oil_rig", "label": "Đại Hùng-TS", "center": Vector2(220.0, 2250.0), "radius": 1200.0, "tint": Color(1.0, 0.74, 0.26)},
+	{"id": "outer_islands", "label": "Đảo Ngoài Khơi", "center": Vector2(1800.0, -400.0), "radius": 2400.0, "tint": Color(0.52, 0.88, 1.0)},
+	{"id": "archipelago", "label": "Toàn Quần Đảo", "center": Vector2(0.0, -200.0), "radius": 2600.0, "tint": Color(1.0, 0.56, 0.34)},
+]
+
+const PATROL_MISSION_BUTTON_DEFS: Array[Dictionary] = [
+	{"type": "CAP_ADIZ", "label": "Tuần Tra Phòng Không CAP", "icon": "fighter", "tint": Color(0.34, 0.90, 1.0), "style": "cyan"},
+	{"type": "INTERCEPT_QRA", "label": "Đánh Chặn Mục Tiêu QRA", "icon": "warning", "tint": Color(1.0, 0.60, 0.34), "style": "danger"},
+	{"type": "SEA_SOVEREIGNTY", "label": "Tuần Tra Biển (Hải Quân)", "icon": "ship", "tint": Color(0.28, 0.94, 0.72), "style": "emerald"},
+	{"type": "RIG_SECURITY", "label": "Bảo Vệ Giàn Đại Hùng", "icon": "oil_rig", "tint": Color(1.0, 0.76, 0.30), "style": "gold"},
+	{"type": "RECON_ISR", "label": "Trinh Sát Radar / UAV", "icon": "radar", "tint": Color(0.46, 0.96, 0.84), "style": "active"},
+	{"type": "JOINT_AIR_SEA", "label": "Hiệp Đồng Không - Hải Quân", "icon": "patrol", "tint": Color(1.0, 0.88, 0.36), "style": "gold"},
+]
+
+const SU30_LOADOUT_TEXT: String = "2xKh-31A · 2xR-77 · 2xR-27 · 2xR-73"
+const QRA_LOT_FOCUS_XZ := Vector2(60.0, -374.0)
 
 const MAP_POIS: Array[Dictionary] = [
 	{"id": "home", "icon": "home", "name": "Nhà Gia Đình Thủ Trưởng Quốc Thông", "pos": Vector3(110.2, 2.62, -125.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
@@ -154,6 +175,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "cq", "icon": "boat", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
 	{"id": "heli", "icon": "helicopter", "name": "Sân Đỗ Trực Thăng EC-225", "pos": Vector3(121.0, 2.75, -260.0), "yaw": -0.82, "col": Color(0.98, 0.72, 0.28), "tp": true},
 	{"id": "air_terminal", "icon": "plane", "name": "Nhà Ga Hàng Không Trường Sa", "pos": Vector3(76.0, 2.65, -242.0), "yaw": 0.0, "col": Color(0.36, 0.86, 1.0), "tp": true},
+	{"id": "su30_qra", "icon": "fighter", "name": "Sân Đỗ Tiêm Kích QRA (Su-30MK2)", "pos": Vector3(60.0, 2.585, -374.0), "tp_pos": Vector3(60.0, 2.55, -356.0), "yaw": 0.0, "col": Color(0.36, 0.94, 1.0), "tp": true},
 	{"id": "uav", "icon": "uav", "name": "Tiểu Đoàn UAV", "pos": Vector3(-84.0, 2.65, -261.8), "yaw": 0.0, "col": Color(0.28, 0.96, 0.64), "tp": true},
 	{"id": "brigade", "icon": "soldier", "name": "Căn Cứ Lữ Đoàn HQĐB 147", "pos": Vector3(196.0, 2.65, -214.0), "yaw": 0.0, "col": Color(0.45, 0.85, 0.42), "tp": true},
 	{"id": "bastion_site", "icon": "missile", "name": "Trận Địa Bastion-P", "pos": Vector3(146.0, 2.65, -138.0), "yaw": 0.0, "col": Color(1.0, 0.42, 0.30), "tp": true},
@@ -239,6 +261,7 @@ class ArchipelagoMapCanvas extends Control:
 
 	const MAJOR_REGIONAL_POI_LABELS: Dictionary = {
 		"air_terminal": "Sân Bay",
+		"su30_qra": "QRA Su-30",
 		"plaza": "Quảng Trường",
 		"pier": "Quân Cảng",
 		"mainland_pier": "Cảng Đất Liền",
@@ -262,7 +285,7 @@ class ArchipelagoMapCanvas extends Control:
 
 	const SCALE_BAR_STEPS: PackedFloat32Array = [50.0, 100.0, 250.0, 500.0, 1000.0, 1852.0]
 	const FLEET_BASE_DRAW_IDS: PackedStringArray = ["hq179", "csb8002", "kilo636", "cq01", "hq571", "express", "psv09", "hq377", "hq378", "hq375"]
-	const AIR_DRAW_IDS: PackedStringArray = ["c295m", "c295_aewc", "casa212", "ec225", "dk1_heli", "ka27pl", "sar01", "uav01"]
+	const AIR_DRAW_IDS: PackedStringArray = ["su30_1", "su30_2", "c295m", "c295_aewc", "casa212", "ec225", "dk1_heli", "ka27pl", "sar01", "uav01"]
 
 	const NAVAL_PIER_RECTS: Array[Rect2] = [
 		Rect2(6.0, -108.0, 16.0, 98.0),    # South Causeway [6..22, -108..-10]
@@ -297,6 +320,8 @@ class ArchipelagoMapCanvas extends Control:
 	]
 
 	const RUNWAY_RECT := Rect2(-170.0, -338.0, 340.0, 24.0)     # Runway 09/27 X[-170..170], Z[-338..-314]
+	const QRA_APRON_RECT := Rect2(28.0, -390.5, 62.0, 30.0)     # QRA Lot P-I Apron X[28..90], Z[-390.5..-360.5]
+	const QRA_TAXIWAY_RECT := Rect2(52.0, -360.5, 16.0, 22.5)   # North QRA Taxiway X[52..68], Z[-360.5..-338.0]
 	const PLAZA_RECT := Rect2(-57.0, -232.0, 114.0, 124.0)      # Central Square X[-57..57], Z[-232..-108]
 	const GARDEN_RECT := Rect2(-202.0, -244.0, 30.0, 20.0)      # Plot P-B Vegetable Garden X[-202..-172], Z[-244..-224]
 	const OIL_HQ_RECT := Rect2(107.5, -225.2, 25.3, 18.6)       # Oil & Gas HQ X[107.5..132.8], Z[-225.2..-206.6]
@@ -361,6 +386,8 @@ class ArchipelagoMapCanvas extends Control:
 	var _jeep_ref: Node3D = null
 	var _kamaz_ref: Node3D = null
 	var _psv_ref: Node = null
+	var _patrol_mgr_ref: Node = null
+	var _su30_sq_ref: Node = null
 	var _icon_cache: Dictionary = {} # icon_id -> Texture2D
 
 	# Pre-computed static world geometry + cached screen projections
@@ -395,6 +422,8 @@ class ArchipelagoMapCanvas extends Control:
 	var _arrow_pts: PackedVector2Array = PackedVector2Array()
 	var _arrow_ring: PackedVector2Array = PackedVector2Array()
 	var _aircraft_pts: PackedVector2Array = PackedVector2Array()
+	var _fighter_pts: PackedVector2Array = PackedVector2Array()
+	var _fighter_ring: PackedVector2Array = PackedVector2Array()
 	var _grid_pts: PackedVector2Array = PackedVector2Array()
 	var _dash_pts: PackedVector2Array = PackedVector2Array()
 	var _placed_label_rects: Array[Rect2] = []
@@ -425,6 +454,8 @@ class ArchipelagoMapCanvas extends Control:
 		_arrow_pts.resize(4)
 		_arrow_ring.resize(5)
 		_aircraft_pts.resize(6)
+		_fighter_pts.resize(10)
+		_fighter_ring.resize(11)
 		_mainland_coast_world = PackedVector2Array([
 			Vector2(-3850.0, -3050.0),
 			Vector2(-2550.0, -3050.0),
@@ -471,6 +502,8 @@ class ArchipelagoMapCanvas extends Control:
 		_jeep_ref = null
 		_kamaz_ref = null
 		_psv_ref = null
+		_patrol_mgr_ref = null
+		_su30_sq_ref = null
 		overlay_controls.clear()
 		_icon_cache.clear()
 		_placed_label_rects.clear()
@@ -500,6 +533,8 @@ class ArchipelagoMapCanvas extends Control:
 		_arrow_pts.clear()
 		_arrow_ring.clear()
 		_aircraft_pts.clear()
+		_fighter_pts.clear()
+		_fighter_ring.clear()
 		_grid_pts.clear()
 		_dash_pts.clear()
 		preview_route_world.clear()
@@ -523,7 +558,7 @@ class ArchipelagoMapCanvas extends Control:
 	func _cache_common_icons() -> void:
 		if UIIcons == null:
 			return
-		var keys := ["ship", "csb", "submarine", "boat", "plane", "helicopter", "uav", "radar", "lighthouse", "dk1", "island", "port", "anchor", "fuel", "fish", "gps", "home", "hq", "flag", "warehouse", "jeep", "truck", "soldier", "missile", "school", "clinic", "book", "leaf", "volleyball", "coffee", "market", "swim"]
+		var keys := ["ship", "csb", "submarine", "boat", "plane", "fighter", "patrol", "helicopter", "uav", "radar", "lighthouse", "dk1", "island", "port", "anchor", "fuel", "fish", "gps", "home", "hq", "flag", "warehouse", "jeep", "truck", "soldier", "missile", "school", "clinic", "book", "leaf", "volleyball", "coffee", "market", "swim"]
 		for k in keys:
 			if not _icon_cache.has(k):
 				_icon_cache[k] = UIIcons.get_white_icon(k)
@@ -940,6 +975,38 @@ class ArchipelagoMapCanvas extends Control:
 				return _exercise_dir_ref
 		return null
 
+	func _get_patrol_mgr() -> Node:
+		if _patrol_mgr_ref != null and is_instance_valid(_patrol_mgr_ref):
+			return _patrol_mgr_ref
+		if IslandCommandManager != null and IslandCommandManager.has_method("get_patrol_manager"):
+			var pm_v: Variant = IslandCommandManager.call("get_patrol_manager")
+			if pm_v is Node and is_instance_valid(pm_v as Node):
+				_patrol_mgr_ref = pm_v as Node
+				return _patrol_mgr_ref
+		var tree := get_tree()
+		if tree != null:
+			var n := tree.get_first_node_in_group("patrol_mission_manager")
+			if n != null and is_instance_valid(n):
+				_patrol_mgr_ref = n
+				return _patrol_mgr_ref
+		return null
+
+	func _get_su30_squadron() -> Node:
+		if _su30_sq_ref != null and is_instance_valid(_su30_sq_ref):
+			return _su30_sq_ref
+		if IslandCommandManager != null and IslandCommandManager.has_method("get_su30_squadron"):
+			var sq_v: Variant = IslandCommandManager.call("get_su30_squadron")
+			if sq_v is Node and is_instance_valid(sq_v as Node):
+				_su30_sq_ref = sq_v as Node
+				return _su30_sq_ref
+		var tree := get_tree()
+		if tree != null:
+			var n := tree.get_first_node_in_group("su30_squadron")
+			if n != null and is_instance_valid(n):
+				_su30_sq_ref = n
+				return _su30_sq_ref
+		return null
+
 	func _get_poi_live_pos(poi: Dictionary) -> Vector3:
 		var pid := str(poi.get("id", ""))
 		if pid == "jeep":
@@ -1111,36 +1178,132 @@ class ArchipelagoMapCanvas extends Control:
 				out["status"] = "Bảo dưỡng trên Ụ nổi"; out["mode"] = "drydock"; out["icon"] = "ship"; out["col"] = Color(1.0, 0.88, 0.42); out["scale_px"] = 6.8
 				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
+			"su30_1":
+				var pv1: Variant = snap.get("su30_1_pos", null)
+				var alt1 := float(snap.get("su30_1_alt_m", 0.0))
+				var kts1 := float(snap.get("su30_1_knots", 0.0))
+				var ph1 := str(snap.get("su30_1_phase", "Đậu QRA P-I"))
+				var air1 := bool(snap.get("su30_1_airborne", false))
+				var hdg1_v: Variant = snap.get("su30_1_heading", null)
+				var hdg1: int = 155
+				if pv1 == null:
+					var sq1 := _get_su30_squadron()
+					if sq1 != null and sq1.has_method("get_jet_node"):
+						var j1_v: Variant = sq1.call("get_jet_node", 0)
+						if j1_v is Node and is_instance_valid(j1_v as Node):
+							var j1 := j1_v as Node
+							if j1.has_method("get_aircraft_world_pos"):
+								pv1 = j1.call("get_aircraft_world_pos")
+							if j1.has_method("get_altitude_m"):
+								alt1 = float(j1.call("get_altitude_m"))
+							if j1.has_method("get_airspeed_knots"):
+								kts1 = float(j1.call("get_airspeed_knots"))
+							if j1.has_method("get_flight_phase"):
+								ph1 = str(j1.call("get_flight_phase"))
+							if j1.has_method("is_airborne"):
+								air1 = bool(j1.call("is_airborne"))
+							if j1.has_method("get_aircraft_yaw"):
+								hdg1_v = fposmod(rad_to_deg(-float(j1.call("get_aircraft_yaw"))), 360.0)
+				if pv1 == null:
+					pv1 = Vector3(43.0, 2.585, -378.0)
+				var p1 := _to_xz(pv1, Vector2(43.0, -378.0))
+				if alt1 <= 0.01:
+					alt1 = maxf(0.0, _to_alt(pv1) - 2.60)
+				if absf(kts1) < 0.05:
+					kts1 = 0.0
+				if hdg1_v != null:
+					hdg1 = int(roundf(fposmod(float(hdg1_v), 360.0))) % 360
+				else:
+					hdg1 = int(roundf(_estimate_heading("su30_1", p1, 155.0))) % 360
+				out["kind"] = "aircraft"; out["id"] = "su30_1"; out["obs_id"] = "su30_1"
+				out["name"] = "Tiêm Kích Su-30MK2 8581 (Biên Đội Trưởng)"; out["short_name"] = "Su-30 8581"
+				out["pos"] = Vector3(p1.x, maxf(_to_alt(pv1), alt1), p1.y); out["knots"] = kts1
+				out["heading"] = hdg1; out["alt_m"] = alt1
+				out["status"] = ph1; out["is_heli"] = false; out["is_fighter"] = true; out["airborne"] = air1
+				out["icon"] = "fighter"; out["col"] = Color(0.28, 0.96, 1.0)
+				out["can_observe"] = true; out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
+			"su30_2":
+				var pv2: Variant = snap.get("su30_2_pos", null)
+				var alt2 := float(snap.get("su30_2_alt_m", 0.0))
+				var kts2 := float(snap.get("su30_2_knots", 0.0))
+				var ph2 := str(snap.get("su30_2_phase", "Đậu QRA P-I"))
+				var air2 := bool(snap.get("su30_2_airborne", false))
+				var hdg2_v: Variant = snap.get("su30_2_heading", null)
+				var hdg2: int = 205
+				if pv2 == null:
+					var sq2 := _get_su30_squadron()
+					if sq2 != null and sq2.has_method("get_jet_node"):
+						var j2_v: Variant = sq2.call("get_jet_node", 1)
+						if j2_v is Node and is_instance_valid(j2_v as Node):
+							var j2 := j2_v as Node
+							if j2.has_method("get_aircraft_world_pos"):
+								pv2 = j2.call("get_aircraft_world_pos")
+							if j2.has_method("get_altitude_m"):
+								alt2 = float(j2.call("get_altitude_m"))
+							if j2.has_method("get_airspeed_knots"):
+								kts2 = float(j2.call("get_airspeed_knots"))
+							if j2.has_method("get_flight_phase"):
+								ph2 = str(j2.call("get_flight_phase"))
+							if j2.has_method("is_airborne"):
+								air2 = bool(j2.call("is_airborne"))
+							if j2.has_method("get_aircraft_yaw"):
+								hdg2_v = fposmod(rad_to_deg(-float(j2.call("get_aircraft_yaw"))), 360.0)
+				if pv2 == null:
+					pv2 = Vector3(77.0, 2.585, -378.0)
+				var p2 := _to_xz(pv2, Vector2(77.0, -378.0))
+				if alt2 <= 0.01:
+					alt2 = maxf(0.0, _to_alt(pv2) - 2.60)
+				if absf(kts2) < 0.05:
+					kts2 = 0.0
+				if hdg2_v != null:
+					hdg2 = int(roundf(fposmod(float(hdg2_v), 360.0))) % 360
+				else:
+					hdg2 = int(roundf(_estimate_heading("su30_2", p2, 205.0))) % 360
+				out["kind"] = "aircraft"; out["id"] = "su30_2"; out["obs_id"] = "su30_2"
+				out["name"] = "Tiêm Kích Su-30MK2 8582 (Số 2)"; out["short_name"] = "Su-30 8582"
+				out["pos"] = Vector3(p2.x, maxf(_to_alt(pv2), alt2), p2.y); out["knots"] = kts2
+				out["heading"] = hdg2; out["alt_m"] = alt2
+				out["status"] = ph2; out["is_heli"] = false; out["is_fighter"] = true; out["airborne"] = air2
+				out["icon"] = "fighter"; out["col"] = Color(1.0, 0.86, 0.32)
+				out["can_observe"] = true; out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				return true
 			"c295m":
 				var pv: Variant = snap.get("c295m_pos", Vector3(90.0, 2.585, -296.0))
 				var p := _to_xz(pv, Vector2(90.0, -296.0))
-				out["kind"] = "aircraft"; out["id"] = "c295m"; out["name"] = "C-295M 8901 (Vận tải)"; out["short_name"] = "C-295M"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = float(snap.get("c295m_knots", 0.0))
-				out["heading"] = int(_estimate_heading("c295m", p, 270.0)); out["alt_m"] = _to_alt(pv)
-				out["status"] = str(snap.get("c295m_phase", "Đậu Sân Đỗ S1")); out["is_heli"] = false; out["airborne"] = bool(snap.get("c295m_airborne", false))
+				var kts_m := float(snap.get("c295m_knots", 0.0))
+				if absf(kts_m) < 0.05:
+					kts_m = 0.0
+				out["kind"] = "aircraft"; out["id"] = "c295m"; out["obs_id"] = "c295m"; out["name"] = "C-295M 8901 (Vận tải)"; out["short_name"] = "C-295M"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = kts_m
+				out["heading"] = int(_estimate_heading("c295m", p, 0.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("c295m_phase", "Đậu Sân Đỗ S1")); out["is_heli"] = false; out["is_fighter"] = false; out["airborne"] = bool(snap.get("c295m_airborne", false))
 				out["icon"] = "plane"; out["col"] = Color(0.46, 0.94, 1.0)
-				out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				out["can_observe"] = true; out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"c295_aewc":
 				var pv: Variant = snap.get("c295_aewc_pos", Vector3(142.0, 2.585, -296.0))
 				var p := _to_xz(pv, Vector2(142.0, -296.0))
-				out["kind"] = "aircraft"; out["id"] = "c295_aewc"; out["name"] = "C-295W AEW&C 8904"; out["short_name"] = "AEW&C 8904"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = float(snap.get("c295_aewc_knots", 0.0))
-				out["heading"] = int(_estimate_heading("c295_aewc", p, 270.0)); out["alt_m"] = _to_alt(pv)
-				out["status"] = str(snap.get("c295_aewc_phase", "Trực Chiến Sân Đỗ S2")); out["is_heli"] = false; out["airborne"] = bool(snap.get("c295_aewc_airborne", false))
+				var kts_a := float(snap.get("c295_aewc_knots", 0.0))
+				if absf(kts_a) < 0.05:
+					kts_a = 0.0
+				out["kind"] = "aircraft"; out["id"] = "c295_aewc"; out["obs_id"] = "c295_aewc"; out["name"] = "C-295W AEW&C 8904"; out["short_name"] = "AEW&C 8904"
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = kts_a
+				out["heading"] = int(_estimate_heading("c295_aewc", p, 0.0)); out["alt_m"] = _to_alt(pv)
+				out["status"] = str(snap.get("c295_aewc_phase", "Trực Chiến Sân Đỗ S2")); out["is_heli"] = false; out["is_fighter"] = false; out["airborne"] = bool(snap.get("c295_aewc_airborne", false))
 				out["icon"] = "radar"; out["col"] = Color(0.36, 0.98, 0.76)
-				out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				out["can_observe"] = true; out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"casa212":
 				var pv: Variant = snap.get("casa212_pos", Vector3(16.0, 2.57, -294.0))
 				var p := _to_xz(pv, Vector2(16.0, -294.0))
 				var air := bool(snap.get("casa212_airborne", false))
-				out["kind"] = "aircraft"; out["id"] = "casa212"; out["name"] = "CASA-212 8981 (Tuần thám)"; out["short_name"] = "CASA-212"
+				out["kind"] = "aircraft"; out["id"] = "casa212"; out["obs_id"] = "casa212"; out["name"] = "CASA-212 8981 (Tuần thám)"; out["short_name"] = "CASA-212"
 				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 118.0 if air else 0.0
 				out["heading"] = int(_estimate_heading("casa212", p, 270.0)); out["alt_m"] = _to_alt(pv)
-				out["status"] = str(snap.get("casa212_phase", "Đậu sân đỗ")); out["is_heli"] = false; out["airborne"] = air
+				out["status"] = str(snap.get("casa212_phase", "Đậu sân đỗ")); out["is_heli"] = false; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "plane"; out["col"] = Color(0.64, 0.92, 1.0)
-				out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				out["can_observe"] = true; out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"ec225":
 				var pv: Variant = snap.get("ec225_pos", Vector3(128.0, 2.66, -266.0))
@@ -1149,20 +1312,20 @@ class ArchipelagoMapCanvas extends Control:
 				out["kind"] = "aircraft"; out["id"] = "ec225"; out["name"] = "Trực Thăng EC-225"; out["short_name"] = "EC-225"
 				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 85.0 if air else 0.0
 				out["heading"] = int(snap.get("ec225_heading", 45)); out["alt_m"] = _to_alt(pv)
-				out["status"] = str(snap.get("ec225_status", "Sẵn sàng Sân đỗ H")); out["is_heli"] = true; out["airborne"] = air
+				out["status"] = str(snap.get("ec225_status", "Sẵn sàng Sân đỗ H")); out["is_heli"] = true; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "helicopter"; out["col"] = Color(0.98, 0.78, 0.34)
-				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				out["can_observe"] = false; out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
-			"dk1_heli":
+			"dk1_heli", "vn8618":
 				var pv: Variant = snap.get("dk1_heli_pos", Vector3(156.0, 2.66, -266.0))
 				var p := _to_xz(pv, Vector2(156.0, -266.0))
 				var air := bool(snap.get("dk1_heli_airborne", false))
-				out["kind"] = "aircraft"; out["id"] = "dk1_heli"; out["name"] = "Trực Thăng VN-8618 (Tiếp tế)"; out["short_name"] = "VN-8618"
+				out["kind"] = "aircraft"; out["id"] = "dk1_heli"; out["obs_id"] = "vn8618"; out["name"] = "Trực Thăng VN-8618 (Tiếp tế)"; out["short_name"] = "VN-8618"
 				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 95.0 if air else 0.0
 				out["heading"] = int(_estimate_heading("dk1_heli", p, 135.0)); out["alt_m"] = _to_alt(pv)
-				out["status"] = str(snap.get("dk1_heli_status", "Đậu Sân Đỗ H2")); out["is_heli"] = true; out["airborne"] = air
+				out["status"] = str(snap.get("dk1_heli_status", "Đậu Sân Đỗ H2")); out["is_heli"] = true; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "helicopter"; out["col"] = Color(0.36, 0.96, 1.0)
-				out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				out["can_observe"] = true; out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"ka27pl":
 				var pv: Variant = snap.get("ka27pl_pos", Vector3(433.0, 5.44, 105.5))
@@ -1171,9 +1334,9 @@ class ArchipelagoMapCanvas extends Control:
 				out["kind"] = "aircraft"; out["id"] = "ka27pl"; out["name"] = "Ka-27PL Săn Ngầm (HQ-179)"; out["short_name"] = "Ka-27PL"
 				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 82.0 if air else 0.0
 				out["heading"] = int(_estimate_heading("ka27pl", p, 180.0)); out["alt_m"] = _to_alt(pv)
-				out["status"] = str(snap.get("ka27pl_status", "Trong Hầm")); out["is_heli"] = true; out["airborne"] = air
+				out["status"] = str(snap.get("ka27pl_status", "Trong Hầm")); out["is_heli"] = true; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "helicopter"; out["col"] = Color(0.42, 0.98, 0.88)
-				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				out["can_observe"] = false; out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"sar01":
 				var pv: Variant = snap.get("csb_heli_pos", Vector3(236.5, 4.65, 28.5))
@@ -1182,9 +1345,9 @@ class ArchipelagoMapCanvas extends Control:
 				out["kind"] = "aircraft"; out["id"] = "sar01"; out["name"] = "SAR-01 (CSB 8002)"; out["short_name"] = "SAR-01"
 				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 76.0 if air else 0.0
 				out["heading"] = int(_estimate_heading("sar01", p, 180.0)); out["alt_m"] = _to_alt(pv)
-				out["status"] = str(snap.get("csb_heli_status", "Đậu Sàn Đáp")); out["is_heli"] = true; out["airborne"] = air
+				out["status"] = str(snap.get("csb_heli_status", "Đậu Sàn Đáp")); out["is_heli"] = true; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "helicopter"; out["col"] = Color(1.0, 0.90, 0.34)
-				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				out["can_observe"] = false; out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"uav01":
 				var pv: Variant = snap.get("uav01_pos", Vector3(-116.0, 2.52, -274.5))
@@ -1193,9 +1356,9 @@ class ArchipelagoMapCanvas extends Control:
 				out["kind"] = "aircraft"; out["id"] = "uav01"; out["name"] = "UAV-01 Trinh Sát Biển"; out["short_name"] = "UAV-01"
 				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 68.0 if act else 0.0
 				out["heading"] = int(_estimate_heading("uav01", p, 0.0)); out["alt_m"] = _to_alt(pv)
-				out["status"] = str(snap.get("uav01_status", "STANDBY")); out["is_heli"] = false; out["airborne"] = act
+				out["status"] = str(snap.get("uav01_status", "STANDBY")); out["is_heli"] = false; out["is_fighter"] = false; out["airborne"] = act
 				out["icon"] = "uav"; out["col"] = Color(0.32, 0.98, 0.66)
-				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
+				out["can_observe"] = false; out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 		return false
 
@@ -1269,9 +1432,9 @@ class ArchipelagoMapCanvas extends Control:
 		if not best_hit.is_empty():
 			return best_hit
 
-		# Priority 2: Live Aviation & UAV-01
+		# Priority 2: Live Aviation & UAV-01 (Su-30MK2 8581/8582 prioritized)
 		if layer_aviation:
-			var air_ids: PackedStringArray = ["c295_aewc", "c295m", "casa212", "ec225", "dk1_heli", "ka27pl", "sar01", "uav01"]
+			var air_ids: PackedStringArray = ["su30_1", "su30_2", "c295_aewc", "c295m", "casa212", "ec225", "dk1_heli", "ka27pl", "sar01", "uav01"]
 			best_d = 28.0
 			for aid in air_ids:
 				var rec := get_live_unit_record(aid)
@@ -1627,26 +1790,54 @@ class ArchipelagoMapCanvas extends Control:
 				var lbl_txt := ("%s %.0fkt" % [label, kts_disp]) if (kts_disp >= 1.0 and zoom_px_per_m >= 0.05) else label
 				_try_draw_label(font, sp + Vector2(scale_px + 4.0, 4.0), lbl_txt, 11, col, is_selected)
 
-	func _draw_oriented_aircraft(world_xz: Vector2, hdg_deg: float, knots: float, col: Color, is_heli: bool, airborne: bool, is_selected: bool, label: String, font: Font) -> void:
+	func _draw_oriented_aircraft(world_xz: Vector2, hdg_deg: float, knots: float, col: Color, is_heli: bool, airborne: bool, is_selected: bool, label: String, font: Font, is_fighter: bool = false) -> void:
 		var sp := _world_to_screen(world_xz.x, world_xz.y)
 		if sp.x < -40.0 or sp.x > size.x + 40.0 or sp.y < -40.0 or sp.y > size.y + 40.0:
 			return
-		if not airborne and zoom_px_per_m < 0.18 and not is_selected:
+		var min_park_zoom := 0.055 if is_fighter else 0.18
+		if not airborne and zoom_px_per_m < min_park_zoom and not is_selected:
 			return
 		var rad := deg_to_rad(hdg_deg)
 		var fwd := Vector2(sin(rad), -cos(rad))
 		var right := Vector2(-fwd.y, fwd.x)
-		var sz := 9.0 if airborne else 6.5
+		var sz := (10.5 if airborne else 7.6) if is_fighter else (9.0 if airborne else 6.5)
 
 		if airborne and knots >= 5.0:
 			var proj_m := knots * 0.514444 * 60.0
 			var vec_px := clampf(proj_m * zoom_px_per_m, 16.0, 96.0)
-			_draw_dashed_line(sp + fwd * sz, sp + fwd * vec_px, Color(col.r, col.g, col.b, 0.72), 1.3, 4.0, 3.0)
+			_draw_dashed_line(sp + fwd * sz, sp + fwd * vec_px, Color(col.r, col.g, col.b, 0.78), 1.4 if is_fighter else 1.3, 4.0, 3.0)
 
 		if is_selected:
 			draw_arc(sp, sz + 6.0, 0.0, TAU, 22, Color(1.0, 0.95, 0.42, 0.96), 2.0, true)
 
-		if is_heli:
+		if is_fighter:
+			# Sharp swept delta-wing twin-tail Flanker silhouette (vivid cyan-gold contrast over ocean, zero-alloc)
+			_fighter_pts[0] = sp + fwd * (sz * 1.18)
+			_fighter_pts[1] = sp + right * (sz * 0.22) + fwd * (sz * 0.40)
+			_fighter_pts[2] = sp + right * (sz * 1.02) - fwd * (sz * 0.28)
+			_fighter_pts[3] = sp + right * (sz * 0.34) - fwd * (sz * 0.42)
+			_fighter_pts[4] = sp + right * (sz * 0.62) - fwd * (sz * 0.96)
+			_fighter_pts[5] = sp - fwd * (sz * 0.70)
+			_fighter_pts[6] = sp - right * (sz * 0.62) - fwd * (sz * 0.96)
+			_fighter_pts[7] = sp - right * (sz * 0.34) - fwd * (sz * 0.42)
+			_fighter_pts[8] = sp - right * (sz * 1.02) - fwd * (sz * 0.28)
+			_fighter_pts[9] = sp - right * (sz * 0.22) + fwd * (sz * 0.40)
+			for k in range(10):
+				_fighter_ring[k] = _fighter_pts[k]
+			_fighter_ring[10] = _fighter_pts[0]
+			draw_colored_polygon(_fighter_pts, col)
+			draw_polyline(_fighter_ring, Color(0.02, 0.06, 0.12, 0.96), 1.3, true)
+			# Twin vertical tail fins + gold canopy contrast streak
+			var accent_col := Color(1.0, 0.92, 0.38, 0.98) if col.b > 0.7 else Color(0.32, 0.96, 1.0, 0.98)
+			_dash_pts.clear()
+			_dash_pts.append(sp + right * (sz * 0.26) - fwd * (sz * 0.44))
+			_dash_pts.append(sp + right * (sz * 0.32) - fwd * (sz * 0.92))
+			_dash_pts.append(sp - right * (sz * 0.26) - fwd * (sz * 0.44))
+			_dash_pts.append(sp - right * (sz * 0.32) - fwd * (sz * 0.92))
+			_dash_pts.append(sp + fwd * (sz * 0.68))
+			_dash_pts.append(sp + fwd * (sz * 0.18))
+			draw_multiline(_dash_pts, accent_col, 1.5, true)
+		elif is_heli:
 			draw_circle(sp, sz * 0.65, Color(0.02, 0.08, 0.15, 0.90))
 			draw_arc(sp, sz * 0.65, 0.0, TAU, 14, col, 1.4, true)
 			_dash_pts.clear()
@@ -1668,7 +1859,13 @@ class ArchipelagoMapCanvas extends Control:
 			draw_polyline(_aircraft_pts, Color(0.02, 0.06, 0.12, 0.94), 1.1, true)
 
 		if font != null and not label.is_empty():
-			_try_draw_label(font, sp + Vector2(sz + 4.0, 4.0), label, 11, col, is_selected)
+			var show_lbl := true
+			if is_fighter and not airborne and not is_selected and zoom_px_per_m < 0.085:
+				show_lbl = false
+			if show_lbl:
+				var kts_disp := 0.0 if absf(knots) < 0.05 else knots
+				var lbl_txt := ("%s %.0fkt" % [label, kts_disp]) if (is_fighter and airborne and kts_disp >= 1.0) else label
+				_try_draw_label(font, sp + Vector2(sz + 4.0, 4.0), lbl_txt, 11, col, is_selected or (is_fighter and airborne))
 
 	func _draw_packed_route(ship_world_xz: Vector2, route_xz: PackedVector2Array, col: Color, dash_len: float = 8.0, gap_len: float = 5.0, start_idx: int = 0) -> void:
 		if route_xz.size() <= start_idx:
@@ -2038,7 +2235,7 @@ class ArchipelagoMapCanvas extends Control:
 			draw_colored_polygon(_ts_coast_sc, Color(0.18, 0.48, 0.26, 0.90))
 			draw_polyline(_ts_coast_ring_sc, Color(0.86, 0.80, 0.58, 0.90), 1.8, true)
 
-		# Runway 09/27 X[-170..170], Z[-338..-314] + centerline
+		# Runway 09/27 X[-170..170], Z[-338..-314] + centerline + QRA Lot P-I Apron & North Taxiway
 		_draw_world_rect(RUNWAY_RECT, Color(0.24, 0.28, 0.32, 0.94), Color(0.84, 0.88, 0.92, 0.86), 1.2, 3.0)
 		var rwy_a := _world_to_screen(-164.0, -326.0)
 		var rwy_b := _world_to_screen(164.0, -326.0)
@@ -2046,6 +2243,13 @@ class ArchipelagoMapCanvas extends Control:
 		if font != null and zoom_px_per_m >= 0.36:
 			draw_string(font, _world_to_screen(-166.0, -322.0), "09", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.95, 0.98, 1.0, 0.90))
 			draw_string(font, _world_to_screen(150.0, -322.0), "27", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.95, 0.98, 1.0, 0.90))
+
+		if zoom_px_per_m >= 0.055:
+			_draw_world_rect(QRA_TAXIWAY_RECT, Color(0.26, 0.30, 0.34, 0.94), Color(0.96, 0.84, 0.28, 0.78), 1.0, 2.0)
+			_draw_dashed_line(_world_to_screen(60.0, -360.5), _world_to_screen(60.0, -338.0), Color(1.0, 0.88, 0.26, 0.88), maxf(1.0, 1.4 * zoom_px_per_m), 4.0, 3.0)
+			_draw_world_rect(QRA_APRON_RECT, Color(0.28, 0.33, 0.38, 0.95), Color(1.0, 0.86, 0.24, 0.94), 1.4, 3.0)
+			if font != null and zoom_px_per_m >= 0.36:
+				draw_string(font, _world_to_screen(34.0, -382.0), "QRA P-I", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(1.0, 0.90, 0.36, 0.92))
 
 		if zoom_px_per_m >= 0.08:
 			# Central Square, Plot P-B Vegetable Garden, Oil & Gas HQ
@@ -2193,6 +2397,47 @@ class ArchipelagoMapCanvas extends Control:
 			if bool(snap.get("c295_aewc_airborne", false)):
 				var aewc_xz := _to_xz(snap.get("c295_aewc_pos"), Vector2(142.0, -296.0))
 				_draw_dashed_circle(_world_to_screen(aewc_xz.x, aewc_xz.y), 4500.0 * zoom_px_per_m, Color(0.28, 0.98, 0.72, 0.42), 1.4, 64)
+			if bool(snap.get("su30_1_airborne", false)):
+				var su1_xz := _to_xz(snap.get("su30_1_pos"), Vector2(43.0, -378.0))
+				_draw_dashed_circle(_world_to_screen(su1_xz.x, su1_xz.y), 4000.0 * zoom_px_per_m, Color(0.28, 0.94, 1.0, 0.30), 1.2, 56)
+			if bool(snap.get("su30_2_airborne", false)):
+				var su2_xz := _to_xz(snap.get("su30_2_pos"), Vector2(77.0, -378.0))
+				_draw_dashed_circle(_world_to_screen(su2_xz.x, su2_xz.y), 4000.0 * zoom_px_per_m, Color(0.28, 0.94, 1.0, 0.30), 1.2, 56)
+
+		# 4B. Active CAP / Patrol Mission Sector Dashed Circles (zero-alloc)
+		var patrol_ov_v: Variant = snap.get("active_patrol_sectors", null)
+		if not (patrol_ov_v is Array) or (patrol_ov_v as Array).is_empty():
+			var pm_n := _get_patrol_mgr()
+			if pm_n != null and pm_n.has_method("get_active_sector_overlays"):
+				patrol_ov_v = pm_n.call("get_active_sector_overlays")
+		var has_active_patrol := (patrol_ov_v is Array) and not (patrol_ov_v as Array).is_empty()
+		if has_active_patrol and (layer_aviation or layer_c4isr_radar or active_preset != "minimal"):
+			for ov_item in (patrol_ov_v as Array):
+				if not (ov_item is Dictionary):
+					continue
+				var ov := ov_item as Dictionary
+				var ov_c := _extract_vec2(ov.get("center", Vector2.ZERO))
+				if not ov_c.is_finite():
+					continue
+				var ov_r_m := maxf(250.0, float(ov.get("radius", 1400.0)))
+				var ov_sc := _world_to_screen(ov_c.x, ov_c.y)
+				var ov_r_px := maxf(16.0, ov_r_m * zoom_px_per_m)
+				if ov_sc.x + ov_r_px < -32.0 or ov_sc.x - ov_r_px > size.x + 32.0 or ov_sc.y + ov_r_px < -32.0 or ov_sc.y - ov_r_px > size.y + 32.0:
+					continue
+				var ov_col_v: Variant = ov.get("color", Color(0.28, 0.86, 1.0, 0.86))
+				var ov_col: Color = ov_col_v as Color if ov_col_v is Color else Color(0.28, 0.86, 1.0, 0.86)
+				draw_circle(ov_sc, ov_r_px, Color(ov_col.r, ov_col.g, ov_col.b, 0.06))
+				_draw_dashed_circle(ov_sc, ov_r_px, Color(ov_col.r, ov_col.g, ov_col.b, 0.88), 1.8, 40)
+				if font != null:
+					var s_title := str(ov.get("short_title", ov.get("mission_type", "TUẦN TRA")))
+					var s_lbl := str(ov.get("sector_label", ""))
+					var s_pct := clampi(int(roundf(float(ov.get("progress", 0.0)) * 100.0)), 0, 100)
+					var tag_txt := ("%s · %s (%d%%)" % [s_title, s_lbl, s_pct]) if not s_lbl.is_empty() else ("%s (%d%%)" % [s_title, s_pct])
+					var lbl_p := Vector2(
+						clampf(ov_sc.x - 58.0, 8.0, maxf(8.0, size.x - 180.0)),
+						clampf(ov_sc.y - ov_r_px - 6.0, 50.0, size.y - 12.0)
+					)
+					_try_draw_label(font, lbl_p, tag_txt, 11, Color(ov_col.r, ov_col.g, ov_col.b, 0.98), true)
 
 		var ex_bda: Dictionary = {}
 		var ex_dir := _get_exercise_dir()
@@ -2319,20 +2564,39 @@ class ArchipelagoMapCanvas extends Control:
 						var show_blbl := (at_sea and zoom_px_per_m >= 0.032) or (not at_sea and zoom_px_per_m >= 0.36)
 						_draw_oriented_hull(Vector2(bp3.x, bp3.z), b_hdg, 6.5 if at_sea else 0.0, bcol, 5.5, sel_kind == "fishing" and sel_uid == bname, bname if show_blbl else "", font, false)
 
-		# 7. Live Aviation & UAV-01 (layer_aviation, zero-alloc scratch dict)
-		if layer_aviation:
+		# 7. Live Aviation & UAV-01 (layer_aviation, or highlighted selected/followed/active-patrol aircraft)
+		var draw_selected_air := (sel_kind == "aircraft" and not sel_uid.is_empty())
+		var draw_followed_air := (not follow_unit_id.is_empty() and AIR_DRAW_IDS.has(follow_unit_id))
+		if layer_aviation or draw_selected_air or draw_followed_air or has_active_patrol:
 			for aid in AIR_DRAW_IDS:
+				var is_sel_air := (sel_kind == "aircraft" and sel_uid == aid)
+				var is_fol_air := (follow_unit_id == aid)
+				if not layer_aviation and not is_sel_air and not is_fol_air and not has_active_patrol:
+					continue
 				if not _fill_live_unit_record(aid, snap, _unit_rec_scratch):
+					continue
+				var airb := bool(_unit_rec_scratch["airborne"])
+				if not layer_aviation and not is_sel_air and not is_fol_air and not airb:
 					continue
 				var p3: Vector3 = _unit_rec_scratch["pos"] as Vector3
 				var xz := Vector2(p3.x, p3.z)
 				var is_heli := bool(_unit_rec_scratch["is_heli"])
-				var airb := bool(_unit_rec_scratch["airborne"])
 				if aid == "dk1_heli" and airb:
 					var to_rig := str(snap.get("dk1_heli_dest_id", "")) == "oil_rig"
 					var dest_sc := _world_to_screen(220.0, 2600.0) if to_rig else _world_to_screen(1555.0, 1315.0)
 					_draw_dashed_line(_world_to_screen(156.0, -266.0), dest_sc, Color(1.0, 0.72, 0.28, 0.36) if to_rig else Color(0.36, 0.92, 1.0, 0.34), 1.3, 6.0, 5.0)
-				_draw_oriented_aircraft(xz, float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["knots"]), _unit_rec_scratch["col"] as Color, is_heli, airb, sel_kind == "aircraft" and sel_uid == aid, str(_unit_rec_scratch["short_name"]), font)
+				_draw_oriented_aircraft(
+					xz,
+					float(_unit_rec_scratch["heading"]),
+					float(_unit_rec_scratch["knots"]),
+					_unit_rec_scratch["col"] as Color,
+					is_heli,
+					airb,
+					is_sel_air,
+					str(_unit_rec_scratch["short_name"]),
+					font,
+					bool(_unit_rec_scratch.get("is_fighter", false))
+				)
 
 		# 8. ALL C4ISR Intrusion & Air/Sea/Rig/Civil Tracks (layer_c4isr_radar) + Exercise Targets
 		if layer_c4isr_radar:
@@ -2458,6 +2722,8 @@ var _kamaz_ref: Node3D = null
 var _living_ai_ref: Node = null
 var _fleet_cmd_ref: Node = null
 var _exercise_dir_ref: Node = null
+var _patrol_mgr_ref: Node = null
+var _su30_sq_ref: Node = null
 
 # Tab 0 ECDIS Map refs (Full-bleed canvas + 3 floating overlays)
 var _tab_map_root: Control = null
@@ -2499,8 +2765,10 @@ var _btn_card_sail: Button = null
 var _btn_card_clear_pin: Button = null
 var _btn_card_tp: Button = null
 var _btn_card_rth: Button = null
+var _card_rth_last_is_su: int = -1
 var _btn_card_patrol: Button = null
 var _btn_card_board: Button = null
+var _btn_card_obs_cam: Button = null
 var _btn_card_follow: Button = null
 var _map_card_btns: Array[Button] = []
 var _map_tap_mode: String = "personal"
@@ -2604,6 +2872,7 @@ var _ex_forces: Dictionary = {
 	"aewc": true,
 	"uav01": true,
 	"ka27pl": true,
+	"su30mk2": true,
 }
 var _ex_scenario_btns: Dictionary = {} # scenario_id -> Button
 var _lbl_ex_sea_val: Label = null
@@ -2644,12 +2913,35 @@ var _civic_tab_dirty: bool = true
 var _logistics_card_dirty: bool = true
 var _suppress_approvals_signal_refresh: bool = false
 
-# Tab 1 Sub-Mode: Quản Lý Quân Lực (48) refs (keeps _top_bar strictly at 7 tabs!)
-var _cmd_mode: String = "fleet" # "fleet" | "personnel"
+# Tab 1 Sub-Modes: Hạm Đội & Đảo | Tuần Tra & Su-30 | Quản Lý Quân Lực (48) (keeps _top_bar strictly at 7 tabs!)
+var _cmd_mode: String = "fleet" # "fleet" | "air_patrol" | "personnel"
 var _cmd_mode_bar: HBoxContainer = null
 var _btn_cmd_mode_fleet: Button = null
+var _btn_cmd_mode_air_patrol: Button = null
 var _btn_cmd_mode_personnel: Button = null
 var _cmd_fleet_container: Control = null
+var _air_patrol_panel: Control = null
+var _air_patrol_sc: ScrollContainer = null
+var _air_patrol_vb: VBoxContainer = null
+var _air_patrol_kpi_grid: GridContainer = null
+var _lbl_patrol_kpi_su30: Label = null
+var _lbl_patrol_kpi_active: Label = null
+var _lbl_patrol_kpi_fuel: Label = null
+var _lbl_patrol_kpi_done: Label = null
+var _lbl_su30_1_status: Label = null
+var _lbl_su30_2_status: Label = null
+var _btn_su30_formation: Button = null
+var _lbl_patrol_feedback: Label = null
+var _patrol_selected_sector: String = "north_adiz"
+var _patrol_pair_mode: bool = true
+var _patrol_sector_btns: Dictionary = {} # sector_id -> Button
+var _patrol_dispatch_btns: Dictionary = {} # mission_type -> Button
+var _patrol_active_list_vb: VBoxContainer = null
+var _patrol_history_list_vb: VBoxContainer = null
+var _patrol_active_card_widgets: Dictionary = {} # mission_id -> {"pb": ProgressBar, "pct": Label, "state": Label}
+var _patrol_active_sig: String = "__init__"
+var _patrol_history_sig: String = "__init__"
+var _air_patrol_refresh_accum: float = 0.0
 var _personnel_panel: Control = null
 var _personnel_sc: ScrollContainer = null
 var _personnel_vb: VBoxContainer = null
@@ -2682,6 +2974,7 @@ var _style_btn_compact_gold: StyleBoxFlat = null
 var _style_btn_compact_cyan: StyleBoxFlat = null
 var _style_btn_compact_emerald: StyleBoxFlat = null
 var _style_btn_compact_danger: StyleBoxFlat = null
+var _style_btn_amber_tactical: StyleBoxFlat = null
 var _style_btn_exercise_start: StyleBoxFlat = null
 var _style_chip_off: StyleBoxFlat = null
 var _style_bda_cell: StyleBoxFlat = null
@@ -2779,6 +3072,8 @@ func _exit_tree() -> void:
 			oil_mgr.disconnect("oil_state_changed", _on_oil_gas_state_changed)
 	_fleet_cmd_ref = null
 	_exercise_dir_ref = null
+	_patrol_mgr_ref = null
+	_su30_sq_ref = null
 	_player_ref = null
 	_jeep_ref = null
 	_kamaz_ref = null
@@ -2802,6 +3097,9 @@ func _exit_tree() -> void:
 	_approval_filter_btns.clear()
 	_personnel_unit_btns.clear()
 	_personnel_kpi_lbls.clear()
+	_patrol_sector_btns.clear()
+	_patrol_dispatch_btns.clear()
+	_patrol_active_card_widgets.clear()
 	_log_stock_bars.clear()
 	_log_stock_pct_lbls.clear()
 	_oil_well_cell_lbls.clear()
@@ -2809,6 +3107,7 @@ func _exit_tree() -> void:
 	_photo_thumb_cache.clear()
 	_last_hq179_ka27_btn_tier = -1
 	_last_fc_ka27_tier = -1
+	_card_rth_last_is_su = -1
 
 
 func _get_fleet_command_manager() -> Node:
@@ -2837,6 +3136,40 @@ func _get_exercise_director() -> Node:
 		if n != null and is_instance_valid(n):
 			_exercise_dir_ref = n
 			return _exercise_dir_ref
+	return null
+
+
+func _get_patrol_manager() -> Node:
+	if _patrol_mgr_ref != null and is_instance_valid(_patrol_mgr_ref):
+		return _patrol_mgr_ref
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_patrol_manager"):
+		var pm_v: Variant = IslandCommandManager.call("get_patrol_manager")
+		if pm_v is Node and is_instance_valid(pm_v as Node):
+			_patrol_mgr_ref = pm_v as Node
+			return _patrol_mgr_ref
+	var tree := get_tree()
+	if tree != null:
+		var n := tree.get_first_node_in_group("patrol_mission_manager")
+		if n != null and is_instance_valid(n):
+			_patrol_mgr_ref = n
+			return _patrol_mgr_ref
+	return null
+
+
+func _get_su30_squadron() -> Node:
+	if _su30_sq_ref != null and is_instance_valid(_su30_sq_ref):
+		return _su30_sq_ref
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_su30_squadron"):
+		var sq_v: Variant = IslandCommandManager.call("get_su30_squadron")
+		if sq_v is Node and is_instance_valid(sq_v as Node):
+			_su30_sq_ref = sq_v as Node
+			return _su30_sq_ref
+	var tree := get_tree()
+	if tree != null:
+		var n := tree.get_first_node_in_group("su30_squadron")
+		if n != null and is_instance_valid(n):
+			_su30_sq_ref = n
+			return _su30_sq_ref
 	return null
 
 
@@ -2892,6 +3225,8 @@ func _on_logistics_mission_changed(_state: Dictionary) -> void:
 
 func _on_warehouse_stock_changed(_stock_key: String, _new_value: int) -> void:
 	_refresh_logistics_card()
+	if visible and _active_tab == 1 and _cmd_mode == "air_patrol":
+		_refresh_air_patrol_panel(false)
 
 
 func _sync_approval_counts_from_manager() -> void:
@@ -3049,6 +3384,16 @@ func _init_styles() -> void:
 	_style_btn_compact_danger.content_margin_top = 4.0
 	_style_btn_compact_danger.content_margin_right = 5.0
 	_style_btn_compact_danger.content_margin_bottom = 4.0
+
+	_style_btn_amber_tactical = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_amber_tactical.bg_color = Color(0.46, 0.19, 0.04, 0.96)
+	_style_btn_amber_tactical.border_color = Color(1.0, 0.68, 0.20, 0.98)
+	_style_btn_amber_tactical.set_border_width_all(2)
+	_style_btn_amber_tactical.set_corner_radius_all(9)
+	_style_btn_amber_tactical.content_margin_left = 8.0
+	_style_btn_amber_tactical.content_margin_top = 5.0
+	_style_btn_amber_tactical.content_margin_right = 8.0
+	_style_btn_amber_tactical.content_margin_bottom = 5.0
 
 	_style_btn_exercise_start = _style_btn_danger.duplicate() as StyleBoxFlat
 	_style_btn_exercise_start.bg_color = Color(0.46, 0.11, 0.10, 0.97)
@@ -3698,7 +4043,7 @@ func _build_tab_map(parent: Control) -> Control:
 	card_btns.add_child(_btn_card_patrol)
 	_map_card_btns.append(_btn_card_patrol)
 
-	_btn_card_board = _make_btn("Lên Tàu", Vector2(0, 32), _style_ecdis_btn_active, Color(0.56, 1.0, 0.80), "helm", Color(0.46, 0.98, 0.72))
+	_btn_card_board = _make_btn("Lên Tàu", Vector2(0, 36), _style_ecdis_btn_active, Color(0.56, 1.0, 0.80), "helm", Color(0.46, 0.98, 0.72))
 	_btn_card_board.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_board.pressed.connect(func() -> void:
 		var sid := str(_selected_poi.get("id", ""))
@@ -3708,7 +4053,19 @@ func _build_tab_map(parent: Control) -> Control:
 	card_btns.add_child(_btn_card_board)
 	_map_card_btns.append(_btn_card_board)
 
-	_btn_card_follow = _make_btn("Theo Dõi", Vector2(0, 32), _style_ecdis_btn, Color(0.94, 0.98, 1.0), "eye", Color(0.46, 0.94, 1.0))
+	_btn_card_obs_cam = _make_btn("Xem Camera", Vector2(0, 36), _style_ecdis_btn_active, Color(0.94, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
+	_btn_card_obs_cam.name = "BtnMapCardObserverCam"
+	_btn_card_obs_cam.mouse_filter = Control.MOUSE_FILTER_STOP
+	_btn_card_obs_cam.pressed.connect(func() -> void:
+		var obs_id := str(_selected_poi.get("obs_id", _selected_poi.get("id", "")))
+		if not obs_id.is_empty():
+			close_tablet()
+			aircraft_observer_requested.emit(obs_id)
+	)
+	card_btns.add_child(_btn_card_obs_cam)
+	_map_card_btns.append(_btn_card_obs_cam)
+
+	_btn_card_follow = _make_btn("Theo Dõi", Vector2(0, 36), _style_ecdis_btn, Color(0.94, 0.98, 1.0), "eye", Color(0.46, 0.94, 1.0))
 	_btn_card_follow.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_follow.pressed.connect(_on_toggle_follow_selected_unit)
 	card_btns.add_child(_btn_card_follow)
@@ -4213,10 +4570,17 @@ func _refresh_map_action_card(recompute_route: bool = false) -> void:
 		_btn_card_tp.visible = bool(_selected_poi.get("tp", false))
 	if _btn_card_rth != null:
 		_btn_card_rth.visible = bool(_selected_poi.get("can_rth", false))
+		var is_su_rth: int = 1 if (sid in ["su30_1", "su30_2"]) else 0
+		if is_su_rth != _card_rth_last_is_su:
+			_card_rth_last_is_su = is_su_rth
+			_btn_card_rth.text = "Hạ Cánh" if is_su_rth == 1 else "Tự Vào Cảng"
+			UIIcons.apply_button_icon(_btn_card_rth, "land" if is_su_rth == 1 else "anchor", 14, Color(1.0, 0.86, 0.36))
 	if _btn_card_patrol != null:
 		_btn_card_patrol.visible = bool(_selected_poi.get("can_patrol", false))
 	if _btn_card_board != null:
 		_btn_card_board.visible = bool(_selected_poi.get("can_board", false))
+	if _btn_card_obs_cam != null:
+		_btn_card_obs_cam.visible = bool(_selected_poi.get("can_observe", false))
 	if _btn_card_follow != null:
 		_btn_card_follow.visible = bool(_selected_poi.get("can_follow", false))
 
@@ -4240,6 +4604,25 @@ func _dispatch_ship_action(ship_id: String, action_id: String) -> void:
 	var sid := ship_id.strip_edges().to_lower()
 	var aid := action_id.strip_edges().to_lower()
 	if sid.is_empty() or aid.is_empty():
+		return
+	if sid in ["su30", "su30_1", "su30_2"] and aid in ["patrol", "rth", "return"]:
+		var mapped := "patrol" if aid == "patrol" else "return"
+		var msg := ""
+		if IslandCommandManager != null and IslandCommandManager.has_method("issue_fleet_order"):
+			msg = str(IslandCommandManager.issue_fleet_order(sid, mapped))
+		if msg.is_empty():
+			if mapped == "patrol":
+				var res := _dispatch_patrol_mission_direct("CAP_ADIZ", _patrol_selected_sector, sid == "su30")
+				msg = str(res.get("toast", ""))
+			else:
+				var sq := _get_su30_squadron()
+				if sq != null and sq.has_method("recall_to_base"):
+					sq.call("recall_to_base", false)
+					msg = "[SU-30MK2] Đã phát lệnh thu hồi biên đội về hạ cánh sân đỗ QRA P-I."
+		show_map_hint(msg if not msg.is_empty() else ("Đã gửi lệnh [%s] cho %s." % [mapped.to_upper(), sid.to_upper()]))
+		_refresh_map_action_card(false)
+		if _map_canvas != null:
+			_map_canvas.queue_redraw()
 		return
 	if ship_action_requested.get_connections().size() > 0:
 		ship_action_requested.emit(sid, aid)
@@ -4369,22 +4752,32 @@ func _build_tab_command(parent: Control) -> Control:
 	cmd_outer_vb.add_theme_constant_override("separation", 6)
 	_tab_cmd_root.add_child(cmd_outer_vb)
 
-	# Sleek 2-button Segmented Mode Bar (keeps top bar strictly at 7 tabs!)
+	# Sleek 3-button Segmented Mode Bar (keeps top bar strictly at 7 tabs!)
 	_cmd_mode_bar = HBoxContainer.new()
 	_cmd_mode_bar.name = "CommandModeBar"
 	_cmd_mode_bar.add_theme_constant_override("separation", 6)
 	cmd_outer_vb.add_child(_cmd_mode_bar)
 
-	_btn_cmd_mode_fleet = _make_btn("Chỉ Huy Đảo & Hạm Đội", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "hq", Color(1.0, 0.88, 0.40))
+	_btn_cmd_mode_fleet = _make_btn("Hạm Đội & Đảo", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "hq", Color(1.0, 0.88, 0.40))
 	_btn_cmd_mode_fleet.name = "BtnCmdModeFleet"
 	_btn_cmd_mode_fleet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_cmd_mode_fleet.clip_text = true
 	_btn_cmd_mode_fleet.add_theme_font_size_override("font_size", 13)
 	_btn_cmd_mode_fleet.pressed.connect(func() -> void: set_command_mode("fleet"))
 	_cmd_mode_bar.add_child(_btn_cmd_mode_fleet)
 
-	_btn_cmd_mode_personnel = _make_btn("Quản Lý Quân Lực (48)", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "rank_star", Color(0.98, 0.84, 0.36))
+	_btn_cmd_mode_air_patrol = _make_btn("Tuần Tra & Su-30", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.98, 1.0), "fighter", Color(0.38, 0.94, 1.0))
+	_btn_cmd_mode_air_patrol.name = "BtnCmdModeAirPatrol"
+	_btn_cmd_mode_air_patrol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_cmd_mode_air_patrol.clip_text = true
+	_btn_cmd_mode_air_patrol.add_theme_font_size_override("font_size", 13)
+	_btn_cmd_mode_air_patrol.pressed.connect(func() -> void: set_command_mode("air_patrol"))
+	_cmd_mode_bar.add_child(_btn_cmd_mode_air_patrol)
+
+	_btn_cmd_mode_personnel = _make_btn("Quân Lực (48)", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "rank_star", Color(0.98, 0.84, 0.36))
 	_btn_cmd_mode_personnel.name = "BtnCmdModePersonnel"
 	_btn_cmd_mode_personnel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_cmd_mode_personnel.clip_text = true
 	_btn_cmd_mode_personnel.add_theme_font_size_override("font_size", 13)
 	_btn_cmd_mode_personnel.pressed.connect(func() -> void: set_command_mode("personnel"))
 	_cmd_mode_bar.add_child(_btn_cmd_mode_personnel)
@@ -4481,6 +4874,14 @@ func _build_tab_command(parent: Control) -> Control:
 	_lbl_fleet_status.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
 	right_vb.add_child(_lbl_fleet_status)
 
+	var btn_air_bridge := _make_btn("Mở Trung Tâm Tuần Tra & Su-30MK2 ->", Vector2(0, 40), _style_btn_compact_cyan, Color(0.94, 0.99, 1.0), "fighter", Color(0.42, 0.96, 1.0))
+	btn_air_bridge.name = "BtnOpenAirPatrolBridge"
+	btn_air_bridge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_air_bridge.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	btn_air_bridge.add_theme_font_size_override("font_size", 13)
+	btn_air_bridge.pressed.connect(func() -> void: set_command_mode("air_patrol"))
+	right_vb.add_child(btn_air_bridge)
+
 	_build_fleet_command_card(right_vb)
 
 	_add_fleet_card(right_vb, "submarine", "Tàu Ngầm Kilo 636 HQ-182 Hà Nội (Thuyền phó AI)", [
@@ -4499,6 +4900,7 @@ func _build_tab_command(parent: Control) -> Control:
 	])
 	_add_fleet_card(right_vb, "plane", "Không Quân Hải Quân & Flycam (CASA-212 · EC-225 · VN-8618 · Flycam)", [
 		["CASA-212 Trinh sát biển", "casa212", "recon_sortie", "plane"],
+		["Xem Camera", "casa212", "observer_cam", "eye"],
 		["Chuẩn bị EC-225 đón Thủ Trưởng", "ec225", "standby_commander", "helicopter"],
 		["Điều Động Chuyến Bay Tiếp Tế DK1", "dk1_heli", "supply_sortie", "helicopter"],
 		["Tung Flycam Cá Nhân (F6)", "flycam", "deploy", "drone"],
@@ -4513,6 +4915,14 @@ func _build_tab_command(parent: Control) -> Control:
 	TouchScrollGuard.install(_cmd_right_sc)
 	TouchScrollGuard.refresh_children(_cmd_right_sc)
 
+	# Build sibling Air Patrol & Su-30MK2 sub-panel inside Tab 1 (hidden until toggled)
+	_air_patrol_panel = Control.new()
+	_air_patrol_panel.name = "AirPatrolSu30Panel"
+	_air_patrol_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_air_patrol_panel.visible = false
+	cmd_content_stack.add_child(_air_patrol_panel)
+	_build_air_patrol_subpanel(_air_patrol_panel)
+
 	# Build sibling Personnel Management sub-panel inside Tab 1 (hidden until toggled)
 	_personnel_panel = Control.new()
 	_personnel_panel.name = "PersonnelManagementPanel"
@@ -4522,6 +4932,757 @@ func _build_tab_command(parent: Control) -> Control:
 	_build_personnel_subpanel(_personnel_panel)
 	_sync_cmd_mode_visuals()
 	return _tab_cmd_root
+
+
+func _build_air_patrol_subpanel(parent: Control) -> void:
+	_air_patrol_sc = ScrollContainer.new()
+	_air_patrol_sc.name = "AirPatrolScroll"
+	_air_patrol_sc.scroll_deadzone = 18
+	_air_patrol_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_air_patrol_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(_air_patrol_sc)
+
+	_air_patrol_vb = VBoxContainer.new()
+	_air_patrol_vb.name = "AirPatrolRootVBox"
+	_air_patrol_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_air_patrol_vb.add_theme_constant_override("separation", 8)
+	_air_patrol_sc.add_child(_air_patrol_vb)
+
+	# 1. Compact 4-KPI Strip (Su-30MK2 | Nhiệm Vụ | Kho Jet-A1 | Thành Tích)
+	var kpi_card := PanelContainer.new()
+	kpi_card.name = "CardAirPatrolKPI"
+	kpi_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kpi_card.add_theme_stylebox_override("panel", _style_card)
+	_air_patrol_vb.add_child(kpi_card)
+
+	_air_patrol_kpi_grid = GridContainer.new()
+	_air_patrol_kpi_grid.columns = 4
+	_air_patrol_kpi_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_air_patrol_kpi_grid.add_theme_constant_override("h_separation", 6)
+	_air_patrol_kpi_grid.add_theme_constant_override("v_separation", 6)
+	kpi_card.add_child(_air_patrol_kpi_grid)
+
+	_lbl_patrol_kpi_su30 = _make_bda_cell(_air_patrol_kpi_grid, "Su-30MK2", "2/2 Sẵn Sàng", Color(0.46, 0.98, 0.72))
+	_lbl_patrol_kpi_active = _make_bda_cell(_air_patrol_kpi_grid, "Nhiệm Vụ", "0/3 Đang Chạy", Color(0.46, 0.94, 1.0))
+	_lbl_patrol_kpi_fuel = _make_bda_cell(_air_patrol_kpi_grid, "Kho Jet-A1", "80%", Color(0.46, 0.98, 0.72))
+	_lbl_patrol_kpi_done = _make_bda_cell(_air_patrol_kpi_grid, "Thành Tích", "0 Phi Vụ", Color(1.0, 0.88, 0.36))
+
+	# 2. Su-30MK2 Fighter Squadron Block (QRA Lot P-I)
+	var sq_card := PanelContainer.new()
+	sq_card.name = "CardSu30Squadron"
+	sq_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sq_card.add_theme_stylebox_override("panel", _style_card)
+	_air_patrol_vb.add_child(sq_card)
+
+	var sq_vb := VBoxContainer.new()
+	sq_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sq_vb.add_theme_constant_override("separation", 6)
+	sq_card.add_child(sq_vb)
+
+	sq_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("fighter", "BIÊN ĐỘI TIÊM KÍCH SU-30MK2 · SÂN ĐỖ TRỰC CHIẾN QRA (LÔ P-I)", 13, Color(0.42, 0.94, 1.0), Color(0.42, 0.94, 1.0), 17)))
+
+	var lbl_loadout := Label.new()
+	lbl_loadout.text = "Vũ khí chuẩn: %s | Radar Bars N011M (4 km)" % SU30_LOADOUT_TEXT
+	lbl_loadout.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_loadout.add_theme_font_size_override("font_size", 11)
+	lbl_loadout.add_theme_color_override("font_color", Color(0.74, 0.90, 0.98))
+	sq_vb.add_child(lbl_loadout)
+
+	_lbl_su30_1_status = _add_su30_jet_status_row(sq_vb, "Su-30MK2 8581 (Biên Đội Trưởng)", "Cam 8581", "su30_1", Color(0.32, 0.96, 1.0))
+	_lbl_su30_2_status = _add_su30_jet_status_row(sq_vb, "Su-30MK2 8582 (Số 2)", "Cam 8582", "su30_2", Color(1.0, 0.88, 0.38))
+
+	# Quick Scramble Bar (HFlowContainer -> 0 horizontal overflow on iPhone!)
+	var scr_flow := HFlowContainer.new()
+	scr_flow.name = "Su30QuickScrambleBar"
+	scr_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scr_flow.add_theme_constant_override("h_separation", 6)
+	scr_flow.add_theme_constant_override("v_separation", 6)
+	sq_vb.add_child(scr_flow)
+
+	_btn_su30_formation = _make_btn("Đội Hình: Bay Đôi (2)", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.72), "fighter", Color(0.46, 0.96, 1.0))
+	_btn_su30_formation.name = "BtnSu30FormationToggle"
+	_btn_su30_formation.add_theme_font_size_override("font_size", 12)
+	UIIcons.apply_button_icon(_btn_su30_formation, "fighter", 14, Color(0.46, 0.96, 1.0))
+	_btn_su30_formation.pressed.connect(func() -> void:
+		_patrol_pair_mode = not _patrol_pair_mode
+		_sync_su30_formation_button()
+	)
+	scr_flow.add_child(_btn_su30_formation)
+
+	var b_cap := _make_btn("Cất Cánh CAP", Vector2(0, 40), _style_btn_compact_cyan, Color(0.95, 0.99, 1.0), "fighter", Color(0.42, 0.96, 1.0))
+	b_cap.name = "BtnSu30ScrambleCAP"
+	b_cap.add_theme_font_size_override("font_size", 12)
+	UIIcons.apply_button_icon(b_cap, "fighter", 14, Color(0.42, 0.96, 1.0))
+	b_cap.pressed.connect(func() -> void: _dispatch_patrol_mission_from_ui("CAP_ADIZ"))
+	scr_flow.add_child(b_cap)
+
+	var b_qra := _make_btn("Xuất Kích QRA Đánh Chặn", Vector2(0, 40), _style_btn_amber_tactical, Color(1.0, 0.95, 0.76), "warning", Color(1.0, 0.82, 0.34))
+	b_qra.name = "BtnSu30ScrambleQRA"
+	b_qra.add_theme_font_size_override("font_size", 12)
+	UIIcons.apply_button_icon(b_qra, "warning", 14, Color(1.0, 0.82, 0.34))
+	b_qra.pressed.connect(func() -> void: _dispatch_patrol_mission_from_ui("INTERCEPT_QRA"))
+	scr_flow.add_child(b_qra)
+
+	var b_rtb := _make_btn("Hạ Cánh Về Sân Đỗ", Vector2(0, 40), _style_btn_compact, Color(0.94, 0.98, 1.0), "land", Color(0.76, 0.94, 1.0))
+	b_rtb.name = "BtnSu30RecallBase"
+	b_rtb.add_theme_font_size_override("font_size", 12)
+	UIIcons.apply_button_icon(b_rtb, "land", 14, Color(0.76, 0.94, 1.0))
+	b_rtb.pressed.connect(_on_su30_recall_pressed)
+	scr_flow.add_child(b_rtb)
+
+	var b_qra_map := _make_btn("Soi Sân Đỗ QRA", Vector2(0, 40), _style_btn_compact_gold, Color(1.0, 0.96, 0.72), "map", Color(1.0, 0.88, 0.36))
+	b_qra_map.name = "BtnFocusQRAApron"
+	b_qra_map.add_theme_font_size_override("font_size", 12)
+	UIIcons.apply_button_icon(b_qra_map, "map", 14, Color(1.0, 0.88, 0.36))
+	b_qra_map.pressed.connect(_on_focus_qra_apron_pressed)
+	scr_flow.add_child(b_qra_map)
+
+	_lbl_patrol_feedback = Label.new()
+	_lbl_patrol_feedback.name = "LblAirPatrolFeedback"
+	_lbl_patrol_feedback.visible = false
+	_lbl_patrol_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_patrol_feedback.add_theme_font_size_override("font_size", 12)
+	_lbl_patrol_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+	sq_vb.add_child(_lbl_patrol_feedback)
+
+	# 3. Tactical Patrol & Field Mission Board
+	var board_card := PanelContainer.new()
+	board_card.name = "CardPatrolMissionBoard"
+	board_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_card.add_theme_stylebox_override("panel", _style_card)
+	_air_patrol_vb.add_child(board_card)
+
+	var board_vb := VBoxContainer.new()
+	board_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	board_vb.add_theme_constant_override("separation", 6)
+	board_card.add_child(board_vb)
+
+	board_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("patrol", "BẢNG ĐIỀU PHỐI NHIỆM VỤ TUẦN TRA KHÔNG - HẢI QUÂN", 13, Color(1.0, 0.90, 0.40), Color(1.0, 0.86, 0.36), 17)))
+
+	board_vb.add_child(_make_fc_sublabel("1. Chọn Khu Vực Tuần Tra (5 Khu Vực):", Color(0.70, 0.92, 1.0)))
+	var sec_flow := HFlowContainer.new()
+	sec_flow.name = "PatrolSectorSelector"
+	sec_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sec_flow.add_theme_constant_override("h_separation", 5)
+	sec_flow.add_theme_constant_override("v_separation", 5)
+	board_vb.add_child(sec_flow)
+
+	_patrol_sector_btns.clear()
+	for sdef in PATROL_SECTOR_DEFS:
+		var sid := str(sdef["id"])
+		var stint: Color = sdef["tint"] as Color
+		var sb := _make_btn(str(sdef["label"]), Vector2(0, 38), _style_btn_compact, Color(0.94, 0.98, 1.0), "compass", stint)
+		sb.add_theme_font_size_override("font_size", 12)
+		UIIcons.apply_button_icon(sb, "compass", 13, stint)
+		sb.add_theme_constant_override("h_separation", 4)
+		sb.pressed.connect(func() -> void:
+			_patrol_selected_sector = sid
+			_sync_patrol_sector_buttons()
+		)
+		sec_flow.add_child(sb)
+		_patrol_sector_btns[sid] = sb
+
+	board_vb.add_child(_make_fc_sublabel("2. Phát Lệnh Điều Động Tới Khu Vực Đã Chọn (Tối đa 3 nhiệm vụ đồng thời):", Color(0.70, 0.92, 1.0)))
+	var disp_flow := HFlowContainer.new()
+	disp_flow.name = "PatrolMissionDispatchGrid"
+	disp_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	disp_flow.add_theme_constant_override("h_separation", 6)
+	disp_flow.add_theme_constant_override("v_separation", 6)
+	board_vb.add_child(disp_flow)
+
+	_patrol_dispatch_btns.clear()
+	for mdef in PATROL_MISSION_BUTTON_DEFS:
+		var mtype := str(mdef["type"])
+		var mtint: Color = mdef["tint"] as Color
+		var mstyle_k := str(mdef["style"])
+		var mstyle: StyleBoxFlat = _style_btn_compact
+		match mstyle_k:
+			"cyan": mstyle = _style_btn_compact_cyan
+			"danger": mstyle = _style_btn_amber_tactical
+			"emerald": mstyle = _style_btn_compact_emerald
+			"gold": mstyle = _style_btn_compact_gold
+			"active": mstyle = _style_btn_compact_active
+		var mb := _make_btn(str(mdef["label"]), Vector2(0, 40), mstyle, Color(0.96, 0.99, 1.0), str(mdef["icon"]), mtint)
+		mb.add_theme_font_size_override("font_size", 12)
+		UIIcons.apply_button_icon(mb, str(mdef["icon"]), 14, mtint)
+		mb.add_theme_constant_override("h_separation", 5)
+		mb.pressed.connect(func() -> void: _dispatch_patrol_mission_from_ui(mtype))
+		disp_flow.add_child(mb)
+		_patrol_dispatch_btns[mtype] = mb
+
+	# 4. Active Missions List (up to 3 live cards, rebuilt ONLY when state/count changes)
+	var act_hdr := _wrap_icon_label(UIIcons.make_icon_label("radar", "NHIỆM VỤ ĐANG TRIỂN KHAI (TỐI ĐA 3)", 12, Color(0.46, 0.96, 1.0), Color(0.46, 0.94, 1.0), 15))
+	_air_patrol_vb.add_child(act_hdr)
+
+	_patrol_active_list_vb = VBoxContainer.new()
+	_patrol_active_list_vb.name = "PatrolActiveMissionsList"
+	_patrol_active_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_patrol_active_list_vb.add_theme_constant_override("separation", 6)
+	_air_patrol_vb.add_child(_patrol_active_list_vb)
+
+	# 5. Recent 8 Completed Sorties Log (rebuilt ONLY when history changes)
+	var hist_card := PanelContainer.new()
+	hist_card.name = "CardPatrolHistory"
+	hist_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hist_card.add_theme_stylebox_override("panel", _style_card)
+	_air_patrol_vb.add_child(hist_card)
+
+	var hist_outer := VBoxContainer.new()
+	hist_outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hist_outer.add_theme_constant_override("separation", 5)
+	hist_card.add_child(hist_outer)
+
+	hist_outer.add_child(_wrap_icon_label(UIIcons.make_icon_label("clipboard", "NHẬT KÝ 8 PHI VỤ / NHIỆM VỤ GẦN NHẤT", 12, Color(0.86, 0.94, 1.0), Color(1.0, 0.86, 0.42), 15)))
+
+	_patrol_history_list_vb = VBoxContainer.new()
+	_patrol_history_list_vb.name = "PatrolHistoryList"
+	_patrol_history_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_patrol_history_list_vb.add_theme_constant_override("separation", 4)
+	hist_outer.add_child(_patrol_history_list_vb)
+
+	_sync_su30_formation_button()
+	_sync_patrol_sector_buttons()
+	_apply_scroll_pass_filters(_air_patrol_vb)
+	TouchScrollGuard.install(_air_patrol_sc)
+	TouchScrollGuard.refresh_children(_air_patrol_sc)
+
+
+func _add_su30_jet_status_row(parent: VBoxContainer, title_txt: String, cam_btn_txt: String, aircraft_id: String, accent_col: Color) -> Label:
+	var row_panel := PanelContainer.new()
+	row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row_panel.add_theme_stylebox_override("panel", _style_bda_cell)
+	parent.add_child(row_panel)
+
+	var hb := HBoxContainer.new()
+	hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 8)
+	row_panel.add_child(hb)
+
+	var info_vb := VBoxContainer.new()
+	info_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_vb.add_theme_constant_override("separation", 2)
+	hb.add_child(info_vb)
+
+	var l_title := Label.new()
+	l_title.text = title_txt
+	l_title.clip_text = true
+	l_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l_title.add_theme_font_size_override("font_size", 12)
+	l_title.add_theme_color_override("font_color", accent_col)
+	info_vb.add_child(l_title)
+
+	var l_stat := Label.new()
+	l_stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_stat.add_theme_font_size_override("font_size", 11)
+	l_stat.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0))
+	l_stat.text = "Đậu QRA P-I · ALT 0m · 0 kt | %s" % SU30_LOADOUT_TEXT
+	info_vb.add_child(l_stat)
+
+	var cap_aid := aircraft_id
+	var b_cam := _make_btn(cam_btn_txt, Vector2(104, 38), _style_btn_compact_cyan, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
+	b_cam.add_theme_font_size_override("font_size", 12)
+	UIIcons.apply_button_icon(b_cam, "eye", 14, Color(0.44, 0.98, 0.88))
+	b_cam.pressed.connect(func() -> void:
+		close_tablet()
+		aircraft_observer_requested.emit(cap_aid)
+	)
+	hb.add_child(b_cam)
+	return l_stat
+
+
+func _sync_su30_formation_button() -> void:
+	if _btn_su30_formation == null:
+		return
+	_btn_su30_formation.text = "Đội Hình: Bay Đôi (2)" if _patrol_pair_mode else "Đội Hình: Bay Lẻ (8581)"
+	var st := _style_btn_compact_active if _patrol_pair_mode else _style_btn_compact_gold
+	_btn_su30_formation.add_theme_stylebox_override("normal", st)
+	_btn_su30_formation.add_theme_stylebox_override("hover", st)
+
+
+func _sync_patrol_sector_buttons() -> void:
+	for sdef in PATROL_SECTOR_DEFS:
+		var sid := str(sdef["id"])
+		var sb := _patrol_sector_btns.get(sid, null) as Button
+		if sb == null:
+			continue
+		var is_sel := (sid == _patrol_selected_sector)
+		var st := _style_btn_compact_gold if is_sel else _style_btn_compact
+		sb.add_theme_stylebox_override("normal", st)
+		sb.add_theme_stylebox_override("hover", st)
+		sb.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_sel else Color(0.90, 0.96, 1.0))
+
+
+func _show_patrol_feedback(msg: String, is_warn: bool = false) -> void:
+	if _lbl_patrol_feedback == null:
+		return
+	if msg.is_empty():
+		_lbl_patrol_feedback.visible = false
+		return
+	_lbl_patrol_feedback.text = msg
+	_lbl_patrol_feedback.add_theme_color_override("font_color", Color(1.0, 0.76, 0.34) if is_warn else Color(0.56, 0.98, 0.78))
+	_lbl_patrol_feedback.visible = true
+
+
+func _dispatch_patrol_mission_direct(mission_type: String, sector_id: String, pair_mode: bool) -> Dictionary:
+	var pm := _get_patrol_manager()
+	if pm != null and pm.has_method("dispatch_mission"):
+		var res_v: Variant = pm.call("dispatch_mission", mission_type, sector_id, {"pair_mode": pair_mode})
+		if res_v is Dictionary:
+			return res_v as Dictionary
+	var sq := _get_su30_squadron()
+	if sq != null and mission_type in ["CAP_ADIZ", "INTERCEPT_QRA", "RECON_ISR"]:
+		var launched := false
+		if mission_type == "INTERCEPT_QRA" and sq.has_method("scramble_intercept"):
+			launched = bool(sq.call("scramble_intercept", "", pair_mode))
+		elif mission_type == "RECON_ISR" and sq.has_method("scramble_recon"):
+			launched = bool(sq.call("scramble_recon", sector_id, pair_mode))
+		elif sq.has_method("scramble_cap"):
+			launched = bool(sq.call("scramble_cap", sector_id, pair_mode))
+		return {
+			"ok": launched,
+			"toast": "[SU-30MK2] Đã phát lệnh xuất kích %s." % mission_type if launched else "[SU-30MK2] Biên đội hiện chưa sẵn sàng xuất kích.",
+		}
+	return {"ok": false, "toast": "[TUẦN TRA] Trung tâm điều phối nhiệm vụ tuần tra chưa sẵn sàng."}
+
+
+func _dispatch_patrol_mission_from_ui(mission_type: String) -> void:
+	var res := _dispatch_patrol_mission_direct(mission_type, _patrol_selected_sector, _patrol_pair_mode)
+	var ok_r := bool(res.get("ok", false))
+	var warn_str := str(res.get("fuel_warning", ""))
+	var toast_s := str(res.get("toast", ""))
+	if not toast_s.is_empty():
+		_show_patrol_feedback(toast_s, (not ok_r) or (not warn_str.is_empty()))
+	_refresh_air_patrol_panel(true)
+	if _map_canvas != null:
+		_map_canvas.queue_redraw()
+
+
+func _on_su30_recall_pressed() -> void:
+	var msg := ""
+	if IslandCommandManager != null and IslandCommandManager.has_method("issue_fleet_order"):
+		msg = str(IslandCommandManager.issue_fleet_order("su30", "return"))
+	if msg.is_empty():
+		var sq := _get_su30_squadron()
+		if sq != null and sq.has_method("recall_to_base"):
+			var acted := bool(sq.call("recall_to_base", false))
+			msg = "[SU-30MK2] Đã phát lệnh thu hồi biên đội hạ cánh về sân đỗ QRA P-I." if acted else "[SU-30MK2] Biên đội hiện đang đậu hoặc đã ở pha tiếp cận sân đỗ QRA P-I."
+		else:
+			msg = "[SU-30MK2] Biên đội tiêm kích chưa sẵn sàng nhận lệnh."
+	_show_patrol_feedback(msg, false)
+	_refresh_air_patrol_panel(true)
+	if _map_canvas != null:
+		_map_canvas.queue_redraw()
+
+
+func _on_focus_qra_apron_pressed() -> void:
+	select_tab(0)
+	if _map_canvas != null:
+		_clear_map_follow()
+		_map_canvas.layer_aviation = true
+		_map_canvas.layer_island_pois = true
+		_map_canvas.active_preset = "custom"
+		_sync_map_preset_and_layer_buttons()
+		_map_canvas.focus_world_pos(QRA_LOT_FOCUS_XZ, 1.35)
+		show_map_hint("Sân Đỗ Tiêm Kích QRA Su-30MK2 8581/8582 (Lô P-I)")
+
+
+func _jump_map_to_patrol_mission(mission: Dictionary) -> void:
+	var m_short := str(mission.get("short_title", "Tuần Tra"))
+	var sec_lbl := str(mission.get("sector_label", ""))
+	var sec_center_v: Variant = mission.get("sector_center", Vector2(0.0, -900.0))
+	var sec_center: Vector2 = sec_center_v as Vector2 if sec_center_v is Vector2 else Vector2(0.0, -900.0)
+	var dom := str(mission.get("domain", "AIR"))
+	var uses_su := bool(mission.get("uses_su30", false))
+	var assets_v: Variant = mission.get("assets", [])
+	var assets: Array = assets_v as Array if assets_v is Array else []
+
+	select_tab(0)
+	if _map_canvas == null:
+		return
+	_map_canvas.layer_c4isr_radar = true
+	if dom == "AIR" or dom == "JOINT" or uses_su:
+		_map_canvas.layer_aviation = true
+	if dom == "SEA" or dom == "JOINT":
+		_map_canvas.layer_navy_ships = true
+	_map_canvas.active_preset = "custom"
+	_sync_map_preset_and_layer_buttons()
+
+	var follow_id := ""
+	for a_v in assets:
+		var aid := str(a_v)
+		var rec := _map_canvas.get_live_unit_record(aid)
+		if rec.is_empty():
+			continue
+		if bool(rec.get("airborne", false)) or float(rec.get("knots", 0.0)) > 1.0:
+			follow_id = aid
+			break
+
+	if not follow_id.is_empty():
+		_map_canvas.follow_unit_id = follow_id
+		var fpos := _map_canvas.get_follow_world_xz()
+		if fpos.is_finite():
+			_map_canvas.focus_world_pos(fpos, 0.22)
+		_sync_map_follow_buttons()
+	else:
+		_clear_map_follow()
+		_map_canvas.focus_world_pos(sec_center, 0.14)
+	show_map_hint("Hải đồ: %s · %s" % [m_short, sec_lbl])
+
+
+func _format_patrol_assets_label(assets_v: Variant, pair_mode: bool) -> String:
+	if not (assets_v is Array):
+		return "Lực lượng Trường Sa"
+	var parts: PackedStringArray = PackedStringArray()
+	var has_su1 := false
+	var has_su2 := false
+	for av in (assets_v as Array):
+		var a := str(av)
+		if a == "su30_1":
+			has_su1 = true
+		elif a == "su30_2":
+			has_su2 = true
+	if has_su1 or has_su2:
+		parts.append("Su-30MK2 8581/8582" if (has_su1 and has_su2 and pair_mode) else "Su-30MK2 8581")
+	for av in (assets_v as Array):
+		match str(av):
+			"hq179": parts.append("HQ-179")
+			"csb8002": parts.append("CSB 8002")
+			"kilo636": parts.append("Kilo 636")
+			"c295_aewc": parts.append("AEW&C 8904")
+			"uav01": parts.append("UAV-01")
+	return " · ".join(parts) if not parts.is_empty() else "Lực lượng Trường Sa"
+
+
+func _refresh_air_patrol_panel(force_rebuild: bool = false) -> void:
+	if _air_patrol_vb == null:
+		return
+	var snap: Dictionary = IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+	var pm := _get_patrol_manager()
+	var sq := _get_su30_squadron()
+
+	# 1. Read KPIs (in-place label updates, zero card rebuilds)
+	var kpis: Dictionary = {}
+	if pm != null and pm.has_method("get_summary_kpis"):
+		var kv: Variant = pm.call("get_summary_kpis")
+		if kv is Dictionary:
+			kpis = kv as Dictionary
+
+	var su_ready := int(kpis.get("su30_ready_count", int(snap.get("su30_ready_count", 2))))
+	if not kpis.has("su30_ready_count") and not snap.has("su30_ready_count") and sq != null and sq.has_method("is_ready_for_scramble"):
+		if bool(sq.call("is_ready_for_scramble", true)):
+			su_ready = 2
+		elif bool(sq.call("is_ready_for_scramble", false)):
+			su_ready = 1
+		else:
+			su_ready = 0
+
+	var active_missions: Array = []
+	if pm != null and pm.has_method("get_active_missions"):
+		var am_v: Variant = pm.call("get_active_missions")
+		if am_v is Array:
+			active_missions = am_v as Array
+	elif snap.get("active_patrol_missions") is Array:
+		active_missions = snap["active_patrol_missions"] as Array
+
+	var active_cnt := int(kpis.get("active_count", active_missions.size()))
+	var max_conc := maxi(1, int(kpis.get("max_concurrent", 3)))
+	var done_total := int(kpis.get("completed_total", 0))
+	var fuel_pct := int(kpis.get("fuel_stock_pct", 80))
+	if GameState != null and GameState.has_method("get_warehouse_stock"):
+		fuel_pct = clampi(int(GameState.call("get_warehouse_stock", "fuel")), 0, 100)
+
+	if _lbl_patrol_kpi_su30 != null:
+		_lbl_patrol_kpi_su30.text = "%d/2 Sẵn Sàng" % clampi(su_ready, 0, 2)
+		_lbl_patrol_kpi_su30.add_theme_color_override("font_color", Color(0.46, 0.98, 0.72) if su_ready >= 2 else Color(1.0, 0.84, 0.34))
+	if _lbl_patrol_kpi_active != null:
+		_lbl_patrol_kpi_active.text = "%d/%d Đang Chạy" % [active_cnt, max_conc]
+		_lbl_patrol_kpi_active.add_theme_color_override("font_color", Color(1.0, 0.88, 0.36) if active_cnt > 0 else Color(0.46, 0.94, 1.0))
+	if _lbl_patrol_kpi_fuel != null:
+		_lbl_patrol_kpi_fuel.text = "%d%%" % fuel_pct
+		var fcol := Color(0.46, 0.98, 0.72) if fuel_pct >= 25 else (Color(1.0, 0.74, 0.28) if fuel_pct >= 15 else Color(1.0, 0.42, 0.34))
+		_lbl_patrol_kpi_fuel.add_theme_color_override("font_color", fcol)
+	if _lbl_patrol_kpi_done != null:
+		_lbl_patrol_kpi_done.text = "%d Phi Vụ" % done_total
+
+	# 2. Update both Su-30MK2 status rows in-place (sanitized against negative zero knots)
+	_update_su30_status_label(_lbl_su30_1_status, 0, "su30_1", snap, sq)
+	_update_su30_status_label(_lbl_su30_2_status, 1, "su30_2", snap, sq)
+
+	# 3. Rebuild Active Missions cards ONLY when state/count/id signature changes; otherwise update progress bars in-place!
+	var active_sig := str(active_missions.size())
+	for mv in active_missions:
+		if mv is Dictionary:
+			var md := mv as Dictionary
+			active_sig += "|%s:%s:%s" % [str(md.get("id", "")), str(md.get("state", "")), "W" if not str(md.get("fuel_warning", "")).is_empty() else ""]
+
+	if force_rebuild or active_sig != _patrol_active_sig:
+		_patrol_active_sig = active_sig
+		_rebuild_patrol_active_cards(active_missions)
+	else:
+		for mv in active_missions:
+			if not (mv is Dictionary):
+				continue
+			var md := mv as Dictionary
+			var mid := str(md.get("id", ""))
+			if _patrol_active_card_widgets.has(mid):
+				var wd := _patrol_active_card_widgets[mid] as Dictionary
+				var pct_f := clampf(float(md.get("progress", 0.0)) * 100.0, 0.0, 100.0)
+				var pb := wd.get("pb", null) as ProgressBar
+				if pb != null and is_instance_valid(pb):
+					pb.value = pct_f
+				var l_pct := wd.get("pct", null) as Label
+				if l_pct != null and is_instance_valid(l_pct):
+					l_pct.text = "%d%%" % int(roundf(pct_f))
+				var l_st := wd.get("state", null) as Label
+				if l_st != null and is_instance_valid(l_st):
+					l_st.text = str(md.get("state_vi", md.get("state", "")))
+
+	# 4. Rebuild Recent 8 Completed Sorties log ONLY when history signature changes!
+	var hist_arr: Array = []
+	if pm != null and pm.has_method("get_recent_history"):
+		var hv: Variant = pm.call("get_recent_history")
+		if hv is Array:
+			hist_arr = hv as Array
+	var hist_sig := str(hist_arr.size())
+	if not hist_arr.is_empty():
+		var h0: Variant = hist_arr[0]
+		if h0 is Dictionary:
+			hist_sig += "|%s:%s:%s" % [str((h0 as Dictionary).get("id", "")), str((h0 as Dictionary).get("state", "")), str((h0 as Dictionary).get("ended_time_str", ""))]
+	if force_rebuild or hist_sig != _patrol_history_sig:
+		_patrol_history_sig = hist_sig
+		_rebuild_patrol_history_rows(hist_arr)
+
+
+func _update_su30_status_label(lbl: Label, jet_idx: int, prefix: String, snap: Dictionary, sq: Node) -> void:
+	if lbl == null:
+		return
+	var ph := str(snap.get(prefix + "_phase", ""))
+	var alt_m := float(snap.get(prefix + "_alt_m", 0.0))
+	var kts := float(snap.get(prefix + "_knots", 0.0))
+	var air := bool(snap.get(prefix + "_airborne", false))
+	if ph.is_empty() and sq != null and sq.has_method("get_jet_node"):
+		var jv: Variant = sq.call("get_jet_node", jet_idx)
+		if jv is Node and is_instance_valid(jv as Node):
+			var jn := jv as Node
+			if jn.has_method("get_flight_phase"):
+				ph = str(jn.call("get_flight_phase"))
+			if jn.has_method("get_altitude_m"):
+				alt_m = float(jn.call("get_altitude_m"))
+			if jn.has_method("get_airspeed_knots"):
+				kts = float(jn.call("get_airspeed_knots"))
+			if jn.has_method("is_airborne"):
+				air = bool(jn.call("is_airborne"))
+	if ph.is_empty():
+		ph = "Đậu QRA P-I"
+	if absf(kts) < 0.05:
+		kts = 0.0
+	if alt_m < 0.0:
+		alt_m = 0.0
+	lbl.text = "%s · ALT %dm · %.0f kt | %s" % [ph, int(roundf(alt_m)), kts, SU30_LOADOUT_TEXT]
+	lbl.add_theme_color_override("font_color", Color(0.48, 0.98, 0.78) if air else Color(0.86, 0.95, 1.0))
+
+
+func _rebuild_patrol_active_cards(active_missions: Array) -> void:
+	if _patrol_active_list_vb == null:
+		return
+	_patrol_active_card_widgets.clear()
+	for c in _patrol_active_list_vb.get_children():
+		_patrol_active_list_vb.remove_child(c)
+		c.queue_free()
+
+	if active_missions.is_empty():
+		var emp_card := PanelContainer.new()
+		emp_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		emp_card.add_theme_stylebox_override("panel", _style_card)
+		_patrol_active_list_vb.add_child(emp_card)
+		emp_card.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+			"patrol",
+			"Chưa có nhiệm vụ tuần tra đang triển khai. Chọn khu vực và phát lệnh điều động phía trên.",
+			12,
+			Color(0.76, 0.90, 0.98),
+			Color(0.46, 0.90, 1.0),
+			16
+		)))
+	else:
+		for mv in active_missions:
+			if not (mv is Dictionary):
+				continue
+			var m := mv as Dictionary
+			var mid := str(m.get("id", ""))
+			var mtitle := str(m.get("title", m.get("short_title", "Nhiệm Vụ Tuần Tra")))
+			var mshort := str(m.get("short_title", mtitle))
+			var sec_lbl := str(m.get("sector_label", ""))
+			var sec_c_v: Variant = m.get("sector_center", Vector2(0.0, -900.0))
+			var sec_c: Vector2 = sec_c_v as Vector2 if sec_c_v is Vector2 else Vector2(0.0, -900.0)
+			var st_vi := str(m.get("state_vi", m.get("state", "Đang thực thi")))
+			var prog_pct := clampf(float(m.get("progress", 0.0)) * 100.0, 0.0, 100.0)
+			var p_rew := float(m.get("prestige_reward", 5.0))
+			var m_rew := float(m.get("morale_reward", 4.0))
+			var f_warn := str(m.get("fuel_warning", ""))
+			var force_txt := _format_patrol_assets_label(m.get("assets", []), bool(m.get("pair_mode", true)))
+			var dom := str(m.get("domain", "AIR"))
+			var ico_id := "fighter" if dom == "AIR" else ("ship" if dom == "SEA" else "patrol")
+			var col_v: Variant = m.get("color", Color(0.32, 0.88, 1.0))
+			var m_col: Color = col_v as Color if col_v is Color else Color(0.32, 0.88, 1.0)
+
+			var card := PanelContainer.new()
+			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			card.add_theme_stylebox_override("panel", _style_approval_routine_card)
+			_patrol_active_list_vb.add_child(card)
+
+			var cvb := VBoxContainer.new()
+			cvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cvb.add_theme_constant_override("separation", 5)
+			card.add_child(cvb)
+
+			var hdr := HBoxContainer.new()
+			hdr.add_theme_constant_override("separation", 6)
+			cvb.add_child(hdr)
+
+			hdr.add_child(_wrap_icon_label(UIIcons.make_icon_label(ico_id, "[%s] %s" % [mid, mtitle], 12, Color(1.0, 0.96, 0.72), m_col, 16)))
+
+			var st_badge := PanelContainer.new()
+			st_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			st_badge.add_theme_stylebox_override("panel", _style_approval_badge_routine)
+			hdr.add_child(st_badge)
+
+			var l_st := Label.new()
+			l_st.text = st_vi
+			l_st.add_theme_font_size_override("font_size", 10)
+			l_st.add_theme_color_override("font_color", Color(0.86, 0.98, 1.0))
+			st_badge.add_child(l_st)
+
+			var l_meta := Label.new()
+			l_meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l_meta.add_theme_font_size_override("font_size", 11)
+			l_meta.add_theme_color_override("font_color", Color(0.78, 0.92, 0.98))
+			l_meta.text = "Khu vực: %s · Lực lượng: %s · Thưởng: +%.0f Uy tín · +%.0f Quân Dân" % [sec_lbl, force_txt, p_rew, m_rew]
+			cvb.add_child(l_meta)
+
+			if not f_warn.is_empty():
+				var l_fw := Label.new()
+				l_fw.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				l_fw.add_theme_font_size_override("font_size", 11)
+				l_fw.add_theme_color_override("font_color", Color(1.0, 0.78, 0.30))
+				l_fw.text = f_warn
+				cvb.add_child(l_fw)
+
+			var prog_hb := HBoxContainer.new()
+			prog_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+			prog_hb.add_theme_constant_override("separation", 8)
+			cvb.add_child(prog_hb)
+
+			var pb := ProgressBar.new()
+			pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pb.custom_minimum_size = Vector2(80.0, 10.0)
+			pb.min_value = 0.0
+			pb.max_value = 100.0
+			pb.value = prog_pct
+			pb.show_percentage = false
+			pb.add_theme_stylebox_override("background", _style_stock_bar_bg)
+			pb.add_theme_stylebox_override("fill", _style_stock_bar_fill_ok)
+			prog_hb.add_child(pb)
+
+			var l_pct := Label.new()
+			l_pct.text = "%d%%" % int(roundf(prog_pct))
+			l_pct.add_theme_font_size_override("font_size", 11)
+			l_pct.add_theme_color_override("font_color", Color(0.54, 1.0, 0.76))
+			prog_hb.add_child(l_pct)
+
+			_patrol_active_card_widgets[mid] = {"pb": pb, "pct": l_pct, "state": l_st}
+
+			var act_flow := HFlowContainer.new()
+			act_flow.add_theme_constant_override("h_separation", 6)
+			act_flow.add_theme_constant_override("v_separation", 5)
+			cvb.add_child(act_flow)
+
+			var cap_m := m.duplicate()
+			var b_map := _make_btn("Hải Đồ", Vector2(0, 38), _style_btn_compact_cyan, Color(0.95, 0.99, 1.0), "map", Color(0.46, 0.94, 1.0))
+			b_map.add_theme_font_size_override("font_size", 11)
+			UIIcons.apply_button_icon(b_map, "map", 13, Color(0.46, 0.94, 1.0))
+			b_map.pressed.connect(func() -> void: _jump_map_to_patrol_mission(cap_m))
+			act_flow.add_child(b_map)
+
+			var cap_gps_lbl := "%s · %s" % [mshort, sec_lbl]
+			var cap_gps_pos := Vector3(sec_c.x, 2.5, sec_c.y)
+			var b_gps := _make_btn("Ghim GPS", Vector2(0, 38), _style_btn_compact_gold, Color(1.0, 0.95, 0.62), "gps", Color(1.0, 0.88, 0.38))
+			b_gps.add_theme_font_size_override("font_size", 11)
+			UIIcons.apply_button_icon(b_gps, "gps", 13, Color(1.0, 0.88, 0.38))
+			b_gps.pressed.connect(func() -> void:
+				if GameState != null:
+					GameState.set_gps_pin(cap_gps_lbl, cap_gps_pos, "patrol")
+				if _map_canvas != null:
+					_map_canvas.queue_redraw()
+				_show_patrol_feedback("[GPS] Đã ghim tọa độ nhiệm vụ %s (X: %.0f, Z: %.0f)." % [cap_gps_lbl, cap_gps_pos.x, cap_gps_pos.z], false)
+			)
+			act_flow.add_child(b_gps)
+
+			var cap_mid := mid
+			var b_cancel := _make_btn("Thu Hồi", Vector2(0, 38), _style_btn_compact_danger, Color(1.0, 0.92, 0.90), "close", Color(1.0, 0.68, 0.62))
+			b_cancel.add_theme_font_size_override("font_size", 11)
+			UIIcons.apply_button_icon(b_cancel, "close", 13, Color(1.0, 0.68, 0.62))
+			b_cancel.pressed.connect(func() -> void:
+				var pm_c := _get_patrol_manager()
+				if pm_c != null and pm_c.has_method("cancel_mission"):
+					pm_c.call("cancel_mission", cap_mid)
+					_show_patrol_feedback("[TUẦN TRA · %s] Đã phát lệnh hủy & thu hồi lực lượng." % cap_mid, false)
+				_refresh_air_patrol_panel(true)
+				if _map_canvas != null:
+					_map_canvas.queue_redraw()
+			)
+			act_flow.add_child(b_cancel)
+
+	_apply_scroll_pass_filters(_patrol_active_list_vb)
+	if _air_patrol_sc != null:
+		TouchScrollGuard.refresh_children(_air_patrol_sc)
+
+
+func _rebuild_patrol_history_rows(hist_arr: Array) -> void:
+	if _patrol_history_list_vb == null:
+		return
+	for c in _patrol_history_list_vb.get_children():
+		_patrol_history_list_vb.remove_child(c)
+		c.queue_free()
+
+	if hist_arr.is_empty():
+		var l_emp := Label.new()
+		l_emp.text = "Chưa có phi vụ nào hoàn thành trong phiên chỉ huy này."
+		l_emp.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l_emp.add_theme_font_size_override("font_size", 11)
+		l_emp.add_theme_color_override("font_color", Color(0.68, 0.82, 0.92))
+		_patrol_history_list_vb.add_child(l_emp)
+	else:
+		var max_rows := mini(hist_arr.size(), 8)
+		for i in range(max_rows):
+			var hv: Variant = hist_arr[i]
+			if not (hv is Dictionary):
+				continue
+			var h := hv as Dictionary
+			var hid := str(h.get("id", ""))
+			var hshort := str(h.get("short_title", h.get("title", "Phi vụ")))
+			var hsec := str(h.get("sector_label", ""))
+			var hst := str(h.get("state", "COMPLETED"))
+			var hst_vi := str(h.get("state_vi", "Hoàn thành"))
+			var t_s := str(h.get("started_time_str", "--:--"))
+			var t_e := str(h.get("ended_time_str", "--:--"))
+			var p_r := float(h.get("prestige_reward", 0.0))
+			var m_r := float(h.get("morale_reward", 0.0))
+
+			var row := Label.new()
+			row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			row.add_theme_font_size_override("font_size", 11)
+			if hst == "COMPLETED":
+				row.text = "[%s -> %s] %s · %s (%s) | +%.0f Uy tín · +%.0f QĐ" % [t_s, t_e, hid, hshort, hsec, p_r, m_r]
+				row.add_theme_color_override("font_color", Color(0.56, 0.98, 0.76))
+			else:
+				row.text = "[%s -> %s] %s · %s (%s) | %s" % [t_s, t_e, hid, hshort, hsec, hst_vi]
+				row.add_theme_color_override("font_color", Color(0.84, 0.78, 0.62))
+			_patrol_history_list_vb.add_child(row)
+
+	_apply_scroll_pass_filters(_patrol_history_list_vb)
+	if _air_patrol_sc != null:
+		TouchScrollGuard.refresh_children(_air_patrol_sc)
 
 
 func _build_personnel_subpanel(parent: Control) -> void:
@@ -4653,18 +5814,35 @@ func _build_personnel_subpanel(parent: Control) -> void:
 
 
 func set_command_mode(mode: String) -> void:
-	var norm := "personnel" if mode == "personnel" else "fleet"
+	var norm := "fleet"
+	if mode == "personnel":
+		norm = "personnel"
+	elif mode == "air_patrol":
+		norm = "air_patrol"
 	if _cmd_mode == norm:
-		if norm == "personnel" and visible and _active_tab == 1:
-			_refresh_personnel_tab()
+		if visible and _active_tab == 1:
+			if norm == "personnel":
+				_refresh_personnel_tab()
+			elif norm == "air_patrol":
+				_refresh_air_patrol_panel(false)
 		return
 	_cmd_mode = norm
 	_expanded_post_npc_id = ""
 	_sync_cmd_mode_visuals()
 	if _cmd_mode == "personnel":
 		_refresh_personnel_tab()
+	elif _cmd_mode == "air_patrol":
+		_air_patrol_refresh_accum = 0.0
+		_refresh_air_patrol_panel(true)
 	else:
 		_refresh_command_tab()
+
+
+func open_air_patrol_tab() -> void:
+	_cmd_mode = "air_patrol"
+	_expanded_post_npc_id = ""
+	_sync_cmd_mode_visuals()
+	open_tablet(1)
 
 
 func open_personnel_tab() -> void:
@@ -4675,16 +5853,25 @@ func open_personnel_tab() -> void:
 
 
 func _sync_cmd_mode_visuals() -> void:
+	var is_fleet := (_cmd_mode == "fleet")
+	var is_air := (_cmd_mode == "air_patrol")
 	var is_pers := (_cmd_mode == "personnel")
 	if _cmd_fleet_container != null:
-		_cmd_fleet_container.visible = not is_pers
+		_cmd_fleet_container.visible = is_fleet
+	if _air_patrol_panel != null:
+		_air_patrol_panel.visible = is_air
 	if _personnel_panel != null:
 		_personnel_panel.visible = is_pers
 	if _btn_cmd_mode_fleet != null:
-		var st_f := _style_btn_compact_active if not is_pers else _style_btn_compact
+		var st_f := _style_btn_compact_active if is_fleet else _style_btn_compact
 		_btn_cmd_mode_fleet.add_theme_stylebox_override("normal", st_f)
 		_btn_cmd_mode_fleet.add_theme_stylebox_override("hover", st_f)
-		_btn_cmd_mode_fleet.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if not is_pers else Color(0.86, 0.94, 1.0))
+		_btn_cmd_mode_fleet.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_fleet else Color(0.86, 0.94, 1.0))
+	if _btn_cmd_mode_air_patrol != null:
+		var st_a := _style_btn_compact_cyan if is_air else _style_btn_compact
+		_btn_cmd_mode_air_patrol.add_theme_stylebox_override("normal", st_a)
+		_btn_cmd_mode_air_patrol.add_theme_stylebox_override("hover", st_a)
+		_btn_cmd_mode_air_patrol.add_theme_color_override("font_color", Color(0.95, 1.0, 1.0) if is_air else Color(0.86, 0.94, 1.0))
 	if _btn_cmd_mode_personnel != null:
 		var st_p := _style_btn_compact_gold if is_pers else _style_btn_compact
 		_btn_cmd_mode_personnel.add_theme_stylebox_override("normal", st_p)
@@ -4696,6 +5883,9 @@ func _sync_cmd_mode_visuals() -> void:
 func _sync_personnel_mode_button_count() -> void:
 	if _btn_cmd_mode_personnel == null:
 		return
+	if _is_ultra_compact:
+		_btn_cmd_mode_personnel.text = "Quân Lực"
+		return
 	var total_n := 48
 	if IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_summary"):
 		var sum_v: Variant = IslandCommandManager.call("get_personnel_summary")
@@ -4703,7 +5893,7 @@ func _sync_personnel_mode_button_count() -> void:
 			var t := int((sum_v as Dictionary).get("total", 0))
 			if t > 0:
 				total_n = t
-	_btn_cmd_mode_personnel.text = "Quản Lý Quân Lực (%d)" % total_n
+	_btn_cmd_mode_personnel.text = "Quân Lực (%d)" % total_n
 
 
 func _sync_personnel_unit_buttons(unit_breakdown: Dictionary, total_cnt: int) -> void:
@@ -4751,7 +5941,7 @@ func _refresh_personnel_tab() -> void:
 	var breakdown: Dictionary = summary.get("unit_breakdown", {}) as Dictionary if summary.get("unit_breakdown") is Dictionary else {}
 
 	if _btn_cmd_mode_personnel != null:
-		_btn_cmd_mode_personnel.text = "Quản Lý Quân Lực (%d)" % (total_n if total_n > 0 else 48)
+		_btn_cmd_mode_personnel.text = "Quân Lực" if _is_ultra_compact else ("Quân Lực (%d)" % (total_n if total_n > 0 else 48))
 	if _personnel_kpi_lbls.has("total"):
 		(_personnel_kpi_lbls["total"] as Label).text = str(total_n)
 	if _personnel_kpi_lbls.has("officers"):
@@ -5502,10 +6692,11 @@ func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, acti
 		var is_direct_kilo := (uid == "ssn189" and mid == "direct_pilot")
 		var is_flycam := (uid == "flycam" and mid == "deploy")
 		var is_dk1_heli := (uid == "dk1_heli" and mid == "supply_sortie")
-		var b_style := _style_btn_gold if (is_direct_kilo or is_dk1_heli) else (_style_btn_active if is_flycam else null)
+		var is_casa_cam := (uid == "casa212" and mid == "observer_cam")
+		var b_style := _style_btn_gold if (is_direct_kilo or is_dk1_heli) else (_style_btn_active if (is_flycam or is_casa_cam) else null)
 		var b_col := Color(1.0, 0.96, 0.72) if (is_direct_kilo or is_dk1_heli) else Color(0.95, 0.99, 1.0)
-		var b_tint := Color(1.0, 0.90, 0.44) if is_direct_kilo else (Color(0.42, 0.96, 1.0) if is_dk1_heli else (Color(0.36, 0.98, 0.88) if is_flycam else Color(0.68, 0.94, 1.0)))
-		var min_w := 0 if is_single else (204 if is_dk1_heli else (196 if is_flycam else (186 if is_direct_kilo else 118)))
+		var b_tint := Color(1.0, 0.90, 0.44) if is_direct_kilo else (Color(0.42, 0.96, 1.0) if is_dk1_heli else (Color(0.44, 0.98, 0.88) if is_casa_cam else (Color(0.36, 0.98, 0.88) if is_flycam else Color(0.68, 0.94, 1.0))))
+		var min_w := 0 if is_single else (204 if is_dk1_heli else (196 if is_flycam else (186 if is_direct_kilo else (132 if is_casa_cam else 118))))
 		var b := _make_btn(str(a[0]), Vector2(min_w, 44), b_style, b_col, ico, b_tint)
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		if is_single:
@@ -5514,6 +6705,12 @@ func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, acti
 			b.pressed.connect(func() -> void:
 				close_tablet()
 				direct_command_kilo636_requested.emit()
+			)
+		elif is_casa_cam:
+			b.name = "BtnCasa212Camera"
+			b.pressed.connect(func() -> void:
+				close_tablet()
+				aircraft_observer_requested.emit("casa212")
 			)
 		elif is_flycam:
 			b.name = "BtnTabletFlycam"
@@ -5752,6 +6949,10 @@ func _refresh_command_tab() -> void:
 		_cmd_tab_dirty = true
 		return
 	_sync_personnel_mode_button_count()
+	if _cmd_mode == "air_patrol":
+		_cmd_tab_dirty = true
+		_refresh_air_patrol_panel(false)
+		return
 	if _cmd_mode == "personnel":
 		_cmd_tab_dirty = true
 		return
@@ -5783,10 +6984,13 @@ func _refresh_command_tab() -> void:
 	var ka_airborne := bool(s.get("ka27pl_airborne", false))
 	var ka_status_txt := _format_ka27_tablet_status(ka_state, ka_airborne)
 	if _lbl_hq179_status != null:
+		var hq_kt := float(s.get("hq179_knots", 0.0))
+		if absf(hq_kt) < 0.05:
+			hq_kt = 0.0
 		_lbl_hq179_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | Ka-27PL: %s | Xuồng: %s" % [
 			str(s.get("hq179_state", "Neo Cầu Cảng HQ-179")),
 			int(s.get("hq179_heading", 180)),
-			float(s.get("hq179_knots", 0.0)),
+			hq_kt,
 			ka_status_txt,
 			str(s.get("hq179_boat_label", "Trong Khoang")),
 		]
@@ -5829,10 +7033,13 @@ func _refresh_command_tab() -> void:
 		_btn_hq179_boat_toggle.add_theme_stylebox_override("normal", bst)
 		_btn_hq179_boat_toggle.add_theme_stylebox_override("hover", bst)
 	if _lbl_csb8002_status != null:
+		var csb_kt := float(s.get("csb8002_knots", 0.0))
+		if absf(csb_kt) < 0.05:
+			csb_kt = 0.0
 		_lbl_csb8002_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | SAR: %s" % [
 			str(s.get("csb8002_state", "Neo Cầu Cảng 3")),
 			int(s.get("csb8002_heading", 180)),
-			float(s.get("csb8002_knots", 0.0)),
+			csb_kt,
 			str(s.get("csb_heli_status", "Đậu Sàn Đáp")),
 		]
 	if _btn_csb_heli_toggle != null:
@@ -5845,6 +7052,8 @@ func _refresh_command_tab() -> void:
 	if _lbl_c295m_status != null:
 		var c295m_ph := str(s.get("c295m_phase", "Đậu Sân Đỗ S1"))
 		var c295m_kt := float(s.get("c295m_knots", 0.0))
+		if absf(c295m_kt) < 0.05:
+			c295m_kt = 0.0
 		var c295m_air := bool(s.get("c295m_airborne", false))
 		if c295m_air or c295m_kt > 1.0:
 			_lbl_c295m_status.text = "Trạng thái: %s · %.0f kt" % [c295m_ph, c295m_kt]
@@ -5855,6 +7064,8 @@ func _refresh_command_tab() -> void:
 		var aewc_on_st := bool(s.get("c295_aewc_on_station", false))
 		var aewc_air := bool(s.get("c295_aewc_airborne", false))
 		var aewc_kt := float(s.get("c295_aewc_knots", 0.0))
+		if absf(aewc_kt) < 0.05:
+			aewc_kt = 0.0
 		var link_t_str := "LINK-T: PHÁT SÓNG TRỰC TUYẾN" if aewc_on_st else ("LINK-T: ĐỒNG BỘ ĐƯỜNG BAY" if aewc_air else "LINK-T: CHỜ CẤT CÁNH")
 		if aewc_air or aewc_kt > 1.0:
 			_lbl_c295_aewc_status.text = "Trạng thái: %s · %.0f kt | %s" % [aewc_ph, aewc_kt, link_t_str]
@@ -7071,7 +8282,7 @@ func _build_tab_exercise(parent: Control) -> Control:
 	)
 	move_row.add_child(_btn_ex_moving)
 
-	# 3. Participating Forces (8 Toggle Chips in 4x2 Grid)
+	# 3. Participating Forces (9 Toggle Chips in 3x3 Grid -> 0 horizontal overflow on iPhone!)
 	var frc_card := PanelContainer.new()
 	frc_card.name = "CardExerciseForces"
 	frc_card.add_theme_stylebox_override("panel", _style_card)
@@ -7080,10 +8291,10 @@ func _build_tab_exercise(parent: Control) -> Control:
 	frc_vb.add_theme_constant_override("separation", 6)
 	frc_card.add_child(frc_vb)
 
-	frc_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("hq", "3. CHỌN LỰC LƯỢNG THAM GIA (8 Đơn Vị Hiệp Đồng)", 13, Color(0.46, 0.98, 0.72), Color(0.46, 0.98, 0.72), 17)))
+	frc_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("hq", "3. CHỌN LỰC LƯỢNG THAM GIA (9 Đơn Vị Hiệp Đồng)", 13, Color(0.46, 0.98, 0.72), Color(0.46, 0.98, 0.72), 17)))
 
 	var frc_grid := GridContainer.new()
-	frc_grid.columns = 4
+	frc_grid.columns = 3
 	frc_grid.add_theme_constant_override("h_separation", 6)
 	frc_grid.add_theme_constant_override("v_separation", 6)
 	frc_vb.add_child(frc_grid)
@@ -7768,14 +8979,15 @@ func _refresh_approvals_tab() -> void:
 				if not str(a0.get("label", "")).is_empty():
 					primary_lbl = str(a0.get("label", primary_lbl))
 
-			var approve_btn_txt := "Phê Duyệt" if primary_lbl == "Phê Duyệt" else ("Phê Duyệt · %s" % primary_lbl)
+			var is_primary_su30 := (primary_act_id == "scramble_su30")
+			var approve_btn_txt := "Xuất Kích Su-30MK2" if is_primary_su30 else ("Phê Duyệt" if primary_lbl == "Phê Duyệt" else ("Phê Duyệt · %s" % primary_lbl))
 			var b_app := _make_btn(
 				approve_btn_txt,
-				Vector2(142, 42),
-				_style_btn_gold if is_urg else _style_btn_active,
-				Color(1.0, 0.97, 0.76) if is_urg else Color(0.95, 0.99, 1.0),
-				"check",
-				Color(0.48, 1.0, 0.72)
+				Vector2(154 if is_primary_su30 else 142, 42),
+				_style_btn_amber_tactical if is_primary_su30 else (_style_btn_gold if is_urg else _style_btn_active),
+				Color(1.0, 0.96, 0.76) if (is_urg or is_primary_su30) else Color(0.95, 0.99, 1.0),
+				"fighter" if is_primary_su30 else "check",
+				Color(1.0, 0.84, 0.36) if is_primary_su30 else Color(0.48, 1.0, 0.72)
 			)
 			b_app.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			var cap_did := did
@@ -7791,11 +9003,16 @@ func _refresh_approvals_tab() -> void:
 					_lbl_approvals_feedback.visible = true
 				_refresh_approvals_tab()
 				_refresh_logistics_card()
+				if is_primary_su30:
+					_refresh_air_patrol_panel(true)
+					if _map_canvas != null:
+						_map_canvas.queue_redraw()
 			)
 			btn_flow.add_child(b_app)
 
 			var has_self_gps_action := false
-			# Optional secondary tactical action (e.g. C4ISR Scramble AEW&C / Bastion-P handoff / QNg-918 self-drive GPS rescue)
+			var has_su30_scramble_btn := is_primary_su30
+			# Optional secondary tactical actions (e.g. Scramble Su-30MK2 / Scramble AEW&C / Bastion-P handoff / QNg-918 self-drive GPS rescue)
 			if actions_arr.size() > 1:
 				for ai in range(1, actions_arr.size()):
 					if not (actions_arr[ai] is Dictionary):
@@ -7806,14 +9023,17 @@ func _refresh_approvals_tab() -> void:
 						continue
 					var is_self_act := (extra_id == "self")
 					var is_reject_act := (extra_id == "reject")
+					var is_su30_act := (extra_id == "scramble_su30")
 					if is_self_act:
 						has_self_gps_action = true
-					var extra_lbl := str(a_extra.get("label", extra_id))
-					var ex_min_sz := Vector2(142, 42) if is_self_act else (Vector2(118, 42) if is_reject_act else Vector2(130, 42))
-					var ex_style := _style_btn_gold if is_self_act else (_style_btn_compact_danger if is_reject_act else _style_btn)
-					var ex_col := Color(1.0, 0.94, 0.56) if is_self_act else (Color(1.0, 0.90, 0.88) if is_reject_act else Color(0.94, 0.98, 1.0))
-					var ex_ico := "gps" if is_self_act else ("close" if is_reject_act else "radar")
-					var ex_ico_col := Color(1.0, 0.88, 0.40) if is_self_act else (Color(1.0, 0.72, 0.66) if is_reject_act else Color(0.46, 0.94, 1.0))
+					if is_su30_act:
+						has_su30_scramble_btn = true
+					var extra_lbl := "Xuất Kích Su-30MK2" if is_su30_act else str(a_extra.get("label", extra_id))
+					var ex_min_sz := Vector2(154, 42) if is_su30_act else (Vector2(142, 42) if is_self_act else (Vector2(118, 42) if is_reject_act else Vector2(130, 42)))
+					var ex_style := _style_btn_amber_tactical if is_su30_act else (_style_btn_gold if is_self_act else (_style_btn_compact_danger if is_reject_act else _style_btn))
+					var ex_col := Color(1.0, 0.96, 0.76) if is_su30_act else (Color(1.0, 0.94, 0.56) if is_self_act else (Color(1.0, 0.90, 0.88) if is_reject_act else Color(0.94, 0.98, 1.0)))
+					var ex_ico := "fighter" if is_su30_act else ("gps" if is_self_act else ("close" if is_reject_act else "radar"))
+					var ex_ico_col := Color(1.0, 0.84, 0.36) if is_su30_act else (Color(1.0, 0.88, 0.40) if is_self_act else (Color(1.0, 0.72, 0.66) if is_reject_act else Color(0.46, 0.94, 1.0)))
 					var b_ex := _make_btn(
 						extra_lbl,
 						ex_min_sz,
@@ -7828,16 +9048,45 @@ func _refresh_approvals_tab() -> void:
 						_suppress_approvals_signal_refresh = true
 						var res_e: Dictionary = IslandCommandManager.approve_dossier(cap_did, cap_extra)
 						_suppress_approvals_signal_refresh = false
-						if is_self_act and _map_canvas != null:
+						if (is_self_act or is_su30_act) and _map_canvas != null:
 							_map_canvas.queue_redraw()
 						var t_e := str(res_e.get("toast", ""))
 						if _lbl_approvals_feedback != null and not t_e.is_empty():
 							_lbl_approvals_feedback.text = t_e
-							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.74, 0.54) if is_reject_act else (Color(1.0, 0.92, 0.48) if is_self_act else Color(0.56, 0.98, 0.78)))
+							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.74, 0.54) if is_reject_act else (Color(1.0, 0.86, 0.38) if (is_self_act or is_su30_act) else Color(0.56, 0.98, 0.78)))
 							_lbl_approvals_feedback.visible = true
 						_refresh_approvals_tab()
+						if is_su30_act:
+							_refresh_air_patrol_panel(true)
 					)
 					btn_flow.add_child(b_ex)
+
+			# Fallback flag check if urgent_c4isr offers scramble_su30 via boolean meta/field without actions_arr entry
+			var d_meta_v: Variant = d.get("meta")
+			var d_meta: Dictionary = d_meta_v as Dictionary if d_meta_v is Dictionary else {}
+			var offers_su30_flag := (
+				did == "urgent_c4isr"
+				and not has_su30_scramble_btn
+				and (bool(d.get("can_scramble_su30", false)) or bool(d.get("scramble_su30", false)) or bool(d_meta.get("can_scramble_su30", false)) or bool(d_meta.get("scramble_su30", false)))
+			)
+			if offers_su30_flag:
+				var b_su30_flag := _make_btn("Xuất Kích Su-30MK2", Vector2(154, 42), _style_btn_amber_tactical, Color(1.0, 0.96, 0.76), "fighter", Color(1.0, 0.84, 0.36))
+				b_su30_flag.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				b_su30_flag.pressed.connect(func() -> void:
+					_suppress_approvals_signal_refresh = true
+					var res_f: Dictionary = IslandCommandManager.approve_dossier(cap_did, "scramble_su30")
+					_suppress_approvals_signal_refresh = false
+					var t_f := str(res_f.get("toast", ""))
+					if _lbl_approvals_feedback != null and not t_f.is_empty():
+						_lbl_approvals_feedback.text = t_f
+						_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.86, 0.38))
+						_lbl_approvals_feedback.visible = true
+					_refresh_approvals_tab()
+					_refresh_air_patrol_panel(true)
+					if _map_canvas != null:
+						_map_canvas.queue_redraw()
+				)
+				btn_flow.add_child(b_su30_flag)
 
 			# [Ghim GPS] when dossier resolves to a world coordinate (skip duplicate when explicit "self" GPS action is already shown)
 			var gps_info := _resolve_dossier_gps_target(d)
@@ -7963,6 +9212,7 @@ func open_tablet(tab_idx: int = 0) -> void:
 	GameState.tablet_open = true
 	GameState.release_mouse_capture()
 	_cmd_refresh_accum = 0.0
+	_air_patrol_refresh_accum = 0.0
 	_ex_refresh_accum = 0.0
 	_map_redraw_accum = 0.0
 	_urgent_pulse_accum = 0.0
@@ -8036,9 +9286,12 @@ func select_tab(idx: int) -> void:
 				_map_canvas.queue_redraw()
 		1:
 			_cmd_refresh_accum = 0.0
+			_air_patrol_refresh_accum = 0.0
 			_sync_cmd_mode_visuals()
 			if _cmd_mode == "personnel":
 				_refresh_personnel_tab()
+			elif _cmd_mode == "air_patrol":
+				_refresh_air_patrol_panel(true)
 			else:
 				_refresh_command_tab()
 		2:
@@ -8107,7 +9360,12 @@ func _process(delta: float) -> void:
 				if skind in ["vessel", "aircraft", "fishing", "c4isr"]:
 					_refresh_map_action_card(false)
 	elif _active_tab == 1:
-		if _cmd_mode == "fleet":
+		if _cmd_mode == "air_patrol":
+			_air_patrol_refresh_accum += delta
+			if _air_patrol_refresh_accum >= 0.50:
+				_air_patrol_refresh_accum = 0.0
+				_refresh_air_patrol_panel(false)
+		elif _cmd_mode == "fleet":
 			if _cmd_tab_dirty:
 				_cmd_refresh_accum = 0.0
 				_refresh_command_tab()
@@ -8297,7 +9555,7 @@ func _apply_safe_area() -> void:
 		_btn_map_zout.custom_minimum_size = Vector2(34, 32) if ultra_compact else Vector2(38, 36)
 	for cb in _map_card_btns:
 		if cb != null:
-			cb.custom_minimum_size = Vector2(0, 30 if ultra_compact else 34)
+			cb.custom_minimum_size = Vector2(0, 36 if ultra_compact else 38)
 			cb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
 	if _lbl_card_title != null:
 		_lbl_card_title.add_theme_font_size_override("font_size", 12 if ultra_compact else 13)
@@ -8326,12 +9584,45 @@ func _apply_safe_area() -> void:
 		if afb != null:
 			afb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 			afb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
+	if _cmd_mode_bar != null:
+		_cmd_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
+	var cmd_ico_sz := 12 if ultra_compact else 16
 	if _btn_cmd_mode_fleet != null:
+		_btn_cmd_mode_fleet.text = "Hạm Đội" if ultra_compact else "Hạm Đội & Đảo"
 		_btn_cmd_mode_fleet.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 		_btn_cmd_mode_fleet.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+		if hide_tab_icons:
+			_btn_cmd_mode_fleet.icon = null
+		else:
+			UIIcons.apply_button_icon(_btn_cmd_mode_fleet, "hq", cmd_ico_sz, Color(1.0, 0.88, 0.40))
+	if _btn_cmd_mode_air_patrol != null:
+		_btn_cmd_mode_air_patrol.text = "Tuần Tra · KQ" if ultra_compact else "Tuần Tra & Su-30"
+		_btn_cmd_mode_air_patrol.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
+		_btn_cmd_mode_air_patrol.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+		if hide_tab_icons:
+			_btn_cmd_mode_air_patrol.icon = null
+		else:
+			UIIcons.apply_button_icon(_btn_cmd_mode_air_patrol, "fighter", cmd_ico_sz, Color(0.38, 0.94, 1.0))
 	if _btn_cmd_mode_personnel != null:
+		_sync_personnel_mode_button_count()
 		_btn_cmd_mode_personnel.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 		_btn_cmd_mode_personnel.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+		if hide_tab_icons:
+			_btn_cmd_mode_personnel.icon = null
+		else:
+			UIIcons.apply_button_icon(_btn_cmd_mode_personnel, "rank_star", cmd_ico_sz, Color(0.98, 0.84, 0.36))
+	if _air_patrol_kpi_grid != null:
+		_air_patrol_kpi_grid.columns = 2 if ultra_compact else 4
+	for psid in _patrol_sector_btns.keys():
+		var psb := _patrol_sector_btns[psid] as Button
+		if psb != null:
+			psb.custom_minimum_size = Vector2(0, 38)
+			psb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
+	for pmid in _patrol_dispatch_btns.keys():
+		var pmb := _patrol_dispatch_btns[pmid] as Button
+		if pmb != null:
+			pmb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
+			pmb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
 	if _civic_mode_bar != null:
 		_civic_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
 	if _btn_civic_mode_life != null:

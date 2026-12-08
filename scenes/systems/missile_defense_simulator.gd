@@ -1490,7 +1490,7 @@ func get_friendly_aircraft_contacts() -> Array[Dictionary]:
 		for fn: Node in f_nodes:
 			if fn == null or not is_instance_valid(fn):
 				continue
-			if j1 == null:
+			if j1 == null and fn != j2:
 				j1 = fn
 			elif j2 == null and fn != j1:
 				j2 = fn
@@ -1499,11 +1499,11 @@ func get_friendly_aircraft_contacts() -> Array[Dictionary]:
 			if sq != null and is_instance_valid(sq) and sq.has_method("get_jet_node"):
 				if j1 == null:
 					var j1v: Variant = sq.call("get_jet_node", 0)
-					if j1v is Node and is_instance_valid(j1v as Node):
+					if j1v is Node and is_instance_valid(j1v as Node) and (j1v as Node) != j2:
 						j1 = j1v as Node
 				if j2 == null:
 					var j2v: Variant = sq.call("get_jet_node", 1)
-					if j2v is Node and is_instance_valid(j2v as Node):
+					if j2v is Node and is_instance_valid(j2v as Node) and (j2v as Node) != j1:
 						j2 = j2v as Node
 
 	if j1 != null and is_instance_valid(j1):

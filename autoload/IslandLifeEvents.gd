@@ -5,7 +5,7 @@ extends Node
 ## 2. HQ-571 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 11 Town Families, Fishermen, DK1/15)
 ## 3. 10 Organic Civic Outreach & Civil-Military Aviation Situations ("Sổ Dân Vận", incl. C-295M Airlift & MEDEVAC!)
 ## 4. Relaxing Island Life (Cafe Wonder Clues, Cultural Night Guitar, Pier/Lock Fishing)
-## 5. 35-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4, incl. 3 Oil & Gas Milestones!)
+## 5. 37-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4, incl. Oil & Gas + Su-30MK2 Air-Sea Milestones!)
 
 signal life_event_announced(msg: String)
 signal storm_stage_changed(stage: int, label: String)
@@ -61,7 +61,7 @@ const WONDER_CLUES: PackedStringArray = [
 	"[QUÁN NƯỚC] \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
 ]
 
-## 35-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
+## 37-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
 const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Gia Đình Quốc Thông", "text": "06:45 sáng, Chỉ Huy Trưởng Quốc Thông cùng vợ Phương Anh và hai con Quốc Minh, Minh Anh đứng trên hiên gỗ Nhà Công Vụ nhìn ra tàu ngầm Kilo 636 HQ-182 Hà Nội neo uy nghi giữa nắng vàng Trường Sa."},
 	{"id": "d02", "title": "02. Lễ Chào Cờ Dưới Cột Mốc Chủ Quyền", "text": "Toàn quân dân trang nghiêm chào Quốc kỳ giữa gió biển. Lời thề giữ biển khắc sâu trong tim mỗi người lính đảo."},
@@ -98,6 +98,8 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d33", "title": "33. Chuyến Xuất Bán Dầu Thô Đầu Tiên Từ FSO Trường Sa-01", "text": "Lô dầu thô đầu tiên từ Cụm Giàn Đại Hùng-TS qua tàu kho nổi FSO Trường Sa-01 được xuất bán thành công, đóng góp nguồn lực năng lượng và tiếp thêm nhiên liệu ổn định cho toàn đảo Trường Sa Lớn!"},
 	{"id": "d34", "title": "34. Khống Chế Thành Công Sự Cố Áp Suất Giàn Đại Hùng-TS", "text": "Phối hợp chặt chẽ giữa Phòng SCADA, đội kỹ sư HSE và hệ thống van chống phun trào BOP đã kịp thời khống chế áp suất đầu giếng, bảo vệ an toàn tuyệt đối cho Giàn Đại Hùng-TS và môi trường Biển Đông!"},
 	{"id": "d35", "title": "35. Lệnh Khóa ESD & Sơ Tán An Toàn Kíp Kỹ Sư Trước Bão Lớn", "text": "Trước cơn sóng dữ Biển Đông, lệnh khóa khẩn cấp ESD và chuyến bay sơ tán khẩn cấp đưa toàn bộ kỹ sư từ Giàn Đại Hùng-TS về Đảo Trường Sa Lớn an toàn tuyệt đối — tính mạng con người là trên hết!"},
+	{"id": "d36", "title": "36. Hổ Mang Chúa Su-30MK2 Cất Cánh Từ Trường Sa", "text": "Từ Sân đỗ Trực chiến QRA Lô P-I phía Bắc đường băng 09/27, cặp tiêm kích đa năng Su-30MK2 số hiệu 8581 và 8582 rền vang hai động cơ đốt tăng lực AL-31FP lao vút lên bầu trời xanh Trường Sa, mở rộng lưới radar Bars N011M bảo vệ vững chắc vùng trời Tổ quốc!"},
+	{"id": "d37", "title": "37. Hiệp Đồng Tuần Tra Không - Hải Quân Toàn Quần Đảo", "text": "Biên đội tiêm kích Su-30MK2 gầm vang trên không hiệp đồng chặt chẽ cùng Kỳ Hạm HQ-179 Đinh Tiên Hoàng, Tàu CSB 8002 và Tàu Ngầm Kilo 636 HQ-182 rẽ sóng tuần tra khắp quần đảo Trường Sa - thế trận phòng thủ liên hoàn vững như bàn thạch nơi đầu sóng ngọn gió!"},
 ]
 
 # --- 4-Stage Tropical Storm State ---
@@ -878,7 +880,7 @@ func perform_pier_fishing() -> String:
 
 
 # ==============================================================================
-# 5. 35-ENTRY NHẬT KÝ THỦ TRƯỞNG
+# 5. 37-ENTRY NHẬT KÝ THỦ TRƯỞNG
 # ==============================================================================
 func unlock_diary(diary_id: String) -> void:
 	if diary_id.is_empty() or unlocked_diary_ids.has(diary_id):

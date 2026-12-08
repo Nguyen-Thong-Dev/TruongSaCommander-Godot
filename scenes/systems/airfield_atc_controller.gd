@@ -327,7 +327,7 @@ func request_landing_clearance(callsign: String) -> bool:
 		)
 		return true
 
-	_enqueue_unique(cs, "LANDING", 2)
+	_enqueue_unique(cs, "LANDING", 3)
 	return false
 
 
@@ -814,6 +814,9 @@ func _refresh_derived_status(rec: Dictionary) -> void:
 		rec["color_tag"] = "green"
 	elif ph.contains("khởi động"):
 		rec["status_short"] = "KHỞI ĐỘNG"
+		rec["color_tag"] = "amber"
+	elif ph.contains("nạp dầu") or ph.contains("tái trang bị"):
+		rec["status_short"] = "TÁI TRANG BỊ"
 		rec["color_tag"] = "amber"
 	else:
 		rec["status_short"] = "SẴN SÀNG"

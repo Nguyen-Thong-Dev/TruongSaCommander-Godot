@@ -2828,10 +2828,16 @@ func _sync_subtitle_bar_layout() -> void:
 			free_l = minf(left_clear, maxf(12.0, free_r - 180.0))
 			want_w = minf(420.0, maxf(180.0, free_r - free_l))
 	elif _hud_mode == "uav":
-		target_top = 48.0
-		free_l = 16.0
-		free_r = safe_w - 168.0
-		want_w = minf(500.0, maxf(180.0, free_r - free_l))
+		if GameState != null and GameState.aircraft_observer_open:
+			target_top = 66.0
+			free_l = 16.0
+			free_r = safe_w - 16.0
+			want_w = minf(540.0, safe_w * 0.72)
+		else:
+			target_top = 48.0
+			free_l = 16.0
+			free_r = safe_w - 168.0
+			want_w = minf(500.0, maxf(180.0, free_r - free_l))
 	else:
 		# Foot exploration: clears TopStatusPill and reserves 218px (safe_h >= 356) / 194px (safe_h < 356)
 		# on the right for BOTH RotatingMinimap AND BtnBinoculars (0px overlap!)
