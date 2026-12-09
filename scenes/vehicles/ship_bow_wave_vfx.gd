@@ -27,9 +27,18 @@ const PARAM_SUN_COLOR: StringName = &"u_sun_color"
 const PARAM_DAY_FACTOR: StringName = &"u_day_factor"
 const PARAM_HORIZON_COLOR: StringName = &"u_horizon_color"
 const PARAM_STORM_FACTOR: StringName = &"u_storm_factor"
+const PARAM_ENCOUNTER: StringName = &"u_encounter"
+const PARAM_WIND_SIDE: StringName = &"u_wind_side"
+const PARAM_IDLE_SLAP: StringName = &"u_idle_slap"
+const PARAM_CONTACT_FADE: StringName = &"u_contact_fade"
+const PARAM_HULL_WAVE_PROFILE: StringName = &"u_hull_wave_profile"
 
 # Shared compiled bow-wave shader across all vessels (prevents duplicate Metal PSOs at boot)
 static var _shared_bow_shader: Shader = null
+
+
+static func clear_caches() -> void:
+	_shared_bow_shader = null
 
 # Vessel configuration parameters
 var _ship_length: float = 90.0
@@ -51,6 +60,13 @@ var _scroll: float = 0.0
 var _smooth_speed: float = 0.0
 var _smooth_drift: float = 0.0
 var _smooth_slam: float = 0.0
+var _smooth_encounter: float = 0.5
+var _smooth_wind_side: float = 0.0
+var _smooth_idle_slap: float = 0.0
+var _smooth_contact_fade: float = 1.0
+var _prev_clearance: float = 0.0
+var _airborne_peak_clearance: float = 0.0
+var _landing_burst: float = 0.0
 var _spray_fade_timer: float = 0.0
 var _spray_needs_restart: bool = false
 
@@ -176,6 +192,13 @@ func reset_vfx() -> void:
 	_smooth_speed = 0.0
 	_smooth_drift = 0.0
 	_smooth_slam = 0.0
+	_smooth_encounter = 0.5
+	_smooth_wind_side = 0.0
+	_smooth_idle_slap = 0.0
+	_smooth_contact_fade = 1.0
+	_prev_clearance = 0.0
+	_airborne_peak_clearance = 0.0
+	_landing_burst = 0.0
 	_spray_fade_timer = 0.0
 	_spray_needs_restart = true
 
@@ -186,6 +209,11 @@ func reset_vfx() -> void:
 		_bow_wave_mat.set_shader_parameter(PARAM_SPEED_NORM, 0.0)
 		_bow_wave_mat.set_shader_parameter(PARAM_DRIFT, 0.0)
 		_bow_wave_mat.set_shader_parameter(PARAM_SLAM, 0.0)
+		_bow_wave_mat.set_shader_parameter(PARAM_ENCOUNTER, 0.5)
+		_bow_wave_mat.set_shader_parameter(PARAM_WIND_SIDE, 0.0)
+		_bow_wave_mat.set_shader_parameter(PARAM_IDLE_SLAP, 0.0)
+		_bow_wave_mat.set_shader_parameter(PARAM_CONTACT_FADE, 1.0)
+		_bow_wave_mat.set_shader_parameter(PARAM_HULL_WAVE_PROFILE, Vector4.ZERO)
 	if _spray_particles != null:
 		_spray_particles.emitting = false
 		_spray_particles.visible = false
@@ -196,7 +224,12 @@ func update_vfx(
 	speed_mps: float,
 	drift_rad: float,
 	bow_slam_strength: float,
-	is_surfaced: bool = true
+	is_surfaced: bool = true,
+	bow_encounter: float = 0.5,
+	bow_submerge: float = 0.0,
+	wind_side_signed: float = 0.0,
+	water_clearance: float = 0.0,
+	hull_wave_profile: Vector4 = Vector4.ZERO
 ) -> void:
 	if not _configured or dt <= 0.0:
 		return
@@ -208,13 +241,19 @@ func update_vfx(
 	var dt_c: float = minf(dt, 0.1)
 	var moving_fwd: bool = (speed_mps >= 0.0)
 	var fwd_speed: float = maxf(speed_mps, 0.0)
-	var slam_in: float = clampf(bow_slam_strength, 0.0, 1.5) if moving_fwd else 0.0
 
 	# 1. Submerged / Stowed / Stopped Gate -> strict 0 DC
 	if not is_surfaced:
 		_smooth_speed = 0.0
 		_smooth_drift = 0.0
 		_smooth_slam = 0.0
+		_smooth_encounter = 0.5
+		_smooth_wind_side = 0.0
+		_smooth_idle_slap = 0.0
+		_smooth_contact_fade = 1.0
+		_prev_clearance = 0.0
+		_airborne_peak_clearance = 0.0
+		_landing_burst = 0.0
 		_spray_fade_timer = 0.0
 		_spray_needs_restart = true
 		if _bow_wave_mi != null and _bow_wave_mi.visible:
@@ -226,12 +265,40 @@ func update_vfx(
 				_spray_particles.visible = false
 		return
 
+	# Airborne boat clearance fade & touchdown splashdown landing burst
+	var clearance_c: float = maxf(water_clearance, 0.0)
+	var contact_fade_raw: float = 1.0 - smoothstep(0.05, 0.25, clearance_c)
+	if clearance_c > 0.22:
+		_airborne_peak_clearance = maxf(_airborne_peak_clearance, clearance_c)
+	if (_prev_clearance > 0.22 or _airborne_peak_clearance > 0.22) and clearance_c <= 0.08:
+		var peak_c: float = maxf(_prev_clearance, _airborne_peak_clearance)
+		_landing_burst = maxf(_landing_burst, clampf(0.75 + peak_c * 0.45, 0.75, 1.40))
+		_airborne_peak_clearance = 0.0
+	_prev_clearance = clearance_c
+	if _landing_burst > 0.0:
+		_landing_burst = maxf(0.0, _landing_burst - dt_c * 2.8)
+
+	var cf_rate: float = 24.0 if contact_fade_raw > _smooth_contact_fade else 14.0
+	_smooth_contact_fade = lerpf(_smooth_contact_fade, contact_fade_raw, clampf(dt_c * cf_rate, 0.0, 1.0))
+	if contact_fade_raw >= 0.999 and _smooth_contact_fade > 0.98:
+		_smooth_contact_fade = 1.0
+	elif contact_fade_raw <= 0.001 and _smooth_contact_fade < 0.02:
+		_smooth_contact_fade = 0.0
+
+	var slam_base: float = maxf(bow_slam_strength, 0.0) if moving_fwd else 0.0
+	var slam_in: float = clampf(slam_base + _landing_burst, 0.0, 1.5)
+	var enc_c: float = clampf(bow_encounter, 0.0, 1.0)
+	var submerge_c: float = clampf(bow_submerge, 0.0, 1.5)
+	var wind_side_c: float = clampf(wind_side_signed, -1.0, 1.0)
+
 	# Smooth response so bow wave & spray never pop across frames (reverse speed <= 0 fades smoothly toward 0)
 	var spd_blend: float = clampf(dt_c * 6.5, 0.0, 1.0)
 	var slam_rate: float = 11.0 if slam_in > _smooth_slam else 3.2
 	_smooth_speed = lerpf(_smooth_speed, fwd_speed, spd_blend)
 	_smooth_drift = lerpf(_smooth_drift, clampf(drift_rad, -0.8, 0.8), clampf(dt_c * 5.5, 0.0, 1.0))
 	_smooth_slam = lerpf(_smooth_slam, slam_in, clampf(dt_c * slam_rate, 0.0, 1.0))
+	_smooth_encounter = lerpf(_smooth_encounter, enc_c, clampf(dt_c * 5.0, 0.0, 1.0))
+	_smooth_wind_side = lerpf(_smooth_wind_side, wind_side_c, clampf(dt_c * 4.5, 0.0, 1.0))
 
 	var spd_norm: float = clampf(fwd_speed / _ref_speed_mps, 0.0, 1.35)
 	var fwd_smooth: float = clampf(_smooth_speed / _ref_speed_mps, 0.0, 1.35)
@@ -239,24 +306,7 @@ func update_vfx(
 		_smooth_speed = 0.0
 		fwd_smooth = 0.0
 
-	# 2. Update Mesh 1: 3D Bow Wave Mustache + Hull Side Foam Collars (smooth 0->1 fade, 0 DC when fwd_smooth < 0.03)
-	if fwd_smooth < 0.03:
-		if _bow_wave_mi != null and _bow_wave_mi.visible:
-			_bow_wave_mi.visible = false
-	else:
-		var scroll_step: float = dt_c * (0.38 + clampf(_smooth_speed / maxf(_half_beam * 1.4, 2.2), 0.15, 3.8))
-		_scroll = fposmod(_scroll + scroll_step, 1024.0)
-		if _bow_wave_mi != null:
-			if not _bow_wave_mi.visible:
-				_bow_wave_mi.visible = true
-		if _bow_wave_mat != null:
-			_bow_wave_mat.set_shader_parameter(PARAM_SCROLL, _scroll)
-			_bow_wave_mat.set_shader_parameter(PARAM_SPEED_NORM, fwd_smooth)
-			_bow_wave_mat.set_shader_parameter(PARAM_DRIFT, _smooth_drift)
-			_bow_wave_mat.set_shader_parameter(PARAM_SLAM, _smooth_slam)
-			_sync_bow_atmosphere_uniforms()
-
-	# 3. Update Mesh 2: 2-Tier Bow Slam Spray GPUParticles3D (1 DC when spraying forward, 0 DC when calm/idle/reversing)
+	# Local wave & weather conditions (harbor-sheltered calm factor prevents false storm spray/slap in basins)
 	var wave_h: float = 0.62
 	var storm_f: float = 0.0
 	var wind_str: float = 0.45
@@ -265,14 +315,73 @@ func update_vfx(
 		storm_f = float(_game_state.storm_factor)
 		wind_str = float(_game_state.wind_strength)
 
-	var sea_chop: float = clampf((wave_h - 0.55) / 2.6, 0.0, 1.0) * 0.85 + storm_f * 0.35
+	var local_calm: float = 1.0
+	if is_inside_tree() and _ocean_physics != null:
+		var gp: Vector3 = global_position
+		local_calm = float(_ocean_physics.get_ocean_calm_factor(gp.x, gp.z))
+	var local_wave_h: float = wave_h * local_calm
+
+	# Idle / slow hull-slap collar intensity when stationary in rough sea (> 0.45m local waves)
+	var idle_slap_target: float = 0.0
+	if local_wave_h > 0.45 and fwd_smooth < 0.26:
+		var wave_slap: float = clampf((local_wave_h - 0.45) / 1.4, 0.0, 1.0)
+		var slow_mask: float = 1.0 - smoothstep(0.03, 0.26, fwd_smooth)
+		idle_slap_target = wave_slap * slow_mask * _smooth_contact_fade
+	var slap_blend: float = clampf(dt_c * (5.5 if idle_slap_target > _smooth_idle_slap else 4.0), 0.0, 1.0)
+	_smooth_idle_slap = lerpf(_smooth_idle_slap, idle_slap_target, slap_blend)
+	if idle_slap_target <= 0.0 and _smooth_idle_slap < 0.005:
+		_smooth_idle_slap = 0.0
+
+	# 2. Update Mesh 1: 3D Bow Wave Mustache + Hull Side Foam Collars (0 DC when calm-stopped or airborne)
+	var show_bow_mesh: bool = (_smooth_contact_fade > 0.01) and ((fwd_smooth >= 0.03) or (_smooth_idle_slap > 0.02))
+	if not show_bow_mesh:
+		if _bow_wave_mi != null and _bow_wave_mi.visible:
+			_bow_wave_mi.visible = false
+	else:
+		var scroll_rate: float = (
+			(0.38 + clampf(_smooth_speed / maxf(_half_beam * 1.4, 2.2), 0.15, 3.8))
+			if fwd_smooth >= 0.03
+			else (0.24 + _smooth_idle_slap * 0.42)
+		)
+		_scroll = fposmod(_scroll + dt_c * scroll_rate, 1024.0)
+		if _bow_wave_mi != null:
+			if not _bow_wave_mi.visible:
+				_bow_wave_mi.visible = true
+		if _bow_wave_mat != null:
+			_bow_wave_mat.set_shader_parameter(PARAM_SCROLL, _scroll)
+			_bow_wave_mat.set_shader_parameter(PARAM_SPEED_NORM, fwd_smooth)
+			_bow_wave_mat.set_shader_parameter(PARAM_DRIFT, _smooth_drift)
+			_bow_wave_mat.set_shader_parameter(PARAM_SLAM, _smooth_slam)
+			_bow_wave_mat.set_shader_parameter(PARAM_ENCOUNTER, _smooth_encounter)
+			_bow_wave_mat.set_shader_parameter(PARAM_WIND_SIDE, _smooth_wind_side)
+			_bow_wave_mat.set_shader_parameter(PARAM_IDLE_SLAP, _smooth_idle_slap)
+			_bow_wave_mat.set_shader_parameter(PARAM_CONTACT_FADE, _smooth_contact_fade)
+			_bow_wave_mat.set_shader_parameter(PARAM_HULL_WAVE_PROFILE, hull_wave_profile)
+			_sync_bow_atmosphere_uniforms()
+
+	# 3. Update Mesh 2: 2-Tier Bow Slam Spray GPUParticles3D (world-space local_coords = false, 0 DC when calm/idle)
+	var sea_chop: float = clampf((local_wave_h - 0.55) / 2.6, 0.0, 1.0) * 0.85 + storm_f * local_calm * 0.35
 	var high_spd_spray: float = clampf((spd_norm - 0.42) / 0.58, 0.0, 1.0) * clampf(
 		sea_chop + (0.28 if _is_fast_craft else 0.08),
 		0.0,
 		1.0
 	)
-	var slam_sig: float = clampf((slam_in - 0.15) / 0.85, 0.0, 1.0) if (moving_fwd and slam_in > 0.15) else 0.0
-	var want_spray: bool = moving_fwd and ((slam_in > 0.15) or (fwd_speed > 4.2 and high_spd_spray > 0.14))
+	high_spd_spray *= lerpf(0.28, 1.0, enc_c) * _smooth_contact_fade
+	var submerge_sig: float = (
+		clampf((submerge_c - 0.20) / 0.80, 0.0, 1.0) * _smooth_contact_fade
+		if (moving_fwd and submerge_c > 0.20)
+		else 0.0
+	)
+	var slam_sig: float = (
+		clampf((slam_in - 0.15) / 0.85, 0.0, 1.0)
+		if (slam_in > 0.15 and (moving_fwd or _landing_burst > 0.05))
+		else 0.0
+	)
+	slam_sig = maxf(slam_sig, submerge_sig * lerpf(0.55, 1.0, enc_c))
+	var want_spray: bool = (
+		(slam_sig > 0.01 and (_smooth_contact_fade > 0.05 or _landing_burst > 0.05))
+		or (moving_fwd and fwd_speed > 4.2 and high_spd_spray > 0.14)
+	)
 	var spray_intensity: float = clampf(maxf(slam_sig, high_spd_spray * 0.72), 0.0, 1.0)
 
 	if _spray_particles != null and _spray_pmat != null:
@@ -287,32 +396,27 @@ func update_vfx(
 			_spray_fade_timer = _spray_lifetime + 0.18
 			_spray_particles.amount_ratio = clampf(0.24 + spray_intensity * 0.76, 0.24, 1.0)
 
+			var wdir_x: float = -0.70710678
+			var wdir_z: float = 0.70710678
+			if _game_state != null:
+				var wd: Vector2 = _game_state.wind_dir_xz
+				wdir_x = wd.x
+				wdir_z = wd.y
+			elif _ocean_physics != null:
+				var wd_fallback: Vector2 = _ocean_physics.wind_dir
+				wdir_x = wd_fallback.x
+				wdir_z = wd_fallback.y
+			var wind_mps: float = float(_game_state.wind_speed_kmh) / 3.6 if _game_state != null else 0.0
+			var wind_accel: float = clampf(maxf(0.0, wind_str - 0.05) * 6.5 + storm_f * 2.5, 0.0, 14.0)
+
 			var drift_x: float = clampf(-_smooth_drift * 0.85, -0.45, 0.45)
 			var dir_up: float = 0.78 + slam_sig * 0.34
 			var dir_aft: float = 0.36 + clampf(spd_norm, 0.0, 1.1) * 0.46
 			_spray_pmat.direction = Vector3(drift_x, dir_up, dir_aft).normalized()
-			_spray_pmat.spread = 46.0 + slam_sig * 14.0
+			_spray_pmat.spread = 46.0 + slam_sig * 14.0 + clampf(wind_mps * 0.32, 0.0, 12.0)
 			_spray_pmat.initial_velocity_min = (3.4 + fwd_speed * 0.32 + slam_sig * 5.2) * _vel_scale
 			_spray_pmat.initial_velocity_max = (6.2 + fwd_speed * 0.54 + slam_sig * 9.8) * _vel_scale
-
-			var wdir_x: float = 0.891
-			var wdir_z: float = 0.454
-			if _ocean_physics != null:
-				var wd: Vector2 = _ocean_physics.wind_dir
-				wdir_x = wd.x
-				wdir_z = wd.y
-			var aft_x: float = 0.0
-			var aft_z: float = 1.0
-			if is_inside_tree():
-				var aft_w: Vector3 = global_transform.basis.z
-				aft_x = aft_w.x
-				aft_z = aft_w.z
-			var slip_gain: float = fwd_speed * 0.65
-			var wind_gain: float = 2.4 + wind_str * 4.8 + storm_f * 3.5
-			var gx: float = wdir_x * wind_gain + aft_x * slip_gain
-			var gy: float = -(11.2 + _spray_scale * 2.2)
-			var gz: float = wdir_z * wind_gain + aft_z * slip_gain
-			_spray_pmat.gravity = Vector3(gx, gy, gz)
+			_spray_pmat.gravity = Vector3(wdir_x * wind_accel, -(10.2 + _spray_scale * 1.8), wdir_z * wind_accel)
 
 			_sync_spray_atmosphere_tint(spray_intensity)
 		else:
@@ -391,6 +495,11 @@ uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
 uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
 uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
 uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
+uniform float u_encounter : hint_range(0.0, 1.0) = 0.5;
+uniform float u_wind_side : hint_range(-1.0, 1.0) = 0.0;
+uniform float u_idle_slap : hint_range(0.0, 1.0) = 0.0;
+uniform float u_contact_fade : hint_range(0.0, 1.0) = 1.0;
+uniform vec4 u_hull_wave_profile = vec4(0.0, 0.0, 0.0, 0.0);
 
 varying float v_cam_dist;
 
@@ -405,20 +514,38 @@ void vertex() {
 	float slam = clamp(u_slam, 0.0, 1.5);
 	float drift_boost = clamp(-side_sign * u_drift * 0.42, -0.22, 0.35);
 	float height_fade = smoothstep(0.03, 0.24, spd);
+	float enc = clamp(u_encounter, 0.0, 1.0);
+	float head_k = smoothstep(0.45, 0.95, enc);
+	float surf_k = 1.0 - smoothstep(0.10, 0.45, enc);
+	float wind_bias = clamp(side_sign * u_wind_side, -1.0, 1.0);
+	float wind_geom = 1.0 + 0.14 * wind_bias;
+	float idle_slap = clamp(u_idle_slap, 0.0, 1.0);
 
 	if (is_wing > 0.5) {
 		float arch_scale = mix(0.0, 1.08, spd_c) + (slam * 0.58 + drift_boost * 0.25) * height_fade;
+		arch_scale = arch_scale * (1.0 - 0.22 * surf_k) * wind_geom + (0.35 + 0.30 * slam) * head_k * height_fade;
 		float flare_scale = mix(0.35, 1.06, spd_c) + (slam * 0.28 + drift_boost * 0.32) * height_fade;
 		float ripple = sin(u * 11.0 - u_scroll * 3.4 + side_sign * 1.1) * 0.08 * spd_c * v;
 		if (VERTEX.y > 0.0) {
 			VERTEX.y = VERTEX.y * max(arch_scale, 0.0) + ripple * max(VERTEX.y, 0.25) * height_fade;
 		}
 		VERTEX.x += side_sign * abs(VERTEX.x) * (flare_scale - 1.0) * v * 0.50;
+		VERTEX.x *= 1.0 + 0.30 * surf_k * v * height_fade;
 	} else {
-		float collar_expand = mix(0.60, 1.14, spd_c) + slam * 0.16 * height_fade;
+		float collar_expand = (mix(0.60, 1.14, spd_c) + slam * 0.16 * height_fade + idle_slap * 0.32) * wind_geom;
 		VERTEX.x += side_sign * (collar_expand - 1.0) * v * max(abs(VERTEX.x) * 0.18, 0.25);
-		VERTEX.y += (0.04 * spd_c + 0.08 * slam * height_fade) * sin(v * 3.14159265);
+		float fwd_third = 1.0 - smoothstep(0.10, 0.48, u);
+		VERTEX.x *= 1.0 + 0.14 * surf_k * v * fwd_third * height_fade;
+		float slap_wave = 0.70 + 0.30 * sin(u * 8.5 - u_scroll * 2.4 + side_sign * 1.57);
+		VERTEX.y += (0.04 * spd_c + 0.08 * slam * height_fade + 0.11 * idle_slap * slap_wave) * sin(v * 3.14159265);
 	}
+
+	// Conform to live Gerstner wave slope along hull length & beam roll
+	float h_front = mix(u_hull_wave_profile.x, u_hull_wave_profile.y, clamp(u * 2.0, 0.0, 1.0));
+	float h_collar = mix(h_front, u_hull_wave_profile.z, clamp((u - 0.5) * 2.0, 0.0, 1.0));
+	float h_wing = mix(u_hull_wave_profile.x, u_hull_wave_profile.y, clamp(u, 0.0, 1.0));
+	float h_wave = mix(h_collar, h_wing, is_wing);
+	VERTEX.y += clamp(h_wave + side_sign * u_hull_wave_profile.w * abs(VERTEX.x), -8.0, 8.0);
 
 	vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	vec3 cam_pos = INV_VIEW_MATRIX[3].xyz;
@@ -435,6 +562,13 @@ void fragment() {
 	float spd_c = clamp(spd, 0.0, 1.0);
 	float slam = clamp(u_slam, 0.0, 1.5);
 	float drift_boost = clamp(-side_sign * u_drift * 0.35, -0.18, 0.30);
+	float enc = clamp(u_encounter, 0.0, 1.0);
+	float head_k = smoothstep(0.45, 0.95, enc);
+	float surf_k = 1.0 - smoothstep(0.10, 0.45, enc);
+	float wind_bias = clamp(side_sign * u_wind_side, -1.0, 1.0);
+	float wind_asym = (wind_bias >= 0.0) ? (1.0 + 0.35 * wind_bias) : (1.0 + 0.25 * wind_bias);
+	float idle_slap = clamp(u_idle_slap, 0.0, 1.0);
+	float contact_fade = clamp(u_contact_fade, 0.0, 1.0);
 
 	// Aft-scrolling dual rotated 4-channel foam atlas samples (bow -> stern)
 	mat2 rot_b = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
@@ -451,7 +585,17 @@ void fragment() {
 	float foam_h_tex = clamp(f_a.a * 0.56 + f_b.a * 0.44, 0.0, 1.0);
 
 	float speed_fade = smoothstep(0.03, 0.24, spd);
-	float energy = clamp(0.42 + spd_c * 0.58 + slam * 0.32 + drift_boost, 0.20, 1.25);
+	float slap_pulse = 0.72 + 0.28 * sin(u * 8.5 - u_scroll * 2.4 + side_sign * 1.57);
+	float slap_alpha = smoothstep(0.02, 0.18, idle_slap) * (0.48 + 0.52 * idle_slap) * slap_pulse;
+	float mesh_visibility = mix(max(speed_fade, slap_alpha), speed_fade, is_wing);
+	float energy = clamp(
+		0.42 + spd_c * 0.58 + slam * 0.32 + drift_boost
+		+ idle_slap * (1.0 - is_wing) * 0.45
+		+ head_k * is_wing * 0.16
+		- surf_k * is_wing * 0.08,
+		0.20,
+		1.35
+	);
 
 	// Wing envelopes vs hull side collar envelopes (smoothly blended via is_wing)
 	float w_head = smoothstep(0.0, 0.07, u);
@@ -470,11 +614,11 @@ void fragment() {
 	float c_outer = 1.0 - smoothstep(0.62, 1.0, v + (foam_lace_tex - 0.5) * 0.16);
 	float c_sub_env = (1.0 - smoothstep(0.24, 0.95, v)) * c_head * c_tail * 0.78;
 	float c_lace_env = (1.0 - smoothstep(0.18, 0.92, v)) * c_head * c_tail * c_outer * 0.82;
-	float c_thick_env = (1.0 - smoothstep(0.08, 0.54, v)) * c_head * c_tail * (0.48 + 0.25 * slam);
+	float c_thick_env = (1.0 - smoothstep(0.08, 0.54, v)) * c_head * c_tail * (0.48 + 0.25 * slam + 0.28 * idle_slap);
 
-	float sub_env = clamp(mix(c_sub_env, w_sub_env, is_wing) * energy, 0.0, 1.0);
-	float lace_env = clamp(mix(c_lace_env, w_lace_env, is_wing) * energy, 0.0, 1.0);
-	float thick_env = clamp(mix(c_thick_env, w_thick_env, is_wing) * energy, 0.0, 1.0);
+	float sub_env = clamp(mix(c_sub_env, w_sub_env, is_wing) * energy * mix(1.0, wind_asym, 0.45), 0.0, 1.0);
+	float lace_env = clamp(mix(c_lace_env, w_lace_env, is_wing) * energy * mix(1.0, wind_asym, 0.72), 0.0, 1.0);
+	float thick_env = clamp(mix(c_thick_env, w_thick_env, is_wing) * energy * wind_asym, 0.0, 1.0);
 
 	// 3 physical layers from ocean_foam.png
 	float layer_sub = clamp(sub_env * (0.38 + 0.62 * foam_sub_tex), 0.0, 0.92);
@@ -510,8 +654,8 @@ void fragment() {
 	vec3 foam_shadow = mix(night_shadow, day_shadow, u_day_factor);
 
 	vec3 storm_tint = mix(vec3(1.0), vec3(0.76, 0.82, 0.88), u_storm_factor * 0.48);
-	vec3 lace_col = mix(foam_shadow, foam_lit, clamp(foam_shade * 0.82 + 0.14, 0.0, 1.0)) * storm_tint;
-	vec3 thick_col = mix(foam_shadow, foam_lit * 1.08, clamp(foam_shade, 0.0, 1.0)) * storm_tint;
+	vec3 lace_col = mix(foam_shadow, foam_lit, clamp(foam_shade * 0.82 + 0.14, 0.0, 1.0)) * storm_tint * mix(1.0, wind_asym, 0.75);
+	vec3 thick_col = mix(foam_shadow, foam_lit * 1.08, clamp(foam_shade, 0.0, 1.0)) * storm_tint * wind_asym;
 
 	float a_sub = layer_sub * 0.62;
 	float a_lace = layer_lace * 0.82;
@@ -531,7 +675,7 @@ void fragment() {
 	float combined_alpha = clamp(max(a_thick, max(a_lace, a_sub)), 0.0, 0.94);
 	float night_alpha_mul = mix(0.78, 1.0, u_day_factor);
 	ALBEDO = col;
-	ALPHA = clamp(combined_alpha * speed_fade * night_alpha_mul * (1.0 - total_haze * 0.50), 0.0, 0.92);
+	ALPHA = clamp(combined_alpha * mesh_visibility * contact_fade * night_alpha_mul * (1.0 - total_haze * 0.50), 0.0, 0.92);
 }
 """
 		_shared_bow_shader = sh
@@ -548,7 +692,7 @@ void fragment() {
 		_bow_wave_mi = MeshInstance3D.new()
 		_bow_wave_mi.name = "BowWaveMustacheMesh"
 		_bow_wave_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_bow_wave_mi.extra_cull_margin = 6.0
+		_bow_wave_mi.extra_cull_margin = 10.0
 		_bow_wave_mi.visible = false
 		add_child(_bow_wave_mi)
 
@@ -694,12 +838,12 @@ func _populate_bow_wave_geometry(target_mesh: ArrayMesh) -> void:
 	arrays[Mesh.ARRAY_INDEX] = indices
 	target_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 
-	# Generous static AABB accounting for vertex-shader dynamic arch/flare scaling
-	var pad_x: float = B * 3.2 + 4.0
-	var pad_y: float = maxf(crest_h * 2.2, 4.0)
+	# Generous static AABB accounting for vertex-shader dynamic arch/flare & Gerstner wave profile
+	var pad_x: float = B * 3.8 + 5.0
+	var pad_y: float = maxf(crest_h * 2.8, 6.0)
 	target_mesh.custom_aabb = AABB(
-		Vector3(-pad_x, -2.5, z_start - 4.0),
-		Vector3(pad_x * 2.0, pad_y + 4.0, (col_z1 - z_start) + 12.0)
+		Vector3(-pad_x, -6.5, z_start - 5.0),
+		Vector3(pad_x * 2.0, pad_y + 12.0, (col_z1 - z_start) + 14.0)
 	)
 
 
@@ -750,7 +894,7 @@ func _ensure_spray_particles_node() -> void:
 	_spray_pmat.spread = 50.0
 	_spray_pmat.initial_velocity_min = 5.5 * _vel_scale
 	_spray_pmat.initial_velocity_max = 11.5 * _vel_scale
-	_spray_pmat.gravity = Vector3(0.0, -(11.2 + _spray_scale * 2.2), 0.0)
+	_spray_pmat.gravity = Vector3(0.0, -(10.2 + _spray_scale * 1.8), 0.0)
 
 	if _spray_mat == null:
 		_spray_mat = StandardMaterial3D.new()

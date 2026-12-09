@@ -86,9 +86,9 @@ const GEAR_RETRACT_AGL_M: float = 18.0
 
 const CAP_ALT_Y: float = 420.0
 const CAP_MIN_SAFE_ALT_Y: float = 400.0
-const CAP_SPEED_MPS: float = 115.0        # ~224 kt
+const CAP_SPEED_MPS: float = 115.0        # ~414 km/h
 const CAP_MAX_BANK_RAD: float = 0.9075712 # 52 deg (R_min ~ 1054m @ 115 m/s)
-const INTERCEPT_SPEED_MPS: float = 175.0  # ~340 kt
+const INTERCEPT_SPEED_MPS: float = 175.0  # ~630 km/h
 const INTERCEPT_MAX_BANK_RAD: float = 1.1170107 # 64 deg
 const FORM_RIGHT_M: float = 55.0
 const FORM_AFT_M: float = 65.0
@@ -425,6 +425,7 @@ func _init_preallocated_pools() -> void:
 		"phase_vi": "Đậu QRA P-I",
 		"pos": BAY_F1_POS,
 		"alt_m": 0.0,
+		"speed_kmh": 0.0,
 		"speed_kt": 0.0,
 		"yaw": BAY_F1_YAW,
 		"airborne": false,
@@ -439,6 +440,7 @@ func _init_preallocated_pools() -> void:
 		"phase_vi": "Đậu QRA P-I",
 		"pos": BAY_F2_POS,
 		"alt_m": 0.0,
+		"speed_kmh": 0.0,
 		"speed_kt": 0.0,
 		"yaw": BAY_F2_YAW,
 		"airborne": false,
@@ -943,6 +945,7 @@ func _register_jets_with_atc() -> void:
 			"phase_vi": _jet_1.get_flight_phase(),
 			"pos": _jet_1.get_aircraft_world_pos(),
 			"alt_m": _jet_1.get_altitude_m(),
+			"speed_kmh": _jet_1.get_airspeed_kmh(),
 			"knots": _jet_1.get_airspeed_knots(),
 			"node_ref": _jet_1,
 		})
@@ -957,6 +960,7 @@ func _register_jets_with_atc() -> void:
 			"phase_vi": _jet_2.get_flight_phase(),
 			"pos": _jet_2.get_aircraft_world_pos(),
 			"alt_m": _jet_2.get_altitude_m(),
+			"speed_kmh": _jet_2.get_airspeed_kmh(),
 			"knots": _jet_2.get_airspeed_knots(),
 			"node_ref": _jet_2,
 		})
@@ -1008,6 +1012,7 @@ func _refresh_squadron_status_in_place() -> void:
 		jd["phase_vi"] = jet.get_flight_phase()
 		jd["pos"] = jet.get_aircraft_world_pos()
 		jd["alt_m"] = jet.get_altitude_m()
+		jd["speed_kmh"] = jet.get_airspeed_kmh()
 		jd["speed_kt"] = jet.get_airspeed_knots()
 		jd["yaw"] = jet.get_aircraft_yaw()
 		jd["airborne"] = is_air
@@ -1723,8 +1728,12 @@ class Su30JetController extends Node3D:
 		return _cur_yaw
 
 
+	func get_airspeed_kmh() -> float:
+		return _speed_mps * GameState.MPS_TO_KMH
+
+
 	func get_airspeed_knots() -> float:
-		return _speed_mps * 1.94384
+		return get_airspeed_kmh() / 1.852
 
 
 	func get_altitude_m() -> float:
@@ -1754,14 +1763,24 @@ class Su30JetController extends Node3D:
 		return _refuel_pct
 
 
+	func _is_held_by_commander() -> bool:
+		var atc := _squadron._atc if _squadron != null else null
+		if atc != null and is_instance_valid(atc) and atc.has_method("is_aircraft_held"):
+			return bool(atc.call("is_aircraft_held", callsign))
+		return false
+
+
 	func get_flight_phase() -> String:
+		var held_cmd := _is_held_by_commander()
 		match _phase:
 			Phase.PARKED_QRA:
-				return "Đậu QRA P-I"
+				return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Đậu QRA P-I"
 			Phase.SPOOL_UP_SCRAMBLE:
 				return "Khởi Động Tua-bin"
 			Phase.TAXI_OUT_QRA:
-				return "Chờ ATC ĐB 09" if _waiting_atc else "Lăn Ra Đường Băng"
+				if _waiting_atc or (held_cmd and _sub_stage <= 1):
+					return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Chờ ATC ĐB 09"
+				return "Lăn Ra Đường Băng"
 			Phase.TAKEOFF_AFTERBURNER:
 				return "Chạy Đà Tăng Lực"
 			Phase.PATROL_CAP:
@@ -1771,7 +1790,7 @@ class Su30JetController extends Node3D:
 			Phase.DETERRENCE_FLYBY:
 				return "Bay Răn Đe"
 			Phase.HOLD_APPROACH:
-				return "Chờ Hạ Cánh"
+				return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Chờ Hạ Cánh"
 			Phase.FINAL_PAPI_FLARE:
 				return "Tiếp Cận PAPI-4"
 			Phase.ROLLOUT_DRAG_CHUTE:
@@ -2047,7 +2066,7 @@ class Su30JetController extends Node3D:
 			stand = "RWY-09" if pos.z > QRA_RWY_CLEAR_Z else "TWY-QRA"
 		elif _phase == Phase.TAKEOFF_AFTERBURNER:
 			stand = "RWY-09"
-		atc.call("update_aircraft_status", aircraft_id, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots())
+		atc.call("update_aircraft_status", aircraft_id, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots(), get_airspeed_kmh())
 
 		if (_has_rwy_lock or _has_landing_clearance) and not _waiting_atc:
 			if atc.has_method("refresh_runway_lock"):
@@ -2170,9 +2189,23 @@ class Su30JetController extends Node3D:
 			var sy_err := angle_difference(_cur_yaw, PI) # Facing South (+Z) toward RWY 09
 			_cur_yaw = wrapf(_cur_yaw + clampf(sy_err, -TAXI_TURN_RATE_RAD_S * dt, TAXI_TURN_RATE_RAD_S * dt), -PI, PI)
 
+			if _in_pair_launch and (_squadron == null or not _squadron._pair_takeoff_active):
+				_in_pair_launch = false
 			var cleared := false
-			if _in_pair_launch:
-				# Single squadron runway lock owned under "SU-30MK2 8581" (priority 2)
+			var held_self := _is_held_by_commander()
+			if held_self:
+				_waiting_atc = true
+				_clearance_retry_t -= dt
+				if _clearance_retry_t <= 0.0:
+					_clearance_retry_t = 0.75
+					var atc_h := _squadron._atc if _squadron != null else null
+					if atc_h != null and is_instance_valid(atc_h):
+						if atc_h.has_method("register_waiting_queue"):
+							atc_h.call("register_waiting_queue", callsign, "runway", "takeoff", 2)
+						elif atc_h.has_method("request_takeoff_clearance"):
+							atc_h.call("request_takeoff_clearance", callsign, 2)
+			elif _in_pair_launch:
+				# Single squadron runway lock (priority 2), honoring Commander Hold & VIP priority on either jet
 				if not _squadron._pair_lock_owner_callsign.is_empty():
 					cleared = true
 				else:
@@ -2183,8 +2216,15 @@ class Su30JetController extends Node3D:
 						if atc == null or not is_instance_valid(atc):
 							_squadron._on_pair_lead_cleared_takeoff("SU-30MK2 8581")
 							cleared = true
+						elif partner != null and partner._is_held_by_commander():
+							if atc.has_method("register_waiting_queue"):
+								atc.call("register_waiting_queue", "SU-30MK2 8581", "runway", "takeoff", 2)
+							_waiting_atc = true
 						elif bool(atc.call("request_takeoff_clearance", "SU-30MK2 8581", 2)):
 							_squadron._on_pair_lead_cleared_takeoff("SU-30MK2 8581")
+							cleared = true
+						elif jet_index == 1 and bool(atc.call("request_takeoff_clearance", callsign, 2)):
+							_squadron._on_pair_lead_cleared_takeoff(callsign)
 							cleared = true
 						else:
 							_waiting_atc = true
@@ -2212,6 +2252,10 @@ class Su30JetController extends Node3D:
 					var sep2 := _aircraft_root.position.distance_to(partner.get_aircraft_world_pos())
 					if sep2 < PAIR_TAXI_SEP_M * 0.88:
 						return
+				# Remove any secondary queue entry for non-owner jet in pair launch without releasing owner lock
+				if _in_pair_launch and _squadron != null and _squadron._atc != null and is_instance_valid(_squadron._atc):
+					if not _squadron._pair_lock_owner_callsign.is_empty() and _squadron._pair_lock_owner_callsign != callsign:
+						_squadron._atc.call("release_runway", callsign)
 				_sub_stage = 2
 				_wp_idx = 0
 				_pivot_stage = 0
@@ -2666,9 +2710,23 @@ class Su30JetController extends Node3D:
 			_clearance_retry_t = 0.85
 			var partner_busy := _squadron != null and _squadron._is_partner_landing_or_on_runway(jet_index)
 			var atc := _squadron._atc if _squadron != null else null
-			var rwy_busy := (atc != null and is_instance_valid(atc) and bool(atc.call("is_runway_busy")))
-			if not partner_busy and not rwy_busy:
+			var held_cmd := _is_held_by_commander()
+			if held_cmd:
+				_waiting_atc = true
+				if atc != null and is_instance_valid(atc) and atc.has_method("register_waiting_queue"):
+					atc.call("register_waiting_queue", callsign, "runway", "landing", 2)
+				return
+			if partner_busy:
+				_waiting_atc = true
+				if atc != null and is_instance_valid(atc) and atc.has_method("register_waiting_queue"):
+					atc.call("register_waiting_queue", callsign, "runway", "landing", 2)
+				return
+			if atc == null or not is_instance_valid(atc) or (not _is_held_by_commander() and bool(atc.call("request_landing_clearance", callsign, 2))):
+				_has_landing_clearance = true
+				_waiting_atc = false
 				_set_phase(Phase.FINAL_PAPI_FLARE)
+			else:
+				_waiting_atc = true
 
 
 	func _tick_final_papi_flare(dt: float) -> void:
@@ -2677,6 +2735,9 @@ class Su30JetController extends Node3D:
 
 		# Sub-stage 0: Vector smoothly to Final Entry (-1800, 108, -326), requesting ATC landing clearance
 		if _sub_stage == 0:
+			if not _has_landing_clearance and _is_held_by_commander():
+				_enter_hold_approach()
+				return
 			var target_spd := 72.0 if _wp_idx >= FINAL_VECTOR_PTS.size() - 2 else 102.0
 			_speed_mps = move_toward(_speed_mps, target_spd, 12.0 * dt)
 			_throttle = 0.62
@@ -2754,6 +2815,8 @@ class Su30JetController extends Node3D:
 	func _request_final_landing_clearance() -> void:
 		var partner_busy := _squadron != null and _squadron._is_partner_landing_or_on_runway(jet_index)
 		if partner_busy:
+			if _has_landing_clearance:
+				_release_own_atc_if_any()
 			_enter_hold_approach()
 			return
 		var atc := _squadron._atc if _squadron != null else null
@@ -2764,12 +2827,14 @@ class Su30JetController extends Node3D:
 				atc.call("set_aircraft_landing_state", aircraft_id, true, false)
 			flight_phase_changed.emit(get_flight_phase())
 			return
-		if bool(atc.call("request_landing_clearance", callsign)):
+		if not _is_held_by_commander() and bool(atc.call("request_landing_clearance", callsign, 2)):
 			_has_landing_clearance = true
 			_sub_stage = 1
 			atc.call("set_aircraft_landing_state", aircraft_id, true, false)
 			flight_phase_changed.emit(get_flight_phase())
 		else:
+			if _is_held_by_commander() and atc.has_method("register_waiting_queue"):
+				atc.call("register_waiting_queue", callsign, "runway", "landing", 2)
 			_enter_hold_approach()
 
 

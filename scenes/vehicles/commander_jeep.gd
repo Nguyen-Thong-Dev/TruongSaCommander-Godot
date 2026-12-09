@@ -24,6 +24,10 @@ enum DriveMode {
 }
 
 const GLB_PATH := "res://assets/models/UAZ469_Jeep.glb"
+const PARAM_FLAG_WIND_DIR: StringName = &"u_wind_dir"
+const PARAM_FLAG_WIND_STR: StringName = &"u_wind_strength"
+const PARAM_FLAG_PHASE: StringName = &"u_flag_phase"
+const PARAM_FLAG_TEX: StringName = &"u_flag_tex"
 const SPAWN_POS := Vector3(108.5, 2.52, -135.2)
 const RESET_POS := Vector3(108.5, 2.52, -135.2)
 const SPAWN_YAW := -PI * 0.5 # Local +Z forward points straight West out the 6m carport gate!
@@ -274,6 +278,8 @@ var _ocean_physics: Node = null
 var _steering_wheel: Node3D = null
 var _steering_base_basis: Basis = Basis.IDENTITY
 var _flag_cloth: Node3D = null
+var _flag_mi: MeshInstance3D = null
+var _flag_mat: ShaderMaterial = null
 var _seated_commander: Node3D = null
 var _seated_commander_rig: Dictionary = {}
 var _headlight_beams: Node3D = null
@@ -340,6 +346,14 @@ func _exit_tree() -> void:
 	if _rear_spray_r != null:
 		_rear_spray_r.emitting = false
 	_rear_spray_mat = null
+	if _flag_mi != null and is_instance_valid(_flag_mi):
+		_flag_mi.material_override = null
+	if _flag_mat != null:
+		_flag_mat.set_shader_parameter(PARAM_FLAG_TEX, null)
+		_flag_mat.shader = null
+	_flag_mi = null
+	_flag_mat = null
+	_flag_cloth = null
 	_ai_ray_query = null
 	_ai_rear_ray_query = null
 	_disembark_ray_query = null
@@ -755,6 +769,12 @@ func _build_commander_flag() -> void:
 	var flag_mi := WorldBuilderUtils.add_vietnam_flag(cloth_pivot, Vector3(0.0, 0.0, -0.195), 0.39, 0.26, false)
 	flag_mi.rotation.y = PI * 0.5
 	_flag_cloth = cloth_pivot
+	_flag_mi = flag_mi
+	if _flag_mi != null:
+		_flag_mat = WorldBuilderUtils.make_vehicle_flag_mat()
+		if _flag_mat != null:
+			_flag_mi.material_override = _flag_mat
+			_update_vehicle_flag_wind()
 
 
 func _build_seated_commander_avatar() -> void:
@@ -2179,6 +2199,26 @@ func _sync_occupant_rigs() -> void:
 		_cabin_camera.position = PASSENGER_CABIN_CAM_POS if is_chauffeur_mode() else DRIVER_CABIN_CAM_POS
 
 
+func _update_vehicle_flag_wind() -> void:
+	if _flag_mat == null:
+		return
+	var wind_dir_xz: Vector2 = GameState.wind_dir_xz if GameState != null else Vector2(-0.70710678, 0.70710678)
+	var wind_mps: float = (GameState.wind_speed_kmh * GameState.KMH_TO_MPS) if GameState != null else 0.0
+	var jeep_vel_xz: Vector2 = Vector2.ZERO if freeze else Vector2(linear_velocity.x, linear_velocity.z)
+	var apparent_w: Vector2 = wind_dir_xz * wind_mps - jeep_vel_xz
+	var app_spd_mps: float = apparent_w.length()
+	var app_dir: Vector2 = (apparent_w / app_spd_mps) if app_spd_mps > 0.05 else wind_dir_xz
+	if app_dir.length_squared() <= 1e-6:
+		app_dir = Vector2(-0.70710678, 0.70710678)
+	else:
+		app_dir = app_dir.normalized()
+	var app_str: float = GameState.wind_kmh_to_strength(app_spd_mps * 3.6) if GameState != null else 0.45
+	var flag_ph: float = OceanPhysics.flag_phase if OceanPhysics != null else 0.0
+	_flag_mat.set_shader_parameter(PARAM_FLAG_WIND_DIR, app_dir)
+	_flag_mat.set_shader_parameter(PARAM_FLAG_WIND_STR, app_str)
+	_flag_mat.set_shader_parameter(PARAM_FLAG_PHASE, flag_ph)
+
+
 func _process(delta: float) -> void:
 	if _horn_cooldown_left > 0.0:
 		_horn_cooldown_left = maxf(_horn_cooldown_left - delta, 0.0)
@@ -2186,6 +2226,7 @@ func _process(delta: float) -> void:
 	var in_cinematic := _intro_frozen or (GameState != null and GameState.cinematic_playing)
 	if not visible or in_interior or in_cinematic:
 		return
+	_update_vehicle_flag_wind()
 	if not _is_controlled and freeze and _horn_ring_timer < 0.0:
 		_idle_proc_accum += delta
 		if _idle_proc_accum < 0.35:
@@ -2243,13 +2284,9 @@ func _process(delta: float) -> void:
 				steer_norm * 0.55
 			)
 
-	# Animate Commander fender pennant gentle yaw sway (GPU cloth shader drives fine ripples!)
-	if _flag_cloth != null:
-		var wind_str: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
-		var airspeed := wind_str * 1.6 + (_speed_kmh * 0.06)
-		var freq := 2.1 + airspeed * 1.4
-		var amp := clampf(0.06 + airspeed * 0.028, 0.05, 0.18)
-		_flag_cloth.rotation.y = sin(_anim_t * freq) * amp
+	# Keep cloth pivot neutral so apparent-wind GPU cloth shader aligns cleanly to v_wind - v_jeep
+	if _flag_cloth != null and absf(_flag_cloth.rotation.y) > 1e-4:
+		_flag_cloth.rotation.y = 0.0
 
 	# Update auto/manual headlights, brake lights & Orderly hazard/turn indicator glow
 	_update_lights_state(false)

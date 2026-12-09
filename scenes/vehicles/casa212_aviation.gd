@@ -32,6 +32,7 @@ const WEST_HOLD_SHORT_Z: float = -298.0
 const WEST_HOLD_SHORT_POS := Vector3(-46.0, 2.57, -298.0)
 const CRUISE_ALT: float = 95.0
 const GO_AROUND_ALT: float = 125.0
+const GO_AROUND_HELD_ALT: float = 135.0
 const CRUISE_SPEED_MPS: float = 48.0
 const GO_AROUND_SPEED_MPS: float = 29.0 # Flaps-15 holding speed: R_min = 192.5m < 207m oval semi-width!
 const TAKEOFF_VR_MPS: float = 36.0
@@ -92,6 +93,8 @@ const PATROL_PTS: Array[Vector3] = [
 	Vector3(-1640.0, 95.0, -326.0),
 ]
 
+static var _live_instances: int = 0
+
 var _aircraft_root: Node3D = null
 var _hull_collider: CollisionShape3D = null
 var _prop_left: Node3D = null
@@ -117,6 +120,7 @@ var _has_landing_clearance: bool = false
 var _waiting_atc: bool = false
 var _go_around_holding: bool = false
 var _go_around_idx: int = 0
+var _go_around_hb_t: float = 0.0
 var _clearance_retry_t: float = 0.0
 var _telem_accum: float = 0.0
 var _touchdown_pitch_rad: float = 0.0
@@ -129,6 +133,7 @@ var _backtrack_turn_phi: float = 0.0
 
 
 func _ready() -> void:
+	_live_instances += 1
 	add_to_group("airfield_aircraft")
 	_game_state = get_node_or_null("/root/GameState")
 	_build_aircraft_visuals()
@@ -151,6 +156,13 @@ func _exit_tree() -> void:
 	_strobe_mat = null
 	_beacon_mat = null
 	_landing_beam = null
+	_live_instances = maxi(_live_instances - 1, 0)
+	if _live_instances == 0:
+		clear_caches()
+
+
+static func clear_caches() -> void:
+	pass
 
 
 func set_atc_controller(atc: AirfieldATCController) -> void:
@@ -166,6 +178,7 @@ func set_atc_controller(atc: AirfieldATCController) -> void:
 			"phase_vi": get_flight_phase(),
 			"pos": get_aircraft_world_pos(),
 			"alt_m": 0.0,
+			"speed_kmh": get_airspeed_kmh(),
 			"knots": get_airspeed_knots(),
 			"node_ref": self,
 		})
@@ -235,19 +248,28 @@ func _push_atc_telemetry() -> void:
 
 
 func get_flight_phase() -> String:
+	var held_cmd := (_atc != null and is_instance_valid(_atc) and bool(_atc.call("is_aircraft_held", CALLSIGN)))
 	match _phase:
 		Phase.PARKED_APRON:
+			if held_cmd:
+				return "Chờ lệnh Thủ trưởng (HOLD)"
 			return "Chờ hết bão (Sân đỗ)" if (_atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD) else "Đậu sân đỗ"
 		Phase.TAXI_TO_RWY09:
-			return "Chờ huấn lệnh ATC 09" if _waiting_atc else "Lăn ra đường băng 09"
+			if _waiting_atc:
+				return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Chờ huấn lệnh ATC 09"
+			return "Lăn ra đường băng 09"
 		Phase.LINEUP_HOLD:
-			return "Chờ huấn lệnh ATC 09" if _waiting_atc else "Tăng lực cất cánh"
+			if _waiting_atc:
+				return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Chờ huấn lệnh ATC 09"
+			return "Tăng lực cất cánh"
 		Phase.TAKEOFF_ROLL:
 			return "Chạy đà cất cánh"
 		Phase.CLIMB_OUT:
 			return "Lấy độ cao tuần tra"
 		Phase.PATROL_ORBIT:
-			return "Bay chờ vòng lượn (125m)" if _go_around_holding else "Tuần thám quần đảo (95m)"
+			if _go_around_holding:
+				return "Bay chờ vòng lượn (HOLD · 135m)" if held_cmd else "Bay chờ vòng lượn (125m)"
+			return "Tuần thám quần đảo (95m)"
 		Phase.FINAL_APPROACH:
 			return "Tiếp cận hạ cánh 09"
 		Phase.LANDING_ROLLOUT:
@@ -265,8 +287,12 @@ func get_aircraft_yaw() -> float:
 	return _cur_yaw
 
 
+func get_airspeed_kmh() -> float:
+	return _speed * AviationKinematics.MPS_TO_KMH
+
+
 func get_airspeed_knots() -> float:
-	return _speed * 1.94384
+	return get_airspeed_kmh() / 1.852
 
 
 func get_observer_camera_transform(mode: String = "tail") -> Transform3D:
@@ -326,6 +352,7 @@ func _set_phase(next_phase: Phase) -> void:
 	if next_phase != Phase.PATROL_ORBIT:
 		_go_around_holding = false
 		_go_around_idx = 0
+		_go_around_hb_t = 0.0
 	if next_phase == Phase.TAXI_TO_RWY09:
 		_taxi_out_turn_stage = 0
 		_rwy_turn_phi = 0.0
@@ -396,7 +423,11 @@ func _tick_taxi_out(dt: float) -> void:
 		_clearance_retry_t -= dt
 		if _clearance_retry_t <= 0.0:
 			_clearance_retry_t = 1.0
-			if _atc.request_takeoff_clearance(CALLSIGN):
+			if bool(_atc.call("is_aircraft_held", CALLSIGN)):
+				if _atc.has_method("register_waiting_queue"):
+					_atc.call("register_waiting_queue", CALLSIGN, "runway", "takeoff", 1)
+				_waiting_atc = true
+			elif _atc.request_takeoff_clearance(CALLSIGN):
 				_has_takeoff_clearance = true
 				_waiting_atc = false
 			else:
@@ -481,7 +512,11 @@ func _tick_lineup_hold(dt: float) -> void:
 		_clearance_retry_t -= dt
 		if _clearance_retry_t <= 0.0:
 			_clearance_retry_t = 1.0
-			if _atc.request_takeoff_clearance(CALLSIGN):
+			if bool(_atc.call("is_aircraft_held", CALLSIGN)):
+				if _atc.has_method("register_waiting_queue"):
+					_atc.call("register_waiting_queue", CALLSIGN, "runway", "takeoff", 1)
+				_waiting_atc = true
+			elif _atc.request_takeoff_clearance(CALLSIGN):
 				_has_takeoff_clearance = true
 				_waiting_atc = false
 			else:
@@ -562,12 +597,18 @@ func _tick_patrol_orbit(dt: float) -> void:
 	_prop_rpm_norm = 0.94
 	var pos := _aircraft_root.position
 
-	# Standard 420m-wide CCW oval racetrack go-around North of RWY 09 (Z in [-740..-326], Y = 125m, R = 207m!)
+	# Standard 420m-wide CCW oval racetrack go-around North of RWY 09 (Z in [-740..-326], Y = 125m / 135m HELD, R = 207m!)
 	# V = 29 m/s (flaps-15) -> R_min = 192.5m < 207m -> smooth +22 deg coordinated bank, zero overshoot!
 	if _go_around_holding:
 		_speed = move_toward(_speed, GO_AROUND_SPEED_MPS, 4.8 * dt)
+		var held_cmd := (_atc != null and is_instance_valid(_atc) and bool(_atc.call("is_aircraft_held", CALLSIGN)))
+		if _atc != null and is_instance_valid(_atc) and _atc.has_method("register_waiting_queue"):
+			_go_around_hb_t -= dt
+			if _go_around_hb_t <= 0.0:
+				_go_around_hb_t = 2.0
+				_atc.call("register_waiting_queue", CALLSIGN, "runway", "landing", 1)
 		var g_desired_yaw := -PI * 0.5
-		var want_alt := GO_AROUND_ALT
+		var want_alt := GO_AROUND_HELD_ALT if held_cmd else GO_AROUND_ALT
 		match _go_around_idx:
 			0:
 				# Leg 0: Climb Eastbound from FAF to East semi-circle entry (-1050, 125, -326)
@@ -596,12 +637,15 @@ func _tick_patrol_orbit(dt: float) -> void:
 					# Aligned Eastbound on extended centerline -> fly straight to FAF (-1640, -326) & request ATC!
 					var to_f := Vector3(-1640.0 - pos.x, 0.0, RWY_Z - pos.z)
 					g_desired_yaw = atan2(-to_f.x, -to_f.z)
-					if _atc == null or not _atc.is_runway_busy():
+					if held_cmd:
+						want_alt = GO_AROUND_HELD_ALT
+					elif _atc == null or not _atc.is_runway_busy():
 						want_alt = 98.0
 					if pos.x >= -1660.0:
-						if _atc == null or _atc.request_landing_clearance(CALLSIGN):
+						if not held_cmd and (_atc == null or _atc.request_landing_clearance(CALLSIGN)):
 							_has_landing_clearance = true
 							_go_around_holding = false
+							_go_around_hb_t = 0.0
 							_set_phase(Phase.FINAL_APPROACH)
 							return
 						_go_around_idx = 0
@@ -624,7 +668,7 @@ func _tick_patrol_orbit(dt: float) -> void:
 		var h_spd := sqrt(maxf(_speed * _speed - vy_act * vy_act, 0.0))
 		pos.x += -sin(_cur_yaw) * h_spd * dt
 		pos.z += -cos(_cur_yaw) * h_spd * dt
-		pos.y = clampf(pos.y + vy_act * dt, CRUISE_ALT - 6.0, GO_AROUND_ALT + 12.0)
+		pos.y = clampf(pos.y + vy_act * dt, CRUISE_ALT - 6.0, GO_AROUND_HELD_ALT + 10.0)
 		_aircraft_root.position = pos
 		return
 
@@ -671,13 +715,17 @@ func _try_enter_final_approach() -> void:
 		_has_landing_clearance = true
 		_set_phase(Phase.FINAL_APPROACH)
 		return
-	if _atc.request_landing_clearance(CALLSIGN):
+	var held_cmd := bool(_atc.call("is_aircraft_held", CALLSIGN))
+	if not held_cmd and _atc.request_landing_clearance(CALLSIGN):
 		_has_landing_clearance = true
 		_set_phase(Phase.FINAL_APPROACH)
 	else:
-		# Runway busy -> enter standard 420m-wide CCW oval racetrack North of RWY 09 at Y = 125m!
+		# Runway busy or held -> enter standard 420m-wide CCW oval racetrack North of RWY 09 and keep ATC queue heartbeat active!
+		if held_cmd and _atc.has_method("register_waiting_queue"):
+			_atc.call("register_waiting_queue", CALLSIGN, "runway", "landing", 1)
 		_go_around_holding = true
 		_go_around_idx = 0
+		_go_around_hb_t = 2.0
 		_clearance_retry_t = 0.0
 		flight_phase_changed.emit(get_flight_phase())
 

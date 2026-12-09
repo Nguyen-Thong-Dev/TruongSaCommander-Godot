@@ -53,6 +53,10 @@ const PARAM_BOIL_FOAM_TEX: StringName = &"u_foam_tex"
 const PARAM_BOIL_DAY_FACTOR: StringName = &"u_day_factor"
 const PARAM_BOIL_SUN_COLOR: StringName = &"u_sun_color"
 const PARAM_BOIL_STORM_FACTOR: StringName = &"u_storm_factor"
+const PARAM_FLAG_WIND_DIR: StringName = &"u_wind_dir"
+const PARAM_FLAG_WIND_STR: StringName = &"u_wind_strength"
+const PARAM_FLAG_PHASE: StringName = &"u_flag_phase"
+const PARAM_FLAG_TEX: StringName = &"u_flag_tex"
 
 const HOME_BERTH_POS := Vector3(433.0, 0.0, 65.0)
 const HOME_BERTH_YAW: float = PI
@@ -255,6 +259,8 @@ var _hangar_door_pivot: Node3D = null
 var _boat_bay_door_port: Node3D = null
 var _boat_davit_pivot: Node3D = null
 var _flag_pivot: Node3D = null
+var _flag_mi: MeshInstance3D = null
+var _flag_mat: ShaderMaterial = null
 var _helm_wheel: Node3D = null
 var _eot_lever_l: Node3D = null
 var _eot_lever_r: Node3D = null
@@ -334,9 +340,17 @@ var _kb_rudder_active: bool = false
 var _sm_heave: float = 0.0
 var _sm_pitch: float = 0.0
 var _sm_roll: float = 0.0
+var _heave_vel: float = 0.0
+var _pitch_vel: float = 0.0
+var _roll_vel: float = 0.0
+var _bow_encounter: float = 0.0
 var _is_moored_at_berth: bool = true
 var _buoyancy_blend: float = 0.12
 var _prev_bow_wave_y: float = 0.0
+var _last_h_bow: float = 0.0
+var _last_h_mid: float = 0.0
+var _last_h_stern: float = 0.0
+var _last_wave_roll_slope: float = 0.0
 var _bow_slam_factor: float = 0.0
 var _slam_cooldown: float = 0.0
 var _prop_spin_angle: float = 0.0
@@ -637,6 +651,14 @@ func _exit_tree() -> void:
 	_boil_mesh = null
 	_boil_shader = null
 	_boil_mat = null
+	if _flag_mi != null and is_instance_valid(_flag_mi):
+		_flag_mi.material_override = null
+	if _flag_mat != null:
+		_flag_mat.set_shader_parameter(PARAM_FLAG_TEX, null)
+		_flag_mat.shader = null
+	_flag_mi = null
+	_flag_mat = null
+	_flag_pivot = null
 	_shells_pool.clear()
 	_ciws_pool.clear()
 	_torp_pool.clear()
@@ -754,6 +776,13 @@ func _build_visual_hierarchy() -> void:
 	if _gun130_barrel_pivot != null:
 		_gun130_barrel_base_z = _gun130_barrel_pivot.position.z
 	_flag_pivot = parts.get("flag_pivot", null) as Node3D
+	if _flag_pivot != null:
+		_flag_mi = _flag_pivot.get_node_or_null("HQ179_VietnamFlag") as MeshInstance3D
+		if _flag_mi != null:
+			_flag_mat = WorldBuilderUtils.make_vehicle_flag_mat()
+			if _flag_mat != null:
+				_flag_mi.material_override = _flag_mat
+				_update_vehicle_flag_wind()
 	_helm_wheel = parts.get("helm_wheel", null) as Node3D
 	_eot_lever_l = parts.get("eot_lever_l", null) as Node3D
 	_eot_lever_r = parts.get("eot_lever_r", null) as Node3D
@@ -1756,15 +1785,14 @@ func _build_wake_and_spray() -> void:
 	var boil_st := SurfaceTool.new()
 	boil_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	const SEGS: int = 12
-	var z_start: float = 67.2
 	var z_len: float = 38.0
 	var hw0: float = 4.6
 	var hw1: float = 11.4
 	for i: int in range(SEGS):
 		var u0: float = float(i) / float(SEGS)
 		var u1: float = float(i + 1) / float(SEGS)
-		var z0: float = z_start + u0 * z_len
-		var z1: float = z_start + u1 * z_len
+		var z0: float = u0 * z_len
+		var z1: float = u1 * z_len
 		var w0: float = lerpf(hw0, hw1, u0)
 		var w1: float = lerpf(hw0, hw1, u1)
 		var p00 := Vector3(-w0, 0.14, z0)
@@ -1871,6 +1899,8 @@ void fragment() {
 	_boil_mi.name = "SternPropWashBoil"
 	_boil_mi.mesh = _boil_mesh
 	_boil_mi.material_override = _boil_mat
+	_boil_mi.position = Vector3(0.0, 0.0, 67.2)
+	_boil_mi.rotation_order = EULER_ORDER_ZXY
 	_boil_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_boil_mi.extra_cull_margin = 10.0
 	_boil_mi.visibility_range_end = 680.0
@@ -2221,6 +2251,9 @@ func _init_telemetry_dict() -> void:
 	_telemetry_dict = {
 		"vessel_id": "hq179",
 		"name": "HQ-179 Đinh Tiên Hoàng",
+		"speed_kmh": 0.0,
+		"kmh": 0.0,
+		# Backward-compatible numeric keys for Wave 3 HUD / CommandManager
 		"speed_kts": 0.0,
 		"speed_knots": 0.0,
 		"knots": 0.0,
@@ -2302,7 +2335,7 @@ func is_controlling() -> bool:
 func is_berthed_at_home_pier() -> bool:
 	if _autopilot_mode == "gps" or _autopilot_mode == "patrol":
 		return false
-	if _autopilot_mode == "rth" and _rth_stage < 3:
+	if _autopilot_mode == "rth":
 		return false
 	var dx: float = global_position.x - HOME_BERTH_POS.x
 	var dz: float = global_position.z - HOME_BERTH_POS.z
@@ -2534,7 +2567,7 @@ func exit_vehicle(force: bool = false) -> Dictionary:
 		stop_autopilot()
 		_eot_norm = 0.0
 		_rudder_cmd = 0.0
-		# [H2] Immediately brake residual surge/sway below 3.5 kt so 5,400t hull never coasts 200m+ away from swimmer!
+		# [H2] Immediately brake residual surge/sway below 6.5 km/h so 5,400t hull never coasts 200m+ away from swimmer!
 		if _hydro != null:
 			_hydro.surge_mps = clampf(_hydro.surge_mps, -1.8, 1.8)
 			_hydro.sway_mps = 0.0
@@ -4071,6 +4104,10 @@ func reset_for_session() -> void:
 	_sm_heave = 0.0
 	_sm_pitch = 0.0
 	_sm_roll = 0.0
+	_heave_vel = 0.0
+	_pitch_vel = 0.0
+	_roll_vel = 0.0
+	_bow_encounter = 0.0
 	_is_moored_at_berth = true
 	_buoyancy_blend = 0.12
 	_bow_slam_factor = 0.0
@@ -4107,7 +4144,9 @@ func reset_for_session() -> void:
 
 func get_vessel_telemetry_dict() -> Dictionary:
 	var spd_mps: float = _hydro.surge_mps if _hydro != null else 0.0
-	var spd_kts: float = spd_mps * 1.943844
+	var spd_kmh: float = spd_mps * (GameState.MPS_TO_KMH if GameState != null else 3.6)
+	# Backward-compatible numeric value for Wave 3 HUD / CommandManager
+	var spd_compat: float = spd_kmh * 0.539957
 	var hdg_deg: float = fposmod(rad_to_deg(-_yaw), 360.0)
 	var heel_deg: float = rad_to_deg(_hydro.target_turn_heel_rad) if _hydro != null else 0.0
 	var drift_deg: float = _hydro.get_drift_deg() if _hydro != null else 0.0
@@ -4145,9 +4184,11 @@ func get_vessel_telemetry_dict() -> Dictionary:
 		if _ship_boat.has_method("get_state_label"):
 			b_lbl = String(_ship_boat.call("get_state_label"))
 
-	_telemetry_dict["speed_kts"] = spd_kts
-	_telemetry_dict["speed_knots"] = spd_kts
-	_telemetry_dict["knots"] = spd_kts
+	_telemetry_dict["speed_kmh"] = spd_kmh
+	_telemetry_dict["kmh"] = spd_kmh
+	_telemetry_dict["speed_kts"] = spd_compat
+	_telemetry_dict["speed_knots"] = spd_compat
+	_telemetry_dict["knots"] = spd_compat
 	_telemetry_dict["speed_mps"] = spd_mps
 	_telemetry_dict["heading_deg"] = hdg_deg
 	_telemetry_dict["eot_norm"] = _eot_norm
@@ -4270,6 +4311,10 @@ func import_save_dict(d: Dictionary) -> void:
 	_hangar_open_curr = 1.0 if (_hangar_door_manual_open or _hangar_door_heli_req) else 0.0
 	_apply_hangar_door_visual()
 	_bow_slam_factor = 0.0
+	_bow_encounter = 0.0
+	_heave_vel = 0.0
+	_pitch_vel = 0.0
+	_roll_vel = 0.0
 	_slam_cooldown = 0.0
 	_boil_scroll = 0.0
 	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
@@ -4558,9 +4603,35 @@ func _physics_process(delta: float) -> void:
 		var right_xz := Vector2(cos(_yaw), -sin(_yaw))
 		var wave_orb_slope := Vector4.ZERO
 		var calm_factor: float = 1.0
+		var yaw_broach: float = 0.0
+		var bow_enc: float = 0.0
 		if OceanPhysics != null:
-			wave_orb_slope = OceanPhysics.sample_wave_orbital_and_slope(global_position.x, global_position.z)
+			if OceanPhysics.has_method("sample_vessel_wave_forces_4pt"):
+				var wf: Dictionary = OceanPhysics.sample_vessel_wave_forces_4pt(
+					Vector2(global_position.x, global_position.z),
+					fwd_xz, right_xz, HALF_LEN_BUOY, HALF_BEAM_BUOY
+				)
+				wave_orb_slope = Vector4(
+					float(wf["orb_vx"]), float(wf["orb_vz"]),
+					float(wf["slope_x"]), float(wf["slope_z"])
+				)
+				yaw_broach = float(wf["yaw_broach_torque"])
+				bow_enc = float(wf["bow_encounter"])
+			else:
+				wave_orb_slope = OceanPhysics.sample_wave_orbital_and_slope(global_position.x, global_position.z)
 			calm_factor = OceanPhysics.get_ocean_calm_factor(global_position.x, global_position.z)
+		_bow_encounter = 0.0 if _is_moored_at_berth else bow_enc
+		var wind_vel_xz := Vector2.ZERO
+		var wave_h_norm: float = -1.0
+		if GameState != null:
+			wind_vel_xz = GameState.wind_dir_xz * (GameState.wind_speed_kmh * GameState.KMH_TO_MPS)
+			wave_h_norm = clampf(GameState.wave_height / 2.2, 0.0, 2.0)
+		var disable_env: bool = (
+			_is_moored_at_berth
+			or (_autopilot_mode == "rth" and _rth_stage >= 1)
+			or (not _is_controlled and _autopilot_mode == "manual" and not _drone_remote_paused and absf(_eot_norm) <= 0.02)
+		)
+		_hydro.set_external_wind_wave(wind_vel_xz, yaw_broach, bow_enc, disable_env, wave_h_norm)
 		_hydro.step(dt, _eot_norm, _rudder_cmd, fwd_xz, right_xz, wave_orb_slope, _bow_slam_factor, calm_factor)
 		if _autopilot_mode != "manual" and _ap_thruster_active:
 			_hydro.apply_harbor_thruster_assist(_ap_thruster_yaw_err, dt, _ap_thruster_max_rps, 5.5)
@@ -4671,25 +4742,63 @@ func _update_buoyancy_and_bow_slam(dt: float) -> void:
 	var wave_pitch: float = 0.0
 	var wave_roll: float = 0.0
 	var bow_wave_y: float = 0.0
+	_last_h_bow = 0.0
+	_last_h_mid = 0.0
+	_last_h_stern = 0.0
+	_last_wave_roll_slope = 0.0
 	if OceanPhysics != null and OceanPhysics.has_method("sample_vessel_buoyancy_4pt"):
 		var b: Vector4 = OceanPhysics.sample_vessel_buoyancy_4pt(
 			Vector2(global_position.x, global_position.z),
 			fwd_xz, right_xz, HALF_LEN_BUOY, HALF_BEAM_BUOY, t
 		)
+		var calm_f: float = float(OceanPhysics.get_ocean_calm_factor(global_position.x, global_position.z)) if OceanPhysics.has_method("get_ocean_calm_factor") else 1.0
+		var in_rth_berthing: bool = (_autopilot_mode == "rth" and _rth_stage >= 2)
+		var pitch_base: float = b.y
+		var pitch_gain: float = 0.72
+		if not _is_moored_at_berth and not in_rth_berthing and calm_f > 0.35 and OceanPhysics.has_method("sample_wave_height"):
+			var offshore_t: float = clampf((calm_f - 0.35) / 0.35, 0.0, 1.0)
+			var bow_cx: float = global_position.x + fwd_xz.x * HALF_LEN_BUOY
+			var bow_cz: float = global_position.z + fwd_xz.y * HALF_LEN_BUOY
+			var h_bf: float = float(OceanPhysics.sample_wave_height(bow_cx + fwd_xz.x * 28.0, bow_cz + fwd_xz.y * 28.0, t))
+			var h_ba: float = float(OceanPhysics.sample_wave_height(bow_cx - fwd_xz.x * 28.0, bow_cz - fwd_xz.y * 28.0, t))
+			var bow_short_pitch: float = atan2(h_bf - h_ba, 56.0)
+			pitch_base = lerpf(b.y, lerpf(b.y, bow_short_pitch, 0.35), offshore_t)
+			pitch_gain = lerpf(0.72, 0.88, offshore_t)
 		heave = b.x * _buoyancy_blend
-		wave_pitch = b.y * 0.72 * _buoyancy_blend
+		wave_pitch = clampf(pitch_base * pitch_gain * _buoyancy_blend, deg_to_rad(-6.0), deg_to_rad(6.0))
 		wave_roll = b.z * 0.78 * _buoyancy_blend
 		bow_wave_y = b.w
+		_last_h_bow = b.w
+		_last_h_stern = b.w - tan(clampf(b.y, -1.2, 1.2)) * (HALF_LEN_BUOY * 2.0)
+		_last_h_mid = 2.0 * b.x - 0.5 * (_last_h_bow + _last_h_stern)
+		_last_wave_roll_slope = tan(clampf(b.z, -1.2, 1.2))
+		if not _is_moored_at_berth:
+			var beam_dot: float = absf(right_xz.dot(OceanPhysics.wind_dir))
+			if beam_dot > 0.65:
+				var beam_t: float = clampf((beam_dot - 0.65) / 0.35, 0.0, 1.0)
+				wave_roll *= (1.0 + 0.22 * beam_t)
 
 	var spd_mps: float = _hydro.surge_mps if _hydro != null else 0.0
 	var speed_ratio: float = clampf(spd_mps / 15.2, -0.4, 1.0)
 	var trim_pitch: float = deg_to_rad(speed_ratio * 0.55) * _buoyancy_blend
 	var hydro_heel: float = (_hydro.target_turn_heel_rad if _hydro != null else 0.0) * _buoyancy_blend
 
-	var k: float = 1.0 - exp(-4.8 * dt)
-	_sm_heave = lerpf(_sm_heave, heave, k)
-	_sm_pitch = lerpf(_sm_pitch, clampf(wave_pitch + trim_pitch, -0.20, 0.22), k)
-	_sm_roll = lerpf(_sm_roll, clampf(wave_roll + hydro_heel, -0.34, 0.34), k)
+	# 2nd-order spring-damper flotation for 5,400-ton frigate (heavy authoritative heave/pitch/roll; damped smoothly when docked)
+	var target_pitch: float = clampf(wave_pitch + trim_pitch, deg_to_rad(-6.0), deg_to_rad(6.0))
+	var target_roll: float = clampf(wave_roll + hydro_heel, -0.34, 0.34)
+	var k_heave: float = 6.2
+	var k_pitch: float = 5.8
+	var k_roll: float = 5.2
+	var damp: float = 1.05 if _is_moored_at_berth else 0.72
+	var c_heave: float = 2.0 * damp * sqrt(k_heave)
+	var c_pitch: float = 2.0 * damp * sqrt(k_pitch)
+	var c_roll: float = 2.0 * damp * sqrt(k_roll)
+	_heave_vel += ((heave - _sm_heave) * k_heave - _heave_vel * c_heave) * dt
+	_pitch_vel += ((target_pitch - _sm_pitch) * k_pitch - _pitch_vel * c_pitch) * dt
+	_roll_vel += ((target_roll - _sm_roll) * k_roll - _roll_vel * c_roll) * dt
+	_sm_heave = clampf(_sm_heave + _heave_vel * dt, -14.0, 14.0)
+	_sm_pitch = clampf(_sm_pitch + _pitch_vel * dt, deg_to_rad(-6.0), deg_to_rad(6.0))
+	_sm_roll = clampf(_sm_roll + _roll_vel * dt, -0.36, 0.36)
 
 	if _hull_root != null:
 		_hull_root.position = Vector3(0.0, _sm_heave, 0.0)
@@ -4714,7 +4823,33 @@ func _update_buoyancy_and_bow_slam(dt: float) -> void:
 		_slam_cooldown = 1.45
 
 
+func _update_vehicle_flag_wind() -> void:
+	if _flag_mat == null:
+		return
+	var wind_dir_xz: Vector2 = GameState.wind_dir_xz if GameState != null else Vector2(-0.70710678, 0.70710678)
+	var wind_mps: float = (float(GameState.wind_speed_kmh) * GameState.KMH_TO_MPS) if GameState != null else 0.0
+	var ship_vel_xz := Vector2.ZERO
+	if not _is_moored_at_berth:
+		if _hydro != null:
+			ship_vel_xz = _hydro.world_vel_xz
+		else:
+			ship_vel_xz = Vector2(_world_vel.x, _world_vel.z)
+	var apparent_w: Vector2 = wind_dir_xz * wind_mps - ship_vel_xz
+	var app_spd_mps: float = apparent_w.length()
+	var app_dir: Vector2 = (apparent_w / app_spd_mps) if app_spd_mps > 0.05 else wind_dir_xz
+	if app_dir.length_squared() <= 1e-6:
+		app_dir = Vector2(-0.70710678, 0.70710678)
+	else:
+		app_dir = app_dir.normalized()
+	var app_str: float = GameState.wind_kmh_to_strength(app_spd_mps * 3.6) if GameState != null else 0.45
+	var flag_ph: float = float(OceanPhysics.flag_phase) if OceanPhysics != null else 0.0
+	_flag_mat.set_shader_parameter(PARAM_FLAG_WIND_DIR, app_dir)
+	_flag_mat.set_shader_parameter(PARAM_FLAG_WIND_STR, app_str)
+	_flag_mat.set_shader_parameter(PARAM_FLAG_PHASE, flag_ph)
+
+
 func _update_mechanical_animations(dt: float) -> void:
+	_update_vehicle_flag_wind()
 	# 1. Rotating 5P-27 Furke-4 radar dome
 	if _furke_radar_pivot != null:
 		_furke_radar_pivot.rotation.y = fmod(_furke_radar_pivot.rotation.y + 1.85 * dt, TAU)
@@ -5157,22 +5292,69 @@ func _update_wake_and_audio(dt: float) -> void:
 	var spd: float = absf(spd_signed)
 	var rud: float = _hydro.get_rudder_norm() if _hydro != null else _rudder_cmd
 	var drift_rad: float = _hydro.drift_angle_rad if _hydro != null else 0.0
-	var stern_w: Vector3 = to_global(Vector3(0.0, 0.08, 66.5))
+	var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+	var right_xz := Vector2(cos(_yaw), -sin(_yaw))
+	var stern_w: Vector3 = to_global(Vector3(0.0, 0.08, 67.2))
 	if _wake_trail != null and _wake_trail.has_method("update_trail"):
-		var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
-		var right_xz := Vector2(cos(_yaw), -sin(_yaw))
 		_wake_trail.call("update_trail", dt, Vector2(stern_w.x, stern_w.z), fwd_xz, right_xz, spd_signed, drift_rad, absf(_eot_norm), true)
 	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
 		var slam_pass: float = _bow_slam_factor if spd_signed >= 0.0 else 0.0
-		_bow_wave_vfx.update_vfx(dt, spd_signed, drift_rad, slam_pass, true)
+		if not _is_moored_at_berth and spd_signed > 1.0 and _bow_encounter > 0.55:
+			var enc_boost: float = clampf((_bow_encounter - 0.55) / 0.45, 0.0, 1.0) * clampf(spd_signed / 12.0, 0.25, 1.0) * 0.65
+			slam_pass = clampf(slam_pass + enc_boost, 0.0, 1.5)
+		var fwd_n: Vector2 = fwd_xz.normalized() if fwd_xz.length_squared() > 1e-6 else Vector2(0.0, -1.0)
+		var vfx_bow_enc: float = 0.5
+		if OceanPhysics != null and OceanPhysics.wind_dir.length_squared() > 1e-6:
+			vfx_bow_enc = clampf(0.5 - 0.5 * fwd_n.dot(OceanPhysics.wind_dir), 0.0, 1.0)
+		var hull_y: float = _sm_heave
+		var pitch_sin: float = sin(_sm_pitch)
+		var bow_world_y: float = hull_y + HALF_LEN_BUOY * pitch_sin
+		var stern_world_y: float = hull_y - HALF_LEN_BUOY * pitch_sin
+		var bow_submerge: float = 0.0 if _is_moored_at_berth else maxf(0.0, _last_h_bow - bow_world_y)
+		var wind_side_signed: float = right_xz.dot(GameState.wind_dir_xz) if GameState != null else 0.0
+		var roll_slope_local: float = clampf(_last_wave_roll_slope - sin(_sm_roll), -0.45, 0.45)
+		var hull_wave_profile: Vector4 = Vector4.ZERO
+		if not _is_moored_at_berth:
+			hull_wave_profile = Vector4(
+				_last_h_bow - bow_world_y,
+				_last_h_mid - hull_y,
+				_last_h_stern - stern_world_y,
+				roll_slope_local
+			)
+		_bow_wave_vfx.update_vfx(
+			dt,
+			spd_signed,
+			drift_rad,
+			slam_pass,
+			not _is_moored_at_berth,
+			vfx_bow_enc,
+			bow_submerge,
+			wind_side_signed,
+			0.0,
+			hull_wave_profile
+		)
 	if _boil_mi != null and _boil_mat != null:
 		var pwr: float = clampf(maxf(spd / 12.0, absf(_eot_norm) * 0.88), 0.0, 1.0)
-		_boil_mi.visible = (pwr > 0.04)
+		_boil_mi.visible = (not _is_moored_at_berth) and (pwr > 0.04)
 		if _boil_mi.visible:
 			var stern_wy: float = _sm_heave
-			if OceanPhysics != null and OceanPhysics.has_method("sample_wave_height"):
-				stern_wy = float(OceanPhysics.sample_wave_height(stern_w.x, stern_w.z))
-			_boil_mi.position.y = stern_wy
+			var stern_n := Vector3.UP
+			if OceanPhysics != null:
+				if OceanPhysics.has_method("sample_wave_height"):
+					stern_wy = float(OceanPhysics.sample_wave_height(stern_w.x, stern_w.z))
+				if OceanPhysics.has_method("sample_wave_normal"):
+					stern_n = OceanPhysics.sample_wave_normal(stern_w.x, stern_w.z, 4.5)
+			_boil_mi.position = Vector3(0.0, stern_wy, 67.2)
+			var wash_aft_xz := Vector3(sin(_yaw), 0.0, cos(_yaw))
+			var wash_right: Vector3 = stern_n.cross(wash_aft_xz)
+			if wash_right.length_squared() < 1e-6:
+				wash_right = Vector3(cos(_yaw), 0.0, -sin(_yaw))
+			else:
+				wash_right = wash_right.normalized()
+			var wash_aft: Vector3 = wash_right.cross(stern_n).normalized()
+			var world_wash_basis := Basis(wash_right, stern_n, wash_aft)
+			var local_wash_basis: Basis = global_transform.basis.orthonormalized().transposed() * world_wash_basis
+			_boil_mi.rotation = local_wash_basis.get_euler(EULER_ORDER_ZXY)
 			var reversing: bool = (spd_signed < -0.35) or (_eot_norm < -0.05)
 			_boil_scroll = fposmod(_boil_scroll + dt * (0.85 + spd * 0.24 + absf(_eot_norm) * 1.45), 100.0)
 			var day_f: float = float(GameState.day_factor) if GameState != null else 0.85
@@ -6230,8 +6412,8 @@ func _handle_provisions_check_interact() -> void:
 
 
 func _handle_engine_check_interact() -> void:
-	var spd_kts: float = (_hydro.surge_mps * 1.943844) if _hydro != null else 0.0
-	var load_f: float = clampf(maxf(absf(_eot_norm), absf(spd_kts) / 29.5), 0.0, 1.0)
+	var spd_kmh: float = (_hydro.surge_mps * (GameState.MPS_TO_KMH if GameState != null else 3.6)) if _hydro != null else 0.0
+	var load_f: float = clampf(maxf(absf(_eot_norm), absf(spd_kmh) / 54.6), 0.0, 1.0)
 	var diesel_rpm: int = int(round(480.0 + minf(load_f, 0.55) * 920.0))
 	var turbine_active: bool = load_f > 0.42
 	var turbine_rpm: int = int(round(lerpf(0.0, 3600.0, clampf((load_f - 0.35) / 0.65, 0.0, 1.0)))) if turbine_active else 0
@@ -6249,8 +6431,8 @@ func _handle_engine_check_interact() -> void:
 		AudioManager.play_ui_click()
 	var mode_txt: String = "CODAG HỖN HỢP (2x M90FR + 2x 10D49)" if turbine_active else "HÀNH TRÌNH DIESEL (2x 10D49)"
 	announcement_requested.emit(
-		"[PHÒNG MÁY CODAG] %s · M90FR: %d RPM · 10D49: %d RPM · Khí xả: %d C · Trục chân vịt: %.1f MW (%.1f kt).%s" % [
-			mode_txt, turbine_rpm, diesel_rpm, exhaust_c, shaft_mw, spd_kts, bonus_str
+		"[PHÒNG MÁY CODAG] %s · M90FR: %d RPM · 10D49: %d RPM · Khí xả: %d C · Trục chân vịt: %.1f MW (%.1f km/h).%s" % [
+			mode_txt, turbine_rpm, diesel_rpm, exhaust_c, shaft_mw, spd_kmh, bonus_str
 		]
 	)
 
@@ -6258,8 +6440,8 @@ func _handle_engine_check_interact() -> void:
 func _handle_aux_check_interact() -> void:
 	if AudioManager != null and AudioManager.has_method("play_ui_click"):
 		AudioManager.play_ui_click()
-	var spd_kts: float = (_hydro.surge_mps * 1.943844) if _hydro != null else 0.0
-	var load_f: float = clampf(maxf(absf(_eot_norm), absf(spd_kts) / 29.5), 0.0, 1.0)
+	var spd_kmh: float = (_hydro.surge_mps * (GameState.MPS_TO_KMH if GameState != null else 3.6)) if _hydro != null else 0.0
+	var load_f: float = clampf(maxf(absf(_eot_norm), absf(spd_kmh) / 54.6), 0.0, 1.0)
 	var gen_kw: float = lerpf(620.0, 1480.0, load_f)
 	announcement_requested.emit(
 		"[KHOANG PHỤ TRỢ HQ-179] 3x Máy phát Diesel: %.0f / 3000 kW (380V 50Hz ổn định) · Lọc nước ngọt RO: 18 m3/ngày (Bể chứa 96%%) · Áp suất bơm cứu hỏa: 8.4 bar." % gen_kw
@@ -6272,7 +6454,7 @@ func _handle_fuel_check_interact() -> void:
 	var dsl_pct: float = 94.0
 	var jp5_pct: float = 96.0
 	announcement_requested.emit(
-		"[KHO NHIÊN LIỆU HQ-179] Dầu Diesel hàng hải: %.0f%% (tầm hoạt động ~4,200 hải lý) · Nhiên liệu phản lực JP-5 trực thăng Ka-27PL: %.0f%% · Bơm chuyển & van tách nước ổn định." % [
+		"[KHO NHIÊN LIỆU HQ-179] Dầu Diesel hàng hải: %.0f%% (tầm hoạt động ~7,800 km) · Nhiên liệu phản lực JP-5 trực thăng Ka-27PL: %.0f%% · Bơm chuyển & van tách nước ổn định." % [
 			dsl_pct, jp5_pct
 		]
 	)

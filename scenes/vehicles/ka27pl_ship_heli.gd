@@ -18,6 +18,11 @@ signal status_changed(state: String, label: String)
 signal heli_announcement(msg: String)
 signal asw_contact_engaged(world_pos: Vector3)
 
+const AIRCRAFT_ID: String = "ka27pl"
+const CALLSIGN: String = "Ka-27PL 7543"
+const STAND_ID_DECK: String = "BOONG HQ-179"
+const ATC_UPDATE_INTERVAL_SEC: float = 0.50
+
 const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/ka27pl_model_builder.gd"
 const DEFAULT_PAD_LOCAL := Vector3(0.0, 5.44, 57.0)
 const DEFAULT_HANGAR_STOW_LOCAL := Vector3(0.0, 5.44, 40.5)
@@ -32,8 +37,8 @@ const APPROACH_HOVER_ALT_M: float = 7.0
 const APPROACH_BRAKE_DIST_M: float = 320.0
 const DIPPING_HOVER_Y: float = 18.0
 const TORPEDO_DROP_ALT_Y: float = 24.0
-const PATROL_SPEED_MPS: float = 28.5         # 55.4 kt coordinated patrol (28-30 m/s, <= 0.29 G)
-const CRUISE_SPEED_MPS: float = 40.0         # 78 kt ASW dash max
+const PATROL_SPEED_MPS: float = 28.5         # 103 km/h coordinated patrol (28-30 m/s, <= 0.29 G)
+const CRUISE_SPEED_MPS: float = 40.0         # 144 km/h ASW dash max
 const APPROACH_SPEED_MPS: float = 34.0       # Smooth approach braking from 320m @ 1.8 m/s^2
 const APPROACH_DECEL_MPS2: float = 1.80
 
@@ -60,6 +65,9 @@ var _ocean_physics: Node = null
 var _audio_mgr: Node = null
 var _interior_mgr: Node = null
 var _missile_sim: Node = null
+var _atc_ref: Node = null
+var _atc_registered: bool = false
+var _atc_telem_accum: float = 0.0
 
 var _state: String = "hangar_stowed"
 var _state_timer: float = 0.0
@@ -152,9 +160,13 @@ func _ready() -> void:
 	_setup_rotor_audio()
 	_set_blade_fold_immediate(0.0)
 	_snap_to_ship_local(_hangar_stow_local)
+	_tick_atc_telemetry(ATC_UPDATE_INTERVAL_SEC)
 
 
 func _exit_tree() -> void:
+	_clear_atc_vip_flag()
+	_atc_ref = null
+	_atc_registered = false
 	if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
 		_rotor_audio_3d.stop()
 		_rotor_audio_3d.stream = null
@@ -244,6 +256,11 @@ func command_launch_or_land_flight() -> void:
 		"hangar_stowed":
 			command_launch_asw(Vector2.INF)
 		"taxi_out_to_pad":
+			if _is_held_by_commander():
+				_auto_launch_after_spot = false
+				_clear_atc_vip_flag()
+				heli_announcement.emit("[Ka-27PL] Đang ở trạng thái GIỮ CHỜ (HOLD) theo lệnh Thủ trưởng - giữ nguyên trên boong HQ-179!")
+				return
 			_resolve_asw_target(Vector2.INF)
 			_auto_launch_after_spot = true
 			_auto_stow_after_landing = false
@@ -280,6 +297,13 @@ func command_launch_or_land_flight() -> void:
 
 
 func command_launch_asw(target_xz: Vector2 = Vector2.INF) -> void:
+	if _is_held_by_commander() and (_state == "hangar_stowed" or _state == "taxi_out_to_pad" or _state == "deck_spotted_ready" or _state == "taxi_in_to_hangar" or _state == "spool_up"):
+		_auto_launch_after_spot = false
+		if _state == "spool_up":
+			_set_state("deck_spotted_ready")
+		_clear_atc_vip_flag()
+		heli_announcement.emit("[Ka-27PL] Đang ở trạng thái GIỮ CHỜ (HOLD) theo lệnh Thủ trưởng - giữ nguyên trên boong HQ-179!")
+		return
 	match _state:
 		"hangar_stowed":
 			_resolve_asw_target(target_xz)
@@ -410,11 +434,11 @@ func get_state() -> String:
 func get_status_label() -> String:
 	match _state:
 		"hangar_stowed":
-			return "Trong Hầm"
+			return "Trong Hầm (HOLD)" if _is_held_by_commander() else "Trong Hầm"
 		"taxi_out_to_pad":
 			return "Đang Đẩy Ra Boong"
 		"deck_spotted_ready":
-			return "Đậu Sân Đáp H"
+			return "Đậu Sân Đáp H (HOLD)" if _is_held_by_commander() else "Đậu Sân Đáp H"
 		"taxi_in_to_hangar":
 			return "Đang Kéo Vào Hầm"
 		"spool_up":
@@ -452,6 +476,25 @@ func is_airborne() -> bool:
 		or _state == "landing_approach"
 		or _state == "landing_descend"
 	)
+
+
+func get_airspeed_kmh() -> float:
+	return (_vel.length() * GameState.MPS_TO_KMH) if is_airborne() else 0.0
+
+
+func get_airspeed_knots() -> float:
+	return get_airspeed_kmh() / 1.852
+
+
+func trigger_priority_sortie() -> bool:
+	if _is_held_by_commander():
+		_clear_atc_vip_flag()
+		heli_announcement.emit("[Ka-27PL] Đang ở trạng thái GIỮ CHỜ (HOLD) theo lệnh Thủ trưởng - giữ nguyên trên boong HQ-179!")
+		return false
+	if _state == "hangar_stowed" or _state == "deck_spotted_ready" or _state == "taxi_in_to_hangar":
+		command_launch_asw(Vector2.INF)
+		return true
+	return false
 
 
 func get_world_footprint_local() -> Vector3:
@@ -580,6 +623,7 @@ func reset_for_session() -> void:
 	_cur_pitch = 0.0
 	_cur_roll = 0.0
 	_clear_asw_fx_immediate()
+	_clear_atc_vip_flag()
 	_set_ship_hangar_door_request(false)
 	_set_blade_fold_immediate(0.0)
 	_reset_rotor_pivots_for_fold()
@@ -650,6 +694,7 @@ func _process(delta: float) -> void:
 			_rotor_audio_3d.stop()
 		if _asw_fx_mi != null and is_instance_valid(_asw_fx_mi) and _asw_fx_mi.visible:
 			_clear_asw_fx_immediate()
+		_tick_atc_telemetry(dt)
 		return
 	_idle_proc_accum = 0.0
 	_anim_t += dt
@@ -682,6 +727,67 @@ func _process(delta: float) -> void:
 	_tick_dropped_torpedo(dt)
 	_update_coaxial_rotors_lights_and_audio(dt)
 	_rebuild_asw_fx_mesh()
+	_tick_atc_telemetry(dt)
+
+
+func _ensure_atc_ref() -> Node:
+	if _atc_ref != null and is_instance_valid(_atc_ref):
+		return _atc_ref
+	_atc_registered = false
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
+	return _atc_ref
+
+
+func _is_held_by_commander() -> bool:
+	var atc := _ensure_atc_ref()
+	if atc != null and is_instance_valid(atc) and atc.has_method("is_aircraft_held"):
+		return bool(atc.call("is_aircraft_held", CALLSIGN))
+	return false
+
+
+func _clear_atc_vip_flag() -> void:
+	var atc := _ensure_atc_ref()
+	if atc != null and is_instance_valid(atc) and atc.has_method("clear_vip_flag"):
+		atc.call("clear_vip_flag", CALLSIGN)
+
+
+func _tick_atc_telemetry(dt: float) -> void:
+	_atc_telem_accum += dt
+	if _atc_telem_accum < ATC_UPDATE_INTERVAL_SEC:
+		return
+	_atc_telem_accum = 0.0
+	_ensure_atc_ref()
+	if _atc_ref == null or not is_instance_valid(_atc_ref):
+		return
+	var air := is_airborne()
+	var alt_m := maxf(global_position.y, 0.0) if air else 0.0
+	var spd_kmh := get_airspeed_kmh()
+	var spd_kts := get_airspeed_knots()
+	var stand := "AIR" if air else STAND_ID_DECK
+	if not _atc_registered:
+		_atc_registered = true
+		if _atc_ref.has_method("register_ship_helis"):
+			_atc_ref.call("register_ship_helis", self, null)
+		if _atc_ref.has_method("register_aircraft"):
+			_atc_ref.call("register_aircraft", AIRCRAFT_ID, {
+				"callsign": CALLSIGN,
+				"short_callsign": "KA-27PL",
+				"role": "MILITARY",
+				"schedule": "HẠM TÀU HQ-179",
+				"mission_vi": "SĂN NGẦM HQ-179",
+				"stand_id": stand,
+				"phase_vi": get_status_label(),
+				"pos": global_position,
+				"alt_m": alt_m,
+				"speed_kmh": spd_kmh,
+				"knots": spd_kts,
+				"node_ref": self,
+			})
+	if _atc_ref.has_method("update_aircraft_status"):
+		_atc_ref.call("update_aircraft_status", AIRCRAFT_ID, get_status_label(), stand, global_position, alt_m, spd_kts, spd_kmh)
 
 
 func _set_state(new_state: String) -> void:
@@ -692,6 +798,7 @@ func _set_state(new_state: String) -> void:
 	_state_timer = 0.0
 	match new_state:
 		"hangar_stowed":
+			_clear_atc_vip_flag()
 			_auto_launch_after_spot = false
 			_auto_stow_after_landing = false
 			_vel = Vector3.ZERO
@@ -714,6 +821,7 @@ func _set_state(new_state: String) -> void:
 				_taxi_phase = 0
 				_set_ship_hangar_door_request(true)
 		"deck_spotted_ready":
+			_clear_atc_vip_flag()
 			_auto_launch_after_spot = false
 			_vel = Vector3.ZERO
 			_set_blade_fold_immediate(1.0)
@@ -737,6 +845,7 @@ func _set_state(new_state: String) -> void:
 			_snap_to_ship_local(_helideck_pad_local)
 			_set_ship_hangar_door_request(false)
 		"takeoff":
+			_clear_atc_vip_flag()
 			_auto_launch_after_spot = false
 			_auto_stow_after_landing = false
 			_set_blade_fold_immediate(1.0)
@@ -760,6 +869,7 @@ func _set_state(new_state: String) -> void:
 				_vel = _pad_vel
 				_apply_airborne_pose()
 		"asw_patrol":
+			_clear_atc_vip_flag()
 			_patrol_cycle_timer = 0.0
 			_set_ship_hangar_door_request(false)
 		"dipping_sonar":
@@ -834,7 +944,11 @@ func _tick_taxi_out_to_pad(dt: float) -> void:
 			_set_ship_hangar_door_request(false)
 			if _auto_launch_after_spot:
 				_auto_launch_after_spot = false
-				_set_state("spool_up")
+				if _is_held_by_commander():
+					_set_state("deck_spotted_ready")
+					heli_announcement.emit("[Ka-27PL] Đang ở trạng thái GIỮ CHỜ (HOLD) theo lệnh Thủ trưởng - giữ nguyên trên sàn đáp chữ H HQ-179!")
+				else:
+					_set_state("spool_up")
 			else:
 				_set_state("deck_spotted_ready")
 				heli_announcement.emit("[Ka-27PL] Đã đẩy trực thăng Ka-27PL ra sàn đáp chữ H & mở cánh quạt — sẵn sàng cất cánh!")
@@ -922,7 +1036,11 @@ func _tick_spool_up(dt: float) -> void:
 	_rotor_rpm = AviationKinematics.smooth_spool_rpm(_rotor_rpm, 1.0, SPOOL_UP_DUR_SEC, SPOOL_DOWN_DUR_SEC, dt)
 	if _rotor_rpm >= 0.999:
 		_rotor_rpm = 1.0
-		_set_state("takeoff")
+		if _is_held_by_commander():
+			_set_state("deck_spotted_ready")
+			heli_announcement.emit("[Ka-27PL] Tạm hoãn cất cánh do lệnh GIỮ CHỜ (HOLD) của Thủ trưởng - giữ nguyên trên sàn đáp HQ-179!")
+		else:
+			_set_state("takeoff")
 
 
 func _step_airborne_kinematics(
@@ -1195,7 +1313,7 @@ func _tick_landing_approach(dt: float) -> void:
 		target_yaw = atan2(-dir.x, -dir.y)
 		pedal_only = false
 
-	# Inside 110m step SHIP-RELATIVE velocity so a hard-turning 20kt frigate's centripetal stern acceleration never starves closing authority!
+	# Inside 110m step SHIP-RELATIVE velocity so a hard-turning 37 km/h frigate's centripetal stern acceleration never starves closing authority!
 	var capture_boost := 1.0 + clampf((_state_timer - 25.0) / 15.0, 0.0, 1.0) * (1.2 if hdist < 40.0 else 0.0)
 	if hdist < 110.0:
 		var ship_ff := _pad_vel * ff_w

@@ -39,8 +39,8 @@ const RWY09_THRESH := Vector3(-148.0, 2.60, -326.0)
 const EAST_HOLD_SHORT := Vector3(52.0, 2.570, -300.5)  # Nose tip at Z=-311.25 right on Stop Bar!
 
 const CRUISE_ALT_Y: float = 195.0
-const CRUISE_SPEED_MPS: float = 68.0  # ~132 kt coordinated mainland corridor cruise (R_min = 1,110m << leg lengths!)
-const HOLD_SPEED_MPS: float = 39.0    # ~76 kt flaps-15 holding speed matching R=380m @ 22.2 deg bank
+const CRUISE_SPEED_MPS: float = 68.0  # ~245 km/h coordinated mainland corridor cruise (R_min = 1,110m << leg lengths!)
+const HOLD_SPEED_MPS: float = 39.0    # ~140 km/h flaps-15 holding speed matching R=380m @ 22.2 deg bank
 const TAKEOFF_VR_MPS: float = 41.0
 const TAKEOFF_SPOOL_SEC: float = 2.2
 const MAX_CLIMB_RATE_MPS: float = 8.5
@@ -144,6 +144,7 @@ var _holding_for_landing: bool = false
 var _hold_orbit_angle: float = 0.0
 var _inbound_announced: bool = false
 var _clearance_retry_t: float = 0.0
+var _queue_hb_t: float = 0.0
 var _telem_accum: float = 0.0
 var _touchdown_pitch_rad: float = 0.0
 var _rwy_turn_stage: int = 0
@@ -206,6 +207,7 @@ func set_world_refs(atc: AirfieldATCController, expansion: AirfieldExpansionBuil
 			"phase_vi": get_flight_phase(),
 			"pos": get_aircraft_world_pos(),
 			"alt_m": maxf(get_aircraft_world_pos().y - RWY_Y, 0.0),
+			"speed_kmh": get_airspeed_kmh(),
 			"knots": get_airspeed_knots(),
 			"node_ref": self,
 		})
@@ -237,6 +239,7 @@ func dispatch_supply_flight(is_medevac: bool = false, emit_radio: bool = true) -
 	_holding_for_landing = false
 	_inbound_announced = false
 	_clearance_retry_t = 0.0
+	_queue_hb_t = 0.0
 	_sync_atc_mission_label()
 	_set_phase(Phase.CLOSE_RAMP_START)
 	if emit_radio:
@@ -263,6 +266,7 @@ func dispatch_medevac_flight(emit_radio: bool = true) -> bool:
 		_holding_for_landing = false
 		_inbound_announced = false
 		_clearance_retry_t = 0.0
+		_queue_hb_t = 0.0
 		_sync_atc_mission_label()
 		_set_phase(Phase.CLOSE_RAMP_START)
 		if emit_radio:
@@ -295,6 +299,7 @@ func reset_for_new_game() -> void:
 	_hold_orbit_angle = 0.0
 	_inbound_announced = false
 	_clearance_retry_t = 0.0
+	_queue_hb_t = 0.0
 	_telem_accum = 0.0
 	_last_morning_sortie_day = -1
 	_last_afternoon_sortie_day = -1
@@ -328,9 +333,16 @@ func get_aircraft_world_pos() -> Vector3:
 	return _aircraft_root.global_position if _aircraft_root != null else global_position
 
 
+func _is_held_by_commander() -> bool:
+	return _atc != null and is_instance_valid(_atc) and _atc.is_aircraft_held(CALLSIGN)
+
+
 func get_flight_phase() -> String:
+	var held_cmd := _is_held_by_commander()
 	match _phase:
 		Phase.PARKED_STAND1:
+			if held_cmd:
+				return "Chờ lệnh Thủ trưởng (HOLD)"
 			if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
 				return "Chờ hết bão (Stand 1)"
 			return "Đậu sân đỗ S1 (Mở cửa hàng)"
@@ -340,13 +352,13 @@ func get_flight_phase() -> String:
 			return "Lăn từ Stand 1 ra ĐB 09"
 		Phase.HOLD_SHORT:
 			if _waiting_atc or not _has_takeoff_clearance:
-				return "Chờ huấn lệnh ATC ĐB 09"
+				return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Chờ huấn lệnh ATC ĐB 09"
 			return "Lăn ngược ĐB 09 chuẩn bị cất cánh" if _sub_stage < 2 else "Tăng lực cất cánh ĐB 09"
 		Phase.TAKEOFF_ROLL:
 			return "Chạy đà cất cánh ĐB 09"
 		Phase.MAINLAND_CLIMB_OUT:
 			if _holding_for_landing:
-				return "Bay chờ huấn lệnh hạ cánh 09"
+				return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Bay chờ huấn lệnh hạ cánh 09"
 			if _is_medevac:
 				return "Bay cấp cứu MEDEVAC đất liền"
 			return "Bay tiếp tế hành lang đất liền"
@@ -361,8 +373,12 @@ func get_flight_phase() -> String:
 	return "C-295M 8901"
 
 
+func get_airspeed_kmh() -> float:
+	return _speed * GameState.MPS_TO_KMH
+
+
 func get_airspeed_knots() -> float:
-	return _speed * 1.94384
+	return get_airspeed_kmh() / 1.852
 
 
 func is_airborne() -> bool:
@@ -463,6 +479,8 @@ func _check_automatic_daily_schedule() -> void:
 		return
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
 		return
+	if _is_held_by_commander():
+		return
 	var tod: float = float(_game_state.get("time_of_day"))
 	var day: int = int(_game_state.get("day_count"))
 	# Morning mainland supply flight: 07:30 (7.50 .. 7.75)
@@ -509,6 +527,7 @@ func _set_phase(next_phase: Phase) -> void:
 	if next_phase == Phase.HOLD_SHORT:
 		_rwy_turn_stage = 0
 		_rwy_turn_phi = 0.0
+		_queue_hb_t = 0.0
 	elif next_phase == Phase.LANDING_ROLLOUT:
 		_touchdown_pitch_rad = maxf(_cur_pitch, deg_to_rad(5.5))
 
@@ -544,6 +563,7 @@ func _sync_atc_mission_label() -> void:
 		"phase_vi": get_flight_phase(),
 		"pos": get_aircraft_world_pos(),
 		"alt_m": maxf(get_aircraft_world_pos().y - RWY_Y, 0.0),
+		"speed_kmh": get_airspeed_kmh(),
 		"knots": get_airspeed_knots(),
 		"node_ref": self,
 	})
@@ -563,7 +583,7 @@ func _push_atc_telemetry() -> void:
 		stand = "TWY-E" if not _has_takeoff_clearance else "RWY-09"
 	elif _phase == Phase.TAKEOFF_ROLL or _phase == Phase.LANDING_ROLLOUT:
 		stand = "RWY-09"
-	_atc.update_aircraft_status(AIRCRAFT_ID, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots())
+	_atc.update_aircraft_status(AIRCRAFT_ID, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots(), get_airspeed_kmh())
 	# Periodically refresh active runway lock while genuinely progressing on/approaching RWY 09
 	if (_has_takeoff_clearance or _has_landing_clearance) and not _waiting_atc:
 		var progressing := (
@@ -681,18 +701,33 @@ func _tick_hold_short(dt: float) -> void:
 			return
 
 		if not _has_takeoff_clearance:
+			if _atc.has_method("register_waiting_queue"):
+				_queue_hb_t -= dt
+				if _queue_hb_t <= 0.0:
+					_queue_hb_t = 2.0
+					_atc.call("register_waiting_queue", CALLSIGN, "runway", "takeoff", 1)
+			if _is_held_by_commander():
+				var was_waiting_h := _waiting_atc
+				_waiting_atc = true
+				if not was_waiting_h:
+					flight_phase_changed.emit(get_flight_phase())
+				return
 			_clearance_retry_t -= dt
 			if _clearance_retry_t <= 0.0:
 				_clearance_retry_t = 1.0
 				if _atc.request_takeoff_clearance(CALLSIGN):
 					_has_takeoff_clearance = true
 					_waiting_atc = false
+					_queue_hb_t = 0.0
 					_sub_stage = 1
 					_wp_idx = 0
 					_push_atc_telemetry()
 					flight_phase_changed.emit(get_flight_phase())
 				else:
+					var was_waiting := _waiting_atc
 					_waiting_atc = true
+					if not was_waiting:
+						flight_phase_changed.emit(get_flight_phase())
 		else:
 			_waiting_atc = false
 			_sub_stage = 1
@@ -833,15 +868,26 @@ func _tick_mainland_climb_out(dt: float) -> void:
 		pos.y = clampf(pos.y + vy_act_h * dt, HOLD_ORBIT_ALT_Y - 25.0, CRUISE_ALT_Y + 10.0)
 		_aircraft_root.position = pos
 
+		# Non-locking 2.0s waiting queue heartbeat so C-295M stays stably visible in ATC queue & keeps FIFO turn
+		if _atc != null and not _has_landing_clearance and _atc.has_method("register_waiting_queue"):
+			_queue_hb_t -= dt
+			if _queue_hb_t <= 0.0:
+				_queue_hb_t = 2.0
+				_atc.call("register_waiting_queue", CALLSIGN, "runway", "landing", 1)
+
+		_clearance_retry_t -= dt
+		if _is_held_by_commander():
+			return
+
 		# Request landing clearance ONLY on Southwest/South turn-in window preparing Eastbound Final (X ~ -1960..-1540)!
 		var east_align := cos(angle_difference(_cur_yaw, -PI * 0.5))
 		if pos.x >= -1960.0 and pos.x <= -1540.0 and pos.z >= -620.0 and east_align > 0.35:
-			_clearance_retry_t -= dt
 			if _clearance_retry_t <= 0.0:
 				_clearance_retry_t = 1.0
 				if _atc == null or _atc.request_landing_clearance(CALLSIGN):
 					_has_landing_clearance = true
 					_holding_for_landing = false
+					_queue_hb_t = 0.0
 					_set_phase(Phase.MAINLAND_INBOUND_APPROACH)
 		return
 
@@ -895,13 +941,17 @@ func _try_enter_final_approach() -> void:
 		_has_landing_clearance = true
 		_set_phase(Phase.MAINLAND_INBOUND_APPROACH)
 		return
-	if _atc.request_landing_clearance(CALLSIGN):
+	if not _is_held_by_commander() and _atc.request_landing_clearance(CALLSIGN):
 		_has_landing_clearance = true
+		_queue_hb_t = 0.0
 		_set_phase(Phase.MAINLAND_INBOUND_APPROACH)
 	else:
-		# Runway 09/27 busy -> smoothly join North holding orbit at 145m (R=380m) until ATC clears landing!
+		# Runway 09/27 busy or held -> smoothly join North holding orbit at 145m (R=380m) until ATC clears landing!
+		if _is_held_by_commander() and _atc.has_method("register_waiting_queue"):
+			_atc.call("register_waiting_queue", CALLSIGN, "runway", "landing", 1)
 		_holding_for_landing = true
 		_clearance_retry_t = 0.0
+		_queue_hb_t = 2.0
 		var p := _aircraft_root.position
 		_hold_orbit_angle = atan2(-(p.z - HOLD_ORBIT_CENTER.z), p.x - HOLD_ORBIT_CENTER.x)
 		flight_phase_changed.emit(get_flight_phase())

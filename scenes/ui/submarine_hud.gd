@@ -330,7 +330,7 @@ func _build_ui() -> void:
 	_lbl_speed = Label.new()
 	_lbl_speed.add_theme_font_size_override("font_size", 14)
 	_lbl_speed.add_theme_color_override("font_color", Color(0.56, 0.99, 0.90))
-	_lbl_speed.text = "Kilo 636 HQ-182 · 0.0 KT"
+	_lbl_speed.text = "Kilo 636 HQ-182 · 0.0 KM/H"
 	_lbl_speed.clip_text = true
 	_lbl_speed.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_speed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -650,7 +650,7 @@ func _refresh_bridge() -> void:
 	var tel := _sub_ref.get_sub_telemetry_dict()
 	var depth_val := float(tel.get("depth", 0.0))
 	var tgt_depth := float(tel.get("target_depth", 0.0))
-	var kts := float(tel.get("knots", 0.0))
+	var kmh := float(tel.get("speed_kmh", absf(float(tel.get("speed_mps", 0.0))) * GameState.MPS_TO_KMH))
 	var hdg := float(tel.get("heading", 270.0))
 	var pwr_pct := int(round(float(tel.get("pwr_pct", 18.0))))
 	var rud := float(tel.get("rudder", 0.0))
@@ -667,11 +667,11 @@ func _refresh_bridge() -> void:
 	if _lbl_speed != null:
 		var ap_tag := " · TỰ LÁI" if ap_active else ""
 		if _is_super_compact:
-			_lbl_speed.text = "HQ-182 · %.1f KT" % kts
+			_lbl_speed.text = "HQ-182 · %.1f KM/H" % kmh
 		elif _is_ultra_narrow:
-			_lbl_speed.text = "Kilo 636 · %.1f KT" % kts
+			_lbl_speed.text = "Kilo · %.1f KM/H" % kmh
 		else:
-			_lbl_speed.text = "Kilo 636 HQ-182 · %.1f KT%s" % [kts, ap_tag]
+			_lbl_speed.text = "Kilo 636 HQ-182 · %.1f KM/H%s" % [kmh, ap_tag]
 	if _lbl_power != null:
 		var pwr_label := "Ắc Quy" if depth_val > 12.0 else ("Diesel" if _is_ultra_narrow else "Diesel-Điện")
 		var state_lbl := "Nổi" if depth_val < 2.0 else ("T.Vọng" if (_is_ultra_narrow and depth_val <= 18.0) else ("Tiềm vọng" if depth_val <= 18.0 else "Lặn sâu"))
@@ -773,7 +773,7 @@ func _apply_responsive_layout() -> void:
 	if _lbl_ukc != null:
 		_lbl_ukc.add_theme_font_size_override("font_size", du_fs)
 
-	var pill_max_w := 160.0 if is_super_compact else (182.0 if ultra_narrow else (218.0 if compact_w else 258.0))
+	var pill_max_w := 170.0 if is_super_compact else (194.0 if ultra_narrow else (232.0 if compact_w else 274.0))
 	var pill_min_h := _top_pill.get_combined_minimum_size().y if _top_pill != null else 64.0
 	var pill_h := maxf(64.0 if (is_ultra_short or compact_h) else 68.0, pill_min_h)
 	if _top_pill != null:

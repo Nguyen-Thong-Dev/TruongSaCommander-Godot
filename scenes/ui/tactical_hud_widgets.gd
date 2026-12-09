@@ -16,15 +16,14 @@ const BORDER_TEAL := Color(0.24, 0.90, 0.78, 0.76)
 const BORDER_BRASS := Color(0.96, 0.78, 0.30, 0.90)
 const BORDER_ORANGE := Color(1.0, 0.56, 0.24, 0.94)
 const BORDER_DANGER := Color(1.0, 0.48, 0.42, 0.92)
-const NM_METERS: float = 1852.0
 
 
 static func format_gps_distance(dist_m: float) -> String:
 	var d := maxf(dist_m, 0.0)
 	if d >= 1000.0:
-		var nm := d / NM_METERS
-		return ("%.1f NM" % nm) if nm >= 1.0 else ("%.2f NM" % nm)
-	return "%dm" % int(round(d))
+		var km := d * 0.001
+		return ("%.1f km" % km) if km >= 10.0 else ("%.2f km" % km)
+	return "%d m" % int(round(d))
 
 
 static func format_gps_short_name(raw_label: String, max_chars: int = 16) -> String:

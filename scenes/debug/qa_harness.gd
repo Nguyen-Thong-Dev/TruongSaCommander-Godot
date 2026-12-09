@@ -585,7 +585,7 @@ func _run_benchmark_v21(out_dir: String) -> void:
 		_world._hud.open_npc_dialogue(test_npc.get_dialogue_data(_world._player.global_position))
 		_world._hud.close_modal()
 		var lock_still_true: bool = GameState.modal_open and _world._hud.is_npc_dialogue_open()
-		_world._open_tablet_tab(4)
+		_world._open_tablet_tab(6)
 		var dlg_closed_by_tablet: bool = not _world._hud.is_npc_dialogue_open()
 		_world._tablet.close_tablet()
 		print("[V21_QA] UI Lock Sync OK! close_modal_kept_dialogue_lock=%s tablet_closed_dialogue=%s" % [str(lock_still_true), str(dlg_closed_by_tablet)])

@@ -14,10 +14,13 @@ class_name MainlandPort
 
 var occluder_boxes: Array[AABB] = []
 var _crane_pivot: Node3D = null
+var _flags_mm: MultiMeshInstance3D = null
+var _flag_mm_origins: PackedVector3Array = PackedVector3Array()
 var _pennant_shader_mat: ShaderMaterial = null
 var _warm_led_mat: StandardMaterial3D = null
 var _last_night_glow: float = -1.0
 var _last_pennant_wind: float = -1.0
+var _last_pennant_wind_dir: Vector2 = Vector2.ZERO
 var _custom_mats: Dictionary = {}
 var _anim_t: float = 0.0
 
@@ -41,6 +44,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_crane_pivot = null
+	_flags_mm = null
+	_flag_mm_origins.clear()
 	_pennant_shader_mat = null
 	_warm_led_mat = null
 	_custom_mats.clear()
@@ -51,19 +56,41 @@ func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
 	var cam := get_viewport().get_camera_3d()
+	var cam_dist_sq := 0.0
 	if cam != null:
 		var dx := cam.global_position.x + 40.0
 		var dz := cam.global_position.z + 60.0
-		if dx * dx + dz * dz > 1650.0 * 1650.0:
+		cam_dist_sq = dx * dx + dz * dz
+		if cam_dist_sq > 1650.0 * 1650.0:
 			return
 	_anim_t += delta
 	if _crane_pivot != null:
 		_crane_pivot.rotation.y = sin(_anim_t * 0.22 + 1.1) * 0.45
+	var wind_s := GameState.wind_strength
+	var wd := GameState.wind_dir_xz
+	if not wd.is_finite() or wd.length_squared() < 1e-6:
+		wd = Vector2(-0.70710678, 0.70710678)
+	else:
+		wd = wd.normalized()
+	var clamped_ws := clampf(wind_s, 0.0, 3.0)
+	if absf(clamped_ws - WorldBuilderUtils._flag_wind_strength) > 0.002 or wd.distance_squared_to(WorldBuilderUtils._flag_wind_dir) > 1e-5:
+		WorldBuilderUtils.update_flag_wind(wind_s, wd, OceanPhysics.flag_phase)
+	if _flags_mm != null and _flags_mm.multimesh != null and cam_dist_sq < 380.0 * 380.0:
+		var fmm := _flags_mm.multimesh
+		var downwind_yaw := atan2(-wd.y, wd.x)
+		var fcnt := mini(fmm.instance_count, _flag_mm_origins.size())
+		var flag_gust_t := OceanPhysics.flag_phase * 0.65
+		for fi in range(fcnt):
+			var fyaw := downwind_yaw + sin(flag_gust_t + float(fi) * 0.7) * 0.08
+			fmm.set_instance_transform(fi, Transform3D(Basis(Vector3.UP, fyaw), _flag_mm_origins[fi]))
 	if _pennant_shader_mat != null:
-		var wind := clampf(0.45 + GameState.wind_strength * 1.15, 0.0, 3.0)
-		if absf(wind - _last_pennant_wind) > 0.005:
+		var wind := clampf(0.45 + wind_s * 1.15, 0.0, 3.0)
+		if absf(wind - _last_pennant_wind) > 0.005 or wd.distance_squared_to(_last_pennant_wind_dir) > 0.0001:
 			_last_pennant_wind = wind
+			_last_pennant_wind_dir = wd
 			_pennant_shader_mat.set_shader_parameter("u_wind_strength", wind)
+			_pennant_shader_mat.set_shader_parameter("u_wind_dir", wd)
+		_pennant_shader_mat.set_shader_parameter("u_flag_phase", OceanPhysics.flag_phase)
 	_sync_night_emissives(false)
 
 
@@ -1864,6 +1891,12 @@ func _build_promenade_flora_and_flags() -> void:
 	var flag_mesh := _build_cloth_mesh(1.56, 1.04, vn_flag_mat, 12, 8)
 	var flags_mm := WorldBuilderUtils.create_multimesh(self, "PortVietnamFlagsMM", flag_mesh, flag_xforms, false, 360.0)
 	flags_mm.extra_cull_margin = 1.6
+	_flags_mm = flags_mm
+	_flag_mm_origins.clear()
+	if flags_mm.multimesh != null:
+		var fmm_init := flags_mm.multimesh
+		for fk in range(fmm_init.instance_count):
+			_flag_mm_origins.append(fmm_init.get_instance_transform(fk).origin)
 
 	# 1 DC: Shared waving Crimson-Gold Welcome Vertical Pennants (using flag_wind.gdshader!)
 	var flag_sh := load("res://shaders/flag_wind.gdshader") as Shader
@@ -1873,6 +1906,8 @@ func _build_promenade_flora_and_flags() -> void:
 		_pennant_shader_mat.shader = flag_sh
 		_pennant_shader_mat.set_shader_parameter("u_flag_tex", _generate_welcome_pennant_texture())
 		_pennant_shader_mat.set_shader_parameter("u_wind_strength", 0.55)
+		_pennant_shader_mat.set_shader_parameter("u_wind_dir", GameState.wind_dir_xz)
+		_pennant_shader_mat.set_shader_parameter("u_flag_phase", OceanPhysics.flag_phase)
 		pen_mat = _pennant_shader_mat
 	else:
 		pen_mat = WorldBuilderUtils.get_mat("red_crimson")

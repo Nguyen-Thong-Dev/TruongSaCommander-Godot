@@ -1,14 +1,15 @@
 extends ScrollContainer
 class_name SettingsPanelView
 
-## V6.0.2 Wave 3 — Shared Ergonomic Naval Settings Panel (`SettingsPanelView`)
-## Single source of truth for BOTH Main Menu (`setup("main_menu")`) and CommanderTablet Tab 5 (`setup("ingame")`):
+## V9.0.0 Wave 3 — Shared Ergonomic Naval Settings Panel (`SettingsPanelView`)
+## Single source of truth for BOTH Main Menu (`setup("main_menu")`) and CommanderTablet Tab 6 (`setup("ingame")`):
 ## 1. Đồ Họa & Tản Nhiệt (Quality, 3D Resolution 75/85/100%, FPS Cap 30/60, Ocean Battery Saver, Perf Analog HUD)
 ## 2. Giao Diện & Điều Khiển (HUD UI Scale 0.9x..1.30x, Camera Sensitivity, Joystick Toggle, Fixed/Floating,
 ##    Joystick Size 75%..150%, Offset X/Y, Direct Drag Customizer, Reset)
 ## 3. Âm Thanh (Master Volume 0..100%)
-## 4. Biển & Thời Gian (7-Level Beaufort 12 Ocean Waves live behind Main Menu, Weather; + Time Speed & Save/Menu in "ingame")
-## Strictly zero Unicode emojis / non-ASCII arrows; >= 48px touch buttons & 44px sliders for iPhone 13!
+## 4. Gió, Biển, Thời Gian & Nhịp Sự Kiện (Wind Direction 8 Compass + 0..360 Slider, Beaufort 0..12,
+##    Wave Override Toggle + 7-Level Waves, Weather, Event & SSCD Pacing; + Time Speed & Save/Menu in "ingame")
+## Strictly zero Unicode emojis / non-ASCII arrows; >= 44-48px touch buttons & 44px sliders for iPhone 13!
 
 signal joystick_customizer_requested()
 signal return_to_main_menu_requested()
@@ -25,6 +26,34 @@ const RES_3D_PRESETS: Array[Dictionary] = [
 	{"val": 0.75, "lbl": "75% (Mát máy)"},
 	{"val": 0.85, "lbl": "85% (Full HD+)"},
 	{"val": 1.00, "lbl": "100% (Nét gốc)"},
+]
+
+const WIND_COMPASS_PRESETS: Array[Dictionary] = [
+	{"deg": 0.0, "lbl": "B 0°"},
+	{"deg": 45.0, "lbl": "ĐB 45°"},
+	{"deg": 90.0, "lbl": "Đ 90°"},
+	{"deg": 135.0, "lbl": "ĐN 135°"},
+	{"deg": 180.0, "lbl": "N 180°"},
+	{"deg": 225.0, "lbl": "TN 225°"},
+	{"deg": 270.0, "lbl": "T 270°"},
+	{"deg": 315.0, "lbl": "TB 315°"},
+]
+
+const WIND_BEAUFORT_PRESETS: Array[Dictionary] = [
+	{"lvl": 0, "lbl": "C0 Lặng"},
+	{"lvl": 2, "lbl": "C2 Nhẹ"},
+	{"lvl": 4, "lbl": "C4 Vừa"},
+	{"lvl": 5, "lbl": "C5 Chuẩn"},
+	{"lvl": 7, "lbl": "C7 Mạnh"},
+	{"lvl": 9, "lbl": "C9 Bão"},
+	{"lvl": 11, "lbl": "C11 Rất Lớn"},
+	{"lvl": 12, "lbl": "C12 Siêu Bão"},
+]
+
+const PACING_PRESETS: Array[Dictionary] = [
+	{"id": "relaxed", "lbl": "Thư Giãn", "ico": "sun", "col": Color(0.46, 0.96, 0.78), "desc": "Giãn cách sự kiện & báo động SSCĐ dài (~2.2x), lý tưởng để dạo biển và tham quan đảo."},
+	{"id": "balanced", "lbl": "Cân Bằng", "ico": "shield", "col": Color(0.48, 0.90, 1.0), "desc": "Nhịp tuần tra, dân vận, hồ sơ phê duyệt và báo động SSCĐ hài hòa theo thực tế Trường Sa."},
+	{"id": "intense", "lbl": "Căng Thẳng", "ico": "bolt", "col": Color(1.0, 0.64, 0.34), "desc": "Tăng cường tần suất sự kiện khẩn, mục tiêu ADIZ & trực SSCĐ (~0.55x) cho trải nghiệm tác chiến cao."},
 ]
 
 var _mode: String = "ingame" # "main_menu" | "ingame"
@@ -63,11 +92,20 @@ var _sl_joy_y: HSlider = null
 var _lbl_vol_val: Label = null
 var _sl_vol: HSlider = null
 
-# Section 4: Ocean & Time
+# Section 4: Wind, Ocean, Time & Event Pacing
+var _lbl_wind_dir_val: Label = null
+var _wind_dir_btns: Array[Dictionary] = []
+var _sl_wind_dir: HSlider = null
+var _lbl_beaufort_val: Label = null
+var _beaufort_btns: Array[Dictionary] = []
+var _btn_wave_override: Button = null
 var _lbl_wave_val: Label = null
 var _wave_level_btns: Array[Button] = []
 var _lbl_weather_val: Label = null
 var _weather_btns: Array[Dictionary] = []
+var _lbl_pacing_val: Label = null
+var _lbl_pacing_desc: Label = null
+var _pacing_btns: Array[Dictionary] = []
 var _ingame_time_box: VBoxContainer = null
 var _lbl_speed_val: Label = null
 var _speed_btns: Array[Dictionary] = []
@@ -79,9 +117,13 @@ var _btn_return_menu: Button = null
 var _style_card: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
 var _style_btn_active: StyleBoxFlat = null
+var _style_btn_auto_inactive: StyleBoxFlat = null
+var _style_btn_auto_active: StyleBoxFlat = null
 var _style_btn_gold: StyleBoxFlat = null
 var _style_btn_danger: StyleBoxFlat = null
 var _style_btn_pressed: StyleBoxFlat = null
+var _live_wave_poll_accum: float = 0.0
+var _last_disp_wave_tenths: int = -1
 
 
 func _ready() -> void:
@@ -104,6 +146,29 @@ func _exit_tree() -> void:
 			GameState.settings_changed.disconnect(refresh_from_state)
 		if GameState.weather_changed.is_connected(_on_weather_changed):
 			GameState.weather_changed.disconnect(_on_weather_changed)
+	_style_btn_auto_inactive = null
+	_style_btn_auto_active = null
+	_gfx_btns.clear()
+	_res_btns.clear()
+	_ui_scale_btns.clear()
+	_wind_dir_btns.clear()
+	_beaufort_btns.clear()
+	_wave_level_btns.clear()
+	_weather_btns.clear()
+	_pacing_btns.clear()
+	_speed_btns.clear()
+
+
+func _process(delta: float) -> void:
+	if not _built or GameState == null or not is_visible_in_tree():
+		return
+	_live_wave_poll_accum += delta
+	if _live_wave_poll_accum < 0.20:
+		return
+	_live_wave_poll_accum = 0.0
+	var cur_wave_m := GameState.get_display_wave_height_m()
+	if roundi(cur_wave_m * 10.0) != _last_disp_wave_tenths:
+		_refresh_wave_description_labels(cur_wave_m)
 
 
 func _on_weather_changed(_w: String) -> void:
@@ -150,6 +215,16 @@ func _init_styles() -> void:
 	_style_btn_active.bg_color = Color(0.11, 0.38, 0.50, 0.98)
 	_style_btn_active.border_color = Color(0.98, 0.84, 0.34, 0.96)
 	_style_btn_active.set_border_width_all(2)
+
+	_style_btn_auto_inactive = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_auto_inactive.bg_color = Color(0.05, 0.14, 0.25, 0.92)
+	_style_btn_auto_inactive.border_color = Color(0.32, 0.68, 0.86, 0.62)
+	_style_btn_auto_inactive.set_border_width_all(1)
+
+	_style_btn_auto_active = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_auto_active.bg_color = Color(0.10, 0.34, 0.46, 0.98)
+	_style_btn_auto_active.border_color = Color(0.98, 0.86, 0.34, 1.0)
+	_style_btn_auto_active.set_border_width_all(2)
 
 	_style_btn_gold = _style_btn.duplicate() as StyleBoxFlat
 	_style_btn_gold.bg_color = Color(0.24, 0.17, 0.04, 0.95)
@@ -475,13 +550,87 @@ func _build_ui() -> void:
 	v3.add_child(_sl_vol)
 
 	# ==========================================================================
-	# 4. BIỂN & THỜI GIAN
+	# 4. GIÓ, BIỂN, THỜI GIAN & NHỊP SỰ KIỆN
 	# ==========================================================================
-	var v4 := _make_section_card("swim", "4. BIỂN & THỜI GIAN TRƯỜNG SA", Color(0.45, 0.92, 1.0))
+	var v4 := _make_section_card("swim", "4. GIÓ, BIỂN, THỜI GIAN & NHỊP SỰ KIỆN", Color(0.45, 0.92, 1.0))
+
+	# 4A. Wind Direction (From): 8 Compass Buttons (2x4) + Fine Slider 0..360 deg
+	_lbl_wind_dir_val = Label.new()
+	_lbl_wind_dir_val.add_theme_font_size_override("font_size", 14)
+	_lbl_wind_dir_val.add_theme_color_override("font_color", Color(0.76, 0.96, 1.0))
+	_lbl_wind_dir_val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v4.add_child(_lbl_wind_dir_val)
+
+	var wind_dir_grid := GridContainer.new()
+	wind_dir_grid.columns = 4
+	wind_dir_grid.mouse_filter = Control.MOUSE_FILTER_PASS
+	wind_dir_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wind_dir_grid.add_theme_constant_override("h_separation", 6)
+	wind_dir_grid.add_theme_constant_override("v_separation", 6)
+	v4.add_child(wind_dir_grid)
+
+	_wind_dir_btns.clear()
+	for cp: Dictionary in WIND_COMPASS_PRESETS:
+		var c_deg := float(cp["deg"])
+		var b_dir := _make_btn(str(cp["lbl"]), Vector2(0, 44), null, Color(0.95, 0.99, 1.0), "", Color.WHITE, 12)
+		b_dir.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b_dir.clip_text = true
+		b_dir.pressed.connect(func() -> void:
+			GameState.set_wind_from_deg(c_deg, false, true)
+		)
+		wind_dir_grid.add_child(b_dir)
+		_wind_dir_btns.append({"btn": b_dir, "deg": c_deg})
+
+	_sl_wind_dir = _make_slider(0.0, 360.0, 1.0)
+	_sl_wind_dir.value_changed.connect(func(v: float) -> void:
+		if _syncing_ui:
+			return
+		GameState.set_wind_from_deg(v, false, false)
+	)
+	_sl_wind_dir.drag_ended.connect(func(_changed: bool) -> void:
+		GameState.save_settings()
+	)
+	v4.add_child(_sl_wind_dir)
+
+	# 4B. Beaufort Wind Level (0..12): 8 Quick Buttons (2x4)
+	_lbl_beaufort_val = Label.new()
+	_lbl_beaufort_val.add_theme_font_size_override("font_size", 14)
+	_lbl_beaufort_val.add_theme_color_override("font_color", Color(0.68, 0.94, 1.0))
+	_lbl_beaufort_val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v4.add_child(_lbl_beaufort_val)
+
+	var bf_grid := GridContainer.new()
+	bf_grid.columns = 4
+	bf_grid.mouse_filter = Control.MOUSE_FILTER_PASS
+	bf_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bf_grid.add_theme_constant_override("h_separation", 6)
+	bf_grid.add_theme_constant_override("v_separation", 6)
+	v4.add_child(bf_grid)
+
+	_beaufort_btns.clear()
+	for bp: Dictionary in WIND_BEAUFORT_PRESETS:
+		var bf_lvl := int(bp["lvl"])
+		var b_bf := _make_btn(str(bp["lbl"]), Vector2(0, 44), null, Color(0.95, 0.99, 1.0), "", Color.WHITE, 12)
+		b_bf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b_bf.clip_text = true
+		b_bf.pressed.connect(func() -> void:
+			GameState.set_wind_beaufort_level(bf_lvl, false, true)
+		)
+		bf_grid.add_child(b_bf)
+		_beaufort_btns.append({"btn": b_bf, "lvl": bf_lvl})
+
+	# 4C. Wave Override Toggle (default OFF -> wind auto-drives wave level) + 7-Level Wave Buttons
+	_btn_wave_override = _make_btn("Tách riêng Cấp Sóng: TẮT (Tự động theo Gió)", Vector2(0, 46), null, Color(0.95, 0.99, 1.0), "swim", Color(0.46, 0.94, 1.0), 13)
+	_btn_wave_override.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_wave_override.clip_text = true
+	_btn_wave_override.pressed.connect(func() -> void:
+		GameState.set_wave_override_enabled(not GameState.wave_override_enabled, false, true)
+	)
+	v4.add_child(_btn_wave_override)
 
 	_lbl_wave_val = Label.new()
-	_lbl_wave_val.add_theme_font_size_override("font_size", 14)
-	_lbl_wave_val.add_theme_color_override("font_color", Color(0.68, 0.94, 1.0))
+	_lbl_wave_val.add_theme_font_size_override("font_size", 13)
+	_lbl_wave_val.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
 	_lbl_wave_val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v4.add_child(_lbl_wave_val)
 
@@ -517,11 +666,11 @@ func _build_ui() -> void:
 		var w_idx := wi
 		var w_ico := "storm" if wi >= 4 else "swim"
 		var w_col := wave_cols[mini(wi, wave_cols.size() - 1)]
-		var b_wave := _make_btn(GameState.WAVE_LEVEL_SHORT_LABELS[wi], Vector2(0, 48), null, Color(0.95, 0.99, 1.0), w_ico, w_col, 13)
+		var b_wave := _make_btn(GameState.WAVE_LEVEL_SHORT_LABELS[wi], Vector2(0, 46), null, Color(0.95, 0.99, 1.0), w_ico, w_col, 12)
 		b_wave.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b_wave.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b_wave.clip_text = true
 		b_wave.pressed.connect(func() -> void:
-			GameState.set_wave_scale_level(w_idx, false)
+			GameState.set_wave_scale_level(w_idx, false, true)
 		)
 		if wi < 4:
 			r_wave_top.add_child(b_wave)
@@ -529,12 +678,15 @@ func _build_ui() -> void:
 			r_wave_bot.add_child(b_wave)
 		_wave_level_btns.append(b_wave)
 
+	# 4D. Weather Preset
 	_lbl_weather_val = Label.new()
 	_lbl_weather_val.add_theme_font_size_override("font_size", 14)
 	_lbl_weather_val.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0))
 	v4.add_child(_lbl_weather_val)
 
 	var r_weather := HBoxContainer.new()
+	r_weather.mouse_filter = Control.MOUSE_FILTER_PASS
+	r_weather.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r_weather.add_theme_constant_override("separation", 8)
 	v4.add_child(r_weather)
 	_weather_btns.clear()
@@ -544,13 +696,48 @@ func _build_ui() -> void:
 		{"id": "storm", "lbl": "Bão Biển", "ico": "storm", "col": Color(1.0, 0.60, 0.36)},
 	]:
 		var wid := str(wd["id"])
-		var bw := _make_btn(str(wd["lbl"]), Vector2(0, 48), null, Color(0.95, 0.99, 1.0), str(wd["ico"]), wd["col"])
+		var bw := _make_btn(str(wd["lbl"]), Vector2(0, 46), null, Color(0.95, 0.99, 1.0), str(wd["ico"]), wd["col"], 13)
 		bw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bw.clip_text = true
 		bw.pressed.connect(func() -> void:
 			GameState.set_weather(wid, false)
 		)
 		r_weather.add_child(bw)
 		_weather_btns.append({"btn": bw, "id": wid})
+
+	# 4E. Event & SSCD Pacing Mode (Thư Giãn | Cân Bằng | Căng Thẳng)
+	var sep_pacing := HSeparator.new()
+	sep_pacing.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v4.add_child(sep_pacing)
+
+	_lbl_pacing_val = Label.new()
+	_lbl_pacing_val.add_theme_font_size_override("font_size", 14)
+	_lbl_pacing_val.add_theme_color_override("font_color", Color(1.0, 0.90, 0.48))
+	_lbl_pacing_val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v4.add_child(_lbl_pacing_val)
+
+	var r_pacing := HBoxContainer.new()
+	r_pacing.mouse_filter = Control.MOUSE_FILTER_PASS
+	r_pacing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	r_pacing.add_theme_constant_override("separation", 8)
+	v4.add_child(r_pacing)
+	_pacing_btns.clear()
+	for pp: Dictionary in PACING_PRESETS:
+		var pid := str(pp["id"])
+		var bp := _make_btn(str(pp["lbl"]), Vector2(0, 46), null, Color(0.95, 0.99, 1.0), str(pp["ico"]), pp["col"] as Color, 13)
+		bp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bp.clip_text = true
+		bp.pressed.connect(func() -> void:
+			GameState.set_event_pacing_mode(pid, true)
+		)
+		r_pacing.add_child(bp)
+		_pacing_btns.append({"btn": bp, "id": pid, "lbl": str(pp["lbl"]), "desc": str(pp["desc"])})
+
+	_lbl_pacing_desc = Label.new()
+	_lbl_pacing_desc.add_theme_font_size_override("font_size", 12)
+	_lbl_pacing_desc.add_theme_color_override("font_color", Color(0.78, 0.92, 0.98))
+	_lbl_pacing_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v4.add_child(_lbl_pacing_desc)
 
 	# In-game only: Time speed controls + Save & Return to Main Menu
 	_ingame_time_box = VBoxContainer.new()
@@ -706,20 +893,67 @@ func refresh_from_state() -> void:
 	if _sl_vol != null:
 		_sl_vol.value = GameState.master_volume
 
-	if _lbl_wave_val != null:
-		var est_wave_h := GameState._target_wave_height * 2.1
-		_lbl_wave_val.text = "Thang Sóng Beaufort: %s (%.2fx · Cao sóng ~%.1fm)" % [
-			GameState.get_wave_level_label(),
-			GameState.get_wave_level_scale(),
-			est_wave_h,
-		]
+	var wind_from_target := fposmod(GameState._target_wind_from_deg, 360.0)
+	var wind_from_i := int(roundf(wind_from_target)) % 360
+	var wave_to_i := (wind_from_i + 180) % 360
+	var wind_compass := GameState.get_wind_compass_label(wind_from_target)
+	if _lbl_wind_dir_val != null:
+		_lbl_wind_dir_val.text = "Hướng gió: Gió từ %03d° (%s) -> Sóng hướng %03d°" % [wind_from_i, wind_compass, wave_to_i]
+	if _sl_wind_dir != null:
+		_sl_wind_dir.value = wind_from_target
+	for wd_entry in _wind_dir_btns:
+		var b_dir := wd_entry["btn"] as Button
+		var c_deg := float(wd_entry["deg"])
+		_set_btn_active(b_dir, absf(wrapf(wind_from_target - c_deg, -180.0, 180.0)) <= 12.0)
+
+	var disp_wave_m := GameState.get_display_wave_height_m()
+	_refresh_wave_description_labels(disp_wave_m)
+	for bf_entry in _beaufort_btns:
+		var b_bf := bf_entry["btn"] as Button
+		var bf_l := int(bf_entry["lvl"])
+		_set_btn_active(b_bf, bf_l == GameState.wind_beaufort_level)
+
+	var wave_ovr := GameState.wave_override_enabled
+	if _btn_wave_override != null:
+		_btn_wave_override.text = "Tách riêng Cấp Sóng: BẬT (Chỉnh tay C1..C12)" if wave_ovr else "Tách riêng Cấp Sóng: TẮT (Tự động theo Gió)"
+		_set_btn_active(_btn_wave_override, wave_ovr)
+
 	for wi in range(_wave_level_btns.size()):
-		_set_btn_active(_wave_level_btns[wi], wi == GameState.wave_scale_level)
+		var bw_lvl := _wave_level_btns[wi]
+		var is_cur_wave := (wi == GameState.wave_scale_level)
+		_set_btn_active(bw_lvl, is_cur_wave)
+		bw_lvl.disabled = not wave_ovr
+		if wave_ovr:
+			bw_lvl.add_theme_stylebox_override("disabled", _style_btn_auto_inactive)
+			bw_lvl.add_theme_color_override("font_color", Color(1.0, 0.97, 0.84) if is_cur_wave else Color(0.95, 0.99, 1.0))
+			bw_lvl.add_theme_color_override("font_disabled_color", Color(0.88, 0.95, 1.0, 0.94))
+			bw_lvl.add_theme_color_override("icon_disabled_color", Color(0.94, 0.98, 1.0, 0.88))
+			bw_lvl.modulate = Color.WHITE
+		else:
+			bw_lvl.add_theme_stylebox_override("disabled", _style_btn_auto_active if is_cur_wave else _style_btn_auto_inactive)
+			bw_lvl.add_theme_color_override("font_disabled_color", Color(1.0, 0.96, 0.68, 1.0) if is_cur_wave else Color(0.88, 0.95, 1.0, 0.94))
+			bw_lvl.add_theme_color_override("icon_disabled_color", Color.WHITE if is_cur_wave else Color(0.92, 0.96, 1.0, 0.86))
+			bw_lvl.modulate = Color.WHITE if is_cur_wave else Color(0.94, 0.97, 1.0, 0.94)
 
 	if _lbl_weather_val != null:
 		_lbl_weather_val.text = "Thời tiết Trường Sa: %s" % GameState.get_weather_label_vi()
 	for wb in _weather_btns:
 		_set_btn_active(wb["btn"] as Button, str(wb["id"]) == GameState.weather)
+
+	var cur_pacing := GameState.event_pacing_mode
+	var pacing_lbl_vi := "Cân Bằng"
+	var pacing_desc_vi := ""
+	for pb in _pacing_btns:
+		var pid := str(pb["id"])
+		var is_sel := (pid == cur_pacing)
+		_set_btn_active(pb["btn"] as Button, is_sel)
+		if is_sel:
+			pacing_lbl_vi = str(pb["lbl"])
+			pacing_desc_vi = str(pb["desc"])
+	if _lbl_pacing_val != null:
+		_lbl_pacing_val.text = "Nhịp Sự Kiện & Báo Động SSCĐ: %s" % pacing_lbl_vi
+	if _lbl_pacing_desc != null:
+		_lbl_pacing_desc.text = pacing_desc_vi
 
 	if _lbl_speed_val != null:
 		var p_txt := "ĐANG TẠM DỪNG" if GameState.time_paused else ("%.0fx" % GameState.time_speed_minutes_per_sec)
@@ -738,3 +972,22 @@ func refresh_from_state() -> void:
 		_set_btn_active(_btn_auto_play_cinematic, auto_cin)
 
 	_syncing_ui = false
+
+
+func _refresh_wave_description_labels(disp_wave_m: float) -> void:
+	_last_disp_wave_tenths = roundi(disp_wave_m * 10.0)
+	var bf_kmh_i := roundi(GameState.get_wind_beaufort_kmh())
+	if _lbl_beaufort_val != null:
+		_lbl_beaufort_val.text = "Cấp Gió Beaufort: %s · %d km/h · Sóng ~%.1f m" % [
+			GameState.get_wind_beaufort_label(),
+			bf_kmh_i,
+			disp_wave_m,
+		]
+	if _lbl_wave_val != null:
+		var wave_src := "Chỉnh tay" if GameState.wave_override_enabled else "Tự động theo Gió"
+		_lbl_wave_val.text = "Cấp Sóng (%s): %s (%.2fx · Cao sóng ~%.1f m)" % [
+			wave_src,
+			GameState.get_wave_level_label(),
+			GameState.get_wave_level_scale(),
+			disp_wave_m,
+		]

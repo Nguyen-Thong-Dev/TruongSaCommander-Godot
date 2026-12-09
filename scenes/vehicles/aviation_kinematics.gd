@@ -1,7 +1,7 @@
 extends RefCounted
 class_name AviationKinematics
 
-## Shared Zero-Allocation Flight Kinematics Helpers (v8.6.0 -- Realistic-Balanced Rotorcraft)
+## Shared Zero-Allocation Flight Kinematics Helpers (v8.8.1 -- Realistic-Balanced Rotorcraft & Metric km/h)
 ## Pure static math functions (0 heap allocations per frame, 60 Hz Metal iOS safe).
 ## Coordinate convention: Godot right-handed Y-up, EULER_ORDER_YXZ, nose = -Z, starboard = +X.
 ## - Positive pitch (+rotation.x) = NOSE UP (approach flare / braking).
@@ -10,9 +10,21 @@ class_name AviationKinematics
 ## - Negative roll  (-rotation.z) = RIGHT WING DOWN (banks INTO right turn, yaw_rate < 0).
 
 const GRAVITY_MPS2: float = 9.81
+const MPS_TO_KMH: float = 3.6
+const KMH_TO_MPS: float = 1.0 / 3.6
 const MAX_PITCH_DOWN_RAD: float = 0.18325957   # 10.5 deg nose down
 const MAX_PITCH_UP_RAD: float = 0.22689280     # 13.0 deg nose up flare
 const MAX_BANK_RAD: float = 0.38397244         # 22.0 deg coordinated roll limit
+
+
+## Converts airspeed / groundspeed from m/s to km/h (zero-alloc metric helper).
+static func mps_to_kmh(speed_mps: float) -> float:
+	return speed_mps * MPS_TO_KMH
+
+
+## Converts airspeed / groundspeed from km/h to m/s (zero-alloc metric helper).
+static func kmh_to_mps(speed_kmh: float) -> float:
+	return speed_kmh * KMH_TO_MPS
 
 
 ## Smooth cosine S-curve rotor RPM spool-up / coast-down (slow start and slow governor settle).
@@ -81,7 +93,7 @@ static func step_heli_velocity(
 
 
 ## Continuous constant-deceleration approach speed profile (v = sqrt(2 * a * d)).
-## Smoothly brings groundspeed to min_crawl (0 kt at pad center) without speed steps.
+## Smoothly brings groundspeed to min_crawl (0 km/h at pad center) without speed steps.
 static func approach_speed_profile(
 	dist_h: float,
 	cruise_spd: float,
@@ -93,7 +105,7 @@ static func approach_speed_profile(
 
 
 ## Smooth In-Ground-Effect (IGE) vertical sink rate profile for cushioned touchdown.
-## > 3.5 m: high_sink | 1.2..3.5 m: smooth ease to mid_sink | < 1.2 m: cushion to 0.45 m/s (~90 ft/min).
+## > 3.5 m: high_sink | 1.2..3.5 m: smooth ease to mid_sink | < 1.2 m: cushion to 0.45 m/s (~1.6 km/h vertical).
 static func ground_effect_sink_rate(
 	h_agl: float,
 	high_sink: float = 1.65,

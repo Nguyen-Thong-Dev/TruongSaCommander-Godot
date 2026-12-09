@@ -20,15 +20,15 @@ const CHIEF_HOUSE_MAX := Vector2(135.0, -112.0)
 const OIL_RIG_CENTER := Vector2(220.0, 2620.0)
 const FSO_CENTER := Vector2(550.0, 2710.0)
 
-## 6 Incommensurate Gerstner Waves: [dir_x, dir_z, wavelength, steepness, amp_ratio, speed]
-const W_DX: PackedFloat32Array = [0.891, -0.418, 0.276, -0.858, 0.642, -0.194]
-const W_DZ: PackedFloat32Array = [0.454, 0.908, -0.961, -0.514, -0.767, 0.981]
+## 6 Wind-Aligned Gerstner Waves: relative angles (deg) around prevailing ocean wind + wavelength/steepness/amp/speed
+const W_REL_DEG: PackedFloat32Array = [0.0, -24.0, 56.0, 18.0, -34.0, 32.0]
 const W_LEN: PackedFloat32Array = [146.0, 94.0, 58.0, 35.0, 19.5, 11.2]
 const W_LEN_STORM: PackedFloat32Array = [245.0, 160.0, 98.0, 35.0, 19.5, 11.2]
 const W_STEEP: PackedFloat32Array = [0.24, 0.21, 0.17, 0.14, 0.10, 0.08]
 const W_RATIO: PackedFloat32Array = [0.56, 0.38, 0.25, 0.16, 0.09, 0.05]
 const W_AMP_CAP: PackedFloat32Array = [1000.0, 1000.0, 1000.0, 0.65, 0.28, 0.14]
 const W_SPEED: PackedFloat32Array = [1.05, 1.24, 1.48, 1.82, 2.25, 2.75]
+const PHASE_WRAP_RAD: float = TAU * 1024.0
 
 ## Single source of truth for satellite island ocean anti-flood & bathymetry masks (8 slots: Vector4(cx, cz, rx, rz)).
 ## Slots 0..5: Song Tu Tay, Sinh Ton, Nam Yet, Dao Da Lon, Dao Da Tay, Dao An Bang; Slots 6..7: reserved (Vector4.ZERO).
@@ -44,19 +44,34 @@ const SAT_ISLAND_MASKS: Array[Vector4] = [
 	Vector4(0.0, 0.0, 0.0, 0.0),             # 7: Reserved
 ]
 
-## Precomputed wave numbers & phase speeds (zero allocations in hot loops)
+## Precomputed wave numbers, phase speeds, wind-aligned directions & continuous phases (zero allocations in hot loops)
 var _w_k: PackedFloat32Array = PackedFloat32Array()
 var _w_c: PackedFloat32Array = PackedFloat32Array()
-var _w_nx: PackedFloat32Array = PackedFloat32Array()
-var _w_nz: PackedFloat32Array = PackedFloat32Array()
+var _w_rel_rad: PackedFloat32Array = PackedFloat32Array()
+var _w_dx: PackedFloat32Array = PackedFloat32Array()
+var _w_dz: PackedFloat32Array = PackedFloat32Array()
+var _w_phase: PackedFloat32Array = PackedFloat32Array()
 var _last_wave_height_for_k: float = -1.0
 
-## Pre-allocated 6-wave scratch buffers for fast 4-point vessel buoyancy (0 heap allocations)
+## Pre-allocated shader uniform packs (0 heap allocations per frame)
+var _wave_dir_uniforms: Array[Vector4] = [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]
+var _wave_phase_uniforms: Array[Vector4] = [Vector4.ZERO, Vector4.ZERO]
+
+## Pre-allocated 6-wave scratch buffers for fast 4-point vessel buoyancy & wave forces (0 heap allocations)
 var _tmp_a: PackedFloat32Array = PackedFloat32Array()
 var _tmp_qa: PackedFloat32Array = PackedFloat32Array()
 var _tmp_kx: PackedFloat32Array = PackedFloat32Array()
 var _tmp_kz: PackedFloat32Array = PackedFloat32Array()
-var _tmp_wt: PackedFloat32Array = PackedFloat32Array()
+var _tmp_ph: PackedFloat32Array = PackedFloat32Array()
+var _wave_force_scratch: Dictionary = {
+	"orb_vx": 0.0,
+	"orb_vz": 0.0,
+	"slope_x": 0.0,
+	"slope_z": 0.0,
+	"yaw_broach_torque": 0.0,
+	"bow_encounter": 0.0,
+	"roll_slope": 0.0,
+}
 
 ## Fast squared-radius early-out bounds (exact parity with Truong Sa Lon & 6 satellite islands)
 const TRUONG_SA_CALM_MAX_R_SQ: float = 270400.0       # 520.0^2 > max(shore_r * 1.62) ~= 511.9m
@@ -69,11 +84,19 @@ const SAT_BATHY_EL_SQ_LIMIT: float = 38.44            # 6.20^2
 
 ## Monotonic ocean simulation clock shared between CPU physics & GPU shader uniform u_time
 var ocean_time: float = 0.0
-## Live prevailing ocean wind direction on XZ plane (always unit length; defaults along primary swell)
-var wind_dir: Vector2 = Vector2(0.891, 0.454)
+## Live prevailing ocean wind direction on XZ plane (always unit length; smoothly follows GameState.wind_dir_xz)
+var wind_dir: Vector2 = Vector2(-0.70710678, 0.70710678)
 ## Smoothly integrated normal-map wind UV scroll phase (wrapped mod 1024.0 -> zero weather jump)
 var wind_uv_phase: Vector2 = Vector2.ZERO
-var _base_wind_angle: float = 0.471299
+## Smoothly integrated scalar along-wind phase for Langmuir foam streaks (wrapped mod 1024.0 -> zero reverse drift on wind turn)
+var wind_along_phase: float = 0.0
+## Smoothly integrated cloth & foliage wind phases (exact period wrap -> zero jump at TIME >= 600s or Beaufort change)
+var flag_phase: float = 0.0
+var foliage_phase: float = 0.0
+var foliage_flutter_phase: float = 0.0
+## Live camera XZ anchor for Langmuir foam streaks (prevents far-field wind-rotation whip)
+var ocean_anchor_xz: Vector2 = Vector2.ZERO
+var _ocean_wind_angle: float = 2.35619449
 
 ## Shared live ship-to-ship collision footprint registry (Contract #1, zero per-frame alloc on update)
 var _ship_footprints: Dictionary = {}
@@ -158,26 +181,72 @@ func push_out_other_ships(self_id: String, pos_xz: Vector2, self_radius: float) 
 
 
 func _ready() -> void:
-	_base_wind_angle = atan2(0.454, 0.891)
-	wind_dir = Vector2(cos(_base_wind_angle), sin(_base_wind_angle))
+	var init_wd := GameState.wind_dir_xz
+	if init_wd.length_squared() > 1e-6:
+		_ocean_wind_angle = atan2(init_wd.y, init_wd.x)
+	else:
+		_ocean_wind_angle = atan2(0.70710678, -0.70710678)
+	wind_dir = Vector2(cos(_ocean_wind_angle), sin(_ocean_wind_angle))
 	_w_k.resize(6)
 	_w_c.resize(6)
-	_w_nx.resize(6)
-	_w_nz.resize(6)
+	_w_rel_rad.resize(6)
+	_w_dx.resize(6)
+	_w_dz.resize(6)
+	_w_phase.resize(6)
 	_tmp_a.resize(6)
 	_tmp_qa.resize(6)
 	_tmp_kx.resize(6)
 	_tmp_kz.resize(6)
-	_tmp_wt.resize(6)
+	_tmp_ph.resize(6)
 	for i in range(6):
 		var k := TAU / W_LEN[i]
 		_w_k[i] = k
 		_w_c[i] = sqrt(9.81 / k) * W_SPEED[i]
-		var inv_l := 1.0 / sqrt(W_DX[i] * W_DX[i] + W_DZ[i] * W_DZ[i])
-		_w_nx[i] = W_DX[i] * inv_l
-		_w_nz[i] = W_DZ[i] * inv_l
+		var rel_r := deg_to_rad(W_REL_DEG[i])
+		_w_rel_rad[i] = rel_r
+		var w_ang := _ocean_wind_angle + rel_r
+		_w_dx[i] = cos(w_ang)
+		_w_dz[i] = sin(w_ang)
+		_w_phase[i] = 0.0
 	_last_wave_height_for_k = -1.0
 	_sync_effective_wave_params(GameState.wave_height)
+	_sync_wave_uniform_caches()
+
+
+func _sync_wave_uniform_caches() -> void:
+	_wave_dir_uniforms[0] = Vector4(_w_dx[0], _w_dz[0], _w_dx[1], _w_dz[1])
+	_wave_dir_uniforms[1] = Vector4(_w_dx[2], _w_dz[2], _w_dx[3], _w_dz[3])
+	_wave_dir_uniforms[2] = Vector4(_w_dx[4], _w_dz[4], _w_dx[5], _w_dz[5])
+	_wave_phase_uniforms[0] = Vector4(_w_phase[0], _w_phase[1], _w_phase[2], _w_phase[3])
+	_wave_phase_uniforms[1] = Vector4(_w_phase[4], _w_phase[5], 0.0, 0.0)
+
+
+func get_wave_dir_uniforms() -> Array[Vector4]:
+	return _wave_dir_uniforms
+
+
+func get_wave_phase_uniforms() -> Array[Vector4]:
+	return _wave_phase_uniforms
+
+
+## Immediately aligns ocean swell wave directions to GameState.wind_dir_xz (used after SaveManager load).
+func snap_wind_to_target() -> void:
+	if GameState == null:
+		return
+	var target_wd := GameState.wind_dir_xz
+	if target_wd.length_squared() <= 1e-6:
+		return
+	_ocean_wind_angle = atan2(target_wd.y, target_wd.x)
+	wind_dir.x = cos(_ocean_wind_angle)
+	wind_dir.y = sin(_ocean_wind_angle)
+	if _w_rel_rad.size() < 6 or _w_dx.size() < 6 or _w_dz.size() < 6:
+		return
+	for i in range(6):
+		var w_ang := _ocean_wind_angle + _w_rel_rad[i]
+		_w_dx[i] = cos(w_ang)
+		_w_dz[i] = sin(w_ang)
+	_sync_effective_wave_params(GameState.wave_height)
+	_sync_wave_uniform_caches()
 
 
 func _sync_effective_wave_params(h_global: float) -> void:
@@ -196,26 +265,74 @@ func _sync_effective_wave_params(h_global: float) -> void:
 
 func _process(delta: float) -> void:
 	ocean_time += delta
+	var old_k0 := _w_k[0]
+	var old_k1 := _w_k[1]
+	var old_k2 := _w_k[2]
 	_sync_effective_wave_params(GameState.wave_height)
-	# Slow realistic tropical ocean wind veer around primary swell axis (zero allocations)
-	var gust_amp := 0.075 + clampf(GameState.wind_strength, 0.0, 2.5) * 0.025
-	var storm_veer := clampf(GameState.storm_factor, 0.0, 1.0) * 0.18
-	var veer := (
-		sin(ocean_time * 0.0020) * gust_amp
-		+ sin(ocean_time * 0.00083) * (gust_amp * 0.45)
-		+ storm_veer * sin(ocean_time * 0.0031)
+
+	# Smoothly rotate ocean wave train toward GameState.wind_dir_xz (max 0.035 rad/s, shortest arc -> low far-field drift)
+	var rotated := false
+	var target_wd := GameState.wind_dir_xz
+	if target_wd.length_squared() > 1e-6:
+		var target_ang := atan2(target_wd.y, target_wd.x)
+		var ang_diff := wrapf(target_ang - _ocean_wind_angle, -PI, PI)
+		if absf(ang_diff) > 1e-6:
+			var max_step := 0.035 * delta
+			if absf(ang_diff) <= max_step:
+				_ocean_wind_angle = target_ang
+			else:
+				_ocean_wind_angle = wrapf(_ocean_wind_angle + signf(ang_diff) * max_step, -PI, PI)
+			rotated = true
+	wind_dir.x = cos(_ocean_wind_angle)
+	wind_dir.y = sin(_ocean_wind_angle)
+
+	var vp := get_viewport()
+	if vp != null:
+		var cam := vp.get_camera_3d()
+		if cam != null:
+			var cp := cam.global_position
+			ocean_anchor_xz.x = cp.x
+			ocean_anchor_xz.y = cp.z
+
+	var k_changed := (
+		absf(_w_k[0] - old_k0) > 1e-7
+		or absf(_w_k[1] - old_k1) > 1e-7
+		or absf(_w_k[2] - old_k2) > 1e-7
 	)
-	var ang := _base_wind_angle + veer
-	wind_dir.x = cos(ang)
-	wind_dir.y = sin(ang)
+	var anchor_x := ocean_anchor_xz.x if (rotated or k_changed) else 0.0
+	var anchor_z := ocean_anchor_xz.y if (rotated or k_changed) else 0.0
+
+	for i in range(6):
+		var k_i := _w_k[i]
+		var c_i := _w_c[i]
+		var old_dx := _w_dx[i]
+		var old_dz := _w_dz[i]
+		var phase_comp := 0.0
+		if rotated:
+			var w_ang := _ocean_wind_angle + _w_rel_rad[i]
+			var new_dx := cos(w_ang)
+			var new_dz := sin(w_ang)
+			_w_dx[i] = new_dx
+			_w_dz[i] = new_dz
+			phase_comp += k_i * ((old_dx - new_dx) * anchor_x + (old_dz - new_dz) * anchor_z)
+		if k_changed and i < 3:
+			var old_k_i := old_k0 if i == 0 else (old_k1 if i == 1 else old_k2)
+			phase_comp += (old_k_i - k_i) * (old_dx * anchor_x + old_dz * anchor_z)
+		_w_phase[i] = fposmod(_w_phase[i] + phase_comp - k_i * c_i * delta, PHASE_WRAP_RAD)
+
+	_sync_wave_uniform_caches()
+
 	var wind_spd_mul := 0.85 + GameState.wind_strength * 0.55
-	var nuv1_x := 0.891 * 0.40 + wind_dir.x * 0.60
-	var nuv1_y := 0.454 * 0.40 + wind_dir.y * 0.60
-	var nuv1_len := sqrt(nuv1_x * nuv1_x + nuv1_y * nuv1_y)
-	var inv_nuv1 := (1.0 / nuv1_len) if nuv1_len > 1e-4 else 1.0
-	var uv_step := delta * 0.0175 * wind_spd_mul * inv_nuv1
-	wind_uv_phase.x = fposmod(wind_uv_phase.x + nuv1_x * uv_step, 1024.0)
-	wind_uv_phase.y = fposmod(wind_uv_phase.y + nuv1_y * uv_step, 1024.0)
+	var uv_step := delta * 0.0175 * wind_spd_mul
+	wind_uv_phase.x = fposmod(wind_uv_phase.x + wind_dir.x * uv_step, 1024.0)
+	wind_uv_phase.y = fposmod(wind_uv_phase.y + wind_dir.y * uv_step, 1024.0)
+	wind_along_phase = fposmod(wind_along_phase + uv_step, 1024.0)
+
+	var wind_clamped := clampf(GameState.wind_strength, 0.0, 3.0)
+	flag_phase = fposmod(flag_phase + delta * (2.65 + wind_clamped * 3.45), TAU * 100.0)
+	foliage_phase = fposmod(foliage_phase + delta * (0.88 + wind_clamped * 0.35), TAU * 2000.0)
+	foliage_flutter_phase = fposmod(foliage_flutter_phase + delta * (3.8 + wind_clamped * 1.6), TAU * 2000.0)
+	WorldBuilderUtils.update_flag_wind(GameState.wind_strength, GameState.wind_dir_xz, flag_phase)
 
 
 ## Exact superellipse coastline radius for Dao Truong Sa Lon (rx=304m, rz=162..184m, p=2.45)
@@ -351,11 +468,11 @@ func get_ocean_calm_factor(wx: float, wz: float) -> float:
 const TROCHOIDAL_MAX_STEEPNESS: float = 0.72
 
 ## Evaluates exact 6-wave Gerstner sea surface height (Y) at world (x, z, time) with 1-step inverse horizontal shift.
-## Pass time < 0.0 to use the live OceanPhysics.ocean_time automatically.
+## Pass time < 0.0 to use the live OceanPhysics continuous phase automatically (1:1 GPU parity).
 func sample_wave_height(x: float, z: float, time_sec: float = -1.0) -> float:
 	var h_global := GameState.wave_height
 	_sync_effective_wave_params(h_global)
-	var t := ocean_time if time_sec < 0.0 else time_sec
+	var dt_offset := 0.0 if time_sec < 0.0 else (time_sec - ocean_time)
 	var h_scale := h_global * get_ocean_calm_factor(x, z)
 	if h_scale <= 0.0001:
 		return 0.0
@@ -366,22 +483,23 @@ func sample_wave_height(x: float, z: float, time_sec: float = -1.0) -> float:
 	var dz := 0.0
 	for i in range(6):
 		var k := _w_k[i]
-		var nx := _w_nx[i]
-		var nz := _w_nz[i]
+		var wdx := _w_dx[i]
+		var wdz := _w_dz[i]
 		var a := minf(h_scale * W_RATIO[i], W_AMP_CAP[i])
 		var wa := k * a
 		var q := minf((W_STEEP[i] * storm_gain) / maxf(wa, 1e-4), 2.8) * q_compress
-		var f := k * (nx * x + nz * z - _w_c[i] * t)
+		var f := k * (wdx * x + wdz * z) + _w_phase[i] - k * _w_c[i] * dt_offset
 		var qa_cos := q * a * cos(f)
-		dx += nx * qa_cos
-		dz += nz * qa_cos
+		dx += wdx * qa_cos
+		dz += wdz * qa_cos
 
 	var x_est := x - dx
 	var z_est := z - dz
 	var y := 0.0
 	for i in range(6):
+		var k2 := _w_k[i]
 		var a2 := minf(h_scale * W_RATIO[i], W_AMP_CAP[i])
-		var f2 := _w_k[i] * (_w_nx[i] * x_est + _w_nz[i] * z_est - _w_c[i] * t)
+		var f2 := k2 * (_w_dx[i] * x_est + _w_dz[i] * z_est) + _w_phase[i] - k2 * _w_c[i] * dt_offset
 		y += a2 * sin(f2)
 	return y
 
@@ -404,45 +522,19 @@ func _compute_trochoidal_q_compress(h_scale: float) -> float:
 	return (TROCHOIDAL_MAX_STEEPNESS / sum_qka) if sum_qka > TROCHOIDAL_MAX_STEEPNESS else 1.0
 
 
-## Analytic 6-wave Gerstner surface normal at world (x, z, time) with 1:1 Trochoidal Steepness Limiter.
-func sample_wave_normal(x: float, z: float, time_sec: float = -1.0) -> Vector3:
-	var h_global := GameState.wave_height
-	_sync_effective_wave_params(h_global)
-	var t := ocean_time if time_sec < 0.0 else time_sec
-	var h_scale := h_global * get_ocean_calm_factor(x, z)
-	if h_scale <= 0.0001:
+## Fast 3-point finite-difference Gerstner surface normal at world (wx, wz) over footprint `span` (0 heap allocations).
+## Matches sample_wave_height() 1:1 including harbor/island calm gradients and inverse horizontal shift.
+func sample_wave_normal(wx: float, wz: float, span: float = 3.5) -> Vector3:
+	if GameState.wave_height <= 0.0001:
 		return Vector3.UP
-
-	var storm_gain := clampf(h_scale / 1.9, 0.20, 1.35)
-	var q_compress := _compute_trochoidal_q_compress(h_scale)
-
-	var tx := 1.0
-	var ty := 0.0
-	var tz := 0.0
-	var bx := 0.0
-	var by := 0.0
-	var bz := 1.0
-
-	for i in range(6):
-		var k := _w_k[i]
-		var nx := _w_nx[i]
-		var nz := _w_nz[i]
-		var a := minf(h_scale * W_RATIO[i], W_AMP_CAP[i])
-		var wa := k * a
-		var q := minf((W_STEEP[i] * storm_gain) / maxf(wa, 1e-4), 2.8) * q_compress
-		var f := k * (nx * x + nz * z - _w_c[i] * t)
-		var sin_f := sin(f)
-		var cos_f := cos(f)
-
-		tx -= nx * nx * (q * wa * sin_f)
-		ty += nx * (wa * cos_f)
-		tz -= nx * nz * (q * wa * sin_f)
-
-		bx -= nx * nz * (q * wa * sin_f)
-		by += nz * (wa * cos_f)
-		bz -= nz * nz * (q * wa * sin_f)
-
-	return Vector3(bx, by, bz).cross(Vector3(tx, ty, tz)).normalized()
+	var s := span if span > 0.05 else 3.5
+	var h0 := sample_wave_height(wx, wz)
+	var hx := sample_wave_height(wx + s, wz)
+	var hz := sample_wave_height(wx, wz + s)
+	var inv_s := 1.0 / s
+	var dh_x := (h0 - hx) * inv_s
+	var dh_z := (h0 - hz) * inv_s
+	return Vector3(dh_x, 1.0, dh_z).normalized()
 
 
 ## Evaluates 6-wave Gerstner sea-surface horizontal orbital velocity + Stokes/wind drift
@@ -451,7 +543,7 @@ func sample_wave_normal(x: float, z: float, time_sec: float = -1.0) -> Vector3:
 func sample_wave_orbital_and_slope(x: float, z: float, time_sec: float = -1.0) -> Vector4:
 	var h_global := GameState.wave_height
 	_sync_effective_wave_params(h_global)
-	var t := ocean_time if time_sec < 0.0 else time_sec
+	var dt_offset := 0.0 if time_sec < 0.0 else (time_sec - ocean_time)
 	var calm := get_ocean_calm_factor(x, z)
 	var wind_drift := GameState.wind_strength * 0.65 * calm
 	var orb_vx := wind_dir.x * wind_drift
@@ -469,22 +561,22 @@ func sample_wave_orbital_and_slope(x: float, z: float, time_sec: float = -1.0) -
 	for i in range(6):
 		var k := _w_k[i]
 		var c := _w_c[i]
-		var nx := _w_nx[i]
-		var nz := _w_nz[i]
+		var wdx := _w_dx[i]
+		var wdz := _w_dz[i]
 		var a := minf(h_scale * W_RATIO[i], W_AMP_CAP[i])
 		var wa := k * a
 		var q := minf((W_STEEP[i] * storm_gain) / maxf(wa, 1e-4), 2.8) * q_compress
-		var f := k * (nx * x + nz * z - c * t)
+		var f := k * (wdx * x + wdz * z) + _w_phase[i] - k * c * dt_offset
 		var sin_f := sin(f)
 		var cos_f := cos(f)
 
 		var orb_mag := (q * wa * sin_f + wa * wa * 0.5) * c
-		orb_vx += nx * orb_mag
-		orb_vz += nz * orb_mag
+		orb_vx += wdx * orb_mag
+		orb_vz += wdz * orb_mag
 
 		var slope_mag := wa * cos_f
-		slope_x += nx * slope_mag
-		slope_z += nz * slope_mag
+		slope_x += wdx * slope_mag
+		slope_z += wdz * slope_mag
 
 	return Vector4(
 		orb_vx,
@@ -494,13 +586,13 @@ func sample_wave_orbital_and_slope(x: float, z: float, time_sec: float = -1.0) -
 	)
 
 
-func _prepare_wave_frame_params(h_scale: float, t: float) -> void:
+func _prepare_wave_frame_params(h_scale: float, dt_offset: float) -> void:
 	if _tmp_a.size() < 6:
 		_tmp_a.resize(6)
 		_tmp_qa.resize(6)
 		_tmp_kx.resize(6)
 		_tmp_kz.resize(6)
-		_tmp_wt.resize(6)
+		_tmp_ph.resize(6)
 	var storm_gain := clampf(h_scale / 1.9, 0.20, 1.35)
 	var sum_qka := 0.0
 	for i in range(6):
@@ -511,9 +603,9 @@ func _prepare_wave_frame_params(h_scale: float, t: float) -> void:
 		sum_qka += q_raw * wa
 		_tmp_a[i] = a
 		_tmp_qa[i] = q_raw * a
-		_tmp_kx[i] = k * _w_nx[i]
-		_tmp_kz[i] = k * _w_nz[i]
-		_tmp_wt[i] = k * _w_c[i] * t
+		_tmp_kx[i] = k * _w_dx[i]
+		_tmp_kz[i] = k * _w_dz[i]
+		_tmp_ph[i] = _w_phase[i] - k * _w_c[i] * dt_offset
 	if sum_qka > TROCHOIDAL_MAX_STEEPNESS:
 		var q_compress := TROCHOIDAL_MAX_STEEPNESS / sum_qka
 		for i in range(6):
@@ -524,22 +616,22 @@ func _sample_wave_height_fast(x: float, z: float) -> float:
 	var dx := 0.0
 	var dz := 0.0
 	for i in range(6):
-		var f := _tmp_kx[i] * x + _tmp_kz[i] * z - _tmp_wt[i]
+		var f := _tmp_kx[i] * x + _tmp_kz[i] * z + _tmp_ph[i]
 		var qa_cos := _tmp_qa[i] * cos(f)
-		dx += _w_nx[i] * qa_cos
-		dz += _w_nz[i] * qa_cos
+		dx += _w_dx[i] * qa_cos
+		dz += _w_dz[i] * qa_cos
 
 	var x_est := x - dx
 	var z_est := z - dz
 	var y := 0.0
 	for i in range(6):
-		var f2 := _tmp_kx[i] * x_est + _tmp_kz[i] * z_est - _tmp_wt[i]
+		var f2 := _tmp_kx[i] * x_est + _tmp_kz[i] * z_est + _tmp_ph[i]
 		y += _tmp_a[i] * sin(f2)
 	return y
 
 
-## 4-point vessel buoyancy sampler: computes calm, q_compress & wave phases ONCE at hull center,
-## then evaluates Bow, Stern, Port, Starboard via _sample_wave_height_fast() with 0 heap allocations.
+## 4-point vessel buoyancy sampler with separate Bow & Stern calm factors (smooth harbor breakwater entry/exit!)
+## Evaluates Bow, Stern, Port, Starboard via _sample_wave_height_fast() with 0 heap allocations.
 ## Returns Vector4(avg_y, pitch_rad, roll_rad, max_bow_wave_y).
 ## Right-handed Godot coords (-Z bow, +X stbd): rotation.z > 0 lifts +X (stbd), so roll_rad = atan2(stbd_y - port_y, beam).
 func sample_vessel_buoyancy_4pt(
@@ -552,24 +644,133 @@ func sample_vessel_buoyancy_4pt(
 ) -> Vector4:
 	var h_global := GameState.wave_height
 	_sync_effective_wave_params(h_global)
-	var t := ocean_time if time_sec < 0.0 else time_sec
-	var h_scale := h_global * get_ocean_calm_factor(center_xz.x, center_xz.y)
-	if h_scale <= 0.0001:
-		return Vector4.ZERO
-
-	_prepare_wave_frame_params(h_scale, t)
+	var dt_offset := 0.0 if time_sec < 0.0 else (time_sec - ocean_time)
 	var fx := fwd_xz.x * half_len
 	var fz := fwd_xz.y * half_len
 	var rx := right_xz.x * half_beam
 	var rz := right_xz.y * half_beam
-	var bow_y := _sample_wave_height_fast(center_xz.x + fx, center_xz.y + fz)
-	var stern_y := _sample_wave_height_fast(center_xz.x - fx, center_xz.y - fz)
-	var port_y := _sample_wave_height_fast(center_xz.x - rx, center_xz.y - rz)
-	var stbd_y := _sample_wave_height_fast(center_xz.x + rx, center_xz.y + rz)
+	var bow_x := center_xz.x + fx
+	var bow_z := center_xz.y + fz
+	var stern_x := center_xz.x - fx
+	var stern_z := center_xz.y - fz
+
+	var calm_bow := get_ocean_calm_factor(bow_x, bow_z)
+	var calm_stern := get_ocean_calm_factor(stern_x, stern_z)
+	var calm_mid := (calm_bow + calm_stern) * 0.5
+	var h_max := h_global * maxf(calm_bow, calm_stern)
+	if h_max <= 0.0001:
+		return Vector4.ZERO
+
+	var bow_y := 0.0
+	var stern_y := 0.0
+	var port_y := 0.0
+	var stbd_y := 0.0
+	if absf(calm_bow - calm_stern) < 0.01:
+		_prepare_wave_frame_params(h_global * calm_mid, dt_offset)
+		bow_y = _sample_wave_height_fast(bow_x, bow_z)
+		stern_y = _sample_wave_height_fast(stern_x, stern_z)
+		port_y = _sample_wave_height_fast(center_xz.x - rx, center_xz.y - rz)
+		stbd_y = _sample_wave_height_fast(center_xz.x + rx, center_xz.y + rz)
+	else:
+		var h_bow := h_global * calm_bow
+		if h_bow > 0.0001:
+			_prepare_wave_frame_params(h_bow, dt_offset)
+			bow_y = _sample_wave_height_fast(bow_x, bow_z)
+		var h_stern := h_global * calm_stern
+		if h_stern > 0.0001:
+			_prepare_wave_frame_params(h_stern, dt_offset)
+			stern_y = _sample_wave_height_fast(stern_x, stern_z)
+		var h_mid := h_global * calm_mid
+		if h_mid > 0.0001:
+			_prepare_wave_frame_params(h_mid, dt_offset)
+			port_y = _sample_wave_height_fast(center_xz.x - rx, center_xz.y - rz)
+			stbd_y = _sample_wave_height_fast(center_xz.x + rx, center_xz.y + rz)
+
 	var avg_y := (bow_y + stern_y + port_y + stbd_y) * 0.25
 	var pitch_rad := atan2(bow_y - stern_y, maxf(half_len * 2.0, 0.5))
 	var roll_rad := atan2(stbd_y - port_y, maxf(half_beam * 2.0, 0.5))
 	return Vector4(avg_y, pitch_rad, roll_rad, bow_y)
+
+
+## Zero-alloc 4-point wave orbital force, slope, yaw broaching torque & bow wave encounter sampler.
+## Samples true Bow, Stern, Port & Starboard stations using half_beam and individual harbor calm factors.
+## Reuses pre-allocated `_wave_force_scratch` Dictionary (callers must read fields before next call).
+func sample_vessel_wave_forces_4pt(
+	center_xz: Vector2,
+	fwd_xz: Vector2,
+	right_xz: Vector2,
+	half_len: float,
+	half_beam: float,
+	time_sec: float = -1.0
+) -> Dictionary:
+	var arm_len := maxf(half_len * 0.72, 1.0)
+	var arm_beam := maxf(half_beam * 0.85, 1.2)
+	var bow_xz := center_xz + fwd_xz * arm_len
+	var stern_xz := center_xz - fwd_xz * arm_len
+	var stbd_xz := center_xz + right_xz * arm_beam
+	var port_xz := center_xz - right_xz * arm_beam
+
+	var calm_bow := get_ocean_calm_factor(bow_xz.x, bow_xz.y)
+	var calm_stern := get_ocean_calm_factor(stern_xz.x, stern_xz.y)
+	var calm_stbd := get_ocean_calm_factor(stbd_xz.x, stbd_xz.y)
+	var calm_port := get_ocean_calm_factor(port_xz.x, port_xz.y)
+
+	var bow_os := sample_wave_orbital_and_slope(bow_xz.x, bow_xz.y, time_sec)
+	var stern_os := sample_wave_orbital_and_slope(stern_xz.x, stern_xz.y, time_sec)
+	var stbd_os := sample_wave_orbital_and_slope(stbd_xz.x, stbd_xz.y, time_sec)
+	var port_os := sample_wave_orbital_and_slope(port_xz.x, port_xz.y, time_sec)
+
+	var avg_orb_vx := (bow_os.x + stern_os.x + stbd_os.x + port_os.x) * 0.25
+	var avg_orb_vz := (bow_os.y + stern_os.y + stbd_os.y + port_os.y) * 0.25
+	var avg_slope_x := (bow_os.z + stern_os.z + stbd_os.z + port_os.z) * 0.25
+	var avg_slope_z := (bow_os.w + stern_os.w + stbd_os.w + port_os.w) * 0.25
+
+	var lat_force_bow := (
+		(bow_os.x * right_xz.x + bow_os.y * right_xz.y) * 0.55
+		- (bow_os.z * right_xz.x + bow_os.w * right_xz.y) * 1.80
+	) * calm_bow
+	var lat_force_stern := (
+		(stern_os.x * right_xz.x + stern_os.y * right_xz.y) * 0.55
+		- (stern_os.z * right_xz.x + stern_os.w * right_xz.y) * 1.80
+	) * calm_stern
+	var fwd_force_stbd := (
+		(stbd_os.x * fwd_xz.x + stbd_os.y * fwd_xz.y) * 0.55
+		- (stbd_os.z * fwd_xz.x + stbd_os.w * fwd_xz.y) * 1.80
+	) * calm_stbd
+	var fwd_force_port := (
+		(port_os.x * fwd_xz.x + port_os.y * fwd_xz.y) * 0.55
+		- (port_os.z * fwd_xz.x + port_os.w * fwd_xz.y) * 1.80
+	) * calm_port
+	var beam_lever := clampf(arm_beam / maxf(arm_len, 1.0), 0.12, 0.65)
+	var yaw_broach_torque := clampf(
+		(lat_force_bow - lat_force_stern) * 0.5 + (fwd_force_port - fwd_force_stbd) * 0.35 * beam_lever,
+		-1.6,
+		1.6
+	)
+	var roll_slope := clampf(
+		((stbd_os.z + port_os.z) * right_xz.x + (stbd_os.w + port_os.w) * right_xz.y) * 0.5,
+		-0.65,
+		0.65
+	)
+
+	var head_sea := clampf(fwd_xz.dot(-wind_dir) * 0.5 + 0.5, 0.0, 1.0)
+	var bow_wave_y := sample_wave_height(bow_xz.x, bow_xz.y, time_sec)
+	var bow_crest := clampf(maxf(bow_wave_y, 0.0) / maxf(GameState.wave_height * 0.85, 0.65), 0.0, 1.0)
+	var sea_factor := clampf(GameState.wave_height / 2.2, 0.15, 1.25)
+	var bow_encounter := clampf(
+		head_sea * (0.45 + 0.55 * bow_crest) * clampf(0.35 + sea_factor * 0.65, 0.0, 1.2) * clampf(calm_bow, 0.0, 1.0),
+		0.0,
+		1.0
+	)
+
+	_wave_force_scratch["orb_vx"] = avg_orb_vx
+	_wave_force_scratch["orb_vz"] = avg_orb_vz
+	_wave_force_scratch["slope_x"] = avg_slope_x
+	_wave_force_scratch["slope_z"] = avg_slope_z
+	_wave_force_scratch["yaw_broach_torque"] = yaw_broach_torque
+	_wave_force_scratch["bow_encounter"] = bow_encounter
+	_wave_force_scratch["roll_slope"] = roll_slope
+	return _wave_force_scratch
 
 
 # ==============================================================================

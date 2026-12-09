@@ -241,6 +241,7 @@ var _uav_wp_idx: int = 0
 var _uav_phase_t: float = 0.0
 var _uav_has_rwy_lock: bool = false
 var _uav_clearance_retry_t: float = 0.0
+var _uav_hold_hb_t: float = 0.0
 var _uav_lock_refresh_accum: float = 0.0
 var _uav_touchdown_pitch_rad: float = 0.0
 var _uav_rwy_turn_phi: float = 0.0
@@ -405,6 +406,7 @@ func _release_uav_atc_lock() -> void:
 		# Always call release_runway unconditionally so even queued/ungranted takeoff/landing requests are pruned!
 		atc.release_runway(UAV01_CALLSIGN)
 	_uav_has_rwy_lock = false
+	_uav_hold_hb_t = 0.0
 
 
 func _is_uav_airborne_state() -> bool:
@@ -453,10 +455,20 @@ func get_uav01_telemetry() -> Dictionary:
 			mode_str = "LANDING"
 		UAVState.TAXI_IN:
 			mode_str = "TAXI_IN"
+	var atc_ref := _ensure_atc_ref()
+	var in_hold_stage := (
+		(_uav01_state == UAVState.TAXI_OUT and _uav_sub_stage <= 1)
+		or (_uav01_state == UAVState.APPROACH_LANDING and not _uav_has_rwy_lock and _uav_sub_stage <= 1)
+	)
+	var is_held := (in_hold_stage and atc_ref != null and bool(atc_ref.call("is_aircraft_held", UAV01_CALLSIGN)))
 	var status_str: String = (
-		"UAV-01 LIVE · ALT %dM · SPD %d KM/H · TRƯỜNG SA" % [roundi(alt_m), roundi(spd_kmh)]
-		if active_now
-		else "UAV-01 STANDBY · SÂN ĐỖ HANGAR"
+		"UAV-01 HOLD · CHỜ LỆNH THỦ TRƯỞNG (HOLD)"
+		if is_held
+		else (
+			"UAV-01 LIVE · ALT %dM · SPD %d KM/H · TRƯỜNG SA" % [roundi(alt_m), roundi(spd_kmh)]
+			if active_now
+			else "UAV-01 STANDBY · SÂN ĐỖ HANGAR"
+		)
 	)
 	return {
 		"active": active_now,
@@ -466,16 +478,23 @@ func get_uav01_telemetry() -> Dictionary:
 		"heading_deg": hdg,
 		"pos": pos,
 		"status_text": status_str,
+		"is_held": is_held,
 	}
+
+
+func get_airspeed_kmh() -> float:
+	return _uav01_speed_kmh if _uav01_state != UAVState.STANDBY else 0.0
 
 
 func fill_uav01_c4isr_unit(out_unit: Dictionary) -> void:
 	var pos: Vector3 = _uav01_root.global_position if _uav01_root != null else UAV01_HANGAR_POS
 	var active_now: bool = _uav01_state != UAVState.STANDBY
 	var airborne: bool = _is_uav_airborne_state()
+	var spd_kmh: float = _uav01_speed_kmh if active_now else 0.0
 	out_unit["pos"] = pos
 	out_unit["alt_m"] = maxf(pos.y - UAV01_RWY_Y, 0.0) if airborne else 0.0
-	out_unit["knots"] = (_uav01_speed_kmh * 0.539957) if active_now else 0.0
+	out_unit["speed_kmh"] = spd_kmh
+	out_unit["knots"] = spd_kmh / AirfieldATCController.KNOTS_TO_KMH
 	out_unit["active"] = active_now
 	match _uav01_state:
 		UAVState.AUTO_PATROL:
@@ -1309,6 +1328,7 @@ func _start_uav01_taxi_out() -> void:
 	_uav_wp_idx = 0
 	_uav_phase_t = 0.0
 	_uav_clearance_retry_t = 0.0
+	_uav_hold_hb_t = 0.0
 	_uav_lock_refresh_accum = 0.0
 	_pilot_pos = UAV01_HANGAR_POS
 	_pilot_yaw = 0.0 # North (-Z) in compass-heading convention matching Hangar exit!
@@ -1324,6 +1344,7 @@ func _start_uav01_approach_landing() -> void:
 	_uav_wp_idx = 0
 	_uav_phase_t = 0.0
 	_uav_clearance_retry_t = 0.0
+	_uav_hold_hb_t = 0.0
 	_uav_lock_refresh_accum = 0.0
 
 
@@ -1472,7 +1493,11 @@ func _step_uav01_taxi_out(dt: float) -> void:
 		_uav_clearance_retry_t -= dt
 		if _uav_clearance_retry_t <= 0.0:
 			_uav_clearance_retry_t = 1.0
-			if atc.request_takeoff_clearance(UAV01_CALLSIGN):
+			if bool(atc.call("is_aircraft_held", UAV01_CALLSIGN)):
+				# Non-locking queue heartbeat while strictly honoring Commander HOLD at holding point!
+				if atc.has_method("register_waiting_queue"):
+					atc.call("register_waiting_queue", UAV01_CALLSIGN, "runway", "takeoff", 1)
+			elif atc.request_takeoff_clearance(UAV01_CALLSIGN):
 				_uav_has_rwy_lock = true
 				_uav_sub_stage = 2
 				_uav_wp_idx = 0
@@ -1625,14 +1650,18 @@ func _step_uav01_approach_landing(dt: float) -> void:
 			_uav_wp_idx += 1
 			if _uav_wp_idx >= UAV_APPROACH_VECTOR_PTS.size():
 				# Request ATC RWY 09 landing clearance ONLY when turning onto Final Eastbound (X ~ -1560)!
-				if atc == null or atc.request_landing_clearance(UAV01_CALLSIGN):
+				var held_now := (atc != null and bool(atc.call("is_aircraft_held", UAV01_CALLSIGN)))
+				if _uav_has_rwy_lock or atc == null or (not held_now and bool(atc.call("request_landing_clearance", UAV01_CALLSIGN, 0))):
 					_uav_has_rwy_lock = true
 					_uav_sub_stage = 2
 					if atc != null:
 						atc.set_aircraft_landing_state(UAV01_AIRCRAFT_ID, true, false)
 				else:
+					if atc != null and atc.has_method("register_waiting_queue"):
+						atc.call("register_waiting_queue", UAV01_CALLSIGN, "runway", "landing", 0)
 					_uav_sub_stage = 1
 					_uav_clearance_retry_t = 0.0
+					_uav_hold_hb_t = 2.0
 				return
 			target = UAV_APPROACH_VECTOR_PTS[_uav_wp_idx]
 		var dx := target.x - _pilot_pos.x
@@ -1683,12 +1712,21 @@ func _step_uav01_approach_landing(dt: float) -> void:
 		_uav01_speed_kmh = _pilot_speed_mps * 3.6
 		_uav01_heading_deg = fposmod(rad_to_deg(_pilot_yaw), 360.0)
 
-		# Leave hold only when RWY 09 is free on West/SW arc -> descends cleanly onto (-1560, 94, -326) Eastbound!
+		# Non-locking 2.0s waiting queue heartbeat so UAV-01 stays stably visible in ATC queue & never prunes after 15s
+		if atc != null and atc.has_method("register_waiting_queue"):
+			_uav_hold_hb_t -= dt
+			if _uav_hold_hb_t <= 0.0:
+				_uav_hold_hb_t = 2.0
+				atc.call("register_waiting_queue", UAV01_CALLSIGN, "runway", "landing", 0)
+
+		# Leave hold only when NOT held by commander AND ATC grants landing clearance -> descends cleanly onto (-1560, 94, -326) Eastbound -> _uav_sub_stage = 2!
 		if _pilot_pos.x <= -1620.0 and _pilot_pos.z >= -680.0:
 			_uav_clearance_retry_t -= dt
 			if _uav_clearance_retry_t <= 0.0:
 				_uav_clearance_retry_t = 1.0
-				if atc == null or not atc.is_runway_busy():
+				if atc == null or (not bool(atc.call("is_aircraft_held", UAV01_CALLSIGN)) and bool(atc.call("request_landing_clearance", UAV01_CALLSIGN, 0))):
+					_uav_has_rwy_lock = true
+					_uav_hold_hb_t = 0.0
 					_uav_sub_stage = 0
 					_uav_wp_idx = 2
 		return
@@ -2174,7 +2212,7 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 			if atc_r != null:
 				var prog := (
 					_uav01_state == UAVState.RUNWAY_TAKEOFF
-					or (_uav01_state == UAVState.APPROACH_LANDING and _uav_sub_stage == 2)
+					or (_uav01_state == UAVState.APPROACH_LANDING and (_uav_sub_stage == 2 or (_uav_sub_stage == 0 and _uav_has_rwy_lock)))
 					or _uav01_state == UAVState.LANDING_ROLLOUT
 					or (_uav01_state == UAVState.TAXI_OUT and ((_uav_sub_stage == 2 and _pilot_speed_mps > 0.3) or _uav_sub_stage == 3 or (_uav_sub_stage == 4 and _uav_phase_t < 4.0)))
 					or (_uav01_state == UAVState.TAXI_IN and (_uav_sub_stage == 0 or _pilot_speed_mps > 0.3))

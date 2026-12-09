@@ -608,6 +608,26 @@ func _build_ferry_led_board_bg() -> Image:
 	return img
 
 
+func _get_atc_wind_dir() -> int:
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_dir_deg"):
+		return int(_atc_ref.call("get_wind_dir_deg"))
+	if _game_state != null and is_instance_valid(_game_state):
+		var wd_v: Variant = _game_state.get("wind_from_deg")
+		if wd_v is float or wd_v is int:
+			return int(roundf(fposmod(float(wd_v), 360.0)))
+	return 45
+
+
+func _get_atc_wind_kmh() -> int:
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_kmh"):
+		return maxi(0, roundi(float(_atc_ref.call("get_wind_kmh"))))
+	if _game_state != null and is_instance_valid(_game_state):
+		var wk_v: Variant = _game_state.get("wind_speed_kmh")
+		if wk_v is float or wk_v is int:
+			return maxi(0, roundi(float(wk_v)))
+	return 24
+
+
 func _render_ferry_led_live() -> void:
 	if _ferry_led_tex == null or _ferry_led_img == null or _ferry_led_bg == null:
 		return
@@ -631,7 +651,7 @@ func _render_ferry_led_live() -> void:
 	var c295_medevac := false
 	var rwy_status_str := "TRỐNG"
 	var airspace_mode_str := "DÂN SỰ - QS"
-	var metar_wind_str := "GIÓ 065/09KT"
+	var metar_wind_str := "GIÓ %03d°/%02d KM/H" % [_get_atc_wind_dir(), _get_atc_wind_kmh()]
 	var rwy_busy_or_hold := false
 
 	if _atc_ref != null and is_instance_valid(_atc_ref):
@@ -645,9 +665,9 @@ func _render_ferry_led_live() -> void:
 				if str(rec.get("id", "")) != "c295m":
 					continue
 				c295_stand = str(rec.get("stand_id", "STAND-1"))
-				var kts := float(rec.get("knots", 0.0))
-				if kts > 4.0:
-					c295_schedule = "%d KT" % int(round(kts))
+				var spd_kmh := float(rec.get("speed_kmh", 0.0))
+				if spd_kmh > 8.0:
+					c295_schedule = "%d KM/H" % int(round(spd_kmh))
 				else:
 					c295_schedule = "07:30 / 14:30"
 				var ph_vi := str(rec.get("phase_vi", "Đậu Sân Đỗ S1"))
@@ -661,9 +681,7 @@ func _render_ferry_led_live() -> void:
 
 		if _atc_ref.has_method("get_airspace_mode_short_vi"):
 			airspace_mode_str = str(_atc_ref.call("get_airspace_mode_short_vi"))
-		var w_dir := int(_atc_ref.call("get_wind_dir_deg")) if _atc_ref.has_method("get_wind_dir_deg") else 65
-		var w_kt := int(_atc_ref.call("get_wind_knots")) if _atc_ref.has_method("get_wind_knots") else 9
-		metar_wind_str = "GIÓ %03d/%02dKT" % [w_dir, w_kt]
+		metar_wind_str = "GIÓ %03d°/%02d KM/H" % [_get_atc_wind_dir(), _get_atc_wind_kmh()]
 		var rwy_busy := bool(_atc_ref.call("is_runway_busy")) if _atc_ref.has_method("is_runway_busy") else false
 		var locked_v: Variant = _atc_ref.get("runway_locked_by")
 		var locked_by := str(locked_v) if locked_v != null else ""

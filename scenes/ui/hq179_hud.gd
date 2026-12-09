@@ -4,7 +4,7 @@ class_name HQ179HUD
 ## Flagship Guided-Missile Frigate HQ-179 Dinh Tien Hoang (Project 22350) Naval Glass HUD
 ## Strict iOS Metal 30 FPS & Safe-Area 1.30x Guardrails:
 ## - Guaranteed 0px overlap on iPhone 844x390 & 812x375 at 1.0x, 1.15x, and 1.30x HUD scale.
-## - Top compact telemetry pill (HQ-179, Speed KT, HDG, EOT CODAG, DO SAU + color-coded UKC, active weapon).
+## - Top compact telemetry pill (HQ-179, Speed KM/H, HDG, EOT CODAG, DO SAU + color-coded UKC, active weapon).
 ## - Left EOTThrottleSlider + compact ops stack (Chay GPS, Neo Cang, Goc nhin, Cam Ten Lua toggle).
 ## - Bottom-Right RudderHelmControl (live rudder, heel & TRUOT drift angle).
 ## - Bottom-Center 7-Weapon Action Dock (130mm, Oniks, Kalibr, 9M96E2, 9M96D, CIWS, Ngu loi) with live ammo badges.
@@ -305,7 +305,7 @@ func _build_ui() -> void:
 	pill_vb.add_child(_lbl_title)
 
 	_lbl_nav = Label.new()
-	_lbl_nav.text = "0.0 KT · HDG 180° · STOP · Lái Tay"
+	_lbl_nav.text = "0.0 KM/H · HDG 180° · STOP · Lái Tay"
 	_lbl_nav.add_theme_font_size_override("font_size", 11)
 	_lbl_nav.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0))
 	_lbl_nav.clip_text = true
@@ -565,7 +565,7 @@ func refresh_layout() -> void:
 			sb.content_margin_right = btn_pad_h
 
 	# 1. Top-Left Telemetry Pill (strictly clamped to pill_w so HeadingTape always fits cleanly in top gap!)
-	var pill_w: float = 148.0 if _is_ultra_narrow else (196.0 if _is_compact_w else (252.0 if is_mid_w else 292.0))
+	var pill_w: float = 160.0 if _is_ultra_narrow else (208.0 if _is_compact_w else (262.0 if is_mid_w else 304.0))
 	var pill_h: float = 46.0 if _is_ultra_short else 62.0
 	_cached_pill_w = pill_w
 	_cached_pill_h = pill_h
@@ -930,7 +930,7 @@ func update_telemetry(tel: Dictionary) -> void:
 	if tel.is_empty():
 		return
 
-	var kts: float = float(tel.get("speed_kts", 0.0))
+	var kmh: float = float(tel.get("speed_kmh", absf(float(tel.get("speed_mps", 0.0))) * GameState.MPS_TO_KMH))
 	var hdg: float = float(tel.get("heading_deg", 180.0))
 	var eot_n: float = float(tel.get("eot_norm", 0.0))
 	var eot_lbl: String = String(tel.get("eot_label", "STOP"))
@@ -988,10 +988,10 @@ func update_telemetry(tel: Dictionary) -> void:
 
 	# 1. Top Telemetry Pill
 	if _is_compact_w:
-		_lbl_nav.text = "HQ-179 · %.1fKT · %03d° · %s" % [kts, int(roundf(hdg)) % 360, eot_lbl]
+		_lbl_nav.text = "HQ-179 · %.0f KM/H · %03d° · %s" % [kmh, int(roundf(hdg)) % 360, eot_lbl]
 		_lbl_depth_ukc.text = "SÂU %.0fm · UKC %.1fm · %s" % [depth_m, ukc_m, _weapon_short_name(active_w)]
 	else:
-		_lbl_nav.text = "%.1f KT · HDG %03d° · %s · %s" % [kts, int(roundf(hdg)) % 360, eot_lbl, ap_lbl]
+		_lbl_nav.text = "%.1f KM/H · HDG %03d° · %s · %s" % [kmh, int(roundf(hdg)) % 360, eot_lbl, ap_lbl]
 		_lbl_depth_ukc.text = "ĐỘ SÂU %.1fm · UKC %.1fm · Vũ khí: %s" % [depth_m, ukc_m, _weapon_short_name(active_w)]
 
 	var ukc_tier: int = 0 if ukc_m >= 4.0 else (1 if ukc_m >= 1.5 else 2)

@@ -649,8 +649,8 @@ func _handle_atc_airspace_console() -> Dictionary:
 	var mode_short := "DÂN SỰ - QS"
 	var mode_label := "Dân Sự - Quân Sự"
 	var rwy_status := "TRỐNG · THÔNG THOÁNG"
-	var w_dir := 65
-	var w_kt := 9
+	var w_dir := _get_atc_wind_dir()
+	var w_kmh := _get_atc_wind_kmh()
 
 	if _atc_ref != null and is_instance_valid(_atc_ref):
 		if _atc_ref.has_method("toggle_civil_military_mode"):
@@ -660,14 +660,14 @@ func _handle_atc_airspace_console() -> Dictionary:
 			mode_label = str(_atc_ref.call("get_airspace_mode_label_vi"))
 		rwy_status = _get_atc_rwy_status()
 		w_dir = _get_atc_wind_dir()
-		w_kt = _get_atc_wind_kt()
+		w_kmh = _get_atc_wind_kmh()
 
 	_play_radar_chime()
 	_refresh_live_c4isr_screens()
 
 	var toast := ""
 	if mode_short == "HOÃN BÃO":
-		toast = "[HIỆP ĐỒNG ATC 09/27] Không phận đang TẠM HOÃN DO BÃO (gió %03d/%02dkt)! Đã lưu chế độ chờ sau bão -> ĐB 09/27: %s." % [w_dir, w_kt, rwy_status]
+		toast = "[HIỆP ĐỒNG ATC 09/27] Không phận đang TẠM HOÃN DO BÃO (gió %03d°/%02d km/h)! Đã lưu chế độ chờ sau bão -> ĐB 09/27: %s." % [w_dir, w_kmh, rwy_status]
 	elif mode_short == "PHONG TỎA QS":
 		toast = "[HIỆP ĐỒNG ATC 09/27] Đã chuyển không phận -> PHONG TỎA QUÂN SỰ (%s)! Ưu tiên tuyệt đối C-295 AEW&C, tiêm kích/trinh sát & phòng không S-400 (ĐB 09/27: %s)." % [mode_label, rwy_status]
 	else:
@@ -724,7 +724,7 @@ func _get_aewc_telemetry() -> Dictionary:
 		"callsign": "C-295 AEW&C 8904",
 		"pos": Vector3(142.0, 2.585, -296.0),
 		"alt_m": 0.0,
-		"knots": 0.0,
+		"speed_kmh": 0.0,
 		"on_station": false,
 		"datalink_status": "STANDBY",
 		"scan_radius_m": 4500.0,
@@ -795,13 +795,21 @@ func _get_atc_rwy_status() -> String:
 func _get_atc_wind_dir() -> int:
 	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_dir_deg"):
 		return int(_atc_ref.call("get_wind_dir_deg"))
-	return 65
+	if _game_state != null:
+		var wd_v: Variant = _game_state.get("wind_from_deg")
+		if wd_v is float or wd_v is int:
+			return int(roundf(fposmod(float(wd_v), 360.0)))
+	return 45
 
 
-func _get_atc_wind_kt() -> int:
-	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_knots"):
-		return int(_atc_ref.call("get_wind_knots"))
-	return 9
+func _get_atc_wind_kmh() -> int:
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_kmh"):
+		return maxi(0, roundi(float(_atc_ref.call("get_wind_kmh"))))
+	if _game_state != null:
+		var wk_v: Variant = _game_state.get("wind_speed_kmh")
+		if wk_v is float or wk_v is int:
+			return maxi(0, roundi(float(wk_v)))
+	return 24
 
 
 func _get_atc_qnh() -> int:
@@ -1842,7 +1850,7 @@ func _refresh_live_c4isr_screens() -> void:
 	var mode_short := _get_atc_mode_short()
 	var rwy_status := _get_atc_rwy_status()
 	var w_dir := _get_atc_wind_dir()
-	var w_kt := _get_atc_wind_kt()
+	var w_kmh := _get_atc_wind_kmh()
 	var qnh := _get_atc_qnh()
 
 	# ------------------------------------------------------------------
@@ -1852,7 +1860,18 @@ func _refresh_live_c4isr_screens() -> void:
 
 	var aewc_on_st := bool(aewc.get("on_station", false))
 	var aewc_alt := roundi(float(aewc.get("alt_m", 0.0)))
-	var aewc_kts := roundi(float(aewc.get("knots", 0.0)))
+	var aewc_kmh := 0
+	if aewc.has("speed_kmh"):
+		aewc_kmh = roundi(float(aewc.get("speed_kmh", 0.0)))
+	elif _aewc_ref != null and is_instance_valid(_aewc_ref) and _aewc_ref.has_method("get_airspeed_kmh"):
+		aewc_kmh = roundi(float(_aewc_ref.call("get_airspeed_kmh")))
+	elif _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_fleet_count") and _atc_ref.has_method("get_fleet_record_at"):
+		var fcnt := int(_atc_ref.call("get_fleet_count"))
+		for fi_w: int in range(fcnt):
+			var f_rec_v: Variant = _atc_ref.call("get_fleet_record_at", fi_w)
+			if f_rec_v is Dictionary and str((f_rec_v as Dictionary).get("id", "")) == "c295_aewc":
+				aewc_kmh = roundi(float((f_rec_v as Dictionary).get("speed_kmh", 0.0)))
+				break
 	var aewc_scan := roundi(float(aewc.get("scan_radius_m", 4500.0)))
 	var aewc_sweep := float(aewc.get("sweep_deg", 0.0))
 	var aewc_phase := str(aewc.get("phase_vi", "Trực chiến Nhà vòm S2"))
@@ -1868,7 +1887,7 @@ func _refresh_live_c4isr_screens() -> void:
 	# AEW&C Live Telemetry text block (left side)
 	_draw_text_5x7(_img_left, "C-295 AEW&C 8904 · " + aewc_link, 14, 46, 1, Color(0.44, 0.96, 1.0, 1.0))
 	_draw_text_5x7(_img_left, "PHA: " + aewc_phase.left(34), 14, 66, 1, Color(0.92, 0.96, 1.0, 1.0))
-	_draw_text_5x7(_img_left, "ĐỘ CAO: %dM / 260M | TỐC ĐỘ: %d KT" % [aewc_alt, aewc_kts], 14, 86, 1, Color(0.76, 0.96, 0.88, 1.0))
+	_draw_text_5x7(_img_left, "ĐỘ CAO: %dM / 260M | TỐC ĐỘ: %d KM/H" % [aewc_alt, aewc_kmh], 14, 86, 1, Color(0.76, 0.96, 0.88, 1.0))
 	_draw_text_5x7(_img_left, "QUỸ ĐẠO: R=1450M | QUÉT: %dM" % aewc_scan, 14, 106, 1, Color(0.68, 0.92, 1.0, 1.0))
 
 	# Signal strength segmented bar (live oscillation around 96% active / 78% climb / 42% ground standby)
@@ -2089,7 +2108,7 @@ func _refresh_live_c4isr_screens() -> void:
 	_draw_text_5x7_centered(_img_center, "AEW&C 4.5KM LIVE" if aewc_on_st else "RADAR ĐẢO 2.25KM", 433, 49, 1, Color(0.46, 1.0, 0.84, 1.0) if aewc_on_st else Color(0.62, 0.92, 1.0, 1.0))
 
 	# Footer bar
-	var cop_bar := "TRƯỜNG SA | GIÓ %03d/%02dKT | SÓNG %.1fM | %s" % [w_dir, w_kt, wave_m, weather_vi.left(12)]
+	var cop_bar := "TRƯỜNG SA | GIÓ %03d°/%02d KM/H | SÓNG %.1fM | %s" % [w_dir, w_kmh, wave_m, weather_vi.left(12)]
 	_draw_text_5x7(_img_center, cop_bar, 12, SCREEN_H - 17, 1, Color(0.72, 0.96, 0.86, 1.0))
 	_tex_center.update(_img_center)
 
@@ -2122,7 +2141,7 @@ func _refresh_live_c4isr_screens() -> void:
 	_draw_text_5x7_centered(_img_right, mode_short, 431, 156, 1, m_fg)
 
 	_draw_text_5x7(_img_right, "ĐB 09/27: " + rwy_status.left(34), 14, 174, 1, Color(0.90, 0.96, 1.0, 1.0))
-	_draw_text_5x7(_img_right, "GIÓ %03d/%02dKT | QNH %d HPA | %s" % [w_dir, w_kt, qnh, clock_str], 14, 192, 1, Color(0.68, 0.90, 1.0, 1.0))
+	_draw_text_5x7(_img_right, "GIÓ %03d°/%02d KM/H | QNH %d HPA | %s" % [w_dir, w_kmh, qnh, clock_str], 14, 192, 1, Color(0.68, 0.90, 1.0, 1.0))
 
 	# HQ Command Relay Telemetry & Live Equalizer (real PKT-XXXX from AirspaceC4ISRNetwork!)
 	var has_pkt := not _last_packet_id.is_empty()

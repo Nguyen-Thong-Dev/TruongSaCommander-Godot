@@ -42,9 +42,9 @@ const RWY_S2_TURNOFF := Vector3(142.0, 2.60, -326.0)
 const STATION_CENTER := Vector3(0.0, 260.0, -200.0)
 const STATION_ALT_Y: float = 260.0
 const STATION_RADIUS_M: float = 1450.0
-const STATION_SPEED_MPS: float = 82.0  # ~159 kt steady AEW&C endurance patrol speed
-const CLIMB_SPEED_MPS: float = 60.0    # ~117 kt climb speed (R_min = 865m -> clean tangent orbit entry!)
-const HOLD_SPEED_MPS: float = 40.5     # ~79 kt flaps-15 holding speed matching R=420m @ 21.7 deg bank
+const STATION_SPEED_MPS: float = 82.0  # ~295 km/h steady AEW&C endurance patrol speed
+const CLIMB_SPEED_MPS: float = 60.0    # ~216 km/h climb speed (R_min = 865m -> clean tangent orbit entry!)
+const HOLD_SPEED_MPS: float = 40.5     # ~146 km/h flaps-15 holding speed matching R=420m @ 21.7 deg bank
 const TAKEOFF_VR_MPS: float = 41.0
 const TAKEOFF_SPOOL_SEC: float = 2.2
 const MAX_CLIMB_RATE_MPS: float = 7.8
@@ -132,6 +132,7 @@ var _has_landing_clearance: bool = false
 var _waiting_atc: bool = false
 var _holding_for_landing: bool = false
 var _clearance_retry_t: float = 0.0
+var _queue_hb_t: float = 0.0
 var _telem_accum: float = 0.0
 var _touchdown_pitch_rad: float = 0.0
 var _rwy_turn_stage: int = 0
@@ -146,6 +147,7 @@ var _telem_dict: Dictionary = {
 	"callsign": CALLSIGN,
 	"pos": STAND2_POS,
 	"alt_m": 0.0,
+	"speed_kmh": 0.0,
 	"knots": 0.0,
 	"on_station": false,
 	"datalink_status": "STANDBY",
@@ -207,6 +209,7 @@ func set_world_refs(atc: AirfieldATCController, expansion: AirfieldExpansionBuil
 			"phase_vi": get_flight_phase(),
 			"pos": get_aircraft_world_pos(),
 			"alt_m": maxf(get_aircraft_world_pos().y - RWY_Y, 0.0),
+			"speed_kmh": get_airspeed_kmh(),
 			"knots": get_airspeed_knots(),
 			"node_ref": self,
 		})
@@ -298,6 +301,7 @@ func reset_for_new_game() -> void:
 	_waiting_atc = false
 	_holding_for_landing = false
 	_clearance_retry_t = 0.0
+	_queue_hb_t = 0.0
 	_telem_accum = 0.0
 	_last_shift1_day = -1
 	_last_shift2_day = -1
@@ -337,9 +341,16 @@ func get_aircraft_world_pos() -> Vector3:
 	return _aircraft_root.global_position if _aircraft_root != null else global_position
 
 
+func _is_held_by_commander() -> bool:
+	return _atc != null and is_instance_valid(_atc) and _atc.is_aircraft_held(CALLSIGN)
+
+
 func get_flight_phase() -> String:
+	var held_cmd := _is_held_by_commander()
 	match _phase:
 		Phase.PARKED_STAND2:
+			if held_cmd:
+				return "Chờ lệnh Thủ trưởng (HOLD)"
 			if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
 				return "Chờ hết bão (Nhà vòm S2)"
 			return "Trực chiến Nhà vòm S2"
@@ -349,7 +360,7 @@ func get_flight_phase() -> String:
 			return "Lăn khỏi Nhà vòm S2"
 		Phase.HOLD_SHORT:
 			if _waiting_atc or not _has_takeoff_clearance:
-				return "Chờ huấn lệnh ATC ĐB 09"
+				return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Chờ huấn lệnh ATC ĐB 09"
 			return "Lăn ngược ĐB 09 chuẩn bị cất cánh" if _sub_stage < 2 else "Tăng lực cất cánh ĐB 09"
 		Phase.TAKEOFF_ROLL:
 			return "Chạy đà cất cánh ĐB 09"
@@ -359,7 +370,7 @@ func get_flight_phase() -> String:
 			return "Trực cảnh báo sớm 360 (260m - LINK-T)"
 		Phase.DESCEND_APPROACH:
 			if _holding_for_landing:
-				return "Bay chờ huấn lệnh hạ cánh 09"
+				return "Chờ lệnh Thủ trưởng (HOLD)" if held_cmd else "Bay chờ huấn lệnh hạ cánh 09"
 			if _sub_stage >= 2:
 				return "Tiếp cận hạ cánh ĐB 09 (PAPI)"
 			return "Giảm độ cao tiếp cận ĐB 09"
@@ -370,8 +381,12 @@ func get_flight_phase() -> String:
 	return "AEW&C 8904"
 
 
+func get_airspeed_kmh() -> float:
+	return _speed * GameState.MPS_TO_KMH
+
+
 func get_airspeed_knots() -> float:
-	return _speed * 1.94384
+	return get_airspeed_kmh() / 1.852
 
 
 func is_airborne() -> bool:
@@ -393,6 +408,7 @@ func get_aewc_telemetry() -> Dictionary:
 	_telem_dict["callsign"] = CALLSIGN
 	_telem_dict["pos"] = pos
 	_telem_dict["alt_m"] = maxf(pos.y - RWY_Y, 0.0)
+	_telem_dict["speed_kmh"] = get_airspeed_kmh()
 	_telem_dict["knots"] = get_airspeed_knots()
 	_telem_dict["on_station"] = on_st
 	_telem_dict["datalink_status"] = "LINK-T ACTIVE" if on_st else "STANDBY"
@@ -490,6 +506,8 @@ func _check_automatic_duty_shifts() -> void:
 		return
 	if _atc != null and _atc.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
 		return
+	if _is_held_by_commander():
+		return
 	var tod: float = float(_game_state.get("time_of_day"))
 	var day: int = int(_game_state.get("day_count"))
 	# Morning AEW&C duty shift: 08:00 - 11:00
@@ -520,6 +538,7 @@ func _start_scramble_sequence(is_manual: bool, emit_radio: bool = true) -> void:
 	_waiting_atc = false
 	_holding_for_landing = false
 	_clearance_retry_t = 0.0
+	_queue_hb_t = 0.0
 	_set_phase(Phase.SPOOL_UP_SCRAMBLE)
 	if not emit_radio:
 		return
@@ -533,6 +552,7 @@ func _begin_return_to_base(is_manual: bool, emit_radio: bool = true) -> void:
 	_has_landing_clearance = false
 	_holding_for_landing = false
 	_clearance_retry_t = 0.0
+	_queue_hb_t = 0.0
 	_set_phase(Phase.DESCEND_APPROACH)
 	if not emit_radio:
 		return
@@ -574,6 +594,7 @@ func _set_phase(next_phase: Phase) -> void:
 	if next_phase == Phase.HOLD_SHORT:
 		_rwy_turn_stage = 0
 		_rwy_turn_phi = 0.0
+		_queue_hb_t = 0.0
 	elif next_phase == Phase.LANDING_ROLLOUT:
 		_touchdown_pitch_rad = maxf(_cur_pitch, deg_to_rad(5.5))
 
@@ -610,12 +631,12 @@ func _push_atc_telemetry() -> void:
 		stand = "STAND-2" if not _has_takeoff_clearance else "RWY-09"
 	elif _phase == Phase.TAKEOFF_ROLL or _phase == Phase.LANDING_ROLLOUT or _phase == Phase.TAXI_IN_STAND2:
 		stand = "RWY-09" if pos.z < -301.5 else "STAND-2"
-	_atc.update_aircraft_status(AIRCRAFT_ID, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots())
+	_atc.update_aircraft_status(AIRCRAFT_ID, get_flight_phase(), stand, pos, alt_m, get_airspeed_knots(), get_airspeed_kmh())
 	# Periodically refresh active runway lock while genuinely progressing on/approaching RWY 09
 	if (_has_takeoff_clearance or _has_landing_clearance) and not _waiting_atc:
 		var progressing := (
 			_phase == Phase.TAKEOFF_ROLL
-			or (_phase == Phase.DESCEND_APPROACH and _sub_stage == 2)
+			or (_phase == Phase.DESCEND_APPROACH and (_sub_stage == 2 or (_sub_stage == 0 and _has_landing_clearance)))
 			or _phase == Phase.LANDING_ROLLOUT
 			or (_phase == Phase.HOLD_SHORT and _sub_stage == 1 and _speed > 0.35)
 			or (_phase == Phase.HOLD_SHORT and _sub_stage == 2 and _phase_t < LINEUP_SPOOL_SEC + 2.0)
@@ -706,18 +727,33 @@ func _tick_hold_short(dt: float) -> void:
 			return
 
 		if not _has_takeoff_clearance:
+			if _atc.has_method("register_waiting_queue"):
+				_queue_hb_t -= dt
+				if _queue_hb_t <= 0.0:
+					_queue_hb_t = 2.0
+					_atc.call("register_waiting_queue", CALLSIGN, "runway", "takeoff", 1)
+			if _is_held_by_commander():
+				var was_waiting_h := _waiting_atc
+				_waiting_atc = true
+				if not was_waiting_h:
+					flight_phase_changed.emit(get_flight_phase())
+				return
 			_clearance_retry_t -= dt
 			if _clearance_retry_t <= 0.0:
 				_clearance_retry_t = 1.0
 				if _atc.request_takeoff_clearance(CALLSIGN):
 					_has_takeoff_clearance = true
 					_waiting_atc = false
+					_queue_hb_t = 0.0
 					_sub_stage = 1
 					_wp_idx = 0
 					_push_atc_telemetry()
 					flight_phase_changed.emit(get_flight_phase())
 				else:
+					var was_waiting := _waiting_atc
 					_waiting_atc = true
+					if not was_waiting:
+						flight_phase_changed.emit(get_flight_phase())
 		else:
 			_waiting_atc = false
 			_sub_stage = 1
@@ -968,13 +1004,25 @@ func _tick_descend_approach(dt: float) -> void:
 		pos.y = clampf(pos.y + vy_act_h * dt, HOLD_ORBIT_ALT_Y - 25.0, STATION_ALT_Y + 8.0)
 		_aircraft_root.position = pos
 
-		# When on West/North-West side of hold and runway is free, leave hold to descend down to Final entry (-1700, 102, -326)
+		# Non-locking 2.0s waiting queue heartbeat so AEW&C stays stably visible in ATC queue & keeps FIFO turn
+		if _atc != null and not _has_landing_clearance and _atc.has_method("register_waiting_queue"):
+			_queue_hb_t -= dt
+			if _queue_hb_t <= 0.0:
+				_queue_hb_t = 2.0
+				_atc.call("register_waiting_queue", CALLSIGN, "runway", "landing", 1)
+
+		_clearance_retry_t -= dt
+		if _is_held_by_commander():
+			return
+
+		# When on West/North-West side of hold, leave hold ONLY when ATC actually grants landing clearance!
 		if pos.x <= -1740.0 and pos.z <= -580.0:
-			_clearance_retry_t -= dt
 			if _clearance_retry_t <= 0.0:
 				_clearance_retry_t = 1.0
-				if _atc == null or not _atc.is_runway_busy():
+				if _atc == null or _atc.request_landing_clearance(CALLSIGN):
+					_has_landing_clearance = true
 					_holding_for_landing = false
+					_queue_hb_t = 0.0
 					_sub_stage = 0
 					_wp_idx = 1
 					flight_phase_changed.emit(get_flight_phase())
@@ -1044,16 +1092,20 @@ func _request_aewc_landing_clearance() -> void:
 			_atc.set_aircraft_landing_state(AIRCRAFT_ID, true, false)
 		flight_phase_changed.emit(get_flight_phase())
 		return
-	if _atc.request_landing_clearance(CALLSIGN):
+	if not _is_held_by_commander() and _atc.request_landing_clearance(CALLSIGN):
 		_has_landing_clearance = true
 		_holding_for_landing = false
+		_queue_hb_t = 0.0
 		_sub_stage = 2
 		_atc.set_aircraft_landing_state(AIRCRAFT_ID, true, false)
 		flight_phase_changed.emit(get_flight_phase())
 	else:
+		if _is_held_by_commander() and _atc.has_method("register_waiting_queue"):
+			_atc.call("register_waiting_queue", CALLSIGN, "runway", "landing", 1)
 		_holding_for_landing = true
 		_sub_stage = 1
 		_clearance_retry_t = 0.0
+		_queue_hb_t = 2.0
 		var p := _aircraft_root.position
 		_hold_orbit_angle = atan2(-(p.z - HOLD_ORBIT_CENTER.z), p.x - HOLD_ORBIT_CENTER.x)
 		flight_phase_changed.emit(get_flight_phase())

@@ -10,18 +10,19 @@ class_name C295ModelBuilder
 ##   (AEW&C Rotodome top = 7.53m at 1.0x -> 6.63m at 0.88x, clearing Stand 2 Alert Shelter 11.9m crown).
 ##
 ## Strict Metal iOS 60 FPS Guardrails:
-## - Strictly 6 visible daytime 3D Draw Calls per aircraft (5 DC in flight when GearRoot retracts):
+## - Strictly 7 visible daytime 3D Draw Calls per aircraft (6 DC in flight when GearRoot retracts):
 ##     1) AirframeMesh (1 DC: lofted fuselage, high wings, winglets, PW127G nacelles, T-tail,
 ##        VPAF tactical blue-grey/silver-grey livery, Vietnam Air Force roundels, crisp 8901/8904 numbers,
-##        dark cockpit windshield & portholes, plus variant cargo bay or rotodome pylons/SATCOM/ESM pods)
-##     2) PropLeftMesh (1 DC: 6-blade swept scimitar composite prop + spinner + yellow safety tips)
-##     3) PropRightMesh (1 DC: 6-blade swept scimitar composite prop + spinner + yellow safety tips)
-##     4) GearMesh (1 DC on ground, 0 DC in flight: twin nose + twin-tandem main gear tires at Y = 0.0)
-##     5) RearRampMesh (transport_8901) OR RotodomeMesh (aewc_8904) (1 DC animated pivot)
-##     6) AviationLightsMesh (1 DC: port red, starboard green, white strobes, red beacons via 4x1 palette)
+##        cockpit interior + 2 static seated VPAF pilots + portholes, plus variant cargo bay or rotodome pylons/SATCOM/ESM pods)
+##     2) CockpitGlassMesh (1 DC: semi-transparent nose & side cockpit glazing stations 4->6, statically cached)
+##     3) PropLeftMesh (1 DC: 6-blade swept scimitar composite prop + spinner + yellow safety tips)
+##     4) PropRightMesh (1 DC: 6-blade swept scimitar composite prop + spinner + yellow safety tips)
+##     5) GearMesh (1 DC on ground, 0 DC in flight: twin nose + twin-tandem main gear tires at Y = 0.0)
+##     6) RearRampMesh (transport_8901) OR RotodomeMesh (aewc_8904) (1 DC animated pivot)
+##     7) AviationLightsMesh (1 DC: port red, starboard green, white strobes, red beacons via 4x1 palette)
 ##   + LandingBeamCone (hidden daytime = 0 DC daytime / +1 DC night/storm, additive shader, 0 SpotLight).
 ## - cast_shadow = SHADOW_CASTING_SETTING_OFF on ALL meshes; 0 dynamic lights; 0 external .glb files.
-## - Static cached ArrayMesh / Material resources per variant_id (RefCounted only -> 0 ObjectDB leaks).
+## - Static cached ArrayMesh / Material resources per variant_id (RefCounted only, cleaned in clear_caches() -> 0 ObjectDB leaks).
 
 const VARIANT_TRANSPORT := "transport_8901"
 const VARIANT_AEWC := "aewc_8904"
@@ -36,15 +37,30 @@ const ROTODOME_PIVOT_POS := Vector3(0.0, 6.95, 0.60)
 const COCKPIT_CAM_LOCAL := Vector3(0.0, 3.48, -10.35)
 const TAIL_CAM_LOCAL := Vector3(0.0, 10.60, 25.50)
 
-# Static RefCounted caches (zero GPU readback, zero ObjectDB leaks)
+# Static RefCounted caches (zero GPU readback, cleaned in clear_caches() -> 0 ObjectDB leaks)
 static var _variant_mesh_cache: Dictionary = {}  # variant_id -> {airframe, gear, lights, animated}
 static var _cached_prop_mesh: ArrayMesh = null
+static var _cached_cockpit_glass_mesh: ArrayMesh = null
 static var _cached_airframe_mat: StandardMaterial3D = null
+static var _cached_cockpit_glass_mat: StandardMaterial3D = null
 static var _cached_prop_mat: StandardMaterial3D = null
 static var _cached_gear_mat: StandardMaterial3D = null
 static var _cached_nav_palette_tex: ImageTexture = null
 static var _cached_beam_mesh: CylinderMesh = null
 static var _cached_beam_mat: ShaderMaterial = null
+
+
+static func clear_caches() -> void:
+	_variant_mesh_cache.clear()
+	_cached_prop_mesh = null
+	_cached_cockpit_glass_mesh = null
+	_cached_airframe_mat = null
+	_cached_cockpit_glass_mat = null
+	_cached_prop_mat = null
+	_cached_gear_mat = null
+	_cached_nav_palette_tex = null
+	_cached_beam_mesh = null
+	_cached_beam_mat = null
 
 
 # ==============================================================================
@@ -68,7 +84,7 @@ static func build_c295(
 	if parent != null:
 		parent.add_child(root)
 
-	# 1. Main Airframe (1 DC)
+	# 1. Main Airframe + Cockpit Interior + 2 Static VPAF Pilots (1 DC)
 	var airframe_mi := MeshInstance3D.new()
 	airframe_mi.name = "AirframeMesh"
 	airframe_mi.mesh = meshes["airframe"] as ArrayMesh
@@ -78,6 +94,17 @@ static func build_c295(
 	airframe_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	airframe_mi.set_meta("no_batch", true)
 	root.add_child(airframe_mi)
+
+	# 2. Semi-Transparent Nose & Side Cockpit Glazing (stations 4->6, +1 DC per aircraft, statically cached)
+	var cockpit_glass_mi := MeshInstance3D.new()
+	cockpit_glass_mi.name = "CockpitGlassMesh"
+	cockpit_glass_mi.mesh = _cached_cockpit_glass_mesh
+	cockpit_glass_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cockpit_glass_mi.visibility_range_end = 780.0
+	cockpit_glass_mi.visibility_range_end_margin = 60.0
+	cockpit_glass_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	cockpit_glass_mi.set_meta("no_batch", true)
+	root.add_child(cockpit_glass_mi)
 
 	# 2. Port 6-Blade Scimitar Propeller (1 DC)
 	var prop_left := Node3D.new()
@@ -239,6 +266,23 @@ static func _get_airframe_mat() -> StandardMaterial3D:
 	return m
 
 
+static func _get_cockpit_glass_mat() -> StandardMaterial3D:
+	if _cached_cockpit_glass_mat != null:
+		return _cached_cockpit_glass_mat
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = false
+	m.albedo_color = Color(0.18, 0.34, 0.44, 0.32)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.roughness = 0.10
+	m.metallic = 0.14
+	m.metallic_specular = 0.50
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.render_priority = 1
+	_cached_cockpit_glass_mat = m
+	return m
+
+
 static func _get_prop_mat() -> StandardMaterial3D:
 	if _cached_prop_mat != null:
 		return _cached_prop_mat
@@ -367,7 +411,13 @@ static func _get_or_build_variant_meshes(vid: String) -> Dictionary:
 	var st_air := SurfaceTool.new()
 	st_air.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	_build_fuselage_and_cockpit(st_air, pal, is_aewc)
+	var st_glass: SurfaceTool = null
+	if _cached_cockpit_glass_mesh == null:
+		st_glass = SurfaceTool.new()
+		st_glass.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	_build_fuselage_and_cockpit(st_air, st_glass, pal, is_aewc)
+	_build_cockpit_interior_and_pilots(st_air, pal)
 	_build_sponsons_and_wingbox(st_air, pal)
 	_build_high_wings_and_winglets(st_air, pal, is_aewc)
 	_build_pw127g_nacelles(st_air, pal)
@@ -382,6 +432,12 @@ static func _get_or_build_variant_meshes(vid: String) -> Dictionary:
 	var airframe_mesh := st_air.commit()
 	if airframe_mesh != null and airframe_mesh.get_surface_count() > 0:
 		airframe_mesh.surface_set_material(0, _get_airframe_mat())
+
+	if st_glass != null:
+		var glass_mesh := st_glass.commit()
+		if glass_mesh != null and glass_mesh.get_surface_count() > 0:
+			glass_mesh.surface_set_material(0, _get_cockpit_glass_mat())
+		_cached_cockpit_glass_mesh = glass_mesh
 
 	# Landing gear cached mesh (resting cleanly at Y = 0.0)
 	var st_gear := SurfaceTool.new()
@@ -449,7 +505,7 @@ static func _get_fuselage_stations() -> Array[Array]:
 	]
 
 
-static func _build_fuselage_and_cockpit(st: SurfaceTool, pal: Dictionary, is_aewc: bool) -> void:
+static func _build_fuselage_and_cockpit(st: SurfaceTool, st_glass: SurfaceTool, pal: Dictionary, is_aewc: bool) -> void:
 	var stations := _get_fuselage_stations()
 	var n_st := stations.size()
 	var rings: Array[Array] = []
@@ -527,8 +583,26 @@ static func _build_fuselage_and_cockpit(st: SurfaceTool, pal: Dictionary, is_aew
 
 			var mid := (p00 + p01 + p11 + p10) * 0.25
 			var out_hint := (mid - seg_ctr).normalized()
-			var col := _sample_fuselage_color(si, k, mid, pal)
-			_st_quad_smooth_outward(st, p00, n00, p01, n01, p11, n11, p10, n10, col, out_hint)
+
+			# Route nose & side cockpit windshield faces (stations 4->6) into CockpitGlassMesh (+1 DC)!
+			var is_cockpit_glass := (
+				(si == 4 and (k <= 5 or k >= 18))
+				or (si == 5 and ((k >= 3 and k <= 5) or (k >= 18 and k <= 20)))
+			)
+			if is_cockpit_glass:
+				if st_glass != null:
+					_st_quad_smooth_outward(st_glass, p00, n00, p01, n01, p11, n11, p10, n10, Color.WHITE, out_hint)
+			else:
+				var col := _sample_fuselage_color(si, k, mid, pal)
+				_st_quad_smooth_outward(st, p00, n00, p01, n01, p11, n11, p10, n10, col, out_hint)
+				# Add inward dark charcoal cockpit lining on stations 4->6 so transparent glazing sees zero backface holes!
+				if si == 4 or si == 5:
+					var inset := 0.045
+					var ip00 := p00 - n00 * inset
+					var ip01 := p01 - n01 * inset
+					var ip11 := p11 - n11 * inset
+					var ip10 := p10 - n10 * inset
+					_st_quad_smooth_outward(st, ip00, -n00, ip10, -n10, ip11, -n11, ip01, -n01, c_mullion, -out_hint)
 
 	# Close rounded weather radar nose cone tip
 	var nose_tip := Vector3(0.0, 2.35, -12.20)
@@ -573,6 +647,106 @@ static func _build_fuselage_and_cockpit(st: SurfaceTool, pal: Dictionary, is_aew
 			0.025,
 			c_mullion
 		)
+
+
+# ==============================================================================
+# 1B. COCKPIT INTERIOR, INSTRUMENT PANEL, 2 SEATS & 2 STATIC VPAF PILOTS (+0 DC)
+#     Pilots centered at z = -8.65, x = +-0.52, y = 3.25 (strictly behind COCKPIT_CAM_LOCAL z = -10.35!)
+# ==============================================================================
+
+static func _build_cockpit_interior_and_pilots(st: SurfaceTool, pal: Dictionary) -> void:
+	var c_int := Color(0.17, 0.20, 0.24)
+	var c_dark: Color = pal["antiglare"]
+	var c_seat := Color(0.22, 0.26, 0.31)
+	var c_metal: Color = pal["metal"]
+	var c_mfd_cyan := Color(0.20, 0.68, 0.78)
+	var c_mfd_green := Color(0.22, 0.74, 0.38)
+
+	# Cockpit floor deck (Y = 2.46, Z = -9.35..-7.82) & aft bulkhead sealing flight deck at Z = -7.84
+	_st_box(st, Vector3(0.0, 2.42, -8.58), Vector3(2.22, 0.08, 1.54), c_int)
+	_st_box(st, Vector3(0.0, 3.00, -7.84), Vector3(2.14, 1.12, 0.12), c_int)
+	_st_box(st, Vector3(0.0, 3.76, -7.84), Vector3(1.66, 0.48, 0.12), c_int)
+
+	# Forward instrument panel, angled glare shield, 4 glass-cockpit MFDs & center throttle pedestal
+	_st_box(st, Vector3(0.0, 2.74, -9.24), Vector3(1.74, 0.56, 0.42), c_dark)
+	_st_box(st, Vector3(0.0, 3.04, -9.20), Vector3(1.56, 0.06, 0.44), c_int, Vector3(0.10, 0.0, 0.0))
+	var mfd_xs: Array[float] = [-0.62, -0.24, 0.24, 0.62]
+	for mi in range(mfd_xs.size()):
+		var col := c_mfd_cyan if (mi == 0 or mi == 3) else c_mfd_green
+		_st_box(st, Vector3(mfd_xs[mi], 2.86, -9.02), Vector3(0.24, 0.18, 0.02), col, Vector3(-0.18, 0.0, 0.0))
+	# Center avionics & twin PW127G throttle quadrant pedestal
+	_st_box(st, Vector3(0.0, 2.72, -8.78), Vector3(0.30, 0.50, 0.76), c_dark)
+	for tx: float in [-0.055, 0.055]:
+		_st_cyl(st, Vector3(tx, 3.02, -8.90), 0.015, 0.015, 0.16, c_metal, 6, Vector3(0.24, 0.0, 0.0))
+		_st_box(st, Vector3(tx, 3.10, -8.88), Vector3(0.045, 0.032, 0.045), c_dark)
+
+	# 2 Pilot Seats, Twin Control Yokes & 2 Seated VPAF Pilots (x = +-0.52, y = 3.25, z = -8.65)
+	for sx: float in [-1.0, 1.0]:
+		var px := sx * 0.52
+		# Seat pedestal, cushioned seat pan, backrest & headrest
+		_st_box(st, Vector3(px, 2.62, -8.68), Vector3(0.40, 0.30, 0.42), c_dark)
+		_st_box(st, Vector3(px, 2.80, -8.70), Vector3(0.44, 0.10, 0.46), c_seat)
+		_st_box(st, Vector3(px, 3.18, -8.44), Vector3(0.42, 0.68, 0.10), c_seat, Vector3(-0.12, 0.0, 0.0))
+		_st_box(st, Vector3(px, 3.55, -8.38), Vector3(0.24, 0.18, 0.09), c_dark, Vector3(-0.08, 0.0, 0.0))
+		# Control yoke column & twin horn grips
+		_st_cyl(st, Vector3(px, 2.76, -9.00), 0.022, 0.020, 0.60, c_metal, 6, Vector3(-0.14, 0.0, 0.0))
+		_st_box(st, Vector3(px, 3.06, -8.97), Vector3(0.30, 0.045, 0.045), c_dark)
+		_st_box(st, Vector3(px - 0.13, 3.12, -8.97), Vector3(0.040, 0.13, 0.045), c_dark)
+		_st_box(st, Vector3(px + 0.13, 3.12, -8.97), Vector3(0.040, 0.13, 0.045), c_dark)
+		# Seated VPAF Pilot merged into AirframeMesh (+0 DC, strictly behind COCKPIT_CAM_LOCAL z = -10.35)
+		_st_add_seated_pilot(st, Vector3(px, 3.25, -8.65), sx)
+
+
+## Minimalist procedural seated VPAF C-295 pilot (24 vertex-colored boxes, +0 DC).
+## Centered around pilot_mid = ( +-0.52, 3.25, -8.65 ) with helmet top Y=3.64 < roof Y=3.78.
+static func _st_add_seated_pilot(st: SurfaceTool, pilot_mid: Vector3, side_sign: float) -> void:
+	var c_suit  := Color(0.24, 0.32, 0.23)  # Olive-green VPAF military flight suit
+	var c_vest  := Color(0.15, 0.18, 0.22)  # Flight harness straps
+	var c_board := Color(0.11, 0.17, 0.26)  # Shoulder boards
+	var c_gold  := Color(0.95, 0.80, 0.18)  # Gold rank stripes
+	var c_helm  := Color(0.92, 0.94, 0.96)  # White aviation flight helmet
+	var c_visor := Color(0.08, 0.11, 0.16)  # Dark smoked visor
+	var c_dark  := Color(0.13, 0.14, 0.16)  # Flight gloves, boots & boom mic
+
+	var px := pilot_mid.x
+	var sy := pilot_mid.y - 0.45  # Seat pan reference Y = 2.80
+	var sz := pilot_mid.z         # Z = -8.65
+
+	# 1. Pelvis, thighs, lower legs & flight boots resting on cockpit floor Y=2.46 (7 boxes)
+	_st_box(st, Vector3(px, sy + 0.10, sz - 0.04), Vector3(0.34, 0.12, 0.28), c_suit)
+	for lx: float in [-0.10, 0.10]:
+		_st_box(st, Vector3(px + lx, sy + 0.11, sz - 0.23), Vector3(0.12, 0.11, 0.32), c_suit)
+		_st_box(st, Vector3(px + lx, sy - 0.07, sz - 0.41), Vector3(0.10, 0.26, 0.10), c_suit, Vector3(0.22, 0.0, 0.0))
+		_st_box(st, Vector3(px + lx, sy - 0.21, sz - 0.47), Vector3(0.10, 0.07, 0.15), c_dark)
+
+	# 2. Reclined torso, harness straps, shoulder boards & gold rank stripes (7 boxes)
+	_st_box(st, Vector3(px, sy + 0.35, sz + 0.02), Vector3(0.35, 0.40, 0.20), c_suit, Vector3(-0.10, 0.0, 0.0))
+	for sx_h: float in [-0.10, 0.10]:
+		_st_box(st, Vector3(px + sx_h, sy + 0.37, sz - 0.08), Vector3(0.052, 0.32, 0.026), c_vest, Vector3(-0.10, 0.0, 0.0))
+	for sx_s: float in [-0.125, 0.125]:
+		_st_box(st, Vector3(px + sx_s, sy + 0.555, sz + 0.03), Vector3(0.105, 0.022, 0.054), c_board, Vector3(-0.08, 0.0, 0.0))
+		_st_box(st, Vector3(px + sx_s, sy + 0.568, sz + 0.03), Vector3(0.082, 0.011, 0.020), c_gold, Vector3(-0.08, 0.0, 0.0))
+
+	# 3. Arms reaching forward onto twin yoke grips & throttle levers + dark flight gloves (6 boxes)
+	var out_sh := Vector3(px + side_sign * 0.18, sy + 0.47, sz + 0.01)
+	var out_el := Vector3(px + side_sign * 0.20, sy + 0.30, sz - 0.16)
+	var out_hd := Vector3(px + side_sign * 0.13, sy + 0.32, sz - 0.32)
+	_st_beam(st, out_sh, out_el, 0.084, 0.084, c_suit)
+	_st_beam(st, out_el, out_hd, 0.070, 0.070, c_suit)
+	_st_box(st, out_hd, Vector3(0.064, 0.062, 0.076), c_dark)
+
+	var in_sh := Vector3(px - side_sign * 0.18, sy + 0.47, sz + 0.01)
+	var in_el := Vector3(px - side_sign * 0.19, sy + 0.30, sz - 0.16)
+	var in_hd := Vector3(px - side_sign * 0.13, sy + 0.32, sz - 0.32)
+	_st_beam(st, in_sh, in_el, 0.084, 0.084, c_suit)
+	_st_beam(st, in_el, in_hd, 0.070, 0.070, c_suit)
+	_st_box(st, in_hd, Vector3(0.064, 0.062, 0.076), c_dark)
+
+	# 4. Crisp white aviation helmet, crown dome, dark smoked visor & mic guard (4 boxes -> 24 total)
+	_st_box(st, Vector3(px, sy + 0.71, sz - 0.01), Vector3(0.20, 0.19, 0.21), c_helm)
+	_st_box(st, Vector3(px, sy + 0.815, sz - 0.01), Vector3(0.15, 0.040, 0.16), c_helm)
+	_st_box(st, Vector3(px, sy + 0.72, sz - 0.105), Vector3(0.18, 0.090, 0.062), c_visor)
+	_st_box(st, Vector3(px, sy + 0.635, sz - 0.105), Vector3(0.072, 0.052, 0.060), c_dark)
 
 
 static func _sample_fuselage_color(si: int, k: int, mid: Vector3, pal: Dictionary) -> Color:

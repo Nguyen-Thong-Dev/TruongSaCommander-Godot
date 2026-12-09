@@ -10,11 +10,17 @@ class_name DK1ResupplyHeli
 ##   supporting DK1/15 ("dk1") & Oil Rig DAI HUNG-TS ("oil_rig") with mission_kind in
 ##   ["supply", "crew_change", "rig_medevac", "storm_evac"] (emergency MEDEVAC & Storm Evac bypass storm hold!).
 ## - Implements Aircraft Observer Mode contract (get_observer_camera_transform, get_flight_phase,
-##   get_aircraft_world_pos, get_airspeed_knots) with zero per-frame heap allocations.
+##   get_aircraft_world_pos, get_airspeed_kmh, get_airspeed_knots) with zero per-frame heap allocations.
 ## - Clean 3D spatial rotor audio (max_distance = 360m, skipped headless, nulled in _exit_tree() -> 0 ObjectDB leaks!).
 
 signal radio_announced(msg: String)
 signal phase_changed(phase: String)
+
+const CALLSIGN: String = "VN-8618"
+const HELIPAD_CLEAR_ALT_M: float = 35.0
+const ISLAND_HOLD_CENTER := Vector3(460.0, 96.0, 120.0)
+const ISLAND_HOLD_RADIUS_M: float = 185.0
+const ISLAND_HOLD_SPEED_MPS: float = 26.0
 
 const PAD_TRUONG_SA_SUPPLY := Vector3(156.0, 2.66, -266.0)
 const PAD_DK1 := Vector3(1555.0, 17.5, 1315.0)
@@ -29,7 +35,7 @@ const TAKEOFF_ALT_Y: float = 42.0
 const CRUISE_OUTBOUND_Y: float = 108.0      # >= 28m above EC-225 DK1 cruise (74m)
 const CRUISE_OUTBOUND_RIG_Y: float = 112.0  # >= 32m above EC-225 Oil Rig cruise (80m)
 const CRUISE_RETURN_Y: float = 118.0        # >= 38m above EC-225 cruise, >= 37m below UAV-01 (155..165m)
-const CRUISE_SPEED_MPS: float = 40.0        # 78 kt (Realistic-Balanced, strictly <= 44 m/s)
+const CRUISE_SPEED_MPS: float = 40.0        # 144 km/h (Realistic-Balanced, strictly <= 44 m/s)
 const SPOOL_UP_DURATION: float = 8.0
 const SPOOL_DOWN_DURATION: float = 8.5
 const UNLOADING_DURATION: float = 22.0
@@ -60,6 +66,14 @@ var _interior_mgr: Node = null
 var _oil_gas_mgr: Node = null
 var _life_events: Node = null
 var _atc_ref: Node = null
+var _has_helipad_clearance: bool = false
+var _helipad_clearance_purpose: String = ""
+var _waiting_helipad_takeoff: bool = false
+var _waiting_helipad_landing: bool = false
+var _atc_retry_t: float = 0.0
+var _atc_lock_refresh_t: float = 0.0
+var _hold_orbit_angle: float = 0.0
+var _hold_announced: bool = false
 
 var _phase: String = "parked_island"
 var _active_dest_id: String = "dk1"
@@ -120,12 +134,19 @@ func _ready() -> void:
 	global_position = PAD_TRUONG_SA_SUPPLY
 	_prev_pos = PAD_TRUONG_SA_SUPPLY
 	_cur_yaw = PARKED_YAW_ISLAND
+	_get_atc_ref()
 	_build_visuals()
 	_setup_rotor_audio()
 	_apply_pose()
 
 
 func _exit_tree() -> void:
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("release_helipad"):
+		_atc_ref.call("release_helipad", CALLSIGN)
+	_has_helipad_clearance = false
+	_helipad_clearance_purpose = ""
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
 	if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
 		_rotor_audio_3d.stop()
 		_rotor_audio_3d.stream = null
@@ -177,7 +198,8 @@ func trigger_sortie(dest_id: String = "dk1", mission_kind: String = "supply") ->
 	if not is_emergency and _is_storm_hold_active():
 		radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 tạm hoãn cất cánh: Không phận đang TẠM HOÃN DO BÃO (chỉ bay khẩn cấp Cấp Cứu / Sơ Tán Bão)!")
 		return false
-	if _phase != "parked_island":
+	var can_override_held_spool := (is_emergency and _phase == "spool_up" and _waiting_helipad_takeoff)
+	if _phase != "parked_island" and not can_override_held_spool:
 		if dest == "oil_rig" or is_emergency:
 			radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đang bận nhiệm vụ (%s), vui lòng chờ trực thăng hạ cánh về sân đỗ!" % get_status_label())
 		return false
@@ -188,13 +210,20 @@ func trigger_sortie(dest_id: String = "dk1", mission_kind: String = "supply") ->
 	_pallet_dropped = false
 	_use_hover_sling = false
 	_return_cleared_dk1 = false
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
+	_atc_retry_t = 0.0
+	_hold_announced = false
 	_sling_len = 0.0
 	_vel = Vector3.ZERO
 	_accel = Vector3.ZERO
 	_cur_yaw_rate = 0.0
 	_sub_phase = 0
 	_sub_timer = 0.0
-	_set_phase("spool_up")
+	if _phase != "spool_up":
+		_set_phase("spool_up")
+	else:
+		phase_changed.emit(_phase)
 
 	if dest == "oil_rig":
 		match kind:
@@ -234,9 +263,18 @@ func get_active_mission_kind() -> String:
 
 
 func get_status_label() -> String:
+	if _waiting_helipad_takeoff or _waiting_helipad_landing:
+		if _is_held_by_commander():
+			return "Chờ lệnh Thủ trưởng (HOLD)"
+		var is_emerg := (_active_mission_kind == "rig_medevac" or _active_mission_kind == "storm_evac")
+		if _waiting_helipad_takeoff and not is_emerg and _is_storm_hold_active():
+			return "Chờ hết bão (Sân Đỗ Tiếp Tế)"
+		return "Chờ ATC Sân Đỗ H"
 	var is_rig := (_active_dest_id == "oil_rig")
 	match _phase:
 		"parked_island":
+			if _is_held_by_commander():
+				return "Chờ lệnh Thủ trưởng (HOLD)"
 			return "Đậu Sân Đỗ Tiếp Tế"
 		"spool_up":
 			if is_rig:
@@ -297,8 +335,11 @@ func get_status_label() -> String:
 # AIRCRAFT OBSERVER CONTRACT (main_world.gd "vn8618" Observer Camera)
 # ==============================================================================
 func get_flight_phase() -> String:
-	if _phase == "parked_island" and _is_storm_hold_active():
-		return "Chờ hết bão (Sân Đỗ Tiếp Tế)"
+	if _phase == "parked_island":
+		if _is_held_by_commander():
+			return "Chờ lệnh Thủ trưởng (HOLD)"
+		if _is_storm_hold_active():
+			return "Chờ hết bão (Sân Đỗ Tiếp Tế)"
 	return get_status_label()
 
 
@@ -306,8 +347,12 @@ func get_aircraft_world_pos() -> Vector3:
 	return _hull_root.global_position if _hull_root != null else global_position
 
 
+func get_airspeed_kmh() -> float:
+	return _cur_speed_mps * GameState.MPS_TO_KMH
+
+
 func get_airspeed_knots() -> float:
-	return _cur_speed_mps * 1.94384
+	return get_airspeed_kmh() / 1.852
 
 
 func get_observer_camera_transform(mode: String = "tail") -> Transform3D:
@@ -388,13 +433,61 @@ func _get_active_outbound_alt() -> float:
 	return CRUISE_OUTBOUND_RIG_Y if _active_dest_id == "oil_rig" else CRUISE_OUTBOUND_Y
 
 
-func _is_storm_hold_active() -> bool:
-	if _atc_ref == null or not is_instance_valid(_atc_ref):
+func _get_atc_ref() -> Node:
+	if _atc_ref != null and is_instance_valid(_atc_ref):
+		return _atc_ref
+	if is_inside_tree():
 		var tree := get_tree()
 		if tree != null:
 			_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
-	if _atc_ref != null and is_instance_valid(_atc_ref):
-		if str(_atc_ref.get("airspace_mode")) == AirfieldATCController.MODE_STORM_HOLD:
+	return _atc_ref
+
+
+func _is_held_by_commander() -> bool:
+	var atc := _get_atc_ref()
+	if atc != null and atc.has_method("is_aircraft_held"):
+		return bool(atc.call("is_aircraft_held", CALLSIGN))
+	return false
+
+
+func _get_takeoff_clearance_purpose() -> String:
+	if _active_mission_kind == "rig_medevac":
+		return "TAKEOFF_MEDEVAC"
+	if _active_mission_kind == "storm_evac":
+		return "TAKEOFF_EVAC"
+	return "TAKEOFF"
+
+
+func _request_helipad_clearance(purpose: String) -> bool:
+	var atc := _get_atc_ref()
+	if atc == null or not atc.has_method("request_helipad_clearance"):
+		_has_helipad_clearance = true
+		_helipad_clearance_purpose = purpose
+		return true
+	if bool(atc.call("request_helipad_clearance", CALLSIGN, purpose)):
+		_has_helipad_clearance = true
+		_helipad_clearance_purpose = purpose
+		_atc_lock_refresh_t = 0.0
+		return true
+	return false
+
+
+func _release_helipad_clearance() -> void:
+	var atc := _get_atc_ref()
+	if atc != null and atc.has_method("release_helipad"):
+		atc.call("release_helipad", CALLSIGN)
+	_has_helipad_clearance = false
+	_helipad_clearance_purpose = ""
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
+	_atc_lock_refresh_t = 0.0
+	_hold_announced = false
+
+
+func _is_storm_hold_active() -> bool:
+	var atc := _get_atc_ref()
+	if atc != null:
+		if str(atc.get("airspace_mode")) == AirfieldATCController.MODE_STORM_HOLD:
 			return true
 	if _game_state != null and float(_game_state.get("storm_factor")) > 0.60:
 		return true
@@ -447,11 +540,19 @@ func _process(delta: float) -> void:
 	_apply_pose()
 	_update_rotors_lights_and_audio(dt)
 
+	if _has_helipad_clearance:
+		_atc_lock_refresh_t += dt
+		if _atc_lock_refresh_t >= 1.0:
+			_atc_lock_refresh_t = 0.0
+			var atc := _get_atc_ref()
+			if atc != null and atc.has_method("refresh_helipad_lock"):
+				atc.call("refresh_helipad_lock", CALLSIGN)
+
 
 func _check_automatic_daily_schedule() -> void:
 	if _game_state == null or bool(_game_state.get("cinematic_playing")):
 		return
-	if _is_storm_hold_active():
+	if _is_storm_hold_active() or _is_held_by_commander():
 		return
 	var tod: float = float(_game_state.get("time_of_day"))
 	var day: int = int(_game_state.get("day_count"))
@@ -474,8 +575,17 @@ func _set_phase(new_phase: String) -> void:
 	_sub_timer = 0.0
 	if _parked_col != null:
 		_parked_col.disabled = (_phase != "parked_island" and _phase != "spool_up")
-	if new_phase == "return_to_island":
+	if new_phase == "parked_island":
+		if _has_helipad_clearance or _waiting_helipad_takeoff or _waiting_helipad_landing:
+			_release_helipad_clearance()
+	elif new_phase == "cruise_to_dk1":
+		if _has_helipad_clearance:
+			_release_helipad_clearance()
+	elif new_phase == "return_to_island":
 		_return_cleared_dk1 = false
+		_waiting_helipad_landing = false
+		_atc_retry_t = 0.0
+		_hold_announced = false
 		_update_sling_visual(0.0, false)
 	elif new_phase == "approach_dk1":
 		_use_hover_sling = is_player_heli_occupying_dest(35.0)
@@ -538,12 +648,33 @@ func _tick_spool_up(dt: float) -> void:
 	_update_sling_visual(0.0, false)
 	if _rotor_rpm >= 0.999:
 		_rotor_rpm = 1.0
+		if not _has_helipad_clearance:
+			_atc_retry_t -= dt
+			if _atc_retry_t <= 0.0:
+				_atc_retry_t = 0.85
+				if _request_helipad_clearance(_get_takeoff_clearance_purpose()):
+					_waiting_helipad_takeoff = false
+					_hold_announced = false
+					_set_phase("takeoff_island")
+					return
+				_waiting_helipad_takeoff = true
+				if not _hold_announced:
+					_hold_announced = true
+					if _is_held_by_commander():
+						radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 chờ lệnh Thủ trưởng (HOLD) tại Sân đỗ Tiếp tế!")
+					else:
+						radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 chờ huấn lệnh ATC Sân đỗ H để cất cánh...")
+			return
+		_waiting_helipad_takeoff = false
+		_hold_announced = false
 		_set_phase("takeoff_island")
 
 
 func _tick_takeoff_island(dt: float) -> void:
 	_rotor_rpm = 1.0
 	_update_sling_visual(0.0, false)
+	if _has_helipad_clearance and _helipad_clearance_purpose != "LANDING" and (global_position.y - PAD_TRUONG_SA_SUPPLY.y) > HELIPAD_CLEAR_ALT_M:
+		_release_helipad_clearance()
 	var dest_pad := _get_active_dest_pad()
 	var to_dest := Vector2(dest_pad.x - global_position.x, dest_pad.z - global_position.z)
 	var dest_dir := to_dest / maxf(to_dest.length(), 0.001)
@@ -806,6 +937,31 @@ func _tick_return_to_island(dt: float) -> void:
 		return
 
 	# Sub-phase 2: Cruise at Y = 118.0m, 40.0 m/s back to Truong Sa Lon supply pad with gentle pre-descent
+	if _waiting_helipad_landing:
+		var omega_h := ISLAND_HOLD_SPEED_MPS / ISLAND_HOLD_RADIUS_M
+		_hold_orbit_angle = wrapf(_hold_orbit_angle - omega_h * dt, -PI, PI)
+		var look_h := _hold_orbit_angle - 0.34
+		var h_target := Vector3(
+			ISLAND_HOLD_CENTER.x + cos(look_h) * ISLAND_HOLD_RADIUS_M,
+			ISLAND_HOLD_CENTER.y,
+			ISLAND_HOLD_CENTER.z + sin(look_h) * ISLAND_HOLD_RADIUS_M
+		)
+		var to_h := h_target - global_position
+		var h_xz := Vector2(to_h.x, to_h.z)
+		var h_dir := h_xz / maxf(h_xz.length(), 0.001)
+		var h_vy := clampf((ISLAND_HOLD_CENTER.y - global_position.y) * 0.75, -2.2, 2.5)
+		var h_vel_now := Vector2(_vel.x, _vel.z)
+		var h_yaw := atan2(-h_vel_now.x, -h_vel_now.y) if h_vel_now.length() > 3.0 else atan2(-h_dir.x, -h_dir.y)
+		_step_flight_kinematics(Vector3(h_dir.x * ISLAND_HOLD_SPEED_MPS, h_vy, h_dir.y * ISLAND_HOLD_SPEED_MPS), 2.2, 1.9, 1.5, h_yaw, false, dt)
+		_atc_retry_t -= dt
+		if _atc_retry_t <= 0.0:
+			_atc_retry_t = 0.85
+			if _request_helipad_clearance("LANDING"):
+				_waiting_helipad_landing = false
+				_hold_announced = false
+				_set_phase("landing_island")
+		return
+
 	var hover_goal_y := PAD_TRUONG_SA_SUPPLY.y + APPROACH_HOVER_AGL_M
 	var glide_entry_y := minf(hover_goal_y + APPROACH_TRIGGER_DIST_M * APPROACH_GLIDE_TAN, CRUISE_RETURN_Y)
 	var target_y := CRUISE_RETURN_Y
@@ -819,7 +975,21 @@ func _tick_return_to_island(dt: float) -> void:
 	_step_flight_kinematics(desired_vel, 2.2, 1.9, 1.8, target_yaw, false, dt)
 
 	if hdist <= APPROACH_TRIGGER_DIST_M:
-		_set_phase("landing_island")
+		if _request_helipad_clearance("LANDING"):
+			_waiting_helipad_landing = false
+			_hold_announced = false
+			_set_phase("landing_island")
+		else:
+			_waiting_helipad_landing = true
+			_atc_retry_t = 0.85
+			var rel_hold := Vector2(global_position.x - ISLAND_HOLD_CENTER.x, global_position.z - ISLAND_HOLD_CENTER.z)
+			_hold_orbit_angle = atan2(rel_hold.y, rel_hold.x)
+			if not _hold_announced:
+				_hold_announced = true
+				if _is_held_by_commander():
+					radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 bay chờ ngoài khơi theo lệnh Thủ trưởng (HOLD)!")
+				else:
+					radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 bay vòng chờ huấn lệnh hạ cánh ATC Sân đỗ H!")
 
 
 func _tick_landing_island(dt: float) -> void:
@@ -871,6 +1041,7 @@ func _tick_landing_island(dt: float) -> void:
 
 
 func _complete_sortie_at_island() -> void:
+	_release_helipad_clearance()
 	var done_dest := _active_dest_id
 	var done_kind := _active_mission_kind
 	_active_dest_id = "dk1"

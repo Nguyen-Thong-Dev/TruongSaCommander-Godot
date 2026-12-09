@@ -3859,7 +3859,7 @@ static func _get_or_build_screens_texture() -> ImageTexture:
 	_img_fill_circle(img, wcx + 38.0, wcy + 32.0, 5.5, c_amb)
 	_img_draw_text_bold(img, "N", wcx - 5.0, wcy - 76.0, 8.0, 11.0, 2.0, 1.8, c_white)
 	# Right Meteo Data Readouts (Barometer + Sea State Wave Graph)
-	_img_draw_text_bold(img, "14 KT", 422.0, 314.0, 10.0, 16.0, 2.5, 2.2, c_amb)
+	_img_draw_text_bold(img, "26 KM/H", 418.0, 314.0, 8.8, 16.0, 2.0, 2.2, c_amb)
 	_img_draw_text_bold(img, "1012", 422.0, 352.0, 10.0, 15.0, 2.5, 2.1, c_rad_g)
 	_img_draw_text_bold(img, "SEA 3", 422.0, 388.0, 9.0, 14.0, 2.4, 2.0, c_cyan)
 	# Wave height sine curve along bottom
@@ -3877,9 +3877,9 @@ static func _get_or_build_screens_texture() -> ImageTexture:
 	for bi: int in range(4):
 		var bx0: float = 516.0 + float(bi) * 126.0
 		_img_fill_rect(img, bx0, 264, bx0 + 118.0, 376, Color(0.05, 0.09, 0.14, 1.0))
-	# Panel 1: SPD (Speed in Knots)
-	_img_draw_text_bold(img, "SPD KT", 528.0, 274.0, 10.0, 14.0, 3.0, 2.2, c_cyan)
-	_img_draw_text_bold(img, "18.5", 528.0, 306.0, 18.0, 34.0, 4.0, 3.6, c_rad_g)
+	# Panel 1: SPD (Speed in km/h)
+	_img_draw_text_bold(img, "SPD KM/H", 522.0, 274.0, 8.8, 14.0, 2.2, 2.2, c_cyan)
+	_img_draw_text_bold(img, "34.2", 528.0, 306.0, 18.0, 34.0, 4.0, 3.6, c_rad_g)
 	_img_fill_rect(img, 526, 352, 624, 364, c_frame)
 	_img_fill_rect(img, 528, 354, 598, 362, c_cyan)
 	# Panel 2: HDG (Gyro Compass Heading)
@@ -3894,11 +3894,11 @@ static func _get_or_build_screens_texture() -> ImageTexture:
 	_img_fill_rect(img, 830, 320, 876, 336, c_rad_g)
 	_img_thick_line(img, 828.0, 306.0, 828.0, 352.0, 2.8, c_amb)
 	_img_draw_text_bold(img, "00", 812.0, 354.0, 10.0, 14.0, 3.0, 2.2, c_white)
-	# Panel 4: WND (Wind Speed & Rose)
+	# Panel 4: WND (Wind Speed & Rose, km/h)
 	_img_draw_text_bold(img, "WIND", 916.0, 274.0, 10.0, 14.0, 3.0, 2.2, c_cyan)
 	_img_ring(img, 932.0, 332.0, 22.0, 25.0, c_cyan)
 	_img_thick_line(img, 932.0, 332.0, 948.0, 318.0, 2.4, c_amb)
-	_img_draw_text_bold(img, "14", 970.0, 318.0, 14.0, 26.0, 3.5, 3.0, c_amb)
+	_img_draw_text_bold(img, "26", 970.0, 318.0, 14.0, 26.0, 3.5, 3.0, c_amb)
 
 	# --------------------------------------------------------------------------
 	# TILE 8 (x: 0..512, y: 512..1024): PAPER NAUTICAL CHART OF EAST SEA / TRUONG SA

@@ -210,7 +210,7 @@ func _build_ui() -> void:
 	_lbl_speed = Label.new()
 	_lbl_speed.add_theme_font_size_override("font_size", 14)
 	_lbl_speed.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
-	_lbl_speed.text = "CSB 8002 · 0.0 KT"
+	_lbl_speed.text = "CSB 8002 · 0.0 KM/H"
 	_lbl_speed.clip_text = true
 	_lbl_speed.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_speed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -832,7 +832,7 @@ func hide_hud() -> void:
 func update_telemetry(tel: Dictionary) -> void:
 	if tel.is_empty():
 		return
-	var kts := float(tel.get("knots", 0.0))
+	var kmh := float(tel.get("speed_kmh", absf(float(tel.get("speed_mps", 0.0))) * GameState.MPS_TO_KMH))
 	var hdg := float(tel.get("heading", 180.0))
 	var heli_lbl := str(tel.get("heli_status", "Đậu Sàn Đáp"))
 	var ap_active := bool(tel.get("autopilot_active", false))
@@ -858,9 +858,9 @@ func update_telemetry(tel: Dictionary) -> void:
 	if _lbl_speed != null:
 		var ap_tag := " · TỰ LÁI" if ap_active else ""
 		if _is_ultra_narrow:
-			_lbl_speed.text = "CSB · %.1f KT" % kts
+			_lbl_speed.text = "CSB · %.1f KM/H" % kmh
 		else:
-			_lbl_speed.text = "CSB 8002 · %.1f KT%s" % [kts, ap_tag]
+			_lbl_speed.text = "CSB 8002 · %.1f KM/H%s" % [kmh, ap_tag]
 	if _lbl_substatus != null:
 		if in_cic:
 			var cic_lbl := "CIC: Pháo 76mm" if cic_st == "gun_76mm" else ("CIC: Pháo 23mm" if cic_st == "gun_23mm" else "CIC: Vòi Rồng L/R")
@@ -1153,7 +1153,7 @@ func _apply_responsive_layout() -> void:
 	if _lbl_ukc != null:
 		_lbl_ukc.add_theme_font_size_override("font_size", du_fs)
 
-	var pill_max_w := 152.0 if is_super_compact else (172.0 if _is_ultra_narrow else (204.0 if _is_compact_w else 238.0))
+	var pill_max_w := 162.0 if is_super_compact else (184.0 if _is_ultra_narrow else (218.0 if _is_compact_w else 254.0))
 	var pill_min_h := _top_pill.get_combined_minimum_size().y if _top_pill != null else 64.0
 	var pill_h := maxf(64.0 if (_is_compact_h or _is_ultra_short) else 68.0, pill_min_h)
 	if _top_pill != null:

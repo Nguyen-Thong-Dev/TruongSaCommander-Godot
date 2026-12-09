@@ -593,13 +593,7 @@ var _kamaz_ref: Node3D = null
 var _heli_ref: Node3D = null
 var _sub_ref: Node = null
 var _atc_ref: AirfieldATCController = null
-var _atc_lbl_rwy: Label = null
-var _atc_lbl_metar: Label = null
-var _atc_lbl_fleet: Label = null
-var _atc_btn_mode: Button = null
-var _atc_btn_lights: Button = null
-var _atc_btn_casa: Button = null
-var _atc_btn_verify_civil: Button = null
+var _atc_panel_view: ATCControlPanelView = null
 var _c4isr_ref: AirspaceC4ISRNetwork = null
 var _hq_c4_lbl_packet: Label = null
 var _hq_c4_lbl_tracks: Label = null
@@ -898,13 +892,7 @@ func _get_c4isr_network() -> AirspaceC4ISRNetwork:
 
 
 func _clear_atc_modal_refs() -> void:
-	_atc_lbl_rwy = null
-	_atc_lbl_metar = null
-	_atc_lbl_fleet = null
-	_atc_btn_mode = null
-	_atc_btn_lights = null
-	_atc_btn_casa = null
-	_atc_btn_verify_civil = null
+	_atc_panel_view = null
 
 
 func _clear_hq_c4isr_modal_refs() -> void:
@@ -1242,7 +1230,7 @@ func _build_ui_tree() -> void:
 	_lbl_sub_int_status.name = "LblSubInteriorStatus"
 	_lbl_sub_int_status.add_theme_font_size_override("font_size", 14)
 	_lbl_sub_int_status.add_theme_color_override("font_color", Color(0.88, 0.98, 1.0))
-	_lbl_sub_int_status.text = "Kilo 636 · 0.0 KT · -0m · HDG 270°"
+	_lbl_sub_int_status.text = "Kilo 636 · 0.0 km/h · -0m · HDG 270°"
 	_lbl_sub_int_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sub_bar_row.add_child(_lbl_sub_int_status)
 
@@ -1318,7 +1306,7 @@ func _build_ui_tree() -> void:
 	btn_row.add_child(_btn_view)
 
 	_btn_settings = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "settings", Color.WHITE)
-	_btn_settings.pressed.connect(func() -> void: tablet_requested.emit(4))
+	_btn_settings.pressed.connect(func() -> void: tablet_requested.emit(6))
 	btn_row.add_child(_btn_settings)
 
 	# Rotating Circular Minimap right-aligned underneath the top buttons + Binoculars immediately to its LEFT
@@ -2218,7 +2206,13 @@ func _on_tablet_button_pressed() -> void:
 		var counts_v: Variant = IslandCommandManager.call("get_approval_counts")
 		if counts_v is Dictionary:
 			urgent_n = maxi(0, int((counts_v as Dictionary).get("urgent", urgent_n)))
-	tablet_requested.emit(CommanderTablet.TAB_APPROVALS if urgent_n > 0 else 1)
+	if urgent_n > 0:
+		tablet_requested.emit(4)
+		var tab_node: Node = get_parent().get_node_or_null("CommanderTablet") if get_parent() != null else null
+		if tab_node != null and is_instance_valid(tab_node) and tab_node.has_method("is_tablet_open") and bool(tab_node.call("is_tablet_open")) and tab_node.has_method("open_approvals_tab"):
+			tab_node.call("open_approvals_tab")
+	else:
+		tablet_requested.emit(1)
 
 
 func _on_approvals_changed(pending_count: int, urgent_count: int) -> void:
@@ -2985,8 +2979,8 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 	close_npc_dialogue()
 	close_pet_dog_menu()
 	if modal_id == "commander_ops":
-		# Opens CommanderTablet directly on Tab 2 (Chỉ Huy Đảo & Hạm Đội)!
-		tablet_requested.emit(1)
+		# Opens CommanderTablet directly on Tab 3 (Quản Lý Đảo)!
+		tablet_requested.emit(3)
 		return
 	if _modal_panel == null or _modal_body_vbox == null or modal_id.is_empty():
 		return
@@ -3131,109 +3125,10 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 			_lbl_modal_title.text = "ĐÀI KIỂM SOÁT KHÔNG LƯU · ATC TRƯỜNG SA (09/27)"
 			_lbl_modal_subtitle.text = "Điều phối đường băng 09/27 · METAR sống · Không phận lưỡng dụng"
 
-			# Card 1: Runway 09/27 Status + Live METAR Weather
-			var rwy_card := PanelContainer.new()
-			rwy_card.add_theme_stylebox_override("panel", _style_modal_btn)
-			var rwy_vb := VBoxContainer.new()
-			rwy_vb.add_theme_constant_override("separation", 4)
-			rwy_card.add_child(rwy_vb)
-			rwy_vb.add_child(UIIcons.make_icon_label("radar", "TRẠNG THÁI ĐƯỜNG BĂNG 09/27 & KHÍ TƯỢNG METAR", 13, Color(0.45, 0.94, 1.0), Color(0.45, 0.94, 1.0), 16))
-			_atc_lbl_rwy = Label.new()
-			_atc_lbl_rwy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			_atc_lbl_rwy.add_theme_font_size_override("font_size", 13)
-			rwy_vb.add_child(_atc_lbl_rwy)
-			_atc_lbl_metar = Label.new()
-			_atc_lbl_metar.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			_atc_lbl_metar.add_theme_font_size_override("font_size", 12)
-			_atc_lbl_metar.add_theme_color_override("font_color", Color(0.84, 0.93, 0.99))
-			rwy_vb.add_child(_atc_lbl_metar)
-			_modal_body_vbox.add_child(rwy_card)
-
-			# Card 2: Live FIDS Active Fleet Summary
-			var flt_card := PanelContainer.new()
-			flt_card.add_theme_stylebox_override("panel", _style_modal_btn)
-			var flt_vb := VBoxContainer.new()
-			flt_vb.add_theme_constant_override("separation", 4)
-			flt_card.add_child(flt_vb)
-			flt_vb.add_child(UIIcons.make_icon_label("plane", "ĐỘI BAY SÂN BAY TRƯỜNG SA (FIDS LIVE)", 13, Color(0.98, 0.86, 0.36), Color(0.98, 0.86, 0.36), 16))
-			_atc_lbl_fleet = Label.new()
-			_atc_lbl_fleet.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			_atc_lbl_fleet.add_theme_font_size_override("font_size", 12)
-			_atc_lbl_fleet.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0))
-			flt_vb.add_child(_atc_lbl_fleet)
-			_modal_body_vbox.add_child(flt_card)
-
-			# Action 1: Toggle Airspace Mode (Civil-Military <-> Military Lockdown)
-			_atc_btn_mode = _make_btn(
-				"Chuyển chế độ Không phận: Dân Sự - Quân Sự <-> Phong Tỏa Quân Sự",
-				Vector2(0, 48),
-				_style_modal_btn_hi,
-				Color(0.94, 0.98, 1.0),
-				"shield",
-				Color(0.45, 0.98, 0.72)
-			)
-			_atc_btn_mode.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			_atc_btn_mode.pressed.connect(func() -> void:
-				if _atc_ref != null and is_instance_valid(_atc_ref):
-					_atc_ref.toggle_civil_military_mode()
-					_refresh_atc_modal()
-			)
-			_modal_body_vbox.add_child(_atc_btn_mode)
-
-			# Action 2: Toggle Forced Runway Lights Override
-			_atc_btn_lights = _make_btn(
-				"Bật / Tắt Đèn Đường Băng 09/27 Cưỡng Bức",
-				Vector2(0, 48),
-				_style_modal_btn,
-				Color(0.94, 0.98, 1.0),
-				"sun",
-				Color(1.0, 0.88, 0.38)
-			)
-			_atc_btn_lights.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			_atc_btn_lights.pressed.connect(func() -> void:
-				if _atc_ref != null and is_instance_valid(_atc_ref):
-					_atc_ref.toggle_runway_lights_override()
-					_refresh_atc_modal()
-			)
-			_modal_body_vbox.add_child(_atc_btn_lights)
-
-			# Action 3: Emergency Priority Takeoff Clearance for CASA-212 8981
-			_atc_btn_casa = _make_btn(
-				"Cấp Lệnh Cất Cánh Khẩn CASA-212 8981",
-				Vector2(0, 48),
-				_style_modal_btn_hi,
-				Color(0.98, 0.98, 0.92),
-				"bolt",
-				Color(1.0, 0.82, 0.28)
-			)
-			_atc_btn_casa.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			_atc_btn_casa.pressed.connect(func() -> void:
-				if _atc_ref != null and is_instance_valid(_atc_ref):
-					_atc_ref.dispatch_priority_sortie("casa212")
-					_refresh_atc_modal()
-			)
-			_modal_body_vbox.add_child(_atc_btn_casa)
-
-			# Action 4: Verify Unidentified Civil Transit Flight IFF (C4ISR Integration -> prevent friendly fire!)
-			_atc_btn_verify_civil = _make_btn(
-				"Xác Minh IFF Chuyến Bay Dân Sự -> XANH (AN TOÀN)",
-				Vector2(0, 48),
-				_style_modal_btn_hi,
-				Color(0.56, 1.0, 0.78),
-				"check",
-				Color(0.38, 1.0, 0.64)
-			)
-			_atc_btn_verify_civil.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			_atc_btn_verify_civil.pressed.connect(func() -> void:
-				var net := _get_c4isr_network()
-				if net != null:
-					var res := net.verify_civil_track_atc("")
-					if not bool(res.get("ok", false)):
-						show_toast(str(res.get("toast", "")), 4.6, "radar")
-					_refresh_atc_modal()
-			)
-			_modal_body_vbox.add_child(_atc_btn_verify_civil)
-
+			_atc_panel_view = ATCControlPanelView.new()
+			_atc_panel_view.name = "ATCControlPanelView"
+			_modal_body_vbox.add_child(_atc_panel_view)
+			_atc_panel_view.setup(_atc_ref, _get_c4isr_network(), _last_safe_w < 780.0)
 			_refresh_atc_modal()
 		"hq_c4isr_board":
 			_clear_hq_c4isr_modal_refs()
@@ -3364,12 +3259,12 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 			)
 			_modal_body_vbox.add_child(btn_drill)
 
-			# Secondary Shortcut: Open Island Command Tablet Tab 2
-			var btn_tab := _make_btn("Mở Bảng Chỉ Huy Đảo & Hạm Đội (Tablet Tab 2)", Vector2(0, 46), _style_modal_btn, Color(0.84, 0.94, 1.0), "tablet", Color(0.56, 0.88, 1.0))
+			# Secondary Shortcut: Open CommanderTablet Tab 3 (Quản Lý Đảo)
+			var btn_tab := _make_btn("Mở Quản Lý Đảo (Điều Hành Trường Sa)", Vector2(0, 46), _style_modal_btn, Color(0.84, 0.94, 1.0), "tablet", Color(0.56, 0.88, 1.0))
 			btn_tab.alignment = HORIZONTAL_ALIGNMENT_LEFT
 			btn_tab.pressed.connect(func() -> void:
 				close_modal()
-				tablet_requested.emit(1)
+				tablet_requested.emit(3)
 			)
 			_modal_body_vbox.add_child(btn_tab)
 
@@ -3502,89 +3397,16 @@ func _refresh_atc_modal() -> void:
 	if _atc_ref == null or not is_instance_valid(_atc_ref):
 		if _lbl_modal_subtitle != null:
 			_lbl_modal_subtitle.text = "Giờ đảo: %s | %s | Đang kết nối bộ điều phối ATC..." % [time_s, weather_s]
+		if _atc_panel_view != null and is_instance_valid(_atc_panel_view):
+			_atc_panel_view.refresh_panel()
 		return
 
 	var mode_vi := _atc_ref.get_airspace_mode_label_vi()
-	var rwy_vi := _atc_ref.get_runway_status_vi()
 	var stop_bar_vi := "STOP BAR ĐỎ (CHỜ)" if _atc_ref.get_hold_short_red() else "STOP BAR XANH (THÔNG)"
 	if _lbl_modal_subtitle != null:
 		_lbl_modal_subtitle.text = "Giờ đảo: %s | Chế độ: %s | %s" % [time_s, mode_vi, stop_bar_vi]
-
-	if _atc_lbl_rwy != null:
-		_atc_lbl_rwy.text = "Đường băng 09/27: %s | %s" % [rwy_vi, stop_bar_vi]
-		var r_col := Color(0.42, 0.98, 0.64)
-		if _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
-			r_col = Color(1.0, 0.42, 0.36)
-		elif _atc_ref.is_runway_busy():
-			r_col = Color(1.0, 0.84, 0.34)
-		_atc_lbl_rwy.add_theme_color_override("font_color", r_col)
-
-	if _atc_lbl_metar != null:
-		var l_state := "BẬT CƯỠNG BỨC" if _atc_ref.is_runway_lights_forced() else "TỰ ĐỘNG"
-		_atc_lbl_metar.text = "METAR: %s | %s · Sóng %.1fm | Đèn ĐB: %s" % [
-			_atc_ref.get_metar_summary(),
-			weather_s,
-			GameState.wave_height,
-			l_state,
-		]
-
-	if _atc_lbl_fleet != null:
-		var lines: PackedStringArray = PackedStringArray()
-		var cnt := _atc_ref.get_fleet_count()
-		for i in range(cnt):
-			var rec := _atc_ref.get_fleet_record_at(i)
-			var cs := str(rec.get("callsign", ""))
-			var sch := str(rec.get("schedule", ""))
-			var ph := str(rec.get("phase_vi", ""))
-			var alt_i := roundi(float(rec.get("alt_m", 0.0)))
-			var kts_i := roundi(float(rec.get("knots", 0.0)))
-			if alt_i > 2 or kts_i > 3:
-				lines.append("- %s [%s]: %s (%dm · %d kt)" % [cs, sch, ph, alt_i, kts_i])
-			else:
-				lines.append("- %s [%s]: %s" % [cs, sch, ph])
-		_atc_lbl_fleet.text = "\n".join(lines)
-
-	if _atc_btn_mode != null:
-		var cur_u := _atc_ref.get_user_airspace_mode()
-		if cur_u == AirfieldATCController.MODE_CIVIL_MILITARY:
-			_atc_btn_mode.text = "Chế độ Không phận: Dân Sự - Quân Sự -> Chuyển Phong Tỏa Quân Sự"
-			UIIcons.apply_button_icon(_atc_btn_mode, "shield", 18, Color(0.45, 0.98, 0.72))
-		else:
-			_atc_btn_mode.text = "Chế độ Không phận: Phong Tỏa Quân Sự -> Mở Dân Sự - Quân Sự"
-			UIIcons.apply_button_icon(_atc_btn_mode, "warning", 18, Color(1.0, 0.78, 0.30))
-
-	if _atc_btn_lights != null:
-		var forced := _atc_ref.is_runway_lights_forced()
-		_atc_btn_lights.text = (
-			"Đèn Đường Băng 09/27: ĐANG BẬT CƯỠNG BỨC -> Về Tự Động"
-			if forced
-			else "Đèn Đường Băng 09/27: TỰ ĐỘNG -> Bật Cưỡng Bức"
-		)
-		var l_st := _style_modal_btn_hi if forced else _style_modal_btn
-		_atc_btn_lights.add_theme_stylebox_override("normal", l_st)
-		_atc_btn_lights.add_theme_stylebox_override("hover", l_st)
-
-	if _atc_btn_casa != null:
-		if _atc_ref.airspace_mode == AirfieldATCController.MODE_STORM_HOLD:
-			_atc_btn_casa.text = "Cấp Lệnh Cất Cánh Khẩn CASA-212 (Đang Tạm Hoãn Do Bão)"
-		else:
-			_atc_btn_casa.text = "Cấp Lệnh Cất Cánh Khẩn CASA-212 8981"
-
-	if _atc_btn_verify_civil != null:
-		var net := _get_c4isr_network()
-		var has_unid_civil := false
-		var civil_cs := ""
-		if net != null:
-			for tr_v: Variant in net.get_active_tracks():
-				if tr_v is Dictionary:
-					var tr := tr_v as Dictionary
-					if str(tr.get("type", "")) == AirspaceC4ISRNetwork.TRACK_CIVIL_UNID and str(tr.get("iff", "")) != AirspaceC4ISRNetwork.IFF_CIVIL_SAFE:
-						has_unid_civil = true
-						civil_cs = str(tr.get("callsign", "CIVIL"))
-						break
-		_atc_btn_verify_civil.visible = has_unid_civil
-		if has_unid_civil:
-			_atc_btn_verify_civil.text = "Xác Minh IFF %s -> XANH (DÂN SỰ AN TOÀN)" % civil_cs
+	if _atc_panel_view != null and is_instance_valid(_atc_panel_view):
+		_atc_panel_view.refresh_panel()
 
 
 func _refresh_hq_c4isr_modal() -> void:
@@ -3729,23 +3551,23 @@ func _refresh_sub_interior_bar() -> void:
 		_sync_subtitle_bar_layout()
 	if not show_sub_bar or _lbl_sub_int_status == null:
 		return
-	var kts := 0.0
+	var kmh := 0.0
 	var depth_m := 0.0
 	var hdg := 270
 	if _sub_ref != null and is_instance_valid(_sub_ref) and _sub_ref.has_method("get_sub_telemetry_dict"):
 		var tel_v: Variant = _sub_ref.call("get_sub_telemetry_dict")
 		if tel_v is Dictionary:
 			var tel := tel_v as Dictionary
-			kts = float(tel.get("knots", 0.0))
+			kmh = float(tel.get("speed_kmh", absf(float(tel.get("speed_mps", 0.0))) * GameState.MPS_TO_KMH))
 			depth_m = maxf(0.0, float(tel.get("depth", 0.0)))
 			hdg = int(tel.get("heading", 270)) % 360
 	elif GameState != null:
-		kts = absf(GameState.sub_speed) * 1.94384
+		kmh = absf(GameState.sub_speed) * GameState.MPS_TO_KMH
 		depth_m = maxf(0.0, GameState.sub_depth)
 		var sd := GameState.sub_dir
 		if sd.length_squared() > 0.001:
 			hdg = int(round(fposmod(rad_to_deg(atan2(sd.x, -sd.y)), 360.0))) % 360
-	_lbl_sub_int_status.text = "Kilo 636 · %.1f KT · -%.0fm · HDG %03d°" % [kts, depth_m, hdg]
+	_lbl_sub_int_status.text = "Kilo 636 · %.1f km/h · -%.0fm · HDG %03d°" % [kmh, depth_m, hdg]
 
 
 func _refresh_pill_text() -> void:

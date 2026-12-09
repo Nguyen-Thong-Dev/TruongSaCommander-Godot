@@ -107,6 +107,7 @@ const TV_FONT_5X7: Dictionary = {
 	".": [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
 	",": [0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08],
 	"-": [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
+	"/": [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
 	"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
 	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
 	">": [0x10, 0x08, 0x04, 0x02, 0x04, 0x08, 0x10],
@@ -525,21 +526,34 @@ func _request_tv_redraw(_force_now: bool) -> void:
 	_tv_img.copy_from(_tv_bg)
 
 	var clock_str := "06:45"
-	var weather_line := "NẮNG ẤM · BIỂN ÊM"
-	var temp_line := "29C · GIÓ ĐB CẤP 4"
+	var weather_key := "calm"
+	var wind_bf := 4
+	var wind_kmh_i := 24
+	var wind_compass := "ĐB"
+	var wave_m := 1.3
 	if _game_state != null and is_instance_valid(_game_state):
 		if _game_state.has_method("get_time_string"):
 			clock_str = str(_game_state.call("get_time_string"))
-		match String(_game_state.get("weather")):
-			"storm":
-				weather_line = "MƯA BÃO · GIÓ LỚN"
-				temp_line = "25C · GIÓ GIẬT CẤP 8"
-			"rain":
-				weather_line = "MƯA RÀO NHIỆT ĐỚI"
-				temp_line = "27C · MƯA RÀO CẤP 5"
-			_:
-				weather_line = "NẮNG ẤM · BIỂN ÊM"
-				temp_line = "29C · GIÓ ĐB CẤP 4"
+		weather_key = String(_game_state.get("weather"))
+	if GameState != null:
+		wind_bf = clampi(GameState.wind_beaufort_level, 0, 12)
+		wind_kmh_i = maxi(0, roundi(GameState.wind_speed_kmh))
+		wind_compass = GameState.get_wind_compass_label(GameState.wind_from_deg)
+		wave_m = GameState.get_display_wave_height_m()
+
+	var temp_c := 29
+	var weather_line := "NẮNG ẤM · BIỂN ÊM"
+	if weather_key == "storm" or wind_bf >= 9:
+		temp_c = 25
+		weather_line = "MƯA BÃO · GIÓ LỚN" if weather_key == "storm" else "BIỂN ĐỘNG MẠNH"
+	elif weather_key == "rain":
+		temp_c = 27
+		weather_line = "MƯA RÀO NHIỆT ĐỚI"
+	elif wind_bf >= 7:
+		temp_c = 28
+		weather_line = "GIÓ MẠNH · SÓNG LỚN"
+	var temp_line := "%dC · GIÓ %s CẤP %d" % [temp_c, wind_compass, wind_bf]
+	var sea_line := "%dKM/H · SÓNG %.1fM" % [wind_kmh_i, wave_m]
 
 	# Pulsing red LIVE indicator dot & top-right broadcast clock
 	var live_col := Color(1.0, 0.24, 0.18, 1.0) if (_tv_tick_step & 1) == 0 else Color(0.55, 0.12, 0.10, 1.0)
@@ -554,8 +568,9 @@ func _request_tv_redraw(_force_now: bool) -> void:
 	_tv_fill_circle(_tv_img, 63, 76, 2, Color(1.0, 0.94, 0.32, 1.0))
 	_tv_draw_text_5x7(_tv_img, temp_line, 10, 118, Color(0.82, 0.98, 0.94, 1.0))
 
-	# Right news card dynamic weather & broadcast timestamp
+	# Right news card dynamic weather, wind/wave & broadcast timestamp
 	_tv_draw_text_5x7(_tv_img, weather_line, 132, 68, Color(1.0, 0.94, 0.56, 1.0))
+	_tv_draw_text_5x7(_tv_img, sea_line, 130, 99, Color(0.88, 0.96, 0.98, 1.0))
 	_tv_draw_text_5x7(_tv_img, "PHÁT SÓNG: " + clock_str, 132, 114, Color(0.84, 0.92, 0.98, 1.0))
 
 	# Bottom red-gold news ticker rotating crisp headlines every 4s (0 string concat!)
@@ -1372,7 +1387,6 @@ func _build_vtv1_template_image() -> Image:
 	_tv_draw_text_5x7(img, "BẢN TIN BIỂN ĐẢO", 136, 34, Color(1.0, 0.96, 0.84, 1.0))
 	_tv_draw_text_5x7(img, "TRƯỜNG SA HÔM NAY:", 132, 53, Color(0.80, 0.94, 1.0, 1.0))
 	_tv_draw_text_5x7(img, "QUÂN DÂN VỮNG BỀN", 132, 84, Color(0.66, 0.96, 0.78, 1.0))
-	_tv_draw_text_5x7(img, "TẦM NHÌN XA > 10KM", 132, 99, Color(0.88, 0.96, 0.98, 1.0))
 
 	# Bottom red-gold news ticker strip
 	img.fill_rect(Rect2i(0, 134, TV_VIEW_W, 2), Color(1.0, 0.86, 0.22, 1.0))

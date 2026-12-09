@@ -26,7 +26,7 @@ class UAVReticleControl extends Control:
 	var hud_mode: String = "uav" # "uav" | "drone"
 	var zoom_mult: float = 1.0
 	var alt_m: float = 65.0
-	var spd_kt: float = 0.0
+	var spd_kmh: float = 0.0
 	var pitch_deg: float = 0.0
 	var tag_banner: String = ""
 	var c4isr_net: Node = null
@@ -440,7 +440,7 @@ func _build_ui() -> void:
 	_tel_panel.anchor_bottom = 0.0
 	_tel_panel.offset_left = 0.0
 	_tel_panel.offset_top = 74.0
-	_tel_panel.offset_right = 132.0
+	_tel_panel.offset_right = 152.0
 	_tel_panel.offset_bottom = 156.0
 	_tel_panel.add_theme_stylebox_override("panel", _style_glass)
 	_tel_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -461,7 +461,7 @@ func _build_ui() -> void:
 	_lbl_spd = Label.new()
 	_lbl_spd.add_theme_font_size_override("font_size", 12)
 	_lbl_spd.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
-	_lbl_spd.text = "SPD   42 kt"
+	_lbl_spd.text = "SPD  78 km/h"
 	_lbl_spd.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tel_vb.add_child(_lbl_spd)
 
@@ -813,8 +813,7 @@ func update_telemetry(data: Dictionary) -> void:
 		return
 	var hdg := float(data.get("heading_deg", 0.0))
 	var alt := float(data.get("alt_m", 0.0))
-	var spd_mps := float(data.get("speed_mps", 0.0))
-	var spd_kt := spd_mps * 1.94384
+	var spd_kmh := float(data.get("speed_kmh", absf(float(data.get("speed_mps", 0.0))) * GameState.MPS_TO_KMH))
 	var dist := float(data.get("dist_m", 0.0))
 	var bat := int(round(clampf(float(data.get("battery_pct", 100.0)), 0.0, 100.0)))
 	var wpos: Vector3 = data.get("world_pos", Vector3.ZERO) as Vector3 if data.get("world_pos") is Vector3 else Vector3.ZERO
@@ -832,7 +831,7 @@ func update_telemetry(data: Dictionary) -> void:
 	if _lbl_alt != null:
 		_lbl_alt.text = "ALT  %3.0f m" % alt
 	if _lbl_spd != null:
-		_lbl_spd.text = "SPD  %3.0f kt" % spd_kt
+		_lbl_spd.text = "SPD %3.0f km/h" % spd_kmh
 	if _lbl_dist != null:
 		if dist >= 1000.0:
 			_lbl_dist.text = "DIST %.2f km" % (dist / 1000.0)
@@ -848,7 +847,7 @@ func update_telemetry(data: Dictionary) -> void:
 		_reticle.hud_mode = _hud_mode
 		_reticle.zoom_mult = _cur_zoom
 		_reticle.alt_m = alt
-		_reticle.spd_kt = spd_kt
+		_reticle.spd_kmh = spd_kmh
 		_reticle.pitch_deg = float(data.get("pitch_deg", 0.0))
 		_reticle.tag_banner = str(data.get("tag_status", ""))
 		_reticle.queue_redraw()
@@ -1366,7 +1365,7 @@ func _apply_safe_area() -> void:
 	if _stick_default_center.x + _stick_radius > bot_left_x - 8.0:
 		var shifted_y := minf(_stick_default_center.y, bot_top_vp - _stick_radius)
 		_stick_default_center.y = maxf(min_stick_y, shifted_y) if is_short_vp else shifted_y
-	if _stick_default_center.x - _stick_radius < inset_l + 136.0:
+	if _stick_default_center.x - _stick_radius < inset_l + 156.0:
 		_stick_default_center.y = maxf(min_stick_y, _stick_default_center.y)
 	if _stick_touch_id == -1 and not _mouse_stick_active:
 		_stick_origin = _stick_default_center

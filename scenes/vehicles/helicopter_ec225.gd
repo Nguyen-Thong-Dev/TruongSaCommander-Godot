@@ -46,6 +46,12 @@ const DISEMBARK_TRUONG_SA := Vector3(122.0, 2.74, -260.5)
 const DISEMBARK_DK1 := Vector3(1561.0, 17.58, 1320.5)
 const DISEMBARK_OIL_RIG := Vector3(226.5, 24.58, 2606.0)
 
+const CALLSIGN: String = "EC-225"
+const HELIPAD_CLEAR_ALT_M: float = 35.0
+const ISLAND_HOLD_CENTER := Vector3(240.0, 68.0, 180.0)
+const ISLAND_HOLD_RADIUS_M: float = 175.0
+const ISLAND_HOLD_SPEED_MPS: float = 26.0
+
 const INTERACT_RADIUS: float = 10.0
 const TOUR_DURATION_SEC: float = 78.0
 const TOUR_ALTITUDE: float = 58.0
@@ -53,8 +59,8 @@ const DK1_LEG_DURATION_SEC: float = 74.0
 const DK1_CRUISE_ALTITUDE: float = 74.0      # >= 34m below VN-8618 (108..118m)
 const OIL_RIG_LEG_DURATION_SEC: float = 86.0
 const OIL_RIG_CRUISE_ALTITUDE: float = 80.0  # >= 32m below VN-8618 (112..118m)
-const CRUISE_SPEED_MPS: float = 54.0         # 105 kt (Realistic-Balanced 50-56 m/s, strictly <= 58 m/s)
-const TOUR_SPEED_MPS: float = 30.5           # 59 kt scenic orbit (30-34 m/s, <= 0.29 G)
+const CRUISE_SPEED_MPS: float = 54.0         # 194 km/h (Realistic-Balanced 50-56 m/s, strictly <= 58 m/s)
+const TOUR_SPEED_MPS: float = 30.5           # 110 km/h scenic orbit (30-34 m/s, <= 0.29 G)
 const SPOOL_UP_FULL_SEC: float = 7.5
 const SPOOL_UP_IDLE_SEC: float = 4.8         # >= 4.5s from 0.42 boarded idle -> 1.0
 const SPOOL_DOWN_SEC: float = 8.0
@@ -129,6 +135,15 @@ var _leg_total_dist: float = 2130.0
 
 ## Camera orbit & cabin pan state (driven by screen touch look drag)
 var _game_state: Node = null
+var _atc_ref: Node = null
+var _has_helipad_clearance: bool = false
+var _helipad_clearance_purpose: String = ""
+var _waiting_helipad_takeoff: bool = false
+var _waiting_helipad_landing: bool = false
+var _atc_retry_t: float = 0.0
+var _atc_lock_refresh_t: float = 0.0
+var _hold_orbit_angle: float = 0.0
+var _hold_announced: bool = false
 var _orbit_yaw: float = 0.55
 var _orbit_pitch: float = -0.26
 var _orbit_dist: float = 18.5
@@ -144,12 +159,20 @@ func _ready() -> void:
 	add_to_group("interactable_vehicles")
 	global_position = PAD_TRUONG_SA
 	_prev_pos = PAD_TRUONG_SA
+	_get_atc_ref()
 	_build_helicopter_visuals()
 	_setup_cameras()
 	_apply_pose()
 
 
 func _exit_tree() -> void:
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("release_helipad"):
+		_atc_ref.call("release_helipad", CALLSIGN)
+	_atc_ref = null
+	_has_helipad_clearance = false
+	_helipad_clearance_purpose = ""
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
 	_player_ref = null
 	_game_state = null
 	_hull_root = null
@@ -192,6 +215,14 @@ func _process(delta: float) -> void:
 	_apply_pose()
 	_update_rotors_and_lights(dt)
 	_update_cameras(dt)
+
+	if _has_helipad_clearance:
+		_atc_lock_refresh_t += dt
+		if _atc_lock_refresh_t >= 1.0:
+			_atc_lock_refresh_t = 0.0
+			var atc := _get_atc_ref()
+			if atc != null and atc.has_method("refresh_helipad_lock"):
+				atc.call("refresh_helipad_lock", CALLSIGN)
 
 	# Keep boarded player synced seamlessly to cabin seat while riding
 	if _player_controlling and _player_ref != null and is_instance_valid(_player_ref):
@@ -345,26 +376,38 @@ func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
 			_orbit_dist = clampf(_orbit_dist + move_vec.y * 0.25, 11.5, 32.0)
 
 
+func get_airspeed_kmh() -> float:
+	return _cur_speed_mps * GameState.MPS_TO_KMH
+
+
+func get_airspeed_knots() -> float:
+	return get_airspeed_kmh() / 1.852
+
+
 func get_hud_telemetry() -> String:
-	var kts := int(round(_cur_speed_mps * 1.94384))
+	var spd_str := GameState.format_speed_kmh(_cur_speed_mps)
 	var alt_m := int(round(maxf(global_position.y - 2.66, 0.0)))
+	if _waiting_helipad_takeoff or _waiting_helipad_landing:
+		return "EC-225 · %s · %s · %dm" % [get_status_label(), spd_str, alt_m]
 	match _flight_mode:
 		FlightMode.PARKED:
-			return "EC-225 · %s · %d kt · %dm" % [_get_pad_display_name(_current_pad), kts, alt_m]
+			if _current_pad == PadLocation.TRUONG_SA and _is_held_by_commander():
+				return "EC-225 · Chờ lệnh Thủ trưởng (HOLD) · %s · %dm" % [spd_str, alt_m]
+			return "EC-225 · %s · %s · %dm" % [_get_pad_display_name(_current_pad), spd_str, alt_m]
 		FlightMode.TOUR_ISLAND:
 			var rem := int(ceil(maxf(_flight_duration - _flight_elapsed, 0.0)))
 			var tour_lbl := "Giàn Đại Hùng" if _current_pad == PadLocation.OIL_RIG else ("DK1/15" if _current_pad == PadLocation.DK1_PLATFORM else "đảo")
-			return "EC-225 · Bay ngắm %s (%ds) · %d kt · %dm" % [tour_lbl, rem, kts, alt_m]
+			return "EC-225 · Bay ngắm %s (%ds) · %s · %dm" % [tour_lbl, rem, spd_str, alt_m]
 		FlightMode.FLY_TO_DK1:
-			var dist_km := global_position.distance_to(PAD_DK1) / 1000.0
-			return "EC-225 · Bay Nhà Giàn DK1 (%.1fkm) · %d kt · %dm" % [dist_km, kts, alt_m]
+			var dist_str := GameState.format_distance_metric(global_position.distance_to(PAD_DK1))
+			return "EC-225 · Bay Nhà Giàn DK1 (%s) · %s · %dm" % [dist_str, spd_str, alt_m]
 		FlightMode.FLY_TO_OIL_RIG:
-			var dist_km := global_position.distance_to(PAD_OIL_RIG) / 1000.0
-			return "EC-225 · Bay Giàn Đại Hùng (%.1fkm) · %d kt · %dm" % [dist_km, kts, alt_m]
+			var dist_str := GameState.format_distance_metric(global_position.distance_to(PAD_OIL_RIG))
+			return "EC-225 · Bay Giàn Đại Hùng (%s) · %s · %dm" % [dist_str, spd_str, alt_m]
 		FlightMode.FLY_TO_TRUONG_SA:
-			var dist_km := global_position.distance_to(PAD_TRUONG_SA) / 1000.0
-			return "EC-225 · Bay về Trường Sa (%.1fkm) · %d kt · %dm" % [dist_km, kts, alt_m]
-	return "EC-225 · %d kt · %dm" % [kts, alt_m]
+			var dist_str := GameState.format_distance_metric(global_position.distance_to(PAD_TRUONG_SA))
+			return "EC-225 · Bay về Trường Sa (%s) · %s · %dm" % [dist_str, spd_str, alt_m]
+	return "EC-225 · %s · %dm" % [spd_str, alt_m]
 
 
 func get_action_buttons() -> Array[Dictionary]:
@@ -451,6 +494,7 @@ func _get_pad_short_name(pad: PadLocation) -> String:
 
 
 func restore_to_pad(pad_i: int) -> void:
+	_release_helipad_clearance()
 	var clamped := clampi(pad_i, 0, int(PadLocation.OIL_RIG))
 	match clamped:
 		1:
@@ -532,6 +576,10 @@ func _configure_tour_orbit_for_pad(pad: PadLocation) -> void:
 func start_island_tour() -> void:
 	if _flight_mode != FlightMode.PARKED:
 		return
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
+	_atc_retry_t = 0.0
+	_hold_announced = false
 	_flight_mode = FlightMode.TOUR_ISLAND
 	_phase = FlightPhase.SPOOL_UP
 	_phase_t = 0.0
@@ -561,6 +609,10 @@ func start_island_tour() -> void:
 func start_pad_transfer(dest_pad: PadLocation) -> void:
 	if _flight_mode != FlightMode.PARKED or dest_pad == _current_pad:
 		return
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
+	_atc_retry_t = 0.0
+	_hold_announced = false
 	var involves_rig := (_current_pad == PadLocation.OIL_RIG or dest_pad == PadLocation.OIL_RIG)
 	_phase = FlightPhase.SPOOL_UP
 	_phase_t = 0.0
@@ -622,6 +674,7 @@ func _resolve_vn8618_safe_pad_pos(pad: PadLocation, base_pos: Vector3) -> Vector
 
 
 func _complete_flight_smooth() -> void:
+	_release_helipad_clearance()
 	_current_pad = _flight_dest_pad
 	var safe_pos := _resolve_vn8618_safe_pad_pos(_current_pad, _flight_dest_pos)
 	var holding_offset := safe_pos.distance_squared_to(_flight_dest_pos) > 0.25
@@ -652,6 +705,7 @@ func _complete_flight_smooth() -> void:
 
 
 func _complete_flight_immediately() -> void:
+	_release_helipad_clearance()
 	_current_pad = _flight_dest_pad
 	var safe_pos := _resolve_vn8618_safe_pad_pos(_current_pad, _flight_dest_pos)
 	var holding_offset := safe_pos.distance_squared_to(_flight_dest_pos) > 0.25
@@ -689,7 +743,57 @@ func prepare_for_commander() -> void:
 	flight_announcement.emit("Trực thăng EC-225 đã khởi động cánh quạt tại Sân đỗ H (128, -266), sẵn sàng đón Thủ Trưởng!")
 
 
+func _get_atc_ref() -> Node:
+	if _atc_ref != null and is_instance_valid(_atc_ref):
+		return _atc_ref
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
+	return _atc_ref
+
+
+func _is_held_by_commander() -> bool:
+	var atc := _get_atc_ref()
+	if atc != null and atc.has_method("is_aircraft_held"):
+		return bool(atc.call("is_aircraft_held", CALLSIGN))
+	return false
+
+
+func _request_helipad_clearance(purpose: String) -> bool:
+	var atc := _get_atc_ref()
+	if atc == null or not atc.has_method("request_helipad_clearance"):
+		_has_helipad_clearance = true
+		_helipad_clearance_purpose = purpose
+		return true
+	if bool(atc.call("request_helipad_clearance", CALLSIGN, purpose)):
+		_has_helipad_clearance = true
+		_helipad_clearance_purpose = purpose
+		_atc_lock_refresh_t = 0.0
+		return true
+	return false
+
+
+func _release_helipad_clearance() -> void:
+	var atc := _get_atc_ref()
+	if atc != null and atc.has_method("release_helipad"):
+		atc.call("release_helipad", CALLSIGN)
+	_has_helipad_clearance = false
+	_helipad_clearance_purpose = ""
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
+	_atc_lock_refresh_t = 0.0
+	_hold_announced = false
+
+
 func get_status_label() -> String:
+	if _waiting_helipad_takeoff or _waiting_helipad_landing:
+		if _is_held_by_commander():
+			return "Chờ lệnh Thủ trưởng (HOLD)"
+		var atc := _get_atc_ref()
+		if _waiting_helipad_takeoff and atc != null and str(atc.get("airspace_mode")) == AirfieldATCController.MODE_STORM_HOLD:
+			return "Chờ hết bão (Sân đỗ H)"
+		return "Chờ ATC Sân Đỗ H"
 	match _flight_mode:
 		FlightMode.TOUR_ISLAND:
 			if _current_pad == PadLocation.OIL_RIG:
@@ -704,6 +808,8 @@ func get_status_label() -> String:
 		FlightMode.FLY_TO_TRUONG_SA:
 			return "Đang bay về Trường Sa"
 		_:
+			if _current_pad == PadLocation.TRUONG_SA and _is_held_by_commander():
+				return "Chờ lệnh Thủ trưởng (HOLD)"
 			return "Sẵn sàng tại %s" % _get_pad_short_name(_current_pad)
 
 
@@ -804,6 +910,27 @@ func _tick_spool_up_phase(dt: float) -> bool:
 	_cur_roll = lerpf(_cur_roll, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 	if _rotor_rpm >= 0.999:
 		_rotor_rpm = 1.0
+		if _current_pad == PadLocation.TRUONG_SA and not _has_helipad_clearance:
+			_atc_retry_t -= dt
+			if _atc_retry_t <= 0.0:
+				_atc_retry_t = 0.85
+				if _request_helipad_clearance("TAKEOFF"):
+					_waiting_helipad_takeoff = false
+					_hold_announced = false
+					_phase = FlightPhase.HOVER_CHECK
+					_phase_t = 0.0
+					_hover_hold_t = 0.0
+					return true
+				_waiting_helipad_takeoff = true
+				if not _hold_announced:
+					_hold_announced = true
+					if _is_held_by_commander():
+						flight_announcement.emit("EC-225 chờ lệnh Thủ trưởng (HOLD) tại Sân đỗ Trường Sa!")
+					else:
+						flight_announcement.emit("EC-225 đang chờ huấn lệnh ATC Sân đỗ H để cất cánh...")
+			return false
+		_waiting_helipad_takeoff = false
+		_hold_announced = false
 		_phase = FlightPhase.HOVER_CHECK
 		_phase_t = 0.0
 		_hover_hold_t = 0.0
@@ -903,9 +1030,10 @@ func _sample_tour_point(ang: float) -> Vector3:
 
 
 func _tick_tour_island(dt: float) -> void:
-	_flight_elapsed += dt
+	if not _waiting_helipad_takeoff and not _waiting_helipad_landing:
+		_flight_elapsed += dt
 	_phase_t += dt
-	if _flight_elapsed >= 240.0:
+	if not _waiting_helipad_takeoff and not _waiting_helipad_landing and _flight_elapsed >= 240.0:
 		_complete_flight_smooth()
 		return
 
@@ -920,6 +1048,8 @@ func _tick_tour_island(dt: float) -> void:
 			_tick_hover_check_phase(dt, depart_yaw)
 		FlightPhase.CLIMB_OUT:
 			_rotor_rpm = 1.0
+			if _has_helipad_clearance and _helipad_clearance_purpose == "TAKEOFF" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
+				_release_helipad_clearance()
 			var to_e := entry_pt - global_position
 			var e_xz := Vector2(to_e.x, to_e.z)
 			var e_hdist := e_xz.length()
@@ -937,6 +1067,8 @@ func _tick_tour_island(dt: float) -> void:
 				_phase_t = 0.0
 		FlightPhase.CRUISE_OR_TOUR:
 			_rotor_rpm = 1.0
+			if _has_helipad_clearance and _helipad_clearance_purpose == "TAKEOFF" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
+				_release_helipad_clearance()
 			var mean_r := 0.5 * (_tour_rx + _tour_rz)
 			var omega_orbit := TOUR_SPEED_MPS / maxf(mean_r, 100.0)
 			var d_ang := omega_orbit * dt
@@ -959,8 +1091,32 @@ func _tick_tour_island(dt: float) -> void:
 
 			var pad_hdist := Vector2(_flight_dest_pos.x - global_position.x, _flight_dest_pos.z - global_position.z).length()
 			if (_tour_traveled_rad >= TAU - 1.15 and pad_hdist >= 270.0 and pad_hdist <= 520.0) or _tour_traveled_rad >= TAU:
-				_phase = FlightPhase.APPROACH_FLARE
-				_phase_t = 0.0
+				if _flight_dest_pad == PadLocation.TRUONG_SA:
+					if _has_helipad_clearance and _helipad_clearance_purpose == "LANDING":
+						_waiting_helipad_landing = false
+						_hold_announced = false
+						_phase = FlightPhase.APPROACH_FLARE
+						_phase_t = 0.0
+					else:
+						_atc_retry_t -= dt
+						if _atc_retry_t <= 0.0:
+							_atc_retry_t = 0.85
+							if _request_helipad_clearance("LANDING"):
+								_waiting_helipad_landing = false
+								_hold_announced = false
+								_phase = FlightPhase.APPROACH_FLARE
+								_phase_t = 0.0
+							else:
+								_waiting_helipad_landing = true
+								if not _hold_announced:
+									_hold_announced = true
+									if _is_held_by_commander():
+										flight_announcement.emit("EC-225 bay chờ trên không theo lệnh Thủ trưởng (HOLD)!")
+									else:
+										flight_announcement.emit("EC-225 đang bay vòng chờ huấn lệnh hạ cánh ATC Sân đỗ H...")
+				else:
+					_phase = FlightPhase.APPROACH_FLARE
+					_phase_t = 0.0
 		FlightPhase.APPROACH_FLARE:
 			_tick_approach_flare_phase(dt, TOUR_SPEED_MPS)
 			var pad_hdist := Vector2(_smooth_land_target.x - global_position.x, _smooth_land_target.z - global_position.z).length()
@@ -972,9 +1128,10 @@ func _tick_tour_island(dt: float) -> void:
 
 
 func _tick_pad_transfer(dt: float) -> void:
-	_flight_elapsed += dt
+	if not _waiting_helipad_takeoff and not _waiting_helipad_landing:
+		_flight_elapsed += dt
 	_phase_t += dt
-	if _flight_elapsed >= 260.0:
+	if not _waiting_helipad_takeoff and not _waiting_helipad_landing and _flight_elapsed >= 260.0:
 		_complete_flight_smooth()
 		return
 
@@ -989,6 +1146,8 @@ func _tick_pad_transfer(dt: float) -> void:
 			_tick_hover_check_phase(dt, leg_yaw)
 		FlightPhase.CLIMB_OUT:
 			_rotor_rpm = 1.0
+			if _has_helipad_clearance and _helipad_clearance_purpose == "TAKEOFF" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
+				_release_helipad_clearance()
 			var to_dst := Vector2(_flight_dest_pos.x - global_position.x, _flight_dest_pos.z - global_position.z)
 			var hdist := to_dst.length()
 			var dir := to_dst / maxf(hdist, 0.001)
@@ -1004,6 +1163,34 @@ func _tick_pad_transfer(dt: float) -> void:
 				_phase_t = 0.0
 		FlightPhase.CRUISE_OR_TOUR:
 			_rotor_rpm = 1.0
+			if _has_helipad_clearance and _helipad_clearance_purpose == "TAKEOFF" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
+				_release_helipad_clearance()
+			if _waiting_helipad_landing:
+				var omega_h := ISLAND_HOLD_SPEED_MPS / ISLAND_HOLD_RADIUS_M
+				_hold_orbit_angle = wrapf(_hold_orbit_angle - omega_h * dt, -PI, PI)
+				var look_h := _hold_orbit_angle - 0.34
+				var h_target := Vector3(
+					ISLAND_HOLD_CENTER.x + cos(look_h) * ISLAND_HOLD_RADIUS_M,
+					ISLAND_HOLD_CENTER.y,
+					ISLAND_HOLD_CENTER.z + sin(look_h) * ISLAND_HOLD_RADIUS_M
+				)
+				var to_h := h_target - global_position
+				var h_xz := Vector2(to_h.x, to_h.z)
+				var h_dir := h_xz / maxf(h_xz.length(), 0.001)
+				var h_vy := clampf((ISLAND_HOLD_CENTER.y - global_position.y) * 0.80, -2.2, 2.5)
+				var h_vel_now := Vector2(_vel.x, _vel.z)
+				var h_yaw := atan2(-h_vel_now.x, -h_vel_now.y) if h_vel_now.length() > 3.0 else atan2(-h_dir.x, -h_dir.y)
+				_step_velocity_and_attitude(Vector3(h_dir.x * ISLAND_HOLD_SPEED_MPS, h_vy, h_dir.y * ISLAND_HOLD_SPEED_MPS), 2.4, 2.0, 1.5, h_yaw, ISLAND_HOLD_SPEED_MPS, false, dt)
+				_atc_retry_t -= dt
+				if _atc_retry_t <= 0.0:
+					_atc_retry_t = 0.85
+					if _request_helipad_clearance("LANDING"):
+						_waiting_helipad_landing = false
+						_hold_announced = false
+						_phase = FlightPhase.APPROACH_FLARE
+						_phase_t = 0.0
+				return
+
 			var desired_land := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
 			var raw_to_dest := Vector2(_flight_dest_pos.x - global_position.x, _flight_dest_pos.z - global_position.z)
 			var raw_hdist := raw_to_dest.length()
@@ -1030,8 +1217,26 @@ func _tick_pad_transfer(dt: float) -> void:
 			_step_velocity_and_attitude(desired_vel, 2.4, 2.0, 1.8, tgt_yaw, CRUISE_SPEED_MPS, false, dt)
 
 			if hdist <= APPROACH_TRIGGER_DIST_M:
-				_phase = FlightPhase.APPROACH_FLARE
-				_phase_t = 0.0
+				if _flight_dest_pad == PadLocation.TRUONG_SA:
+					if _request_helipad_clearance("LANDING"):
+						_waiting_helipad_landing = false
+						_hold_announced = false
+						_phase = FlightPhase.APPROACH_FLARE
+						_phase_t = 0.0
+					else:
+						_waiting_helipad_landing = true
+						_atc_retry_t = 0.85
+						var rel_hold := Vector2(global_position.x - ISLAND_HOLD_CENTER.x, global_position.z - ISLAND_HOLD_CENTER.z)
+						_hold_orbit_angle = atan2(rel_hold.y, rel_hold.x)
+						if not _hold_announced:
+							_hold_announced = true
+							if _is_held_by_commander():
+								flight_announcement.emit("EC-225 bay chờ ngoài khơi theo lệnh Thủ trưởng (HOLD)!")
+							else:
+								flight_announcement.emit("EC-225 đang bay vòng chờ huấn lệnh hạ cánh ATC Sân đỗ H...")
+				else:
+					_phase = FlightPhase.APPROACH_FLARE
+					_phase_t = 0.0
 		FlightPhase.APPROACH_FLARE:
 			_tick_approach_flare_phase(dt, CRUISE_SPEED_MPS)
 		FlightPhase.FINAL_DESCEND:

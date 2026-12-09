@@ -72,7 +72,7 @@ var _hud_mode_saved: bool = false
 # Cached zero-alloc telemetry state
 var _tel_sync_accum: float = 0.0
 var _ref_scan_accum: float = 0.0
-var _cached_speed_kts: float = 0.0
+var _cached_speed_kmh: float = 0.0
 var _cached_heading_deg: float = 180.0
 var _cached_ukc_m: float = 13.3
 var _cached_ammo_oniks: int = MAX_ONIKS
@@ -437,7 +437,7 @@ func _ensure_ui_built() -> void:
 	title_vb.add_child(_panel_title_lbl)
 
 	_panel_lbl_sub = Label.new()
-	_panel_lbl_sub.text = "0.0 KT · HDG 180° · UKC 13.3m · VLS 48/48"
+	_panel_lbl_sub.text = "0.0 KM/H · HDG 180° · UKC 13.3m · VLS 48/48"
 	_panel_lbl_sub.add_theme_font_size_override("font_size", 11)
 	_panel_lbl_sub.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
 	_panel_lbl_sub.clip_text = true
@@ -1037,7 +1037,7 @@ func _sync_ship_telemetry() -> void:
 	if not (tv is Dictionary):
 		return
 	var d := tv as Dictionary
-	_cached_speed_kts = float(d.get("speed_kts", 0.0))
+	_cached_speed_kmh = float(d.get("speed_kmh", float(d.get("speed_mps", 0.0)) * GameState.MPS_TO_KMH))
 	_cached_heading_deg = float(d.get("heading_deg", 180.0))
 	_cached_ukc_m = float(d.get("ukc_m", 13.3))
 	_cached_ammo_oniks = int(d.get("ammo_oniks", MAX_ONIKS))
@@ -1079,12 +1079,12 @@ func _sync_fire_panel_readout() -> void:
 	if is_fire_panel_open and _panel_lbl_sub != null:
 		var vls_tot := _cached_ammo_oniks + _cached_ammo_kalibr + _cached_ammo_9m96e2 + _cached_ammo_9m96d
 		if _has_c4isr_tracks:
-			_panel_lbl_sub.text = "%.1f KT · HDG %03.0f° · UKC %.1fm · VLS %d/48 · C4ISR %d AIR / %d SEA" % [
-				_cached_speed_kts, _cached_heading_deg, _cached_ukc_m, vls_tot, _cached_air_tracks, _cached_sea_tracks
+			_panel_lbl_sub.text = "%.1f KM/H · HDG %03.0f° · UKC %.1fm · VLS %d/48 · C4ISR %d AIR / %d SEA" % [
+				_cached_speed_kmh, _cached_heading_deg, _cached_ukc_m, vls_tot, _cached_air_tracks, _cached_sea_tracks
 			]
 		else:
-			_panel_lbl_sub.text = "%.1f KT · HDG %03.0f° · UKC %.1fm · VLS %d/48" % [
-				_cached_speed_kts, _cached_heading_deg, _cached_ukc_m, vls_tot
+			_panel_lbl_sub.text = "%.1f KM/H · HDG %03.0f° · UKC %.1fm · VLS %d/48" % [
+				_cached_speed_kmh, _cached_heading_deg, _cached_ukc_m, vls_tot
 			]
 
 	# Integer hash avoids per-tick String allocation when ammo is unchanged

@@ -18,11 +18,12 @@ signal personnel_updated()
 
 const WAREHOUSE_LOAD_POS := Vector3(44.8, 2.52, -124.0)
 const LOGISTICS_ZONE_RADIUS: float = 12.0
-const MAX_PENDING_ROUTINE_DOSSIERS: int = 4
+const MAX_PENDING_ROUTINE_DOSSIERS: int = 3
 const MAX_PENDING_PERSONNEL_DOSSIERS: int = 4
 const MAX_PROMOTION_HISTORY: int = 40
-const ROUTINE_DOSSIER_INTERVAL_SEC: float = 95.0
+const ROUTINE_DOSSIER_INTERVAL_SEC: float = 240.0
 const URGENT_DEFER_COOLDOWN_SEC: float = 120.0
+const OFFSHORE_RESCUE_MIN_SESSION_SEC: float = 300.0
 
 ## V8.2.0 Canonical 13-Rank VPA Ladder (0..12: Enlisted -> NCO -> Company Officer -> Field Officer)
 const VPA_RANKS: Array[Dictionary] = [
@@ -77,8 +78,6 @@ const PERSONNEL_TITLE_PREFIXES: PackedStringArray = [
 
 const DAY1_PROMOTION_SEED_IDS: PackedStringArray = [
 	"mar_7",
-	"radar_s1a",
-	"uav_tech_2",
 ]
 
 ## 9 Paved-Road KamAZ-65224 Logistics Hauling Routes (6 Island + 3 Oil & Gas Fuel Depot Routes — 100% unobstructed aprons & asphalt roads)
@@ -559,10 +558,13 @@ var _cached_zone_result: Dictionary = {
 var _cached_load_prompt: String = ""
 var _cached_unload_prompt: String = ""
 
-# --- 2-Tier Official Approval Queue State (Tier 1 Live Urgent + Tier 2 Periodic Routine max 4) ---
+# --- 2-Tier Official Approval Queue State (Tier 1 Live Urgent + Tier 2 Periodic Routine max 3) ---
 var _routine_dossiers: Array[Dictionary] = []
 var _routine_seq: int = 1
 var _routine_template_cursor: int = 0
+var _routine_shuffle_bag: Array[int] = []
+var _routine_last_tpl_idx: int = -1
+var _routine_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _routine_spawn_timer: float = 0.0
 var _approval_elapsed: float = 0.0
 var _approval_poll_accum: float = 0.0
@@ -589,6 +591,9 @@ func _ready() -> void:
 		"kilo636": _empty_wp_kilo636,
 	}
 	_cached_zone_result["mission"] = _empty_logistics_dict
+	if _routine_rng == null:
+		_routine_rng = RandomNumberGenerator.new()
+	_routine_rng.randomize()
 	_seed_initial_routine_dossiers()
 	call_deferred("_connect_life_event_signals")
 
@@ -682,6 +687,9 @@ func _exit_tree() -> void:
 	_cached_zone_result.clear()
 	_empty_logistics_dict.clear()
 	_routine_dossiers.clear()
+	_routine_shuffle_bag.clear()
+	_routine_last_tpl_idx = -1
+	_routine_rng = null
 	_deferred_urgent_until.clear()
 	_deferred_urgent_tokens.clear()
 	_personnel_baselines.clear()
@@ -1009,8 +1017,10 @@ func _process(delta: float) -> void:
 				clear_garrison_order()
 
 		if _routine_dossiers.size() < MAX_PENDING_ROUTINE_DOSSIERS:
+			var pacing_scale: float = GameState.get_pacing_interval_scale() if GameState != null else 1.0
+			var eff_interval: float = ROUTINE_DOSSIER_INTERVAL_SEC * maxf(pacing_scale, 0.25)
 			_routine_spawn_timer += delta
-			if _routine_spawn_timer >= ROUTINE_DOSSIER_INTERVAL_SEC:
+			if _routine_spawn_timer >= eff_interval:
 				_routine_spawn_timer = 0.0
 				_spawn_next_routine_dossier(true)
 		_approval_poll_accum += delta
@@ -1027,6 +1037,12 @@ func play_sonar_ping() -> void:
 func play_alert_siren() -> void:
 	if AudioManager != null:
 		AudioManager.play_alert_siren()
+		var sfx_p: Variant = AudioManager.get("_sfx_player")
+		var siren_wav: Variant = AudioManager.get("_wav_siren")
+		if sfx_p is AudioStreamPlayer and siren_wav != null:
+			var sp := sfx_p as AudioStreamPlayer
+			if is_instance_valid(sp) and sp.stream == siren_wav:
+				sp.volume_db = -12.0
 
 
 func is_hq561_available_for_gifts() -> bool:
@@ -1278,9 +1294,12 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 							_hq179.call("reload_all_weapons", false)
 					_:
 						var h_tel: Dictionary = _hq179.call("get_vessel_telemetry_dict") as Dictionary if _hq179.has_method("get_vessel_telemetry_dict") else {}
-						msg = "[KỲ HẠM HQ-179] Đinh Tiên Hoàng (Project 22350): %s · %.1f kt · Ka-27PL: %s · 48 ống VLS sẵn sàng!" % [
+						var h_kmh := float(h_tel.get("speed_kmh", 0.0))
+						if not is_finite(h_kmh) or absf(h_kmh) < 0.05:
+							h_kmh = 0.0
+						msg = "[KỲ HẠM HQ-179] Đinh Tiên Hoàng (Project 22350): %s · %.1f km/h · Ka-27PL: %s · 48 ống VLS sẵn sàng!" % [
 							str(h_tel.get("autopilot_label", "Lái Tay")),
-							float(h_tel.get("speed_kts", 0.0)),
+							h_kmh,
 							str(h_tel.get("ka27_label", "Trong Hầm")),
 						]
 			else:
@@ -1536,7 +1555,7 @@ func get_fleet_snapshot() -> Dictionary:
 	var csb_heading: int = 180
 	var csb_state: String = "Neo Cầu Cảng 3"
 	var csb_mode: String = str(fleet_pos.get("csb8002_mode", "standby"))
-	var csb_knots: float = 0.0
+	var csb_speed_kmh: float = 0.0
 	var csb_heli_pos: Vector3 = Vector3(236.5, 4.65, 28.5)
 	var csb_heli_airborne: bool = false
 	var csb_heli_state: String = "parked"
@@ -1555,7 +1574,9 @@ func get_fleet_snapshot() -> Dictionary:
 					csb_pos = wp_v as Vector2
 				csb_heading = int(csb_tel.get("heading", 180))
 				csb_state = str(csb_tel.get("mission_label", "Neo Cầu Cảng 3"))
-				csb_knots = float(csb_tel.get("knots", 0.0))
+				csb_speed_kmh = float(csb_tel.get("speed_kmh", 0.0))
+				if not is_finite(csb_speed_kmh) or absf(csb_speed_kmh) < 0.05:
+					csb_speed_kmh = 0.0
 				var ap_m := str(csb_tel.get("autopilot_mode", ""))
 				csb_mode = ap_m if not ap_m.is_empty() else ("moored" if bool(csb_tel.get("moored", true)) else "manual")
 				csb_heli_airborne = bool(csb_tel.get("heli_airborne", false))
@@ -1597,7 +1618,7 @@ func get_fleet_snapshot() -> Dictionary:
 	var c295m_pos: Vector3 = Vector3(90.0, 2.585, -296.0)
 	var c295m_phase: String = "Đậu Sân Đỗ S1"
 	var c295m_airborne: bool = false
-	var c295m_knots: float = 0.0
+	var c295m_speed_kmh: float = 0.0
 	if _c295_transport != null and is_instance_valid(_c295_transport):
 		if _c295_transport.has_method("get_aircraft_world_pos"):
 			var mp_v: Variant = _c295_transport.call("get_aircraft_world_pos")
@@ -1609,14 +1630,16 @@ func get_fleet_snapshot() -> Dictionary:
 			c295m_phase = str(_c295_transport.call("get_flight_phase"))
 		if _c295_transport.has_method("is_airborne"):
 			c295m_airborne = bool(_c295_transport.call("is_airborne"))
-		if _c295_transport.has_method("get_airspeed_knots"):
-			c295m_knots = float(_c295_transport.call("get_airspeed_knots"))
+		if _c295_transport.has_method("get_airspeed_kmh"):
+			c295m_speed_kmh = float(_c295_transport.call("get_airspeed_kmh"))
+			if not is_finite(c295m_speed_kmh) or absf(c295m_speed_kmh) < 0.05:
+				c295m_speed_kmh = 0.0
 
 	var c295_aewc_pos: Vector3 = Vector3(142.0, 2.585, -296.0)
 	var c295_aewc_phase: String = "Trực Chiến Sân Đỗ S2"
 	var c295_aewc_airborne: bool = false
 	var c295_aewc_on_station: bool = false
-	var c295_aewc_knots: float = 0.0
+	var c295_aewc_speed_kmh: float = 0.0
 	if _c295_aewc != null and is_instance_valid(_c295_aewc):
 		if _c295_aewc.has_method("get_aircraft_world_pos"):
 			var ap_v: Variant = _c295_aewc.call("get_aircraft_world_pos")
@@ -1630,12 +1653,14 @@ func get_fleet_snapshot() -> Dictionary:
 			c295_aewc_airborne = bool(_c295_aewc.call("is_airborne"))
 		if _c295_aewc.has_method("is_on_station"):
 			c295_aewc_on_station = bool(_c295_aewc.call("is_on_station"))
-		if _c295_aewc.has_method("get_airspeed_knots"):
-			c295_aewc_knots = float(_c295_aewc.call("get_airspeed_knots"))
+		if _c295_aewc.has_method("get_airspeed_kmh"):
+			c295_aewc_speed_kmh = float(_c295_aewc.call("get_airspeed_kmh"))
+			if not is_finite(c295_aewc_speed_kmh) or absf(c295_aewc_speed_kmh) < 0.05:
+				c295_aewc_speed_kmh = 0.0
 
 	var hq179_pos: Vector2 = Vector2(433.0, 65.0)
 	var hq179_heading: int = 180
-	var hq179_knots: float = 0.0
+	var hq179_speed_kmh: float = 0.0
 	var hq179_mode: String = "manual"
 	var hq179_state: String = "Neo Cầu Cảng HQ-179"
 	var hq179_boat_state: String = "stowed_in_bay"
@@ -1653,10 +1678,12 @@ func get_fleet_snapshot() -> Dictionary:
 			if htel_v is Dictionary:
 				var htel := htel_v as Dictionary
 				hq179_heading = int(roundf(float(htel.get("heading_deg", 180.0)))) % 360
-				hq179_knots = float(htel.get("speed_kts", 0.0))
+				hq179_speed_kmh = float(htel.get("speed_kmh", 0.0))
+				if not is_finite(hq179_speed_kmh) or absf(hq179_speed_kmh) < 0.05:
+					hq179_speed_kmh = 0.0
 				hq179_mode = str(htel.get("autopilot_mode", "manual"))
 				var at_berth := bool(htel.get("at_home_berth", true))
-				hq179_state = "Neo Cầu Cảng HQ-179" if (at_berth and absf(hq179_knots) < 0.5 and hq179_mode == "manual") else str(htel.get("autopilot_label", "Cơ Động Biển Đông"))
+				hq179_state = "Neo Cầu Cảng HQ-179" if (at_berth and absf(hq179_speed_kmh) < 1.0 and hq179_mode == "manual") else str(htel.get("autopilot_label", "Cơ Động Biển Đông"))
 				hq179_boat_state = str(htel.get("boat_state", "stowed_in_bay"))
 				hq179_boat_label = str(htel.get("boat_label", "Trong Khoang"))
 				ka27pl_state = str(htel.get("ka27_state", "hangar_stowed"))
@@ -1704,7 +1731,9 @@ func get_fleet_snapshot() -> Dictionary:
 
 	var ssn189_pos: Vector2 = Vector2(68.0, 16.5)
 	var ssn189_heading: int = int(sub_tel.get("heading", 270)) % 360
-	var ssn189_knots: float = float(sub_tel.get("knots", 0.0))
+	var ssn189_speed_kmh: float = float(sub_tel.get("speed_kmh", 0.0))
+	if not is_finite(ssn189_speed_kmh) or absf(ssn189_speed_kmh) < 0.05:
+		ssn189_speed_kmh = 0.0
 	var ssn189_depth: float = float(sub_tel.get("depth", 0.0))
 	var ssn189_mode: String = "moored"
 	var ssn189_active_route: PackedVector2Array = _empty_route_xz
@@ -1752,7 +1781,7 @@ func get_fleet_snapshot() -> Dictionary:
 
 	var cq01_pos: Vector2 = GameState.aux_pos if GameState != null else Vector2(106.0, -17.6)
 	var cq01_heading: int = 45
-	var cq01_knots: float = 0.0
+	var cq01_speed_kmh: float = 0.0
 	if GameState != null:
 		var ad := GameState.aux_dir
 		if ad.length_squared() > 0.0001:
@@ -1767,7 +1796,9 @@ func get_fleet_snapshot() -> Dictionary:
 			if cqt_v is Dictionary:
 				var cqt := cqt_v as Dictionary
 				cq01_heading = int(cqt.get("heading", cq01_heading)) % 360
-				cq01_knots = float(cqt.get("knots", 0.0))
+				cq01_speed_kmh = float(cqt.get("speed_kmh", 0.0))
+				if not is_finite(cq01_speed_kmh) or absf(cq01_speed_kmh) < 0.05:
+					cq01_speed_kmh = 0.0
 
 	var rhib_pos: Vector2 = csb_pos
 	var rhib_deployed: bool = false
@@ -1836,13 +1867,13 @@ func get_fleet_snapshot() -> Dictionary:
 
 	var su30_1_pos: Vector3 = Vector3(43.0, 2.585, -378.0)
 	var su30_1_heading: int = 155
-	var su30_1_knots: float = 0.0
+	var su30_1_speed_kmh: float = 0.0
 	var su30_1_phase: String = "Đậu QRA P-I"
 	var su30_1_airborne: bool = false
 	var su30_1_alt_m: float = 0.0
 	var su30_2_pos: Vector3 = Vector3(77.0, 2.585, -378.0)
 	var su30_2_heading: int = 205
-	var su30_2_knots: float = 0.0
+	var su30_2_speed_kmh: float = 0.0
 	var su30_2_phase: String = "Đậu QRA P-I"
 	var su30_2_airborne: bool = false
 	var su30_2_alt_m: float = 0.0
@@ -1865,9 +1896,9 @@ func get_fleet_snapshot() -> Dictionary:
 						var jy1 := float(j1.get("yaw", -PI + 0.436332))
 						if is_finite(jy1):
 							su30_1_heading = int(round(fposmod(rad_to_deg(-jy1), 360.0))) % 360
-						su30_1_knots = float(j1.get("speed_kt", 0.0))
-						if not is_finite(su30_1_knots) or absf(su30_1_knots) < 0.05:
-							su30_1_knots = 0.0
+						su30_1_speed_kmh = float(j1.get("speed_kmh", 0.0))
+						if not is_finite(su30_1_speed_kmh) or absf(su30_1_speed_kmh) < 0.05:
+							su30_1_speed_kmh = 0.0
 						su30_1_phase = str(j1.get("phase_vi", su30_1_phase))
 						su30_1_airborne = bool(j1.get("airborne", false))
 						var ja1 := float(j1.get("alt_m", 0.0))
@@ -1880,9 +1911,9 @@ func get_fleet_snapshot() -> Dictionary:
 						var jy2 := float(j2.get("yaw", PI - 0.436332))
 						if is_finite(jy2):
 							su30_2_heading = int(round(fposmod(rad_to_deg(-jy2), 360.0))) % 360
-						su30_2_knots = float(j2.get("speed_kt", 0.0))
-						if not is_finite(su30_2_knots) or absf(su30_2_knots) < 0.05:
-							su30_2_knots = 0.0
+						su30_2_speed_kmh = float(j2.get("speed_kmh", 0.0))
+						if not is_finite(su30_2_speed_kmh) or absf(su30_2_speed_kmh) < 0.05:
+							su30_2_speed_kmh = 0.0
 						su30_2_phase = str(j2.get("phase_vi", su30_2_phase))
 						su30_2_airborne = bool(j2.get("airborne", false))
 						var ja2 := float(j2.get("alt_m", 0.0))
@@ -1905,13 +1936,13 @@ func get_fleet_snapshot() -> Dictionary:
 	_fleet_snapshot["ssn189_autopilot"] = bool(sub_tel.get("autopilot_active", false))
 	_fleet_snapshot["ssn189_pos"] = ssn189_pos
 	_fleet_snapshot["ssn189_heading"] = ssn189_heading
-	_fleet_snapshot["ssn189_knots"] = ssn189_knots
+	_fleet_snapshot["ssn189_speed_kmh"] = ssn189_speed_kmh
 	_fleet_snapshot["ssn189_depth"] = ssn189_depth
 	_fleet_snapshot["ssn189_mode"] = ssn189_mode
 	_fleet_snapshot["ssn189_active_route"] = ssn189_active_route
 	_fleet_snapshot["hq179_pos"] = hq179_pos
 	_fleet_snapshot["hq179_heading"] = hq179_heading
-	_fleet_snapshot["hq179_knots"] = hq179_knots
+	_fleet_snapshot["hq179_speed_kmh"] = hq179_speed_kmh
 	_fleet_snapshot["hq179_mode"] = hq179_mode
 	_fleet_snapshot["hq179_state"] = hq179_state
 	_fleet_snapshot["hq179_active_route"] = hq179_active_route
@@ -1927,7 +1958,7 @@ func get_fleet_snapshot() -> Dictionary:
 	_fleet_snapshot["csb8002_pos"] = csb_pos
 	_fleet_snapshot["csb8002_heading"] = csb_heading
 	_fleet_snapshot["csb8002_state"] = csb_state
-	_fleet_snapshot["csb8002_knots"] = csb_knots
+	_fleet_snapshot["csb8002_speed_kmh"] = csb_speed_kmh
 	_fleet_snapshot["csb8002_active_route"] = csb8002_active_route
 	_fleet_snapshot["csb_heli_pos"] = csb_heli_pos
 	_fleet_snapshot["csb_heli_airborne"] = csb_heli_airborne
@@ -1937,7 +1968,7 @@ func get_fleet_snapshot() -> Dictionary:
 	_fleet_snapshot["rhib_deployed"] = rhib_deployed
 	_fleet_snapshot["cq01_pos"] = cq01_pos
 	_fleet_snapshot["cq01_heading"] = cq01_heading
-	_fleet_snapshot["cq01_knots"] = cq01_knots
+	_fleet_snapshot["cq01_speed_kmh"] = cq01_speed_kmh
 	_fleet_snapshot["express_pos"] = express_pos
 	_fleet_snapshot["express_status"] = express_status
 	_fleet_snapshot["hq377_pos"] = fleet_pos.get("hq377", Vector2(166.5, 52.0))
@@ -1965,21 +1996,21 @@ func get_fleet_snapshot() -> Dictionary:
 	_fleet_snapshot["c295m_phase"] = c295m_phase
 	_fleet_snapshot["c295m_pos"] = c295m_pos
 	_fleet_snapshot["c295m_airborne"] = c295m_airborne
-	_fleet_snapshot["c295m_knots"] = c295m_knots
+	_fleet_snapshot["c295m_speed_kmh"] = c295m_speed_kmh
 	_fleet_snapshot["c295_aewc_phase"] = c295_aewc_phase
 	_fleet_snapshot["c295_aewc_pos"] = c295_aewc_pos
 	_fleet_snapshot["c295_aewc_airborne"] = c295_aewc_airborne
 	_fleet_snapshot["c295_aewc_on_station"] = c295_aewc_on_station
-	_fleet_snapshot["c295_aewc_knots"] = c295_aewc_knots
+	_fleet_snapshot["c295_aewc_speed_kmh"] = c295_aewc_speed_kmh
 	_fleet_snapshot["su30_1_pos"] = su30_1_pos
 	_fleet_snapshot["su30_1_heading"] = su30_1_heading
-	_fleet_snapshot["su30_1_knots"] = su30_1_knots
+	_fleet_snapshot["su30_1_speed_kmh"] = su30_1_speed_kmh
 	_fleet_snapshot["su30_1_phase"] = su30_1_phase
 	_fleet_snapshot["su30_1_airborne"] = su30_1_airborne
 	_fleet_snapshot["su30_1_alt_m"] = su30_1_alt_m
 	_fleet_snapshot["su30_2_pos"] = su30_2_pos
 	_fleet_snapshot["su30_2_heading"] = su30_2_heading
-	_fleet_snapshot["su30_2_knots"] = su30_2_knots
+	_fleet_snapshot["su30_2_speed_kmh"] = su30_2_speed_kmh
 	_fleet_snapshot["su30_2_phase"] = su30_2_phase
 	_fleet_snapshot["su30_2_airborne"] = su30_2_airborne
 	_fleet_snapshot["su30_2_alt_m"] = su30_2_alt_m
@@ -2356,7 +2387,7 @@ func perform_truck_cargo_op(truck_pos: Vector3) -> Dictionary:
 	if bool(zone.get("can_unload", false)):
 		return complete_logistics_dropoff()
 	if _logistics_stage == "IDLE" or _cached_active_mission.is_empty():
-		var idle_msg := "[HẬU CẦN] Chưa có lệnh vận chuyển. Hãy mở Tablet -> Phê Duyệt để nhận chuyến hàng KamAZ-65224!"
+		var idle_msg := "[HẬU CẦN] Chưa có lệnh vận chuyển. Hãy mở Tablet -> Nhiệm Vụ -> Phê Duyệt để nhận chuyến hàng KamAZ-65224!"
 		command_announced.emit(idle_msg)
 		return {"ok": false, "toast": idle_msg}
 	var tpos: Vector3 = _cached_active_mission["target_pos"] as Vector3
@@ -2371,7 +2402,7 @@ func perform_truck_cargo_op(truck_pos: Vector3) -> Dictionary:
 # ==============================================================================
 # 2-TIER OFFICIAL APPROVAL QUEUE (REQ #10)
 # Tier 1: Live Urgent (always pinned at top, dynamically synthesized)
-# Tier 2: Periodic Routine Official Dossiers (capped at MAX_PENDING_ROUTINE_DOSSIERS = 4)
+# Tier 2: Periodic Routine Official Dossiers (capped at MAX_PENDING_ROUTINE_DOSSIERS = 3)
 # ==============================================================================
 func _resolve_c4isr_network() -> Node:
 	if _c4isr_ref != null and is_instance_valid(_c4isr_ref):
@@ -2395,6 +2426,10 @@ func _is_urgent_deferred(urgent_id: String, token: String) -> bool:
 
 
 func _is_offshore_rescue_pending() -> bool:
+	if GameState == null or not is_instance_valid(GameState):
+		return false
+	if GameState._session_play_time_s < OFFSHORE_RESCUE_MIN_SESSION_SEC:
+		return false
 	if IslandLifeEvents == null or not is_instance_valid(IslandLifeEvents):
 		return false
 	for s: Dictionary in IslandLifeEvents.civic_situations:
@@ -2774,7 +2809,7 @@ func get_pending_approvals() -> Array[Dictionary]:
 				pmeta["pos"] = _resolve_soldier_world_pos(_personnel_records[pid] as Dictionary)
 		result.append(pd_copy)
 
-	# ---- TIER 2B: PERIODIC ROUTINE OFFICIAL DOSSIERS (CAPPED AT MAX 4) ----
+	# ---- TIER 2B: PERIODIC ROUTINE OFFICIAL DOSSIERS (CAPPED AT MAX 3) ----
 	for rd: Dictionary in _routine_dossiers:
 		result.append(rd.duplicate(true))
 
@@ -3209,7 +3244,7 @@ func defer_dossier(id: String) -> Dictionary:
 					var cur_day := GameState.day_count if GameState != null else 1
 					rec["rejected_until_day"] = cur_day + 1
 			_personnel_dossiers.remove_at(i)
-			var p_msg := "[PHÒNG QUÂN LỰC] Đã tạm hoãn tờ trình: %s." % p_title
+			var p_msg := "[PHÒNG QUÂN LỰC] Đã hoãn (1 ngày) tờ trình: %s." % p_title
 			command_announced.emit(p_msg)
 			_emit_personnel_changed()
 			_sync_approval_counts_if_changed(true)
@@ -3248,11 +3283,40 @@ func _seed_initial_routine_dossiers() -> void:
 	_routine_seq = 1
 	_routine_template_cursor = 0
 	_routine_spawn_timer = 0.0
-	# Seed 3 balanced initial routine dossiers (Logistics KamAZ dispatch + Fishing Lock + Oil & Gas Fuel Subsidy)
-	_append_routine_dossier_by_template_idx(0)
-	_append_routine_dossier_by_template_idx(1)
-	_append_routine_dossier_by_template_idx(7)
-	_routine_template_cursor = 2
+	_routine_last_tpl_idx = -1
+	_routine_shuffle_bag.clear()
+	# Clean minute-0: seed ONLY 1 calm initial routine dossier (Logistics KamAZ dispatch)
+	if _append_routine_dossier_by_template_idx(0):
+		_routine_last_tpl_idx = 0
+		_routine_template_cursor = 1
+	_refill_routine_shuffle_bag(_routine_last_tpl_idx)
+
+
+func _refill_routine_shuffle_bag(exclude_idx: int = -1) -> void:
+	_routine_shuffle_bag.clear()
+	var n := ROUTINE_DOSSIER_TEMPLATES.size()
+	if n <= 0:
+		return
+	for i in range(n):
+		if i == exclude_idx and n > 1:
+			continue
+		_routine_shuffle_bag.append(i)
+	if _routine_rng == null:
+		_routine_rng = RandomNumberGenerator.new()
+		_routine_rng.randomize()
+	for i in range(_routine_shuffle_bag.size() - 1, 0, -1):
+		var j := _routine_rng.randi_range(0, i)
+		var tmp := _routine_shuffle_bag[i]
+		_routine_shuffle_bag[i] = _routine_shuffle_bag[j]
+		_routine_shuffle_bag[j] = tmp
+	# Guarantee the next pop_back() NEVER repeats _routine_last_tpl_idx across bag refills
+	if _routine_shuffle_bag.size() >= 2 and _routine_last_tpl_idx >= 0:
+		var back_i := _routine_shuffle_bag.size() - 1
+		if _routine_shuffle_bag[back_i] == _routine_last_tpl_idx:
+			var swap_i := _routine_rng.randi_range(0, back_i - 1)
+			var tmp2 := _routine_shuffle_bag[back_i]
+			_routine_shuffle_bag[back_i] = _routine_shuffle_bag[swap_i]
+			_routine_shuffle_bag[swap_i] = tmp2
 
 
 func _has_routine_kind_pending(kind: String) -> bool:
@@ -3317,9 +3381,18 @@ func _spawn_next_routine_dossier(emit_signal: bool = true) -> bool:
 	if _routine_dossiers.size() >= MAX_PENDING_ROUTINE_DOSSIERS:
 		return false
 	var n := ROUTINE_DOSSIER_TEMPLATES.size()
-	for offset in range(n):
-		var idx := (_routine_template_cursor + offset) % n
+	if n <= 0:
+		return false
+	var max_attempts := maxi(n * 2, 4)
+	for _attempt in range(max_attempts):
+		if _routine_shuffle_bag.is_empty():
+			_refill_routine_shuffle_bag()
+		var idx: int = _routine_shuffle_bag.pop_back()
+		if idx == _routine_last_tpl_idx and n > 1:
+			_routine_shuffle_bag.insert(0, idx)
+			continue
 		if _append_routine_dossier_by_template_idx(idx):
+			_routine_last_tpl_idx = idx
 			_routine_template_cursor = (idx + 1) % n
 			if emit_signal:
 				_sync_approval_counts_if_changed(true)
@@ -3599,10 +3672,10 @@ func _build_fresh_personnel_record(base: Dictionary, npc_ref: Node) -> Dictionar
 		merit = 68
 	elif npc_id == "radar_s1a":
 		duty_days = 156
-		merit = 86
+		merit = 74
 	elif npc_id == "uav_tech_2":
 		duty_days = 134
-		merit = 84
+		merit = 72
 	else:
 		if init_idx >= 9:
 			duty_days = 125 + (h % 66)
@@ -3795,7 +3868,7 @@ func register_military_roster(npcs: Array) -> void:
 		_restore_personnel_dossiers_from_save(_pending_personnel_save)
 		_pending_personnel_save.clear()
 	elif created_any_record:
-		_check_auto_promotion_proposals(false)
+		_check_auto_promotion_proposals(false, 1)
 
 	_emit_personnel_changed()
 	_sync_approval_counts_if_changed(true)
@@ -3877,10 +3950,9 @@ func _build_personnel_dossier_dict(rec: Dictionary, forced_id: String = "") -> D
 			disp_name, unit_lbl, role_t, duty_days, merit, merit_req, cur_lbl, next_lbl
 		],
 		"approve_label": "Ký Thăng Hàm",
-		"defer_label": "Để Sau",
+		"defer_label": "Hoãn (1 ngày)",
 		"actions": [
 			{"id": "approve", "label": "Ký Thăng Hàm"},
-			{"id": "reject", "label": "Chưa Xét"},
 		],
 		"meta": {
 			"kind": "personnel_promotion",
@@ -3899,7 +3971,7 @@ func _build_personnel_dossier_dict(rec: Dictionary, forced_id: String = "") -> D
 	}
 
 
-func _check_auto_promotion_proposals(emit_signals: bool = true) -> int:
+func _check_auto_promotion_proposals(emit_signals: bool = true, max_new: int = -1) -> int:
 	if _personnel_dossiers.size() >= MAX_PENDING_PERSONNEL_DOSSIERS:
 		return 0
 	var cur_day := GameState.day_count if GameState != null else 1
@@ -3934,6 +4006,8 @@ func _check_auto_promotion_proposals(emit_signals: bool = true) -> int:
 	var added := 0
 	for rec: Dictionary in candidates:
 		if _personnel_dossiers.size() >= MAX_PENDING_PERSONNEL_DOSSIERS:
+			break
+		if max_new > 0 and added >= max_new:
 			break
 		_personnel_dossiers.append(_build_personnel_dossier_dict(rec))
 		added += 1
@@ -4010,7 +4084,7 @@ func request_manual_promotion_dossier(npc_id: String) -> Dictionary:
 				"ok": false,
 				"already_pending": true,
 				"dossier_id": str(pd.get("id", "")),
-				"toast": "[PHÒNG QUÂN LỰC] Tờ trình thăng hàm cho %s đã có sẵn tại Tab Phê Duyệt!" % disp,
+				"toast": "[PHÒNG QUÂN LỰC] Tờ trình thăng hàm cho %s đã có sẵn tại Tab Nhiệm Vụ -> Phê Duyệt!" % disp,
 			}
 	var merit := int(rec["merit"])
 	var merit_req := _get_merit_req_for_index(cur_idx)
@@ -4022,14 +4096,14 @@ func request_manual_promotion_dossier(npc_id: String) -> Dictionary:
 	if _personnel_dossiers.size() >= MAX_PENDING_PERSONNEL_DOSSIERS:
 		return {
 			"ok": false,
-			"toast": "[PHÒNG QUÂN LỰC] Hàng chờ Phê Duyệt đã đủ %d hồ sơ thăng hàm. Hãy xử lý bớt tại Tab Phê Duyệt!" % MAX_PENDING_PERSONNEL_DOSSIERS,
+			"toast": "[PHÒNG QUÂN LỰC] Hàng chờ Phê Duyệt đã đủ %d hồ sơ thăng hàm. Hãy xử lý bớt tại Tab Nhiệm Vụ -> Phê Duyệt!" % MAX_PENDING_PERSONNEL_DOSSIERS,
 		}
 
 	rec["rejected_until_day"] = -1
 	var dossier := _build_personnel_dossier_dict(rec)
 	_personnel_dossiers.append(dossier)
 	var pmeta := dossier["meta"] as Dictionary
-	var toast := "[PHÒNG QUÂN LỰC] Đã lập tờ trình thăng hàm %s -> %s cho %s. Mời Thủ Trưởng mở Tab Phê Duyệt để ký!" % [
+	var toast := "[PHÒNG QUÂN LỰC] Đã lập tờ trình thăng hàm %s -> %s cho %s. Mời Thủ Trưởng mở Tab Nhiệm Vụ -> Phê Duyệt để ký!" % [
 		str(pmeta["from_rank_label"]),
 		str(pmeta["to_rank_label"]),
 		str(rec["base_name"]),
@@ -4059,14 +4133,19 @@ func _handle_personnel_dossier_action(p_idx: int, clean_id: String, clean_action
 	var cur_day := GameState.day_count if GameState != null else 1
 	var old_disp := str(rec["display_name"])
 
-	if clean_action == "reject":
-		rec["rejected_until_day"] = cur_day + 3
+	if clean_action == "defer" or clean_action == "reject":
+		var cooldown_days := 1 if clean_action == "defer" else 3
+		rec["rejected_until_day"] = cur_day + cooldown_days
 		_personnel_dossiers.remove_at(p_idx)
-		var rej_msg := "[PHÒNG QUÂN LỰC] Chưa xét thăng hàm đợt này cho %s (sẽ rà soát lại sau 3 ngày)." % old_disp
+		var rej_msg := (
+			"[PHÒNG QUÂN LỰC] Đã hoãn (1 ngày) tờ trình thăng hàm cho %s (sẽ rà soát lại vào ngày mai)." % old_disp
+			if cooldown_days == 1 else
+			"[PHÒNG QUÂN LỰC] Chưa xét thăng hàm đợt này cho %s (sẽ rà soát lại sau 3 ngày)." % old_disp
+		)
 		command_announced.emit(rej_msg)
 		_emit_personnel_changed()
 		_sync_approval_counts_if_changed(true)
-		return _approval_result(true, clean_id, "reject", 2, rej_msg)
+		return _approval_result(true, clean_id, clean_action, 2, rej_msg)
 
 	var cur_idx := int(rec["rank_index"])
 	var cap_idx := int(rec["max_rank_index"])
@@ -4497,6 +4576,8 @@ func serialize_state() -> Dictionary:
 			"approved_count": approvals_completed_count,
 			"routine_seq": _routine_seq,
 			"template_cursor": _routine_template_cursor,
+			"shuffle_bag": _routine_shuffle_bag.duplicate(),
+			"last_tpl_idx": _routine_last_tpl_idx,
 		},
 		"personnel": _serialize_personnel_state(),
 		"patrol_missions": patrol_missions_state,
@@ -4614,6 +4695,17 @@ func deserialize_state(data: Dictionary) -> void:
 									dm.erase("pos")
 						_routine_dossiers.append(clean_d)
 		_routine_spawn_timer = 0.0
+		_routine_last_tpl_idx = int(ad.get("last_tpl_idx", -1))
+		_routine_shuffle_bag.clear()
+		var bag_v: Variant = ad.get("shuffle_bag")
+		if bag_v is Array:
+			var n_tpl := ROUTINE_DOSSIER_TEMPLATES.size()
+			for bv: Variant in (bag_v as Array):
+				var bi := int(bv)
+				if bi >= 0 and bi < n_tpl and not _routine_shuffle_bag.has(bi):
+					_routine_shuffle_bag.append(bi)
+		if _routine_shuffle_bag.is_empty():
+			_refill_routine_shuffle_bag(_routine_last_tpl_idx)
 	else:
 		approvals_completed_count = 0
 		_seed_initial_routine_dossiers()

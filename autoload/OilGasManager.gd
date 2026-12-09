@@ -51,6 +51,9 @@ const FSO_OFFLOAD_VISUAL_SEC: float = 14.0
 const FSO_NOMINAL_BOPD_REF: float = 7425.0
 const FSO_NOMINAL_FILL_SEC: float = 900.0
 const EXPORT_BN_VND_PER_PCT: float = 0.42
+const BLOWOUT_OVERDRIVE_CHOKE_PCT: int = 90
+const BOP_CRITICAL_INTEGRITY_PCT: float = 60.0
+const BOP_NEGLECT_GRACE_SEC: float = 120.0
 
 const STATUS_ONLINE: String = "ONLINE"
 const STATUS_SHUT_IN: String = "SHUT_IN"
@@ -117,6 +120,7 @@ var _sim_accum: float = 0.0
 var _sim_clock: float = 0.0
 var _fso_offload_timer: float = 0.0
 var _blowout_cooldown: float = 35.0
+var _bop_neglect_timer: float = 0.0
 var _last_bop_maint_day: int = -1
 var _rng := RandomNumberGenerator.new()
 var _snapshot: Dictionary = {}
@@ -136,6 +140,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	crew_heli_dispatch_handler = Callable()
+	_bop_neglect_timer = 0.0
 
 
 func _init_wells_if_needed() -> void:
@@ -225,8 +230,8 @@ func _step_simulation(tick_dt: float) -> void:
 			w["output_bopd"] = 0.0
 			w["status"] = STATUS_SHUT_IN
 		else:
-			if choke >= 100:
-				# Overdrive at 100% choke steadily builds wellhead pressure & thermal stress
+			if choke >= BLOWOUT_OVERDRIVE_CHOKE_PCT:
+				# Overdrive at 90-100% choke steadily builds wellhead pressure & thermal stress
 				stress = minf(1.0, stress + tick_dt * 0.024)
 				var target_psi_hi := WELL_BASE_PSI[i] + 340.0 + stress * 820.0 + ripple * 26.0
 				var target_temp_hi := WELL_BASE_TEMP[i] + 10.0 + stress * 19.5 + ripple * 0.8
@@ -239,7 +244,7 @@ func _step_simulation(tick_dt: float) -> void:
 				psi = lerpf(psi, target_psi_lo, active_rate_blend)
 				temp = lerpf(temp, target_temp_lo, clampf(tick_dt * 0.26, 0.0, 1.0))
 			else:
-				# Normal 75% operating regime stays cleanly inside 2100..2650 PSI
+				# Normal 75% operating regime stays cleanly inside 2100..2650 PSI (never auto-blowout!)
 				stress = maxf(0.0, stress - tick_dt * 0.06)
 				var target_psi_n := WELL_BASE_PSI[i] + stress * 240.0 + ripple * 18.0
 				var target_temp_n := WELL_BASE_TEMP[i] + stress * 7.0 + ripple * 0.6
@@ -259,7 +264,7 @@ func _step_simulation(tick_dt: float) -> void:
 					not blowout_alert_active
 					and triggered_blowout_idx < 0
 					and _blowout_cooldown <= 0.0
-					and choke >= 100
+					and choke >= BLOWOUT_OVERDRIVE_CHOKE_PCT
 					and psi >= 3250.0
 				):
 					var risk_t := clampf((psi - 3250.0) / 320.0, 0.0, 1.0)
@@ -282,8 +287,31 @@ func _step_simulation(tick_dt: float) -> void:
 
 	# Gentle BOP integrity wear while wells are active (faster under overpressure/blowout)
 	if not esd_active and not rig_evacuated and online_cnt > 0:
-		var wear_rate := 0.025 + float(overpress_cnt) * 0.08 + (0.18 if blowout_alert_active else 0.0)
+		var wear_rate := 0.012 + float(overpress_cnt) * 0.08 + (0.18 if blowout_alert_active else 0.0)
 		bop_integrity = clampf(bop_integrity - wear_rate * tick_dt, 40.0, 100.0)
+
+	# Real-physics BOP failure only when integrity < 60% is neglected too long while wells are online
+	if not esd_active and not rig_evacuated and online_cnt > 0 and not blowout_alert_active:
+		if bop_integrity < BOP_CRITICAL_INTEGRITY_PCT:
+			_bop_neglect_timer += tick_dt
+			if _bop_neglect_timer >= BOP_NEGLECT_GRACE_SEC and _blowout_cooldown <= 0.0 and triggered_blowout_idx < 0:
+				var best_well_i := -1
+				var best_well_psi := -1.0
+				for wi in range(WELL_COUNT):
+					var ww: Dictionary = wells[wi]
+					var w_psi := float(ww["pressure_psi"])
+					if int(ww["choke_pct"]) > 0 and w_psi > best_well_psi:
+						best_well_psi = w_psi
+						best_well_i = wi
+				if best_well_i >= 0:
+					var bop_risk_t := clampf((BOP_CRITICAL_INTEGRITY_PCT - bop_integrity) / 20.0, 0.0, 1.0)
+					var bop_chance := lerpf(0.015, 0.065, bop_risk_t) * (tick_dt / SIM_TICK_SEC)
+					if _bop_neglect_timer >= (BOP_NEGLECT_GRACE_SEC + 120.0) or _rng.randf() < bop_chance:
+						triggered_blowout_idx = best_well_i
+		else:
+			_bop_neglect_timer = maxf(0.0, _bop_neglect_timer - tick_dt * 2.0)
+	else:
+		_bop_neglect_timer = 0.0
 
 	_update_flare_intensity()
 	_fill_snapshot_in_place(online_cnt, overpress_cnt)
@@ -454,6 +482,7 @@ func trigger_esd_shut_in(active: bool) -> void:
 	blowout_alert_active = false
 	blowout_well_idx = -1
 	_blowout_cooldown = 90.0
+	_bop_neglect_timer = 0.0
 
 	for i in range(WELL_COUNT):
 		var w: Dictionary = wells[i]
@@ -482,6 +511,7 @@ func reset_from_esd() -> void:
 	blowout_alert_active = false
 	blowout_well_idx = -1
 	_blowout_cooldown = 60.0
+	_bop_neglect_timer = 0.0
 
 	for i in range(WELL_COUNT):
 		var w: Dictionary = wells[i]
@@ -499,7 +529,7 @@ func reset_from_esd() -> void:
 	oil_state_changed.emit()
 
 
-func trigger_blowout_alert(well_idx: int = -1) -> void:
+func trigger_blowout_alert(well_idx: int = -1, force_manual: bool = false) -> void:
 	_init_wells_if_needed()
 	if esd_active or rig_evacuated:
 		return
@@ -507,7 +537,7 @@ func trigger_blowout_alert(well_idx: int = -1) -> void:
 		return
 	var target_idx := well_idx
 	if target_idx < 0 or target_idx >= WELL_COUNT:
-		target_idx = 0
+		target_idx = -1
 		var max_psi := -1.0
 		for i in range(WELL_COUNT):
 			var w_scan: Dictionary = wells[i]
@@ -515,10 +545,24 @@ func trigger_blowout_alert(well_idx: int = -1) -> void:
 			if int(w_scan["choke_pct"]) > 0 and p_scan > max_psi:
 				max_psi = p_scan
 				target_idx = i
+		if target_idx < 0:
+			if not force_manual:
+				return
+			target_idx = 0
+
+	var w: Dictionary = wells[target_idx]
+	if not force_manual:
+		var ch_now := int(w["choke_pct"])
+		var psi_now := float(w["pressure_psi"])
+		var overpress_physics := (ch_now >= BLOWOUT_OVERDRIVE_CHOKE_PCT and psi_now >= 3000.0)
+		var bop_neglect_physics := (ch_now > 0 and bop_integrity < BOP_CRITICAL_INTEGRITY_PCT)
+		if not overpress_physics and not bop_neglect_physics:
+			# Guard: never trigger a blowout while rig is safely operating at <= 75% choke with healthy BOP
+			return
 
 	blowout_alert_active = true
 	blowout_well_idx = target_idx
-	var w: Dictionary = wells[target_idx]
+	_bop_neglect_timer = 0.0
 	if int(w["choke_pct"]) <= 0:
 		w["choke_pct"] = 100
 	w["pressure_psi"] = clampf(maxf(float(w["pressure_psi"]), 3420.0), 1600.0, 3600.0)
@@ -546,6 +590,7 @@ func resolve_blowout_alert(manual_override: bool = false) -> void:
 	blowout_alert_active = false
 	blowout_well_idx = -1
 	_blowout_cooldown = 90.0
+	_bop_neglect_timer = 0.0
 
 	if prev_idx >= 0 and prev_idx < WELL_COUNT:
 		var w: Dictionary = wells[prev_idx]
@@ -602,6 +647,7 @@ func perform_bop_maintenance() -> bool:
 	blowout_alert_active = false
 	blowout_well_idx = -1
 	_blowout_cooldown = 120.0
+	_bop_neglect_timer = 0.0
 	bop_integrity = 100.0
 
 	for i in range(WELL_COUNT):
@@ -728,6 +774,7 @@ func deserialize_state(d: Dictionary) -> void:
 	_sim_accum = 0.0
 	_fso_offload_timer = 0.0
 	_blowout_cooldown = 35.0
+	_bop_neglect_timer = 0.0
 
 	esd_active = bool(d.get("esd_active", false))
 	flare_lit = bool(d.get("flare_lit", not esd_active))
@@ -811,6 +858,7 @@ func reset_for_new_game() -> void:
 	_sim_clock = 0.0
 	_fso_offload_timer = 0.0
 	_blowout_cooldown = 35.0
+	_bop_neglect_timer = 0.0
 	_wells_initialized = false
 	_init_wells_if_needed()
 	_recompute_totals_and_snapshot()

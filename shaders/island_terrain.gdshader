@@ -19,20 +19,21 @@ uniform float u_uv_scale = 1.0;
 varying vec3 v_world_pos;
 varying vec4 v_splat;
 
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
+highp float hash21(highp vec2 p) {
+	uvec2 q = uvec2(ivec2(round(p)) + ivec2(32768));
+	q = 1103515245U * ((q >> 1U) ^ q.yx);
+	uint n = 1103515245U * (q.x ^ (q.y >> 3U));
+	return float(n) * (1.0 / 4294967295.0);
 }
 
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
+highp float vnoise(highp vec2 p) {
+	highp vec2 i = floor(p);
+	highp vec2 f = p - i;
+	highp vec2 u = f * f * (3.0 - 2.0 * f);
+	highp float a = hash21(i);
+	highp float b = hash21(i + vec2(1.0, 0.0));
+	highp float c = hash21(i + vec2(0.0, 1.0));
+	highp float d = hash21(i + vec2(1.0, 1.0));
 	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 

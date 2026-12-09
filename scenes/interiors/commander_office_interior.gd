@@ -245,7 +245,7 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"commander_desk":
 			return {
-				"toast": "Mở Trung Tâm Điều Hành Chỉ Huy Đảo Trường Sa...",
+				"toast": "Mở Bảng Quản Lý Đảo & Điều Hành Chỉ Huy Trường Sa...",
 				"modal": "commander_ops",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -680,7 +680,7 @@ func _build_commander_executive_desk() -> void:
 		for ax: float in [-0.29, 0.29]:
 			InteriorVisualUtils.add_box(desk, Vector3(side_v + ax, 0.54, 1.20), Vector3(0.07, 0.07, 0.54), _m_mahogany, false, true)
 
-	_register_interactable("commander_desk", "[E] Trung Tâm Điều Hành Chỉ Huy", Vector3(0.0, 1.05, -1.25), 3.0)
+	_register_interactable("commander_desk", "[E] Mở Quản Lý Đảo (Bàn Chỉ Huy)", Vector3(0.0, 1.05, -1.25), 3.0)
 	_register_slot("commander_chair", "sit_chair", Vector3(0.0, 0.0, -3.20), PI, 0.585)
 	# Visitor armchair seat cushions sit at Z = -2.25 + 1.20 = -1.05 (clear of backrest at -0.79!)
 	_register_slot("briefing_guest_1", "sit_talk", Vector3(-0.95, 0.0, -1.08), 0.0, 0.47)
@@ -1023,14 +1023,37 @@ func _resolve_world_refs() -> void:
 		_life_events_ref = get_node_or_null("/root/IslandLifeEvents")
 
 
+func _get_atc_wind_dir() -> int:
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_dir_deg"):
+		return int(_atc_ref.call("get_wind_dir_deg"))
+	if _game_state != null:
+		var wd_v: Variant = _game_state.get("wind_from_deg")
+		if wd_v is float or wd_v is int:
+			return int(roundf(fposmod(float(wd_v), 360.0)))
+	return 45
+
+
+func _get_atc_wind_kmh() -> int:
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_kmh"):
+		return maxi(0, roundi(float(_atc_ref.call("get_wind_kmh"))))
+	if _game_state != null:
+		var wk_v: Variant = _game_state.get("wind_speed_kmh")
+		if wk_v is float or wk_v is int:
+			return maxi(0, roundi(float(wk_v)))
+	return 24
+
+
 func _update_live_screens() -> void:
 	_resolve_world_refs()
 
 	var clock_s := "06:45"
 	var day_n := 1
 	var weather_s := "Biển lặng"
-	var wind_kts := 9
-	var wave_v := 0.62
+	var wind_dir := _get_atc_wind_dir()
+	var wind_kmh := _get_atc_wind_kmh()
+	var wind_bf: int = clampi(GameState.wind_beaufort_level, 0, 12) if GameState != null else 4
+	var wind_compass: String = GameState.get_wind_compass_label(float(wind_dir)) if GameState != null else "ĐB"
+	var wave_v := 1.3
 	var kilo_pos := Vector2(68.0, 16.5)
 	var kilo_depth := 0.0
 
@@ -1040,12 +1063,12 @@ func _update_live_screens() -> void:
 		if _game_state.has_method("get_weather_label_vi"):
 			weather_s = str(_game_state.call("get_weather_label_vi"))
 		day_n = int(_game_state.get("day_count"))
-		wind_kts = maxi(2, roundi(float(_game_state.get("wind_strength")) * 20.0))
-		wave_v = float(_game_state.get("wave_height"))
 		var sp_v: Variant = _game_state.get("sub_pos")
 		if sp_v is Vector2:
 			kilo_pos = sp_v as Vector2
 		kilo_depth = maxf(0.0, float(_game_state.get("sub_depth")))
+	if GameState != null:
+		wave_v = GameState.get_display_wave_height_m()
 
 	# 1. Read live C4ISR snapshot by reference (zero-alloc)
 	var f_units: Array = _EMPTY_ARR
@@ -1064,7 +1087,7 @@ func _update_live_screens() -> void:
 	var atc_short := "DÂN SỰ - QS"
 	var rwy_status := "TRỐNG"
 	var csb_pos := Vector2(236.5, 58.0)
-	var csb_kts := 0.0
+	var csb_kmh := 0.0
 	var c295m_phase := "Đậu Sân Đỗ S1"
 	var elev_nw := 0
 	var elev_ne := 0
@@ -1123,7 +1146,7 @@ func _update_live_screens() -> void:
 				if uid == "csb8002":
 					var cp: Vector3 = u.get("pos", Vector3(236.5, 0.0, 58.0)) as Vector3
 					csb_pos = Vector2(cp.x, cp.z)
-					csb_kts = float(u.get("knots", 0.0))
+					csb_kmh = float(u.get("speed_kmh", 0.0))
 				elif uid == "kilo636":
 					var kp: Vector3 = u.get("pos", Vector3(kilo_pos.x, 0.0, kilo_pos.y)) as Vector3
 					kilo_pos = Vector2(kp.x, kp.z)
@@ -1150,8 +1173,10 @@ func _update_live_screens() -> void:
 			atc_short = str(_atc_ref.call("get_airspace_mode_short_vi"))
 		if _atc_ref.has_method("get_runway_status_vi"):
 			rwy_status = str(_atc_ref.call("get_runway_status_vi"))
-		if _atc_ref.has_method("get_wind_knots"):
-			wind_kts = int(_atc_ref.call("get_wind_knots"))
+		wind_dir = _get_atc_wind_dir()
+		wind_kmh = _get_atc_wind_kmh()
+		if GameState != null:
+			wind_compass = GameState.get_wind_compass_label(float(wind_dir))
 		if _atc_ref.has_method("get_fleet_count") and _atc_ref.has_method("get_fleet_record_at"):
 			atc_flt_cnt = int(_atc_ref.call("get_fleet_count"))
 			for fi: int in range(atc_flt_cnt):
@@ -1179,11 +1204,11 @@ func _update_live_screens() -> void:
 
 	if _status_tex != null and _status_img != null and _status_bg != null:
 		_render_status_monitor_cpu(
-			clock_s, day_n, weather_s, wind_kts, wave_v, c4_pkt_id,
+			clock_s, day_n, weather_s, wind_dir, wind_compass, wind_kmh, wind_bf, wave_v, c4_pkt_id,
 			c4_tracks.size(), c4_hostile, c4_unknown, c4_civil, c4_alert, marine_alert,
 			sens_km, c295m_phase, c295m_flights, atc_air_cnt, maxi(atc_flt_cnt, 6),
 			atc_short, rwy_status, aewc_link, aewc_air, aewc_alt,
-			csb_pos, csb_kts, kilo_pos, kilo_depth,
+			csb_pos, csb_kmh, kilo_pos, kilo_depth,
 			elev_nw, elev_ne, elev_bs, ammo_nw, ammo_ne, ammo_bs, msl_cnt
 		)
 
@@ -1207,12 +1232,12 @@ func _build_status_monitor_bg() -> Image:
 
 
 func _render_status_monitor_cpu(
-	clock_str: String, day_num: int, weather_vi: String, wind_kts: int, wave_val: float,
+	clock_str: String, day_num: int, weather_vi: String, wind_dir: int, wind_compass: String, wind_kmh: int, wind_bf: int, wave_val: float,
 	c4_pkt_id: String, c4_track_cnt: int, c4_hostile_cnt: int, c4_unknown_cnt: int, c4_civil_cnt: int,
 	c4_alert_lvl: int, marine_alert_active: bool, sensor_range_km: float,
 	c295m_phase: String, c295m_flights: int, atc_airborne_cnt: int, atc_fleet_cnt: int,
 	atc_mode_short: String, runway_status: String, aewc_link_status: String, aewc_airborne: bool, aewc_alt_m: int,
-	csb_pos: Vector2, csb_knots: float, kilo_pos: Vector2, kilo_depth_m: float,
+	csb_pos: Vector2, csb_kmh: float, kilo_pos: Vector2, kilo_depth_m: float,
 	elev_s400_nw: int, elev_s400_ne: int, elev_bastion: int,
 	ammo_s400_nw: int, ammo_s400_ne: int, ammo_bastion: int, active_missile_cnt: int
 ) -> void:
@@ -1247,7 +1272,7 @@ func _render_status_monitor_cpu(
 		var pkt_tag_y := c4_pkt_id if not c4_pkt_id.is_empty() else "KIEM TRA IFF"
 		sscd_txt = "SSCD CANH GIOI VANG: %d CHUA XAC MINH | %s" % [c4_unknown_cnt, pkt_tag_y]
 	else:
-		sscd_txt = "SSCD TRUC BINH THUONG | %s | SONG %.2fM" % [weather_vi.to_upper(), wave_val]
+		sscd_txt = "SSCD TRUC BINH THUONG | %s | SONG %.1fM" % [weather_vi.to_upper(), wave_val]
 	_draw_text_5x7(_status_img, sscd_txt.left(76), 32, 45, 1, sscd_col)
 
 	# Row 2: Live ADIZ / Sea Intruder Summary
@@ -1272,7 +1297,7 @@ func _render_status_monitor_cpu(
 	_draw_text_5x7(_status_img, ("C-295 AEW&C    : %s | %s | QUET %.1fKM" % [aewc_link_status, aewc_alt_s, sensor_range_km]).left(78), 16, 111, 1, aewc_col)
 
 	# Row 5: Live CSB 8002 Coordinates
-	var csb_st := "%.1f KT" % csb_knots if csb_knots > 0.1 else ("TUAN TRA" if csb_pos.distance_to(Vector2(236.5, 58.0)) > 25.0 else "NEO CAU 3")
+	var csb_st := "%.1f KM/H" % csb_kmh if csb_kmh > 0.1 else ("TUAN TRA" if csb_pos.distance_to(Vector2(236.5, 58.0)) > 25.0 else "NEO CAU 3")
 	_draw_text_5x7(_status_img, "CSB 8002       : X=%6.0f  Z=%6.0f | %s" % [csb_pos.x, csb_pos.y, csb_st], 16, 132, 1, Color(0.38, 0.90, 1.0, 1.0))
 
 	# Row 6: Live Kilo 636 HQ-182 Coordinates & Depth
@@ -1290,7 +1315,7 @@ func _render_status_monitor_cpu(
 	_draw_text_5x7(_status_img, sam_txt.left(78), 16, 174, 1, sam_col)
 
 	# Row 8: Live Runway & Meteorology Telemetry
-	_draw_text_5x7(_status_img, ("DB 09/27: %s | GIO %02dKT | SONG %.1fM" % [runway_status.left(24), wind_kts, wave_val]).left(78), 16, 195, 1, Color(0.80, 0.92, 0.98, 1.0))
+	_draw_text_5x7(_status_img, ("DB 09/27: %s | GIO %03d° %s %d KM/H C%d | SONG %.1fM" % [runway_status.left(14), wind_dir, wind_compass, wind_kmh, wind_bf, wave_val]).left(78), 16, 195, 1, Color(0.80, 0.92, 0.98, 1.0))
 
 	# Animated Link-T Signal Equalizer Bars
 	var eq_col := Color(1.0, 0.38, 0.26, 1.0) if is_red_alert else (Color(1.0, 0.80, 0.24, 1.0) if is_yellow_alert else Color(0.14, 0.76, 0.92, 1.0))

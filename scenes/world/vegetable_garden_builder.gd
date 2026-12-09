@@ -31,6 +31,7 @@ const NPC_WATER_SPOTS_LOCAL: Array[Vector3] = [
 var _rng := RandomNumberGenerator.new()
 var _wind_materials: Array[ShaderMaterial] = []
 var _last_wind_val: float = -1.0
+var _last_wind_dir: Vector2 = Vector2.ZERO
 
 var _shade_mesh_tex: ImageTexture = null
 var _b40_wire_tex: ImageTexture = null
@@ -129,11 +130,22 @@ func _process(_delta: float) -> void:
 
 func _sync_wind_uniforms(force: bool = false) -> void:
 	var wind := GameState.wind_strength if GameState != null else 0.45
-	if force or absf(wind - _last_wind_val) > 0.002:
+	var wd := GameState.wind_dir_xz if GameState != null else Vector2(-0.70710678, 0.70710678)
+	if not wd.is_finite() or wd.length_squared() < 1e-6:
+		wd = Vector2(-0.70710678, 0.70710678)
+	var wind_dirty := force or absf(wind - _last_wind_val) > 0.002 or wd.distance_squared_to(_last_wind_dir) > 0.0001
+	if wind_dirty:
 		_last_wind_val = wind
-		for mat in _wind_materials:
-			if mat != null:
+		_last_wind_dir = wd
+	var fol_phase := OceanPhysics.foliage_phase if OceanPhysics != null else 0.0
+	var flt_phase := OceanPhysics.foliage_flutter_phase if OceanPhysics != null else 0.0
+	for mat in _wind_materials:
+		if mat != null:
+			if wind_dirty:
 				mat.set_shader_parameter("u_wind_strength", wind)
+				mat.set_shader_parameter("u_wind_dir", wd)
+			mat.set_shader_parameter("u_foliage_phase", fol_phase)
+			mat.set_shader_parameter("u_foliage_flutter_phase", flt_phase)
 
 
 func get_draw_call_count() -> int:
@@ -1569,6 +1581,11 @@ func _make_garden_wind_mat(
 	mat.set_shader_parameter("u_under_bounce_amount", under_amt)
 	mat.set_shader_parameter("u_sway_amp", sway_amp)
 	mat.set_shader_parameter("u_sway_freq", sway_freq)
+	if GameState != null:
+		mat.set_shader_parameter("u_wind_dir", GameState.wind_dir_xz)
+	if OceanPhysics != null:
+		mat.set_shader_parameter("u_foliage_phase", OceanPhysics.foliage_phase)
+		mat.set_shader_parameter("u_foliage_flutter_phase", OceanPhysics.foliage_flutter_phase)
 	mat.set_shader_parameter("u_roughness", rough)
 	mat.set_shader_parameter("u_alpha_scissor", alpha_scissor)
 	mat.set_shader_parameter("u_pin_bottom_uv", pin_bottom_uv)

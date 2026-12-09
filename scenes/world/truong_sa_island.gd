@@ -45,6 +45,7 @@ var _west_wing_plaque_tex: ImageTexture = null
 var _lighthouse_sign_tex: ImageTexture = null
 var _warehouse_sign_tex: ImageTexture = null
 var _anim_t: float = 0.0
+var _windsock_phase: float = 0.0
 var _last_lh_active: int = -1
 var _last_uplight_energy: float = -1.0
 
@@ -98,9 +99,18 @@ func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
 	_anim_t += delta
+	var wind_s := GameState.wind_strength
+	var wd := GameState.wind_dir_xz
+	if not wd.is_finite() or wd.length_squared() < 1e-6:
+		wd = Vector2(-0.70710678, 0.70710678)
+	else:
+		wd = wd.normalized()
+	var clamped_ws := clampf(wind_s, 0.0, 3.0)
+	if absf(clamped_ws - WorldBuilderUtils._flag_wind_strength) > 0.002 or wd.distance_squared_to(WorldBuilderUtils._flag_wind_dir) > 1e-5:
+		WorldBuilderUtils.update_flag_wind(wind_s, wd, OceanPhysics.flag_phase)
 	if _flag_cloth != null:
-		var wind := 0.7 + GameState.wind_strength * 1.1
-		_flag_cloth.rotation.y = sin(_anim_t * 1.15 * wind) * (0.07 + GameState.wind_strength * 0.05)
+		var downwind_yaw := atan2(-wd.y, wd.x)
+		_flag_cloth.rotation.y = downwind_yaw + sin(OceanPhysics.flag_phase * 0.65) * 0.08
 	if _radar_dish != null:
 		_radar_dish.rotation.y += delta * 0.95
 	if _atc_radar != null:
@@ -2780,7 +2790,7 @@ func _build_airfield_windsocks() -> void:
 	_windsock_mm.set_meta("no_batch", true)
 
 
-func _sync_airfield_dynamic_systems(_delta: float, force: bool) -> void:
+func _sync_airfield_dynamic_systems(delta: float, force: bool) -> void:
 	# 1. Hold-Short Stop Bar Lights (Red = Hold / Runway Busy / Storm Hold; Green = Runway Clear)
 	if _stop_bar_mat != null:
 		var red_flag := 1 if (_atc_controller != null and _atc_controller.get_hold_short_red()) else 0
@@ -2832,25 +2842,34 @@ func _sync_airfield_dynamic_systems(_delta: float, force: bool) -> void:
 			_last_papi27_whites = w27
 			_apply_papi_quad_colors(4, w27)
 
-	# 4. Animated Windsocks (zero-alloc smooth wind heading + inflation/droop from GameState.wind_strength)
+	# 4. Animated Windsocks (zero-alloc downwind yaw from GameState.wind_dir_xz synced 1:1 with ATC + inflation from wind_speed_kmh)
 	if _windsock_mm != null and _windsock_mm.multimesh != null and _windsock_anchors.size() >= 2:
 		var ws := GameState.wind_strength
-		var wind_from_rad := _atc_controller.get_wind_dir_rad() if _atc_controller != null else (1.134464 + sin(_anim_t * 0.07) * 0.14)
-		# Aviation wind heading H is FROM direction (0=N/-Z, 90=E/+X); local +Z maps to (sin(yaw), 0, cos(yaw)),
-		# so yaw = -H points the windsock tail accurately DOWNWIND (e.g., 065 deg ENE wind -> WSW tail)!
-		var downwind_yaw := -wind_from_rad
-		var inf := clampf((ws - 0.10) / 1.35, 0.18, 1.0)
-		var base_droop := lerpf(0.76, 0.04, inf) # positive X rotation pitches local +Z downward!
-		var rad_scale := lerpf(0.74, 1.08, inf)
-		var len_scale := lerpf(0.86, 1.06, inf)
+		var wd := GameState.wind_dir_xz
+		if not wd.is_finite() or wd.length_squared() < 1e-6:
+			wd = Vector2(-0.70710678, 0.70710678)
+		else:
+			wd = wd.normalized()
+		# Local +Z maps to (sin(yaw), 0, cos(yaw)) under Y rotation, so atan2(wd.x, wd.y) streams tail strictly downwind.
+		var downwind_yaw := atan2(wd.x, wd.y)
+		if _atc_controller != null:
+			var atc_from_rad := _atc_controller.get_wind_dir_rad()
+			downwind_yaw = atan2(-sin(atc_from_rad), cos(atc_from_rad))
+		var wind_kmh: float = _atc_controller.get_wind_kmh() if _atc_controller != null else GameState.wind_speed_kmh
+		var inf := clampf(wind_kmh / 30.0, 0.08, 1.0)
+		var base_droop := lerpf(1.02, 0.03, inf) # positive X rotation pitches local +Z downward!
+		var rad_scale := lerpf(0.70, 1.08, inf)
+		var len_scale := lerpf(0.84, 1.06, inf)
+		var dt := clampf(delta, 0.0, 0.05)
+		_windsock_phase = fposmod(_windsock_phase + dt * (2.6 + ws * 3.2), TAU * 100.0)
 		var mm := _windsock_mm.multimesh
 		var mm_origin: Vector3 = _windsock_mm.position
 		for i in range(2):
-			var phase := _anim_t * (2.6 + ws * 3.2) + float(i) * 1.85
+			var phase := _windsock_phase + float(i) * 1.85
 			var gust_yaw := sin(phase) * (0.05 + ws * 0.055)
 			var gust_pitch := cos(phase * 1.35) * (0.03 + ws * 0.035)
 			var b := Basis.from_euler(Vector3(base_droop + gust_pitch, downwind_yaw + gust_yaw, 0.0))
-			b = b.scaled(Vector3(rad_scale, rad_scale, len_scale))
+			b = b.scaled_local(Vector3(rad_scale, rad_scale, len_scale))
 			mm.set_instance_transform(i, Transform3D(b, _windsock_anchors[i] - mm_origin))
 
 

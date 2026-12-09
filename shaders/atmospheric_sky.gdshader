@@ -8,15 +8,19 @@ uniform vec3 u_moon_dir = vec3(-0.85, -0.28, 0.44);
 uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
 uniform float u_sunset_factor : hint_range(0.0, 1.0) = 0.35;
 uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
+uniform vec2 u_wind_dir = vec2(-0.7071, 0.7071);
+uniform vec2 u_cloud_uv_phase = vec2(0.0, 0.0);
+uniform float u_cloud_warp_phase = 0.0;
 
 uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
 uniform vec3 u_zenith_color : source_color = vec3(0.075, 0.25, 0.56);
 uniform vec3 u_ground_color : source_color = vec3(0.025, 0.115, 0.22);
 
 highp float hash21(highp vec2 p) {
-	highp vec2 q = fract(p * vec2(0.1031, 0.1030));
-	q += dot(q, q.yx + 33.33);
-	return fract((q.x + q.y) * q.x);
+	uvec2 q = uvec2(ivec2(round(p)) + ivec2(32768));
+	q = 1103515245U * ((q >> 1U) ^ q.yx);
+	uint n = 1103515245U * (q.x ^ (q.y >> 3U));
+	return float(n) * (1.0 / 4294967295.0);
 }
 
 // Strictly continuous highp quintic value noise (f = p - floor(p) guarantees ZERO boundary creases in Vulkan/Metal!)
@@ -112,19 +116,18 @@ void sky() {
 
 	// 4. Layered Maritime Cumulus Clouds (skipped during AT_CUBEMAP_PASS to keep Metal IBL fast!)
 	if (!AT_CUBEMAP_PASS && dir.y > 0.015) {
-		highp float drift = TIME * 0.008;
 		highp vec2 dome_uv = dir.xz / (dir.y + 0.22);
-		highp vec2 cloud_uv = dome_uv * 1.95 + vec2(drift, -drift * 0.42);
+		highp vec2 cloud_uv = dome_uv * 1.95 - u_cloud_uv_phase * 1.08;
 		float horizon_fade = smoothstep(0.015, 0.22, dir.y);
 
 		// Subtle high-altitude wispy cirrus veil (1 smooth quintic octave)
-		highp float cirrus = vnoise(dome_uv * vec2(2.15, 0.85) + vec2(drift * 0.55, 4.1));
+		highp float cirrus = vnoise(dome_uv * vec2(2.15, 0.85) - u_cloud_uv_phase * 0.62 + vec2(0.0, 4.1));
 		float cirrus_a = smoothstep(0.58, 0.88, cirrus) * 0.20 * horizon_fade * (1.0 - u_storm_factor * 0.6);
 		vec3 cirrus_col = mix(vec3(0.92, 0.95, 1.0), vec3(1.0, 0.70, 0.42), u_sunset_factor * 0.88) * max(0.14, u_day_factor);
 		col = mix(col, cirrus_col, cirrus_a);
 
 		// Main billowing tropical cumulus deck (3-octave fBm + 1-octave sun self-shadow -> 4-5 total vnoise calls!)
-		highp vec2 cloud_warp = vec2(sin(cloud_uv.y * 0.88 + drift * 0.45), cos(cloud_uv.x * 0.84 - drift * 0.35)) * 0.30;
+		highp vec2 cloud_warp = vec2(sin(cloud_uv.y * 0.88 + u_cloud_warp_phase * 0.45), cos(cloud_uv.x * 0.84 - u_cloud_warp_phase * 0.35)) * 0.30;
 		highp vec2 cloud_sample_uv = cloud_uv + cloud_warp;
 		highp vec2 c_pair = fbm_clouds(cloud_sample_uv);
 		highp float c_dens = c_pair.x;

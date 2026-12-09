@@ -133,6 +133,7 @@ const FONT_5X7: Dictionary = {
 	"&": [0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D],
 	"!": [0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04],
 	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
+	"°": [0x06, 0x09, 0x06, 0x00, 0x00, 0x00, 0x00],
 }
 
 
@@ -386,21 +387,29 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 		"meteo_forecast":
 			var clock_s := "06:45"
 			var w_vi := "Biển lặng"
-			var wind_v := 0.45
-			var wave_v := 0.62
+			var wind_kmh := 24.0
+			var wind_deg := 45
+			var wind_compass := "ĐB"
+			var beaufort := 4
+			var wave_v := 1.3
 			var storm_v := 0.0
 			if _game_state != null:
 				if _game_state.has_method("get_time_string"):
 					clock_s = str(_game_state.call("get_time_string"))
 				if _game_state.has_method("get_weather_label_vi"):
 					w_vi = str(_game_state.call("get_weather_label_vi"))
-				wind_v = float(_game_state.get("wind_strength"))
-				wave_v = float(_game_state.get("wave_height"))
 				storm_v = float(_game_state.get("storm_factor"))
-			var hpa := lerpf(1014.5, 974.0, clampf(storm_v * 0.85, 0.0, 1.0))
-			var status_note := "Cảnh báo bão — neo tàu an toàn!" if storm_v > 0.5 else "Hàng hải & bay trực thăng thuận lợi."
+			if GameState != null:
+				wind_kmh = maxf(0.0, GameState.wind_speed_kmh)
+				wind_deg = int(roundf(fposmod(GameState.wind_from_deg, 360.0)))
+				beaufort = clampi(GameState.wind_beaufort_level, 0, 12)
+				wind_compass = GameState.get_wind_compass_label(GameState.wind_from_deg)
+				wave_v = GameState.get_display_wave_height_m()
+			var severe_f := maxf(storm_v, clampf(float(beaufort - 6) / 6.0, 0.0, 1.0))
+			var hpa := lerpf(1014.5, 974.0, clampf(severe_f * 0.85, 0.0, 1.0))
+			var status_note := "Cảnh báo bão/gió mạnh — neo tàu an toàn!" if (storm_v > 0.5 or beaufort >= 8) else "Hàng hải & bay trực thăng thuận lợi."
 			return {
-				"toast": "Bản tin KTTV %s · %s · Khí áp %.1f hPa · Gió %.1f m/s · Sóng %.2f m · %s" % [clock_s, w_vi, hpa, wind_v * 14.0, wave_v, status_note],
+				"toast": "Bản tin KTTV %s · %s · Khí áp %.1f hPa · Gió %03d° (%s) %d km/h (Cấp %d) · Sóng %.1f m · %s" % [clock_s, w_vi, hpa, wind_deg, wind_compass, roundi(wind_kmh), beaufort, wave_v, status_note],
 				"modal": "",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -834,8 +843,11 @@ func _update_live_monitor() -> void:
 	var clock_str := "06:45"
 	var weather_key := "calm"
 	var weather_vi := "Biển lặng"
-	var wind_val := 0.45
-	var wave_val := 0.62
+	var wind_kmh := 24.0
+	var wind_deg := 45
+	var wind_compass := "ĐB"
+	var beaufort := 4
+	var wave_val := 1.3
 	var storm_val := 0.0
 	if _game_state != null:
 		if _game_state.has_method("get_time_string"):
@@ -843,13 +855,17 @@ func _update_live_monitor() -> void:
 		if _game_state.has_method("get_weather_label_vi"):
 			weather_vi = str(_game_state.call("get_weather_label_vi"))
 		weather_key = str(_game_state.get("weather"))
-		wind_val = float(_game_state.get("wind_strength"))
-		wave_val = float(_game_state.get("wave_height"))
 		storm_val = float(_game_state.get("storm_factor"))
+	if GameState != null:
+		wind_kmh = maxf(0.0, GameState.wind_speed_kmh)
+		wind_deg = int(roundf(fposmod(GameState.wind_from_deg, 360.0)))
+		beaufort = clampi(GameState.wind_beaufort_level, 0, 12)
+		wind_compass = GameState.get_wind_compass_label(GameState.wind_from_deg)
+		wave_val = GameState.get_display_wave_height_m()
 
 	_meteo_img.copy_from(_meteo_bg)
 
-	var is_storm := (weather_key == "storm" or storm_val > 0.55)
+	var is_storm := (weather_key == "storm" or storm_val > 0.55 or beaufort >= 9)
 	var hdr_col := Color(0.76, 0.12, 0.10, 1.0) if (is_storm and int(_anim_t * 3.0) % 2 == 0) else (Color(0.55, 0.14, 0.12, 1.0) if is_storm else Color(0.06, 0.28, 0.44, 1.0))
 	_meteo_img.fill_rect(Rect2i(8, 8, METEO_W - 16, 34), hdr_col)
 	var hdr_txt := "CẢNH BÁO BÃO BIỂN ĐÔNG - CẤP ĐỘ KHẨN!" if is_storm else "TRẠM KHÍ TƯỢNG THỦY VĂN TRƯỜNG SA [LIVE]"
@@ -857,28 +873,28 @@ func _update_live_monitor() -> void:
 	_draw_text_vn(_meteo_img, clock_str, METEO_W - 76, 17, 2, Color(0.55, 0.98, 1.0, 1.0))
 
 	# Barometer needle & pressure readout
-	var hpa := lerpf(1014.5, 974.0, clampf(storm_val * 0.85 + (0.28 if weather_key == "rain" else 0.0), 0.0, 1.0))
+	var severe_f := maxf(storm_val, clampf(float(beaufort - 6) / 6.0, 0.0, 1.0))
+	var hpa := lerpf(1014.5, 974.0, clampf(severe_f * 0.85 + (0.28 if weather_key == "rain" else 0.0), 0.0, 1.0))
 	var norm_p := clampf((hpa - 965.0) / 60.0, 0.0, 1.0)
 	var needle_ang := lerpf(PI * 0.82, PI * 2.18, norm_p)
 	_draw_line(_meteo_img, 96, 132, 96 + roundi(cos(needle_ang) * 42.0), 132 + roundi(sin(needle_ang) * 42.0), Color(1.0, 0.86, 0.24, 1.0), 2)
 	_draw_disc(_meteo_img, 96, 132, 5, Color(0.95, 0.95, 0.95, 1.0))
 	_draw_text_vn(_meteo_img, "%.1f HPA" % hpa, 46, 198, 2, Color(1.0, 0.90, 0.42, 1.0))
 
-	# Telemetry strings
-	var wind_ms := wind_val * 14.0
-	var wind_kt := wind_ms * 1.9438
-	var beaufort := clampi(int(round(wind_ms / 2.6)) + 1, 1, 10)
+	# Telemetry strings (100% Metric: km/h, Beaufort 0..12, live wind direction & display wave height)
+	var wind_kmh_i := roundi(wind_kmh)
 	_draw_text_vn(_meteo_img, "THỜI TIẾT: %s" % weather_vi, 180, 62, 2, Color(1.0, 0.52, 0.42, 1.0) if is_storm else Color(0.36, 1.0, 0.62, 1.0))
-	_draw_text_vn(_meteo_img, "GIÓ BIỂN: %.1f M/S (%.0f KT · CẤP %d)" % [wind_ms, wind_kt, beaufort], 180, 92, 1, Color(0.86, 0.95, 1.0, 1.0))
+	_draw_text_vn(_meteo_img, "GIÓ BIỂN: %d KM/H · CẤP %d" % [wind_kmh_i, beaufort], 180, 88, 1, Color(0.86, 0.95, 1.0, 1.0))
+	_draw_text_vn(_meteo_img, "HƯỚNG GIÓ: %03d° (%s)" % [wind_deg, wind_compass], 180, 106, 1, Color(0.76, 0.94, 1.0, 1.0))
 	var vis_txt := "2 KM" if is_storm else ("6 KM" if weather_key == "rain" else "18 KM")
-	_draw_text_vn(_meteo_img, "ĐỘ CAO SÓNG: %.2f M | TẦM NHÌN: %s" % [wave_val, vis_txt], 180, 114, 1, Color(0.45, 0.92, 1.0, 1.0))
+	_draw_text_vn(_meteo_img, "ĐỘ CAO SÓNG: %.1f M | TẦM NHÌN: %s" % [wave_val, vis_txt], 180, 124, 1, Color(0.45, 0.92, 1.0, 1.0))
 
 	# Live Ocean Wave Polyline Graph
 	var gx := 180.0
 	var gy := 142.0
 	var gw := 312.0
 	var gh := 68.0
-	var amp := clampf(wave_val * 12.5, 5.0, gh * 0.42)
+	var amp := clampf(4.0 + wave_val * 1.85, 5.0, gh * 0.42)
 	var prev_x := roundi(gx + 4.0)
 	var prev_y := roundi(gy + gh * 0.52 + sin(-_anim_t * 3.4) * amp * 0.72 + cos(-_anim_t * 2.1) * amp * 0.28)
 	for i in range(1, 44):

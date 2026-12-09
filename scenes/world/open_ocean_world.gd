@@ -58,6 +58,7 @@ var _seagulls_mm: MultiMeshInstance3D = null
 var _seagull_mat: ShaderMaterial = null
 var _seagull_centers: Array[Vector3] = []
 var _last_sat_wind: float = -1.0
+var _last_sat_wind_dir: Vector2 = Vector2.ZERO
 
 
 func _ready() -> void:
@@ -124,11 +125,22 @@ func _process(delta: float) -> void:
 		_stream_timer = 0.0
 		_update_distance_streaming(ref_pos, false)
 
-	# Animate flags & Song Tu Tay / An Bang Lighthouse beams
-	var wind := 0.8 + GameState.wind_strength * 1.4
-	for fl in _flags:
+	# Animate flags downwind along GameState.wind_dir_xz & Song Tu Tay / An Bang Lighthouse beams
+	var wind_s := GameState.wind_strength
+	var wd := GameState.wind_dir_xz
+	if not wd.is_finite() or wd.length_squared() < 1e-6:
+		wd = Vector2(-0.70710678, 0.70710678)
+	else:
+		wd = wd.normalized()
+	var clamped_ws := clampf(wind_s, 0.0, 3.0)
+	if absf(clamped_ws - WorldBuilderUtils._flag_wind_strength) > 0.002 or wd.distance_squared_to(WorldBuilderUtils._flag_wind_dir) > 1e-5:
+		WorldBuilderUtils.update_flag_wind(wind_s, wd, OceanPhysics.flag_phase)
+	var flag_downwind_yaw := atan2(-wd.y, wd.x)
+	var flag_gust_t := OceanPhysics.flag_phase * 0.65
+	for fi in range(_flags.size()):
+		var fl: Node3D = _flags[fi]
 		if fl != null and fl.is_visible_in_tree():
-			fl.rotation.y = sin(_anim_t * 2.9 * wind) * 0.16
+			fl.rotation.y = flag_downwind_yaw + sin(flag_gust_t + float(fi) * 1.1) * 0.08
 	if _stt_beam_pivot != null:
 		if _stt_beam_pivot.visible != GameState.lighthouse_active:
 			_stt_beam_pivot.visible = GameState.lighthouse_active
@@ -140,14 +152,25 @@ func _process(delta: float) -> void:
 		if GameState.lighthouse_active and _an_bang_beam_pivot.is_visible_in_tree():
 			_an_bang_beam_pivot.rotation.y += dt * 0.48
 
-	# Sync satellite foliage wind (dirty-checked; foliage_wind.gdshader uses built-in TIME!) + wildlife GPU shaders
-	var wind_s := GameState.wind_strength
-	if absf(wind_s - _last_sat_wind) > 0.004:
+	# Sync satellite foliage wind strength, direction & CPU-integrated phase + wildlife GPU shaders
+	var sat_wind_dirty := absf(wind_s - _last_sat_wind) > 0.004 or wd.distance_squared_to(_last_sat_wind_dir) > 0.0001
+	if sat_wind_dirty:
 		_last_sat_wind = wind_s
-		if _sat_bang_vuong_mat != null:
+		_last_sat_wind_dir = wd
+	var sat_fol_phase := OceanPhysics.foliage_phase
+	var sat_flt_phase := OceanPhysics.foliage_flutter_phase
+	if _sat_bang_vuong_mat != null:
+		if sat_wind_dirty:
 			_sat_bang_vuong_mat.set_shader_parameter("u_wind_strength", wind_s)
-		if _sat_palm_mat != null:
+			_sat_bang_vuong_mat.set_shader_parameter("u_wind_dir", wd)
+		_sat_bang_vuong_mat.set_shader_parameter("u_foliage_phase", sat_fol_phase)
+		_sat_bang_vuong_mat.set_shader_parameter("u_foliage_flutter_phase", sat_flt_phase)
+	if _sat_palm_mat != null:
+		if sat_wind_dirty:
 			_sat_palm_mat.set_shader_parameter("u_wind_strength", wind_s)
+			_sat_palm_mat.set_shader_parameter("u_wind_dir", wd)
+		_sat_palm_mat.set_shader_parameter("u_foliage_phase", sat_fol_phase)
+		_sat_palm_mat.set_shader_parameter("u_foliage_flutter_phase", sat_flt_phase)
 	if _seagull_mat != null and _seagulls_mm != null and _seagulls_mm.is_visible_in_tree():
 		_seagull_mat.set_shader_parameter("u_time", _anim_t)
 	if _reef_fish_mat != null and _reef_fish_mm != null and _reef_fish_mm.is_visible_in_tree():
@@ -420,6 +443,9 @@ func _make_sat_foliage_mat(
 	mat.set_shader_parameter("u_under_bounce_amount", 0.18)
 	mat.set_shader_parameter("u_sway_amp", sway_amp)
 	mat.set_shader_parameter("u_sway_freq", sway_freq)
+	mat.set_shader_parameter("u_wind_dir", GameState.wind_dir_xz)
+	mat.set_shader_parameter("u_foliage_phase", OceanPhysics.foliage_phase)
+	mat.set_shader_parameter("u_foliage_flutter_phase", OceanPhysics.foliage_flutter_phase)
 	mat.set_shader_parameter("u_roughness", 0.75)
 	mat.set_shader_parameter("u_alpha_scissor", alpha_scissor)
 	var tex := FloraMultiMesh.load_foliage_tex(tex_name)
@@ -683,19 +709,33 @@ func _update_blue_whale(dt: float, ref_pos: Vector3) -> void:
 	var orbit_ang := _anim_t * 0.042
 	var wx := POS_WHALE_CENTER.x + cos(orbit_ang) * 185.0
 	var wz := POS_WHALE_CENTER.z + sin(orbit_ang) * 145.0
-	# Periodic breaching / surfacing cycle every ~28s
+	# Periodic breaching / surfacing cycle every ~28s riding real OceanPhysics waves
 	var surf_wave := sin(_anim_t * 0.22)
-	var wy := lerpf(-9.5, -0.4, clampf(surf_wave * 0.5 + 0.5, 0.0, 1.0))
+	var base_wy := lerpf(-9.5, -0.4, clampf(surf_wave * 0.5 + 0.5, 0.0, 1.0))
 	var yaw := atan2(sin(orbit_ang) * 185.0, -cos(orbit_ang) * 145.0)
+	var fwd_x := -sin(yaw)
+	var fwd_z := -cos(yaw)
+	var wave_avg := 0.0
+	var wave_pitch := 0.0
+	var h_bow := 0.0
+	if OceanPhysics != null:
+		h_bow = OceanPhysics.sample_wave_height(wx + fwd_x * 9.2, wz + fwd_z * 9.2)
+		var h_stern := OceanPhysics.sample_wave_height(wx - fwd_x * 11.0, wz - fwd_z * 11.0)
+		wave_avg = 0.5 * (h_bow + h_stern)
+		wave_pitch = clampf(atan2(h_bow - h_stern, 20.2), -0.40, 0.40)
+	var wy := base_wy + wave_avg
+	var pitch := cos(_anim_t * 0.22) * 0.14 + wave_pitch
 
 	_whale_root.position = Vector3(wx, wy, wz)
-	_whale_root.rotation = Vector3(cos(_anim_t * 0.22) * 0.14, yaw, 0.0)
+	_whale_root.rotation = Vector3(pitch, yaw, 0.0)
 	if _whale_tail != null:
 		_whale_tail.rotation.x = sin(_anim_t * 1.65) * 0.28
 	if _whale_spout != null:
-		var surfacing := wy > -1.8
+		var surfacing := base_wy > -1.8
 		_whale_spout.visible = surfacing
 		if surfacing:
+			var spout_y_corr := clampf(h_bow - (wave_avg + 9.2 * sin(wave_pitch)), -0.6, 0.6)
+			_whale_spout.position.y = 1.45 + spout_y_corr
 			var pulse := 0.88 + 0.16 * sin(_anim_t * 4.5)
 			_whale_spout.scale = Vector3(pulse, 0.92 + 0.12 * sin(_anim_t * 3.1), pulse)
 	GameState.whale_world_pos = _whale_root.global_position
@@ -811,10 +851,13 @@ func _update_dolphins(_dt: float) -> void:
 		var ph: float = entry["phase"]
 		var r: float = entry["radius"]
 		var ang := _anim_t * 0.34 + ph * 0.35
+		var dx := POS_DOLPHIN_CENTER.x + cos(ang) * r
+		var dz := POS_DOLPHIN_CENTER.z + sin(ang) * r
 		var leap_u := fposmod(_anim_t * 0.42 + ph, 1.0)
 		var y_arc := -1.2 + maxf(0.0, sin(leap_u * PI * 2.0)) * 3.6
 		var pitch := cos(leap_u * PI * 2.0) * 0.58 if y_arc > -0.6 else 0.0
-		d.position = POS_DOLPHIN_CENTER + Vector3(cos(ang) * r, y_arc, sin(ang) * r)
+		var wave_y := OceanPhysics.sample_wave_height(dx, dz) if OceanPhysics != null else 0.0
+		d.position = Vector3(dx, POS_DOLPHIN_CENTER.y + y_arc + wave_y, dz)
 		d.rotation = Vector3(pitch, PI - ang, -0.10)
 
 

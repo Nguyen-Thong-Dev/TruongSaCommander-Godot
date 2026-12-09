@@ -1,8 +1,8 @@
 extends CanvasLayer
 class_name VehicleHUD
 
-## V6.0.4 — Modern Naval Glass HUD for CommanderJeep (UAZ-469), CQBoat (CQ-01), CSBRhibCano (CSB 8002-01) & HelicopterEC225
-## - Digital speedometer card (KM/H + Gear P/R/N/D for Jeep; KT for CQ-01 & RHIB; KT + ALT m for EC-225)
+## V9.0.0 — Modern Naval Glass HUD for CommanderJeep (UAZ-469), KamAZ-65224, CQBoat (CQ-01), CSBRhibCano (CSB 8002-01), HQ179Boat & HelicopterEC225
+## - Digital speedometer card (100% Metric KM/H + Gear P/R/N/D for Jeep/Truck; KM/H for CQ-01/RHIB/HQ-179-01; KM/H + ALT m for EC-225)
 ## - Top-Center HeadingTapeControl (scrolling compass + GPS target arrow)
 ## - Adaptive action buttons (Đèn / Còi / Tài Xế Hùng / Thủy Thủ Lái / Cẩu Lên Tàu / Chạy GPS / Neo Cảng, 100% UIIcons)
 ## - Dedicated multi-touch Left/Right Steer buttons + Steering Wheel Indicator (Bottom-Left) &
@@ -1096,7 +1096,7 @@ func _refresh_telemetry() -> void:
 		var rb := _active_vehicle as RigidBody3D
 		var fwd := rb.global_transform.basis.z
 		var fwd_mps := rb.linear_velocity.dot(fwd)
-		var kmh := absf(fwd_mps) * 3.6
+		var kmh := absf(fwd_mps) * GameState.MPS_TO_KMH
 		hdg_deg = fposmod(rad_to_deg(atan2(fwd.x, -fwd.z)), 360.0)
 		var gear := "P"
 		if kmh < 0.8:
@@ -1120,7 +1120,7 @@ func _refresh_telemetry() -> void:
 		var rb := _active_vehicle as RigidBody3D
 		var fwd := rb.global_transform.basis.z
 		var fwd_mps := rb.linear_velocity.dot(fwd)
-		var kmh := absf(fwd_mps) * 3.6
+		var kmh := absf(fwd_mps) * GameState.MPS_TO_KMH
 		hdg_deg = fposmod(rad_to_deg(atan2(fwd.x, -fwd.z)), 360.0)
 		var gear_v: Variant = _active_vehicle.get("_gear_label")
 		var gear := str(gear_v) if (gear_v is String and not str(gear_v).is_empty()) else "P"
@@ -1145,16 +1145,16 @@ func _refresh_telemetry() -> void:
 		_sync_truck_logistics_ui(vpos, true)
 	elif _vehicle_kind == "cq":
 		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
-		var kts := spd_mps * 1.94384
+		var kmh := spd_mps * GameState.MPS_TO_KMH
 		var yaw_v: float = float(_active_vehicle.get("_yaw"))
 		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
 		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
 		var is_dock := bool(_active_vehicle.get("_auto_docking"))
 		var is_gps := bool(_active_vehicle.get("_gps_autopilot"))
 		if _lbl_speed_num != null:
-			_lbl_speed_num.text = "%.1f" % kts
+			_lbl_speed_num.text = "%.1f" % kmh
 		if _lbl_speed_unit != null:
-			_lbl_speed_unit.text = "KT"
+			_lbl_speed_unit.text = "KM/H"
 		if _lbl_badge != null:
 			_lbl_badge.text = "GPS" if is_gps else ("NEO" if is_dock else "RIB")
 		if _lbl_subinfo != null:
@@ -1178,7 +1178,7 @@ func _refresh_telemetry() -> void:
 		_refresh_marine_depth_ukc(0.8, vpos)
 	elif _vehicle_kind == "rhib":
 		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
-		var kts := spd_mps * 1.94384
+		var kmh := spd_mps * GameState.MPS_TO_KMH
 		var yaw_v: float = float(_active_vehicle.get("_yaw"))
 		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
 		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
@@ -1186,9 +1186,9 @@ func _refresh_telemetry() -> void:
 		var is_rth := bool(_active_vehicle.call("is_rth_active")) if _active_vehicle.has_method("is_rth_active") else bool(_active_vehicle.get("_rth_autopilot"))
 		var can_hoist := bool(_active_vehicle.call("can_hoist_now")) if _active_vehicle.has_method("can_hoist_now") else false
 		if _lbl_speed_num != null:
-			_lbl_speed_num.text = "%.1f" % kts
+			_lbl_speed_num.text = "%.1f" % kmh
 		if _lbl_speed_unit != null:
-			_lbl_speed_unit.text = "KT"
+			_lbl_speed_unit.text = "KM/H"
 		if _lbl_badge != null:
 			_lbl_badge.text = "VỀ TÀU" if is_rth else ("GPS" if is_gps else ("CẨU" if can_hoist else "RHIB"))
 		if _lbl_subinfo != null:
@@ -1208,16 +1208,16 @@ func _refresh_telemetry() -> void:
 		_refresh_marine_depth_ukc(0.7, vpos)
 	elif _vehicle_kind == "hq179_boat":
 		var spd_mps: float = absf(float(_active_vehicle.get("_speed_mps")))
-		var kts := spd_mps * 1.94384
+		var kmh := spd_mps * GameState.MPS_TO_KMH
 		var yaw_v: float = float(_active_vehicle.get("_yaw"))
 		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
 		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
 		var is_gps := bool(_active_vehicle.get("_gps_autopilot"))
 		var is_rth := bool(_active_vehicle.call("is_rth_active")) if _active_vehicle.has_method("is_rth_active") else bool(_active_vehicle.get("_rth_autopilot"))
 		if _lbl_speed_num != null:
-			_lbl_speed_num.text = "%.1f" % kts
+			_lbl_speed_num.text = "%.1f" % kmh
 		if _lbl_speed_unit != null:
-			_lbl_speed_unit.text = "KT"
+			_lbl_speed_unit.text = "KM/H"
 		if _lbl_badge != null:
 			_lbl_badge.text = "VỀ TÀU" if is_rth else ("GPS" if is_gps else "XUỒNG")
 		if _lbl_subinfo != null:
@@ -1237,15 +1237,15 @@ func _refresh_telemetry() -> void:
 		_refresh_marine_depth_ukc(0.75, vpos)
 	elif _vehicle_kind == "heli":
 		var spd_mps: float = float(_active_vehicle.get("_cur_speed_mps"))
-		var kts := int(round(spd_mps * 1.94384))
+		var kmh := int(round(spd_mps * GameState.MPS_TO_KMH))
 		var alt_m := int(round(maxf(vpos.y - 2.66, 0.0)))
 		var yaw_v: float = float(_active_vehicle.get("_cur_yaw"))
 		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
 		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
 		if _lbl_speed_num != null:
-			_lbl_speed_num.text = "%d" % kts
+			_lbl_speed_num.text = "%d" % kmh
 		if _lbl_speed_unit != null:
-			_lbl_speed_unit.text = "KT"
+			_lbl_speed_unit.text = "KM/H"
 		if _lbl_badge != null:
 			_lbl_badge.text = "ALT %dm" % alt_m
 		if _lbl_subinfo != null:
@@ -1355,11 +1355,11 @@ func _apply_responsive_layout() -> void:
 
 	# Cap SpeedometerCard cleanly & center HeadingTape inside exact open gap [speed_right + 6, tr_left - 6]!
 	var tr_left := safe_w - tr_total_w
-	var speed_right := 152.0 if _is_super_compact else (216.0 if ultra_narrow else 258.0)
+	var speed_right := 162.0 if _is_super_compact else (226.0 if ultra_narrow else 268.0)
 	if _speed_card != null:
 		var sc_min_w := _speed_card.get_combined_minimum_size().x
-		var max_speed_w := maxf(tr_left - 116.0, 128.0)
-		speed_right = clampf(maxf(sc_min_w, 136.0 if _is_super_compact else 196.0), 128.0, max_speed_w)
+		var max_speed_w := maxf(tr_left - 116.0, 138.0)
+		speed_right = clampf(maxf(sc_min_w, 148.0 if _is_super_compact else 206.0), 138.0, max_speed_w)
 		_speed_card.offset_left = 0.0
 		_speed_card.offset_right = speed_right
 

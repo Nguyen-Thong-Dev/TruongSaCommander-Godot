@@ -14,6 +14,11 @@ signal status_changed(state: String, label: String)
 signal heli_announcement(msg: String)
 signal rescue_completed(msg: String)
 
+const AIRCRAFT_ID: String = "csb_sar"
+const CALLSIGN: String = "CSB SAR-01"
+const STAND_ID_DECK: String = "BOONG CSB 8002"
+const ATC_UPDATE_INTERVAL_SEC: float = 0.50
+
 const DEFAULT_PAD_LOCAL := Vector3(0.0, 4.65, 29.5)
 const DEFAULT_RESCUE_XZ := Vector2(-480.0, 140.0)
 const PATROL_RADIUS_M: float = 260.0
@@ -24,8 +29,8 @@ const APPROACH_HOVER_ALT_M: float = 7.0
 const APPROACH_BRAKE_DIST_M: float = 320.0
 const RESCUE_HOVER_Y: float = 18.0
 const RESCUE_BASKET_SEA_Y: float = 2.0
-const PATROL_SPEED_MPS: float = 28.0         # 54.4 kt coordinated patrol (28-30 m/s, <= 0.31 G)
-const CRUISE_SPEED_MPS: float = 40.0         # 78 kt SAR rescue max (0.24 G accel)
+const PATROL_SPEED_MPS: float = 28.0         # 101 km/h coordinated patrol (28-30 m/s, <= 0.31 G)
+const CRUISE_SPEED_MPS: float = 40.0         # 144 km/h SAR rescue max (0.24 G accel)
 const APPROACH_SPEED_MPS: float = 34.0       # Smooth approach braking from 320m @ 1.8 m/s^2
 const APPROACH_DECEL_MPS2: float = 1.80
 const SPOOL_UP_DUR_SEC: float = 6.00         # 6.0s S-curve turbine spool-up
@@ -40,6 +45,9 @@ var _game_state: Node = null
 var _audio_mgr: Node = null
 var _life_events: Node = null
 var _interior_mgr: Node = null
+var _atc_ref: Node = null
+var _atc_registered: bool = false
+var _atc_telem_accum: float = 0.0
 
 var _state: String = "parked"
 var _pending_mission: String = "patrol"  # "patrol" or "rescue"
@@ -93,6 +101,7 @@ var _mat_cg_orange: StandardMaterial3D = null
 
 
 func _ready() -> void:
+	add_to_group("csb_sar_heli")
 	top_level = true
 	_is_headless = (DisplayServer.get_name() == "headless")
 	_game_state = get_node_or_null("/root/GameState")
@@ -103,9 +112,13 @@ func _ready() -> void:
 	_build_visuals()
 	_setup_rotor_audio()
 	_snap_to_ship_pad()
+	_tick_atc_telemetry(ATC_UPDATE_INTERVAL_SEC)
 
 
 func _exit_tree() -> void:
+	_clear_atc_vip_flag()
+	_atc_ref = null
+	_atc_registered = false
 	if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
 		_rotor_audio_3d.stop()
 		_rotor_audio_3d.stream = null
@@ -149,6 +162,12 @@ func set_helideck_pad_local(pad_local: Vector3) -> void:
 # PUBLIC COMMAND & QUERY API
 # ==============================================================================
 func command_patrol() -> void:
+	if _is_held_by_commander() and (_state == "parked" or _state == "spool_up"):
+		if _state == "spool_up":
+			_set_state("parked")
+		_clear_atc_vip_flag()
+		heli_announcement.emit("[KHÔNG QUÂN] CSB SAR-01 đang ở trạng thái GIỮ CHỜ (HOLD) theo lệnh Thủ trưởng - giữ nguyên trên sàn đáp CSB 8002!")
+		return
 	_pending_mission = "patrol"
 	if _state == "patrol":
 		heli_announcement.emit("[KHÔNG QUÂN] Trực thăng SAR CSB 8002 đang bay tuần tra bảo vệ quanh tàu!")
@@ -166,6 +185,12 @@ func command_patrol() -> void:
 
 
 func command_rescue(target_xz: Vector2 = DEFAULT_RESCUE_XZ) -> void:
+	if _is_held_by_commander() and (_state == "parked" or _state == "spool_up"):
+		if _state == "spool_up":
+			_set_state("parked")
+		_clear_atc_vip_flag()
+		heli_announcement.emit("[CỨU HỘ] CSB SAR-01 đang ở trạng thái GIỮ CHỜ (HOLD) theo lệnh Thủ trưởng - giữ nguyên trên sàn đáp CSB 8002!")
+		return
 	_pending_mission = "rescue"
 	_rescue_resolved_this_sortie = false
 	var use_xz := target_xz
@@ -219,7 +244,7 @@ func get_state() -> String:
 func get_status_label() -> String:
 	match _state:
 		"parked":
-			return "Đậu Sàn Đáp"
+			return "Đậu Sàn Đáp (HOLD)" if _is_held_by_commander() else "Đậu Sàn Đáp"
 		"spool_up":
 			return "Khởi Động"
 		"takeoff":
@@ -239,6 +264,25 @@ func get_status_label() -> String:
 
 func is_airborne() -> bool:
 	return _state != "parked" and _state != "spool_up"
+
+
+func get_airspeed_kmh() -> float:
+	return (_vel.length() * GameState.MPS_TO_KMH) if is_airborne() else 0.0
+
+
+func get_airspeed_knots() -> float:
+	return get_airspeed_kmh() / 1.852
+
+
+func trigger_priority_sortie() -> bool:
+	if _is_held_by_commander():
+		_clear_atc_vip_flag()
+		heli_announcement.emit("[KHÔNG QUÂN] CSB SAR-01 đang ở trạng thái GIỮ CHỜ (HOLD) theo lệnh Thủ trưởng - giữ nguyên trên sàn đáp CSB 8002!")
+		return false
+	if _state == "parked":
+		command_patrol()
+		return true
+	return false
 
 
 func is_taking_off_or_landing() -> bool:
@@ -380,6 +424,67 @@ func _process(delta: float) -> void:
 			_tick_landing(dt)
 
 	_update_rotors_lights_and_audio(dt)
+	_tick_atc_telemetry(dt)
+
+
+func _ensure_atc_ref() -> Node:
+	if _atc_ref != null and is_instance_valid(_atc_ref):
+		return _atc_ref
+	_atc_registered = false
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
+	return _atc_ref
+
+
+func _is_held_by_commander() -> bool:
+	var atc := _ensure_atc_ref()
+	if atc != null and is_instance_valid(atc) and atc.has_method("is_aircraft_held"):
+		return bool(atc.call("is_aircraft_held", CALLSIGN))
+	return false
+
+
+func _clear_atc_vip_flag() -> void:
+	var atc := _ensure_atc_ref()
+	if atc != null and is_instance_valid(atc) and atc.has_method("clear_vip_flag"):
+		atc.call("clear_vip_flag", CALLSIGN)
+
+
+func _tick_atc_telemetry(dt: float) -> void:
+	_atc_telem_accum += dt
+	if _atc_telem_accum < ATC_UPDATE_INTERVAL_SEC:
+		return
+	_atc_telem_accum = 0.0
+	_ensure_atc_ref()
+	if _atc_ref == null or not is_instance_valid(_atc_ref):
+		return
+	var air := is_airborne()
+	var alt_m := maxf(global_position.y, 0.0) if air else 0.0
+	var spd_kmh := get_airspeed_kmh()
+	var spd_kts := get_airspeed_knots()
+	var stand := "AIR" if air else STAND_ID_DECK
+	if not _atc_registered:
+		_atc_registered = true
+		if _atc_ref.has_method("register_ship_helis"):
+			_atc_ref.call("register_ship_helis", null, self)
+		if _atc_ref.has_method("register_aircraft"):
+			_atc_ref.call("register_aircraft", AIRCRAFT_ID, {
+				"callsign": CALLSIGN,
+				"short_callsign": "CSB SAR",
+				"role": "MILITARY",
+				"schedule": "HẠM TÀU CSB 8002",
+				"mission_vi": "CỨU HỘ SAR BIỂN",
+				"stand_id": stand,
+				"phase_vi": get_status_label(),
+				"pos": global_position,
+				"alt_m": alt_m,
+				"speed_kmh": spd_kmh,
+				"knots": spd_kts,
+				"node_ref": self,
+			})
+	if _atc_ref.has_method("update_aircraft_status"):
+		_atc_ref.call("update_aircraft_status", AIRCRAFT_ID, get_status_label(), stand, global_position, alt_m, spd_kts, spd_kmh)
 
 
 func _set_state(new_state: String) -> void:
@@ -387,7 +492,10 @@ func _set_state(new_state: String) -> void:
 		return
 	_state = new_state
 	_state_timer = 0.0
-	if new_state == "takeoff":
+	if new_state == "parked":
+		_clear_atc_vip_flag()
+	elif new_state == "takeoff":
+		_clear_atc_vip_flag()
 		var pad_xf := _get_ship_pad_world_xform()
 		var pad_eul := pad_xf.basis.get_euler(EULER_ORDER_YXZ)
 		_takeoff_height_offset = 0.0
@@ -403,7 +511,10 @@ func _set_state(new_state: String) -> void:
 		_accel = Vector3.ZERO
 		_apply_airborne_pose()
 	elif new_state == "patrol":
+		_clear_atc_vip_flag()
 		_patrol_report_timer = 18.0
+	elif new_state == "rescue_outbound":
+		_clear_atc_vip_flag()
 	elif new_state == "rescue_hover":
 		_hoist_phase = 0
 		_hoist_len = 0.0
@@ -460,7 +571,11 @@ func _tick_spool_up(dt: float) -> void:
 	_cur_yaw_rate = 0.0
 	if _rotor_rpm >= 0.999:
 		_rotor_rpm = 1.0
-		_set_state("takeoff")
+		if _is_held_by_commander():
+			_set_state("parked")
+			heli_announcement.emit("[KHÔNG QUÂN] Tạm hoãn cất cánh do lệnh GIỮ CHỜ (HOLD) của Thủ trưởng - giữ CSB SAR-01 trên sàn đáp CSB 8002!")
+		else:
+			_set_state("takeoff")
 
 
 func _step_airborne_kinematics(
@@ -590,7 +705,7 @@ func _tick_patrol(dt: float) -> void:
 	_rotor_rpm = 1.0
 	var ship_xz := _get_ship_xz()
 	var ship_vel := _estimate_ship_world_vel()
-	# Coordinated naval patrol orbit: R=260m @ 28.0 m/s (~54.4 kt, physical bank ~17 deg, <=0.31 G!)
+	# Coordinated naval patrol orbit: R=260m @ 28.0 m/s (~101 km/h, physical bank ~17 deg, <=0.31 G!)
 	var omega_orbit := PATROL_SPEED_MPS / PATROL_RADIUS_M
 	_patrol_angle = wrapf(_patrol_angle - omega_orbit * dt, -PI, PI)
 	var look_ang := _patrol_angle - 0.28
@@ -737,7 +852,7 @@ func _tick_returning(dt: float) -> void:
 		target_yaw = atan2(-dir.x, -dir.y)
 		pedal_only = false
 
-	# Inside 110m step SHIP-RELATIVE velocity so a hard-turning 20kt patrol ship's centripetal stern acceleration never starves closing authority!
+	# Inside 110m step SHIP-RELATIVE velocity so a hard-turning 37 km/h patrol ship's centripetal stern acceleration never starves closing authority!
 	var capture_boost := 1.0 + clampf((_state_timer - 25.0) / 15.0, 0.0, 1.0) * (1.2 if hdist < 40.0 else 0.0)
 	if hdist < 110.0:
 		var ship_ff := _pad_vel * ff_w

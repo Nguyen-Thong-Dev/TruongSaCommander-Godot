@@ -20,6 +20,7 @@ var _porch_bulb_mat: StandardMaterial3D = null
 var _porch_lantern_cones: Array[MeshInstance3D] = []
 var _last_glow_val: float = -1.0
 var _last_wind_val: float = -1.0
+var _last_wind_dir: Vector2 = Vector2.ZERO
 var _last_bloom_val: float = -1.0
 var _foliage_mats: Array[ShaderMaterial] = []
 var _bang_vuong_flower_mat: ShaderMaterial = null
@@ -1212,6 +1213,9 @@ func _make_foliage_wind_mat(
 	mat.set_shader_parameter("u_under_bounce_amount", under_amt)
 	mat.set_shader_parameter("u_sway_amp", sway_amp)
 	mat.set_shader_parameter("u_sway_freq", sway_freq)
+	if OceanPhysics != null:
+		mat.set_shader_parameter("u_foliage_phase", OceanPhysics.foliage_phase)
+		mat.set_shader_parameter("u_foliage_flutter_phase", OceanPhysics.foliage_flutter_phase)
 	mat.set_shader_parameter("u_roughness", rough)
 	mat.set_shader_parameter("u_bloom_scale_boost", bloom_boost)
 	mat.set_shader_parameter("u_bloom_emission", bloom_emit)
@@ -1224,6 +1228,8 @@ func _sync_night_and_wind(force: bool = false) -> void:
 	var night_f: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
 	var storm_f: float = float(_game_state.get("storm_factor")) if _game_state != null else 0.0
 	var wind_f: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
+	var wd_v: Variant = _game_state.get("wind_dir_xz") if _game_state != null else Vector2(-0.70710678, 0.70710678)
+	var wind_dir: Vector2 = wd_v if (wd_v is Vector2 and (wd_v as Vector2).is_finite() and (wd_v as Vector2).length_squared() > 1e-6) else Vector2(-0.70710678, 0.70710678)
 	var bloom_f: float = float(_game_state.get("bang_vuong_bloom")) if _game_state != null else 0.0
 
 	var glow := clampf(night_f * 1.15 + storm_f * 0.35, 0.0, 1.0)
@@ -1238,10 +1244,18 @@ func _sync_night_and_wind(force: bool = false) -> void:
 		if _porch_beam_mat != null and show_cones:
 			_porch_beam_mat.set_shader_parameter("u_intensity", smoothstep(0.15, 0.85, glow))
 
-	if force or absf(wind_f - _last_wind_val) > 0.004:
+	var wind_dirty := force or absf(wind_f - _last_wind_val) > 0.004 or wind_dir.distance_squared_to(_last_wind_dir) > 0.0001
+	if wind_dirty:
 		_last_wind_val = wind_f
-		for fm in _foliage_mats:
+		_last_wind_dir = wind_dir
+	var fol_phase: float = OceanPhysics.foliage_phase if OceanPhysics != null else (float(_ocean_physics.get("foliage_phase")) if _ocean_physics != null else 0.0)
+	var flt_phase: float = OceanPhysics.foliage_flutter_phase if OceanPhysics != null else (float(_ocean_physics.get("foliage_flutter_phase")) if _ocean_physics != null else 0.0)
+	for fm in _foliage_mats:
+		if wind_dirty:
 			fm.set_shader_parameter("u_wind_strength", wind_f)
+			fm.set_shader_parameter("u_wind_dir", wind_dir)
+		fm.set_shader_parameter("u_foliage_phase", fol_phase)
+		fm.set_shader_parameter("u_foliage_flutter_phase", flt_phase)
 	if force or absf(bloom_f - _last_bloom_val) > 0.004:
 		_last_bloom_val = bloom_f
 		if _bang_vuong_flower_mat != null:

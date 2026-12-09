@@ -54,10 +54,11 @@ const SU30_2_BAY_POS := Vector3(77.0, 2.585, -378.0)
 const SU30_1_DEFAULT_HDG: float = 155.0
 const SU30_2_DEFAULT_HDG: float = 205.0
 
-const ORGANIC_INITIAL_DELAY_SEC: float = 28.0
-const ORGANIC_INTERVAL_MIN_SEC: float = 78.0
-const ORGANIC_INTERVAL_MAX_SEC: float = 112.0
+const ORGANIC_INITIAL_DELAY_SEC: float = 150.0
+const ORGANIC_INTERVAL_MIN_SEC: float = 240.0
+const ORGANIC_INTERVAL_MAX_SEC: float = 360.0
 const CSB_INTERCEPT_CLEAR_DIST_M: float = 190.0
+const KNOTS_TO_KMH: float = 1.852
 
 ## Bound world references
 var _game_state: Node = null
@@ -95,7 +96,8 @@ var _snapshot: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 var _snapshot_accum: float = 0.0
 var _organic_timer: float = ORGANIC_INITIAL_DELAY_SEC
-var _organic_cycle_idx: int = 0
+var _type_bag: Array[String] = []
+var _last_organic_type: String = ""
 var _drill_cycle_idx: int = 0
 var _track_seq: int = 0
 var _packet_seq: int = 1000
@@ -132,6 +134,7 @@ func _ready() -> void:
 	_init_preallocated_pools()
 	_build_pooled_sea_bogey_visual()
 	_build_pooled_air_bogey_visual()
+	_organic_timer = ORGANIC_INITIAL_DELAY_SEC * (GameState.get_pacing_interval_scale() if GameState != null else 1.0)
 	_refresh_c4isr_snapshot(0.0)
 
 
@@ -175,6 +178,8 @@ func _exit_tree() -> void:
 	_track_pool.clear()
 	_active_tracks_view.clear()
 	_active_missiles_pos.clear()
+	_type_bag.clear()
+	_last_organic_type = ""
 	_latest_hq_packet.clear()
 	_defense_status.clear()
 	_snapshot.clear()
@@ -245,8 +250,9 @@ func reset_network() -> void:
 	_sam_handoff_count = 0
 	_last_sam_handoff_time = "--:--"
 	_hq_banner_timer = 0.0
-	_organic_timer = ORGANIC_INITIAL_DELAY_SEC
-	_organic_cycle_idx = 0
+	_type_bag.clear()
+	_last_organic_type = ""
+	_organic_timer = ORGANIC_INITIAL_DELAY_SEC * (GameState.get_pacing_interval_scale() if GameState != null else 1.0)
 	_drill_cycle_idx = 0
 	_reset_latest_hq_packet()
 	for mi: MeshInstance3D in _sea_bogey_meshes:
@@ -334,6 +340,7 @@ func _init_preallocated_pools() -> void:
 			"heading_deg": def_hdg,
 			"alt_m": 0.0,
 			"knots": 0.0,
+			"speed_kmh": 0.0,
 			"active": false,
 			"status": def_status,
 			"sortie_state": "hangar_stowed" if u_id == "ka27pl" else "",
@@ -358,6 +365,7 @@ func _init_preallocated_pools() -> void:
 			"vel": Vector3.ZERO,
 			"heading_deg": 180.0,
 			"speed_mps": 0.0,
+			"speed_kmh": 0.0,
 			"alt_m": 0.0,
 			"range_m": 0.0,
 			"bearing_deg": 0.0,
@@ -467,6 +475,7 @@ func _clear_track_slot(tr: Dictionary) -> void:
 	tr["vel"] = Vector3.ZERO
 	tr["heading_deg"] = 180.0
 	tr["speed_mps"] = 0.0
+	tr["speed_kmh"] = 0.0
 	tr["alt_m"] = 0.0
 	tr["range_m"] = 0.0
 	tr["bearing_deg"] = 0.0
@@ -497,6 +506,7 @@ func _reset_latest_hq_packet() -> void:
 	_latest_hq_packet["detected_by"] = ""
 	_latest_hq_packet["pos"] = Vector3.ZERO
 	_latest_hq_packet["alt_m"] = 0.0
+	_latest_hq_packet["speed_kmh"] = 0.0
 	_latest_hq_packet["heading_deg"] = 0.0
 	_latest_hq_packet["range_m"] = 0.0
 	_latest_hq_packet["bearing_deg"] = 0.0
@@ -636,6 +646,7 @@ func _tick_dynamic_tracks(dt: float) -> void:
 
 		var spd_now := vel.length()
 		tr["speed_mps"] = spd_now
+		tr["speed_kmh"] = spd_now * GameState.MPS_TO_KMH
 		if spd_now > 0.1:
 			tr["heading_deg"] = fposmod(rad_to_deg(atan2(vel.x, -vel.z)), 360.0)
 		tr["alt_m"] = maxf(pos.y, 0.0)
@@ -820,20 +831,47 @@ func _tick_organic_spawner(dt: float) -> void:
 	_organic_timer -= dt
 	if _organic_timer > 0.0:
 		return
-	_organic_timer = _rng.randf_range(ORGANIC_INTERVAL_MIN_SEC, ORGANIC_INTERVAL_MAX_SEC)
+	var pacing_scale := GameState.get_pacing_interval_scale() if GameState != null else 1.0
 	if _count_active_tracks() >= 3:
+		_organic_timer = _rng.randf_range(ORGANIC_INTERVAL_MIN_SEC, ORGANIC_INTERVAL_MAX_SEC) * pacing_scale
+		return
+	if GameState != null and not GameState.can_trigger_major_event():
+		_organic_timer = 30.0
 		return
 
-	var scen_idx := _organic_cycle_idx % 4
-	_organic_cycle_idx += 1
-	var scen_type := TRACK_BOGEY_AIR
-	if scen_idx == 1:
-		scen_type = TRACK_CIVIL_UNID
-	elif scen_idx == 2:
-		scen_type = TRACK_BOGEY_SEA
-	elif scen_idx == 3:
-		scen_type = TRACK_RIG_INTRUDER
-	_spawn_scenario_track(scen_type, false)
+	var scen_type := _draw_next_organic_type()
+	var spawned := _spawn_scenario_track(scen_type, false)
+	_organic_timer = _rng.randf_range(ORGANIC_INTERVAL_MIN_SEC, ORGANIC_INTERVAL_MAX_SEC) * pacing_scale
+	if not spawned.is_empty() and GameState != null:
+		GameState.mark_major_event_triggered()
+
+
+func _refill_type_bag() -> void:
+	_type_bag.clear()
+	_type_bag.append(TRACK_BOGEY_AIR)
+	_type_bag.append(TRACK_CIVIL_UNID)
+	_type_bag.append(TRACK_BOGEY_SEA)
+	_type_bag.append(TRACK_RIG_INTRUDER)
+	for i: int in range(_type_bag.size() - 1, 0, -1):
+		var j: int = _rng.randi_range(0, i)
+		var tmp: String = _type_bag[i]
+		_type_bag[i] = _type_bag[j]
+		_type_bag[j] = tmp
+	# Guarantee anti-repeat across bag refills (pop_back draws the last element first)
+	var last_idx: int = _type_bag.size() - 1
+	if not _last_organic_type.is_empty() and _type_bag[last_idx] == _last_organic_type:
+		var swap_idx: int = _rng.randi_range(0, last_idx - 1)
+		var t: String = _type_bag[last_idx]
+		_type_bag[last_idx] = _type_bag[swap_idx]
+		_type_bag[swap_idx] = t
+
+
+func _draw_next_organic_type() -> String:
+	if _type_bag.is_empty():
+		_refill_type_bag()
+	var chosen: String = _type_bag.pop_back()
+	_last_organic_type = chosen
+	return chosen
 
 
 func _refresh_c4isr_snapshot(step_dt: float) -> void:
@@ -956,6 +994,7 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 			pkt_track_active = bool(ptr["active"]) and not bool(ptr["retreating"])
 			_latest_hq_packet["pos"] = ptr["pos"]
 			_latest_hq_packet["alt_m"] = ptr["alt_m"]
+			_latest_hq_packet["speed_kmh"] = ptr["speed_kmh"]
 			_latest_hq_packet["heading_deg"] = ptr["heading_deg"]
 			_latest_hq_packet["range_m"] = ptr["range_m"]
 			_latest_hq_packet["bearing_deg"] = ptr["bearing_deg"]
@@ -1165,6 +1204,7 @@ func upsert_exercise_track(track_id: String, kind: String, world_pos: Vector3, v
 	slot["vel"] = vel
 	slot["heading_deg"] = hdg_deg
 	slot["speed_mps"] = spd_now
+	slot["speed_kmh"] = spd_now * GameState.MPS_TO_KMH
 	slot["alt_m"] = maxf(world_pos.y, 0.0)
 	slot["range_m"] = rng_m
 	slot["bearing_deg"] = brg_deg
@@ -1957,7 +1997,9 @@ func resolve_track_by_aircraft_escort(track_id: String, escorts_label: String) -
 			else:
 				inv_vel = inv_vel.normalized() * maxf(cur_vel.length(), min_spd)
 		tr["vel"] = inv_vel
-		tr["speed_mps"] = inv_vel.length()
+		var inv_spd := inv_vel.length()
+		tr["speed_mps"] = inv_spd
+		tr["speed_kmh"] = inv_spd * GameState.MPS_TO_KMH
 		tr["heading_deg"] = fposmod(rad_to_deg(atan2(inv_vel.x, -inv_vel.z)), 360.0)
 		tr["ttl_s"] = float(tr["age_s"]) + 26.0
 
@@ -2327,7 +2369,9 @@ func _spawn_scenario_track(scenario_type: String, force_detect_now: bool, custom
 	slot["pos"] = pos
 	slot["vel"] = vel
 	slot["heading_deg"] = hdg_deg
-	slot["speed_mps"] = vel.length()
+	var spawn_spd := vel.length()
+	slot["speed_mps"] = spawn_spd
+	slot["speed_kmh"] = spawn_spd * GameState.MPS_TO_KMH
 	slot["alt_m"] = maxf(pos.y, 0.0)
 	slot["range_m"] = rng_m
 	slot["bearing_deg"] = brg_deg
@@ -2403,9 +2447,10 @@ func _write_hq_packet_in_place(pkt_id: String, clock_s: String, tr: Dictionary, 
 	var rng_i := roundi(float(tr["range_m"]))
 	var brg_i := roundi(float(tr["bearing_deg"]))
 	var alt_i := roundi(float(tr["alt_m"]))
+	var spd_kmh_i := roundi(float(tr["speed_kmh"]))
 	var det_by := str(tr["detected_by"])
-	var summary := "%s | %s (%s) | Cự ly %dm · Hướng %03d° · Cao %dm | Nguồn: %s" % [
-		pkt_id, cs, _iff_label_vi(iff_s), rng_i, brg_i, alt_i, det_by
+	var summary := "%s | %s (%s) | Cự ly %dm · Hướng %03d° · Cao %dm · %d km/h | Nguồn: %s" % [
+		pkt_id, cs, _iff_label_vi(iff_s), rng_i, brg_i, alt_i, spd_kmh_i, det_by
 	]
 	_latest_hq_packet["has_packet"] = true
 	_latest_hq_packet["packet_id"] = pkt_id
@@ -2419,6 +2464,7 @@ func _write_hq_packet_in_place(pkt_id: String, clock_s: String, tr: Dictionary, 
 	_latest_hq_packet["detected_by"] = det_by
 	_latest_hq_packet["pos"] = tr["pos"]
 	_latest_hq_packet["alt_m"] = float(tr["alt_m"])
+	_latest_hq_packet["speed_kmh"] = float(tr["speed_kmh"])
 	_latest_hq_packet["heading_deg"] = float(tr["heading_deg"])
 	_latest_hq_packet["range_m"] = float(tr["range_m"])
 	_latest_hq_packet["bearing_deg"] = float(tr["bearing_deg"])
@@ -2671,18 +2717,29 @@ func _poll_friendly_units_in_place() -> void:
 		var cpos := (c_root as Node3D).global_position if (c_root is Node3D and is_instance_valid(c_root)) else (_casa212_ref as Node3D).global_position
 		_friendly_units[2]["pos"] = cpos
 		_friendly_units[2]["alt_m"] = maxf(cpos.y - 2.6, 0.0)
+		var c_kmh := 0.0
+		if _casa212_ref.has_method("get_airspeed_kmh"):
+			c_kmh = maxf(float(_casa212_ref.call("get_airspeed_kmh")), 0.0)
+		elif _casa212_ref.has_method("get_airspeed_knots"):
+			c_kmh = maxf(float(_casa212_ref.call("get_airspeed_knots")), 0.0) * KNOTS_TO_KMH
+		_friendly_units[2]["speed_kmh"] = c_kmh
+		_friendly_units[2]["knots"] = c_kmh / KNOTS_TO_KMH
 		_friendly_units[2]["active"] = cpos.y > 8.0
 	# 3: UAV-01 (zero-alloc in-place fill!)
 	if _airfield_uav_ref != null and is_instance_valid(_airfield_uav_ref):
 		if _airfield_uav_ref.has_method("fill_uav01_c4isr_unit"):
 			_airfield_uav_ref.call("fill_uav01_c4isr_unit", _friendly_units[3])
+			var u_kts := maxf(float(_friendly_units[3].get("knots", 0.0)), 0.0)
+			_friendly_units[3]["speed_kmh"] = u_kts * KNOTS_TO_KMH
 		elif _airfield_uav_ref.has_method("get_uav01_telemetry"):
 			var ut_v: Variant = _airfield_uav_ref.call("get_uav01_telemetry")
 			if ut_v is Dictionary:
 				var ut := ut_v as Dictionary
+				var u_kmh := maxf(float(ut.get("speed_kmh", 0.0)), 0.0)
 				_friendly_units[3]["pos"] = ut.get("pos", Vector3(-116.0, 2.52, -274.5)) as Vector3
 				_friendly_units[3]["alt_m"] = float(ut.get("altitude_m", 0.0))
-				_friendly_units[3]["knots"] = float(ut.get("speed_kmh", 0.0)) * 0.539957
+				_friendly_units[3]["speed_kmh"] = u_kmh
+				_friendly_units[3]["knots"] = u_kmh / KNOTS_TO_KMH
 				_friendly_units[3]["active"] = bool(ut.get("active", false))
 				_friendly_units[3]["status"] = str(ut.get("mode", "STANDBY"))
 	# 4: EC-225 (supports Pad 0 Truong Sa, Pad 1 DK1/15 & Pad 2 Oil Rig Dai Hung-TS!)
@@ -2695,8 +2752,12 @@ func _poll_friendly_units_in_place() -> void:
 		var ec_on_dk1 := (not ec_on_rig) and (ec_pad_i == 1 or ep.z > 600.0)
 		var ec_ground_y := 24.50 if ec_on_rig else (17.50 if ec_on_dk1 else 2.66)
 		var ec_air := (int(ec_mode_v) != 0) if ec_mode_v != null else (ep.y > ec_ground_y + 4.0)
+		var ec_spd_mps := maxf(float(_ec225_ref.get("_cur_speed_mps")), 0.0)
+		var ec_kmh := ec_spd_mps * GameState.MPS_TO_KMH
 		_friendly_units[4]["pos"] = ep
 		_friendly_units[4]["alt_m"] = maxf(ep.y - ec_ground_y, 0.0) if ec_air else 0.0
+		_friendly_units[4]["speed_kmh"] = ec_kmh
+		_friendly_units[4]["knots"] = ec_kmh / KNOTS_TO_KMH
 		_friendly_units[4]["active"] = ec_air
 		if ec_air:
 			_friendly_units[4]["status"] = "GIÀN ĐẠI HÙNG-TS" if ep.z > 2000.0 else ("DK1/15" if ep.z > 600.0 else "BAY")
@@ -2713,8 +2774,15 @@ func _poll_friendly_units_in_place() -> void:
 		var vn_on_dk1 := (not vn_on_rig) and vp.z > 600.0
 		var vn_ground_y := 24.50 if vn_on_rig else (17.50 if vn_on_dk1 else 2.66)
 		var vn_air := bool(_dk1_heli_ref.call("is_airborne")) if _dk1_heli_ref.has_method("is_airborne") else (vp.y > vn_ground_y + 4.0)
+		var vn_kmh := 0.0
+		if _dk1_heli_ref.has_method("get_airspeed_kmh"):
+			vn_kmh = maxf(float(_dk1_heli_ref.call("get_airspeed_kmh")), 0.0)
+		elif _dk1_heli_ref.has_method("get_airspeed_knots"):
+			vn_kmh = maxf(float(_dk1_heli_ref.call("get_airspeed_knots")), 0.0) * KNOTS_TO_KMH
 		_friendly_units[5]["pos"] = vp
 		_friendly_units[5]["alt_m"] = maxf(vp.y - vn_ground_y, 0.0) if vn_air else 0.0
+		_friendly_units[5]["speed_kmh"] = vn_kmh
+		_friendly_units[5]["knots"] = vn_kmh / KNOTS_TO_KMH
 		_friendly_units[5]["active"] = vn_air
 		if vn_on_rig:
 			_friendly_units[5]["status"] = "GIÀN ĐẠI HÙNG-TS"
@@ -2779,25 +2847,34 @@ func _poll_friendly_units_in_place() -> void:
 			_friendly_units[12]["alt_m"] = 0.0
 			_friendly_units[12]["active"] = true
 			var h_kts := 0.0
+			var h_kmh := 0.0
 			var h_st := "Poliment AESA 3.6km"
 			if _hq179_ref.has_method("get_vessel_telemetry_dict"):
 				var ht_v: Variant = _hq179_ref.call("get_vessel_telemetry_dict")
 				if ht_v is Dictionary:
 					var ht := ht_v as Dictionary
-					if ht.has("speed_knots"):
-						h_kts = float(ht["speed_knots"])
+					if ht.has("speed_kmh"):
+						h_kmh = maxf(float(ht["speed_kmh"]), 0.0)
+						h_kts = h_kmh / KNOTS_TO_KMH
+					elif ht.has("speed_knots"):
+						h_kts = maxf(float(ht["speed_knots"]), 0.0)
+						h_kmh = h_kts * KNOTS_TO_KMH
 					elif ht.has("knots"):
-						h_kts = float(ht["knots"])
+						h_kts = maxf(float(ht["knots"]), 0.0)
+						h_kmh = h_kts * KNOTS_TO_KMH
 					elif ht.has("speed_kt"):
-						h_kts = float(ht["speed_kt"])
+						h_kts = maxf(float(ht["speed_kt"]), 0.0)
+						h_kmh = h_kts * KNOTS_TO_KMH
 					var ap_m := str(ht.get("autopilot_mode", ""))
 					if not ap_m.is_empty() and ap_m != "manual" and ap_m != "none":
 						h_st = "Poliment AESA · " + ap_m
 			_friendly_units[12]["knots"] = h_kts
+			_friendly_units[12]["speed_kmh"] = h_kmh
 			_friendly_units[12]["status"] = h_st
 		else:
 			_friendly_units[12]["active"] = false
 			_friendly_units[12]["knots"] = 0.0
+			_friendly_units[12]["speed_kmh"] = 0.0
 			_friendly_units[12]["status"] = "Chưa biên chế"
 	# 13: Ka-27PL Săn Ngầm (HQ-179 Shipborne ASW Helicopter)
 	if _friendly_units.size() > 13:
@@ -2830,9 +2907,13 @@ func _poll_friendly_units_in_place() -> void:
 					or k_state == "landing"
 				)
 			var k_status := str(_ka27pl_ref.call("get_status_label")) if _ka27pl_ref.has_method("get_status_label") else ("Đậu Sân Đáp H" if k_state == "deck_spotted_ready" else ("Trong hầm chứa" if not k_air else k_state))
+			var k_vel_v: Variant = _ka27pl_ref.get("_vel")
+			var k_kmh := ((k_vel_v as Vector3).length() * GameState.MPS_TO_KMH) if (k_air and k_vel_v is Vector3) else 0.0
 			_friendly_units[13]["pos"] = kp
 			_friendly_units[13]["heading_deg"] = k_hdg
 			_friendly_units[13]["alt_m"] = maxf(kp.y, 0.0) if k_air else 0.0
+			_friendly_units[13]["speed_kmh"] = k_kmh
+			_friendly_units[13]["knots"] = k_kmh / KNOTS_TO_KMH
 			_friendly_units[13]["active"] = k_air
 			_friendly_units[13]["status"] = k_status
 			_friendly_units[13]["sortie_state"] = k_state
@@ -2840,12 +2921,16 @@ func _poll_friendly_units_in_place() -> void:
 			var hp2 := (_hq179_ref as Node3D).global_position
 			_friendly_units[13]["pos"] = Vector3(hp2.x, 5.44, hp2.z)
 			_friendly_units[13]["alt_m"] = 0.0
+			_friendly_units[13]["speed_kmh"] = 0.0
+			_friendly_units[13]["knots"] = 0.0
 			_friendly_units[13]["active"] = false
 			_friendly_units[13]["status"] = "Trong hầm chứa"
 			_friendly_units[13]["sortie_state"] = "hangar_stowed"
 		else:
 			_friendly_units[13]["active"] = false
 			_friendly_units[13]["alt_m"] = 0.0
+			_friendly_units[13]["speed_kmh"] = 0.0
+			_friendly_units[13]["knots"] = 0.0
 			_friendly_units[13]["status"] = "Trong hầm chứa"
 			_friendly_units[13]["sortie_state"] = "hangar_stowed"
 	# 14 & 15: Su-30MK2 8581 & 8582 QRA Fighter Pair (Bars N011M 4,000m mobile airborne radar!)
@@ -2861,6 +2946,7 @@ func _update_su30_unit_slot(unit_slot: Dictionary, jet: Node, bay_pos: Vector3, 
 		unit_slot["heading_deg"] = default_hdg
 		unit_slot["alt_m"] = 0.0
 		unit_slot["knots"] = 0.0
+		unit_slot["speed_kmh"] = 0.0
 		unit_slot["active"] = false
 		unit_slot["status"] = default_status
 		return
@@ -2878,13 +2964,18 @@ func _update_su30_unit_slot(unit_slot: Dictionary, jet: Node, bay_pos: Vector3, 
 		var jfwd := -(jet as Node3D).global_transform.basis.z
 		hdg_deg = fposmod(rad_to_deg(atan2(jfwd.x, -jfwd.z)), 360.0)
 	var alt_m := float(jet.call("get_altitude_m")) if jet.has_method("get_altitude_m") else maxf(pos.y - 2.585, 0.0)
-	var knots := float(jet.call("get_airspeed_knots")) if jet.has_method("get_airspeed_knots") else 0.0
+	var kmh := 0.0
+	if jet.has_method("get_airspeed_kmh"):
+		kmh = maxf(float(jet.call("get_airspeed_kmh")), 0.0)
+	elif jet.has_method("get_airspeed_knots"):
+		kmh = maxf(float(jet.call("get_airspeed_knots")), 0.0) * KNOTS_TO_KMH
 	var airborne := bool(jet.call("is_airborne")) if jet.has_method("is_airborne") else (alt_m > 8.0)
 	var phase_s := str(jet.call("get_flight_phase")) if jet.has_method("get_flight_phase") else (default_status if not airborne else "BAY QRA")
 	unit_slot["pos"] = pos
 	unit_slot["heading_deg"] = hdg_deg
 	unit_slot["alt_m"] = maxf(alt_m, 0.0)
-	unit_slot["knots"] = maxf(knots, 0.0)
+	unit_slot["speed_kmh"] = kmh
+	unit_slot["knots"] = kmh / KNOTS_TO_KMH
 	unit_slot["active"] = airborne
 	unit_slot["status"] = phase_s if not phase_s.is_empty() else default_status
 
@@ -2894,6 +2985,7 @@ func _update_air_unit_from_node(unit_slot: Dictionary, node: Node, fallback_pos:
 		unit_slot["pos"] = fallback_pos
 		unit_slot["alt_m"] = 0.0
 		unit_slot["knots"] = 0.0
+		unit_slot["speed_kmh"] = 0.0
 		unit_slot["active"] = false
 		return
 	var pos := fallback_pos
@@ -2903,9 +2995,15 @@ func _update_air_unit_from_node(unit_slot: Dictionary, node: Node, fallback_pos:
 			pos = pv as Vector3
 	elif node is Node3D:
 		pos = (node as Node3D).global_position
+	var kmh := 0.0
+	if node.has_method("get_airspeed_kmh"):
+		kmh = maxf(float(node.call("get_airspeed_kmh")), 0.0)
+	elif node.has_method("get_airspeed_knots"):
+		kmh = maxf(float(node.call("get_airspeed_knots")), 0.0) * KNOTS_TO_KMH
 	unit_slot["pos"] = pos
 	unit_slot["alt_m"] = maxf(pos.y - 2.6, 0.0)
-	unit_slot["knots"] = float(node.call("get_airspeed_knots")) if node.has_method("get_airspeed_knots") else 0.0
+	unit_slot["speed_kmh"] = kmh
+	unit_slot["knots"] = kmh / KNOTS_TO_KMH
 	unit_slot["active"] = bool(node.call("is_airborne")) if node.has_method("is_airborne") else (pos.y > 10.0)
 	if node.has_method("get_flight_phase"):
 		unit_slot["status"] = str(node.call("get_flight_phase"))

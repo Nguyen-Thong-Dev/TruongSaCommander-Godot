@@ -35,6 +35,9 @@ var _last_storm_factor: float = -1.0
 var _last_rain_factor: float = -1.0
 var _last_wind_strength: float = -1.0
 var _last_wind_dir: Vector2 = Vector2(1e9, 0.0)
+var _last_wdir_01: Vector4 = Vector4(1e9, 0.0, 0.0, 0.0)
+var _last_wdir_23: Vector4 = Vector4(1e9, 0.0, 0.0, 0.0)
+var _last_wdir_45: Vector4 = Vector4(1e9, 0.0, 0.0, 0.0)
 var _last_sub_pos: Vector2 = Vector2(1e9, 0.0)
 var _last_sub_dir: Vector2 = Vector2(1e9, 0.0)
 var _last_sub_speed: float = -1.0
@@ -145,9 +148,27 @@ func _process(_delta: float) -> void:
 func _sync_uniforms(force: bool = false) -> void:
 	if _ocean_mat == null:
 		return
-	# Dynamic time & UV drift change every frame
+	# Dynamic time, UV drift, scalar Langmuir phase, camera anchor & continuous 6-wave phases change every frame (0 heap allocations)
 	_ocean_mat.set_shader_parameter("u_time", OceanPhysics.ocean_time)
 	_ocean_mat.set_shader_parameter("u_wind_uv_phase", OceanPhysics.wind_uv_phase)
+	_ocean_mat.set_shader_parameter("u_wind_along_phase", OceanPhysics.wind_along_phase)
+	_ocean_mat.set_shader_parameter("u_ocean_anchor_xz", OceanPhysics.ocean_anchor_xz)
+	var wdirs := OceanPhysics.get_wave_dir_uniforms()
+	var wphases := OceanPhysics.get_wave_phase_uniforms()
+	var wd01 := wdirs[0]
+	var wd23 := wdirs[1]
+	var wd45 := wdirs[2]
+	if force or wd01 != _last_wdir_01:
+		_last_wdir_01 = wd01
+		_ocean_mat.set_shader_parameter("u_wdir_01", wd01)
+	if force or wd23 != _last_wdir_23:
+		_last_wdir_23 = wd23
+		_ocean_mat.set_shader_parameter("u_wdir_23", wd23)
+	if force or wd45 != _last_wdir_45:
+		_last_wdir_45 = wd45
+		_ocean_mat.set_shader_parameter("u_wdir_45", wd45)
+	_ocean_mat.set_shader_parameter("u_wphase_0123", wphases[0])
+	_ocean_mat.set_shader_parameter("u_wphase_45", Vector2(wphases[1].x, wphases[1].y))
 
 	if force or GameState.wave_height != _last_wave_height:
 		_last_wave_height = GameState.wave_height

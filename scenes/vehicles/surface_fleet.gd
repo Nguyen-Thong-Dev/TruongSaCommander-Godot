@@ -5,7 +5,7 @@ class_name SurfaceFleet
 ## - Vietnam Navy Transport Ship HQ-571 Truong Sa (Class K122, 68.0m x 12.6m, HQ571ModelBuilder):
 ##   Continuous 5-phase velocity-integrated maritime state machine with Cubic Bezier arc-length
 ##   splines (zero teleport, zero speed burst, zero mid-channel freeze):
-##     1. offshore_cruise   (South patrol z ~ 420-680m at 10-12 kt)
+##     1. offshore_cruise   (South patrol z ~ 420-680m at 19-22 km/h)
 ##     2. channel_approach  (Live position -> channel buoy (-120, 140) -> graceful arc to (-66, 8) facing West)
 ##     3. berthing_lateral  (Bow/stern lateral thruster slide (-66, 8) -> (-66, -24.8) at 0.8-1.2 m/s + 10m horn blast)
 ##     4. berthed           (Wave-locked at (-66.0, 0.0, -24.8), 4 mooring ropes, gangway & twin live cargo cranes)
@@ -26,14 +26,13 @@ const HQ561_STAGE_POS := Vector2(-66.0, 8.0)
 const HQ561_DEPART_STAGE_POS := Vector2(-66.0, 10.0)
 const HQ561_HORIZON_POS := Vector2(-66.0, 560.0)
 
-# Maritime speed calibration (1 kt = 0.514444 m/s)
-const KNOT_TO_MPS: float = 0.514444
-const MAX_OFFSHORE_MPS: float = 7.20         # 14.0 kt normal offshore ceiling
-const URGENT_OFFSHORE_MPS: float = 9.26      # 18.0 kt urgent offshore ceiling
-const CRUISE_PATROL_MPS: float = 5.66        # 11.0 kt steady offshore cruise (10-12 kt)
-const CHANNEL_ENTRY_MPS: float = 5.14        # 10.0 kt entering harbor channel
-const CHANNEL_MID_MPS: float = 2.06          # 4.0 kt inner harbor channel
-const CHANNEL_STAGE_MPS: float = 1.80        # 3.5 kt approaching staging point
+# Maritime speed calibration (metric m/s & km/h)
+const MAX_OFFSHORE_MPS: float = 7.20         # ~25.9 km/h normal offshore ceiling
+const URGENT_OFFSHORE_MPS: float = 9.26      # ~33.3 km/h urgent offshore ceiling
+const CRUISE_PATROL_MPS: float = 5.66        # ~20.4 km/h steady offshore cruise
+const CHANNEL_ENTRY_MPS: float = 5.14        # ~18.5 km/h entering harbor channel
+const CHANNEL_MID_MPS: float = 2.06          # ~7.4 km/h inner harbor channel
+const CHANNEL_STAGE_MPS: float = 1.80        # ~6.5 km/h approaching staging point
 const LATERAL_BERTH_MAX_MPS: float = 1.15    # 0.8-1.2 m/s sideways thruster berthing
 const LATERAL_UNBERTH_MPS: float = 1.05      # 0.8-1.2 m/s sideways thruster unberthing
 
@@ -58,9 +57,9 @@ const EXPRESS_ENTRY_WAYPOINT := Vector2(-38.0, 125.0)
 const EXPRESS_PATROL_CENTER := Vector2(130.0, 345.0)
 const EXPRESS_PATROL_RX: float = 185.0
 const EXPRESS_PATROL_RZ: float = 85.0         # Spans X[-55..315], Z[260..430] (clears HQ-571 >= 80m & PSV X>=365!)
-const EXPRESS_CRUISE_MPS: float = 9.45        # ~18.4 kt brisk express passenger ferry cruise
-const EXPRESS_APPROACH_MPS: float = 6.20      # ~12.0 kt harbor approach
-const EXPRESS_STAGE_MPS: float = 2.40         # ~4.7 kt inner harbor alignment
+const EXPRESS_CRUISE_MPS: float = 9.45        # ~34.0 km/h brisk express passenger ferry cruise
+const EXPRESS_APPROACH_MPS: float = 6.20      # ~22.3 km/h harbor approach
+const EXPRESS_STAGE_MPS: float = 2.40         # ~8.6 km/h inner harbor alignment
 const EXPRESS_LATERAL_MPS: float = 1.45       # Smooth final docking slide into East Floating Pier
 const EXPRESS_STERN_WAKE_Z: float = 9.85      # 20.0m hull (bow -10.0, stern +10.0)
 const EXPRESS_WAKE_MAX_DIST_SQ: float = 420.0 * 420.0
@@ -768,7 +767,7 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 				if want_approach:
 					_begin_channel_approach_from_live(false)
 				else:
-					# Smooth continuous oval patrol South of island (z in [420..680m]) at 10-12 kt
+					# Smooth continuous oval patrol South of island (z in [420..680m]) at 19-22 km/h
 					var target_spd := clampf(CRUISE_PATROL_MPS + sin(_anim_t * 0.15) * 0.36, 5.14, MAX_OFFSHORE_MPS)
 					_hq561_speed = move_toward(_hq561_speed, target_spd, 0.55 * delta)
 					var look_ang := _offshore_patrol_angle + 0.34
@@ -791,7 +790,7 @@ func _update_hq561(delta: float, immediate: bool) -> void:
 			"channel_approach":
 				var rem_dist := (_sp0_len - _approach_dist) + _sp1_len if (_approach_has_leg0 and not _approach_on_leg1) else (_sp1_len - _approach_dist)
 				var max_off_spd := URGENT_OFFSHORE_MPS if _hq561_urgent_timer > 0.0 else MAX_OFFSHORE_MPS
-				# Continuous monotonic deceleration: 14-18 kt offshore -> 10 kt buoy -> 4 kt channel -> 3.5 kt -> 1.25 m/s staging
+				# Continuous monotonic deceleration: 26-33 km/h offshore -> 18.5 km/h buoy -> 7.4 km/h channel -> 6.5 km/h -> 4.5 km/h staging
 				var target_spd := max_off_spd
 				if rem_dist <= 260.0:
 					if rem_dist > 155.0:
@@ -1116,7 +1115,13 @@ func _apply_hq561_buoyancy_damped(
 		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(_hq561_pos, fwd2, right2, half_len, half_beam)
 	var target_y := b4.x * buoy_blend
 	var target_pitch := clampf(b4.y * 0.62 * buoy_blend, -0.10, 0.10)
-	var target_roll := clampf(b4.z * 0.58 * buoy_blend + turn_heel, -0.19, 0.19)
+	var wave_roll: float = b4.z * 0.58 * buoy_blend
+	if OceanPhysics != null and buoy_blend > 0.1:
+		var beam_dot: float = absf(right2.dot(OceanPhysics.wind_dir))
+		if beam_dot > 0.65:
+			var beam_t: float = clampf((beam_dot - 0.65) / 0.35, 0.0, 1.0)
+			wave_roll *= (1.0 + 0.22 * beam_t)
+	var target_roll := clampf(wave_roll + turn_heel, -0.19, 0.19)
 
 	if snap or dt <= 0.0:
 		_heave_vel = 0.0
@@ -1775,7 +1780,13 @@ func _apply_express_buoyancy_damped(
 		b4 = _ocean_physics.sample_vessel_buoyancy_4pt(_express_pos, fwd2, right2, 8.4, 2.5)
 	var target_y := b4.x * buoy_blend
 	var target_pitch := clampf(b4.y * 0.68 * buoy_blend, -0.14, 0.14)
-	var target_roll := clampf(b4.z * 0.64 * buoy_blend + turn_heel, -0.22, 0.22)
+	var wave_roll: float = b4.z * 0.64 * buoy_blend
+	if OceanPhysics != null and buoy_blend > 0.1:
+		var beam_dot: float = absf(right2.dot(OceanPhysics.wind_dir))
+		if beam_dot > 0.65:
+			var beam_t: float = clampf((beam_dot - 0.65) / 0.35, 0.0, 1.0)
+			wave_roll *= (1.0 + 0.22 * beam_t)
+	var target_roll := clampf(wave_roll + turn_heel, -0.22, 0.22)
 
 	if snap or dt <= 0.0:
 		_express_heave_vel = 0.0

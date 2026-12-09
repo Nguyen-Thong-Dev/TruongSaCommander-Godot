@@ -360,7 +360,7 @@ func _handle_dispatch_supply_interact() -> Dictionary:
 	var mode_short := _get_atc_mode_short()
 	var rwy_status := _get_atc_rwy_status()
 	var w_dir := _get_atc_wind_dir()
-	var w_kt := _get_atc_wind_kt()
+	var w_kmh := _get_atc_wind_kmh()
 	var qnh := _get_atc_qnh()
 	var hold_red := _get_atc_hold_short_red()
 
@@ -403,12 +403,12 @@ func _handle_dispatch_supply_interact() -> Dictionary:
 
 	var toast := ""
 	if storm_hold_sup:
-		toast = "[NHÀ GA HÀNG KHÔNG] Đã niêm phong kiện hàng tiếp tế & bưu phẩm đất liền (Lô #%d -> chờ vận tải C-295M 8901). Không phận đang HOÃN BÃO (gió %03d/%02dkt, QNH %d hPa) -> giữ kho an toàn chờ mở ĐB 09/27!%s" % [
-			_supply_queued_count, w_dir, w_kt, qnh, bonus_tag
+		toast = "[NHÀ GA HÀNG KHÔNG] Đã niêm phong kiện hàng tiếp tế & bưu phẩm đất liền (Lô #%d -> chờ vận tải C-295M 8901). Không phận đang HOÃN BÃO (gió %03d°/%02d km/h, QNH %d hPa) -> giữ kho an toàn chờ mở ĐB 09/27!%s" % [
+			_supply_queued_count, w_dir, w_kmh, qnh, bonus_tag
 		]
 	elif c295_dispatched:
-		toast = "[NHÀ GA HÀNG KHÔNG] Đã phát lệnh xuất kích Vận tải C-295M 8901 từ Stand 1 (Lô #%d)! Đang đóng cửa khoang hàng & lăn ra ĐB 09/27 (Gió %03d/%02dkt · QNH %d hPa).%s" % [
-			_supply_queued_count, w_dir, w_kt, qnh, bonus_tag
+		toast = "[NHÀ GA HÀNG KHÔNG] Đã phát lệnh xuất kích Vận tải C-295M 8901 từ Stand 1 (Lô #%d)! Đang đóng cửa khoang hàng & lăn ra ĐB 09/27 (Gió %03d°/%02d km/h · QNH %d hPa).%s" % [
+			_supply_queued_count, w_dir, w_kmh, qnh, bonus_tag
 		]
 	elif c295_found and not c295_phase.is_empty():
 		toast = "[NHÀ GA HÀNG KHÔNG] Đã xếp Lô #%d vào danh sách tiếp tế! C-295M 8901 hiện đang thực hiện nhiệm vụ (%s) · ĐB 09/27: %s.%s" % [
@@ -419,12 +419,12 @@ func _handle_dispatch_supply_interact() -> Dictionary:
 			_supply_queued_count, rwy_status, active_count, maxi(fleet_total, 6), bonus_tag
 		]
 	elif hold_red:
-		toast = "[NHÀ GA HÀNG KHÔNG] Đã đăng ký chuyến bay tiếp tế & bưu phẩm đất liền (Lô #%d -> sẵn sàng đón C-295M & trực thăng VN-8618). ĐB 09/27 hiện %s, gió %03d/%02dkt -> xếp lượt ngay sau khi đường băng trống!%s" % [
-			_supply_queued_count, rwy_status, w_dir, w_kt, bonus_tag
+		toast = "[NHÀ GA HÀNG KHÔNG] Đã đăng ký chuyến bay tiếp tế & bưu phẩm đất liền (Lô #%d -> sẵn sàng đón C-295M & trực thăng VN-8618). ĐB 09/27 hiện %s, gió %03d°/%02d km/h -> xếp lượt ngay sau khi đường băng trống!%s" % [
+			_supply_queued_count, rwy_status, w_dir, w_kmh, bonus_tag
 		]
 	else:
-		toast = "[NHÀ GA HÀNG KHÔNG] Đã điều phối & xếp lượt chuyến bay tiếp tế, bưu phẩm đất liền (Lô #%d -> sẵn sàng cho C-295M & VN-8618)! ĐB 09/27: %s | Gió %03d/%02dkt · QNH %d hPa.%s" % [
-			_supply_queued_count, rwy_status, w_dir, w_kt, qnh, bonus_tag
+		toast = "[NHÀ GA HÀNG KHÔNG] Đã điều phối & xếp lượt chuyến bay tiếp tế, bưu phẩm đất liền (Lô #%d -> sẵn sàng cho C-295M & VN-8618)! ĐB 09/27: %s | Gió %03d°/%02d km/h · QNH %d hPa.%s" % [
+			_supply_queued_count, rwy_status, w_dir, w_kmh, qnh, bonus_tag
 		]
 
 	_render_fids_live()
@@ -444,7 +444,7 @@ func _handle_medevac_desk_interact() -> Dictionary:
 	var mode_short := _get_atc_mode_short()
 	var rwy_status := _get_atc_rwy_status()
 	var w_dir := _get_atc_wind_dir()
-	var w_kt := _get_atc_wind_kt()
+	var w_kmh := _get_atc_wind_kmh()
 	var weather_vi := str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
 	var storm_f := float(_game_state.get("storm_factor")) if _game_state != null else 0.0
 	var storm_hold := (mode_short == "HOÃN BÃO" or storm_f > 0.60)
@@ -488,11 +488,11 @@ func _handle_medevac_desk_interact() -> Dictionary:
 			if _game_state.has_method("add_morale"):
 				_game_state.call("add_morale", 2.0)
 			bonus_tag = " (+2 Quân Dân)"
-		toast = "[MEDEVAC ƯU TIÊN] Nhà Ga Hàng Không đã xác nhận chuyển tuyến cấp cứu đường không lên C-295M 8901! Thời tiết %s (gió %03d/%02dkt), ĐB 09/27: %s.%s" % [
-			weather_vi, w_dir, w_kt, rwy_status, bonus_tag
+		toast = "[MEDEVAC ƯU TIÊN] Nhà Ga Hàng Không đã xác nhận chuyển tuyến cấp cứu đường không lên C-295M 8901! Thời tiết %s (gió %03d°/%02d km/h), ĐB 09/27: %s.%s" % [
+			weather_vi, w_dir, w_kmh, rwy_status, bonus_tag
 		]
 	elif storm_hold:
-		toast += " (ĐB 09/27 đang HOÃN BÃO %03d/%02dkt -> kíp bay C-295M trực cất cánh ngay khi tâm bão giảm)" % [w_dir, w_kt]
+		toast += " (ĐB 09/27 đang HOÃN BÃO %03d°/%02d km/h -> kíp bay C-295M trực cất cánh ngay khi tâm bão giảm)" % [w_dir, w_kmh]
 	elif not c295_phase.is_empty():
 		toast += " | C-295M 8901: %s." % c295_phase
 
@@ -577,13 +577,21 @@ func _get_atc_rwy_status() -> String:
 func _get_atc_wind_dir() -> int:
 	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_dir_deg"):
 		return int(_atc_ref.call("get_wind_dir_deg"))
-	return 65
+	if _game_state != null:
+		var wd_v: Variant = _game_state.get("wind_from_deg")
+		if wd_v is float or wd_v is int:
+			return int(roundf(fposmod(float(wd_v), 360.0)))
+	return 45
 
 
-func _get_atc_wind_kt() -> int:
-	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_knots"):
-		return int(_atc_ref.call("get_wind_knots"))
-	return 9
+func _get_atc_wind_kmh() -> int:
+	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("get_wind_kmh"):
+		return maxi(0, roundi(float(_atc_ref.call("get_wind_kmh"))))
+	if _game_state != null:
+		var wk_v: Variant = _game_state.get("wind_speed_kmh")
+		if wk_v is float or wk_v is int:
+			return maxi(0, roundi(float(wk_v)))
+	return 24
 
 
 func _get_atc_qnh() -> int:
@@ -1099,7 +1107,7 @@ func _render_fids_live() -> void:
 	var time_str := str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
 	var weather_vi := str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
 	var w_dir := _get_atc_wind_dir()
-	var w_kt := _get_atc_wind_kt()
+	var w_kmh := _get_atc_wind_kmh()
 	var qnh := _get_atc_qnh()
 	var mode_short := _get_atc_mode_short()
 	var rwy_txt := _get_atc_rwy_status()
@@ -1117,7 +1125,7 @@ func _render_fids_live() -> void:
 	_draw_text_5x7(_fids_img, time_str, 442, 7, 2, c_cream)
 
 	# Weather, Wind, QNH & Airspace Mode Badge
-	_draw_text_5x7(_fids_img, "%s · GIÓ %03d/%02dKT · QNH %d" % [weather_vi, w_dir, w_kt, qnh], 10, 38, 1, c_cyan)
+	_draw_text_5x7(_fids_img, "%s · GIÓ %03d°/%02d KM/H · QNH %d" % [weather_vi, w_dir, w_kmh, qnh], 10, 38, 1, c_cyan)
 	_fids_img.fill_rect(Rect2i(356, 33, 148, 16), Color(0.065, 0.135, 0.245, 1.0))
 	_draw_rect_outline(_fids_img, 356, 33, 148, 16, mode_col)
 	_draw_text_5x7(_fids_img, "KP: %s" % mode_short, 364, 38, 1, mode_col)

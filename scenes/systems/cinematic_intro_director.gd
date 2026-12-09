@@ -118,6 +118,10 @@ var _has_snapshot: bool = false
 var _snap_time_of_day: float = 6.75
 var _snap_weather: String = "calm"
 var _snap_wave_scale_level: int = 2
+var _snap_wind_beaufort_level: int = 4
+var _snap_wind_from_deg: float = 45.0
+var _snap_wave_override_enabled: bool = false
+var _snap_wind_auto_boosted_from: int = -1
 var _snap_time_paused: bool = false
 var _snap_time_speed: float = 1.0
 
@@ -1258,13 +1262,30 @@ func _hide_door_threshold_markers() -> void:
 func _set_cinematic_atmosphere(hour: float, weather_name: String, wave_lvl: int) -> void:
 	if GameState == null:
 		return
+	var w_norm := weather_name.to_lower()
+	var target_beaufort := 3
+	match w_norm:
+		"storm":
+			target_beaufort = clampi(maxi(10, wave_lvl * 2), 0, 12)
+		"rain":
+			target_beaufort = clampi(maxi(6, wave_lvl * 2), 0, 12)
+		_:
+			if wave_lvl <= 0:
+				target_beaufort = 1
+			elif wave_lvl == 1:
+				target_beaufort = 3
+			elif wave_lvl == 2:
+				target_beaufort = 4
+			else:
+				target_beaufort = clampi(wave_lvl * 2, 0, 12)
+
 	GameState.set_time_hours(hour)
-	GameState.set_weather(weather_name, true)
-	# Update wave scale level WITHOUT touching user://truongsa_settings.json!
-	var prev_loading: bool = bool(GameState.get("_loading_settings"))
-	GameState.set("_loading_settings", true)
-	GameState.set_wave_scale_level(wave_lvl, true)
-	GameState.set("_loading_settings", prev_loading)
+	GameState.wave_override_enabled = false
+	GameState.set_weather(w_norm, true)
+	# Update Beaufort wind & auto-derived wave height WITHOUT touching user://truongsa_settings.json!
+	GameState.set_wind_beaufort_level(target_beaufort, true, false)
+	if OceanPhysics != null and OceanPhysics.has_method("snap_wind_to_target"):
+		OceanPhysics.snap_wind_to_target()
 
 	if _main_world != null and is_instance_valid(_main_world) and _main_world.has_method("_sync_atmosphere"):
 		_main_world.call("_sync_atmosphere", true)
@@ -1282,6 +1303,10 @@ func _capture_world_snapshot() -> void:
 		_snap_time_of_day = GameState.time_of_day
 		_snap_weather = GameState.weather
 		_snap_wave_scale_level = GameState.wave_scale_level
+		_snap_wind_beaufort_level = GameState.wind_beaufort_level
+		_snap_wind_from_deg = GameState._target_wind_from_deg
+		_snap_wave_override_enabled = GameState.wave_override_enabled
+		_snap_wind_auto_boosted_from = GameState.get_wind_auto_boosted_from()
 		_snap_time_paused = GameState.time_paused
 		_snap_time_speed = GameState.time_speed_minutes_per_sec
 
@@ -1425,10 +1450,17 @@ func _restore_world_snapshot() -> void:
 		GameState.time_speed_minutes_per_sec = _snap_time_speed
 		GameState.set_time_hours(_snap_time_of_day)
 		GameState.set_weather(_snap_weather, true)
-		var prev_loading: bool = bool(GameState.get("_loading_settings"))
-		GameState.set("_loading_settings", true)
-		GameState.set_wave_scale_level(_snap_wave_scale_level, true)
-		GameState.set("_loading_settings", prev_loading)
+		GameState.wave_override_enabled = _snap_wave_override_enabled
+		GameState.set_wind_from_deg(_snap_wind_from_deg, true, false)
+		GameState.set_wind_beaufort_level(_snap_wind_beaufort_level, true, false)
+		if _snap_wave_override_enabled:
+			var prev_loading: bool = bool(GameState.get("_loading_settings"))
+			GameState.set("_loading_settings", true)
+			GameState.set_wave_scale_level(_snap_wave_scale_level, true, true)
+			GameState.set("_loading_settings", prev_loading)
+		GameState.set_wind_auto_boosted_from(_snap_wind_auto_boosted_from)
+		if OceanPhysics != null and OceanPhysics.has_method("snap_wind_to_target"):
+			OceanPhysics.snap_wind_to_target()
 
 	# 4. Restore SurfaceFleet HQ-571 losslessly
 	if _snap_fleet_valid and _surface_fleet != null and is_instance_valid(_surface_fleet):

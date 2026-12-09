@@ -750,15 +750,17 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"hq_dk1_radio":
 			var snap := _get_live_snapshot()
-			var wind_mps := float(_game_state.get("wind_strength")) * 12.0 if _game_state != null else 5.4
-			var wave_m := float(_game_state.get("wave_height")) if _game_state != null else 0.62
+			var wind_kmh: int = maxi(0, roundi(GameState.wind_speed_kmh)) if GameState != null else 24
+			var wind_compass: String = GameState.get_wind_compass_label(GameState.wind_from_deg) if GameState != null else "ĐB"
+			var wind_bf: int = clampi(GameState.wind_beaufort_level, 0, 12) if GameState != null else 4
+			var wave_m: float = GameState.get_display_wave_height_m() if GameState != null else 1.3
 			var weather_vi := str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
 			var dk1_heli_st := str(snap.get("dk1_heli_status", "Đậu Sân Đỗ Tiếp Tế (09:30 / 15:30)"))
 			var delivered := int(snap.get("dk1_heli_supplies_delivered", 0))
 			if _game_state != null and _game_state.has_method("add_morale"):
 				_game_state.call("add_morale", 2.0)
-			var radio_msg := "[RADIO DK1/15] Đại úy Lê Văn Hùng báo cáo: Nhà Giàn DK1/15 an toàn tuyệt đối (5 chiến sĩ)! Gió %.1f m/s, sóng %.2f m (%s). Trực thăng tiếp tế VN-8618: %s (đã giao %d chuyến). (+5 Thể lực · +2 Quân Dân)" % [
-				wind_mps, wave_m, weather_vi, dk1_heli_st, delivered
+			var radio_msg := "[RADIO DK1/15] Đại úy Lê Văn Hùng báo cáo: Nhà Giàn DK1/15 an toàn tuyệt đối (5 chiến sĩ)! Gió %s %d km/h (Cấp %d), sóng %.1f m (%s). Trực thăng tiếp tế VN-8618: %s (đã giao %d chuyến). (+5 Thể lực · +2 Quân Dân)" % [
+				wind_compass, wind_kmh, wind_bf, wave_m, weather_vi, dk1_heli_st, delivered
 			]
 			return {
 				"toast": radio_msg,
@@ -2514,8 +2516,10 @@ func _refresh_live_tactical_screens() -> void:
 	var clock_str := str(_game_state.call("get_time_string")) if (_game_state != null and _game_state.has_method("get_time_string")) else "06:45"
 	var day_num := int(_game_state.get("day_count")) if _game_state != null else 1
 	var weather_vi := str(_game_state.call("get_weather_label_vi")) if (_game_state != null and _game_state.has_method("get_weather_label_vi")) else "Biển lặng"
-	var wind_mps := float(_game_state.get("wind_strength")) * 12.0 if _game_state != null else 5.4
-	var wave_m := float(_game_state.get("wave_height")) if _game_state != null else 0.62
+	var wind_kmh: int = maxi(0, roundi(GameState.wind_speed_kmh)) if GameState != null else 24
+	var wind_compass: String = GameState.get_wind_compass_label(GameState.wind_from_deg) if GameState != null else "ĐB"
+	var wind_bf: int = clampi(GameState.wind_beaufort_level, 0, 12) if GameState != null else 4
+	var wave_m: float = GameState.get_display_wave_height_m() if GameState != null else 1.3
 	var sub_pos: Vector2 = _game_state.get("sub_pos") if (_game_state != null and _game_state.get("sub_pos") is Vector2) else Vector2(68.0, 16.5)
 
 	var csb_pos: Vector2 = snap.get("csb8002_pos", Vector2(236.5, 58.0)) as Vector2
@@ -2718,8 +2722,8 @@ func _refresh_live_tactical_screens() -> void:
 	# 3. RIGHT SCREEN: THÔNG TIN ĐẢO, QUÂN DÂN & TRẠNG THÁI C4ISR HQ
 	# ------------------------------------------------------------------
 	_img_right.blit_rect(_bg_right, Rect2i(0, 0, SCREEN_W, SCREEN_H), Vector2i.ZERO)
-	_draw_text(_img_right, "GIỜ %s | NGÀY %d" % [clock_str, day_num], 16, 46, 2, Color(0.46, 0.96, 1.0, 1.0))
-	_draw_text(_img_right, "%s · GIÓ %.0fM/S · SÓNG %.1fM" % [weather_vi.left(14), wind_mps, wave_m], 16, 74, 2, Color(0.90, 0.96, 1.0, 1.0))
+	_draw_text(_img_right, "GIỜ %s | NGÀY %d · %s" % [clock_str, day_num, weather_vi.left(10)], 16, 46, 2, Color(0.46, 0.96, 1.0, 1.0))
+	_draw_text(_img_right, "GIÓ %s %d KM/H CẤP %d · SÓNG %.1fM" % [wind_compass, wind_kmh, wind_bf, wave_m], 16, 74, 2, Color(0.90, 0.96, 1.0, 1.0))
 
 	var sscd_col := Color(1.0, 0.36, 0.30, 1.0) if alert_active else Color(0.36, 1.0, 0.58, 1.0)
 	var c4_line := "LINK-T: %s (%s)" % [pkt_id, pkt_callsign.left(10)] if not pkt_id.is_empty() else "SSCĐ: 100% · LINK-T TRỰC 24/7"

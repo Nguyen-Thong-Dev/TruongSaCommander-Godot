@@ -10,6 +10,8 @@ static var _mats: Dictionary = {}
 static var _tex_cache: Dictionary = {}
 static var _flag_shader_mat: ShaderMaterial = null
 static var _flag_wind_strength: float = 0.65
+static var _flag_wind_dir: Vector2 = Vector2(-0.70710678, 0.70710678)
+static var _flag_phase: float = 0.0
 static var _wet_pavement_shader: Shader = null
 static var _wet_pavement_mats: Array[ShaderMaterial] = []
 static var _current_wetness: float = 0.0
@@ -71,6 +73,8 @@ static func clear_caches() -> void:
 	_tex_cache.clear()
 	_flag_shader_mat = null
 	_flag_wind_strength = 0.65
+	_flag_wind_dir = Vector2(-0.70710678, 0.70710678)
+	_flag_phase = 0.0
 	_wet_pavement_shader = null
 	_wet_pavement_mats.clear()
 	_current_wetness = 0.0
@@ -195,14 +199,38 @@ static func _get_flag_shader_mat() -> ShaderMaterial:
 	if flag_tex != null:
 		sm.set_shader_parameter("u_flag_tex", flag_tex)
 	sm.set_shader_parameter("u_wind_strength", _flag_wind_strength)
+	sm.set_shader_parameter("u_wind_dir", _flag_wind_dir)
+	sm.set_shader_parameter("u_flag_phase", _flag_phase)
 	_flag_shader_mat = sm
 	return _flag_shader_mat
 
 
-static func update_flag_wind(wind_strength: float) -> void:
+static func make_vehicle_flag_mat() -> ShaderMaterial:
+	var sh := load("res://shaders/flag_wind.gdshader") as Shader
+	if sh == null:
+		return null
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	var flag_tex := load_tex("vn_flag.png")
+	if flag_tex != null:
+		sm.set_shader_parameter("u_flag_tex", flag_tex)
+	sm.set_shader_parameter("u_wind_strength", _flag_wind_strength)
+	sm.set_shader_parameter("u_wind_dir", _flag_wind_dir)
+	sm.set_shader_parameter("u_flag_phase", _flag_phase)
+	return sm
+
+
+static func update_flag_wind(wind_strength: float, wind_dir_xz: Vector2 = Vector2(-0.7071, 0.7071), flag_phase: float = -1.0) -> void:
 	_flag_wind_strength = clampf(wind_strength, 0.0, 3.0)
+	if wind_dir_xz.is_finite() and wind_dir_xz.length_squared() > 1e-6:
+		_flag_wind_dir = wind_dir_xz.normalized()
+	if flag_phase >= 0.0:
+		_flag_phase = flag_phase
 	if _flag_shader_mat != null:
 		_flag_shader_mat.set_shader_parameter("u_wind_strength", _flag_wind_strength)
+		_flag_shader_mat.set_shader_parameter("u_wind_dir", _flag_wind_dir)
+		if flag_phase >= 0.0:
+			_flag_shader_mat.set_shader_parameter("u_flag_phase", _flag_phase)
 
 
 ## Exact 2:3 UV-mapped 16x10 subdivided waving cloth Vietnam National Flag (hoist anchored at x = -width*0.5)
@@ -278,7 +306,7 @@ static func add_vietnam_flag(
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.position = offset
-	mi.extra_cull_margin = maxf(width, height) * 0.5
+	mi.extra_cull_margin = maxf(width, height) * 1.15
 	mi.cast_shadow = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		if cast_shadow

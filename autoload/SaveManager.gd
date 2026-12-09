@@ -1,6 +1,6 @@
 extends Node
 
-## Wave 6 / V8.8.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v9)
+## Wave 6 / V8.9.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v10)
 ## Saves and restores complete island world state at `user://truongsa_save.json`:
 ## - Clock, Day, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
 ## - Player exterior position & yaw (safe even if saved indoors or on Oil Rig DAI HUNG-TS!)
@@ -17,7 +17,7 @@ signal load_completed(ok: bool)
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_TMP_PATH: String = "user://truongsa_save.json.tmp"
 const SAVE_BAK_PATH: String = "user://truongsa_save.json.bak"
-const SAVE_SCHEMA_VERSION: int = 9
+const SAVE_SCHEMA_VERSION: int = 10
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -512,6 +512,11 @@ func save_game(reason: String = "manual") -> bool:
 		"day_count": GameState.day_count,
 		"weather": GameState.weather,
 		"wave_scale_level": GameState.wave_scale_level,
+		"wind_from_deg": GameState._target_wind_from_deg,
+		"wind_beaufort_level": GameState.wind_beaufort_level,
+		"wave_override_enabled": GameState.wave_override_enabled,
+		"wind_auto_boosted_from": GameState._wind_auto_boosted_from,
+		"event_pacing_mode": GameState.event_pacing_mode,
 		"stamina": GameState.stamina,
 		"prestige": GameState.prestige,
 		"morale": GameState.morale,
@@ -654,7 +659,52 @@ func load_game() -> bool:
 	GameState.commander_name = loaded_cmd_name if not loaded_cmd_name.is_empty() else GameState.COMMANDER_NAME
 	GameState.set_time_hours(float(d.get("time_of_day", 6.75)))
 	GameState.day_count = maxi(1, int(d.get("day_count", 1)))
-	GameState.set_weather(str(d.get("weather", "calm")), true)
+	# Restore v10 wind & event pacing state with safe defaults for legacy v1..v9 saves
+	var saved_settings_d: Dictionary = (d["settings"] as Dictionary) if (d.get("settings") is Dictionary) else {}
+	var loaded_wind_deg := 45.0
+	if d.has("wind_from_deg") and (d["wind_from_deg"] is float or d["wind_from_deg"] is int):
+		loaded_wind_deg = float(d["wind_from_deg"])
+	elif saved_settings_d.has("wind_from_deg") and (saved_settings_d["wind_from_deg"] is float or saved_settings_d["wind_from_deg"] is int):
+		loaded_wind_deg = float(saved_settings_d["wind_from_deg"])
+	var loaded_wave_override := false
+	if d.has("wave_override_enabled"):
+		loaded_wave_override = bool(d.get("wave_override_enabled", false))
+	elif saved_settings_d.has("wave_override_enabled"):
+		loaded_wave_override = bool(saved_settings_d.get("wave_override_enabled", false))
+	var loaded_beaufort := 4
+	if d.has("wind_beaufort_level") and (d["wind_beaufort_level"] is int or d["wind_beaufort_level"] is float):
+		loaded_beaufort = clampi(int(roundf(float(d["wind_beaufort_level"]))), 0, GameState.WIND_BEAUFORT_KMH.size() - 1)
+	elif saved_settings_d.has("wind_beaufort_level") and (saved_settings_d["wind_beaufort_level"] is int or saved_settings_d["wind_beaufort_level"] is float):
+		loaded_beaufort = clampi(int(roundf(float(saved_settings_d["wind_beaufort_level"]))), 0, GameState.WIND_BEAUFORT_KMH.size() - 1)
+	elif d.has("wave_scale_level"):
+		var legacy_wscale := clampi(int(d.get("wave_scale_level", 2)), 0, GameState.WAVE_LEVEL_SCALES.size() - 1)
+		loaded_beaufort = clampi(legacy_wscale * 2, 0, GameState.WIND_BEAUFORT_KMH.size() - 1)
+	var loaded_weather := str(d.get("weather", "calm"))
+	var loaded_auto_boosted_from := -1
+	if d.has("wind_auto_boosted_from") and (d["wind_auto_boosted_from"] is int or d["wind_auto_boosted_from"] is float):
+		var raw_boost := int(roundf(float(d["wind_auto_boosted_from"])))
+		loaded_auto_boosted_from = clampi(raw_boost, 0, GameState.WIND_BEAUFORT_KMH.size() - 1) if raw_boost >= 0 else -1
+	var loaded_pacing := "balanced"
+	if d.has("event_pacing_mode"):
+		loaded_pacing = str(d.get("event_pacing_mode", "balanced"))
+	elif saved_settings_d.has("event_pacing_mode"):
+		loaded_pacing = str(saved_settings_d.get("event_pacing_mode", "balanced"))
+	# P1-2: Apply weather FIRST, then restore wave_override, custom wind, wave_scale_level & _wind_auto_boosted_from
+	# so set_weather("storm"/"rain") never overwrites saved custom wind or Beaufort levels.
+	GameState.set_weather(loaded_weather, true)
+	GameState.wave_override_enabled = loaded_wave_override
+	GameState._wind_auto_boosted_from = loaded_auto_boosted_from
+	GameState.set_wind_from_deg(loaded_wind_deg, true, false)
+	GameState.set_wind_beaufort_level(loaded_beaufort, true, false)
+	if loaded_wave_override and d.has("wave_scale_level"):
+		var prev_ls := GameState._loading_settings
+		GameState._loading_settings = true
+		GameState.set_wave_scale_level(clampi(int(d.get("wave_scale_level", 2)), 0, GameState.WAVE_LEVEL_SCALES.size() - 1), true, true)
+		GameState._loading_settings = prev_ls
+	GameState._wind_auto_boosted_from = loaded_auto_boosted_from
+	GameState.set_event_pacing_mode(loaded_pacing, false)
+	if OceanPhysics != null and OceanPhysics.has_method("snap_wind_to_target"):
+		OceanPhysics.snap_wind_to_target()
 	GameState.set_stamina(float(d.get("stamina", 95.0)))
 	GameState.prestige = clampf(float(d.get("prestige", 85.0)), 0.0, 100.0)
 	GameState.morale = clampf(float(d.get("morale", 80.0)), 0.0, 100.0)
@@ -720,6 +770,14 @@ func load_game() -> bool:
 			var migrated := (d["settings"] as Dictionary).duplicate()
 			if not migrated.has("wave_scale_level"):
 				migrated["wave_scale_level"] = int(d.get("wave_scale_level", 2))
+			if not migrated.has("wind_from_deg"):
+				migrated["wind_from_deg"] = loaded_wind_deg
+			if not migrated.has("wind_beaufort_level"):
+				migrated["wind_beaufort_level"] = GameState.wind_beaufort_level
+			if not migrated.has("wave_override_enabled"):
+				migrated["wave_override_enabled"] = loaded_wave_override
+			if not migrated.has("event_pacing_mode"):
+				migrated["event_pacing_mode"] = loaded_pacing
 			GameState.import_settings_dict(migrated, false)
 		else:
 			var default_bs := GameState.is_mobile_platform()
@@ -734,6 +792,10 @@ func load_game() -> bool:
 				"touch_sensitivity": float(d.get("touch_sensitivity", 1.0)),
 				"master_volume": float(d.get("master_volume", 0.85)),
 				"wave_scale_level": int(d.get("wave_scale_level", 2)),
+				"wind_from_deg": loaded_wind_deg,
+				"wind_beaufort_level": GameState.wind_beaufort_level,
+				"wave_override_enabled": loaded_wave_override,
+				"event_pacing_mode": loaded_pacing,
 				"auto_play_intro_cinematic": bool(d.get("auto_play_intro_cinematic", GameState.auto_play_intro_cinematic)),
 				"has_watched_intro_cinematic": bool(d.get("has_watched_intro_cinematic", GameState.has_watched_intro_cinematic)),
 			}
@@ -751,6 +813,9 @@ func load_game() -> bool:
 			GameState._loading_settings = true
 			GameState.apply_hud_ui_scale(prev_scale_live, false)
 			GameState._loading_settings = false
+		GameState._wind_auto_boosted_from = loaded_auto_boosted_from
+		if OceanPhysics != null and OceanPhysics.has_method("snap_wind_to_target"):
+			OceanPhysics.snap_wind_to_target()
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
 	GameState.commander_stats_changed.emit()
 

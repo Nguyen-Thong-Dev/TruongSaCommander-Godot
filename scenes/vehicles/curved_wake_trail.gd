@@ -1,16 +1,17 @@
 extends MeshInstance3D
 class_name CurvedWakeTrail
 
-## World-Space Curved Vessel Wake Ribbon (Strict 1 DC, 4-Channel Foam Atlas, 0 Heap Alloc in update_trail)
-## - Pre-allocated 48-sample circular ring buffer & constant-size triangle-strip ArrayMesh (in-place GPU region updates)
+## World-Space Curved Vessel Wake Ribbon (Strict 1 DC, 3-Vertex Wave-Draped Strip, 4-Channel Foam Atlas, 0 Heap Alloc)
+## - Pre-allocated 48-sample circular ring buffer & constant-size 3-vertex-wide ArrayMesh (in-place GPU region updates)
 ## - Anchored via top_level global_position at live stern XZ (safe frustum culling even 2+ km offshore)
-## - Wave-conforming vertices hugging OceanPhysics 6-wave Gerstner crests & troughs
+## - Left-Center-Right wave-conforming vertices hugging OceanPhysics 6-wave Gerstner crests & troughs
+## - Surface wind drift & Beaufort-adaptive wake lifetime (B0-B2 crisp long Kelvin wake; B8-B12 shredded surface / 1.5x subsurface)
 ## - 3-layer physical foam from ocean_foam.png (subsurface turquoise bubbles, eroded lace, raised creamy whitecaps)
 ## - Live GameState atmospheric lighting (day sunlit cream, golden sunset, cool silver-blue night, horizon haze)
 
 const MAX_PTS: int = 48
-const VERT_COUNT: int = MAX_PTS * 2
-const INDEX_COUNT: int = (MAX_PTS - 1) * 6
+const VERT_COUNT: int = MAX_PTS * 3
+const INDEX_COUNT: int = (MAX_PTS - 1) * 12
 const PARAM_TIME: StringName = &"u_time"
 const PARAM_FOAM_TEX: StringName = &"u_foam_tex"
 const PARAM_SUN_DIR: StringName = &"u_sun_dir"
@@ -18,10 +19,15 @@ const PARAM_SUN_COLOR: StringName = &"u_sun_color"
 const PARAM_DAY_FACTOR: StringName = &"u_day_factor"
 const PARAM_HORIZON_COLOR: StringName = &"u_horizon_color"
 const PARAM_STORM_FACTOR: StringName = &"u_storm_factor"
+const PARAM_SUB_PERSIST: StringName = &"u_sub_persist"
 const WIDE_CUSTOM_AABB := AABB(Vector3(-240.0, -20.0, -240.0), Vector3(480.0, 40.0, 480.0))
 
 # Shared compiled wake shader across all 13 vessels (prevents duplicate Metal PSOs at boot)
 static var _shared_wake_shader: Shader = null
+
+
+static func clear_caches() -> void:
+	_shared_wake_shader = null
 
 # Configurable ribbon shape parameters
 var _base_half_width: float = 5.75
@@ -60,6 +66,7 @@ var _foam_tex: Texture2D = null
 var _ocean_physics: Node = null
 var _game_state: Node = null
 var _time_sec: float = 0.0
+var _sub_persist_mul: float = 1.0
 var _mesh_ready: bool = false
 
 
@@ -127,6 +134,7 @@ func _exit_tree() -> void:
 	_foam_tex = null
 	_ocean_physics = null
 	_game_state = null
+	_sub_persist_mul = 1.0
 	_mesh_ready = false
 	_can_update_regions = false
 	_head_slot = 0
@@ -202,11 +210,36 @@ func update_trail(
 	live_intensity = clampf(live_intensity, 0.0, 1.0)
 	var live_width := _base_half_width * (1.0 + drift_norm * 0.14)
 
-	# 1. Age existing ring samples
+	# Surface wind drift & Beaufort-adaptive wake aging (0 heap allocations)
+	var wind_dir_xz := Vector2.ZERO
+	var wind_mps: float = 0.0
+	var beaufort: int = 4
+	if _game_state != null:
+		wind_dir_xz = _game_state.wind_dir_xz
+		wind_mps = float(_game_state.wind_speed_kmh) / 3.6
+		beaufort = clampi(int(_game_state.wind_beaufort_level), 0, 12)
+
+	var age_rate: float = 1.0
+	if beaufort <= 2:
+		age_rate = 0.65
+	elif beaufort < 8:
+		age_rate = lerpf(0.65, 1.80, float(beaufort - 2) / 6.0)
+	else:
+		age_rate = lerpf(1.80, 2.00, float(beaufort - 8) / 4.0)
+
+	var rough_sea_t: float = clampf(float(beaufort - 5) / 3.0, 0.0, 1.0)
+	_sub_persist_mul = lerpf(1.0, 1.5, rough_sea_t)
+	var max_age_sec: float = _fade_time_sec * _sub_persist_mul
+	var wind_drift_delta := wind_dir_xz * (wind_mps * 0.045 * dt_c)
+	var do_wind_drift: bool = (wind_mps > 0.001)
+
+	# 1. Age & downwind-drift existing ring samples
 	var start_age_k := 1 if emitting else 0
 	for k in range(start_age_k, _count):
 		var slot := (_head_slot + k) % MAX_PTS
-		_ring_age[slot] += dt_c
+		_ring_age[slot] += dt_c * age_rate
+		if do_wind_drift:
+			_ring_pos_xz[slot] += wind_drift_delta
 
 	# 2. Emit / advance live stern anchor when active & moving
 	if emitting:
@@ -284,11 +317,11 @@ func update_trail(
 				_ring_drift[_head_slot] = drift_norm
 				_ring_u_dist[_head_slot] = committed_u
 
-	# 3. Expire faded tail samples
+	# 3. Expire faded tail samples (accounts for 1.5x subsurface bubble persistence in rough seas)
 	var min_keep := 2 if emitting else 0
 	while _count > min_keep:
 		var tail_slot := (_head_slot + _count - 1) % MAX_PTS
-		if _ring_age[tail_slot] >= _fade_time_sec:
+		if _ring_age[tail_slot] >= max_age_sec:
 			_count -= 1
 		else:
 			break
@@ -306,10 +339,11 @@ func update_trail(
 		position = Vector3(anchor_xz.x, 0.0, anchor_xz.y)
 		rotation = Vector3.ZERO
 
-	# 5. Rebuild fixed-size ribbon mesh in-place (0 heap allocations)
+	# 5. Rebuild fixed-size 3-vertex-wide ribbon mesh in-place (0 heap allocations)
 	_rebuild_ribbon_mesh(anchor_xz)
 	if _mat != null:
 		_mat.set_shader_parameter(PARAM_TIME, _time_sec)
+		_mat.set_shader_parameter(PARAM_SUB_PERSIST, _sub_persist_mul)
 		_sync_atmosphere_uniforms()
 	visible = true
 
@@ -333,7 +367,7 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 	if not _can_update_regions or not _mesh_rid.is_valid():
 		return
 
-	var inv_fade := 1.0 / _fade_time_sec
+	var inv_fade := 1.0 / maxf(_fade_time_sec * _sub_persist_mul, 1.0)
 	var inv_max_dist := 1.0 / maxf(_step_dist_m * float(MAX_PTS - 1), 1.0)
 	var head_u_dist := _ring_u_dist[_head_slot]
 	var width_span := _max_half_width - _base_half_width
@@ -341,9 +375,6 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 	var last_cy := 0.14
 	var last_cz := 0.0
 	var last_u := 0.0
-
-	var prev_y_l := 0.14
-	var prev_y_r := 0.14
 
 	for k in range(_count):
 		var slot := (_head_slot + k) % MAX_PTS
@@ -367,29 +398,28 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 
 		var lx := p_xz.x - r_xz.x * hw
 		var lz := p_xz.y - r_xz.y * hw
+		var cx := p_xz.x
+		var cz := p_xz.y
 		var rx := p_xz.x + r_xz.x * hw
 		var rz := p_xz.y + r_xz.y * hw
 
-		# Wave height conformity: dual-edge sampling near stern & even far rings; odd far rings use centerline+tilt
+		# 3-point wave height conformity (Left - Center - Right) so wide wakes drape over tall crests/troughs
 		var y_lift := 0.14 + life_t * 0.08
 		var yl := y_lift
+		var yc := y_lift
 		var yr := y_lift
 		if _ocean_physics != null:
-			if k < 12 or (k & 1) == 0 or k == _count - 1:
-				yl = float(_ocean_physics.sample_wave_height(lx, lz)) + y_lift
-				yr = float(_ocean_physics.sample_wave_height(rx, rz)) + y_lift
-				prev_y_l = yl
-				prev_y_r = yr
-			else:
-				var yc: float = float(_ocean_physics.sample_wave_height(p_xz.x, p_xz.y)) + y_lift
-				var tilt := (prev_y_r - prev_y_l) * 0.45
-				yl = yc - tilt
-				yr = yc + tilt
+			yl = float(_ocean_physics.sample_wave_height(lx, lz)) + y_lift
+			yc = float(_ocean_physics.sample_wave_height(cx, cz)) + y_lift
+			yr = float(_ocean_physics.sample_wave_height(rx, rz)) + y_lift
 
-		var v_left := k * 2
-		var v_right := v_left + 1
+		var v_left := k * 3
+		var v_center := v_left + 1
+		var v_right := v_left + 2
 		var local_lx := lx - anchor_xz.x
 		var local_lz := lz - anchor_xz.y
+		var local_cx := cx - anchor_xz.x
+		var local_cz := cz - anchor_xz.y
 		var local_rx := rx - anchor_xz.x
 		var local_rz := rz - anchor_xz.y
 
@@ -397,6 +427,11 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 		_vertex_bytes.encode_float(vo_l, local_lx)
 		_vertex_bytes.encode_float(vo_l + 4, yl)
 		_vertex_bytes.encode_float(vo_l + 8, local_lz)
+
+		var vo_c := v_center * _v_stride + _v_offset
+		_vertex_bytes.encode_float(vo_c, local_cx)
+		_vertex_bytes.encode_float(vo_c + 4, yc)
+		_vertex_bytes.encode_float(vo_c + 8, local_cz)
 
 		var vo_r := v_right * _v_stride + _v_offset
 		_vertex_bytes.encode_float(vo_r, local_rx)
@@ -412,15 +447,20 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 		var alpha_v := clampf(inten * head_fade * tail_fade * buf_end_fade * stop_head_fade, 0.0, 1.0)
 
 		var a_l := v_left * _a_stride
+		var a_c := v_center * _a_stride
 		var a_r := v_right * _a_stride
 		var uo_l := a_l + _uv_offset
 		_attrib_bytes.encode_float(uo_l, 0.0)
 		_attrib_bytes.encode_float(uo_l + 4, u_coord)
+		var uo_c := a_c + _uv_offset
+		_attrib_bytes.encode_float(uo_c, 0.5)
+		_attrib_bytes.encode_float(uo_c + 4, u_coord)
 		var uo_r := a_r + _uv_offset
 		_attrib_bytes.encode_float(uo_r, 1.0)
 		_attrib_bytes.encode_float(uo_r + 4, u_coord)
 
 		var co_l := a_l + _col_offset
+		var co_c := a_c + _col_offset
 		var co_r := a_r + _col_offset
 		if _col_is_rgba8:
 			var cr := clampi(int(roundf(life_t * 255.0)), 0, 255)
@@ -431,6 +471,10 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 			_attrib_bytes.encode_u8(co_l + 1, cg)
 			_attrib_bytes.encode_u8(co_l + 2, cb)
 			_attrib_bytes.encode_u8(co_l + 3, ca)
+			_attrib_bytes.encode_u8(co_c, cr)
+			_attrib_bytes.encode_u8(co_c + 1, cg)
+			_attrib_bytes.encode_u8(co_c + 2, cb)
+			_attrib_bytes.encode_u8(co_c + 3, ca)
 			_attrib_bytes.encode_u8(co_r, cr)
 			_attrib_bytes.encode_u8(co_r + 1, cg)
 			_attrib_bytes.encode_u8(co_r + 2, cb)
@@ -440,46 +484,64 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 			_attrib_bytes.encode_float(co_l + 4, inten)
 			_attrib_bytes.encode_float(co_l + 8, drift_v)
 			_attrib_bytes.encode_float(co_l + 12, alpha_v)
+			_attrib_bytes.encode_float(co_c, life_t)
+			_attrib_bytes.encode_float(co_c + 4, inten)
+			_attrib_bytes.encode_float(co_c + 8, drift_v)
+			_attrib_bytes.encode_float(co_c + 12, alpha_v)
 			_attrib_bytes.encode_float(co_r, life_t)
 			_attrib_bytes.encode_float(co_r + 4, inten)
 			_attrib_bytes.encode_float(co_r + 8, drift_v)
 			_attrib_bytes.encode_float(co_r + 12, alpha_v)
 
-		last_cx = (local_lx + local_rx) * 0.5
-		last_cy = (yl + yr) * 0.5
-		last_cz = (local_lz + local_rz) * 0.5
+		last_cx = local_cx
+		last_cy = yc
+		last_cz = local_cz
 		last_u = u_coord
 
 	# Degenerate unused tail vertices to last centerline point (zero raster area, constant buffer size)
 	for k in range(_count, MAX_PTS):
-		var v_left := k * 2
-		var v_right := v_left + 1
+		var v_left := k * 3
+		var v_center := v_left + 1
+		var v_right := v_left + 2
 
 		var vo_l := v_left * _v_stride + _v_offset
 		_vertex_bytes.encode_float(vo_l, last_cx)
 		_vertex_bytes.encode_float(vo_l + 4, last_cy)
 		_vertex_bytes.encode_float(vo_l + 8, last_cz)
+		var vo_c := v_center * _v_stride + _v_offset
+		_vertex_bytes.encode_float(vo_c, last_cx)
+		_vertex_bytes.encode_float(vo_c + 4, last_cy)
+		_vertex_bytes.encode_float(vo_c + 8, last_cz)
 		var vo_r := v_right * _v_stride + _v_offset
 		_vertex_bytes.encode_float(vo_r, last_cx)
 		_vertex_bytes.encode_float(vo_r + 4, last_cy)
 		_vertex_bytes.encode_float(vo_r + 8, last_cz)
 
 		var a_l := v_left * _a_stride
+		var a_c := v_center * _a_stride
 		var a_r := v_right * _a_stride
 		var uo_l := a_l + _uv_offset
 		_attrib_bytes.encode_float(uo_l, 0.5)
 		_attrib_bytes.encode_float(uo_l + 4, last_u)
+		var uo_c := a_c + _uv_offset
+		_attrib_bytes.encode_float(uo_c, 0.5)
+		_attrib_bytes.encode_float(uo_c + 4, last_u)
 		var uo_r := a_r + _uv_offset
 		_attrib_bytes.encode_float(uo_r, 0.5)
 		_attrib_bytes.encode_float(uo_r + 4, last_u)
 
 		var co_l := a_l + _col_offset
+		var co_c := a_c + _col_offset
 		var co_r := a_r + _col_offset
 		if _col_is_rgba8:
 			_attrib_bytes.encode_u8(co_l, 255)
 			_attrib_bytes.encode_u8(co_l + 1, 0)
 			_attrib_bytes.encode_u8(co_l + 2, 0)
 			_attrib_bytes.encode_u8(co_l + 3, 0)
+			_attrib_bytes.encode_u8(co_c, 255)
+			_attrib_bytes.encode_u8(co_c + 1, 0)
+			_attrib_bytes.encode_u8(co_c + 2, 0)
+			_attrib_bytes.encode_u8(co_c + 3, 0)
 			_attrib_bytes.encode_u8(co_r, 255)
 			_attrib_bytes.encode_u8(co_r + 1, 0)
 			_attrib_bytes.encode_u8(co_r + 2, 0)
@@ -489,6 +551,10 @@ func _rebuild_ribbon_mesh(anchor_xz: Vector2) -> void:
 			_attrib_bytes.encode_float(co_l + 4, 0.0)
 			_attrib_bytes.encode_float(co_l + 8, 0.0)
 			_attrib_bytes.encode_float(co_l + 12, 0.0)
+			_attrib_bytes.encode_float(co_c, 1.0)
+			_attrib_bytes.encode_float(co_c + 4, 0.0)
+			_attrib_bytes.encode_float(co_c + 8, 0.0)
+			_attrib_bytes.encode_float(co_c + 12, 0.0)
 			_attrib_bytes.encode_float(co_r, 1.0)
 			_attrib_bytes.encode_float(co_r + 4, 0.0)
 			_attrib_bytes.encode_float(co_r + 8, 0.0)
@@ -514,21 +580,32 @@ func _ensure_mesh_ready() -> void:
 	init_indices.resize(INDEX_COUNT)
 	init_verts.fill(Vector3.ZERO)
 	init_verts[0] = Vector3(-1.0, 0.0, -1.0)
-	init_verts[1] = Vector3(1.0, 0.1, 1.0)
+	init_verts[1] = Vector3(0.0, 0.05, 0.0)
+	init_verts[2] = Vector3(1.0, 0.1, 1.0)
 	init_uvs.fill(Vector2(0.5, 0.0))
 	init_colors.fill(Color(1.0, 0.0, 0.0, 0.0))
 	for i in range(MAX_PTS - 1):
-		var v0 := i * 2
-		var v1 := v0 + 1
-		var v2 := v0 + 2
-		var v3 := v0 + 3
-		var idx := i * 6
-		init_indices[idx] = v0
-		init_indices[idx + 1] = v1
-		init_indices[idx + 2] = v2
-		init_indices[idx + 3] = v1
-		init_indices[idx + 4] = v3
-		init_indices[idx + 5] = v2
+		var l0 := i * 3
+		var c0 := l0 + 1
+		var r0 := l0 + 2
+		var l1 := l0 + 3
+		var c1 := l0 + 4
+		var r1 := l0 + 5
+		var idx := i * 12
+		# Left-Center triangle strip quad
+		init_indices[idx] = l0
+		init_indices[idx + 1] = c0
+		init_indices[idx + 2] = l1
+		init_indices[idx + 3] = c0
+		init_indices[idx + 4] = c1
+		init_indices[idx + 5] = l1
+		# Center-Right triangle strip quad
+		init_indices[idx + 6] = c0
+		init_indices[idx + 7] = r0
+		init_indices[idx + 8] = c1
+		init_indices[idx + 9] = r0
+		init_indices[idx + 10] = r1
+		init_indices[idx + 11] = c1
 
 	var init_arrays: Array = []
 	init_arrays.resize(Mesh.ARRAY_MAX)
@@ -615,6 +692,7 @@ uniform vec3 u_sun_color : source_color = vec3(1.0, 0.92, 0.78);
 uniform float u_day_factor : hint_range(0.0, 1.0) = 0.85;
 uniform vec3 u_horizon_color : source_color = vec3(0.48, 0.68, 0.84);
 uniform float u_storm_factor : hint_range(0.0, 1.0) = 0.0;
+uniform float u_sub_persist : hint_range(1.0, 1.5) = 1.0;
 
 varying float v_cam_dist;
 
@@ -629,6 +707,10 @@ void fragment() {
 	float inten = clamp(COLOR.g, 0.0, 1.0);
 	float drift_f = clamp(COLOR.b, 0.0, 1.0);
 	float v_alpha = clamp(COLOR.a, 0.0, 1.0);
+	float sub_persist = clamp(u_sub_persist, 1.0, 1.5);
+	float surf_life = clamp(life_t * sub_persist, 0.0, 1.0);
+	float rough_shred_w = clamp((sub_persist - 1.0) * 2.0, 0.0, 1.0);
+	float surf_shred_fade = mix(1.0, 1.0 - smoothstep(0.62, 1.0, surf_life), rough_shred_w);
 
 	float side = abs(UV.x - 0.5);
 
@@ -650,10 +732,11 @@ void fragment() {
 	// Organic edge warp from foam atlas so ribbon never reads as a geometric strip
 	float side_w = side + (foam_sub_tex - 0.5) * (0.045 + 0.052 * life_t) + (foam_lace_tex - 0.5) * 0.020;
 
-	// Shared hydrodynamic wake envelopes
+	// Shared hydrodynamic wake envelopes (subsurface persists 1.5x longer than shredded surface foam in B8-B12)
 	float twin_off = mix(0.082, 0.132, life_t) + drift_f * 0.032;
 	float d_twin = (side_w - twin_off) / (0.064 + 0.044 * life_t);
 	float twin_vortex = exp(-(d_twin * d_twin)) * (1.0 - smoothstep(0.0, 0.84, life_t));
+	float twin_vortex_surf = exp(-(d_twin * d_twin)) * (1.0 - smoothstep(0.0, 0.84, surf_life));
 
 	float arm_center = mix(0.382, 0.435, life_t);
 	float d_arm = (side_w - arm_center) / (0.048 + 0.026 * life_t);
@@ -661,7 +744,7 @@ void fragment() {
 	float div_wave = 0.76 + 0.24 * sin(UV.y * 12.0 - side * 24.0 - u_time * 1.85);
 
 	// Layer 1: Subsurface aerated turquoise bubble cloud (foam.b)
-	// Twin aerated propeller vortex streams glowing softly below water, persisting through drifting turns
+	// Twin aerated propeller vortex streams glowing softly below water, persisting 1.5x longer in rough seas
 	float core_sub_w = 0.27 + 0.10 * life_t + 0.06 * drift_f;
 	float core_sub = (1.0 - smoothstep(core_sub_w * 0.44, core_sub_w + 0.14, side_w)) * (1.0 - life_t * 0.50);
 	float d_arm_sub = (side_w - arm_center) / (0.078 + 0.036 * life_t);
@@ -669,23 +752,21 @@ void fragment() {
 	float sub_env = clamp((core_sub * 0.66 + twin_vortex * 0.80 + arm_sub * 0.55) * (0.80 + 0.26 * drift_f), 0.0, 1.0);
 	float layer_sub = clamp(sub_env * (0.38 + 0.62 * foam_sub_tex), 0.0, 0.92);
 
-	// Layer 2: Organic eroded foam lace (foam.g via smoothstep erosion)
-	// Outer Kelvin V-arms and aging tail tear organically into lacy foam filaments along flow
-	float kelvin_env = arm_band * div_wave * (1.0 - life_t * 0.42);
-	float core_lace_w = 0.21 + 0.07 * life_t + 0.05 * drift_f;
-	float core_lace_env = (1.0 - smoothstep(core_lace_w * 0.30, core_lace_w + 0.09, side_w)) * (1.0 - life_t * 0.56) + twin_vortex * 0.34;
+	// Layer 2: Organic eroded foam lace (foam.g via smoothstep erosion, shredded faster by B8-B12 seas)
+	float kelvin_env = arm_band * div_wave * (1.0 - surf_life * 0.42);
+	float core_lace_w = 0.21 + 0.07 * surf_life + 0.05 * drift_f;
+	float core_lace_env = (1.0 - smoothstep(core_lace_w * 0.30, core_lace_w + 0.09, side_w)) * (1.0 - surf_life * 0.56) + twin_vortex_surf * 0.34;
 	float lace_env = clamp(max(kelvin_env * 1.06, core_lace_env * 0.92), 0.0, 1.0);
-	float erode_t = clamp(mix(0.76, 0.16, lace_env) + life_t * 0.22, 0.12, 0.84);
-	float layer_lace = smoothstep(erode_t, erode_t + 0.16, foam_lace_tex) * smoothstep(0.05, 0.24, lace_env);
+	float erode_t = clamp(mix(0.76, 0.16, lace_env) + surf_life * 0.22, 0.12, 0.84);
+	float layer_lace = smoothstep(erode_t, erode_t + 0.16, foam_lace_tex) * smoothstep(0.05, 0.24, lace_env) * surf_shred_fade;
 
-	// Layer 3: Dense creamy whitecap (foam.r + foam.a)
-	// Crisp thick foam right behind propellers and outer wave crests with directional micro-relief
-	float prop_thick_env = (1.0 - smoothstep(0.05, 0.19 + 0.04 * drift_f, side_w)) * (1.0 - smoothstep(0.04, 0.56, life_t));
-	prop_thick_env = clamp(prop_thick_env + twin_vortex * 0.50 * (1.0 - smoothstep(0.0, 0.44, life_t)), 0.0, 1.0);
-	float arm_thick_env = arm_band * div_wave * (1.0 - smoothstep(0.10, 0.70, life_t)) * 0.88;
+	// Layer 3: Dense creamy whitecap (foam.r + foam.a, shredded faster by B8-B12 seas)
+	float prop_thick_env = (1.0 - smoothstep(0.05, 0.19 + 0.04 * drift_f, side_w)) * (1.0 - smoothstep(0.04, 0.56, surf_life));
+	prop_thick_env = clamp(prop_thick_env + twin_vortex_surf * 0.50 * (1.0 - smoothstep(0.0, 0.44, surf_life)), 0.0, 1.0);
+	float arm_thick_env = arm_band * div_wave * (1.0 - smoothstep(0.10, 0.70, surf_life)) * 0.88;
 	float thick_env = clamp(max(prop_thick_env, arm_thick_env) * (0.68 + 0.32 * inten), 0.0, 1.0);
 	float thick_thresh = mix(0.68, 0.18, thick_env);
-	float layer_thick = smoothstep(thick_thresh, thick_thresh + 0.26, foam_thick_tex * 0.78 + foam_h_tex * 0.22) * smoothstep(0.14, 0.42, thick_env);
+	float layer_thick = smoothstep(thick_thresh, thick_thresh + 0.26, foam_thick_tex * 0.78 + foam_h_tex * 0.22) * smoothstep(0.14, 0.42, thick_env) * surf_shred_fade;
 
 	// Directional micro-relief shading from u_sun_dir & foam.a (computed in uniform control flow!)
 	vec3 active_l_world = (dot(u_sun_dir, u_sun_dir) > 1e-6) ? normalize(u_sun_dir) : vec3(0.85, 0.28, -0.44);
@@ -746,6 +827,7 @@ void fragment() {
 	_mat.shader = _shader
 	_mat.render_priority = 1
 	_mat.set_shader_parameter(PARAM_TIME, 0.0)
+	_mat.set_shader_parameter(PARAM_SUB_PERSIST, 1.0)
 	if _foam_tex != null:
 		_mat.set_shader_parameter(PARAM_FOAM_TEX, _foam_tex)
 	_sync_atmosphere_uniforms()

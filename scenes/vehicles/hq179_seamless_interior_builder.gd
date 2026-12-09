@@ -517,8 +517,8 @@ func update_live_systems(
 		_cic_sweep_arm.rotation.y = fposmod(_cic_sweep_arm.rotation.y + sdt * 1.45, TAU)
 
 	var eot_norm: float = float(telemetry.get("eot_norm", 0.0))
-	var speed_kts: float = float(telemetry.get("speed_kts", 0.0))
-	var eng_load: float = clampf(maxf(absf(eot_norm), absf(speed_kts) / 29.5), 0.0, 1.0)
+	var speed_kmh: float = float(telemetry.get("speed_kmh", float(telemetry.get("speed_mps", 0.0)) * GameState.MPS_TO_KMH))
+	var eng_load: float = clampf(maxf(absf(eot_norm), absf(speed_kmh) / 54.6), 0.0, 1.0)
 	if eff_deck == "D-02" or room_id == "11a_damage_ctrl_gal":
 		var shaft_rps: float = 0.65 + eng_load * 11.5
 		var dir_sign: float = -1.0 if eot_norm < -0.05 else 1.0
@@ -2098,7 +2098,7 @@ func _build_live_screens_and_hardware() -> void:
 	_codag_gauge_label = _make_room_label(
 		Vector3(-2.94, DECK_M2_Y + 1.66, 15.80),
 		PI * 0.5,
-		"CODAG M55R\nM90FR: 0 RPM\n10D49: 480 RPM\n0.0 KT · STOP",
+		"CODAG M55R\nM90FR: 0 RPM\n10D49: 480 RPM\n0.0 KM/H · STOP",
 		Color(0.88, 0.98, 1.0),
 		10.0
 	)
@@ -2202,12 +2202,12 @@ func _sync_codag_and_fuel_gauges(telemetry: Dictionary, eng_load: float) -> void
 		mm.set_instance_transform(bi, Transform3D(b, pos))
 
 	if _codag_gauge_label != null and is_instance_valid(_codag_gauge_label):
-		var spd_kts: float = float(telemetry.get("speed_kts", 0.0))
+		var spd_kmh: float = float(telemetry.get("speed_kmh", float(telemetry.get("speed_mps", 0.0)) * GameState.MPS_TO_KMH))
 		var eot_lbl: String = String(telemetry.get("eot_label", "STOP"))
 		var d_rpm: int = int(round(480.0 + minf(eng_load, 0.55) * 920.0))
 		var t_rpm: int = int(round(lerpf(0.0, 3600.0, clampf((eng_load - 0.35) / 0.65, 0.0, 1.0)))) if eng_load > 0.42 else 0
 		var mw_val: float = lerpf(1.2, 48.0, eng_load)
-		_codag_gauge_label.text = "CODAG M55R · %.1f MW\nM90FR: %d RPM\n10D49: %d RPM\n%.1f KT · %s" % [mw_val, t_rpm, d_rpm, spd_kts, eot_lbl]
+		_codag_gauge_label.text = "CODAG M55R · %.1f MW\nM90FR: %d RPM\n10D49: %d RPM\n%.1f KM/H · %s" % [mw_val, t_rpm, d_rpm, spd_kmh, eot_lbl]
 
 
 # ==============================================================================
@@ -2974,7 +2974,7 @@ func _render_cic_radar_texture(telemetry: Dictionary) -> void:
 	var ship_pos: Vector3 = telemetry.get("world_pos", Vector3(433.0, 0.0, 65.0)) as Vector3
 	var ship_xz := Vector2(ship_pos.x, ship_pos.z)
 	var hdg_deg: float = float(telemetry.get("heading_deg", 180.0))
-	var spd_kts: float = float(telemetry.get("speed_kts", 0.0))
+	var spd_kmh: float = float(telemetry.get("speed_kmh", float(telemetry.get("speed_mps", 0.0)) * GameState.MPS_TO_KMH))
 	var eot_lbl: String = String(telemetry.get("eot_label", "STOP"))
 	var ukc_m: float = float(telemetry.get("ukc_m", 13.3))
 
@@ -3028,7 +3028,7 @@ func _render_cic_radar_texture(telemetry: Dictionary) -> void:
 	var a_torp: int = int(telemetry.get("ammo_torp", 8))
 	var vls_tot: int = a_o + a_k + a_e2 + a_d
 
-	_px_draw_text(_img_cic_radar, 222, 36, "SPD: %4.1f KT" % spd_kts, white)
+	_px_draw_text(_img_cic_radar, 222, 36, "SPD: %4.1f KM/H" % spd_kmh, white)
 	_px_draw_text(_img_cic_radar, 222, 50, "HDG: %03d  %s" % [int(roundf(hdg_deg)), eot_lbl.left(5)], cyan)
 	var ukc_col: Color = green if ukc_m >= 5.0 else (amber if ukc_m >= 2.2 else red)
 	_px_draw_text(_img_cic_radar, 222, 64, "UKC: %4.1f M" % ukc_m, ukc_col)
@@ -3090,7 +3090,7 @@ func _render_sonar_texture(telemetry: Dictionary) -> void:
 	var ship_pos: Vector3 = telemetry.get("world_pos", Vector3(433.0, 0.0, 65.0)) as Vector3
 	var ship_xz := Vector2(ship_pos.x, ship_pos.z)
 	var ship_yaw: float = float(telemetry.get("yaw", PI))
-	var spd_kts: float = float(telemetry.get("speed_kts", 0.0))
+	var spd_kmh: float = float(telemetry.get("speed_kmh", float(telemetry.get("speed_mps", 0.0)) * GameState.MPS_TO_KMH))
 	var depth_m: float = float(telemetry.get("water_depth_m", 17.8))
 	var ukc_m: float = float(telemetry.get("ukc_m", 13.3))
 
@@ -3121,7 +3121,7 @@ func _render_sonar_texture(telemetry: Dictionary) -> void:
 				_sonar_bearing_cnt += 1
 
 	# Paint new top 2 scanlines (y = 21..22, x = 5..166)
-	var self_noise: float = clampf(0.08 + spd_kts * 0.008, 0.08, 0.34)
+	var self_noise: float = clampf(0.08 + spd_kmh * 0.0043, 0.08, 0.34)
 	var ping_boost: float = _sonar_ping_flash * 0.65
 	for px: int in range(5, 167):
 		var u: float = float(px - 5) / 162.0

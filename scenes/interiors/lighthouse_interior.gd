@@ -267,14 +267,23 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 
 func _handle_logbook_check() -> Dictionary:
 	var beacon_on := true
-	var wind_ms := 6.0
+	var wind_kmh := 24.0
+	var wind_deg := 45
+	var wind_compass := "ĐB"
+	var wind_bf := 4
+	var wave_m := 1.3
 	var weather_vi := "Biển lặng"
 	if _game_state != null:
 		beacon_on = bool(_game_state.get("lighthouse_active"))
-		wind_ms = float(_game_state.get("wind_strength")) * 12.0
 		if _game_state.has_method("get_weather_label_vi"):
 			weather_vi = str(_game_state.call("get_weather_label_vi"))
-	var state_vi := "ĐANG QUAY PHÁT SÁNG (Tầm chiếu 18 hải lý)" if beacon_on else "CHẾ ĐỘ BẢO TRÌ BAN NGÀY (Sẵn sàng bật khi chạng vạng/bão)"
+	if GameState != null:
+		wind_kmh = maxf(0.0, GameState.wind_speed_kmh)
+		wind_deg = int(roundf(fposmod(GameState.wind_from_deg, 360.0)))
+		wind_compass = GameState.get_wind_compass_label(GameState.wind_from_deg)
+		wind_bf = clampi(GameState.wind_beaufort_level, 0, 12)
+		wave_m = GameState.get_display_wave_height_m()
+	var state_vi := "ĐANG QUAY PHÁT SÁNG (Tầm chiếu 33 km)" if beacon_on else "CHẾ ĐỘ BẢO TRÌ BAN NGÀY (Sẵn sàng bật khi chạng vạng/bão)"
 	var completed_civic := false
 	if _life_events != null and _life_events.has_method("complete_civic_situation"):
 		completed_civic = bool(_life_events.call(
@@ -285,7 +294,7 @@ func _handle_logbook_check() -> Dictionary:
 	if completed_civic:
 		_logbook_checked_this_visit = true
 		return {
-			"toast": "[SỔ TRỰC ĐÈN BIỂN] Đèn Fresnel: %s | Thời tiết: %s (Gió %.1f m/s) — Đã ký sổ trực an toàn hàng hải!" % [state_vi, weather_vi, wind_ms],
+			"toast": "[SỔ TRỰC ĐÈN BIỂN] Đèn Fresnel: %s | Thời tiết: %s (Gió %03d° %s · %d km/h · Cấp %d · Sóng %.1f m) — Đã ký sổ trực an toàn hàng hải!" % [state_vi, weather_vi, wind_deg, wind_compass, roundi(wind_kmh), wind_bf, wave_m],
 			"modal": "",
 			"stamina_delta": 4.0,
 			"buff_name": "",
@@ -300,7 +309,7 @@ func _handle_logbook_check() -> Dictionary:
 		m_delta = 2.0
 		bonus_s = " (+1 Uy tín · +2 Quân Dân)"
 	return {
-		"toast": "[SỔ TRỰC ĐÈN BIỂN] Trạng thái đèn Fresnel: %s | %s · Gió %.1f m/s.%s" % [state_vi, weather_vi, wind_ms, bonus_s],
+		"toast": "[SỔ TRỰC ĐÈN BIỂN] Trạng thái đèn Fresnel: %s | %s · Gió %03d° %s · %d km/h (Cấp %d) · Sóng %.1f m.%s" % [state_vi, weather_vi, wind_deg, wind_compass, roundi(wind_kmh), wind_bf, wave_m, bonus_s],
 		"modal": "",
 		"stamina_delta": 3.0,
 		"prestige_delta": p_delta,

@@ -96,6 +96,7 @@ const RADAR_FONT_5X7: Dictionary = {
 	"·": [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00],
 }
 
+const MAX_SPEED_KMH: float = 54.6
 const MAX_ONIKS: int = 8
 const MAX_KALIBR: int = 8
 const MAX_9M96E2: int = 16
@@ -223,7 +224,7 @@ var _style_pressed: StyleBoxFlat = null
 # Cached zero-alloc telemetry values
 var _anim_time: float = 0.0
 var _tel_sync_accum: float = 0.0
-var _cached_speed_kts: float = 0.0
+var _cached_speed_kmh: float = 0.0
 var _cached_heading_deg: float = 180.0
 var _cached_eot_norm: float = 0.0
 var _cached_eot_label: String = "STOP"
@@ -474,7 +475,7 @@ func _process(delta: float) -> void:
 
 	# Compartment 3: Live Spinning CODAG Propeller Shafts (only while in/adjacent to Comp 2 Engine Room)
 	if _active_comp_idx >= 1 and _active_comp_idx <= 3:
-		var eng_load := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kts) / 29.5), 0.0, 1.0)
+		var eng_load := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kmh) / MAX_SPEED_KMH), 0.0, 1.0)
 		var shaft_rps := 0.65 + eng_load * 11.5
 		var dir_sign := -1.0 if _cached_eot_norm < -0.05 else 1.0
 		_shaft_angle = fposmod(_shaft_angle + dt * shaft_rps * dir_sign, TAU)
@@ -842,13 +843,14 @@ func _handle_vls_reload() -> Dictionary:
 	_drill_reload_armed_t = 12.0
 	if AudioManager != null and AudioManager.has_method("play_ui_click"):
 		AudioManager.call("play_ui_click")
-	return _make_interact_res("[HẬU CẦN VLS] Tàu đang ngoài khơi (cách Cầu Cảng Kỳ Hạm %.0fm) — cần cập Cầu Cảng HQ-179 để cẩu nạp chính quy. Nhấn [E] lần nữa trong 12s để tái nạp diễn tập nhanh!" % pier_dist)
+	var pier_dist_txt: String = GameState.format_distance_metric(pier_dist) if (GameState != null and GameState.has_method("format_distance_metric")) else ("%.0f m" % pier_dist)
+	return _make_interact_res("[HẬU CẦN VLS] Tàu đang ngoài khơi (cách Cầu Cảng Kỳ Hạm %s) — cần cập Cầu Cảng HQ-179 để cẩu nạp chính quy. Nhấn [E] lần nữa trong 12s để tái nạp diễn tập nhanh!" % pier_dist_txt)
 
 
 func _handle_engine_check() -> Dictionary:
 	_refresh_world_refs()
 	_sync_ship_telemetry()
-	var load_f := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kts) / 29.5), 0.0, 1.0)
+	var load_f := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kmh) / MAX_SPEED_KMH), 0.0, 1.0)
 	var diesel_rpm := int(round(480.0 + minf(load_f, 0.55) * 920.0))
 	var turbine_active := load_f > 0.42
 	var turbine_rpm := int(round(lerpf(0.0, 3600.0, clampf((load_f - 0.35) / 0.65, 0.0, 1.0)))) if turbine_active else 0
@@ -868,8 +870,8 @@ func _handle_engine_check() -> Dictionary:
 		AudioManager.call("play_ui_click")
 
 	var mode_txt := "CODAG HỖN HỢP (2x M90FR + 2x 10D49)" if turbine_active else "HÀNH TRÌNH DIESEL (2x 10D49)"
-	var msg := "[PHÒNG MÁY CODAG] %s · M90FR: %d RPM · 10D49: %d RPM · Khí xả: %d C · Trục chân vịt: %.1f MW (%.1f kt).%s" % [
-		mode_txt, turbine_rpm, diesel_rpm, exhaust_c, shaft_mw, _cached_speed_kts, bonus_str
+	var msg := "[PHÒNG MÁY CODAG] %s · M90FR: %d RPM · 10D49: %d RPM · Khí xả: %d C · Trục chân vịt: %.1f MW (%.1f km/h).%s" % [
+		mode_txt, turbine_rpm, diesel_rpm, exhaust_c, shaft_mw, _cached_speed_kmh, bonus_str
 	]
 	return {
 		"action": "",
@@ -1693,7 +1695,7 @@ func _build_cic_live_wall_screens(cic: Node3D) -> void:
 
 	var ftr := Label3D.new()
 	ftr.position = Vector3(0.0, -scr_h * 0.5 - 0.09, 0.068)
-	ftr.text = "0.0 KT · HDG 180 DEG · VLS: 48/48 · [E] ĐÀI HỎA LỰC"
+	ftr.text = "0.0 KM/H · HDG 180 DEG · VLS: 48/48 · [E] ĐÀI HỎA LỰC"
 	ftr.font_size = 17
 	ftr.pixel_size = 0.0022
 	ftr.outline_size = 4
@@ -2068,7 +2070,7 @@ func _build_comp3_codag_engine_room() -> void:
 	var glbl := Label3D.new()
 	glbl.position = Vector3(0.0, 1.72, 0.06)
 	glbl.rotation.y = PI
-	glbl.text = "CODAG M55R LIVE\nM90FR: 0 RPM\n10D49: 480 RPM\nKHÍ XẢ: 215 C\nEOT: STOP · 0.0 KT"
+	glbl.text = "CODAG M55R LIVE\nM90FR: 0 RPM\n10D49: 480 RPM\nKHÍ XẢ: 215 C\nEOT: STOP · 0.0 KM/H"
 	glbl.font_size = 17
 	glbl.pixel_size = 0.0020
 	glbl.modulate = Color(0.86, 0.98, 1.0)
@@ -2587,7 +2589,7 @@ func _update_codag_audio(_dt: float) -> void:
 	elif not _codag_audio.playing:
 		_codag_audio.play()
 
-	var eng_load := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kts) / 29.5), 0.0, 1.0)
+	var eng_load := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kmh) / MAX_SPEED_KMH), 0.0, 1.0)
 	# Proximity attenuation centered on Compartment 3 Engine Room (local Z = +5.5)
 	var dist_eng: float = 18.0
 	if _player_ref != null and is_instance_valid(_player_ref) and _player_ref is Node3D:
@@ -2627,7 +2629,11 @@ func _sync_ship_telemetry() -> void:
 		var tv: Variant = _hq179_ref.call("get_vessel_telemetry_dict")
 		if tv is Dictionary:
 			var d := tv as Dictionary
-			_cached_speed_kts = float(d.get("speed_kts", 0.0))
+			if d.has("speed_kmh"):
+				_cached_speed_kmh = float(d.get("speed_kmh", 0.0))
+			else:
+				var mps_to_kmh: float = GameState.MPS_TO_KMH if GameState != null else 3.6
+				_cached_speed_kmh = float(d.get("speed_mps", 0.0)) * mps_to_kmh
 			_cached_heading_deg = float(d.get("heading_deg", 180.0))
 			_cached_eot_norm = float(d.get("eot_norm", 0.0))
 			_cached_eot_label = str(d.get("eot_label", "STOP"))
@@ -2691,7 +2697,7 @@ func _sync_vls_board() -> void:
 
 
 func _sync_codag_gauges() -> void:
-	var load_f := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kts) / 29.5), 0.0, 1.0)
+	var load_f := clampf(maxf(absf(_cached_eot_norm), absf(_cached_speed_kmh) / MAX_SPEED_KMH), 0.0, 1.0)
 	var rpm_scale := clampf(0.14 + load_f * 0.86, 0.14, 1.0)
 	var tmp_scale := clampf(0.24 + load_f * 0.72, 0.24, 0.98)
 
@@ -2712,8 +2718,8 @@ func _sync_codag_gauges() -> void:
 		var diesel_rpm := int(round(480.0 + minf(load_f, 0.55) * 920.0))
 		var turb_rpm := int(round(lerpf(0.0, 3600.0, clampf((load_f - 0.35) / 0.65, 0.0, 1.0)))) if load_f > 0.42 else 0
 		var exhaust_c := int(round(lerpf(215.0, 565.0, load_f)))
-		_codag_gauge_label.text = "CODAG M55R LIVE\nM90FR: %d RPM\n10D49: %d RPM\nKHÍ XẢ: %d C\nEOT: %s · %.1f KT" % [
-			turb_rpm, diesel_rpm, exhaust_c, _cached_eot_label, _cached_speed_kts
+		_codag_gauge_label.text = "CODAG M55R LIVE\nM90FR: %d RPM\n10D49: %d RPM\nKHÍ XẢ: %d C\nEOT: %s · %.1f KM/H" % [
+			turb_rpm, diesel_rpm, exhaust_c, _cached_eot_label, _cached_speed_kmh
 		]
 
 
@@ -2745,8 +2751,8 @@ func _sync_live_feed(_force: bool) -> void:
 
 	var vls_tot := _cached_ammo_oniks + _cached_ammo_kalibr + _cached_ammo_9m96e2 + _cached_ammo_9m96d
 	if _wall_footer_label != null and is_instance_valid(_wall_footer_label):
-		_wall_footer_label.text = "%.1f KT · HDG %03.0f DEG · UKC %.1fm · VLS: %d/48 · [E] HỎA LỰC" % [
-			_cached_speed_kts, _cached_heading_deg, _cached_ukc_m, vls_tot
+		_wall_footer_label.text = "%.1f KM/H · HDG %03.0f DEG · UKC %.1fm · VLS: %d/48 · [E] HỎA LỰC" % [
+			_cached_speed_kmh, _cached_heading_deg, _cached_ukc_m, vls_tot
 		]
 	if _wall_status_dot_mat != null:
 		var pulse := 1.4 + 1.4 * absf(sin(_anim_time * 4.0))
@@ -2890,7 +2896,7 @@ func _sync_radar_display() -> void:
 
 	# Right Telemetry & 48-Cell VLS Summary Column
 	var rx := 212
-	_r_draw_text_5x7(_radar_img, "TOC DO: %.1f KT" % _cached_speed_kts, rx + 7, 38, txt_w)
+	_r_draw_text_5x7(_radar_img, "TOC DO: %.1f KM/H" % _cached_speed_kmh, rx + 7, 38, txt_w)
 	_r_draw_text_5x7(_radar_img, "HDG:%03.0f · %s" % [_cached_heading_deg, _cached_eot_label.left(8)], rx + 7, 54, cyan)
 	var ukc_col := green if _cached_ukc_m >= 5.0 else (amber if _cached_ukc_m >= 2.2 else red)
 	_r_draw_text_5x7(_radar_img, "UKC   : %.1f M" % _cached_ukc_m, rx + 7, 70, ukc_col)
@@ -3065,7 +3071,7 @@ func _build_cic_obs_camera_and_ui() -> void:
 	title_vb.add_child(_panel_title_lbl)
 
 	_panel_lbl_sub = Label.new()
-	_panel_lbl_sub.text = "0.0 KT · HDG 180° · UKC 13.3m · VLS 48/48"
+	_panel_lbl_sub.text = "0.0 KM/H · HDG 180° · UKC 13.3m · VLS 48/48"
 	_panel_lbl_sub.add_theme_font_size_override("font_size", 11)
 	_panel_lbl_sub.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
 	_panel_lbl_sub.clip_text = true
@@ -3559,8 +3565,8 @@ func _on_cic_weapon_pressed(weapon_id: String) -> void:
 func _sync_fire_panel_readout() -> void:
 	if _panel_lbl_sub != null:
 		var vls_tot := _cached_ammo_oniks + _cached_ammo_kalibr + _cached_ammo_9m96e2 + _cached_ammo_9m96d
-		_panel_lbl_sub.text = "%.1f KT · HDG %03.0f° · UKC %.1fm · VLS %d/48 · C4ISR %d AIR / %d SEA" % [
-			_cached_speed_kts, _cached_heading_deg, _cached_ukc_m, vls_tot, _cached_air_tracks, _cached_sea_tracks
+		_panel_lbl_sub.text = "%.1f KM/H · HDG %03.0f° · UKC %.1fm · VLS %d/48 · C4ISR %d AIR / %d SEA" % [
+			_cached_speed_kmh, _cached_heading_deg, _cached_ukc_m, vls_tot, _cached_air_tracks, _cached_sea_tracks
 		]
 
 	var akey := "%d_%d_%d_%d_%d_%d_%d" % [

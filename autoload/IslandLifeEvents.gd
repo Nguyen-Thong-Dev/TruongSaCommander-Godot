@@ -112,12 +112,15 @@ var storm_prep_rig_evac: bool = false
 var storm_completed_count: int = 0
 
 # --- V8.4.0 Offshore Oil Rig Emergencies State ---
+const OIL_MEDEVAC_INITIAL_DELAY_SEC: float = 420.0
+const OIL_MEDEVAC_REPEAT_INTERVAL_SEC: float = 600.0
+
 var oil_medevac_active: bool = false
 var oil_medevac_case_title: String = ""
 var oil_medevac_completed_count: int = 0
 var oil_medevac_dispatched: bool = false
 var _oil_medevac_case_idx: int = 0
-var _oil_emergency_cooldown: float = 210.0
+var _oil_emergency_cooldown: float = OIL_MEDEVAC_INITIAL_DELAY_SEC
 var _oil_emergency_cycle: int = 0
 var _oil_blowout_was_active: bool = false
 var _standalone_rig_evac_rewarded_day: int = -1
@@ -232,23 +235,29 @@ func _process(delta: float) -> void:
 				AudioManager.play_flag_bugle()
 			life_event_announced.emit("[CHỈ HUY] 06:15 — Tiếng kèn Chào Cờ sáng vang lên trên Quảng trường Cột Mốc Chủ Quyền!")
 
-		# Organic daily Civil-Military MEDEVAC alert window around 10:15 (only if calm/non-storm & not yet completed)
+		# Organic daily Civil-Military MEDEVAC alert window around 10:15 (respects pacing mode & global gate)
 		if (
 			storm_stage == 0
 			and medevac_stage == MedevacStage.IDLE
 			and GameState.time_of_day >= 10.25
 			and GameState.time_of_day < 10.40
 			and _last_medevac_auto_day != GameState.day_count
+			and GameState.event_pacing_mode != "relaxed"
 		):
-			_last_medevac_auto_day = GameState.day_count
-			if not is_air_medevac_completed():
+			if is_air_medevac_completed():
+				_last_medevac_auto_day = GameState.day_count
+			elif GameState.can_trigger_major_event():
+				_last_medevac_auto_day = GameState.day_count
 				start_or_trigger_medevac_event(true)
+				GameState.mark_major_event_triggered()
 
 	if storm_stage == 0:
-		# V8.4.0 Organic Offshore Oil Rig Emergency Clock (gentle 5-min cooldown, zero per-frame allocations!)
+		# Organic Offshore Oil Rig MEDEVAC Clock (420s initial, 600s * pacing scale; NEVER forces rig blowouts!)
 		if (
 			GameState != null
-			and not bool(GameState.get("title_screen_open"))
+			and not GameState.title_screen_open
+			and not GameState.cinematic_playing
+			and not GameState.time_paused
 			and not oil_medevac_active
 			and OilGasManager != null
 			and not bool(OilGasManager.get("esd_active"))
@@ -257,13 +266,13 @@ func _process(delta: float) -> void:
 		):
 			_oil_emergency_cooldown -= delta
 			if _oil_emergency_cooldown <= 0.0:
-				_oil_emergency_cooldown = 300.0
-				if (_oil_emergency_cycle % 2) == 0:
-					if OilGasManager.has_method("trigger_blowout_alert"):
-						OilGasManager.call("trigger_blowout_alert", -1)
-				else:
+				if GameState.can_trigger_major_event():
+					_oil_emergency_cooldown = OIL_MEDEVAC_REPEAT_INTERVAL_SEC * GameState.get_pacing_interval_scale()
 					trigger_oil_medevac()
-				_oil_emergency_cycle += 1
+					GameState.mark_major_event_triggered()
+					_oil_emergency_cycle += 1
+				else:
+					_oil_emergency_cooldown = 30.0
 		return
 
 	storm_timer -= delta
@@ -967,7 +976,7 @@ func import_save_dict(d: Dictionary) -> void:
 	oil_medevac_completed_count = 0
 	oil_medevac_dispatched = false
 	_oil_medevac_case_idx = 0
-	_oil_emergency_cooldown = 210.0
+	_oil_emergency_cooldown = OIL_MEDEVAC_INITIAL_DELAY_SEC
 	_oil_emergency_cycle = 0
 	_oil_blowout_was_active = false
 	_standalone_rig_evac_rewarded_day = -1
@@ -1022,7 +1031,9 @@ func import_save_dict(d: Dictionary) -> void:
 		if storm_prep_boats and _fishing_town != null and _fishing_town.has_method("set_storm_shelter_active"):
 			_fishing_town.call("set_storm_shelter_active", true)
 	else:
-		if GameState != null and str(GameState.weather).to_lower() == "storm":
+		# Only reset lingering event-storm weather if a storm event was previously active and expired;
+		# do NOT clobber the player's manually saved "storm" weather from Settings!
+		if storm_timer > 0.0 and GameState != null and str(GameState.weather).to_lower() == "storm":
 			GameState.set_weather("calm", true)
 	gift_chain_active = bool(d.get("gift_chain_active", false))
 	_last_gift_pickup_day = int(d.get("last_gift_pickup_day", -1))

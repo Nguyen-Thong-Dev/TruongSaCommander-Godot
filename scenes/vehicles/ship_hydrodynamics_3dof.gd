@@ -52,6 +52,20 @@ var heel_rudder_k: float = 0.041
 var heel_centripetal_k: float = 0.112
 var is_planing_hull: bool = false
 
+# Balanced wind & wave environmental coupling parameters (Metal iOS 1-hand friendly)
+var windage_lat_k: float = 0.018
+var windage_long_k: float = 0.008
+var wind_yaw_k: float = 0.006
+var wave_broach_k: float = 0.14
+var head_sea_drag_k: float = 0.16
+
+# Pre-allocated per-step external wind & wave inputs (0 heap allocations)
+var _ext_wind_vel_xz: Vector2 = Vector2.ZERO
+var _ext_yaw_broach: float = 0.0
+var _ext_bow_encounter: float = 0.0
+var _ext_wave_h_norm: float = -1.0
+var _ext_disable_env_forces: bool = false
+
 
 func configure(params: Dictionary) -> void:
 	if params.is_empty():
@@ -96,6 +110,38 @@ func configure(params: Dictionary) -> void:
 		heel_centripetal_k = maxf(float(params["heel_centripetal_k"]), 0.0)
 	if params.has("is_planing_hull"):
 		is_planing_hull = bool(params["is_planing_hull"])
+	if params.has("windage_lat_k"):
+		windage_lat_k = maxf(float(params["windage_lat_k"]), 0.0)
+	if params.has("windage_long_k"):
+		windage_long_k = maxf(float(params["windage_long_k"]), 0.0)
+	if params.has("wind_yaw_k"):
+		wind_yaw_k = maxf(float(params["wind_yaw_k"]), 0.0)
+	if params.has("wave_broach_k"):
+		wave_broach_k = maxf(float(params["wave_broach_k"]), 0.0)
+	if params.has("head_sea_drag_k"):
+		head_sea_drag_k = maxf(float(params["head_sea_drag_k"]), 0.0)
+
+
+## Feeds live wind velocity (m/s on XZ), 4-pt wave broaching torque & bow encounter into next step().
+## Pass disable_env_forces = true when docked or in final Auto-Dock approach so berthing stays 100% exact.
+func set_external_wind_wave(
+	wind_vel_xz: Vector2,
+	yaw_broach: float,
+	bow_encounter: float,
+	disable_env_forces: bool = false,
+	wave_h_norm: float = -1.0
+) -> void:
+	_ext_disable_env_forces = disable_env_forces
+	if disable_env_forces:
+		_ext_wind_vel_xz = Vector2.ZERO
+		_ext_yaw_broach = 0.0
+		_ext_bow_encounter = 0.0
+		_ext_wave_h_norm = 0.0
+	else:
+		_ext_wind_vel_xz = wind_vel_xz if wind_vel_xz.is_finite() else Vector2.ZERO
+		_ext_yaw_broach = clampf(yaw_broach if is_finite(yaw_broach) else 0.0, -2.0, 2.0)
+		_ext_bow_encounter = clampf(bow_encounter if is_finite(bow_encounter) else 0.0, 0.0, 1.5)
+		_ext_wave_h_norm = clampf(wave_h_norm, 0.0, 2.2) if (wave_h_norm >= 0.0 and is_finite(wave_h_norm)) else -1.0
 
 
 func step(
@@ -122,15 +168,50 @@ func step(
 	var orb_fwd := wave_orb_slope.x * fwd_xz.x + wave_orb_slope.y * fwd_xz.y
 	var orb_right := wave_orb_slope.x * right_xz.x + wave_orb_slope.y * right_xz.y
 	var disp_norm := clampf(displacement_tons / 2400.0, 0.0, 1.0)
-	var orb_coupling := 0.45 + 0.45 * (1.0 - disp_norm)
+	var orb_coupling := 0.0 if _ext_disable_env_forces else (0.45 + 0.45 * (1.0 - disp_norm))
 	var u_rel := surge_mps - orb_fwd * orb_coupling
 	var v_rel := sway_mps - orb_right * orb_coupling
 
 	var slope_fwd := wave_orb_slope.z * fwd_xz.x + wave_orb_slope.w * fwd_xz.y
 	var slope_right := wave_orb_slope.z * right_xz.x + wave_orb_slope.w * right_xz.y
-	var wave_slope_g := calm_c * (1.35 if is_planing_hull else 0.55)
+	var wave_slope_g := 0.0 if _ext_disable_env_forces else (calm_c * (1.35 if is_planing_hull else 0.55))
 	var a_wave_surge := -slope_fwd * wave_slope_g * 0.85
 	var a_wave_sway := -slope_right * wave_slope_g * 0.70
+
+	# 2B. Apparent wind leeway/surge/weathercock, wave broaching & head-sea encounter drag
+	var a_wind_surge := 0.0
+	var a_wind_sway := 0.0
+	var tau_wind_yaw := 0.0
+	var tau_wave_broach := 0.0
+	var a_head_sea_drag := 0.0
+	if not _ext_disable_env_forces:
+		var wind_spd := _ext_wind_vel_xz.length()
+		if wind_spd > 1e-4:
+			var env_wind_scale := lerpf(0.35, 1.0, calm_c)
+			var wind_pres := clampf(wind_spd / 2.0, 0.0, 1.0)
+			var ship_vx := fwd_xz.x * surge_mps + right_xz.x * sway_mps
+			var ship_vz := fwd_xz.y * surge_mps + right_xz.y * sway_mps
+			var app_wx := _ext_wind_vel_xz.x - ship_vx
+			var app_wz := _ext_wind_vel_xz.y - ship_vz
+			var app_w_fwd := app_wx * fwd_xz.x + app_wz * fwd_xz.y
+			var app_w_right := app_wx * right_xz.x + app_wz * right_xz.y
+			a_wind_sway = clampf(windage_lat_k * app_w_right * wind_pres * env_wind_scale, -0.35, 0.35)
+			a_wind_surge = clampf(windage_long_k * app_w_fwd * wind_pres * env_wind_scale, -0.35, 0.35)
+			# Wind from port -> starboard (app_w_right > 0) weathercocks bow into wind (+yaw_rate CCW)
+			tau_wind_yaw = clampf(wind_yaw_k * app_w_right * wind_pres * env_wind_scale, -0.18, 0.18)
+		if absf(_ext_yaw_broach) > 1e-5:
+			# Positive bow-vs-stern starboard wave push turns bow CW (-yaw_rate)
+			tau_wave_broach = clampf(-_ext_yaw_broach * wave_broach_k * calm_c, -0.28, 0.28)
+		if _ext_bow_encounter > 1e-4 and u_rel > 0.05:
+			var eff_wave_h_norm := _ext_wave_h_norm
+			if eff_wave_h_norm < 0.0:
+				var slope_mag := sqrt(wave_orb_slope.z * wave_orb_slope.z + wave_orb_slope.w * wave_orb_slope.w)
+				eff_wave_h_norm = clampf(maxf(slope_mag * 2.4, wind_spd / 12.0), 0.50, 2.0)
+			var fwd_enc_ratio := clampf(u_rel / maxf(max_fwd_mps, 1.0), 0.0, 1.2)
+			a_head_sea_drag = minf(
+				head_sea_drag_k * _ext_bow_encounter * eff_wave_h_norm * fwd_enc_ratio * thrust_accel,
+				thrust_accel * 0.32
+			)
 
 	# 3. Stern rudder inflow speed (hull speed + propeller wash) & zero-speed guard
 	prop_wash_strength = absf(thr)
@@ -179,20 +260,20 @@ func step(
 	var a_rud_drag := absf(f_rud * sin(delta_eff)) * 0.34 * u_sign
 	var a_sway_ind := 0.011 * v_rel * v_rel * u_sign
 	var a_slam_drag := clampf(bow_slam, 0.0, 2.0) * 0.42 * clampf(u_rel / maxf(max_fwd_mps, 1.0), 0.0, 1.2)
-	var a_surge_ext := a_thrust - a_drag_u - a_rud_drag - a_sway_ind - a_slam_drag + a_wave_surge
+	var a_surge_ext := a_thrust - a_drag_u - a_rud_drag - a_sway_ind - a_slam_drag - a_head_sea_drag + a_wave_surge + a_wind_surge
 	var du := a_surge_ext - sway_mps * yaw_rate
 
-	# 6. Sway dynamics (Coriolis outward slip + stern rudder lateral force + hull cross-flow drag)
-	var a_sway_ext := -f_rud * 0.14 - sway_drag_lin * v_rel - sway_drag_quad * v_rel * absf(v_rel) + a_wave_sway
+	# 6. Sway dynamics (Coriolis outward slip + stern rudder lateral force + hull cross-flow drag + wind leeway)
+	var a_sway_ext := -f_rud * 0.14 - sway_drag_lin * v_rel - sway_drag_quad * v_rel * absf(v_rel) + a_wave_sway + a_wind_sway
 	var dv := a_sway_ext + surge_mps * yaw_rate
 
-	# 7. Yaw dynamics (stern rudder arm torque + skeg weathercock restoring + linear/quad damping)
+	# 7. Yaw dynamics (stern rudder arm torque + skeg weathercock + wind weathercock + wave broaching + damping)
 	var inv_len := 1.0 / maxf(length_m, 1.0)
 	var arm_ratio := rudder_arm_m * inv_len
 	var tau_rud := -f_rud * arm_ratio
 	var tau_weathercock := -0.14 * maxf(u_rel, 0.0) * v_rel * inv_len
 	var tau_damp := -yaw_damp_lin * yaw_rate - yaw_damp_quad * yaw_rate * absf(yaw_rate)
-	var dr := (tau_rud + tau_weathercock + tau_damp) / maxf(yaw_inertia_k, 0.05)
+	var dr := (tau_rud + tau_weathercock + tau_wind_yaw + tau_wave_broach + tau_damp) / maxf(yaw_inertia_k, 0.05)
 
 	# 8. Semi-implicit integration with safety guards
 	surge_mps = clampf(surge_mps + du * dt_c, -max_rev_mps * 1.35, max_fwd_mps * 1.25)
@@ -240,6 +321,11 @@ func reset_motion(keep_rudder: bool = false) -> void:
 	drift_angle_rad = 0.0
 	prop_wash_strength = 0.0
 	world_vel_xz = Vector2.ZERO
+	_ext_wind_vel_xz = Vector2.ZERO
+	_ext_yaw_broach = 0.0
+	_ext_bow_encounter = 0.0
+	_ext_wave_h_norm = -1.0
+	_ext_disable_env_forces = false
 
 
 func damp_lateral_and_yaw(dt: float, rate: float = 6.0) -> void:

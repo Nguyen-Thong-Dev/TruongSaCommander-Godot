@@ -15,6 +15,8 @@ const GROUND_Y: float = 2.46
 const PAD_Y: float = 2.48
 const DRILL_START_HOUR: float = 14.0
 const DRILL_END_HOUR: float = 14.5
+const AUTO_DRILL_DUR_BALANCED_SEC: float = 35.0
+const AUTO_DRILL_DUR_INTENSE_SEC: float = 45.0
 const ELEVATE_SPEED_DEG: float = 22.0
 const STOW_SPEED_DEG: float = 18.0
 
@@ -64,6 +66,8 @@ var _base_lamp_mat: StandardMaterial3D = null
 var _game_state: Node = null
 
 var _manual_alert_remaining: float = 0.0
+var _auto_drill_remaining: float = 0.0
+var _last_auto_drill_day: int = -1
 var _alert_source: String = ""
 var _alert_active: bool = false
 var _current_elev_deg: float = 0.0
@@ -224,6 +228,10 @@ func _exit_tree() -> void:
 	_m_sand = null
 	_m_weld_arc = null
 	_game_state = null
+	_manual_alert_remaining = 0.0
+	_auto_drill_remaining = 0.0
+	_last_auto_drill_day = -1
+	_alert_active = false
 	occluder_boxes.clear()
 
 
@@ -233,15 +241,40 @@ func _process(delta: float) -> void:
 	var cur_night: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
 	var cur_storm: float = float(_game_state.get("storm_factor")) if _game_state != null else 0.0
 
-	# 1. Update combat readiness alert state (manual trigger OR 14:00-14:30 daily drill)
+	# 1. Update combat readiness alert state (manual trigger OR paced 14:00 SSCD drill)
 	if _manual_alert_remaining > 0.0:
 		_manual_alert_remaining = maxf(0.0, _manual_alert_remaining - delta)
-	var in_cinematic := (_game_state != null and bool(_game_state.get("cinematic_playing")))
-	var is_daily_drill := (
-		not in_cinematic
-		and cur_time >= DRILL_START_HOUR
-		and cur_time < DRILL_END_HOUR
-	)
+	if _auto_drill_remaining > 0.0:
+		_auto_drill_remaining = maxf(0.0, _auto_drill_remaining - delta)
+	var in_cinematic := (GameState != null and GameState.cinematic_playing)
+	var in_title := (GameState != null and GameState.title_screen_open)
+	if GameState != null and not in_cinematic and not in_title:
+		var cur_day := GameState.current_day
+		if cur_day < _last_auto_drill_day:
+			_last_auto_drill_day = -1
+			_auto_drill_remaining = 0.0
+		var pacing_mode := GameState.event_pacing_mode
+		if (
+			pacing_mode != "relaxed"
+			and not _alert_active
+			and _auto_drill_remaining <= 0.0
+			and cur_time >= DRILL_START_HOUR
+			and cur_time < DRILL_END_HOUR
+			and _last_auto_drill_day != cur_day
+		):
+			var day_qualifies := false
+			var drill_dur := AUTO_DRILL_DUR_BALANCED_SEC
+			if pacing_mode == "intense":
+				day_qualifies = (cur_day >= 2 and (cur_day % 2) == 0)
+				drill_dur = AUTO_DRILL_DUR_INTENSE_SEC
+			else:
+				day_qualifies = (cur_day >= 3 and (cur_day % 3) == 0)
+				drill_dur = AUTO_DRILL_DUR_BALANCED_SEC
+			if day_qualifies and GameState.can_trigger_major_event():
+				_last_auto_drill_day = cur_day
+				_auto_drill_remaining = drill_dur
+				GameState.mark_major_event_triggered()
+	var is_daily_drill := (not in_cinematic) and (_auto_drill_remaining > 0.0)
 	var now_active := (_manual_alert_remaining > 0.0) or is_daily_drill
 	if now_active != _alert_active:
 		_alert_active = now_active

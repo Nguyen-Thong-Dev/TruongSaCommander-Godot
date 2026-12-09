@@ -6,8 +6,11 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 // Backward-compatible with both textured alpha-cutout cards (u_use_texture = true) and untextured meshes.
 
 uniform float u_wind_strength : hint_range(0.0, 3.0) = 0.45;
+uniform vec2 u_wind_dir = vec2(-0.7071, 0.7071);
 uniform float u_sway_amp : hint_range(0.0, 1.0) = 0.16;
 uniform float u_sway_freq : hint_range(0.2, 6.0) = 1.65;
+uniform float u_foliage_phase = 0.0;
+uniform float u_foliage_flutter_phase = 0.0;
 
 uniform sampler2D u_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform bool u_use_texture = false;
@@ -51,16 +54,26 @@ void vertex() {
 		height_weight = clamp((VERTEX.y + 0.5) * 0.45, 0.15, 1.6);
 	}
 
-	highp float t_f = TIME * (u_sway_freq * (0.88 + u_wind_strength * 0.35));
+	highp float t_f = u_foliage_phase * u_sway_freq;
 	float gust = sin(t_f + phase) * 0.72
 		+ cos(t_f * 1.85 + phase * 1.4) * 0.28;
-	float flutter = sin(TIME * (3.8 + u_wind_strength * 1.6) + VERTEX.x * 2.4 + VERTEX.z * 2.1 + phase) * 0.16;
+	float flutter = sin(u_foliage_flutter_phase + VERTEX.x * 2.4 + VERTEX.z * 2.1 + phase) * 0.16;
 
-	// V3.0 Wave 4: Persistent leeward wind lean in storm gusts (palms & Bang Vuong crowns bend visibly!)
+	// V3.0 Wave 4 + Global Wind: Persistent downwind lean in storm gusts aligned to world u_wind_dir
+	vec2 w_world = (dot(u_wind_dir, u_wind_dir) > 1e-4) ? normalize(u_wind_dir) : vec2(-0.7071, 0.7071);
+	vec2 w_local_raw = vec2(
+		dot(MODEL_MATRIX[0].xz, w_world),
+		dot(MODEL_MATRIX[2].xz, w_world)
+	);
+	vec2 w_local = (dot(w_local_raw, w_local_raw) > 1e-4) ? normalize(w_local_raw) : w_world;
+	vec2 w_local_perp = vec2(-w_local.y, w_local.x);
+
 	float wind_k = (0.35 + u_wind_strength * 1.05) * u_sway_amp * height_weight;
 	float lean = pow(max(0.0, u_wind_strength - 0.35), 1.28) * u_sway_amp * 1.45 * height_weight;
-	VERTEX.x += (gust + flutter) * wind_k + lean * 0.891;
-	VERTEX.z += (gust * 0.62 - flutter * 0.75) * wind_k + lean * 0.454;
+	vec2 sway_xz = w_local * ((gust * 0.95 + flutter * 0.55) * wind_k + lean)
+		+ w_local_perp * ((gust * 0.25 - flutter * 0.72) * wind_k);
+	VERTEX.x += sway_xz.x;
+	VERTEX.z += sway_xz.y;
 	VERTEX.y -= (abs(gust) * wind_k * 0.12 + lean * 0.18);
 }
 

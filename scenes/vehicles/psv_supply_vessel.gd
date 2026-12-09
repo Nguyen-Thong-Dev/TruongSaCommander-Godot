@@ -480,7 +480,13 @@ func _apply_transform(dt: float, snap: bool) -> void:
 			b4 = _ocean_physics.sample_vessel_buoyancy_4pt(_pos_xz, fwd2, right2, 24.5, 6.2)
 		var target_y := b4.x * 0.85
 		var target_pitch := clampf(b4.y * 0.60, -0.11, 0.11)
-		var target_roll := clampf(b4.z * 0.56 + _turn_heel, -0.18, 0.18)
+		var wave_roll: float = b4.z * 0.56
+		if OceanPhysics != null:
+			var beam_dot: float = absf(right2.dot(OceanPhysics.wind_dir))
+			if beam_dot > 0.65:
+				var beam_t: float = clampf((beam_dot - 0.65) / 0.35, 0.0, 1.0)
+				wave_roll *= (1.0 + 0.22 * beam_t)
+		var target_roll := clampf(wave_roll + _turn_heel, -0.18, 0.18)
 
 		var sub_dt := minf(dt, 0.05)
 		_heave_vel += ((target_y - _heave_y) * 7.6 - _heave_vel * 4.6) * sub_dt

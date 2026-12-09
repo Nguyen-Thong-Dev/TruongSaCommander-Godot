@@ -16,6 +16,10 @@ signal photo_saved(entry: Dictionary)
 signal settings_changed()
 signal warehouse_stock_changed(stock_key: String, new_value: int)
 signal family_bond_changed(new_bond: float)
+signal wind_changed(wind_from_deg: float, wind_speed_kmh: float, wind_dir_xz: Vector2)
+
+const MPS_TO_KMH: float = 3.6
+const KMH_TO_MPS: float = 1.0 / 3.6
 
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SETTINGS_PATH: String = "user://truongsa_settings.json"
@@ -36,6 +40,23 @@ const DEFAULT_WAREHOUSE_STOCK: Dictionary = {
 }
 
 const WEATHER_STATES: PackedStringArray = ["calm", "rain", "storm"]
+const WIND_BEAUFORT_KMH: PackedFloat32Array = [0.0, 4.0, 9.0, 16.0, 24.0, 34.0, 46.0, 58.0, 72.0, 86.0, 102.0, 118.0, 134.0]
+const WIND_BEAUFORT_LABELS: PackedStringArray = [
+	"Cấp 0 Lặng Gió",
+	"Cấp 1 Gió Rất Nhẹ",
+	"Cấp 2 Gió Nhẹ",
+	"Cấp 3 Gió Yếu",
+	"Cấp 4 Gió Vừa",
+	"Cấp 5 Gió Khá Mạnh",
+	"Cấp 6 Gió Mạnh",
+	"Cấp 7 Gió Rất Mạnh",
+	"Cấp 8 Gió Giật Bão",
+	"Cấp 9 Bão Mạnh",
+	"Cấp 10 Bão Rất Mạnh",
+	"Cấp 11 Cuồng Phong",
+	"Cấp 12 Siêu Bão",
+]
+const EVENT_PACING_MODES: PackedStringArray = ["relaxed", "balanced", "intense"]
 const WAVE_LEVEL_LABELS: PackedStringArray = [
 	"Cấp 1 Êm Ả",
 	"Cấp 3 Sóng Nhẹ",
@@ -101,7 +122,7 @@ const WONDERS_CATALOG: Array[Dictionary] = [
 	{
 		"id": "blue_whale",
 		"title": "Cá Voi Xanh Đại Dương",
-		"desc": "Gã khổng lồ hiền hòa của Biển Đông với tiếng hát Sonar vang vọng hàng hải lý.",
+		"desc": "Gã khổng lồ hiền hòa của Biển Đông với tiếng hát Sonar vang vọng hàng chục km.",
 		"pos": Vector3(580.0, -4.0, 680.0),
 		"radius": 240.0,
 	},
@@ -127,14 +148,30 @@ var time_of_day: float = 6.75
 var time_speed_minutes_per_sec: float = 1.0
 var time_paused: bool = false
 var day_count: int = 1
+var current_day: int:
+	get:
+		return day_count
 
-## Weather state: "calm", "rain", "storm" & 7-level Beaufort wave scale (0..6, default 2 = Cấp 5 Tiêu Chuẩn)
+## Weather state: "calm", "rain", "storm", 13-level Beaufort wind (0..12) & 7-level wave scale (0..6, default 2 = Cấp 5 Tiêu Chuẩn)
 var weather: String = "calm"
 var wave_scale_level: int = 2
+var wind_from_deg: float = 45.0
+var _target_wind_from_deg: float = 45.0
+var wind_beaufort_level: int = 4
+var wind_speed_kmh: float = 24.0
+var _target_wind_speed_kmh: float = 24.0
+var wind_dir_xz: Vector2 = Vector2(-0.70710678, 0.70710678)
+var wave_override_enabled: bool = false
+var event_pacing_mode: String = "balanced"
+var _wind_auto_boosted_from: int = -1
+var _last_emitted_wind_deg: float = 45.0
+var _last_emitted_wind_kmh: float = 24.0
+var _last_major_event_s: float = -999.0
+var _session_play_time_s: float = 0.0
 var _target_rain: float = 0.0
 var _target_storm: float = 0.0
 var _target_wave_height: float = 0.62
-var _target_wind: float = 0.45
+var _target_wind: float = 0.471
 
 ## Smoothly interpolated live atmosphere parameters (zero allocations per frame)
 var rain_factor: float = 0.0
@@ -317,6 +354,9 @@ func reset_session_for_new_game() -> void:
 	time_paused = false
 	time_speed_minutes_per_sec = 1.0
 	day_count = 1
+	_last_major_event_s = -999.0
+	_session_play_time_s = 0.0
+	_wind_auto_boosted_from = -1
 	set_time_hours(6.75)
 	set_weather("calm", true)
 	stamina = 100.0
@@ -437,6 +477,7 @@ func _process(delta: float) -> void:
 	_elapsed_time += delta
 
 	if not time_paused and not title_screen_open and not cinematic_playing:
+		_session_play_time_s += delta
 		# 3x slower daytime (06:00..18:00 -> 36 real min at 1x), normal nighttime (18:00..06:00 -> 12 real min at 1x)
 		var clock_rate := (1.0 / 3.0) if (time_of_day >= 6.0 and time_of_day < 18.0) else 1.0
 		time_of_day += (delta * time_speed_minutes_per_sec * clock_rate) / 60.0
@@ -468,10 +509,35 @@ func _process(delta: float) -> void:
 		wave_height = lerpf(wave_height, _target_wave_height, wave_blend)
 	else:
 		wave_height = _target_wave_height
+
+	# Smooth global wind direction (22 deg/s shortest arc), wind speed (km/h) & wind_strength (0.05..2.40)
+	var wind_deg_diff := wrapf(_target_wind_from_deg - wind_from_deg, -180.0, 180.0)
+	if absf(wind_deg_diff) > 1e-4:
+		var max_deg_step := 22.0 * delta
+		if absf(wind_deg_diff) <= max_deg_step:
+			wind_from_deg = fposmod(_target_wind_from_deg, 360.0)
+		else:
+			wind_from_deg = fposmod(wind_from_deg + signf(wind_deg_diff) * max_deg_step, 360.0)
+		var wind_rad := deg_to_rad(wind_from_deg)
+		wind_dir_xz = Vector2(-sin(wind_rad), cos(wind_rad)).normalized()
+
+	if absf(wind_speed_kmh - _target_wind_speed_kmh) > 1e-3:
+		wind_speed_kmh = lerpf(wind_speed_kmh, _target_wind_speed_kmh, blend)
+	else:
+		wind_speed_kmh = _target_wind_speed_kmh
+
+	_target_wind = wind_kmh_to_strength(wind_speed_kmh)
 	if absf(wind_strength - _target_wind) > 1e-5:
-		wind_strength = lerpf(wind_strength, _target_wind, blend)
+		wind_strength = lerpf(wind_strength, _target_wind, wave_blend)
 	else:
 		wind_strength = _target_wind
+
+	var emit_deg_delta := absf(wrapf(wind_from_deg - _last_emitted_wind_deg, -180.0, 180.0))
+	var emit_kmh_delta := absf(wind_speed_kmh - _last_emitted_wind_kmh)
+	if emit_deg_delta >= 0.25 or emit_kmh_delta >= 0.25:
+		_last_emitted_wind_deg = wind_from_deg
+		_last_emitted_wind_kmh = wind_speed_kmh
+		wind_changed.emit(wind_from_deg, wind_speed_kmh, wind_dir_xz)
 
 	if (
 		absf(time_of_day - _astro_last_time) > 1e-6
@@ -514,6 +580,37 @@ func set_time_speed_multiplier(mult: float) -> void:
 	settings_changed.emit()
 
 
+static func format_speed_kmh(mps: float, decimals: int = 0) -> String:
+	var v := (mps * MPS_TO_KMH) if is_finite(mps) else 0.0
+	if absf(v) < 0.05:
+		v = 0.0
+	if decimals <= 0:
+		return "%d km/h" % int(roundf(v))
+	var d := clampi(decimals, 1, 3)
+	if d == 1:
+		return "%.1f km/h" % v
+	if d == 2:
+		return "%.2f km/h" % v
+	return "%.3f km/h" % v
+
+
+static func format_distance_metric(meters: float) -> String:
+	var dist := meters if is_finite(meters) else 0.0
+	if absf(dist) < 1000.0:
+		return "%d m" % int(roundf(dist))
+	return "%.2f km" % (dist * 0.001)
+
+
+static func beaufort_to_wave_level(beaufort: int) -> int:
+	var b := clampi(beaufort, 0, WIND_BEAUFORT_KMH.size() - 1)
+	return clampi(b >> 1, 0, WAVE_LEVEL_SCALES.size() - 1)
+
+
+static func wind_kmh_to_strength(speed_kmh: float) -> float:
+	var t := clampf((speed_kmh if is_finite(speed_kmh) else 0.0) / 134.0, 0.0, 1.0)
+	return clampf(lerpf(0.05, 2.40, t), 0.05, 2.40)
+
+
 func set_weather(new_weather: String, immediate: bool = false) -> void:
 	var normalized := new_weather.to_lower()
 	if not WEATHER_STATES.has(normalized):
@@ -521,6 +618,21 @@ func set_weather(new_weather: String, immediate: bool = false) -> void:
 	if weather == normalized and not immediate:
 		return
 	weather = normalized
+	if weather == "storm":
+		if wind_beaufort_level < 9:
+			if _wind_auto_boosted_from < 0:
+				_wind_auto_boosted_from = wind_beaufort_level
+			wind_beaufort_level = 9
+	elif weather == "rain":
+		if _wind_auto_boosted_from >= 0:
+			wind_beaufort_level = maxi(_wind_auto_boosted_from, 6)
+		elif wind_beaufort_level < 6:
+			_wind_auto_boosted_from = wind_beaufort_level
+			wind_beaufort_level = 6
+	else:
+		if _wind_auto_boosted_from >= 0:
+			wind_beaufort_level = clampi(_wind_auto_boosted_from, 0, WIND_BEAUFORT_KMH.size() - 1)
+			_wind_auto_boosted_from = -1
 	_apply_weather_targets(immediate)
 	weather_changed.emit(weather)
 
@@ -532,8 +644,116 @@ func cycle_weather() -> String:
 	return next_w
 
 
-func set_wave_scale_level(level: int, immediate: bool = false) -> void:
+func set_wind_from_deg(deg: float, immediate: bool = false, persist: bool = true) -> void:
+	var norm_deg := fposmod(deg if is_finite(deg) else 45.0, 360.0)
+	_target_wind_from_deg = norm_deg
+	if immediate:
+		wind_from_deg = norm_deg
+		var rad := deg_to_rad(wind_from_deg)
+		wind_dir_xz = Vector2(-sin(rad), cos(rad)).normalized()
+		_last_emitted_wind_deg = wind_from_deg
+		_last_emitted_wind_kmh = wind_speed_kmh
+		wind_changed.emit(wind_from_deg, wind_speed_kmh, wind_dir_xz)
+	if persist and not _loading_settings:
+		save_settings()
+	settings_changed.emit()
+
+
+func set_wind_beaufort_level(level: int, immediate: bool = false, persist: bool = true) -> void:
+	_wind_auto_boosted_from = -1
+	wind_beaufort_level = clampi(level, 0, WIND_BEAUFORT_KMH.size() - 1)
+	_apply_weather_targets(immediate)
+	if persist and not _loading_settings:
+		save_settings()
+	settings_changed.emit()
+
+
+func set_wave_override_enabled(enabled: bool, immediate: bool = false, persist: bool = true) -> void:
+	wave_override_enabled = enabled
+	if not wave_override_enabled:
+		wave_scale_level = beaufort_to_wave_level(wind_beaufort_level)
+	_apply_weather_targets(immediate)
+	if persist and not _loading_settings:
+		save_settings()
+	settings_changed.emit()
+
+
+func set_event_pacing_mode(mode: String, persist: bool = true) -> void:
+	var norm := mode.strip_edges().to_lower()
+	if not EVENT_PACING_MODES.has(norm):
+		norm = "balanced"
+	event_pacing_mode = norm
+	if persist and not _loading_settings:
+		save_settings()
+	settings_changed.emit()
+
+
+func get_wind_beaufort_kmh(level: int = -1) -> float:
+	var idx := wind_beaufort_level if level < 0 else level
+	idx = clampi(idx, 0, WIND_BEAUFORT_KMH.size() - 1)
+	return WIND_BEAUFORT_KMH[idx]
+
+
+func get_wind_beaufort_label(level: int = -1) -> String:
+	var idx := wind_beaufort_level if level < 0 else level
+	idx = clampi(idx, 0, WIND_BEAUFORT_LABELS.size() - 1)
+	return WIND_BEAUFORT_LABELS[idx]
+
+
+func get_wind_compass_label(deg: float = -1.0) -> String:
+	var d := wind_from_deg if deg < 0.0 else deg
+	var idx := int(floorf(fposmod(d + 22.5, 360.0) / 45.0)) % 8
+	match idx:
+		0:
+			return "B"
+		1:
+			return "ĐB"
+		2:
+			return "Đ"
+		3:
+			return "ĐN"
+		4:
+			return "N"
+		5:
+			return "TN"
+		6:
+			return "T"
+		_:
+			return "TB"
+
+
+func can_trigger_major_event(min_session_sec: float = 45.0) -> bool:
+	if title_screen_open or cinematic_playing or _session_play_time_s < min_session_sec:
+		return false
+	var gap := 150.0
+	match event_pacing_mode:
+		"relaxed":
+			gap = 360.0
+		"intense":
+			gap = 75.0
+		_:
+			gap = 150.0
+	return (_session_play_time_s - _last_major_event_s) >= gap
+
+
+func mark_major_event_triggered() -> void:
+	_last_major_event_s = _session_play_time_s
+
+
+func get_pacing_interval_scale() -> float:
+	match event_pacing_mode:
+		"relaxed":
+			return 2.2
+		"intense":
+			return 0.55
+		_:
+			return 1.0
+
+
+func set_wave_scale_level(level: int, immediate: bool = false, enable_override: bool = true) -> void:
 	wave_scale_level = clampi(level, 0, WAVE_LEVEL_SCALES.size() - 1)
+	if enable_override and not _loading_settings:
+		wave_override_enabled = true
 	_apply_weather_targets(immediate)
 	if not _loading_settings:
 		save_settings()
@@ -550,6 +770,18 @@ func get_wave_level_scale(level: int = -1) -> float:
 	var idx := wave_scale_level if level < 0 else level
 	idx = clampi(idx, 0, WAVE_LEVEL_SCALES.size() - 1)
 	return WAVE_LEVEL_SCALES[idx]
+
+
+func get_display_wave_height_m() -> float:
+	return clampf(wave_height * 2.1, 0.2, 14.5)
+
+
+func get_wind_auto_boosted_from() -> int:
+	return _wind_auto_boosted_from
+
+
+func set_wind_auto_boosted_from(level: int) -> void:
+	_wind_auto_boosted_from = clampi(level, 0, WIND_BEAUFORT_KMH.size() - 1) if level >= 0 else -1
 
 
 func cycle_time_speed() -> float:
@@ -1042,6 +1274,10 @@ func export_settings_dict() -> Dictionary:
 		"touch_sensitivity": touch_sensitivity,
 		"master_volume": master_volume,
 		"wave_scale_level": wave_scale_level,
+		"wind_from_deg": _target_wind_from_deg,
+		"wind_beaufort_level": wind_beaufort_level,
+		"wave_override_enabled": wave_override_enabled,
+		"event_pacing_mode": event_pacing_mode,
 		"virtual_joystick_enabled": _persisted_virtual_joystick if _cli_force_joystick else show_virtual_joystick,
 		"joystick_fixed": joystick_fixed,
 		"joystick_scale": joystick_scale,
@@ -1075,9 +1311,28 @@ func import_settings_dict(d: Dictionary, persist: bool = false) -> void:
 	apply_hud_ui_scale(next_scale, false)
 	apply_touch_sensitivity(float(d.get("touch_sensitivity", touch_sensitivity)), false, false)
 	apply_master_volume(float(d.get("master_volume", master_volume)), false, false)
+	if d.has("wind_from_deg") and (d["wind_from_deg"] is float or d["wind_from_deg"] is int):
+		var loaded_deg := fposmod(float(d["wind_from_deg"]), 360.0)
+		_target_wind_from_deg = loaded_deg
+		wind_from_deg = loaded_deg
+		var lrad := deg_to_rad(wind_from_deg)
+		wind_dir_xz = Vector2(-sin(lrad), cos(lrad)).normalized()
+	if d.has("wave_override_enabled"):
+		wave_override_enabled = bool(d.get("wave_override_enabled", false))
+	else:
+		wave_override_enabled = false
+	_wind_auto_boosted_from = -1
+	if d.has("wind_beaufort_level") and (d["wind_beaufort_level"] is int or d["wind_beaufort_level"] is float):
+		wind_beaufort_level = clampi(int(roundf(float(d["wind_beaufort_level"]))), 0, WIND_BEAUFORT_KMH.size() - 1)
+	elif d.has("wave_scale_level"):
+		var legacy_lvl := clampi(int(d.get("wave_scale_level", 2)), 0, WAVE_LEVEL_SCALES.size() - 1)
+		wind_beaufort_level = clampi(legacy_lvl * 2, 0, WIND_BEAUFORT_KMH.size() - 1)
 	if d.has("wave_scale_level"):
 		wave_scale_level = clampi(int(d.get("wave_scale_level", 2)), 0, WAVE_LEVEL_SCALES.size() - 1)
-		_apply_weather_targets(true)
+	if d.has("event_pacing_mode"):
+		var loaded_pacing := str(d.get("event_pacing_mode", "balanced")).strip_edges().to_lower()
+		event_pacing_mode = loaded_pacing if EVENT_PACING_MODES.has(loaded_pacing) else "balanced"
+	_apply_weather_targets(true)
 	var def_joy := is_mob or DisplayServer.is_touchscreen_available()
 	if d.has("virtual_joystick_enabled"):
 		show_virtual_joystick = bool(d.get("virtual_joystick_enabled", def_joy))
@@ -1181,17 +1436,26 @@ func _apply_weather_targets(immediate: bool) -> void:
 			_target_rain = 0.78
 			_target_storm = 0.36
 			base_wave = 1.12
-			_target_wind = 0.92
 		"storm":
 			_target_rain = 1.0
 			_target_storm = 1.0
 			base_wave = 2.05
-			_target_wind = 1.75
 		_:
 			_target_rain = 0.0
 			_target_storm = 0.0
 			base_wave = 0.62
-			_target_wind = 0.45
+
+	wind_beaufort_level = clampi(wind_beaufort_level, 0, WIND_BEAUFORT_KMH.size() - 1)
+	if not wave_override_enabled:
+		wave_scale_level = beaufort_to_wave_level(wind_beaufort_level)
+		if wind_beaufort_level >= 9:
+			var storm_t := clampf(float(wind_beaufort_level - 9) / 3.0, 0.0, 1.0)
+			base_wave = maxf(base_wave, lerpf(1.75, 2.05, storm_t))
+		elif wind_beaufort_level >= 7:
+			var rough_t := clampf(float(wind_beaufort_level - 6) / 3.0, 0.0, 1.0)
+			base_wave = maxf(base_wave, lerpf(0.95, 1.55, rough_t))
+	_target_wind_speed_kmh = WIND_BEAUFORT_KMH[wind_beaufort_level]
+	_target_wind = wind_kmh_to_strength(_target_wind_speed_kmh)
 
 	var wave_scale := WAVE_LEVEL_SCALES[clampi(wave_scale_level, 0, WAVE_LEVEL_SCALES.size() - 1)]
 	_target_wave_height = clampf(base_wave * wave_scale, 0.18, 6.65)
@@ -1200,7 +1464,14 @@ func _apply_weather_targets(immediate: bool) -> void:
 		rain_factor = _target_rain
 		storm_factor = _target_storm
 		wave_height = _target_wave_height
+		wind_from_deg = fposmod(_target_wind_from_deg, 360.0)
+		var rad := deg_to_rad(wind_from_deg)
+		wind_dir_xz = Vector2(-sin(rad), cos(rad)).normalized()
+		wind_speed_kmh = _target_wind_speed_kmh
 		wind_strength = _target_wind
+		_last_emitted_wind_deg = wind_from_deg
+		_last_emitted_wind_kmh = wind_speed_kmh
+		wind_changed.emit(wind_from_deg, wind_speed_kmh, wind_dir_xz)
 
 
 func _recompute_astronomy() -> void:

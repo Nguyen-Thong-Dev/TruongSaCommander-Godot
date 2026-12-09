@@ -1,14 +1,14 @@
 extends CanvasLayer
 class_name CommanderTablet
 
-## v8.8.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Full Apps in 1):
-## - Tab 1 (0): Bản Đồ & GPS Hạm Đội (2-finger pinch zoom & pan, live fleet/island/KamAZ-65224/open-ocean map, multi-waypoint routes, Live-Fire overlay, Pin GPS & Fast Travel)
-## - Tab 2 (1): Chỉ Huy Đảo & Hạm Đội (5 Garrison Orders + Logistics Warehouse & KamAZ-65224 Dispatch + Fleet Command Formation/ROE/Kilo Depth/Quick-Board + Autonomous Fleet/Aviation Missions)
-## - Tab 3 (2): Dân Vận & Đời Sống (Living island civic requests, optional Pin GPS / Dismiss)
-## - Tab 4 (3): Hồ Sơ Thủ Trưởng Quốc Thông & Nhật Ký (Commander stats, live 4-person Family Tracker, resources, 7 Wonders, user://photos/ Album, Diary, Save/Load)
-## - Tab 5 (4): Cài Đặt (Graphics Mượt/Cao/Tối Đa, Touch Sensitivity, Audio Volume, Time Speed 1x-10x)
-## - Tab 6 (5): Tập Trận (Live-Fire Exercise Designer: 4 Scenarios, Target Steppers, 9 Forces, Live BDA Scoreboard, Exercise Camera)
-## - Tab 7 (6): Phê Duyệt (`TAB_APPROVALS = 6`: 2-Tier Official Dossiers, Live Urgent Alerts, Category Filters, 1-tap Approve/GPS/Defer)
+## v9.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Unified Tactical Apps):
+## - Tab 0 (`TAB_MAP`): Bản Đồ (100% Metric ECDIS + 3-Tab Right Drawer: Lớp (7) | Tuyến | Hoạt Động)
+## - Tab 1 (`TAB_NAVY`): Hải Quân (2 Sub-Modes: Biên Đội & Tàu [0 duplicate buttons] | Tập Trận)
+## - Tab 2 (`TAB_AIR`): Không Quân (2 Sub-Modes: Phi Đội & Bay [Su-30MK2, Fixed-Wing, Helis & Flycam] | Điều Phối ATC)
+## - Tab 3 (`TAB_ISLAND`): Quản Lý Đảo (4 Sub-Modes: Đảo & Hậu Cần [9 KamAZ Routes] | Dầu Khí | Dân Vận & Bão | Quân Lực 48)
+## - Tab 4 (`TAB_MISSIONS`): Nhiệm Vụ (3 Sub-Modes: Tuần Tra | Phê Duyệt [Badge + Urgent Pulse] | Sự Kiện)
+## - Tab 5 (`TAB_PROFILE`): Hồ Sơ (Stats, Inventory, Save/Load, 4 Outfits, Family of 4, 7 Wonders + GPS, 24-Photo Album, 37-Line Diary)
+## - Tab 6 (`TAB_SETTINGS`): Cài Đặt (Shared `SettingsPanelView("ingame")` w/ Wind, Beaufort, Wave Override & Pacing)
 
 signal tablet_closed
 signal tablet_toggle_requested(tab_idx: int)
@@ -28,17 +28,40 @@ signal oil_scada_requested()
 signal sail_to_gps_requested(world_xz: Vector2, label: String)
 signal ship_action_requested(ship_id: String, action_id: String)
 
-const TAB_APPROVALS: int = 6
+const TAB_MAP: int = 0
+const TAB_NAVY: int = 1
+const TAB_AIR: int = 2
+const TAB_ISLAND: int = 3
+const TAB_MISSIONS: int = 4
+const TAB_PROFILE: int = 5
+const TAB_SETTINGS: int = 6
+const TAB_APPROVALS: int = TAB_MISSIONS
 
 const TAB_DEFS: Array[Dictionary] = [
-	{"short": "Bản Đồ", "full": "Bản Đồ & GPS", "icon": "map", "tint": Color(0.45, 0.92, 1.0)},
-	{"short": "Hạm Đội", "full": "Chỉ Huy & Hạm Đội", "icon": "hq", "tint": Color(1.0, 0.88, 0.40)},
-	{"short": "Dân Vận", "full": "Dân Vận", "icon": "clipboard", "tint": Color(0.55, 0.96, 0.78)},
-	{"short": "Hồ Sơ", "full": "Hồ Sơ & Nhật Ký", "icon": "home", "tint": Color(1.0, 0.88, 0.48)},
+	{"short": "Bản Đồ", "full": "Bản Đồ", "icon": "map", "tint": Color(0.45, 0.92, 1.0)},
+	{"short": "Hải Quân", "full": "Hải Quân", "icon": "anchor", "tint": Color(0.42, 0.90, 1.0)},
+	{"short": "Không Quân", "full": "Không Quân", "icon": "fighter", "tint": Color(0.38, 0.96, 1.0)},
+	{"short": "Đảo & KT", "full": "Quản Lý Đảo", "icon": "hq", "tint": Color(1.0, 0.88, 0.40)},
+	{"short": "Nhiệm Vụ", "full": "Nhiệm Vụ", "icon": "clipboard", "tint": Color(1.0, 0.76, 0.34)},
+	{"short": "Hồ Sơ", "full": "Hồ Sơ", "icon": "home", "tint": Color(1.0, 0.88, 0.48)},
 	{"short": "Cài Đặt", "full": "Cài Đặt", "icon": "settings", "tint": Color(0.84, 0.92, 1.0)},
-	{"short": "Tập Trận", "full": "Tập Trận", "icon": "missile", "tint": Color(1.0, 0.56, 0.36)},
-	{"short": "Phê Duyệt", "full": "Phê Duyệt", "icon": "check", "tint": Color(1.0, 0.76, 0.34)},
 ]
+
+const WAVE_LEVEL_BEAUFORT_NUMS: PackedInt32Array = [1, 3, 5, 7, 9, 11, 12]
+
+static func _clean_zero(v: float) -> float:
+	if not is_finite(v) or absf(v) < 0.05:
+		return 0.0
+	return v
+
+static func _format_metric_dist(dist_m: float) -> String:
+	var d := maxf(0.0, dist_m if is_finite(dist_m) else 0.0)
+	if d < 1000.0:
+		return "%d m" % int(roundf(d))
+	return "%.2f km" % (d * 0.001)
+
+static func _read_snap_kmh(snap: Dictionary, key_kmh: String) -> float:
+	return _clean_zero(float(snap.get(key_kmh, 0.0)))
 
 const APPROVAL_FILTER_DEFS: Array[Dictionary] = [
 	{"id": "all", "label": "Tất Cả", "icon": "clipboard", "tint": Color(0.74, 0.94, 1.0)},
@@ -52,6 +75,7 @@ const APPROVAL_FILTER_DEFS: Array[Dictionary] = [
 
 const PERSONNEL_UNIT_FILTER_DEFS: Array[Dictionary] = [
 	{"id": "all", "label": "Tất Cả", "icon": "soldier", "tint": Color(0.78, 0.96, 1.0)},
+	{"id": "eligible", "label": "Đủ ĐK Thăng Hàm", "icon": "promotion", "tint": Color(0.54, 1.0, 0.62)},
 	{"id": "hq", "label": "Sở Chỉ Huy", "icon": "hq", "tint": Color(1.0, 0.88, 0.38)},
 	{"id": "marine", "label": "Lữ 147 HQĐB", "icon": "shield", "tint": Color(0.48, 0.96, 0.58)},
 	{"id": "radar", "label": "Radar", "icon": "radar", "tint": Color(0.38, 0.92, 1.0)},
@@ -60,6 +84,21 @@ const PERSONNEL_UNIT_FILTER_DEFS: Array[Dictionary] = [
 	{"id": "medical", "label": "Quân Y", "icon": "clinic", "tint": Color(0.56, 1.0, 0.82)},
 	{"id": "aviation", "label": "Không Quân", "icon": "plane", "tint": Color(0.64, 0.92, 1.0)},
 	{"id": "guard", "label": "Vệ Binh", "icon": "star", "tint": Color(1.0, 0.82, 0.44)},
+]
+
+const KAMAZ_ISLAND_ROUTES: Array[Dictionary] = [
+	{"id": "haul_port_to_wh", "label": "Cảng Đất Liền -> Kho", "icon": "port", "tint": Color(0.42, 0.94, 1.0)},
+	{"id": "haul_dock_to_b147", "label": "Quân Cảng -> HQĐB 147", "icon": "anchor", "tint": Color(0.54, 0.96, 0.68)},
+	{"id": "haul_wh_to_clinic", "label": "Kho -> Bệnh Xá", "icon": "clinic", "tint": Color(0.52, 1.0, 0.80)},
+	{"id": "haul_wh_to_school", "label": "Kho -> Trường Học", "icon": "school", "tint": Color(0.84, 0.80, 1.0)},
+	{"id": "haul_wh_to_cultural", "label": "Kho -> Nhà Văn Hóa", "icon": "book", "tint": Color(0.96, 0.78, 0.98)},
+	{"id": "haul_airlift_to_wh", "label": "Sân Đỗ C-295M -> Kho", "icon": "plane", "tint": Color(0.46, 0.92, 1.0)},
+]
+
+const KAMAZ_OIL_ROUTES: Array[Dictionary] = [
+	{"id": "haul_oil_depot_to_airfield", "label": "Jet-A1 -> Sân Bay 09/27", "icon": "fuel", "tint": Color(1.0, 0.76, 0.30)},
+	{"id": "haul_oil_depot_to_port", "label": "Diesel -> Âu Tàu", "icon": "fuel", "tint": Color(1.0, 0.72, 0.28)},
+	{"id": "haul_oil_depot_to_b147", "label": "Dầu DO -> Lữ Đoàn 147", "icon": "fuel", "tint": Color(1.0, 0.82, 0.36)},
 ]
 
 const WAREHOUSE_STOCK_KEYS: PackedStringArray = [
@@ -232,6 +271,13 @@ const MAP_ACTIVITY_VESSELS: Array[Dictionary] = [
 	{"id": "psv09", "name": "PSV-09", "icon": "fuel", "tint": Color(1.0, 0.66, 0.24)},
 ]
 
+const MAP_ACTIVITY_AIRCRAFT: Array[Dictionary] = [
+	{"id": "su30_pair", "unit_id": "su30_1", "name": "Su-30 8581/8582", "icon": "fighter", "tint": Color(0.34, 0.96, 1.0)},
+	{"id": "c295m", "unit_id": "c295m", "name": "C-295M 8901", "icon": "plane", "tint": Color(0.52, 0.94, 1.0)},
+	{"id": "c295_aewc", "unit_id": "c295_aewc", "name": "AEW&C 8904", "icon": "radar", "tint": Color(0.38, 0.98, 0.76)},
+	{"id": "casa212", "unit_id": "casa212", "name": "CASA-212 8981", "icon": "plane", "tint": Color(0.68, 0.92, 1.0)},
+]
+
 
 class ArchipelagoMapCanvas extends Control:
 	signal poi_selected(poi: Dictionary)
@@ -283,7 +329,7 @@ class ArchipelagoMapCanvas extends Control:
 		"fso_tanker": true,
 	}
 
-	const SCALE_BAR_STEPS: PackedFloat32Array = [50.0, 100.0, 250.0, 500.0, 1000.0, 1852.0]
+	const SCALE_BAR_STEPS: PackedFloat32Array = [50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0]
 	const FLEET_BASE_DRAW_IDS: PackedStringArray = ["hq179", "csb8002", "kilo636", "cq01", "hq571", "express", "psv09", "hq377", "hq378", "hq375"]
 	const AIR_DRAW_IDS: PackedStringArray = ["su30_1", "su30_2", "c295m", "c295_aewc", "casa212", "ec225", "dk1_heli", "ka27pl", "sar01", "uav01"]
 
@@ -1065,7 +1111,7 @@ class ArchipelagoMapCanvas extends Control:
 			"hq179":
 				var p := _to_xz(snap.get("hq179_pos"), Vector2(433.0, 65.0))
 				out["kind"] = "vessel"; out["id"] = "hq179"; out["name"] = "Kỳ Hạm HQ-179 Đinh Tiên Hoàng"
-				out["short_name"] = "HQ-179"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = float(snap.get("hq179_knots", 0.0))
+				out["short_name"] = "HQ-179"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = CommanderTablet._read_snap_kmh(snap, "hq179_speed_kmh")
 				out["heading"] = int(snap.get("hq179_heading", 180)); out["depth"] = 0.0
 				out["status"] = str(snap.get("hq179_state", "Neo Cầu Cảng HQ-179")); out["mode"] = str(snap.get("hq179_mode", "manual"))
 				out["icon"] = "ship"; out["col"] = Color(1.0, 0.88, 0.36); out["scale_px"] = 10.5
@@ -1074,7 +1120,7 @@ class ArchipelagoMapCanvas extends Control:
 			"csb8002":
 				var p := _to_xz(snap.get("csb8002_pos"), Vector2(236.5, 58.0))
 				out["kind"] = "vessel"; out["id"] = "csb8002"; out["name"] = "Tàu CSB 8002 (DN-2000)"
-				out["short_name"] = "CSB 8002"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = float(snap.get("csb8002_knots", 0.0))
+				out["short_name"] = "CSB 8002"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = CommanderTablet._read_snap_kmh(snap, "csb8002_speed_kmh")
 				out["heading"] = int(snap.get("csb8002_heading", 180)); out["depth"] = 0.0
 				out["status"] = str(snap.get("csb8002_state", "Neo Cầu Cảng 3")); out["mode"] = str(snap.get("csb8002_mode", "standby"))
 				out["icon"] = "csb"; out["col"] = Color(0.28, 0.90, 1.0); out["scale_px"] = 9.5
@@ -1083,19 +1129,19 @@ class ArchipelagoMapCanvas extends Control:
 			"kilo636":
 				var p := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(68.0, 16.5))
 				out["kind"] = "vessel"; out["id"] = "kilo636"; out["name"] = "Tàu Ngầm Kilo 636 HQ-182"
-				out["short_name"] = "Kilo 636"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = float(snap.get("ssn189_knots", 0.0))
-				out["heading"] = int(snap.get("ssn189_heading", 270)); out["depth"] = float(snap.get("ssn189_depth", 0.0))
+				out["short_name"] = "Kilo 636"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = CommanderTablet._read_snap_kmh(snap, "ssn189_speed_kmh")
+				out["heading"] = int(snap.get("ssn189_heading", 270)); out["depth"] = CommanderTablet._clean_zero(float(snap.get("ssn189_depth", 0.0)))
 				out["status"] = str(snap.get("ssn189_status", "Neo Cầu Cảng 1")); out["mode"] = str(snap.get("ssn189_mode", "moored"))
 				out["icon"] = "submarine"; out["col"] = Color(0.26, 0.98, 0.72); out["scale_px"] = 9.5
 				out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
 				return true
 			"cq01":
 				var p := _to_xz(snap.get("cq01_pos"), GameState.aux_pos if GameState != null else Vector2(106.0, -17.6))
-				var kts := float(snap.get("cq01_knots", 0.0))
+				var kmh := CommanderTablet._read_snap_kmh(snap, "cq01_speed_kmh")
 				out["kind"] = "vessel"; out["id"] = "cq01"; out["name"] = "Xuồng Tuần Tra CQ-01"
-				out["short_name"] = "CQ-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = kts
+				out["short_name"] = "CQ-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = kmh
 				out["heading"] = int(snap.get("cq01_heading", 45)); out["depth"] = 0.0
-				out["status"] = "Đang cơ động" if kts > 0.4 else "Neo Bến Xuồng"; out["mode"] = "active" if kts > 0.4 else "moored"
+				out["status"] = "Đang cơ động" if kmh > 0.8 else "Neo Bến Xuồng"; out["mode"] = "active" if kmh > 0.8 else "moored"
 				out["icon"] = "boat"; out["col"] = Color(0.38, 0.98, 0.66); out["scale_px"] = 6.8
 				out["can_rth"] = true; out["can_patrol"] = false; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
 				return true
@@ -1103,7 +1149,7 @@ class ArchipelagoMapCanvas extends Control:
 				var p := _to_xz(snap.get("rhib_pos"), _to_xz(snap.get("csb8002_pos"), Vector2(236.5, 58.0)))
 				var dep := bool(snap.get("rhib_deployed", false))
 				out["kind"] = "vessel"; out["id"] = "rhib"; out["name"] = "Xuồng RHIB CSB 8002-01"
-				out["short_name"] = "RHIB-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0
+				out["short_name"] = "RHIB-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = 0.0
 				out["heading"] = int(_estimate_heading("rhib", p, 180.0)); out["depth"] = 0.0
 				out["status"] = "Đang hoạt động" if dep else "Trên Cần Cẩu"; out["mode"] = "deployed" if dep else "stowed"
 				out["icon"] = "boat"; out["col"] = Color(1.0, 0.68, 0.28); out["scale_px"] = 6.5
@@ -1113,7 +1159,7 @@ class ArchipelagoMapCanvas extends Control:
 				var p := _to_xz(snap.get("hq179_boat_pos"), _to_xz(snap.get("hq179_pos"), Vector2(433.0, 65.0)))
 				var dep := bool(snap.get("hq179_boat_deployed", false))
 				out["kind"] = "vessel"; out["id"] = "hq179_boat"; out["name"] = "Xuồng Tàng Hình HQ-179-01"
-				out["short_name"] = "HQ179-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0
+				out["short_name"] = "HQ179-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = 0.0
 				out["heading"] = int(_estimate_heading("hq179_boat", p, 180.0)); out["depth"] = 0.0
 				out["status"] = str(snap.get("hq179_boat_label", "Đang hoạt động" if dep else "Trong Khoang")); out["mode"] = "deployed" if dep else "stowed"
 				out["icon"] = "boat"; out["col"] = Color(0.98, 0.88, 0.42); out["scale_px"] = 6.5
@@ -1122,9 +1168,9 @@ class ArchipelagoMapCanvas extends Control:
 			"hq571":
 				var p := _to_xz(snap.get("hq561_pos"), Vector2(-66.0, 760.0))
 				var st := str(snap.get("hq561_status", "Đang hải trình"))
-				var kts := 0.0 if (st.contains("Neo") or st.contains("Cập") or st.contains("Bến")) else 12.5
+				var kmh := 0.0 if (st.contains("Neo") or st.contains("Cập") or st.contains("Bến")) else 23.0
 				out["kind"] = "vessel"; out["id"] = "hq571"; out["name"] = "Tàu Tiếp Tế HQ-571"
-				out["short_name"] = "HQ-571"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = kts
+				out["short_name"] = "HQ-571"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = kmh
 				out["heading"] = int(_estimate_heading("hq571", p, 0.0)); out["depth"] = 0.0
 				out["status"] = st; out["mode"] = "supply"; out["icon"] = "ship"; out["col"] = Color(1.0, 0.68, 0.34); out["scale_px"] = 7.8
 				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1132,9 +1178,9 @@ class ArchipelagoMapCanvas extends Control:
 			"express":
 				var p := _to_xz(snap.get("express_pos"), Vector2(-19.5, -22.0))
 				var st := str(snap.get("express_status", "Đậu Bến Đông"))
-				var kts := 0.0 if (st.contains("Đậu") or st.contains("Cập") or st.contains("Neo")) else 22.0
+				var kmh := 0.0 if (st.contains("Đậu") or st.contains("Cập") or st.contains("Neo")) else 41.0
 				out["kind"] = "vessel"; out["id"] = "express"; out["name"] = "Phà Cao Tốc Trường Sa Express"
-				out["short_name"] = "TS Express"; out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = kts
+				out["short_name"] = "TS Express"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = kmh
 				out["heading"] = int(_estimate_heading("express", p, 240.0)); out["depth"] = 0.0
 				out["status"] = st; out["mode"] = "ferry"; out["icon"] = "ship"; out["col"] = Color(0.56, 0.94, 1.0); out["scale_px"] = 7.8
 				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1150,9 +1196,9 @@ class ArchipelagoMapCanvas extends Control:
 					if psv_n.has_method("get_status_label"):
 						psv_st = str(psv_n.call("get_status_label"))
 				var p2 := Vector2(psv_w.x, psv_w.z)
-				var kts := 0.0 if psv_st.contains("Neo") else 13.5
+				var kmh := 0.0 if psv_st.contains("Neo") else 25.0
 				out["kind"] = "vessel"; out["id"] = "psv09"; out["name"] = "Tàu Dịch Vụ PSV Trường Sa-09"
-				out["short_name"] = "PSV-09"; out["pos"] = Vector3(p2.x, 0.0, p2.y); out["knots"] = kts
+				out["short_name"] = "PSV-09"; out["pos"] = Vector3(p2.x, 0.0, p2.y); out["speed_kmh"] = kmh
 				out["heading"] = int(_estimate_heading("psv09", p2, 180.0)); out["depth"] = 0.0
 				out["status"] = psv_st; out["mode"] = "psv"; out["icon"] = "fuel"; out["col"] = Color(1.0, 0.66, 0.24); out["scale_px"] = 7.8
 				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1160,28 +1206,28 @@ class ArchipelagoMapCanvas extends Control:
 			"hq377":
 				var p := _to_xz(snap.get("hq377_pos"), Vector2(166.5, 52.0))
 				out["kind"] = "vessel"; out["id"] = "hq377"; out["name"] = "Tàu Tên Lửa Molniya HQ-377"; out["short_name"] = "HQ-377"
-				out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
+				out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
 				out["status"] = "Trực chiến Cầu Cảng 2"; out["mode"] = "standby"; out["icon"] = "ship"; out["col"] = Color(0.45, 1.0, 0.65); out["scale_px"] = 6.8
 				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"hq378":
 				var p := _to_xz(snap.get("hq378_pos"), Vector2(201.5, 52.0))
 				out["kind"] = "vessel"; out["id"] = "hq378"; out["name"] = "Tàu Tên Lửa Molniya HQ-378"; out["short_name"] = "HQ-378"
-				out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
+				out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
 				out["status"] = "Trực chiến Cầu Cảng 3"; out["mode"] = "standby"; out["icon"] = "ship"; out["col"] = Color(0.45, 1.0, 0.65); out["scale_px"] = 6.8
 				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"hq375":
 				var p := _to_xz(snap.get("hq375_pos"), Vector2(303.0, 58.0))
 				out["kind"] = "vessel"; out["id"] = "hq375"; out["name"] = "Molniya HQ-375 (Ụ nổi 01)"; out["short_name"] = "HQ-375"
-				out["pos"] = Vector3(p.x, 0.0, p.y); out["knots"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
+				out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
 				out["status"] = "Bảo dưỡng trên Ụ nổi"; out["mode"] = "drydock"; out["icon"] = "ship"; out["col"] = Color(1.0, 0.88, 0.42); out["scale_px"] = 6.8
 				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"su30_1":
 				var pv1: Variant = snap.get("su30_1_pos", null)
 				var alt1 := float(snap.get("su30_1_alt_m", 0.0))
-				var kts1 := float(snap.get("su30_1_knots", 0.0))
+				var kmh1 := CommanderTablet._read_snap_kmh(snap, "su30_1_speed_kmh")
 				var ph1 := str(snap.get("su30_1_phase", "Đậu QRA P-I"))
 				var air1 := bool(snap.get("su30_1_airborne", false))
 				var hdg1_v: Variant = snap.get("su30_1_heading", null)
@@ -1196,8 +1242,8 @@ class ArchipelagoMapCanvas extends Control:
 								pv1 = j1.call("get_aircraft_world_pos")
 							if j1.has_method("get_altitude_m"):
 								alt1 = float(j1.call("get_altitude_m"))
-							if j1.has_method("get_airspeed_knots"):
-								kts1 = float(j1.call("get_airspeed_knots"))
+							if j1.has_method("get_airspeed_kmh"):
+								kmh1 = CommanderTablet._clean_zero(float(j1.call("get_airspeed_kmh")))
 							if j1.has_method("get_flight_phase"):
 								ph1 = str(j1.call("get_flight_phase"))
 							if j1.has_method("is_airborne"):
@@ -1209,16 +1255,15 @@ class ArchipelagoMapCanvas extends Control:
 				var p1 := _to_xz(pv1, Vector2(43.0, -378.0))
 				if alt1 <= 0.01:
 					alt1 = maxf(0.0, _to_alt(pv1) - 2.60)
-				if absf(kts1) < 0.05:
-					kts1 = 0.0
+				kmh1 = CommanderTablet._clean_zero(kmh1)
 				if hdg1_v != null:
 					hdg1 = int(roundf(fposmod(float(hdg1_v), 360.0))) % 360
 				else:
 					hdg1 = int(roundf(_estimate_heading("su30_1", p1, 155.0))) % 360
 				out["kind"] = "aircraft"; out["id"] = "su30_1"; out["obs_id"] = "su30_1"
 				out["name"] = "Tiêm Kích Su-30MK2 8581 (Biên Đội Trưởng)"; out["short_name"] = "Su-30 8581"
-				out["pos"] = Vector3(p1.x, maxf(_to_alt(pv1), alt1), p1.y); out["knots"] = kts1
-				out["heading"] = hdg1; out["alt_m"] = alt1
+				out["pos"] = Vector3(p1.x, maxf(_to_alt(pv1), alt1), p1.y); out["speed_kmh"] = kmh1
+				out["heading"] = hdg1; out["alt_m"] = CommanderTablet._clean_zero(alt1)
 				out["status"] = ph1; out["is_heli"] = false; out["is_fighter"] = true; out["airborne"] = air1
 				out["icon"] = "fighter"; out["col"] = Color(0.28, 0.96, 1.0)
 				out["can_observe"] = true; out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1226,7 +1271,7 @@ class ArchipelagoMapCanvas extends Control:
 			"su30_2":
 				var pv2: Variant = snap.get("su30_2_pos", null)
 				var alt2 := float(snap.get("su30_2_alt_m", 0.0))
-				var kts2 := float(snap.get("su30_2_knots", 0.0))
+				var kmh2 := CommanderTablet._read_snap_kmh(snap, "su30_2_speed_kmh")
 				var ph2 := str(snap.get("su30_2_phase", "Đậu QRA P-I"))
 				var air2 := bool(snap.get("su30_2_airborne", false))
 				var hdg2_v: Variant = snap.get("su30_2_heading", null)
@@ -1241,8 +1286,8 @@ class ArchipelagoMapCanvas extends Control:
 								pv2 = j2.call("get_aircraft_world_pos")
 							if j2.has_method("get_altitude_m"):
 								alt2 = float(j2.call("get_altitude_m"))
-							if j2.has_method("get_airspeed_knots"):
-								kts2 = float(j2.call("get_airspeed_knots"))
+							if j2.has_method("get_airspeed_kmh"):
+								kmh2 = CommanderTablet._clean_zero(float(j2.call("get_airspeed_kmh")))
 							if j2.has_method("get_flight_phase"):
 								ph2 = str(j2.call("get_flight_phase"))
 							if j2.has_method("is_airborne"):
@@ -1254,16 +1299,15 @@ class ArchipelagoMapCanvas extends Control:
 				var p2 := _to_xz(pv2, Vector2(77.0, -378.0))
 				if alt2 <= 0.01:
 					alt2 = maxf(0.0, _to_alt(pv2) - 2.60)
-				if absf(kts2) < 0.05:
-					kts2 = 0.0
+				kmh2 = CommanderTablet._clean_zero(kmh2)
 				if hdg2_v != null:
 					hdg2 = int(roundf(fposmod(float(hdg2_v), 360.0))) % 360
 				else:
 					hdg2 = int(roundf(_estimate_heading("su30_2", p2, 205.0))) % 360
 				out["kind"] = "aircraft"; out["id"] = "su30_2"; out["obs_id"] = "su30_2"
 				out["name"] = "Tiêm Kích Su-30MK2 8582 (Số 2)"; out["short_name"] = "Su-30 8582"
-				out["pos"] = Vector3(p2.x, maxf(_to_alt(pv2), alt2), p2.y); out["knots"] = kts2
-				out["heading"] = hdg2; out["alt_m"] = alt2
+				out["pos"] = Vector3(p2.x, maxf(_to_alt(pv2), alt2), p2.y); out["speed_kmh"] = kmh2
+				out["heading"] = hdg2; out["alt_m"] = CommanderTablet._clean_zero(alt2)
 				out["status"] = ph2; out["is_heli"] = false; out["is_fighter"] = true; out["airborne"] = air2
 				out["icon"] = "fighter"; out["col"] = Color(1.0, 0.86, 0.32)
 				out["can_observe"] = true; out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1271,12 +1315,10 @@ class ArchipelagoMapCanvas extends Control:
 			"c295m":
 				var pv: Variant = snap.get("c295m_pos", Vector3(90.0, 2.585, -296.0))
 				var p := _to_xz(pv, Vector2(90.0, -296.0))
-				var kts_m := float(snap.get("c295m_knots", 0.0))
-				if absf(kts_m) < 0.05:
-					kts_m = 0.0
+				var kmh_m := CommanderTablet._read_snap_kmh(snap, "c295m_speed_kmh")
 				out["kind"] = "aircraft"; out["id"] = "c295m"; out["obs_id"] = "c295m"; out["name"] = "C-295M 8901 (Vận tải)"; out["short_name"] = "C-295M"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = kts_m
-				out["heading"] = int(_estimate_heading("c295m", p, 0.0)); out["alt_m"] = _to_alt(pv)
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["speed_kmh"] = kmh_m
+				out["heading"] = int(_estimate_heading("c295m", p, 0.0)); out["alt_m"] = CommanderTablet._clean_zero(_to_alt(pv))
 				out["status"] = str(snap.get("c295m_phase", "Đậu Sân Đỗ S1")); out["is_heli"] = false; out["is_fighter"] = false; out["airborne"] = bool(snap.get("c295m_airborne", false))
 				out["icon"] = "plane"; out["col"] = Color(0.46, 0.94, 1.0)
 				out["can_observe"] = true; out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1284,12 +1326,10 @@ class ArchipelagoMapCanvas extends Control:
 			"c295_aewc":
 				var pv: Variant = snap.get("c295_aewc_pos", Vector3(142.0, 2.585, -296.0))
 				var p := _to_xz(pv, Vector2(142.0, -296.0))
-				var kts_a := float(snap.get("c295_aewc_knots", 0.0))
-				if absf(kts_a) < 0.05:
-					kts_a = 0.0
+				var kmh_a := CommanderTablet._read_snap_kmh(snap, "c295_aewc_speed_kmh")
 				out["kind"] = "aircraft"; out["id"] = "c295_aewc"; out["obs_id"] = "c295_aewc"; out["name"] = "C-295W AEW&C 8904"; out["short_name"] = "AEW&C 8904"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = kts_a
-				out["heading"] = int(_estimate_heading("c295_aewc", p, 0.0)); out["alt_m"] = _to_alt(pv)
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["speed_kmh"] = kmh_a
+				out["heading"] = int(_estimate_heading("c295_aewc", p, 0.0)); out["alt_m"] = CommanderTablet._clean_zero(_to_alt(pv))
 				out["status"] = str(snap.get("c295_aewc_phase", "Trực Chiến Sân Đỗ S2")); out["is_heli"] = false; out["is_fighter"] = false; out["airborne"] = bool(snap.get("c295_aewc_airborne", false))
 				out["icon"] = "radar"; out["col"] = Color(0.36, 0.98, 0.76)
 				out["can_observe"] = true; out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1298,9 +1338,10 @@ class ArchipelagoMapCanvas extends Control:
 				var pv: Variant = snap.get("casa212_pos", Vector3(16.0, 2.57, -294.0))
 				var p := _to_xz(pv, Vector2(16.0, -294.0))
 				var air := bool(snap.get("casa212_airborne", false))
+				var kmh_c := CommanderTablet._read_snap_kmh(snap, "casa212_speed_kmh") if snap.has("casa212_speed_kmh") else (218.0 if air else 0.0)
 				out["kind"] = "aircraft"; out["id"] = "casa212"; out["obs_id"] = "casa212"; out["name"] = "CASA-212 8981 (Tuần thám)"; out["short_name"] = "CASA-212"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 118.0 if air else 0.0
-				out["heading"] = int(_estimate_heading("casa212", p, 270.0)); out["alt_m"] = _to_alt(pv)
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["speed_kmh"] = kmh_c
+				out["heading"] = int(_estimate_heading("casa212", p, 270.0)); out["alt_m"] = CommanderTablet._clean_zero(_to_alt(pv))
 				out["status"] = str(snap.get("casa212_phase", "Đậu sân đỗ")); out["is_heli"] = false; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "plane"; out["col"] = Color(0.64, 0.92, 1.0)
 				out["can_observe"] = true; out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1310,8 +1351,8 @@ class ArchipelagoMapCanvas extends Control:
 				var p := _to_xz(pv, Vector2(128.0, -266.0))
 				var air := bool(snap.get("ec225_airborne", false))
 				out["kind"] = "aircraft"; out["id"] = "ec225"; out["name"] = "Trực Thăng EC-225"; out["short_name"] = "EC-225"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 85.0 if air else 0.0
-				out["heading"] = int(snap.get("ec225_heading", 45)); out["alt_m"] = _to_alt(pv)
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["speed_kmh"] = 158.0 if air else 0.0
+				out["heading"] = int(snap.get("ec225_heading", 45)); out["alt_m"] = CommanderTablet._clean_zero(_to_alt(pv))
 				out["status"] = str(snap.get("ec225_status", "Sẵn sàng Sân đỗ H")); out["is_heli"] = true; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "helicopter"; out["col"] = Color(0.98, 0.78, 0.34)
 				out["can_observe"] = false; out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1321,8 +1362,8 @@ class ArchipelagoMapCanvas extends Control:
 				var p := _to_xz(pv, Vector2(156.0, -266.0))
 				var air := bool(snap.get("dk1_heli_airborne", false))
 				out["kind"] = "aircraft"; out["id"] = "dk1_heli"; out["obs_id"] = "vn8618"; out["name"] = "Trực Thăng VN-8618 (Tiếp tế)"; out["short_name"] = "VN-8618"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 95.0 if air else 0.0
-				out["heading"] = int(_estimate_heading("dk1_heli", p, 135.0)); out["alt_m"] = _to_alt(pv)
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["speed_kmh"] = 176.0 if air else 0.0
+				out["heading"] = int(_estimate_heading("dk1_heli", p, 135.0)); out["alt_m"] = CommanderTablet._clean_zero(_to_alt(pv))
 				out["status"] = str(snap.get("dk1_heli_status", "Đậu Sân Đỗ H2")); out["is_heli"] = true; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "helicopter"; out["col"] = Color(0.36, 0.96, 1.0)
 				out["can_observe"] = true; out["can_rth"] = false; out["can_patrol"] = true; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1332,8 +1373,8 @@ class ArchipelagoMapCanvas extends Control:
 				var p := _to_xz(pv, Vector2(433.0, 105.5))
 				var air := bool(snap.get("ka27pl_airborne", false))
 				out["kind"] = "aircraft"; out["id"] = "ka27pl"; out["name"] = "Ka-27PL Săn Ngầm (HQ-179)"; out["short_name"] = "Ka-27PL"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 82.0 if air else 0.0
-				out["heading"] = int(_estimate_heading("ka27pl", p, 180.0)); out["alt_m"] = _to_alt(pv)
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["speed_kmh"] = 152.0 if air else 0.0
+				out["heading"] = int(_estimate_heading("ka27pl", p, 180.0)); out["alt_m"] = CommanderTablet._clean_zero(_to_alt(pv))
 				out["status"] = str(snap.get("ka27pl_status", "Trong Hầm")); out["is_heli"] = true; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "helicopter"; out["col"] = Color(0.42, 0.98, 0.88)
 				out["can_observe"] = false; out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1343,8 +1384,8 @@ class ArchipelagoMapCanvas extends Control:
 				var p := _to_xz(pv, Vector2(236.5, 28.5))
 				var air := bool(snap.get("csb_heli_airborne", false))
 				out["kind"] = "aircraft"; out["id"] = "sar01"; out["name"] = "SAR-01 (CSB 8002)"; out["short_name"] = "SAR-01"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 76.0 if air else 0.0
-				out["heading"] = int(_estimate_heading("sar01", p, 180.0)); out["alt_m"] = _to_alt(pv)
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["speed_kmh"] = 140.0 if air else 0.0
+				out["heading"] = int(_estimate_heading("sar01", p, 180.0)); out["alt_m"] = CommanderTablet._clean_zero(_to_alt(pv))
 				out["status"] = str(snap.get("csb_heli_status", "Đậu Sàn Đáp")); out["is_heli"] = true; out["is_fighter"] = false; out["airborne"] = air
 				out["icon"] = "helicopter"; out["col"] = Color(1.0, 0.90, 0.34)
 				out["can_observe"] = false; out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1354,8 +1395,8 @@ class ArchipelagoMapCanvas extends Control:
 				var p := _to_xz(pv, Vector2(-116.0, -274.5))
 				var act := bool(snap.get("uav01_active", false))
 				out["kind"] = "aircraft"; out["id"] = "uav01"; out["name"] = "UAV-01 Trinh Sát Biển"; out["short_name"] = "UAV-01"
-				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["knots"] = 68.0 if act else 0.0
-				out["heading"] = int(_estimate_heading("uav01", p, 0.0)); out["alt_m"] = _to_alt(pv)
+				out["pos"] = Vector3(p.x, _to_alt(pv), p.y); out["speed_kmh"] = 126.0 if act else 0.0
+				out["heading"] = int(_estimate_heading("uav01", p, 0.0)); out["alt_m"] = CommanderTablet._clean_zero(_to_alt(pv))
 				out["status"] = str(snap.get("uav01_status", "STANDBY")); out["is_heli"] = false; out["is_fighter"] = false; out["airborne"] = act
 				out["icon"] = "uav"; out["col"] = Color(0.32, 0.98, 0.66)
 				out["can_observe"] = false; out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
@@ -1478,9 +1519,9 @@ class ArchipelagoMapCanvas extends Control:
 							"id": str(tr.get("id", tr_type)),
 							"name": "%s (%s)" % [tr_name, tr_type],
 							"pos": Vector3(xz.x, _to_alt(tr.get("pos", Vector3.ZERO)), xz.y),
-							"knots": float(tr.get("speed_mps", 0.0)) * 1.94384,
+							"speed_kmh": CommanderTablet._clean_zero(float(tr.get("speed_mps", 0.0)) * GameState.MPS_TO_KMH),
 							"heading": int(roundf(float(tr.get("heading_deg", 0.0)))) % 360,
-							"alt_m": float(tr.get("alt_m", 0.0)),
+							"alt_m": CommanderTablet._clean_zero(float(tr.get("alt_m", 0.0))),
 							"status": "IFF: %s | Nguồn: %s" % [str(tr.get("iff", "UNKNOWN")), str(tr.get("detected_by", "C4ISR"))],
 							"icon": "radar",
 							"col": Color(1.0, 0.36, 0.28),
@@ -1513,7 +1554,7 @@ class ArchipelagoMapCanvas extends Control:
 								"id": bname,
 								"name": bname,
 								"pos": Vector3(bp3.x, 0.0, bp3.z),
-								"knots": 6.5 if at_sea else 0.0,
+								"speed_kmh": 12.0 if at_sea else 0.0,
 								"heading": int(_estimate_heading("fish_" + bname, Vector2(bp3.x, bp3.z), 180.0)),
 								"depth": 0.0,
 								"status": ("Câu mực đêm ngoài khơi" if is_sq else "Đánh bắt ngoài khơi") if at_sea else "Neo đậu Âu Tàu",
@@ -1750,7 +1791,7 @@ class ArchipelagoMapCanvas extends Control:
 		_dash_pts.append(sc + Vector2(hs, 0.0))
 		draw_multiline(_dash_pts, Color(1.0, 0.94, 0.42, 0.96), 1.4, true)
 
-	func _draw_oriented_hull(world_xz: Vector2, hdg_deg: float, knots: float, col: Color, scale_px: float, is_selected: bool, label: String, font: Font, is_sub: bool = false) -> void:
+	func _draw_oriented_hull(world_xz: Vector2, hdg_deg: float, speed_kmh: float, col: Color, scale_px: float, is_selected: bool, label: String, font: Font, is_sub: bool = false) -> void:
 		var sp := _world_to_screen(world_xz.x, world_xz.y)
 		if sp.x < -40.0 or sp.x > size.x + 40.0 or sp.y < -40.0 or sp.y > size.y + 40.0:
 			return
@@ -1758,9 +1799,9 @@ class ArchipelagoMapCanvas extends Control:
 		var fwd := Vector2(sin(rad), -cos(rad))
 		var right := Vector2(-fwd.y, fwd.x)
 
-		# 60-second projected COG/SOG vector proportional to knots
-		if knots >= 0.4:
-			var proj_m := knots * 0.514444 * 60.0
+		# 60-second projected COG/SOG vector proportional to speed_kmh
+		if speed_kmh >= 0.8:
+			var proj_m := (speed_kmh / 3.6) * 60.0
 			var vec_px := maxf(14.0, proj_m * zoom_px_per_m)
 			var tip_v := sp + fwd * vec_px
 			_draw_dashed_line(sp + fwd * scale_px, tip_v, Color(col.r, col.g, col.b, 0.82), 1.5, 5.0, 3.0)
@@ -1783,14 +1824,14 @@ class ArchipelagoMapCanvas extends Control:
 			draw_circle(sp, 2.6, Color(0.02, 0.08, 0.14, 0.95))
 
 		if font != null and not label.is_empty():
-			var parked_ts_cluster := (not is_selected and zoom_px_per_m < 0.085 and absf(knots) < 1.0 and world_xz.distance_to(Vector2(180.0, -40.0)) < 460.0)
+			var parked_ts_cluster := (not is_selected and zoom_px_per_m < 0.085 and absf(speed_kmh) < 1.8 and world_xz.distance_to(Vector2(180.0, -40.0)) < 460.0)
 			var show_lbl := (not parked_ts_cluster) and (is_selected or zoom_px_per_m >= 0.030 or scale_px >= 9.0)
 			if show_lbl:
-				var kts_disp := 0.0 if absf(knots) < 0.05 else knots
-				var lbl_txt := ("%s %.0fkt" % [label, kts_disp]) if (kts_disp >= 1.0 and zoom_px_per_m >= 0.05) else label
+				var spd_disp := CommanderTablet._clean_zero(speed_kmh)
+				var lbl_txt := ("%s %d km/h" % [label, int(roundf(spd_disp))]) if (spd_disp >= 2.0 and zoom_px_per_m >= 0.05) else label
 				_try_draw_label(font, sp + Vector2(scale_px + 4.0, 4.0), lbl_txt, 11, col, is_selected)
 
-	func _draw_oriented_aircraft(world_xz: Vector2, hdg_deg: float, knots: float, col: Color, is_heli: bool, airborne: bool, is_selected: bool, label: String, font: Font, is_fighter: bool = false) -> void:
+	func _draw_oriented_aircraft(world_xz: Vector2, hdg_deg: float, speed_kmh: float, col: Color, is_heli: bool, airborne: bool, is_selected: bool, label: String, font: Font, is_fighter: bool = false) -> void:
 		var sp := _world_to_screen(world_xz.x, world_xz.y)
 		if sp.x < -40.0 or sp.x > size.x + 40.0 or sp.y < -40.0 or sp.y > size.y + 40.0:
 			return
@@ -1802,8 +1843,8 @@ class ArchipelagoMapCanvas extends Control:
 		var right := Vector2(-fwd.y, fwd.x)
 		var sz := (10.5 if airborne else 7.6) if is_fighter else (9.0 if airborne else 6.5)
 
-		if airborne and knots >= 5.0:
-			var proj_m := knots * 0.514444 * 60.0
+		if airborne and speed_kmh >= 10.0:
+			var proj_m := (speed_kmh / 3.6) * 60.0
 			var vec_px := clampf(proj_m * zoom_px_per_m, 16.0, 96.0)
 			_draw_dashed_line(sp + fwd * sz, sp + fwd * vec_px, Color(col.r, col.g, col.b, 0.78), 1.4 if is_fighter else 1.3, 4.0, 3.0)
 
@@ -1863,8 +1904,8 @@ class ArchipelagoMapCanvas extends Control:
 			if is_fighter and not airborne and not is_selected and zoom_px_per_m < 0.085:
 				show_lbl = false
 			if show_lbl:
-				var kts_disp := 0.0 if absf(knots) < 0.05 else knots
-				var lbl_txt := ("%s %.0fkt" % [label, kts_disp]) if (is_fighter and airborne and kts_disp >= 1.0) else label
+				var spd_disp := CommanderTablet._clean_zero(speed_kmh)
+				var lbl_txt := ("%s %d km/h" % [label, int(roundf(spd_disp))]) if (is_fighter and airborne and spd_disp >= 2.0) else label
 				_try_draw_label(font, sp + Vector2(sz + 4.0, 4.0), lbl_txt, 11, col, is_selected or (is_fighter and airborne))
 
 	func _draw_packed_route(ship_world_xz: Vector2, route_xz: PackedVector2Array, col: Color, dash_len: float = 8.0, gap_len: float = 5.0, start_idx: int = 0) -> void:
@@ -2051,16 +2092,15 @@ class ArchipelagoMapCanvas extends Control:
 			draw_string(font, sc_b + Vector2(-3.5, 4.0), "B", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.88, 0.36))
 			var diff := ruler_b_world - ruler_a_world
 			var dist_m := diff.length()
-			var dist_nm := dist_m / 1852.0
 			var brg := int(roundf(fposmod(rad_to_deg(atan2(diff.x, -diff.y)), 360.0))) % 360
-			var depth_b := OceanPhysics.sample_seabed_depth(ruler_b_world.x, ruler_b_world.y) if OceanPhysics != null else 0.0
-			var spd_kts := float(active_vessel_info.get("knots", 0.0))
-			if spd_kts < 1.0:
-				spd_kts = maxf(14.0, float(active_vessel_info.get("max_knots", 16.0)) * 0.65)
-			var eta_sec := dist_m / maxf(0.5, spd_kts * 0.514444)
+			var depth_b := CommanderTablet._clean_zero(OceanPhysics.sample_seabed_depth(ruler_b_world.x, ruler_b_world.y) if OceanPhysics != null else 0.0)
+			var spd_kmh := CommanderTablet._clean_zero(float(active_vessel_info.get("speed_kmh", 0.0)))
+			if spd_kmh < 2.0:
+				spd_kmh = maxf(26.0, float(active_vessel_info.get("max_speed_kmh", 30.0)) * 0.65)
+			var eta_sec := dist_m / maxf(0.5, spd_kmh / 3.6)
 			var eta_str := ("%dp %02ds" % [int(eta_sec) / 60, int(eta_sec) % 60]) if eta_sec < 3600.0 else ("%.1fg" % (eta_sec / 3600.0))
-			var line1 := "%.0f m (%.2f NM) | BRG %03d°" % [dist_m, dist_nm, brg]
-			var line2 := "Sâu B: %.1f m | ETA %s (%.0f kt)" % [depth_b, eta_str, spd_kts]
+			var line1 := "%s | BRG %03d°" % [CommanderTablet._format_metric_dist(dist_m), brg]
+			var line2 := "Sâu B: %.1f m | ETA %s (%d km/h)" % [depth_b, eta_str, int(roundf(spd_kmh))]
 			var box_w := maxf(float(line1.length()), float(line2.length())) * 6.4 + 16.0
 			var box_h := 36.0
 			var mid := (sc_a + sc_b) * 0.5 + Vector2(-box_w * 0.5, -box_h - 8.0)
@@ -2080,7 +2120,7 @@ class ArchipelagoMapCanvas extends Control:
 		var box_h := 44.0
 		var box_y := maxf(52.0, base_y - box_h)
 
-		# Pick clean dynamic scale step from SCALE_BAR_STEPS
+		# Pick clean dynamic metric scale step from SCALE_BAR_STEPS
 		var best_step := 250.0
 		var best_err := 1e9
 		for st in SCALE_BAR_STEPS:
@@ -2090,20 +2130,21 @@ class ArchipelagoMapCanvas extends Control:
 				best_err = err
 				best_step = st
 		if best_err >= 1e8:
-			best_step = 1852.0 if (1852.0 * zoom_px_per_m < 36.0) else 50.0
+			best_step = 2000.0 if (2000.0 * zoom_px_per_m < 36.0) else 50.0
 		var bar_px := clampf(best_step * zoom_px_per_m, 34.0, 155.0)
-		var step_lbl := "1 NM" if best_step >= 1850.0 else ("%d m" % int(best_step))
+		var step_lbl := ("%d km" % int(roundf(best_step * 0.001))) if best_step >= 1000.0 else ("%d m" % int(best_step))
 
-		# Live Wind / Wave readout from GameState
-		var wind_kts := 12.0
-		var wave_m := 0.8
-		var wave_lbl := "C5 Chuẩn"
+		# Live Wind / Wave readout directly from GameState
+		var wind_deg := 45
+		var wind_kmh := 24
+		var wind_bf := 4
+		var wave_m := 1.3
 		if GameState != null:
-			wind_kts = clampf(GameState.wind_strength * 28.0 + GameState.storm_factor * 24.0, 3.0, 68.0)
-			wave_m = clampf(GameState.wave_height * 2.1, 0.3, 14.0)
-			var widx := clampi(GameState.wave_scale_level, 0, GameState.WAVE_LEVEL_SHORT_LABELS.size() - 1)
-			wave_lbl = GameState.WAVE_LEVEL_SHORT_LABELS[widx]
-		var wx_txt := "Gió %.0f kt | Sóng %s (%.1fm)" % [wind_kts, wave_lbl, wave_m]
+			wind_deg = int(roundf(fposmod(GameState.wind_from_deg, 360.0))) % 360
+			wind_kmh = int(roundf(maxf(0.0, GameState.wind_speed_kmh)))
+			wind_bf = clampi(GameState.wind_beaufort_level, 0, 12)
+			wave_m = CommanderTablet._clean_zero(GameState.get_display_wave_height_m())
+		var wx_txt := "Gió %03d° · %d km/h (C%d) | Sóng %.1fm" % [wind_deg, wind_kmh, wind_bf, wave_m]
 		var content_w := maxf(bar_px + 54.0, float(wx_txt.length()) * 6.0 + 48.0)
 		var pill_r := Rect2(Vector2(8.0, box_y), Vector2(minf(content_w, size.x - 70.0), box_h))
 		draw_rect(pill_r, Color(0.02, 0.06, 0.13, 0.82))
@@ -2228,7 +2269,7 @@ class ArchipelagoMapCanvas extends Control:
 				var ml_sc := _world_to_screen(-3220.0, -1980.0)
 				var lbl_x := clampf(ml_sc.x, 12.0, maxf(12.0, size.x - 320.0))
 				var lbl_y := clampf(ml_sc.y, 58.0, maxf(58.0, size.y - 68.0))
-				_try_draw_label(font, Vector2(lbl_x, lbl_y), "HƯỚNG ĐẤT LIỀN · CAM RANH / KHÁNH HÒA (Vùng 4 HQ · ~250 NM)", 11, Color(0.76, 0.96, 0.88), true)
+				_try_draw_label(font, Vector2(lbl_x, lbl_y), "HƯỚNG ĐẤT LIỀN · CAM RANH / KHÁNH HÒA (Vùng 4 HQ · ~460 km)", 11, Color(0.76, 0.96, 0.88), true)
 
 		# 2. Truong Sa Lon Island (Cached 48-vert Coastline + Runway + Helipads + Plaza + P-B Garden + Oil HQ + Lighthouse)
 		if _static_world_built and _ts_coast_sc.size() >= 3:
@@ -2511,7 +2552,8 @@ class ArchipelagoMapCanvas extends Control:
 				)
 				if not skip_dup:
 					var lbl_txt := str(MAJOR_REGIONAL_POI_LABELS[pid]) if is_regional else str(poi["name"])
-					_try_draw_label(font, sp + Vector2(rad + 4.0, 4.0), lbl_txt, 11, Color(0.93, 0.97, 1.0, 0.92), is_sel)
+					var lbl_off := Vector2(-162.0, -10.0) if pid == "aewc_bunker" else Vector2(rad + 4.0, 4.0)
+					_try_draw_label(font, sp + lbl_off, lbl_txt, 11, Color(0.93, 0.97, 1.0, 0.92), is_sel)
 
 		# 6. Live Surface & Subsurface Fleet + Oriented Hulls + 60s COG/SOG Vectors (zero-alloc scratch dict)
 		var active_vid := str(active_vessel_info.get("id", ""))
@@ -2526,18 +2568,18 @@ class ArchipelagoMapCanvas extends Control:
 			var p3: Vector3 = _unit_rec_scratch["pos"] as Vector3
 			var xz := Vector2(p3.x, p3.z)
 			var is_sel := (sel_kind == "vessel" and sel_uid == vid)
-			if vid == "psv09" and float(_unit_rec_scratch["knots"]) > 0.5:
+			if vid == "psv09" and float(_unit_rec_scratch["speed_kmh"]) > 1.0:
 				_draw_dashed_line(_world_to_screen(xz.x, xz.y), rig_sc, Color(1.0, 0.68, 0.26, 0.36), 1.2, 6.0, 5.0)
-			_draw_oriented_hull(xz, float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["knots"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), is_sel, str(_unit_rec_scratch["short_name"]), font, vid == "kilo636")
+			_draw_oriented_hull(xz, float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["speed_kmh"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), is_sel, str(_unit_rec_scratch["short_name"]), font, vid == "kilo636")
 
 		if bool(snap.get("rhib_deployed", false)) and (layer_navy_ships or active_vid == "rhib"):
 			if _fill_live_unit_record("rhib", snap, _unit_rec_scratch):
 				var rp3: Vector3 = _unit_rec_scratch["pos"] as Vector3
-				_draw_oriented_hull(Vector2(rp3.x, rp3.z), float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["knots"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), sel_kind == "vessel" and sel_uid == "rhib", str(_unit_rec_scratch["short_name"]), font, false)
+				_draw_oriented_hull(Vector2(rp3.x, rp3.z), float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["speed_kmh"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), sel_kind == "vessel" and sel_uid == "rhib", str(_unit_rec_scratch["short_name"]), font, false)
 		if bool(snap.get("hq179_boat_deployed", false)) and (layer_navy_ships or active_vid == "hq179_boat"):
 			if _fill_live_unit_record("hq179_boat", snap, _unit_rec_scratch):
 				var bp3: Vector3 = _unit_rec_scratch["pos"] as Vector3
-				_draw_oriented_hull(Vector2(bp3.x, bp3.z), float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["knots"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), sel_kind == "vessel" and sel_uid == "hq179_boat", str(_unit_rec_scratch["short_name"]), font, false)
+				_draw_oriented_hull(Vector2(bp3.x, bp3.z), float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["speed_kmh"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), sel_kind == "vessel" and sel_uid == "hq179_boat", str(_unit_rec_scratch["short_name"]), font, false)
 
 		# 6B. Live 6 Fishing Boats (layer_fishing)
 		if layer_fishing:
@@ -2562,7 +2604,7 @@ class ArchipelagoMapCanvas extends Control:
 						if is_squid and lights_on:
 							draw_circle(bsp, 9.5, Color(0.84, 1.0, 0.30, 0.24))
 						var show_blbl := (at_sea and zoom_px_per_m >= 0.032) or (not at_sea and zoom_px_per_m >= 0.36)
-						_draw_oriented_hull(Vector2(bp3.x, bp3.z), b_hdg, 6.5 if at_sea else 0.0, bcol, 5.5, sel_kind == "fishing" and sel_uid == bname, bname if show_blbl else "", font, false)
+						_draw_oriented_hull(Vector2(bp3.x, bp3.z), b_hdg, 12.0 if at_sea else 0.0, bcol, 5.5, sel_kind == "fishing" and sel_uid == bname, bname if show_blbl else "", font, false)
 
 		# 7. Live Aviation & UAV-01 (layer_aviation, or highlighted selected/followed/active-patrol aircraft)
 		var draw_selected_air := (sel_kind == "aircraft" and not sel_uid.is_empty())
@@ -2588,7 +2630,7 @@ class ArchipelagoMapCanvas extends Control:
 				_draw_oriented_aircraft(
 					xz,
 					float(_unit_rec_scratch["heading"]),
-					float(_unit_rec_scratch["knots"]),
+					float(_unit_rec_scratch["speed_kmh"]),
 					_unit_rec_scratch["col"] as Color,
 					is_heli,
 					airb,
@@ -2724,8 +2766,10 @@ var _fleet_cmd_ref: Node = null
 var _exercise_dir_ref: Node = null
 var _patrol_mgr_ref: Node = null
 var _su30_sq_ref: Node = null
+var _atc_ctrl_ref: Node = null
+var _c4isr_net_ref: Node = null
 
-# Tab 0 ECDIS Map refs (Full-bleed canvas + 3 floating overlays)
+# Tab 0 ECDIS Map refs (Full-bleed canvas + 3 floating overlays + 3-tab Right Drawer)
 var _tab_map_root: Control = null
 var _map_canvas: ArchipelagoMapCanvas = null
 var _map_top_bar: PanelContainer = null
@@ -2743,11 +2787,17 @@ var _btn_map_layers: Button = null
 var _map_drawer_panel: PanelContainer = null
 var _map_drawer_sc: ScrollContainer = null
 var _map_drawer_vb: VBoxContainer = null
+var _map_drawer_tab: String = "layers" # "layers" | "routes" | "activity"
+var _map_drawer_tab_btns: Dictionary = {} # drawer_tab_id -> Button
+var _map_drawer_layers_vb: VBoxContainer = null
+var _map_drawer_routes_vb: VBoxContainer = null
+var _map_drawer_activity_vb: VBoxContainer = null
 var _btn_map_drawer_close: Button = null
 var _map_layer_btns: Dictionary = {} # layer_key -> Button
 var _map_target_btns: Dictionary = {} # mode_id -> Button
 var _btn_map_clear_route: Button = null
 var _map_activity_btns: Dictionary = {} # vessel_id -> Button
+var _map_air_activity_btns: Dictionary = {} # air_group_id -> Button
 var _map_zoom_box: VBoxContainer = null
 var _btn_map_zin: Button = null
 var _btn_map_zout: Button = null
@@ -2776,87 +2826,46 @@ var _selected_poi: Dictionary = {}
 var _map_drawer_user_toggled: bool = false
 var _map_last_safe_w: float = 1280.0
 var _map_activity_accum: float = 0.0
+var _map_redraw_accum: float = 0.0
 var _live_player_pos: Vector3 = Vector3(118.0, 2.95, -118.5)
 var _live_player_yaw: float = 0.0
 var _has_live_player_pos: bool = false
 var _active_vessel_info: Dictionary = {}
 
-# Tab 1 Command refs
-var _tab_cmd_root: Control = null
-var _tab_cmd_hb: HBoxContainer = null
-var _cmd_left_sc: ScrollContainer = null
-var _cmd_right_sc: ScrollContainer = null
-var _cmd_left_vb: VBoxContainer = null
-var _cmd_right_vb: VBoxContainer = null
-var _cmd_single_sc: ScrollContainer = null
-var _cmd_single_vb: VBoxContainer = null
-var _cmd_is_single_col: bool = false
-var _lbl_garrison_status: Label = null
+# Tab 1 Hải Quân refs (2 Sub-Modes: "fleet" Biên Đội & Tàu | "exercise" Tập Trận)
+var _tab_navy_root: Control = null
+var _navy_mode: String = "fleet" # "fleet" | "exercise"
+var _navy_mode_bar: HBoxContainer = null
+var _btn_navy_mode_fleet: Button = null
+var _btn_navy_mode_exercise: Button = null
+var _navy_fleet_container: Control = null
+var _navy_hb: HBoxContainer = null
+var _navy_left_sc: ScrollContainer = null
+var _navy_right_sc: ScrollContainer = null
+var _navy_left_vb: VBoxContainer = null
+var _navy_right_vb: VBoxContainer = null
+var _navy_single_sc: ScrollContainer = null
+var _navy_single_vb: VBoxContainer = null
+var _navy_is_single_col: bool = false
 var _lbl_fleet_status: Label = null
 var _lbl_fc_summary: Label = null
 var _fc_formation_btns: Dictionary = {} # formation_id -> Button
 var _fc_roe_btns: Dictionary = {} # roe_id -> Button
 var _fc_depth_btns: Dictionary = {} # int(depth_m) -> Button
-var _btn_fc_ka27: Button = null
-var _btn_fc_sar01: Button = null
 var _btn_fc_rth: Button = null
-var _fc_board_btns: Array[Button] = []
 var _fc_compact_btns: Array[Button] = []
 var _lbl_hq179_status: Label = null
 var _btn_hq179_ka27_toggle: Button = null
 var _btn_hq179_boat_toggle: Button = null
 var _last_hq179_ka27_btn_tier: int = -1
-var _last_fc_ka27_tier: int = -1
 var _lbl_csb8002_status: Label = null
 var _btn_csb_heli_toggle: Button = null
-var _btn_dk1_heli_sortie: Button = null
-var _lbl_c295m_status: Label = null
-var _lbl_c295_aewc_status: Label = null
-var _btn_c295_aewc_scramble: Button = null
-var _btn_c295_aewc_recall: Button = null
+var _lbl_kilo636_status: Label = null
+var _navy_refresh_accum: float = 0.0
+var _navy_tab_dirty: bool = true
 
-# Tab 1 Logistics Warehouse & KamAZ-65224 Dispatch Card refs
-var _log_stock_bars: Dictionary = {} # stock_key -> ProgressBar
-var _log_stock_pct_lbls: Dictionary = {} # stock_key -> Label
-var _lbl_log_route_status: Label = null
-var _btn_log_dispatch: Button = null
-var _btn_log_pin_gps: Button = null
-
-# Tab 2 Civic & Offshore Oil-Gas Sub-Mode refs (keeps _top_bar strictly at 7 tabs!)
-var _tab_civic_root: Control = null
-var _civic_mode: String = "civic" # "civic" | "oil_gas"
-var _civic_mode_bar: HBoxContainer = null
-var _btn_civic_mode_life: Button = null
-var _btn_civic_mode_oil: Button = null
-var _civic_sc: ScrollContainer = null
-var _civic_list_vb: VBoxContainer = null
-var _oil_gas_sc: ScrollContainer = null
-var _oil_gas_vb: VBoxContainer = null
-var _lbl_oil_rig_status: Label = null
-var _oil_kpi_grid: GridContainer = null
-var _lbl_oil_kpi_bopd: Label = null
-var _lbl_oil_kpi_fso: Label = null
-var _lbl_oil_kpi_fund: Label = null
-var _lbl_oil_kpi_psv: Label = null
-var _lbl_oil_kpi_heli: Label = null
-var _lbl_oil_kpi_wells: Label = null
-var _oil_wells_grid: GridContainer = null
-var _oil_well_cell_lbls: Array[Label] = []
-var _btn_oil_fso_export: Button = null
-var _lbl_oil_feedback: Label = null
-var _oil_refresh_accum: float = 0.0
-
-# Tab 3 Profile & Album refs
-var _profile_sc: ScrollContainer = null
-var _profile_vb: VBoxContainer = null
-var _photo_thumb_cache: Dictionary = {} # path -> ImageTexture
-var _pending_thumb_loads: Array[Dictionary] = []
-var _cmd_refresh_accum: float = 0.0
-
-# Tab 4 Shared SettingsPanelView
-var _settings_view: SettingsPanelView = null
-
-# Tab 5 Live-Fire Exercise Designer & BDA refs
+# Tab 1 Sub-Mode 2: Tập Trận (Live-Fire Exercise Designer & BDA)
+var _exercise_panel: Control = null
 var _exercise_sc: ScrollContainer = null
 var _ex_scenario: String = "OPEN_SEA_SE"
 var _ex_sea_count: int = 3
@@ -2893,7 +2902,131 @@ var _btn_ex_cam: Button = null
 var _btn_ex_stop: Button = null
 var _ex_refresh_accum: float = 0.0
 
-# Tab 6 Official Approvals (Phê Duyệt) refs
+# Tab 2 Không Quân refs (2 Sub-Modes: "squadron" Phi Đội & Bay | "atc" Điều Phối ATC)
+var _tab_air_root: Control = null
+var _air_mode: String = "squadron" # "squadron" | "atc"
+var _air_mode_bar: HBoxContainer = null
+var _btn_air_mode_squadron: Button = null
+var _btn_air_mode_atc: Button = null
+var _air_squadron_sc: ScrollContainer = null
+var _air_squadron_vb: VBoxContainer = null
+var _lbl_su30_1_status: Label = null
+var _lbl_su30_2_status: Label = null
+var _btn_su30_formation: Button = null
+var _lbl_air_feedback: Label = null
+var _lbl_c295m_status: Label = null
+var _lbl_c295_aewc_status: Label = null
+var _btn_c295_aewc_scramble: Button = null
+var _btn_c295_aewc_recall: Button = null
+var _lbl_casa212_status: Label = null
+var _lbl_vn8618_status: Label = null
+var _btn_dk1_heli_sortie: Button = null
+var _btn_oil_heli_crew: Button = null
+var _lbl_ec225_status: Label = null
+var _air_atc_panel: Control = null
+var _air_atc_sc: ScrollContainer = null
+var _air_atc_vb: VBoxContainer = null
+var _atc_panel_view: Control = null
+var _lbl_atc_placeholder: Label = null
+var _lbl_atc_toast: Label = null
+var _air_refresh_accum: float = 0.0
+var _atc_refresh_accum: float = 0.0
+var _air_tab_dirty: bool = true
+
+# Tab 3 Quản Lý Đảo refs (4 Sub-Modes: "logistics" | "oil_gas" | "civic" | "personnel")
+var _tab_island_root: Control = null
+var _island_mode: String = "logistics" # "logistics" | "oil_gas" | "civic" | "personnel"
+var _island_mode_bar: HBoxContainer = null
+var _btn_isl_mode_logistics: Button = null
+var _btn_isl_mode_oil: Button = null
+var _btn_isl_mode_civic: Button = null
+var _btn_isl_mode_personnel: Button = null
+var _island_logistics_container: Control = null
+var _isl_hb: HBoxContainer = null
+var _isl_left_sc: ScrollContainer = null
+var _isl_right_sc: ScrollContainer = null
+var _isl_left_vb: VBoxContainer = null
+var _isl_right_vb: VBoxContainer = null
+var _isl_single_sc: ScrollContainer = null
+var _isl_single_vb: VBoxContainer = null
+var _isl_is_single_col: bool = false
+var _lbl_garrison_status: Label = null
+var _log_stock_bars: Dictionary = {} # stock_key -> ProgressBar
+var _log_stock_pct_lbls: Dictionary = {} # stock_key -> Label
+var _log_route_btns: Dictionary = {} # route_id -> Button
+var _lbl_log_route_status: Label = null
+var _lbl_log_feedback: Label = null
+var _btn_log_dispatch: Button = null
+var _btn_log_pin_gps: Button = null
+var _logistics_card_dirty: bool = true
+var _isl_refresh_accum: float = 0.0
+
+# Tab 3 Sub-Mode 2: Dầu Khí Biển Đông
+var _oil_gas_sc: ScrollContainer = null
+var _oil_gas_vb: VBoxContainer = null
+var _lbl_oil_rig_status: Label = null
+var _oil_kpi_grid: GridContainer = null
+var _lbl_oil_kpi_bopd: Label = null
+var _lbl_oil_kpi_fso: Label = null
+var _lbl_oil_kpi_fund: Label = null
+var _lbl_oil_kpi_psv: Label = null
+var _lbl_oil_kpi_heli: Label = null
+var _lbl_oil_kpi_wells: Label = null
+var _oil_wells_grid: GridContainer = null
+var _oil_well_cell_lbls: Array[Label] = []
+var _btn_oil_fso_export: Button = null
+var _lbl_oil_feedback: Label = null
+var _oil_refresh_accum: float = 0.0
+
+# Tab 3 Sub-Mode 3: Dân Vận & Bão
+var _civic_sc: ScrollContainer = null
+var _civic_list_vb: VBoxContainer = null
+var _civic_tab_dirty: bool = true
+
+# Tab 3 Sub-Mode 4: Quân Lực (48)
+var _personnel_panel: Control = null
+var _personnel_sc: ScrollContainer = null
+var _personnel_vb: VBoxContainer = null
+var _personnel_list_vb: VBoxContainer = null
+var _personnel_unit_filter: String = "all"
+var _personnel_unit_btns: Dictionary = {} # unit_id -> Button
+var _personnel_kpi_lbls: Dictionary = {} # kpi_key -> Label
+var _pers_feedback_box: PanelContainer = null
+var _lbl_pers_feedback: Label = null
+var _btn_pers_jump_approvals: Button = null
+var _expanded_post_npc_id: String = ""
+var _suppress_personnel_signal_refresh: bool = false
+
+# Tab 4 Nhiệm Vụ refs (3 Sub-Modes: "patrol" Tuần Tra | "approvals" Phê Duyệt | "events" Sự Kiện)
+var _tab_missions_root: Control = null
+var _missions_mode: String = "patrol" # "patrol" | "approvals" | "events"
+var _missions_mode_bar: HBoxContainer = null
+var _btn_missions_mode_patrol: Button = null
+var _btn_missions_mode_approvals: Button = null
+var _btn_missions_mode_events: Button = null
+
+# Tab 4 Sub-Mode 1: Tuần Tra
+var _patrol_panel: Control = null
+var _patrol_sc: ScrollContainer = null
+var _patrol_vb: VBoxContainer = null
+var _patrol_kpi_grid: GridContainer = null
+var _lbl_patrol_kpi_su30: Label = null
+var _lbl_patrol_kpi_active: Label = null
+var _lbl_patrol_kpi_fuel: Label = null
+var _lbl_patrol_kpi_done: Label = null
+var _lbl_patrol_feedback: Label = null
+var _patrol_selected_sector: String = "north_adiz"
+var _patrol_pair_mode: bool = true
+var _patrol_sector_btns: Dictionary = {} # sector_id -> Button
+var _patrol_dispatch_btns: Dictionary = {} # mission_type -> Button
+var _patrol_active_list_vb: VBoxContainer = null
+var _patrol_history_list_vb: VBoxContainer = null
+var _patrol_active_card_widgets: Dictionary = {} # mission_id -> {"pb": ProgressBar, "pct": Label, "state": Label}
+var _patrol_active_sig: String = "__init__"
+var _patrol_history_sig: String = "__init__"
+var _patrol_refresh_accum: float = 0.0
+
+# Tab 4 Sub-Mode 2: Phê Duyệt
 var _approvals_sc: ScrollContainer = null
 var _approvals_vb: VBoxContainer = null
 var _approvals_list_vb: VBoxContainer = null
@@ -2907,53 +3040,21 @@ var _approval_pending_count: int = 0
 var _approval_urgent_count: int = 0
 var _urgent_pulse_phase: float = 0.0
 var _urgent_pulse_accum: float = 0.0
-var _map_redraw_accum: float = 0.0
-var _cmd_tab_dirty: bool = true
-var _civic_tab_dirty: bool = true
-var _logistics_card_dirty: bool = true
 var _suppress_approvals_signal_refresh: bool = false
 
-# Tab 1 Sub-Modes: Hạm Đội & Đảo | Tuần Tra & Su-30 | Quản Lý Quân Lực (48) (keeps _top_bar strictly at 7 tabs!)
-var _cmd_mode: String = "fleet" # "fleet" | "air_patrol" | "personnel"
-var _cmd_mode_bar: HBoxContainer = null
-var _btn_cmd_mode_fleet: Button = null
-var _btn_cmd_mode_air_patrol: Button = null
-var _btn_cmd_mode_personnel: Button = null
-var _cmd_fleet_container: Control = null
-var _air_patrol_panel: Control = null
-var _air_patrol_sc: ScrollContainer = null
-var _air_patrol_vb: VBoxContainer = null
-var _air_patrol_kpi_grid: GridContainer = null
-var _lbl_patrol_kpi_su30: Label = null
-var _lbl_patrol_kpi_active: Label = null
-var _lbl_patrol_kpi_fuel: Label = null
-var _lbl_patrol_kpi_done: Label = null
-var _lbl_su30_1_status: Label = null
-var _lbl_su30_2_status: Label = null
-var _btn_su30_formation: Button = null
-var _lbl_patrol_feedback: Label = null
-var _patrol_selected_sector: String = "north_adiz"
-var _patrol_pair_mode: bool = true
-var _patrol_sector_btns: Dictionary = {} # sector_id -> Button
-var _patrol_dispatch_btns: Dictionary = {} # mission_type -> Button
-var _patrol_active_list_vb: VBoxContainer = null
-var _patrol_history_list_vb: VBoxContainer = null
-var _patrol_active_card_widgets: Dictionary = {} # mission_id -> {"pb": ProgressBar, "pct": Label, "state": Label}
-var _patrol_active_sig: String = "__init__"
-var _patrol_history_sig: String = "__init__"
-var _air_patrol_refresh_accum: float = 0.0
-var _personnel_panel: Control = null
-var _personnel_sc: ScrollContainer = null
-var _personnel_vb: VBoxContainer = null
-var _personnel_list_vb: VBoxContainer = null
-var _personnel_unit_filter: String = "all"
-var _personnel_unit_btns: Dictionary = {} # unit_id -> Button
-var _personnel_kpi_lbls: Dictionary = {} # kpi_key -> Label
-var _pers_feedback_box: PanelContainer = null
-var _lbl_pers_feedback: Label = null
-var _btn_pers_jump_approvals: Button = null
-var _expanded_post_npc_id: String = ""
-var _suppress_personnel_signal_refresh: bool = false
+# Tab 4 Sub-Mode 3: Sự Kiện
+var _events_sc: ScrollContainer = null
+var _events_list_vb: VBoxContainer = null
+var _events_tab_dirty: bool = true
+
+# Tab 5 Hồ Sơ & Album refs
+var _profile_sc: ScrollContainer = null
+var _profile_vb: VBoxContainer = null
+var _photo_thumb_cache: Dictionary = {} # path -> ImageTexture
+var _pending_thumb_loads: Array[Dictionary] = []
+
+# Tab 6 Cài Đặt (Shared SettingsPanelView)
+var _settings_view: SettingsPanelView = null
 
 var _style_panel: StyleBoxFlat = null
 var _style_card: StyleBoxFlat = null
@@ -3016,10 +3117,10 @@ func _ready() -> void:
 	if IslandCommandManager != null:
 		if not IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
 			IslandCommandManager.garrison_order_changed.connect(_on_garrison_order_changed)
-		if not IslandCommandManager.fleet_status_changed.is_connected(_refresh_command_tab):
-			IslandCommandManager.fleet_status_changed.connect(_refresh_command_tab)
-		if not IslandCommandManager.civic_tasks_changed.is_connected(_refresh_civic_tab):
-			IslandCommandManager.civic_tasks_changed.connect(_refresh_civic_tab)
+		if not IslandCommandManager.fleet_status_changed.is_connected(_on_fleet_status_changed):
+			IslandCommandManager.fleet_status_changed.connect(_on_fleet_status_changed)
+		if not IslandCommandManager.civic_tasks_changed.is_connected(_on_civic_tasks_changed):
+			IslandCommandManager.civic_tasks_changed.connect(_on_civic_tasks_changed)
 		if IslandCommandManager.has_signal("approvals_changed") and not IslandCommandManager.approvals_changed.is_connected(_on_approvals_changed):
 			IslandCommandManager.approvals_changed.connect(_on_approvals_changed)
 		if IslandCommandManager.has_signal("logistics_mission_changed") and not IslandCommandManager.logistics_mission_changed.is_connected(_on_logistics_mission_changed):
@@ -3053,10 +3154,10 @@ func _exit_tree() -> void:
 	if IslandCommandManager != null:
 		if IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
 			IslandCommandManager.garrison_order_changed.disconnect(_on_garrison_order_changed)
-		if IslandCommandManager.fleet_status_changed.is_connected(_refresh_command_tab):
-			IslandCommandManager.fleet_status_changed.disconnect(_refresh_command_tab)
-		if IslandCommandManager.civic_tasks_changed.is_connected(_refresh_civic_tab):
-			IslandCommandManager.civic_tasks_changed.disconnect(_refresh_civic_tab)
+		if IslandCommandManager.fleet_status_changed.is_connected(_on_fleet_status_changed):
+			IslandCommandManager.fleet_status_changed.disconnect(_on_fleet_status_changed)
+		if IslandCommandManager.civic_tasks_changed.is_connected(_on_civic_tasks_changed):
+			IslandCommandManager.civic_tasks_changed.disconnect(_on_civic_tasks_changed)
 		if IslandCommandManager.has_signal("approvals_changed") and IslandCommandManager.approvals_changed.is_connected(_on_approvals_changed):
 			IslandCommandManager.approvals_changed.disconnect(_on_approvals_changed)
 		if IslandCommandManager.has_signal("logistics_mission_changed") and IslandCommandManager.logistics_mission_changed.is_connected(_on_logistics_mission_changed):
@@ -3070,19 +3171,27 @@ func _exit_tree() -> void:
 	if oil_mgr != null and is_instance_valid(oil_mgr) and oil_mgr.has_signal("oil_state_changed"):
 		if oil_mgr.is_connected("oil_state_changed", _on_oil_gas_state_changed):
 			oil_mgr.disconnect("oil_state_changed", _on_oil_gas_state_changed)
+	if _atc_panel_view != null and is_instance_valid(_atc_panel_view) and _atc_panel_view.has_signal("toast_requested"):
+		if _atc_panel_view.is_connected("toast_requested", _on_atc_panel_toast):
+			_atc_panel_view.disconnect("toast_requested", _on_atc_panel_toast)
 	_fleet_cmd_ref = null
 	_exercise_dir_ref = null
 	_patrol_mgr_ref = null
 	_su30_sq_ref = null
+	_atc_ctrl_ref = null
+	_c4isr_net_ref = null
+	_atc_panel_view = null
 	_player_ref = null
 	_jeep_ref = null
 	_kamaz_ref = null
 	_living_ai_ref = null
 	_map_focus_btns.clear()
 	_map_preset_btns.clear()
+	_map_drawer_tab_btns.clear()
 	_map_layer_btns.clear()
 	_map_target_btns.clear()
 	_map_activity_btns.clear()
+	_map_air_activity_btns.clear()
 	_map_card_btns.clear()
 	_active_vessel_info.clear()
 	_selected_poi.clear()
@@ -3090,7 +3199,6 @@ func _exit_tree() -> void:
 	_fc_formation_btns.clear()
 	_fc_roe_btns.clear()
 	_fc_depth_btns.clear()
-	_fc_board_btns.clear()
 	_fc_compact_btns.clear()
 	_ex_scenario_btns.clear()
 	_ex_force_btns.clear()
@@ -3102,11 +3210,13 @@ func _exit_tree() -> void:
 	_patrol_active_card_widgets.clear()
 	_log_stock_bars.clear()
 	_log_stock_pct_lbls.clear()
+	_log_route_btns.clear()
 	_oil_well_cell_lbls.clear()
 	_pending_thumb_loads.clear()
 	_photo_thumb_cache.clear()
+	_tab_buttons.clear()
+	_tab_pages.clear()
 	_last_hq179_ka27_btn_tier = -1
-	_last_fc_ka27_tier = -1
 	_card_rth_last_is_su = -1
 
 
@@ -3173,29 +3283,85 @@ func _get_su30_squadron() -> Node:
 	return null
 
 
+func _get_atc_controller() -> Node:
+	if _atc_ctrl_ref != null and is_instance_valid(_atc_ctrl_ref):
+		return _atc_ctrl_ref
+	var tree := get_tree()
+	if tree != null:
+		var n := tree.get_first_node_in_group("airfield_atc_controller")
+		if n != null and is_instance_valid(n):
+			_atc_ctrl_ref = n
+			return _atc_ctrl_ref
+	return null
+
+
+func _get_c4isr_network() -> Node:
+	if _c4isr_net_ref != null and is_instance_valid(_c4isr_net_ref):
+		return _c4isr_net_ref
+	var tree := get_tree()
+	if tree != null:
+		var n := tree.get_first_node_in_group("airspace_c4isr_network")
+		if n != null and is_instance_valid(n):
+			_c4isr_net_ref = n
+			return _c4isr_net_ref
+	return null
+
+
 func _on_garrison_order_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null) -> void:
-	_refresh_command_tab()
+	_refresh_island_logistics_tab()
+
+
+func _on_fleet_status_changed() -> void:
+	if not visible:
+		_navy_tab_dirty = true
+		_air_tab_dirty = true
+		return
+	if _active_tab == TAB_NAVY and _navy_mode == "fleet":
+		_refresh_navy_fleet_tab()
+	else:
+		_navy_tab_dirty = true
+	if _active_tab == TAB_AIR and _air_mode == "squadron":
+		_refresh_air_squadron_tab()
+	else:
+		_air_tab_dirty = true
+	if _active_tab == TAB_MISSIONS and _missions_mode == "patrol":
+		_refresh_patrol_subpanel(false)
+
+
+func _on_civic_tasks_changed() -> void:
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "events":
+		_refresh_events_subpanel()
+	else:
+		_events_tab_dirty = true
 
 
 func _on_life_data_changed() -> void:
 	_sync_approval_counts_from_manager()
-	if visible and _active_tab == 2:
-		if _civic_mode == "oil_gas":
+	if visible and _active_tab == TAB_ISLAND:
+		if _island_mode == "oil_gas":
 			_refresh_oil_gas_subpage()
-		else:
+		elif _island_mode == "civic":
 			_refresh_civic_tab()
-	elif visible and _active_tab == 3:
+	elif visible and _active_tab == TAB_MISSIONS:
+		if _missions_mode == "approvals":
+			_refresh_approvals_tab()
+		elif _missions_mode == "events":
+			_refresh_events_subpanel()
+	elif visible and _active_tab == TAB_PROFILE:
 		_refresh_profile_tab()
-	elif visible and _active_tab == TAB_APPROVALS:
-		_refresh_approvals_tab()
+	else:
+		_civic_tab_dirty = true
+		_events_tab_dirty = true
 
 
 func _on_oil_gas_state_changed() -> void:
 	if not visible:
 		return
-	if _active_tab == 2 and _civic_mode == "oil_gas":
+	if _active_tab == TAB_ISLAND and _island_mode == "oil_gas":
 		_refresh_oil_gas_subpage()
-	elif _active_tab == 0 and _map_canvas != null:
+	elif _active_tab == TAB_AIR and _air_mode == "squadron":
+		_refresh_air_squadron_tab()
+	elif _active_tab == TAB_MAP and _map_canvas != null:
 		_map_canvas.queue_redraw()
 
 
@@ -3203,30 +3369,33 @@ func _on_approvals_changed(pending_count: int, urgent_count: int) -> void:
 	_approval_pending_count = maxi(0, pending_count)
 	_approval_urgent_count = maxi(0, urgent_count)
 	_update_approval_tab_badge()
-	if not _suppress_approvals_signal_refresh and visible and _active_tab == TAB_APPROVALS:
-		_refresh_approvals_tab()
+	if not _suppress_approvals_signal_refresh and visible and _active_tab == TAB_MISSIONS:
+		if _missions_mode == "approvals":
+			_refresh_approvals_tab()
+		elif _missions_mode == "events":
+			_refresh_events_subpanel()
 
 
 func _on_personnel_changed() -> void:
 	_sync_personnel_mode_button_count()
 	if not visible:
 		return
-	if _active_tab == 1 and _cmd_mode == "personnel" and not _suppress_personnel_signal_refresh:
+	if _active_tab == TAB_ISLAND and _island_mode == "personnel" and not _suppress_personnel_signal_refresh:
 		_refresh_personnel_tab()
-	elif _active_tab == TAB_APPROVALS and not _suppress_approvals_signal_refresh:
+	elif _active_tab == TAB_MISSIONS and _missions_mode == "approvals" and not _suppress_approvals_signal_refresh:
 		_refresh_approvals_tab()
 
 
 func _on_logistics_mission_changed(_state: Dictionary) -> void:
 	_refresh_logistics_card()
-	if visible and _active_tab == 0 and _map_canvas != null:
+	if visible and _active_tab == TAB_MAP and _map_canvas != null:
 		_map_canvas.queue_redraw()
 
 
 func _on_warehouse_stock_changed(_stock_key: String, _new_value: int) -> void:
 	_refresh_logistics_card()
-	if visible and _active_tab == 1 and _cmd_mode == "air_patrol":
-		_refresh_air_patrol_panel(false)
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "patrol":
+		_refresh_patrol_subpanel(false)
 
 
 func _sync_approval_counts_from_manager() -> void:
@@ -3240,12 +3409,12 @@ func _sync_approval_counts_from_manager() -> void:
 
 
 func _on_commander_stats_changed() -> void:
-	if visible and _active_tab == 3:
+	if visible and _active_tab == TAB_PROFILE:
 		_refresh_profile_tab()
 
 
 func _on_photo_saved(_entry: Dictionary) -> void:
-	if visible and _active_tab == 3:
+	if visible and _active_tab == TAB_PROFILE:
 		_refresh_profile_tab()
 
 
@@ -3575,7 +3744,7 @@ func _build_tablet_ui() -> void:
 	_root_vb.add_theme_constant_override("separation", 8)
 	_root_margin.add_child(_root_vb)
 
-	# Header + 6 App Tabs + Close Button (scales cleanly to <= 600px at 812x375 @ 1.30x!)
+	# Header + 7 Unified App Tabs + Close Button (scales cleanly to <= 600px at 812x375 @ 1.30x!)
 	_top_bar = HBoxContainer.new()
 	_top_bar.add_theme_constant_override("separation", 6)
 	_root_vb.add_child(_top_bar)
@@ -3586,7 +3755,12 @@ func _build_tablet_ui() -> void:
 		var tb := _make_btn(str(td["full"]), Vector2(0, 48), _style_btn, Color(0.95, 0.99, 1.0), str(td["icon"]), td["tint"] as Color)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.clip_text = true
-		tb.pressed.connect(func() -> void: select_tab(ti))
+		tb.pressed.connect(func() -> void:
+			if ti == TAB_MISSIONS and _approval_urgent_count > 0:
+				_missions_mode = "approvals"
+				_sync_missions_mode_visuals()
+			select_tab(ti)
+		)
 		_top_bar.add_child(tb)
 		_tab_buttons.append(tb)
 
@@ -3595,19 +3769,19 @@ func _build_tablet_ui() -> void:
 	_btn_close.pressed.connect(close_tablet)
 	_top_bar.add_child(_btn_close)
 
-	# Content stack (indices 0..5 preserved, index 6 = TAB_APPROVALS Phê Duyệt!)
+	# Content stack: 7 Unified Apps (0 Map, 1 Navy, 2 Air, 3 Island, 4 Missions, 5 Profile, 6 Settings)
 	var body := Control.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_root_vb.add_child(body)
 
 	_tab_pages.append(_build_tab_map(body))
-	_tab_pages.append(_build_tab_command(body))
-	_tab_pages.append(_build_tab_civic(body))
+	_tab_pages.append(_build_tab_navy(body))
+	_tab_pages.append(_build_tab_air(body))
+	_tab_pages.append(_build_tab_island(body))
+	_tab_pages.append(_build_tab_missions(body))
 	_tab_pages.append(_build_tab_profile(body))
 	_tab_pages.append(_build_tab_settings(body))
-	_tab_pages.append(_build_tab_exercise(body))
-	_tab_pages.append(_build_approvals_tab(body))
-	select_tab(0)
+	select_tab(TAB_MAP)
 
 
 # ==============================================================================
@@ -3668,13 +3842,13 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_top_sc.add_child(_map_top_hb)
 
 	_map_focus_btns.clear()
-	_btn_map_me = _make_btn("Tôi", Vector2(0, 32), _style_ecdis_btn, Color(1.0, 0.94, 0.48), "gps", Color(1.0, 0.90, 0.36))
+	_btn_map_me = _make_btn("Tôi", Vector2(0, 36), _style_ecdis_btn, Color(1.0, 0.94, 0.48), "gps", Color(1.0, 0.90, 0.36))
 	_btn_map_me.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_map_me.pressed.connect(_on_toggle_follow_player)
 	_map_top_hb.add_child(_btn_map_me)
 	_map_focus_btns.append(_btn_map_me)
 
-	_btn_map_isl = _make_btn("Trường Sa", Vector2(0, 32), _style_ecdis_btn, Color(0.95, 0.99, 1.0))
+	_btn_map_isl = _make_btn("Trường Sa", Vector2(0, 36), _style_ecdis_btn, Color(0.95, 0.99, 1.0))
 	_btn_map_isl.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_map_isl.pressed.connect(func() -> void:
 		_clear_map_follow()
@@ -3683,7 +3857,7 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_top_hb.add_child(_btn_map_isl)
 	_map_focus_btns.append(_btn_map_isl)
 
-	_btn_map_mainland = _make_btn("Cảng Đất Liền", Vector2(0, 32), _style_ecdis_btn, Color(0.76, 0.96, 1.0))
+	_btn_map_mainland = _make_btn("Cảng Đất Liền", Vector2(0, 36), _style_ecdis_btn, Color(0.76, 0.96, 1.0))
 	_btn_map_mainland.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_map_mainland.pressed.connect(func() -> void:
 		_clear_map_follow()
@@ -3692,7 +3866,7 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_top_hb.add_child(_btn_map_mainland)
 	_map_focus_btns.append(_btn_map_mainland)
 
-	_btn_map_arch = _make_btn("Quần Đảo", Vector2(0, 32), _style_ecdis_btn, Color(0.95, 0.99, 1.0))
+	_btn_map_arch = _make_btn("Quần Đảo", Vector2(0, 36), _style_ecdis_btn, Color(0.95, 0.99, 1.0))
 	_btn_map_arch.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_map_arch.pressed.connect(func() -> void:
 		_clear_map_follow()
@@ -3701,7 +3875,7 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_top_hb.add_child(_btn_map_arch)
 	_map_focus_btns.append(_btn_map_arch)
 
-	_btn_map_dk1 = _make_btn("DK1/15", Vector2(0, 32), _style_ecdis_btn, Color(1.0, 0.88, 0.44))
+	_btn_map_dk1 = _make_btn("DK1/15", Vector2(0, 36), _style_ecdis_btn, Color(1.0, 0.88, 0.44))
 	_btn_map_dk1.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_map_dk1.pressed.connect(func() -> void:
 		_clear_map_follow()
@@ -3710,7 +3884,7 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_top_hb.add_child(_btn_map_dk1)
 	_map_focus_btns.append(_btn_map_dk1)
 
-	_btn_map_rig = _make_btn("Đại Hùng", Vector2(0, 32), _style_ecdis_btn, Color(1.0, 0.72, 0.36))
+	_btn_map_rig = _make_btn("Đại Hùng", Vector2(0, 36), _style_ecdis_btn, Color(1.0, 0.72, 0.36))
 	_btn_map_rig.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_map_rig.pressed.connect(func() -> void:
 		_clear_map_follow()
@@ -3730,7 +3904,7 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_preset_btns.clear()
 	for pdef in MAP_PRESET_DEFS:
 		var pid := str(pdef["id"])
-		var bp := _make_btn(str(pdef["label"]), Vector2(0, 32), _style_ecdis_btn, Color(0.92, 0.98, 1.0))
+		var bp := _make_btn(str(pdef["label"]), Vector2(0, 36), _style_ecdis_btn, Color(0.92, 0.98, 1.0))
 		bp.mouse_filter = Control.MOUSE_FILTER_STOP
 		bp.pressed.connect(func() -> void: apply_map_preset(pid))
 		_map_top_hb.add_child(bp)
@@ -3740,7 +3914,7 @@ func _build_tab_map(parent: Control) -> Control:
 	TouchScrollGuard.refresh_children(_map_top_sc)
 
 	# Pinned strictly outside ScrollContainer at far right so "Lớp" can NEVER clip off-screen on narrow iPhones!
-	_btn_map_layers = _make_btn("Lớp", Vector2(0, 32), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "map", Color(0.45, 0.94, 1.0))
+	_btn_map_layers = _make_btn("Lớp", Vector2(0, 36), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "map", Color(0.45, 0.94, 1.0))
 	_btn_map_layers.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_map_layers.pressed.connect(func() -> void: _toggle_map_drawer(-1))
 	top_outer.add_child(_btn_map_layers)
@@ -3769,7 +3943,7 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_hint_pill.add_child(_lbl_map_sel)
 
 	# ------------------------------------------------------------------
-	# (b) Right Floating Drawer: Lop & Hoat Dong (width ~232-262px)
+	# (b) Right Floating Drawer: 3 Compact Tabs (Lớp (7) | Tuyến | Hoạt Động)
 	# ------------------------------------------------------------------
 	_map_drawer_panel = PanelContainer.new()
 	_map_drawer_panel.name = "MapLayersDrawer"
@@ -3777,7 +3951,7 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_drawer_panel.anchor_right = 1.0
 	_map_drawer_panel.anchor_top = 0.0
 	_map_drawer_panel.anchor_bottom = 1.0
-	_map_drawer_panel.offset_left = -264.0
+	_map_drawer_panel.offset_left = -268.0
 	_map_drawer_panel.offset_top = 50.0
 	_map_drawer_panel.offset_right = -8.0
 	_map_drawer_panel.offset_bottom = -8.0
@@ -3796,15 +3970,36 @@ func _build_tab_map(parent: Control) -> Control:
 
 	var lbl_dh := Label.new()
 	lbl_dh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl_dh.text = "LỚP & HOẠT ĐỘNG"
+	lbl_dh.text = "HẢI ĐỒ ECDIS"
 	lbl_dh.add_theme_font_size_override("font_size", 12)
 	lbl_dh.add_theme_color_override("font_color", Color(0.46, 0.94, 1.0))
 	drawer_hdr.add_child(lbl_dh)
 
-	_btn_map_drawer_close = _make_btn("X", Vector2(28, 26), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90))
+	_btn_map_drawer_close = _make_btn("X", Vector2(36, 36), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90))
 	_btn_map_drawer_close.add_theme_font_size_override("font_size", 11)
 	_btn_map_drawer_close.pressed.connect(func() -> void: _toggle_map_drawer(0))
 	drawer_hdr.add_child(_btn_map_drawer_close)
+
+	# Compact 3-tab selector bar: Lớp (7) | Tuyến | Hoạt Động
+	var drawer_tabs_hb := HBoxContainer.new()
+	drawer_tabs_hb.name = "MapDrawerTabsBar"
+	drawer_tabs_hb.add_theme_constant_override("separation", 4)
+	drawer_outer_vb.add_child(drawer_tabs_hb)
+
+	_map_drawer_tab_btns.clear()
+	for dtdef in [
+		{"id": "layers", "label": "Lớp (7)"},
+		{"id": "routes", "label": "Tuyến"},
+		{"id": "activity", "label": "Hoạt Động"},
+	]:
+		var dtid := str(dtdef["id"])
+		var dtb := _make_btn(str(dtdef["label"]), Vector2(0, 36), _style_ecdis_btn, Color(0.94, 0.99, 1.0))
+		dtb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		dtb.clip_text = true
+		dtb.add_theme_font_size_override("font_size", 11)
+		dtb.pressed.connect(func() -> void: _select_map_drawer_tab(dtid))
+		drawer_tabs_hb.add_child(dtb)
+		_map_drawer_tab_btns[dtid] = dtb
 
 	_map_drawer_sc = ScrollContainer.new()
 	_map_drawer_sc.name = "MapDrawerScroll"
@@ -3819,69 +4014,84 @@ func _build_tab_map(parent: Control) -> Control:
 	_map_drawer_vb.add_theme_constant_override("separation", 5)
 	_map_drawer_sc.add_child(_map_drawer_vb)
 
-	# Section A - 7 Independent Layer Toggles
-	var lbl_sec_a := Label.new()
-	lbl_sec_a.text = "LỚP BẢN ĐỒ (7)"
-	lbl_sec_a.add_theme_font_size_override("font_size", 10)
-	lbl_sec_a.add_theme_color_override("font_color", Color(0.68, 0.88, 0.96))
-	_map_drawer_vb.add_child(lbl_sec_a)
+	# Drawer Tab 1: Lớp (7) — 7 Independent Layer / Tool Toggles
+	_map_drawer_layers_vb = VBoxContainer.new()
+	_map_drawer_layers_vb.name = "MapDrawerTabLayers"
+	_map_drawer_layers_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_drawer_layers_vb.add_theme_constant_override("separation", 5)
+	_map_drawer_vb.add_child(_map_drawer_layers_vb)
 
 	_map_layer_btns.clear()
 	for ldef in MAP_LAYER_DEFS:
 		var lid := str(ldef["id"])
 		var ltint: Color = ldef["tint"] as Color
-		var lb := _make_btn(str(ldef["label"]), Vector2(0, 32), _style_ecdis_btn, Color(0.94, 0.98, 1.0), str(ldef["icon"]), ltint)
+		var lb := _make_btn(str(ldef["label"]), Vector2(0, 36), _style_ecdis_btn, Color(0.94, 0.98, 1.0), str(ldef["icon"]), ltint)
 		lb.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		lb.clip_text = true
 		lb.add_theme_font_size_override("font_size", 11)
 		UIIcons.apply_button_icon(lb, str(ldef["icon"]), 13, ltint)
 		lb.add_theme_constant_override("h_separation", 5)
 		lb.pressed.connect(func() -> void: _toggle_map_layer(lid))
-		_map_drawer_vb.add_child(lb)
+		_map_drawer_layers_vb.add_child(lb)
 		_map_layer_btns[lid] = lb
 
-	# Section B - Compact Fleet Dispatch (Muc tieu cham bien)
+	# Drawer Tab 2: Tuyến — Sea-Tap Fleet Dispatch Targets + Clear Route
+	_map_drawer_routes_vb = VBoxContainer.new()
+	_map_drawer_routes_vb.name = "MapDrawerTabRoutes"
+	_map_drawer_routes_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_drawer_routes_vb.add_theme_constant_override("separation", 6)
+	_map_drawer_routes_vb.visible = false
+	_map_drawer_vb.add_child(_map_drawer_routes_vb)
+
 	var lbl_sec_b := Label.new()
-	lbl_sec_b.text = "MỤC TIÊU CHẠM BIỂN"
-	lbl_sec_b.add_theme_font_size_override("font_size", 10)
-	lbl_sec_b.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
-	_map_drawer_vb.add_child(lbl_sec_b)
+	lbl_sec_b.text = "Chọn mục tiêu chạm mặt biển đặt tuyến (tối đa 4 điểm/tàu):"
+	lbl_sec_b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_sec_b.add_theme_font_size_override("font_size", 11)
+	lbl_sec_b.add_theme_color_override("font_color", Color(1.0, 0.88, 0.46))
+	_map_drawer_routes_vb.add_child(lbl_sec_b)
 
 	var dispatch_flow := HFlowContainer.new()
-	dispatch_flow.add_theme_constant_override("h_separation", 4)
-	dispatch_flow.add_theme_constant_override("v_separation", 4)
-	_map_drawer_vb.add_child(dispatch_flow)
+	dispatch_flow.add_theme_constant_override("h_separation", 5)
+	dispatch_flow.add_theme_constant_override("v_separation", 5)
+	_map_drawer_routes_vb.add_child(dispatch_flow)
 
 	_map_target_btns.clear()
 	for td in MAP_TARGET_DEFS:
 		var mode_id := str(td["id"])
-		var b_tgt := _make_btn(str(td["label"]), Vector2(0, 30), _style_ecdis_btn, Color(0.95, 0.99, 1.0), str(td["icon"]), td["tint"] as Color)
+		var b_tgt := _make_btn(str(td["label"]), Vector2(0, 36), _style_ecdis_btn, Color(0.95, 0.99, 1.0), str(td["icon"]), td["tint"] as Color)
 		b_tgt.add_theme_font_size_override("font_size", 11)
-		UIIcons.apply_button_icon(b_tgt, str(td["icon"]), 12, td["tint"] as Color)
-		b_tgt.add_theme_constant_override("h_separation", 3)
+		UIIcons.apply_button_icon(b_tgt, str(td["icon"]), 13, td["tint"] as Color)
+		b_tgt.add_theme_constant_override("h_separation", 4)
 		b_tgt.pressed.connect(func() -> void: _select_map_tap_mode(mode_id))
 		dispatch_flow.add_child(b_tgt)
 		_map_target_btns[mode_id] = b_tgt
 
-	_btn_map_clear_route = _make_btn("Xóa Tuyến", Vector2(0, 30), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90), "close", Color(1.0, 0.68, 0.62))
+	_btn_map_clear_route = _make_btn("Xóa Tuyến", Vector2(0, 36), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90), "close", Color(1.0, 0.68, 0.62))
 	_btn_map_clear_route.add_theme_font_size_override("font_size", 11)
-	UIIcons.apply_button_icon(_btn_map_clear_route, "close", 12, Color(1.0, 0.68, 0.62))
-	_btn_map_clear_route.add_theme_constant_override("h_separation", 3)
+	UIIcons.apply_button_icon(_btn_map_clear_route, "close", 13, Color(1.0, 0.68, 0.62))
+	_btn_map_clear_route.add_theme_constant_override("h_separation", 4)
 	_btn_map_clear_route.pressed.connect(_on_clear_map_routes)
 	dispatch_flow.add_child(_btn_map_clear_route)
 
-	# Section C - Live Activity List (7 live vessels, zero per-frame node churn!)
+	# Drawer Tab 3: Hoạt Động — All 7 Live Ships + 4 Aircraft Groups (zero per-frame node churn!)
+	_map_drawer_activity_vb = VBoxContainer.new()
+	_map_drawer_activity_vb.name = "MapDrawerTabActivity"
+	_map_drawer_activity_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_map_drawer_activity_vb.add_theme_constant_override("separation", 5)
+	_map_drawer_activity_vb.visible = false
+	_map_drawer_vb.add_child(_map_drawer_activity_vb)
+
 	var lbl_sec_c := Label.new()
-	lbl_sec_c.text = "HOẠT ĐỘNG TRỰC TUYẾN"
+	lbl_sec_c.text = "HẢI QUÂN & TÀU BIỂN (7)"
 	lbl_sec_c.add_theme_font_size_override("font_size", 10)
 	lbl_sec_c.add_theme_color_override("font_color", Color(0.48, 0.96, 0.78))
-	_map_drawer_vb.add_child(lbl_sec_c)
+	_map_drawer_activity_vb.add_child(lbl_sec_c)
 
 	_map_activity_btns.clear()
 	for vdef in MAP_ACTIVITY_VESSELS:
 		var vid := str(vdef["id"])
 		var vtint: Color = vdef["tint"] as Color
-		var ab := _make_btn("%s | 0.0 kt" % str(vdef["name"]), Vector2(0, 34), _style_ecdis_btn, Color(0.94, 0.98, 1.0), str(vdef["icon"]), vtint)
+		var ab := _make_btn("%s | 0.0 km/h" % str(vdef["name"]), Vector2(0, 36), _style_ecdis_btn, Color(0.94, 0.98, 1.0), str(vdef["icon"]), vtint)
 		ab.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		ab.clip_text = true
 		ab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -3889,9 +4099,31 @@ func _build_tab_map(parent: Control) -> Control:
 		UIIcons.apply_button_icon(ab, str(vdef["icon"]), 13, vtint)
 		ab.add_theme_constant_override("h_separation", 5)
 		ab.pressed.connect(func() -> void: _focus_and_inspect_vessel(vid))
-		_map_drawer_vb.add_child(ab)
+		_map_drawer_activity_vb.add_child(ab)
 		_map_activity_btns[vid] = ab
 
+	var lbl_sec_air := Label.new()
+	lbl_sec_air.text = "KHÔNG QUÂN (4 NHÓM)"
+	lbl_sec_air.add_theme_font_size_override("font_size", 10)
+	lbl_sec_air.add_theme_color_override("font_color", Color(0.42, 0.94, 1.0))
+	_map_drawer_activity_vb.add_child(lbl_sec_air)
+
+	_map_air_activity_btns.clear()
+	for adef in MAP_ACTIVITY_AIRCRAFT:
+		var agid := str(adef["id"])
+		var atint: Color = adef["tint"] as Color
+		var aab := _make_btn("%s | Đậu sân đỗ" % str(adef["name"]), Vector2(0, 36), _style_ecdis_btn, Color(0.94, 0.98, 1.0), str(adef["icon"]), atint)
+		aab.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		aab.clip_text = true
+		aab.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		aab.add_theme_font_size_override("font_size", 11)
+		UIIcons.apply_button_icon(aab, str(adef["icon"]), 13, atint)
+		aab.add_theme_constant_override("h_separation", 5)
+		aab.pressed.connect(func() -> void: _focus_and_inspect_aircraft_group(agid))
+		_map_drawer_activity_vb.add_child(aab)
+		_map_air_activity_btns[agid] = aab
+
+	_select_map_drawer_tab("layers")
 	_apply_scroll_pass_filters(_map_drawer_vb)
 	TouchScrollGuard.install(_map_drawer_sc)
 	TouchScrollGuard.refresh_children(_map_drawer_sc)
@@ -3975,7 +4207,7 @@ func _build_tab_map(parent: Control) -> Control:
 	lbl_sh.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
 	_badge_card_shallow.add_child(lbl_sh)
 
-	_btn_card_close = _make_btn("X", Vector2(30, 28), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90))
+	_btn_card_close = _make_btn("X", Vector2(36, 36), _style_ecdis_btn_danger, Color(1.0, 0.92, 0.90))
 	_btn_card_close.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_close.add_theme_font_size_override("font_size", 11)
 	_btn_card_close.pressed.connect(_close_map_action_card)
@@ -3993,19 +4225,19 @@ func _build_tab_map(parent: Control) -> Control:
 	card_vb.add_child(card_btns)
 
 	_map_card_btns.clear()
-	_btn_card_pin = _make_btn("Ghim GPS", Vector2(0, 32), _style_ecdis_btn_gold, Color(1.0, 0.95, 0.58), "gps", Color(1.0, 0.88, 0.40))
+	_btn_card_pin = _make_btn("Ghim GPS", Vector2(0, 36), _style_ecdis_btn_gold, Color(1.0, 0.95, 0.58), "gps", Color(1.0, 0.88, 0.40))
 	_btn_card_pin.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_pin.pressed.connect(_on_pin_selected_poi)
 	card_btns.add_child(_btn_card_pin)
 	_map_card_btns.append(_btn_card_pin)
 
-	_btn_card_sail = _make_btn("Lái Tới Đây", Vector2(0, 32), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "helm", Color(0.38, 0.98, 0.78))
+	_btn_card_sail = _make_btn("Lái Tới Đây", Vector2(0, 36), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "helm", Color(0.38, 0.98, 0.78))
 	_btn_card_sail.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_sail.pressed.connect(_on_sail_to_selected_target)
 	card_btns.add_child(_btn_card_sail)
 	_map_card_btns.append(_btn_card_sail)
 
-	_btn_card_clear_pin = _make_btn("Bỏ Ghim", Vector2(0, 32), _style_ecdis_btn, Color(0.95, 0.99, 1.0), "close", Color(1.0, 0.65, 0.60))
+	_btn_card_clear_pin = _make_btn("Bỏ Ghim", Vector2(0, 36), _style_ecdis_btn, Color(0.95, 0.99, 1.0), "close", Color(1.0, 0.65, 0.60))
 	_btn_card_clear_pin.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_clear_pin.pressed.connect(func() -> void:
 		if GameState != null:
@@ -4017,13 +4249,13 @@ func _build_tab_map(parent: Control) -> Control:
 	card_btns.add_child(_btn_card_clear_pin)
 	_map_card_btns.append(_btn_card_clear_pin)
 
-	_btn_card_tp = _make_btn("Đi Nhanh", Vector2(0, 32), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "bolt", Color(0.45, 0.95, 1.0))
+	_btn_card_tp = _make_btn("Đi Nhanh", Vector2(0, 36), _style_ecdis_btn_active, Color(0.95, 0.99, 1.0), "bolt", Color(0.45, 0.95, 1.0))
 	_btn_card_tp.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_tp.pressed.connect(_on_fast_travel_selected_poi)
 	card_btns.add_child(_btn_card_tp)
 	_map_card_btns.append(_btn_card_tp)
 
-	_btn_card_rth = _make_btn("Tự Vào Cảng", Vector2(0, 32), _style_ecdis_btn_gold, Color(1.0, 0.95, 0.62), "anchor", Color(1.0, 0.86, 0.36))
+	_btn_card_rth = _make_btn("Tự Vào Cảng", Vector2(0, 36), _style_ecdis_btn_gold, Color(1.0, 0.95, 0.62), "anchor", Color(1.0, 0.86, 0.36))
 	_btn_card_rth.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_rth.pressed.connect(func() -> void:
 		var sid := str(_selected_poi.get("id", ""))
@@ -4033,7 +4265,7 @@ func _build_tab_map(parent: Control) -> Control:
 	card_btns.add_child(_btn_card_rth)
 	_map_card_btns.append(_btn_card_rth)
 
-	_btn_card_patrol = _make_btn("Tuần Tra", Vector2(0, 32), _style_ecdis_btn_active, Color(0.94, 0.99, 1.0), "compass", Color(0.42, 0.94, 1.0))
+	_btn_card_patrol = _make_btn("Tuần Tra", Vector2(0, 36), _style_ecdis_btn_active, Color(0.94, 0.99, 1.0), "compass", Color(0.42, 0.94, 1.0))
 	_btn_card_patrol.mouse_filter = Control.MOUSE_FILTER_STOP
 	_btn_card_patrol.pressed.connect(func() -> void:
 		var sid := str(_selected_poi.get("id", ""))
@@ -4190,7 +4422,7 @@ func _toggle_map_drawer(force_state: int = -1) -> void:
 func _layout_map_floating_overlays() -> void:
 	var drawer_open := (_map_drawer_panel != null and _map_drawer_panel.visible)
 	var drawer_w := 234.0 if _is_ultra_compact else (246.0 if _is_compact_tabs else 264.0)
-	var top_bar_h := 36.0 if _is_ultra_compact else 40.0
+	var top_bar_h := 42.0 if _is_ultra_compact else 46.0
 	if _map_top_bar != null:
 		_map_top_bar.offset_top = 4.0 if _is_ultra_compact else 6.0
 		_map_top_bar.offset_bottom = _map_top_bar.offset_top + top_bar_h
@@ -4298,6 +4530,33 @@ func _on_toggle_follow_selected_unit() -> void:
 	_sync_map_follow_buttons()
 
 
+func _select_map_drawer_tab(tab_id: String) -> void:
+	var norm := "layers"
+	if tab_id == "routes" or tab_id == "activity":
+		norm = tab_id
+	_map_drawer_tab = norm
+	if _map_drawer_layers_vb != null:
+		_map_drawer_layers_vb.visible = (norm == "layers")
+	if _map_drawer_routes_vb != null:
+		_map_drawer_routes_vb.visible = (norm == "routes")
+	if _map_drawer_activity_vb != null:
+		_map_drawer_activity_vb.visible = (norm == "activity")
+	for k in _map_drawer_tab_btns.keys():
+		var b := _map_drawer_tab_btns[k] as Button
+		if b == null:
+			continue
+		var is_sel := (str(k) == norm)
+		var st := _style_ecdis_btn_active if is_sel else _style_ecdis_btn
+		b.add_theme_stylebox_override("normal", st)
+		b.add_theme_stylebox_override("hover", st)
+		b.add_theme_color_override("font_color", Color(1.0, 0.96, 0.66) if is_sel else Color(0.86, 0.94, 1.0))
+	if norm == "activity":
+		_refresh_map_activity_list()
+	if _map_drawer_sc != null:
+		_map_drawer_sc.scroll_vertical = 0
+		TouchScrollGuard.refresh_children(_map_drawer_sc)
+
+
 func _refresh_map_activity_list() -> void:
 	if _map_canvas == null:
 		return
@@ -4309,9 +4568,7 @@ func _refresh_map_activity_list() -> void:
 		var rec := _map_canvas.get_live_unit_record(vid)
 		if rec.is_empty():
 			continue
-		var kts := float(rec.get("knots", 0.0))
-		if absf(kts) < 0.05:
-			kts = 0.0
+		var kmh := _clean_zero(float(rec.get("speed_kmh", 0.0)))
 		var st_raw := str(rec.get("status", "Neo Cảng"))
 		var mode := str(rec.get("mode", "")).to_lower()
 		var short_st := st_raw
@@ -4323,7 +4580,57 @@ func _refresh_map_activity_list() -> void:
 			short_st = "Neo Cảng"
 		elif short_st.length() > 14:
 			short_st = short_st.substr(0, 14)
-		btn.text = "%s | %.1fkt | %s" % [str(vdef["name"]), kts, short_st]
+		btn.text = "%s | %.1f km/h | %s" % [str(vdef["name"]), kmh, short_st]
+
+	for adef in MAP_ACTIVITY_AIRCRAFT:
+		var agid := str(adef["id"])
+		var btn := _map_air_activity_btns.get(agid, null) as Button
+		if btn == null:
+			continue
+		if agid == "su30_pair":
+			var r1 := _map_canvas.get_live_unit_record("su30_1")
+			var r2 := _map_canvas.get_live_unit_record("su30_2")
+			var air1 := bool(r1.get("airborne", false))
+			var air2 := bool(r2.get("airborne", false))
+			var max_kmh := _clean_zero(maxf(float(r1.get("speed_kmh", 0.0)), float(r2.get("speed_kmh", 0.0))))
+			if air1 or air2:
+				var fly_cnt := (1 if air1 else 0) + (1 if air2 else 0)
+				btn.text = "Su-30 (%d/2 bay) | %d km/h" % [fly_cnt, int(roundf(max_kmh))]
+			else:
+				btn.text = "Su-30 8581/8582 | Trực QRA"
+		else:
+			var uid := str(adef["unit_id"])
+			var rec := _map_canvas.get_live_unit_record(uid)
+			if rec.is_empty():
+				continue
+			var kmh := _clean_zero(float(rec.get("speed_kmh", 0.0)))
+			var air := bool(rec.get("airborne", false))
+			if air or kmh >= 2.0:
+				btn.text = "%s | %d km/h" % [str(adef["name"]), int(roundf(kmh))]
+			else:
+				var st_a := str(rec.get("status", "Đậu sân đỗ"))
+				if st_a.length() > 14:
+					st_a = st_a.substr(0, 14)
+				btn.text = "%s | %s" % [str(adef["name"]), st_a]
+
+
+func _focus_and_inspect_aircraft_group(group_id: String) -> void:
+	if _map_canvas == null:
+		return
+	var target_uid := group_id
+	if group_id == "su30_pair":
+		var r1 := _map_canvas.get_live_unit_record("su30_1")
+		var r2 := _map_canvas.get_live_unit_record("su30_2")
+		if bool(r1.get("airborne", false)):
+			target_uid = "su30_1"
+		elif bool(r2.get("airborne", false)):
+			target_uid = "su30_2"
+		else:
+			target_uid = "su30_1"
+	_map_canvas.layer_aviation = true
+	_map_canvas.active_preset = "custom"
+	_sync_map_preset_and_layer_buttons()
+	_focus_and_inspect_vessel(target_uid)
 
 
 func _focus_and_inspect_vessel(vid: String) -> void:
@@ -4422,16 +4729,16 @@ func _on_clear_map_routes() -> void:
 
 func _on_map_ruler_updated(has_a: bool, has_b: bool, a_xz: Vector2, b_xz: Vector2) -> void:
 	if has_a and not has_b:
-		show_map_hint("Điểm A (%.0f, %.0f) -> Chạm chọn điểm B để đo." % [a_xz.x, a_xz.y])
+		show_map_hint("Điểm A (%.0f, %.0f) -> Chạm chọn điểm B để đo." % [_clean_zero(a_xz.x), _clean_zero(a_xz.y)])
 	elif has_a and has_b:
 		var dist_m := a_xz.distance_to(b_xz)
 		var brg := int(roundf(fposmod(rad_to_deg(atan2(b_xz.x - a_xz.x, -(b_xz.y - a_xz.y))), 360.0))) % 360
-		show_map_hint("A <-> B: %.0f m (%.2f NM) | BRG %03d°" % [dist_m, dist_m / 1852.0, brg])
+		show_map_hint("A <-> B: %s | BRG %03d°" % [_format_metric_dist(dist_m), brg])
 
 
-func _format_eta_string(dist_m: float, speed_kts: float) -> String:
-	var mps := maxf(0.5, speed_kts * 0.514444)
-	var secs := int(roundf(dist_m / mps))
+func _format_eta_string(dist_m: float, speed_kmh: float) -> String:
+	var mps := maxf(0.5, speed_kmh / 3.6)
+	var secs := int(roundf(maxf(0.0, dist_m) / mps))
 	if secs < 60:
 		return "%ds" % secs
 	if secs < 3600:
@@ -4517,17 +4824,17 @@ func _refresh_map_action_card(recompute_route: bool = false) -> void:
 			if total_r > 1.0:
 				route_dist_m = total_r
 
-		var spd_kts := float(_active_vessel_info.get("knots", 0.0))
-		if spd_kts < 1.0:
-			var max_k := float(_active_vessel_info.get("max_knots", 16.0))
-			spd_kts = maxf(12.0, max_k * 0.65) if active_can_gps else 14.0
-		var eta_s := _format_eta_string(route_dist_m, spd_kts)
+		var spd_kmh := _clean_zero(float(_active_vessel_info.get("speed_kmh", 0.0)))
+		if spd_kmh < 2.0:
+			var max_k := float(_active_vessel_info.get("max_speed_kmh", 30.0))
+			spd_kmh = maxf(22.0, max_k * 0.65) if active_can_gps else 26.0
+		var eta_s := _format_eta_string(route_dist_m, spd_kmh)
 		var show_shallow := is_depth_shallow_for_active_vessel(depth_m) and (active_draft > 0.01 or kind == "sea")
 		if _badge_card_shallow != null:
 			_badge_card_shallow.visible = show_shallow
 		if _lbl_card_meta != null:
-			_lbl_card_meta.text = "(X: %.0f, Z: %.0f) | Sâu: %.1f m | Cách: %.0f m (%.2f NM) | BRG %03d° | ETA %s" % [
-				wp.x, wp.z, depth_m, route_dist_m, route_dist_m / 1852.0, brg, eta_s
+			_lbl_card_meta.text = "(X: %.0f, Z: %.0f) | Sâu: %.1f m | Cách: %s | BRG %03d° | ETA %s" % [
+				_clean_zero(wp.x), _clean_zero(wp.z), _clean_zero(depth_m), _format_metric_dist(route_dist_m), brg, eta_s
 			]
 	else:
 		if recompute_route and _map_canvas != null:
@@ -4536,27 +4843,25 @@ func _refresh_map_action_card(recompute_route: bool = false) -> void:
 			_badge_card_shallow.visible = false
 		if _lbl_card_meta != null:
 			var st_txt := str(_selected_poi.get("status", "Trực chiến"))
-			var kts := float(_selected_poi.get("knots", 0.0))
-			if absf(kts) < 0.05:
-				kts = 0.0
+			var kmh := _clean_zero(float(_selected_poi.get("speed_kmh", 0.0)))
 			var hdg := int(_selected_poi.get("heading", 0)) % 360
 			if kind == "vessel":
-				var extra_d := (" | Lặn: %.0f m" % float(_selected_poi.get("depth", 0.0))) if sid == "kilo636" else ""
-				_lbl_card_meta.text = "%s | %.1f kt | HDG %03d°%s | Cách: %.0f m (%.2f NM) | BRG %03d°" % [
-					st_txt, kts, hdg, extra_d, direct_dist_m, direct_dist_m / 1852.0, brg
+				var extra_d := (" | Lặn: %.0f m" % _clean_zero(float(_selected_poi.get("depth", 0.0)))) if sid == "kilo636" else ""
+				_lbl_card_meta.text = "%s | %.1f km/h | HDG %03d°%s | Cách: %s | BRG %03d°" % [
+					st_txt, kmh, hdg, extra_d, _format_metric_dist(direct_dist_m), brg
 				]
 			elif kind == "aircraft" or kind == "c4isr":
-				var alt_m := float(_selected_poi.get("alt_m", 0.0))
-				_lbl_card_meta.text = "%s | %.0f kt | HDG %03d° | Cao: %.0f m | Cách: %.0f m (%.2f NM) | BRG %03d°" % [
-					st_txt, kts, hdg, alt_m, direct_dist_m, direct_dist_m / 1852.0, brg
+				var alt_m := _clean_zero(float(_selected_poi.get("alt_m", 0.0)))
+				_lbl_card_meta.text = "%s | %d km/h | HDG %03d° | Cao: %.0f m | Cách: %s | BRG %03d°" % [
+					st_txt, int(roundf(kmh)), hdg, alt_m, _format_metric_dist(direct_dist_m), brg
 				]
 			elif kind == "fishing":
-				_lbl_card_meta.text = "%s | %.1f kt | HDG %03d° | Cách: %.0f m (%.2f NM) | BRG %03d°" % [
-					st_txt, kts, hdg, direct_dist_m, direct_dist_m / 1852.0, brg
+				_lbl_card_meta.text = "%s | %.1f km/h | HDG %03d° | Cách: %s | BRG %03d°" % [
+					st_txt, kmh, hdg, _format_metric_dist(direct_dist_m), brg
 				]
 			else:
-				_lbl_card_meta.text = "(X: %.0f, Z: %.0f) | Sâu ven bờ: %.1f m | Cách: %.0f m (%.2f NM) | BRG %03d°" % [
-					wp.x, wp.z, depth_m, direct_dist_m, direct_dist_m / 1852.0, brg
+				_lbl_card_meta.text = "(X: %.0f, Z: %.0f) | Sâu ven bờ: %.1f m | Cách: %s | BRG %03d°" % [
+					_clean_zero(wp.x), _clean_zero(wp.z), _clean_zero(depth_m), _format_metric_dist(direct_dist_m), brg
 				]
 
 	# Configure smart contextual buttons
@@ -4738,241 +5043,275 @@ func _on_fast_travel_selected_poi() -> void:
 
 
 # ==============================================================================
-# TAB 1 — CHỈ HUY ĐẢO & HẠM ĐỘI (+ SUB-MODE: QUẢN LÝ QUÂN LỰC 48 QUÂN NHÂN)
+# TAB 1 — HẢI QUÂN (2 SUB-MODES: BIÊN ĐỘI & TÀU | TẬP TRẬN)
 # ==============================================================================
-func _build_tab_command(parent: Control) -> Control:
-	_tab_cmd_root = Control.new()
-	_tab_cmd_root.name = "TabCommandRoot"
-	_tab_cmd_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	parent.add_child(_tab_cmd_root)
+func _build_tab_navy(parent: Control) -> Control:
+	_tab_navy_root = Control.new()
+	_tab_navy_root.name = "TabNavyRoot"
+	_tab_navy_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(_tab_navy_root)
 
-	var cmd_outer_vb := VBoxContainer.new()
-	cmd_outer_vb.name = "TabCommandOuterVBox"
-	cmd_outer_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	cmd_outer_vb.add_theme_constant_override("separation", 6)
-	_tab_cmd_root.add_child(cmd_outer_vb)
+	var navy_outer_vb := VBoxContainer.new()
+	navy_outer_vb.name = "TabNavyOuterVBox"
+	navy_outer_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	navy_outer_vb.add_theme_constant_override("separation", 6)
+	_tab_navy_root.add_child(navy_outer_vb)
 
-	# Sleek 3-button Segmented Mode Bar (keeps top bar strictly at 7 tabs!)
-	_cmd_mode_bar = HBoxContainer.new()
-	_cmd_mode_bar.name = "CommandModeBar"
-	_cmd_mode_bar.add_theme_constant_override("separation", 6)
-	cmd_outer_vb.add_child(_cmd_mode_bar)
+	# 2-button Segmented Mode Bar: Biên Đội & Tàu | Tập Trận
+	_navy_mode_bar = HBoxContainer.new()
+	_navy_mode_bar.name = "NavyModeBar"
+	_navy_mode_bar.add_theme_constant_override("separation", 6)
+	navy_outer_vb.add_child(_navy_mode_bar)
 
-	_btn_cmd_mode_fleet = _make_btn("Hạm Đội & Đảo", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "hq", Color(1.0, 0.88, 0.40))
-	_btn_cmd_mode_fleet.name = "BtnCmdModeFleet"
-	_btn_cmd_mode_fleet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_cmd_mode_fleet.clip_text = true
-	_btn_cmd_mode_fleet.add_theme_font_size_override("font_size", 13)
-	_btn_cmd_mode_fleet.pressed.connect(func() -> void: set_command_mode("fleet"))
-	_cmd_mode_bar.add_child(_btn_cmd_mode_fleet)
+	_btn_navy_mode_fleet = _make_btn("Biên Đội & Tàu", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "anchor", Color(0.42, 0.92, 1.0))
+	_btn_navy_mode_fleet.name = "BtnNavyModeFleet"
+	_btn_navy_mode_fleet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_navy_mode_fleet.clip_text = true
+	_btn_navy_mode_fleet.add_theme_font_size_override("font_size", 13)
+	_btn_navy_mode_fleet.pressed.connect(func() -> void: set_navy_mode("fleet"))
+	_navy_mode_bar.add_child(_btn_navy_mode_fleet)
 
-	_btn_cmd_mode_air_patrol = _make_btn("Tuần Tra & Su-30", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.98, 1.0), "fighter", Color(0.38, 0.94, 1.0))
-	_btn_cmd_mode_air_patrol.name = "BtnCmdModeAirPatrol"
-	_btn_cmd_mode_air_patrol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_cmd_mode_air_patrol.clip_text = true
-	_btn_cmd_mode_air_patrol.add_theme_font_size_override("font_size", 13)
-	_btn_cmd_mode_air_patrol.pressed.connect(func() -> void: set_command_mode("air_patrol"))
-	_cmd_mode_bar.add_child(_btn_cmd_mode_air_patrol)
+	_btn_navy_mode_exercise = _make_btn("Tập Trận", Vector2(0, 40), _style_btn_compact, Color(0.94, 0.98, 1.0), "missile", Color(1.0, 0.56, 0.36))
+	_btn_navy_mode_exercise.name = "BtnNavyModeExercise"
+	_btn_navy_mode_exercise.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_navy_mode_exercise.clip_text = true
+	_btn_navy_mode_exercise.add_theme_font_size_override("font_size", 13)
+	_btn_navy_mode_exercise.pressed.connect(func() -> void: set_navy_mode("exercise"))
+	_navy_mode_bar.add_child(_btn_navy_mode_exercise)
 
-	_btn_cmd_mode_personnel = _make_btn("Quân Lực (48)", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "rank_star", Color(0.98, 0.84, 0.36))
-	_btn_cmd_mode_personnel.name = "BtnCmdModePersonnel"
-	_btn_cmd_mode_personnel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_cmd_mode_personnel.clip_text = true
-	_btn_cmd_mode_personnel.add_theme_font_size_override("font_size", 13)
-	_btn_cmd_mode_personnel.pressed.connect(func() -> void: set_command_mode("personnel"))
-	_cmd_mode_bar.add_child(_btn_cmd_mode_personnel)
+	var navy_stack := Control.new()
+	navy_stack.name = "NavyContentStack"
+	navy_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	navy_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	navy_outer_vb.add_child(navy_stack)
 
-	var cmd_content_stack := Control.new()
-	cmd_content_stack.name = "CommandContentStack"
-	cmd_content_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cmd_content_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	cmd_outer_vb.add_child(cmd_content_stack)
+	# Sub-Mode 1: Biên Đội & Tàu (2-column wide / 1-column mobile scroll)
+	_navy_fleet_container = Control.new()
+	_navy_fleet_container.name = "NavyFleetContainer"
+	_navy_fleet_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	navy_stack.add_child(_navy_fleet_container)
 
-	_cmd_fleet_container = Control.new()
-	_cmd_fleet_container.name = "CommandFleetContainer"
-	_cmd_fleet_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	cmd_content_stack.add_child(_cmd_fleet_container)
+	_navy_hb = HBoxContainer.new()
+	_navy_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_navy_hb.add_theme_constant_override("separation", 12)
+	_navy_fleet_container.add_child(_navy_hb)
 
-	_tab_cmd_hb = HBoxContainer.new()
-	_tab_cmd_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_tab_cmd_hb.add_theme_constant_override("separation", 12)
-	_cmd_fleet_container.add_child(_tab_cmd_hb)
+	_navy_single_sc = ScrollContainer.new()
+	_navy_single_sc.name = "TabNavySingleScroll"
+	_navy_single_sc.scroll_deadzone = 18
+	_navy_single_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_navy_single_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_navy_single_sc.visible = false
+	_navy_fleet_container.add_child(_navy_single_sc)
 
-	# Unified 1-column ScrollContainer used automatically on narrow/ultra_compact screens (safe_w < 740px)
-	_cmd_single_sc = ScrollContainer.new()
-	_cmd_single_sc.name = "TabCommandSingleScroll"
-	_cmd_single_sc.scroll_deadzone = 18
-	_cmd_single_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_cmd_single_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_cmd_single_sc.visible = false
-	_cmd_fleet_container.add_child(_cmd_single_sc)
+	_navy_single_vb = VBoxContainer.new()
+	_navy_single_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_navy_single_vb.add_theme_constant_override("separation", 8)
+	_navy_single_vb.mouse_filter = Control.MOUSE_FILTER_PASS
+	_navy_single_sc.add_child(_navy_single_vb)
 
-	_cmd_single_vb = VBoxContainer.new()
-	_cmd_single_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cmd_single_vb.add_theme_constant_override("separation", 10)
-	_cmd_single_vb.mouse_filter = Control.MOUSE_FILTER_PASS
-	_cmd_single_sc.add_child(_cmd_single_vb)
+	# Left Column: Fleet Command Card (4 Formations, 3 ROE, 3 Kilo Depths, Biên Đội Về Cảng)
+	_navy_left_sc = ScrollContainer.new()
+	_navy_left_sc.scroll_deadzone = 18
+	_navy_left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_navy_left_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_navy_hb.add_child(_navy_left_sc)
 
-	# LEFT COLUMN: 5 Garrison Orders on Island
-	_cmd_left_sc = ScrollContainer.new()
-	_cmd_left_sc.scroll_deadzone = 18
-	_cmd_left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cmd_left_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_tab_cmd_hb.add_child(_cmd_left_sc)
+	_navy_left_vb = VBoxContainer.new()
+	_navy_left_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_navy_left_vb.add_theme_constant_override("separation", 8)
+	_navy_left_sc.add_child(_navy_left_vb)
 
-	_cmd_left_vb = VBoxContainer.new()
-	_cmd_left_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cmd_left_vb.add_theme_constant_override("separation", 7)
-	_cmd_left_sc.add_child(_cmd_left_vb)
-	var left_vb := _cmd_left_vb
-
-	var h_gar := _wrap_icon_label(UIIcons.make_icon_label("hq", "5 LỆNH CHỈ HUY BỘ ĐỘI TRÊN ĐẢO (Hiệu ứng 3D tức thì)", 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 18))
-	left_vb.add_child(h_gar)
-
-	_lbl_garrison_status = Label.new()
-	_lbl_garrison_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_garrison_status.add_theme_font_size_override("font_size", 12)
-	_lbl_garrison_status.add_theme_color_override("font_color", Color(0.48, 0.96, 0.74))
-	left_vb.add_child(_lbl_garrison_status)
-
-	for o in IslandCommandManager.GARRISON_ORDERS:
-		var oid: String = str(o["id"])
-		var st := _style_btn_danger if oid == "combat_alert" else _style_btn
-		var ico_tint := Color(1.0, 0.65, 0.56) if oid == "combat_alert" else Color(1.0, 0.88, 0.44)
-		var b := _make_btn("%s\n%s" % [o["title"], o["desc"]], Vector2(0, 56), st, Color(0.95, 0.99, 1.0), str(o["icon"]), ico_tint)
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.pressed.connect(func() -> void: IslandCommandManager.issue_garrison_order(oid))
-		left_vb.add_child(b)
-
-	var b_norm := _make_btn("Kết thúc lệnh · Trở về lịch sinh hoạt 24h", Vector2(0, 44), _style_card, Color(0.95, 0.99, 1.0), "shield", Color(0.54, 0.94, 0.84))
-	b_norm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	b_norm.pressed.connect(func() -> void: IslandCommandManager.clear_garrison_order())
-	left_vb.add_child(b_norm)
-
-	_build_logistics_warehouse_card(left_vb)
-
-	# RIGHT COLUMN: Fleet Command Center + Autonomous Fleet & Aviation Orders
-	_cmd_right_sc = ScrollContainer.new()
-	_cmd_right_sc.scroll_deadzone = 18
-	_cmd_right_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cmd_right_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_tab_cmd_hb.add_child(_cmd_right_sc)
-
-	_cmd_right_vb = VBoxContainer.new()
-	_cmd_right_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cmd_right_vb.add_theme_constant_override("separation", 7)
-	_cmd_right_sc.add_child(_cmd_right_vb)
-	var right_vb := _cmd_right_vb
-
-	var h_flt := _wrap_icon_label(UIIcons.make_icon_label("anchor", "ĐIỀU ĐỘNG HẠM ĐỘI & KHÔNG QUÂN TRƯỜNG SA", 14, Color(0.44, 0.92, 1.0), Color(0.44, 0.92, 1.0), 18))
-	right_vb.add_child(h_flt)
+	_navy_left_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("anchor", "CHỈ HUY BIÊN ĐỘI HẢI QUÂN TRƯỜNG SA", 14, Color(0.44, 0.92, 1.0), Color(0.44, 0.92, 1.0), 18)))
 
 	_lbl_fleet_status = Label.new()
 	_lbl_fleet_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_fleet_status.add_theme_font_size_override("font_size", 13)
+	_lbl_fleet_status.add_theme_font_size_override("font_size", 12)
 	_lbl_fleet_status.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
-	right_vb.add_child(_lbl_fleet_status)
+	_navy_left_vb.add_child(_lbl_fleet_status)
 
-	var btn_air_bridge := _make_btn("Mở Trung Tâm Tuần Tra & Su-30MK2 ->", Vector2(0, 40), _style_btn_compact_cyan, Color(0.94, 0.99, 1.0), "fighter", Color(0.42, 0.96, 1.0))
-	btn_air_bridge.name = "BtnOpenAirPatrolBridge"
-	btn_air_bridge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_air_bridge.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	btn_air_bridge.add_theme_font_size_override("font_size", 13)
-	btn_air_bridge.pressed.connect(func() -> void: set_command_mode("air_patrol"))
-	right_vb.add_child(btn_air_bridge)
+	_build_fleet_command_card(_navy_left_vb)
 
-	_build_fleet_command_card(right_vb)
+	# Right Column: 5 Compact Vessel Cards (zero duplicate buttons with CardFleetCommand!)
+	_navy_right_sc = ScrollContainer.new()
+	_navy_right_sc.scroll_deadzone = 18
+	_navy_right_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_navy_right_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_navy_hb.add_child(_navy_right_sc)
 
-	_add_fleet_card(right_vb, "submarine", "Tàu Ngầm Kilo 636 HQ-182 Hà Nội (Thuyền phó AI)", [
-		["Chỉ Huy Trực Tiếp Kilo 636", "ssn189", "direct_pilot", "helm"],
-		["Tuần tra Tuyến Bắc", "ssn189", "north_patrol", "compass"],
-		["Cứu hộ ngoài khơi", "ssn189", "rescue", "sos"],
-		["Về neo Cầu Cảng 1", "ssn189", "recall", "anchor"],
-	])
-	_build_hq179_fleet_card(right_vb)
-	_build_csb8002_fleet_card(right_vb)
-	_add_fleet_card(right_vb, "missile", "Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
+	_navy_right_vb = VBoxContainer.new()
+	_navy_right_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_navy_right_vb.add_theme_constant_override("separation", 8)
+	_navy_right_sc.add_child(_navy_right_vb)
+
+	_navy_right_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("ship", "5 ĐƠN VỊ TÀU CHIẾN & TIẾP TẾ", 14, Color(1.0, 0.88, 0.40), Color(1.0, 0.84, 0.34), 18)))
+
+	_build_hq179_fleet_card(_navy_right_vb)
+	_build_csb8002_fleet_card(_navy_right_vb)
+	_build_kilo636_fleet_card(_navy_right_vb)
+	_add_fleet_card(_navy_right_vb, "missile", "Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
 		["Báo cáo trực chiến", "hq377", "status", "radio"],
 	])
-	_add_fleet_card(right_vb, "gift", "Tàu Vận Tải & Tiếp Tế HQ-571 Trường Sa", [
+	_add_fleet_card(_navy_right_vb, "gift", "Tàu Vận Tải & Tiếp Tế HQ-571 Trường Sa", [
 		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply", "ship"],
 	])
-	_add_fleet_card(right_vb, "plane", "Không Quân Hải Quân & Flycam (CASA-212 · EC-225 · VN-8618 · Flycam)", [
-		["CASA-212 Trinh sát biển", "casa212", "recon_sortie", "plane"],
-		["Xem Camera", "casa212", "observer_cam", "eye"],
-		["Chuẩn bị EC-225 đón Thủ Trưởng", "ec225", "standby_commander", "helicopter"],
-		["Điều Động Chuyến Bay Tiếp Tế DK1", "dk1_heli", "supply_sortie", "helicopter"],
-		["Tung Flycam Cá Nhân (F6)", "flycam", "deploy", "drone"],
-	])
-	_build_c295m_fleet_card(right_vb)
-	_build_c295_aewc_fleet_card(right_vb)
 
-	_apply_scroll_pass_filters(left_vb)
-	_apply_scroll_pass_filters(right_vb)
-	TouchScrollGuard.install(_cmd_left_sc)
-	TouchScrollGuard.refresh_children(_cmd_left_sc)
-	TouchScrollGuard.install(_cmd_right_sc)
-	TouchScrollGuard.refresh_children(_cmd_right_sc)
+	_apply_scroll_pass_filters(_navy_left_vb)
+	_apply_scroll_pass_filters(_navy_right_vb)
+	TouchScrollGuard.install(_navy_left_sc)
+	TouchScrollGuard.refresh_children(_navy_left_sc)
+	TouchScrollGuard.install(_navy_right_sc)
+	TouchScrollGuard.refresh_children(_navy_right_sc)
 
-	# Build sibling Air Patrol & Su-30MK2 sub-panel inside Tab 1 (hidden until toggled)
-	_air_patrol_panel = Control.new()
-	_air_patrol_panel.name = "AirPatrolSu30Panel"
-	_air_patrol_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_air_patrol_panel.visible = false
-	cmd_content_stack.add_child(_air_patrol_panel)
-	_build_air_patrol_subpanel(_air_patrol_panel)
+	# Sub-Mode 2: Tập Trận (Live-Fire Exercise Designer + BDA Scoreboard)
+	_exercise_panel = Control.new()
+	_exercise_panel.name = "NavyExerciseSubPanel"
+	_exercise_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_exercise_panel.visible = false
+	navy_stack.add_child(_exercise_panel)
+	_build_tab_exercise(_exercise_panel)
 
-	# Build sibling Personnel Management sub-panel inside Tab 1 (hidden until toggled)
-	_personnel_panel = Control.new()
-	_personnel_panel.name = "PersonnelManagementPanel"
-	_personnel_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_personnel_panel.visible = false
-	cmd_content_stack.add_child(_personnel_panel)
-	_build_personnel_subpanel(_personnel_panel)
-	_sync_cmd_mode_visuals()
-	return _tab_cmd_root
+	_sync_navy_mode_visuals()
+	return _tab_navy_root
 
 
-func _build_air_patrol_subpanel(parent: Control) -> void:
-	_air_patrol_sc = ScrollContainer.new()
-	_air_patrol_sc.name = "AirPatrolScroll"
-	_air_patrol_sc.scroll_deadzone = 18
-	_air_patrol_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_air_patrol_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	parent.add_child(_air_patrol_sc)
+func set_navy_mode(mode: String) -> void:
+	var norm := "exercise" if mode == "exercise" else "fleet"
+	if _navy_mode == norm:
+		if visible and _active_tab == TAB_NAVY:
+			if norm == "exercise":
+				_refresh_exercise_tab()
+			else:
+				_refresh_navy_fleet_tab()
+		return
+	_navy_mode = norm
+	_sync_navy_mode_visuals()
+	if _navy_mode == "exercise":
+		_ex_refresh_accum = 0.0
+		_refresh_exercise_tab()
+	else:
+		_navy_refresh_accum = 0.0
+		_refresh_navy_fleet_tab()
 
-	_air_patrol_vb = VBoxContainer.new()
-	_air_patrol_vb.name = "AirPatrolRootVBox"
-	_air_patrol_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_air_patrol_vb.add_theme_constant_override("separation", 8)
-	_air_patrol_sc.add_child(_air_patrol_vb)
 
-	# 1. Compact 4-KPI Strip (Su-30MK2 | Nhiệm Vụ | Kho Jet-A1 | Thành Tích)
-	var kpi_card := PanelContainer.new()
-	kpi_card.name = "CardAirPatrolKPI"
-	kpi_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	kpi_card.add_theme_stylebox_override("panel", _style_card)
-	_air_patrol_vb.add_child(kpi_card)
+func open_exercise_tab() -> void:
+	_navy_mode = "exercise"
+	_sync_navy_mode_visuals()
+	open_tablet(TAB_NAVY)
 
-	_air_patrol_kpi_grid = GridContainer.new()
-	_air_patrol_kpi_grid.columns = 4
-	_air_patrol_kpi_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_air_patrol_kpi_grid.add_theme_constant_override("h_separation", 6)
-	_air_patrol_kpi_grid.add_theme_constant_override("v_separation", 6)
-	kpi_card.add_child(_air_patrol_kpi_grid)
 
-	_lbl_patrol_kpi_su30 = _make_bda_cell(_air_patrol_kpi_grid, "Su-30MK2", "2/2 Sẵn Sàng", Color(0.46, 0.98, 0.72))
-	_lbl_patrol_kpi_active = _make_bda_cell(_air_patrol_kpi_grid, "Nhiệm Vụ", "0/3 Đang Chạy", Color(0.46, 0.94, 1.0))
-	_lbl_patrol_kpi_fuel = _make_bda_cell(_air_patrol_kpi_grid, "Kho Jet-A1", "80%", Color(0.46, 0.98, 0.72))
-	_lbl_patrol_kpi_done = _make_bda_cell(_air_patrol_kpi_grid, "Thành Tích", "0 Phi Vụ", Color(1.0, 0.88, 0.36))
+func _sync_navy_mode_visuals() -> void:
+	var is_ex := (_navy_mode == "exercise")
+	if _navy_fleet_container != null:
+		_navy_fleet_container.visible = not is_ex
+	if _exercise_panel != null:
+		_exercise_panel.visible = is_ex
+	if _btn_navy_mode_fleet != null:
+		var st_f := _style_btn_compact_active if not is_ex else _style_btn_compact
+		_btn_navy_mode_fleet.add_theme_stylebox_override("normal", st_f)
+		_btn_navy_mode_fleet.add_theme_stylebox_override("hover", st_f)
+		_btn_navy_mode_fleet.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if not is_ex else Color(0.86, 0.94, 1.0))
+	if _btn_navy_mode_exercise != null:
+		var st_e := _style_btn_amber_tactical if is_ex else _style_btn_compact
+		_btn_navy_mode_exercise.add_theme_stylebox_override("normal", st_e)
+		_btn_navy_mode_exercise.add_theme_stylebox_override("hover", st_e)
+		_btn_navy_mode_exercise.add_theme_color_override("font_color", Color(1.0, 0.96, 0.78) if is_ex else Color(0.86, 0.94, 1.0))
 
-	# 2. Su-30MK2 Fighter Squadron Block (QRA Lot P-I)
+
+func _set_navy_tab_single_column(single_col: bool) -> void:
+	if _navy_left_vb == null or _navy_right_vb == null or _navy_single_vb == null:
+		return
+	if _navy_is_single_col == single_col:
+		return
+	_navy_is_single_col = single_col
+	if single_col:
+		_detach_scroll_guard(_navy_left_sc)
+		_detach_scroll_guard(_navy_right_sc)
+		if _navy_left_vb.get_parent() != _navy_single_vb:
+			_navy_left_vb.reparent(_navy_single_vb, false)
+		if _navy_right_vb.get_parent() != _navy_single_vb:
+			_navy_right_vb.reparent(_navy_single_vb, false)
+		_navy_single_sc.visible = true
+		_navy_hb.visible = false
+		TouchScrollGuard.install(_navy_single_sc)
+		TouchScrollGuard.refresh_children(_navy_single_sc)
+	else:
+		_detach_scroll_guard(_navy_single_sc)
+		if _navy_left_vb.get_parent() != _navy_left_sc:
+			_navy_left_vb.reparent(_navy_left_sc, false)
+		if _navy_right_vb.get_parent() != _navy_right_sc:
+			_navy_right_vb.reparent(_navy_right_sc, false)
+		_navy_single_sc.visible = false
+		_navy_hb.visible = true
+		TouchScrollGuard.install(_navy_left_sc)
+		TouchScrollGuard.refresh_children(_navy_left_sc)
+		TouchScrollGuard.install(_navy_right_sc)
+		TouchScrollGuard.refresh_children(_navy_right_sc)
+
+
+# ==============================================================================
+# TAB 2 — KHÔNG QUÂN (2 SUB-MODES: PHI ĐỘI & BAY | ĐIỀU PHỐI ATC)
+# ==============================================================================
+func _build_tab_air(parent: Control) -> Control:
+	_tab_air_root = Control.new()
+	_tab_air_root.name = "TabAirRoot"
+	_tab_air_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(_tab_air_root)
+
+	var air_outer_vb := VBoxContainer.new()
+	air_outer_vb.name = "TabAirOuterVBox"
+	air_outer_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	air_outer_vb.add_theme_constant_override("separation", 6)
+	_tab_air_root.add_child(air_outer_vb)
+
+	# 2-button Segmented Mode Bar: Phi Đội & Bay | Điều Phối ATC
+	_air_mode_bar = HBoxContainer.new()
+	_air_mode_bar.name = "AirModeBar"
+	_air_mode_bar.add_theme_constant_override("separation", 6)
+	air_outer_vb.add_child(_air_mode_bar)
+
+	_btn_air_mode_squadron = _make_btn("Phi Đội & Bay", Vector2(0, 40), _style_btn_compact_cyan, Color(0.95, 1.0, 1.0), "fighter", Color(0.42, 0.96, 1.0))
+	_btn_air_mode_squadron.name = "BtnAirModeSquadron"
+	_btn_air_mode_squadron.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_air_mode_squadron.clip_text = true
+	_btn_air_mode_squadron.add_theme_font_size_override("font_size", 13)
+	_btn_air_mode_squadron.pressed.connect(func() -> void: set_air_mode("squadron"))
+	_air_mode_bar.add_child(_btn_air_mode_squadron)
+
+	_btn_air_mode_atc = _make_btn("Điều Phối ATC", Vector2(0, 40), _style_btn_compact, Color(0.94, 0.98, 1.0), "radar", Color(1.0, 0.86, 0.36))
+	_btn_air_mode_atc.name = "BtnAirModeATC"
+	_btn_air_mode_atc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_air_mode_atc.clip_text = true
+	_btn_air_mode_atc.add_theme_font_size_override("font_size", 13)
+	_btn_air_mode_atc.pressed.connect(func() -> void: set_air_mode("atc"))
+	_air_mode_bar.add_child(_btn_air_mode_atc)
+
+	var air_stack := Control.new()
+	air_stack.name = "AirContentStack"
+	air_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	air_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	air_outer_vb.add_child(air_stack)
+
+	# Sub-Mode 1: Phi Đội & Bay (Su-30MK2 + Fixed-Wing + Helis & Flycam)
+	_air_squadron_sc = ScrollContainer.new()
+	_air_squadron_sc.name = "AirSquadronScroll"
+	_air_squadron_sc.scroll_deadzone = 18
+	_air_squadron_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_air_squadron_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	air_stack.add_child(_air_squadron_sc)
+
+	_air_squadron_vb = VBoxContainer.new()
+	_air_squadron_vb.name = "AirSquadronVBox"
+	_air_squadron_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_air_squadron_vb.add_theme_constant_override("separation", 8)
+	_air_squadron_sc.add_child(_air_squadron_vb)
+
+	# 1. Su-30MK2 Fighter Squadron Block (QRA Lot P-I)
 	var sq_card := PanelContainer.new()
 	sq_card.name = "CardSu30Squadron"
 	sq_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sq_card.add_theme_stylebox_override("panel", _style_card)
-	_air_patrol_vb.add_child(sq_card)
+	_air_squadron_vb.add_child(sq_card)
 
 	var sq_vb := VBoxContainer.new()
 	sq_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4991,7 +5330,6 @@ func _build_air_patrol_subpanel(parent: Control) -> void:
 	_lbl_su30_1_status = _add_su30_jet_status_row(sq_vb, "Su-30MK2 8581 (Biên Đội Trưởng)", "Cam 8581", "su30_1", Color(0.32, 0.96, 1.0))
 	_lbl_su30_2_status = _add_su30_jet_status_row(sq_vb, "Su-30MK2 8582 (Số 2)", "Cam 8582", "su30_2", Color(1.0, 0.88, 0.38))
 
-	# Quick Scramble Bar (HFlowContainer -> 0 horizontal overflow on iPhone!)
 	var scr_flow := HFlowContainer.new()
 	scr_flow.name = "Su30QuickScrambleBar"
 	scr_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -5013,17 +5351,17 @@ func _build_air_patrol_subpanel(parent: Control) -> void:
 	b_cap.name = "BtnSu30ScrambleCAP"
 	b_cap.add_theme_font_size_override("font_size", 12)
 	UIIcons.apply_button_icon(b_cap, "fighter", 14, Color(0.42, 0.96, 1.0))
-	b_cap.pressed.connect(func() -> void: _dispatch_patrol_mission_from_ui("CAP_ADIZ"))
+	b_cap.pressed.connect(func() -> void: _dispatch_su30_from_air_tab("CAP_ADIZ"))
 	scr_flow.add_child(b_cap)
 
-	var b_qra := _make_btn("Xuất Kích QRA Đánh Chặn", Vector2(0, 40), _style_btn_amber_tactical, Color(1.0, 0.95, 0.76), "warning", Color(1.0, 0.82, 0.34))
+	var b_qra := _make_btn("Xuất Kích QRA", Vector2(0, 40), _style_btn_amber_tactical, Color(1.0, 0.95, 0.76), "warning", Color(1.0, 0.82, 0.34))
 	b_qra.name = "BtnSu30ScrambleQRA"
 	b_qra.add_theme_font_size_override("font_size", 12)
 	UIIcons.apply_button_icon(b_qra, "warning", 14, Color(1.0, 0.82, 0.34))
-	b_qra.pressed.connect(func() -> void: _dispatch_patrol_mission_from_ui("INTERCEPT_QRA"))
+	b_qra.pressed.connect(func() -> void: _dispatch_su30_from_air_tab("INTERCEPT_QRA"))
 	scr_flow.add_child(b_qra)
 
-	var b_rtb := _make_btn("Hạ Cánh Về Sân Đỗ", Vector2(0, 40), _style_btn_compact, Color(0.94, 0.98, 1.0), "land", Color(0.76, 0.94, 1.0))
+	var b_rtb := _make_btn("Hạ Cánh", Vector2(0, 40), _style_btn_compact, Color(0.94, 0.98, 1.0), "land", Color(0.76, 0.94, 1.0))
 	b_rtb.name = "BtnSu30RecallBase"
 	b_rtb.add_theme_font_size_override("font_size", 12)
 	UIIcons.apply_button_icon(b_rtb, "land", 14, Color(0.76, 0.94, 1.0))
@@ -5037,20 +5375,222 @@ func _build_air_patrol_subpanel(parent: Control) -> void:
 	b_qra_map.pressed.connect(_on_focus_qra_apron_pressed)
 	scr_flow.add_child(b_qra_map)
 
-	_lbl_patrol_feedback = Label.new()
-	_lbl_patrol_feedback.name = "LblAirPatrolFeedback"
-	_lbl_patrol_feedback.visible = false
-	_lbl_patrol_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_patrol_feedback.add_theme_font_size_override("font_size", 12)
-	_lbl_patrol_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
-	sq_vb.add_child(_lbl_patrol_feedback)
+	_lbl_air_feedback = Label.new()
+	_lbl_air_feedback.name = "LblAirSquadronFeedback"
+	_lbl_air_feedback.visible = false
+	_lbl_air_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_air_feedback.add_theme_font_size_override("font_size", 12)
+	_lbl_air_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+	sq_vb.add_child(_lbl_air_feedback)
 
-	# 3. Tactical Patrol & Field Mission Board
+	# 2. Fixed-Wing Transport, AEW&C & Maritime Patrol (C-295M 8901, C-295 AEW&C 8904, CASA-212 8981)
+	_air_squadron_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("plane", "MÁY BAY CÁNH BẰNG (ĐƯỜNG BĂNG 09/27)", 13, Color(0.54, 0.94, 1.0), Color(0.46, 0.92, 1.0), 16)))
+	_build_c295m_fleet_card(_air_squadron_vb)
+	_build_c295_aewc_fleet_card(_air_squadron_vb)
+	_build_casa212_fleet_card(_air_squadron_vb)
+
+	# 3. Helicopters & Personal Flycam (VN-8618 Consolidated, EC-225 & Flycam)
+	_air_squadron_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("helicopter", "TRỰC THĂNG HẢI QUÂN & FLYCAM CÁ NHÂN", 13, Color(1.0, 0.88, 0.42), Color(1.0, 0.82, 0.34), 16)))
+	_build_vn8618_fleet_card(_air_squadron_vb)
+	_build_ec225_flycam_card(_air_squadron_vb)
+
+	_sync_su30_formation_button()
+	_apply_scroll_pass_filters(_air_squadron_vb)
+	TouchScrollGuard.install(_air_squadron_sc)
+	TouchScrollGuard.refresh_children(_air_squadron_sc)
+
+	# Sub-Mode 2: Điều Phối ATC (Shared ATCControlPanelView)
+	_air_atc_panel = Control.new()
+	_air_atc_panel.name = "AirATCSubPanel"
+	_air_atc_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_air_atc_panel.visible = false
+	air_stack.add_child(_air_atc_panel)
+	_build_air_atc_subpanel(_air_atc_panel)
+
+	_sync_air_mode_visuals()
+	return _tab_air_root
+
+
+func _build_air_atc_subpanel(parent: Control) -> void:
+	_air_atc_sc = ScrollContainer.new()
+	_air_atc_sc.name = "AirATCScroll"
+	_air_atc_sc.scroll_deadzone = 18
+	_air_atc_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_air_atc_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(_air_atc_sc)
+
+	_air_atc_vb = VBoxContainer.new()
+	_air_atc_vb.name = "AirATCVBox"
+	_air_atc_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_air_atc_vb.add_theme_constant_override("separation", 6)
+	_air_atc_sc.add_child(_air_atc_vb)
+
+	_lbl_atc_toast = Label.new()
+	_lbl_atc_toast.name = "LblATCToastBanner"
+	_lbl_atc_toast.visible = false
+	_lbl_atc_toast.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_atc_toast.add_theme_font_size_override("font_size", 12)
+	_lbl_atc_toast.add_theme_color_override("font_color", Color(1.0, 0.92, 0.52))
+	_air_atc_vb.add_child(_lbl_atc_toast)
+
+	_lbl_atc_placeholder = Label.new()
+	_lbl_atc_placeholder.text = "Đang kết nối bảng điều phối không lưu ATC..."
+	_lbl_atc_placeholder.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_atc_placeholder.add_theme_font_size_override("font_size", 12)
+	_lbl_atc_placeholder.add_theme_color_override("font_color", Color(0.76, 0.90, 0.98))
+	_air_atc_vb.add_child(_lbl_atc_placeholder)
+
+	TouchScrollGuard.install(_air_atc_sc)
+	_ensure_atc_panel_mounted()
+
+
+func _ensure_atc_panel_mounted() -> void:
+	if _air_atc_vb == null:
+		return
+	if _atc_panel_view != null and is_instance_valid(_atc_panel_view):
+		var cur_atc := _get_atc_controller()
+		if cur_atc != null and _atc_panel_view.get("_atc") != cur_atc and _atc_panel_view.has_method("setup"):
+			_atc_panel_view.call("setup", cur_atc, _get_c4isr_network(), _is_ultra_compact)
+		return
+	if ResourceLoader.exists("res://scenes/ui/atc_control_panel_view.gd"):
+		var cls: Variant = load("res://scenes/ui/atc_control_panel_view.gd")
+		if cls is GDScript:
+			var inst: Variant = (cls as GDScript).new()
+			if inst is Control:
+				_atc_panel_view = inst as Control
+				_atc_panel_view.name = "TabletATCControlPanelView"
+				_atc_panel_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				if _lbl_atc_placeholder != null:
+					_lbl_atc_placeholder.visible = false
+				_air_atc_vb.add_child(_atc_panel_view)
+				if _atc_panel_view.has_signal("toast_requested") and not _atc_panel_view.is_connected("toast_requested", _on_atc_panel_toast):
+					_atc_panel_view.connect("toast_requested", _on_atc_panel_toast)
+				if _atc_panel_view.has_method("setup"):
+					_atc_panel_view.call("setup", _get_atc_controller(), _get_c4isr_network(), _is_ultra_compact)
+				_apply_scroll_pass_filters(_air_atc_vb)
+				if _air_atc_sc != null:
+					TouchScrollGuard.refresh_children(_air_atc_sc)
+
+
+func _on_atc_panel_toast(msg: String, _icon_id: String = "radar") -> void:
+	if _lbl_atc_toast != null and not msg.is_empty():
+		_lbl_atc_toast.text = msg
+		_lbl_atc_toast.visible = true
+
+
+func _refresh_air_atc_panel() -> void:
+	_ensure_atc_panel_mounted()
+	if _atc_panel_view != null and is_instance_valid(_atc_panel_view):
+		if _atc_panel_view.has_method("refresh_panel"):
+			_atc_panel_view.call("refresh_panel")
+
+
+func set_air_mode(mode: String) -> void:
+	var norm := "atc" if mode == "atc" else "squadron"
+	if _air_mode == norm:
+		if visible and _active_tab == TAB_AIR:
+			if norm == "atc":
+				_refresh_air_atc_panel()
+			else:
+				_refresh_air_squadron_tab()
+		return
+	_air_mode = norm
+	_sync_air_mode_visuals()
+	if _air_mode == "atc":
+		_atc_refresh_accum = 0.0
+		_refresh_air_atc_panel()
+	else:
+		_air_refresh_accum = 0.0
+		_refresh_air_squadron_tab()
+
+
+func open_atc_tab() -> void:
+	_air_mode = "atc"
+	_sync_air_mode_visuals()
+	open_tablet(TAB_AIR)
+
+
+func _sync_air_mode_visuals() -> void:
+	var is_atc := (_air_mode == "atc")
+	if _air_squadron_sc != null:
+		_air_squadron_sc.visible = not is_atc
+	if _air_atc_panel != null:
+		_air_atc_panel.visible = is_atc
+	if _btn_air_mode_squadron != null:
+		var st_s := _style_btn_compact_cyan if not is_atc else _style_btn_compact
+		_btn_air_mode_squadron.add_theme_stylebox_override("normal", st_s)
+		_btn_air_mode_squadron.add_theme_stylebox_override("hover", st_s)
+		_btn_air_mode_squadron.add_theme_color_override("font_color", Color(0.95, 1.0, 1.0) if not is_atc else Color(0.86, 0.94, 1.0))
+	if _btn_air_mode_atc != null:
+		var st_a := _style_btn_compact_gold if is_atc else _style_btn_compact
+		_btn_air_mode_atc.add_theme_stylebox_override("normal", st_a)
+		_btn_air_mode_atc.add_theme_stylebox_override("hover", st_a)
+		_btn_air_mode_atc.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_atc else Color(0.86, 0.94, 1.0))
+
+
+func _show_air_feedback(msg: String, is_warn: bool = false) -> void:
+	if _lbl_air_feedback == null:
+		return
+	if msg.is_empty():
+		_lbl_air_feedback.visible = false
+		return
+	_lbl_air_feedback.text = msg
+	_lbl_air_feedback.add_theme_color_override("font_color", Color(1.0, 0.76, 0.34) if is_warn else Color(0.56, 0.98, 0.78))
+	_lbl_air_feedback.visible = true
+
+
+func _dispatch_su30_from_air_tab(mission_type: String) -> void:
+	var res := _dispatch_patrol_mission_direct(mission_type, _patrol_selected_sector, _patrol_pair_mode)
+	var ok_r := bool(res.get("ok", false))
+	var warn_str := str(res.get("fuel_warning", ""))
+	var toast_s := str(res.get("toast", ""))
+	if not toast_s.is_empty():
+		_show_air_feedback(toast_s, (not ok_r) or (not warn_str.is_empty()))
+	_refresh_air_squadron_tab()
+	_refresh_patrol_subpanel(true)
+	if _map_canvas != null:
+		_map_canvas.queue_redraw()
+
+
+func _build_patrol_subpanel(parent: Control) -> void:
+	_patrol_sc = ScrollContainer.new()
+	_patrol_sc.name = "PatrolMissionsScroll"
+	_patrol_sc.scroll_deadzone = 18
+	_patrol_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_patrol_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(_patrol_sc)
+
+	_patrol_vb = VBoxContainer.new()
+	_patrol_vb.name = "PatrolMissionsRootVBox"
+	_patrol_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_patrol_vb.add_theme_constant_override("separation", 8)
+	_patrol_sc.add_child(_patrol_vb)
+
+	# 1. Compact 4-KPI Strip (Su-30MK2 | Nhiệm Vụ | Kho Jet-A1 | Thành Tích)
+	var kpi_card := PanelContainer.new()
+	kpi_card.name = "CardAirPatrolKPI"
+	kpi_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kpi_card.add_theme_stylebox_override("panel", _style_card)
+	_patrol_vb.add_child(kpi_card)
+
+	_patrol_kpi_grid = GridContainer.new()
+	_patrol_kpi_grid.columns = 4
+	_patrol_kpi_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_patrol_kpi_grid.add_theme_constant_override("h_separation", 6)
+	_patrol_kpi_grid.add_theme_constant_override("v_separation", 6)
+	kpi_card.add_child(_patrol_kpi_grid)
+
+	_lbl_patrol_kpi_su30 = _make_bda_cell(_patrol_kpi_grid, "Su-30MK2", "2/2 Sẵn Sàng", Color(0.46, 0.98, 0.72))
+	_lbl_patrol_kpi_active = _make_bda_cell(_patrol_kpi_grid, "Nhiệm Vụ", "0/3 Đang Chạy", Color(0.46, 0.94, 1.0))
+	_lbl_patrol_kpi_fuel = _make_bda_cell(_patrol_kpi_grid, "Kho Jet-A1", "80%", Color(0.46, 0.98, 0.72))
+	_lbl_patrol_kpi_done = _make_bda_cell(_patrol_kpi_grid, "Thành Tích", "0 Phi Vụ", Color(1.0, 0.88, 0.36))
+
+	# 2. Tactical Patrol & Field Mission Board (5 Sectors + 6 Air/Naval/Joint Missions; zero duplicate Tab 2 buttons!)
 	var board_card := PanelContainer.new()
 	board_card.name = "CardPatrolMissionBoard"
 	board_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	board_card.add_theme_stylebox_override("panel", _style_card)
-	_air_patrol_vb.add_child(board_card)
+	_patrol_vb.add_child(board_card)
 
 	var board_vb := VBoxContainer.new()
 	board_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -5110,22 +5650,30 @@ func _build_air_patrol_subpanel(parent: Control) -> void:
 		disp_flow.add_child(mb)
 		_patrol_dispatch_btns[mtype] = mb
 
-	# 4. Active Missions List (up to 3 live cards, rebuilt ONLY when state/count changes)
+	_lbl_patrol_feedback = Label.new()
+	_lbl_patrol_feedback.name = "LblAirPatrolFeedback"
+	_lbl_patrol_feedback.visible = false
+	_lbl_patrol_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_patrol_feedback.add_theme_font_size_override("font_size", 12)
+	_lbl_patrol_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+	board_vb.add_child(_lbl_patrol_feedback)
+
+	# 3. Active Missions List (up to 3 live cards, rebuilt ONLY when state/count changes)
 	var act_hdr := _wrap_icon_label(UIIcons.make_icon_label("radar", "NHIỆM VỤ ĐANG TRIỂN KHAI (TỐI ĐA 3)", 12, Color(0.46, 0.96, 1.0), Color(0.46, 0.94, 1.0), 15))
-	_air_patrol_vb.add_child(act_hdr)
+	_patrol_vb.add_child(act_hdr)
 
 	_patrol_active_list_vb = VBoxContainer.new()
 	_patrol_active_list_vb.name = "PatrolActiveMissionsList"
 	_patrol_active_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_patrol_active_list_vb.add_theme_constant_override("separation", 6)
-	_air_patrol_vb.add_child(_patrol_active_list_vb)
+	_patrol_vb.add_child(_patrol_active_list_vb)
 
-	# 5. Recent 8 Completed Sorties Log (rebuilt ONLY when history changes)
+	# 4. Recent 8 Completed Sorties Log (rebuilt ONLY when history changes)
 	var hist_card := PanelContainer.new()
 	hist_card.name = "CardPatrolHistory"
 	hist_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hist_card.add_theme_stylebox_override("panel", _style_card)
-	_air_patrol_vb.add_child(hist_card)
+	_patrol_vb.add_child(hist_card)
 
 	var hist_outer := VBoxContainer.new()
 	hist_outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -5140,11 +5688,10 @@ func _build_air_patrol_subpanel(parent: Control) -> void:
 	_patrol_history_list_vb.add_theme_constant_override("separation", 4)
 	hist_outer.add_child(_patrol_history_list_vb)
 
-	_sync_su30_formation_button()
 	_sync_patrol_sector_buttons()
-	_apply_scroll_pass_filters(_air_patrol_vb)
-	TouchScrollGuard.install(_air_patrol_sc)
-	TouchScrollGuard.refresh_children(_air_patrol_sc)
+	_apply_scroll_pass_filters(_patrol_vb)
+	TouchScrollGuard.install(_patrol_sc)
+	TouchScrollGuard.refresh_children(_patrol_sc)
 
 
 func _add_su30_jet_status_row(parent: VBoxContainer, title_txt: String, cam_btn_txt: String, aircraft_id: String, accent_col: Color) -> Label:
@@ -5176,7 +5723,7 @@ func _add_su30_jet_status_row(parent: VBoxContainer, title_txt: String, cam_btn_
 	l_stat.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l_stat.add_theme_font_size_override("font_size", 11)
 	l_stat.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0))
-	l_stat.text = "Đậu QRA P-I · ALT 0m · 0 kt | %s" % SU30_LOADOUT_TEXT
+	l_stat.text = "Đậu QRA P-I · Cao 0m · 0 km/h | %s" % SU30_LOADOUT_TEXT
 	info_vb.add_child(l_stat)
 
 	var cap_aid := aircraft_id
@@ -5253,7 +5800,7 @@ func _dispatch_patrol_mission_from_ui(mission_type: String) -> void:
 	var toast_s := str(res.get("toast", ""))
 	if not toast_s.is_empty():
 		_show_patrol_feedback(toast_s, (not ok_r) or (not warn_str.is_empty()))
-	_refresh_air_patrol_panel(true)
+	_refresh_patrol_subpanel(true)
 	if _map_canvas != null:
 		_map_canvas.queue_redraw()
 
@@ -5269,8 +5816,10 @@ func _on_su30_recall_pressed() -> void:
 			msg = "[SU-30MK2] Đã phát lệnh thu hồi biên đội hạ cánh về sân đỗ QRA P-I." if acted else "[SU-30MK2] Biên đội hiện đang đậu hoặc đã ở pha tiếp cận sân đỗ QRA P-I."
 		else:
 			msg = "[SU-30MK2] Biên đội tiêm kích chưa sẵn sàng nhận lệnh."
+	_show_air_feedback(msg, false)
 	_show_patrol_feedback(msg, false)
-	_refresh_air_patrol_panel(true)
+	_refresh_air_squadron_tab()
+	_refresh_patrol_subpanel(true)
 	if _map_canvas != null:
 		_map_canvas.queue_redraw()
 
@@ -5314,7 +5863,7 @@ func _jump_map_to_patrol_mission(mission: Dictionary) -> void:
 		var rec := _map_canvas.get_live_unit_record(aid)
 		if rec.is_empty():
 			continue
-		if bool(rec.get("airborne", false)) or float(rec.get("knots", 0.0)) > 1.0:
+		if bool(rec.get("airborne", false)) or float(rec.get("speed_kmh", 0.0)) > 2.0:
 			follow_id = aid
 			break
 
@@ -5354,8 +5903,8 @@ func _format_patrol_assets_label(assets_v: Variant, pair_mode: bool) -> String:
 	return " · ".join(parts) if not parts.is_empty() else "Lực lượng Trường Sa"
 
 
-func _refresh_air_patrol_panel(force_rebuild: bool = false) -> void:
-	if _air_patrol_vb == null:
+func _refresh_patrol_subpanel(force_rebuild: bool = false) -> void:
+	if _patrol_vb == null:
 		return
 	var snap: Dictionary = IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
 	var pm := _get_patrol_manager()
@@ -5405,11 +5954,7 @@ func _refresh_air_patrol_panel(force_rebuild: bool = false) -> void:
 	if _lbl_patrol_kpi_done != null:
 		_lbl_patrol_kpi_done.text = "%d Phi Vụ" % done_total
 
-	# 2. Update both Su-30MK2 status rows in-place (sanitized against negative zero knots)
-	_update_su30_status_label(_lbl_su30_1_status, 0, "su30_1", snap, sq)
-	_update_su30_status_label(_lbl_su30_2_status, 1, "su30_2", snap, sq)
-
-	# 3. Rebuild Active Missions cards ONLY when state/count/id signature changes; otherwise update progress bars in-place!
+	# 2. Rebuild Active Missions cards ONLY when state/count/id signature changes; otherwise update progress bars in-place!
 	var active_sig := str(active_missions.size())
 	for mv in active_missions:
 		if mv is Dictionary:
@@ -5438,7 +5983,7 @@ func _refresh_air_patrol_panel(force_rebuild: bool = false) -> void:
 				if l_st != null and is_instance_valid(l_st):
 					l_st.text = str(md.get("state_vi", md.get("state", "")))
 
-	# 4. Rebuild Recent 8 Completed Sorties log ONLY when history signature changes!
+	# 3. Rebuild Recent 8 Completed Sorties log ONLY when history signature changes!
 	var hist_arr: Array = []
 	if pm != null and pm.has_method("get_recent_history"):
 		var hv: Variant = pm.call("get_recent_history")
@@ -5459,7 +6004,7 @@ func _update_su30_status_label(lbl: Label, jet_idx: int, prefix: String, snap: D
 		return
 	var ph := str(snap.get(prefix + "_phase", ""))
 	var alt_m := float(snap.get(prefix + "_alt_m", 0.0))
-	var kts := float(snap.get(prefix + "_knots", 0.0))
+	var kmh := _read_snap_kmh(snap, prefix + "_speed_kmh")
 	var air := bool(snap.get(prefix + "_airborne", false))
 	if ph.is_empty() and sq != null and sq.has_method("get_jet_node"):
 		var jv: Variant = sq.call("get_jet_node", jet_idx)
@@ -5469,17 +6014,16 @@ func _update_su30_status_label(lbl: Label, jet_idx: int, prefix: String, snap: D
 				ph = str(jn.call("get_flight_phase"))
 			if jn.has_method("get_altitude_m"):
 				alt_m = float(jn.call("get_altitude_m"))
-			if jn.has_method("get_airspeed_knots"):
-				kts = float(jn.call("get_airspeed_knots"))
+			if jn.has_method("get_airspeed_kmh"):
+				kmh = _clean_zero(float(jn.call("get_airspeed_kmh")))
 			if jn.has_method("is_airborne"):
 				air = bool(jn.call("is_airborne"))
 	if ph.is_empty():
 		ph = "Đậu QRA P-I"
-	if absf(kts) < 0.05:
-		kts = 0.0
+	kmh = _clean_zero(kmh)
 	if alt_m < 0.0:
 		alt_m = 0.0
-	lbl.text = "%s · ALT %dm · %.0f kt | %s" % [ph, int(roundf(alt_m)), kts, SU30_LOADOUT_TEXT]
+	lbl.text = "%s · Cao %dm · %d km/h | %s" % [ph, int(roundf(alt_m)), int(roundf(kmh)), SU30_LOADOUT_TEXT]
 	lbl.add_theme_color_override("font_color", Color(0.48, 0.98, 0.78) if air else Color(0.86, 0.95, 1.0))
 
 
@@ -5627,15 +6171,15 @@ func _rebuild_patrol_active_cards(active_missions: Array) -> void:
 				if pm_c != null and pm_c.has_method("cancel_mission"):
 					pm_c.call("cancel_mission", cap_mid)
 					_show_patrol_feedback("[TUẦN TRA · %s] Đã phát lệnh hủy & thu hồi lực lượng." % cap_mid, false)
-				_refresh_air_patrol_panel(true)
+				_refresh_patrol_subpanel(true)
 				if _map_canvas != null:
 					_map_canvas.queue_redraw()
 			)
 			act_flow.add_child(b_cancel)
 
 	_apply_scroll_pass_filters(_patrol_active_list_vb)
-	if _air_patrol_sc != null:
-		TouchScrollGuard.refresh_children(_air_patrol_sc)
+	if _patrol_sc != null:
+		TouchScrollGuard.refresh_children(_patrol_sc)
 
 
 func _rebuild_patrol_history_rows(hist_arr: Array) -> void:
@@ -5681,8 +6225,8 @@ func _rebuild_patrol_history_rows(hist_arr: Array) -> void:
 			_patrol_history_list_vb.add_child(row)
 
 	_apply_scroll_pass_filters(_patrol_history_list_vb)
-	if _air_patrol_sc != null:
-		TouchScrollGuard.refresh_children(_air_patrol_sc)
+	if _patrol_sc != null:
+		TouchScrollGuard.refresh_children(_patrol_sc)
 
 
 func _build_personnel_subpanel(parent: Control) -> void:
@@ -5797,7 +6341,7 @@ func _build_personnel_subpanel(parent: Control) -> void:
 	_btn_pers_jump_approvals.pressed.connect(func() -> void:
 		_approval_filter = "personnel"
 		_sync_approval_filter_buttons()
-		select_tab(TAB_APPROVALS)
+		open_approvals_tab()
 	)
 	fb_hb.add_child(_btn_pers_jump_approvals)
 
@@ -5814,77 +6358,35 @@ func _build_personnel_subpanel(parent: Control) -> void:
 
 
 func set_command_mode(mode: String) -> void:
-	var norm := "fleet"
 	if mode == "personnel":
-		norm = "personnel"
+		set_island_mode("personnel")
+		select_tab(TAB_ISLAND)
 	elif mode == "air_patrol":
-		norm = "air_patrol"
-	if _cmd_mode == norm:
-		if visible and _active_tab == 1:
-			if norm == "personnel":
-				_refresh_personnel_tab()
-			elif norm == "air_patrol":
-				_refresh_air_patrol_panel(false)
-		return
-	_cmd_mode = norm
-	_expanded_post_npc_id = ""
-	_sync_cmd_mode_visuals()
-	if _cmd_mode == "personnel":
-		_refresh_personnel_tab()
-	elif _cmd_mode == "air_patrol":
-		_air_patrol_refresh_accum = 0.0
-		_refresh_air_patrol_panel(true)
+		set_missions_mode("patrol")
+		select_tab(TAB_MISSIONS)
 	else:
-		_refresh_command_tab()
+		set_navy_mode("fleet")
+		select_tab(TAB_NAVY)
 
 
 func open_air_patrol_tab() -> void:
-	_cmd_mode = "air_patrol"
-	_expanded_post_npc_id = ""
-	_sync_cmd_mode_visuals()
-	open_tablet(1)
+	_missions_mode = "patrol"
+	_sync_missions_mode_visuals()
+	open_tablet(TAB_MISSIONS)
 
 
 func open_personnel_tab() -> void:
-	_cmd_mode = "personnel"
+	_island_mode = "personnel"
 	_expanded_post_npc_id = ""
-	_sync_cmd_mode_visuals()
-	open_tablet(1)
-
-
-func _sync_cmd_mode_visuals() -> void:
-	var is_fleet := (_cmd_mode == "fleet")
-	var is_air := (_cmd_mode == "air_patrol")
-	var is_pers := (_cmd_mode == "personnel")
-	if _cmd_fleet_container != null:
-		_cmd_fleet_container.visible = is_fleet
-	if _air_patrol_panel != null:
-		_air_patrol_panel.visible = is_air
-	if _personnel_panel != null:
-		_personnel_panel.visible = is_pers
-	if _btn_cmd_mode_fleet != null:
-		var st_f := _style_btn_compact_active if is_fleet else _style_btn_compact
-		_btn_cmd_mode_fleet.add_theme_stylebox_override("normal", st_f)
-		_btn_cmd_mode_fleet.add_theme_stylebox_override("hover", st_f)
-		_btn_cmd_mode_fleet.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_fleet else Color(0.86, 0.94, 1.0))
-	if _btn_cmd_mode_air_patrol != null:
-		var st_a := _style_btn_compact_cyan if is_air else _style_btn_compact
-		_btn_cmd_mode_air_patrol.add_theme_stylebox_override("normal", st_a)
-		_btn_cmd_mode_air_patrol.add_theme_stylebox_override("hover", st_a)
-		_btn_cmd_mode_air_patrol.add_theme_color_override("font_color", Color(0.95, 1.0, 1.0) if is_air else Color(0.86, 0.94, 1.0))
-	if _btn_cmd_mode_personnel != null:
-		var st_p := _style_btn_compact_gold if is_pers else _style_btn_compact
-		_btn_cmd_mode_personnel.add_theme_stylebox_override("normal", st_p)
-		_btn_cmd_mode_personnel.add_theme_stylebox_override("hover", st_p)
-		_btn_cmd_mode_personnel.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_pers else Color(0.86, 0.94, 1.0))
-	_sync_personnel_mode_button_count()
+	_sync_island_mode_visuals()
+	open_tablet(TAB_ISLAND)
 
 
 func _sync_personnel_mode_button_count() -> void:
-	if _btn_cmd_mode_personnel == null:
+	if _btn_isl_mode_personnel == null:
 		return
 	if _is_ultra_compact:
-		_btn_cmd_mode_personnel.text = "Quân Lực"
+		_btn_isl_mode_personnel.text = "Quân Lực"
 		return
 	var total_n := 48
 	if IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_summary"):
@@ -5893,19 +6395,19 @@ func _sync_personnel_mode_button_count() -> void:
 			var t := int((sum_v as Dictionary).get("total", 0))
 			if t > 0:
 				total_n = t
-	_btn_cmd_mode_personnel.text = "Quân Lực (%d)" % total_n
+	_btn_isl_mode_personnel.text = "Quân Lực (%d)" % total_n
 
 
-func _sync_personnel_unit_buttons(unit_breakdown: Dictionary, total_cnt: int) -> void:
+func _sync_personnel_unit_buttons(unit_breakdown: Dictionary, total_cnt: int, eligible_cnt: int = 0) -> void:
 	for udef in PERSONNEL_UNIT_FILTER_DEFS:
 		var uid := str(udef["id"])
 		var ub := _personnel_unit_btns.get(uid, null) as Button
 		if ub == null:
 			continue
-		var cnt := total_cnt if uid == "all" else int(unit_breakdown.get(uid, 0))
+		var cnt := total_cnt if uid == "all" else (eligible_cnt if uid == "eligible" else int(unit_breakdown.get(uid, 0)))
 		ub.text = "%s (%d)" % [str(udef["label"]), cnt]
 		var is_sel := (uid == _personnel_unit_filter)
-		var st := _style_btn_compact_gold if is_sel else _style_btn_compact
+		var st := (_style_btn_compact_emerald if uid == "eligible" else _style_btn_compact_gold) if is_sel else _style_btn_compact
 		ub.add_theme_stylebox_override("normal", st)
 		ub.add_theme_stylebox_override("hover", st)
 		ub.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_sel else Color(0.90, 0.96, 1.0))
@@ -5940,8 +6442,8 @@ func _refresh_personnel_tab() -> void:
 	var eligible_n := int(summary.get("eligible_count", 0))
 	var breakdown: Dictionary = summary.get("unit_breakdown", {}) as Dictionary if summary.get("unit_breakdown") is Dictionary else {}
 
-	if _btn_cmd_mode_personnel != null:
-		_btn_cmd_mode_personnel.text = "Quân Lực" if _is_ultra_compact else ("Quân Lực (%d)" % (total_n if total_n > 0 else 48))
+	if _btn_isl_mode_personnel != null:
+		_btn_isl_mode_personnel.text = "Quân Lực" if _is_ultra_compact else ("Quân Lực (%d)" % (total_n if total_n > 0 else 48))
 	if _personnel_kpi_lbls.has("total"):
 		(_personnel_kpi_lbls["total"] as Label).text = str(total_n)
 	if _personnel_kpi_lbls.has("officers"):
@@ -5955,7 +6457,7 @@ func _refresh_personnel_tab() -> void:
 		el_lbl.text = str(eligible_n)
 		el_lbl.add_theme_color_override("font_color", Color(0.54, 1.0, 0.62) if eligible_n > 0 else Color(0.76, 0.88, 0.96))
 
-	_sync_personnel_unit_buttons(breakdown, total_n)
+	_sync_personnel_unit_buttons(breakdown, total_n, eligible_n)
 
 	for c in _personnel_list_vb.get_children():
 		_personnel_list_vb.remove_child(c)
@@ -5963,9 +6465,15 @@ func _refresh_personnel_tab() -> void:
 
 	var roster: Array = []
 	if IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_roster"):
-		var rv: Variant = IslandCommandManager.call("get_personnel_roster", _personnel_unit_filter)
+		var query_filter := "all" if _personnel_unit_filter == "eligible" else _personnel_unit_filter
+		var rv: Variant = IslandCommandManager.call("get_personnel_roster", query_filter)
 		if rv is Array:
-			roster = rv as Array
+			if _personnel_unit_filter == "eligible":
+				for item_v in (rv as Array):
+					if item_v is Dictionary and bool((item_v as Dictionary).get("eligible", false)):
+						roster.append(item_v)
+			else:
+				roster = rv as Array
 
 	var assignable_posts: Array = []
 	if IslandCommandManager != null and IslandCommandManager.has_method("get_assignable_posts"):
@@ -6096,12 +6604,12 @@ func _refresh_personnel_tab() -> void:
 
 			var b_promo: Button
 			if has_pending:
-				b_promo = _make_btn("Chờ Ký -> Tab Phê Duyệt", Vector2(158, 38), _style_btn_compact_active, Color(1.0, 0.95, 0.66), "promotion", Color(1.0, 0.88, 0.36))
+				b_promo = _make_btn("Chờ Ký -> Phê Duyệt", Vector2(158, 38), _style_btn_compact_active, Color(1.0, 0.95, 0.66), "promotion", Color(1.0, 0.88, 0.36))
 				b_promo.add_theme_font_size_override("font_size", 11)
 				b_promo.pressed.connect(func() -> void:
 					_approval_filter = "personnel"
 					_sync_approval_filter_buttons()
-					select_tab(TAB_APPROVALS)
+					open_approvals_tab()
 				)
 			elif at_max:
 				b_promo = _make_btn("Đạt Cấp Bậc Trần", Vector2(138, 38), _style_chip_off, Color(0.68, 0.78, 0.86), "rank_star", Color(0.62, 0.72, 0.80))
@@ -6219,37 +6727,6 @@ func _refresh_personnel_tab() -> void:
 	TouchScrollGuard.refresh_children(_personnel_sc)
 
 
-func _set_cmd_tab_single_column(single_col: bool) -> void:
-	if _cmd_left_vb == null or _cmd_right_vb == null or _cmd_single_vb == null:
-		return
-	if _cmd_is_single_col == single_col:
-		return
-	_cmd_is_single_col = single_col
-	if single_col:
-		_detach_scroll_guard(_cmd_left_sc)
-		_detach_scroll_guard(_cmd_right_sc)
-		if _cmd_left_vb.get_parent() != _cmd_single_vb:
-			_cmd_left_vb.reparent(_cmd_single_vb, false)
-		if _cmd_right_vb.get_parent() != _cmd_single_vb:
-			_cmd_right_vb.reparent(_cmd_single_vb, false)
-		_cmd_single_sc.visible = true
-		_tab_cmd_hb.visible = false
-		TouchScrollGuard.install(_cmd_single_sc)
-		TouchScrollGuard.refresh_children(_cmd_single_sc)
-	else:
-		_detach_scroll_guard(_cmd_single_sc)
-		if _cmd_left_vb.get_parent() != _cmd_left_sc:
-			_cmd_left_vb.reparent(_cmd_left_sc, false)
-		if _cmd_right_vb.get_parent() != _cmd_right_sc:
-			_cmd_right_vb.reparent(_cmd_right_sc, false)
-		_cmd_single_sc.visible = false
-		_tab_cmd_hb.visible = true
-		TouchScrollGuard.install(_cmd_left_sc)
-		TouchScrollGuard.refresh_children(_cmd_left_sc)
-		TouchScrollGuard.install(_cmd_right_sc)
-		TouchScrollGuard.refresh_children(_cmd_right_sc)
-
-
 func _wrap_icon_label(hb: HBoxContainer) -> HBoxContainer:
 	if hb != null:
 		hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6302,7 +6779,7 @@ func _build_fleet_command_card(parent: VBoxContainer) -> void:
 
 	for fd in FLEET_FORMATION_DEFS:
 		var fid := str(fd["id"])
-		var b := _make_btn(str(fd["label"]), Vector2(0, 44), _style_btn_compact, Color(0.95, 0.99, 1.0))
+		var b := _make_btn(str(fd["label"]), Vector2(0, 42), _style_btn_compact, Color(0.95, 0.99, 1.0))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.add_theme_font_size_override("font_size", 12)
@@ -6310,7 +6787,7 @@ func _build_fleet_command_card(parent: VBoxContainer) -> void:
 			var fcm := _get_fleet_command_manager()
 			if fcm != null and fcm.has_method("command_formation"):
 				fcm.call("command_formation", fid, Vector2.INF)
-			_refresh_command_tab()
+			_refresh_navy_fleet_tab()
 			if _map_canvas != null:
 				_map_canvas.queue_redraw()
 		)
@@ -6328,7 +6805,7 @@ func _build_fleet_command_card(parent: VBoxContainer) -> void:
 
 	for rd in FLEET_ROE_DEFS:
 		var rid := str(rd["id"])
-		var b := _make_btn(str(rd["label"]), Vector2(0, 44), _style_btn_compact, Color(0.95, 0.99, 1.0))
+		var b := _make_btn(str(rd["label"]), Vector2(0, 42), _style_btn_compact, Color(0.95, 0.99, 1.0))
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.add_theme_font_size_override("font_size", 12)
@@ -6336,7 +6813,7 @@ func _build_fleet_command_card(parent: VBoxContainer) -> void:
 			var fcm := _get_fleet_command_manager()
 			if fcm != null and fcm.has_method("set_roe"):
 				fcm.call("set_roe", rid)
-			_refresh_command_tab()
+			_refresh_navy_fleet_tab()
 		)
 		roe_grid.add_child(b)
 		_fc_roe_btns[rid] = b
@@ -6360,98 +6837,29 @@ func _build_fleet_command_card(parent: VBoxContainer) -> void:
 			var fcm := _get_fleet_command_manager()
 			if fcm != null and fcm.has_method("set_kilo_target_depth"):
 				fcm.call("set_kilo_target_depth", dm)
-			_refresh_command_tab()
+			_refresh_navy_fleet_tab()
 		)
 		depth_grid.add_child(b)
 		_fc_depth_btns[int(round(dm))] = b
 		_fc_compact_btns.append(b)
 
-	# 4. Naval Aviation & Fleet Recall (3-col Grid)
-	vb.add_child(_make_fc_sublabel("Không Quân / Thu Hồi Biên Đội:"))
-	var air_grid := GridContainer.new()
-	air_grid.columns = 3
-	air_grid.add_theme_constant_override("h_separation", 5)
-	air_grid.add_theme_constant_override("v_separation", 5)
-	vb.add_child(air_grid)
-
-	_btn_fc_ka27 = _make_btn("Ka-27PL", Vector2(0, 44), _style_btn_compact, Color(0.95, 0.99, 1.0), "helicopter", Color(0.46, 0.98, 0.90))
-	_btn_fc_ka27.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_fc_ka27.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_btn_fc_ka27.add_theme_font_size_override("font_size", 12)
-	UIIcons.apply_button_icon(_btn_fc_ka27, "helicopter", 14, Color(0.46, 0.98, 0.90))
-	_btn_fc_ka27.add_theme_constant_override("h_separation", 4)
-	_btn_fc_ka27.pressed.connect(func() -> void:
-		var fcm := _get_fleet_command_manager()
-		if fcm != null and fcm.has_method("command_launch_or_recall_heli"):
-			fcm.call("command_launch_or_recall_heli", "ka27pl")
-		else:
-			IslandCommandManager.issue_fleet_order("hq179", "ka27_toggle")
-		_refresh_command_tab()
-	)
-	air_grid.add_child(_btn_fc_ka27)
-	_fc_compact_btns.append(_btn_fc_ka27)
-
-	_btn_fc_sar01 = _make_btn("SAR-01", Vector2(0, 44), _style_btn_compact, Color(0.95, 0.99, 1.0), "helicopter", Color(1.0, 0.88, 0.42))
-	_btn_fc_sar01.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_fc_sar01.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_btn_fc_sar01.add_theme_font_size_override("font_size", 12)
-	UIIcons.apply_button_icon(_btn_fc_sar01, "helicopter", 14, Color(1.0, 0.88, 0.42))
-	_btn_fc_sar01.add_theme_constant_override("h_separation", 4)
-	_btn_fc_sar01.pressed.connect(func() -> void:
-		var fcm := _get_fleet_command_manager()
-		if fcm != null and fcm.has_method("command_launch_or_recall_heli"):
-			fcm.call("command_launch_or_recall_heli", "sar01")
-		else:
-			IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_toggle")
-		_refresh_command_tab()
-	)
-	air_grid.add_child(_btn_fc_sar01)
-	_fc_compact_btns.append(_btn_fc_sar01)
-
+	# 4. Fleet-Wide Recall (no duplicate Ka-27PL, SAR-01, or Bridge buttons — those live on each vessel card!)
 	_btn_fc_rth = _make_btn("Biên Đội Về Cảng", Vector2(0, 44), _style_btn_compact_danger, Color(1.0, 0.94, 0.92), "anchor", Color(1.0, 0.72, 0.62))
 	_btn_fc_rth.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_fc_rth.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_btn_fc_rth.add_theme_font_size_override("font_size", 12)
-	UIIcons.apply_button_icon(_btn_fc_rth, "anchor", 14, Color(1.0, 0.72, 0.62))
-	_btn_fc_rth.add_theme_constant_override("h_separation", 4)
+	_btn_fc_rth.add_theme_font_size_override("font_size", 13)
+	UIIcons.apply_button_icon(_btn_fc_rth, "anchor", 15, Color(1.0, 0.72, 0.62))
+	_btn_fc_rth.add_theme_constant_override("h_separation", 5)
 	_btn_fc_rth.pressed.connect(func() -> void:
 		var fcm := _get_fleet_command_manager()
 		if fcm != null and fcm.has_method("command_fleet_return_to_harbor"):
 			fcm.call("command_fleet_return_to_harbor")
-		_refresh_command_tab()
+		_refresh_navy_fleet_tab()
 		if _map_canvas != null:
 			_map_canvas.queue_redraw()
 	)
-	air_grid.add_child(_btn_fc_rth)
+	vb.add_child(_btn_fc_rth)
 	_fc_compact_btns.append(_btn_fc_rth)
-
-	# 5. Quick-Board Bridge Row ("Lên Cầu Lái Ngay")
-	vb.add_child(_make_fc_sublabel("Lên Cầu Lái Ngay:", Color(1.0, 0.90, 0.46)))
-	var board_grid := GridContainer.new()
-	board_grid.columns = 3
-	board_grid.add_theme_constant_override("h_separation", 5)
-	board_grid.add_theme_constant_override("v_separation", 5)
-	vb.add_child(board_grid)
-
-	for bd in [
-		["HQ-179", "hq179", "ship", _style_btn_compact_gold, Color(1.0, 0.94, 0.56), Color(1.0, 0.86, 0.28)],
-		["CSB 8002", "csb8002", "csb", _style_btn_compact_cyan, Color(0.92, 0.99, 1.0), Color(0.28, 0.90, 1.0)],
-		["Kilo 636", "kilo636", "submarine", _style_btn_compact_emerald, Color(0.92, 1.0, 0.96), Color(0.26, 0.98, 0.72)],
-	]:
-		var sid := str(bd[1])
-		var bb := _make_btn(str(bd[0]), Vector2(0, 44), bd[3], bd[4] as Color, str(bd[2]), bd[5] as Color)
-		bb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		bb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		bb.add_theme_font_size_override("font_size", 12)
-		UIIcons.apply_button_icon(bb, str(bd[2]), 14, bd[5] as Color)
-		bb.add_theme_constant_override("h_separation", 4)
-		bb.pressed.connect(func() -> void:
-			close_tablet()
-			board_ship_bridge_requested.emit(sid)
-		)
-		board_grid.add_child(bb)
-		_fc_board_btns.append(bb)
-		_fc_compact_btns.append(bb)
 
 
 func _build_hq179_fleet_card(parent: VBoxContainer) -> void:
@@ -6470,9 +6878,9 @@ func _build_hq179_fleet_card(parent: VBoxContainer) -> void:
 
 	_lbl_hq179_status = Label.new()
 	_lbl_hq179_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_hq179_status.add_theme_font_size_override("font_size", 13)
+	_lbl_hq179_status.add_theme_font_size_override("font_size", 12)
 	_lbl_hq179_status.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
-	_lbl_hq179_status.text = "Trạng thái: Neo Cầu Cảng HQ-179 · HDG 180° · 0.0 kt | Ka-27PL: Trong Hầm"
+	_lbl_hq179_status.text = "Trạng thái: Neo Cầu Cảng HQ-179 · HDG 180° · 0.0 km/h | Ka-27PL: Trong Hầm"
 	vb.add_child(_lbl_hq179_status)
 
 	var flow := HFlowContainer.new()
@@ -6480,41 +6888,58 @@ func _build_hq179_fleet_card(parent: VBoxContainer) -> void:
 	flow.add_theme_constant_override("v_separation", 6)
 	vb.add_child(flow)
 
+	var b_bridge := _make_btn("Lên Cầu Lái", Vector2(128, 42), _style_btn_compact_gold, Color(1.0, 0.95, 0.62), "helm", Color(1.0, 0.88, 0.36))
+	b_bridge.name = "BtnHQ179Bridge"
+	b_bridge.add_theme_font_size_override("font_size", 12)
+	b_bridge.pressed.connect(func() -> void:
+		close_tablet()
+		board_ship_bridge_requested.emit("hq179")
+	)
+	flow.add_child(b_bridge)
+
 	for a in [
-		["Tuần Tra Biển Đông", "hq179", "patrol", _style_btn_gold, "compass"],
-		["Về Cầu Cảng HQ-179", "hq179", "return", _style_btn, "anchor"],
+		["Tuần Tra Biển Đông", "hq179", "patrol", _style_btn_compact_active, "compass"],
+		["Về Cầu Cảng HQ-179", "hq179", "return", _style_btn_compact, "anchor"],
 	]:
 		var uid: String = str(a[1])
 		var mid: String = str(a[2])
-		var b := _make_btn(str(a[0]), Vector2(146, 44), a[3], Color(0.96, 0.99, 1.0), str(a[4]), Color(1.0, 0.88, 0.46))
+		var b := _make_btn(str(a[0]), Vector2(140, 42), a[3], Color(0.96, 0.99, 1.0), str(a[4]), Color(1.0, 0.88, 0.46))
+		b.add_theme_font_size_override("font_size", 12)
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.pressed.connect(func() -> void:
 			IslandCommandManager.issue_fleet_order(uid, mid)
-			_refresh_command_tab()
+			_refresh_navy_fleet_tab()
 		)
 		flow.add_child(b)
 
-	_btn_hq179_ka27_toggle = _make_btn("Ka-27PL Săn Ngầm", Vector2(168, 44), _style_btn, Color(0.95, 0.99, 1.0), "helicopter", Color(0.46, 0.98, 0.90))
+	_btn_hq179_ka27_toggle = _make_btn("Ka-27PL Săn Ngầm", Vector2(158, 42), _style_btn_compact, Color(0.95, 0.99, 1.0), "helicopter", Color(0.46, 0.98, 0.90))
 	_btn_hq179_ka27_toggle.name = "BtnHQ179Ka27Toggle"
+	_btn_hq179_ka27_toggle.add_theme_font_size_override("font_size", 12)
 	_btn_hq179_ka27_toggle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_btn_hq179_ka27_toggle.pressed.connect(func() -> void:
-		IslandCommandManager.issue_fleet_order("hq179", "ka27_toggle")
-		_refresh_command_tab()
+		var fcm := _get_fleet_command_manager()
+		if fcm != null and fcm.has_method("command_launch_or_recall_heli"):
+			fcm.call("command_launch_or_recall_heli", "ka27pl")
+		else:
+			IslandCommandManager.issue_fleet_order("hq179", "ka27_toggle")
+		_refresh_navy_fleet_tab()
 	)
 	flow.add_child(_btn_hq179_ka27_toggle)
 
-	_btn_hq179_boat_toggle = _make_btn("Hạ/Thu Xuồng HQ-179-01", Vector2(182, 44), _style_btn, Color(0.95, 0.99, 1.0), "boat", Color(0.56, 0.94, 1.0))
+	_btn_hq179_boat_toggle = _make_btn("Hạ/Thu Xuồng HQ-179-01", Vector2(174, 42), _style_btn_compact, Color(0.95, 0.99, 1.0), "boat", Color(0.56, 0.94, 1.0))
 	_btn_hq179_boat_toggle.name = "BtnHQ179BoatToggle"
+	_btn_hq179_boat_toggle.add_theme_font_size_override("font_size", 12)
 	_btn_hq179_boat_toggle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_btn_hq179_boat_toggle.pressed.connect(func() -> void:
 		IslandCommandManager.issue_fleet_order("hq179", "boat_toggle")
-		_refresh_command_tab()
+		_refresh_navy_fleet_tab()
 	)
 	flow.add_child(_btn_hq179_boat_toggle)
 
 
 func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
 	var card := PanelContainer.new()
+	card.name = "CardCSB8002"
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel", _style_card)
 	parent.add_child(card)
@@ -6523,14 +6948,14 @@ func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
 	vb.add_theme_constant_override("separation", 6)
 	card.add_child(vb)
 
-	var lbl := _wrap_icon_label(UIIcons.make_icon_label("csb", "Tàu CSB 8002 · DN-2000", 13, Color(1.0, 0.78, 0.42), Color(1.0, 0.72, 0.34), 17))
+	var lbl := _wrap_icon_label(UIIcons.make_icon_label("csb", "Tàu CSB 8002 · DN-2000", 13, Color(0.42, 0.92, 1.0), Color(0.28, 0.90, 1.0), 17))
 	vb.add_child(lbl)
 
 	_lbl_csb8002_status = Label.new()
 	_lbl_csb8002_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_csb8002_status.add_theme_font_size_override("font_size", 13)
+	_lbl_csb8002_status.add_theme_font_size_override("font_size", 12)
 	_lbl_csb8002_status.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
-	_lbl_csb8002_status.text = "Trạng thái: Neo Cầu Cảng 3 · HDG 180° · 0.0 kt | SAR: Đậu Sàn Đáp"
+	_lbl_csb8002_status.text = "Trạng thái: Neo Cầu Cảng 3 · HDG 180° · 0.0 km/h | SAR: Đậu Sàn Đáp"
 	vb.add_child(_lbl_csb8002_status)
 
 	var flow := HFlowContainer.new()
@@ -6538,23 +6963,97 @@ func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
 	flow.add_theme_constant_override("v_separation", 6)
 	vb.add_child(flow)
 
+	var b_bridge := _make_btn("Lên Cầu Lái", Vector2(128, 42), _style_btn_compact_cyan, Color(0.92, 0.99, 1.0), "helm", Color(0.32, 0.92, 1.0))
+	b_bridge.name = "BtnCSB8002Bridge"
+	b_bridge.add_theme_font_size_override("font_size", 12)
+	b_bridge.pressed.connect(func() -> void:
+		close_tablet()
+		board_ship_bridge_requested.emit("csb8002")
+	)
+	flow.add_child(b_bridge)
+
 	for a in [
-		["Tuần Tra Trường Sa", "csb8002", "patrol", _style_btn, "compass"],
-		["Ra DK1/15", "csb8002", "dk1", _style_btn, "dk1"],
-		["Cứu Hộ Ngoài Khơi", "csb8002", "rescue", _style_btn_gold, "sos"],
-		["Về Cầu Cảng 3", "csb8002", "return", _style_btn, "anchor"],
+		["Tuần Tra Trường Sa", "csb8002", "patrol", _style_btn_compact, "compass"],
+		["Ra DK1/15", "csb8002", "dk1", _style_btn_compact, "dk1"],
+		["Cứu Hộ Ngoài Khơi", "csb8002", "rescue", _style_btn_compact_gold, "sos"],
+		["Về Cầu Cảng 3", "csb8002", "return", _style_btn_compact, "anchor"],
 	]:
 		var uid: String = str(a[1])
 		var mid: String = str(a[2])
-		var b := _make_btn(str(a[0]), Vector2(128, 44), a[3], Color(0.95, 0.99, 1.0), str(a[4]), Color(0.75, 0.95, 1.0))
+		var b := _make_btn(str(a[0]), Vector2(126, 42), a[3], Color(0.95, 0.99, 1.0), str(a[4]), Color(0.75, 0.95, 1.0))
+		b.add_theme_font_size_override("font_size", 12)
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
+		b.pressed.connect(func() -> void:
+			IslandCommandManager.issue_fleet_order(uid, mid)
+			_refresh_navy_fleet_tab()
+		)
 		flow.add_child(b)
 
-	_btn_csb_heli_toggle = _make_btn("Trực Thăng SAR Tuần Tra/Về Tàu", Vector2(204, 44), _style_btn, Color(0.95, 0.99, 1.0), "helicopter", Color(1.0, 0.86, 0.42))
+	_btn_csb_heli_toggle = _make_btn("SAR-01 Tuần Tra / Về Tàu", Vector2(184, 42), _style_btn_compact, Color(0.95, 0.99, 1.0), "helicopter", Color(1.0, 0.86, 0.42))
+	_btn_csb_heli_toggle.name = "BtnCSBHeliToggle"
+	_btn_csb_heli_toggle.add_theme_font_size_override("font_size", 12)
 	_btn_csb_heli_toggle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_btn_csb_heli_toggle.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_toggle"))
+	_btn_csb_heli_toggle.pressed.connect(func() -> void:
+		var fcm := _get_fleet_command_manager()
+		if fcm != null and fcm.has_method("command_launch_or_recall_heli"):
+			fcm.call("command_launch_or_recall_heli", "sar01")
+		else:
+			IslandCommandManager.issue_fleet_order("csb8002", "csb_heli_toggle")
+		_refresh_navy_fleet_tab()
+	)
 	flow.add_child(_btn_csb_heli_toggle)
+
+
+func _build_kilo636_fleet_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardKilo636"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var lbl := _wrap_icon_label(UIIcons.make_icon_label("submarine", "Tàu Ngầm Kilo 636 HQ-182 Hà Nội", 13, Color(0.32, 0.98, 0.74), Color(0.26, 0.98, 0.72), 17))
+	vb.add_child(lbl)
+
+	_lbl_kilo636_status = Label.new()
+	_lbl_kilo636_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_kilo636_status.add_theme_font_size_override("font_size", 12)
+	_lbl_kilo636_status.add_theme_color_override("font_color", Color(0.76, 0.96, 0.90))
+	_lbl_kilo636_status.text = "Trạng thái: Neo Cầu Cảng 1 · HDG 270° · 0.0 km/h · Lặn 0 m"
+	vb.add_child(_lbl_kilo636_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	var b_board := _make_btn("Chỉ Huy Trực Tiếp Kilo 636", Vector2(182, 42), _style_btn_compact_emerald, Color(0.94, 1.0, 0.96), "helm", Color(0.32, 0.98, 0.74))
+	b_board.name = "BtnKilo636DirectBoard"
+	b_board.add_theme_font_size_override("font_size", 12)
+	b_board.pressed.connect(func() -> void:
+		close_tablet()
+		direct_command_kilo636_requested.emit()
+	)
+	flow.add_child(b_board)
+
+	for a in [
+		["Tuần Tra Tuyến Bắc", "ssn189", "north_patrol", _style_btn_compact, "compass"],
+		["Cứu Hộ Ngoài Khơi", "ssn189", "rescue", _style_btn_compact_gold, "sos"],
+		["Về Neo Cầu Cảng 1", "ssn189", "recall", _style_btn_compact, "anchor"],
+	]:
+		var uid: String = str(a[1])
+		var mid: String = str(a[2])
+		var b := _make_btn(str(a[0]), Vector2(138, 42), a[3], Color(0.95, 0.99, 1.0), str(a[4]), Color(0.56, 0.96, 0.84))
+		b.add_theme_font_size_override("font_size", 12)
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.pressed.connect(func() -> void:
+			IslandCommandManager.issue_fleet_order(uid, mid)
+			_refresh_navy_fleet_tab()
+		)
+		flow.add_child(b)
 
 
 func _build_c295m_fleet_card(parent: VBoxContainer) -> void:
@@ -6573,7 +7072,7 @@ func _build_c295m_fleet_card(parent: VBoxContainer) -> void:
 
 	_lbl_c295m_status = Label.new()
 	_lbl_c295m_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_c295m_status.add_theme_font_size_override("font_size", 13)
+	_lbl_c295m_status.add_theme_font_size_override("font_size", 12)
 	_lbl_c295m_status.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
 	_lbl_c295m_status.text = "Trạng thái: Đậu Sân Đỗ S1"
 	vb.add_child(_lbl_c295m_status)
@@ -6583,26 +7082,29 @@ func _build_c295m_fleet_card(parent: VBoxContainer) -> void:
 	flow.add_theme_constant_override("v_separation", 6)
 	vb.add_child(flow)
 
-	var btn_supply := _make_btn("Bay Tiếp Tế", Vector2(134, 48), _style_btn, Color(0.95, 0.99, 1.0), "plane", Color(0.62, 0.95, 1.0))
+	var btn_supply := _make_btn("Bay Tiếp Tế", Vector2(130, 42), _style_btn_compact, Color(0.95, 0.99, 1.0), "plane", Color(0.62, 0.95, 1.0))
 	btn_supply.name = "BtnC295MSupply"
+	btn_supply.add_theme_font_size_override("font_size", 12)
 	btn_supply.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	btn_supply.pressed.connect(func() -> void:
 		IslandCommandManager.issue_fleet_order("c295m", "supply_flight")
-		_refresh_command_tab()
+		_refresh_air_squadron_tab()
 	)
 	flow.add_child(btn_supply)
 
-	var btn_medevac := _make_btn("Cấp Cứu MEDEVAC", Vector2(170, 48), _style_btn_gold, Color(1.0, 0.96, 0.76), "sos", Color(1.0, 0.72, 0.48))
+	var btn_medevac := _make_btn("Cấp Cứu MEDEVAC", Vector2(162, 42), _style_btn_compact_gold, Color(1.0, 0.96, 0.76), "sos", Color(1.0, 0.72, 0.48))
 	btn_medevac.name = "BtnC295MMedevac"
+	btn_medevac.add_theme_font_size_override("font_size", 12)
 	btn_medevac.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	btn_medevac.pressed.connect(func() -> void:
 		IslandCommandManager.issue_fleet_order("c295m", "medevac_flight")
-		_refresh_command_tab()
+		_refresh_air_squadron_tab()
 	)
 	flow.add_child(btn_medevac)
 
-	var btn_cam := _make_btn("Xem Camera", Vector2(138, 48), _style_btn_active, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
+	var btn_cam := _make_btn("Xem Camera 360°", Vector2(150, 42), _style_btn_compact_cyan, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
 	btn_cam.name = "BtnC295MCamera"
+	btn_cam.add_theme_font_size_override("font_size", 12)
 	btn_cam.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	btn_cam.pressed.connect(func() -> void:
 		close_tablet()
@@ -6627,7 +7129,7 @@ func _build_c295_aewc_fleet_card(parent: VBoxContainer) -> void:
 
 	_lbl_c295_aewc_status = Label.new()
 	_lbl_c295_aewc_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_lbl_c295_aewc_status.add_theme_font_size_override("font_size", 13)
+	_lbl_c295_aewc_status.add_theme_font_size_override("font_size", 12)
 	_lbl_c295_aewc_status.add_theme_color_override("font_color", Color(0.76, 0.96, 0.90))
 	_lbl_c295_aewc_status.text = "Trạng thái: Trực Chiến Sân Đỗ S2 | LINK-T: CHỜ CẤT CÁNH"
 	vb.add_child(_lbl_c295_aewc_status)
@@ -6637,32 +7139,184 @@ func _build_c295_aewc_fleet_card(parent: VBoxContainer) -> void:
 	flow.add_theme_constant_override("v_separation", 6)
 	vb.add_child(flow)
 
-	_btn_c295_aewc_scramble = _make_btn("Cất Cánh Cảnh Giới", Vector2(174, 48), _style_btn_gold, Color(1.0, 0.96, 0.76), "radar", Color(0.42, 0.98, 0.82))
+	_btn_c295_aewc_scramble = _make_btn("Cất Cánh Cảnh Giới", Vector2(166, 42), _style_btn_compact_gold, Color(1.0, 0.96, 0.76), "radar", Color(0.42, 0.98, 0.82))
 	_btn_c295_aewc_scramble.name = "BtnC295AewcScramble"
+	_btn_c295_aewc_scramble.add_theme_font_size_override("font_size", 12)
 	_btn_c295_aewc_scramble.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_btn_c295_aewc_scramble.pressed.connect(func() -> void:
 		IslandCommandManager.issue_fleet_order("c295_aewc", "scramble")
-		_refresh_command_tab()
+		_refresh_air_squadron_tab()
 	)
 	flow.add_child(_btn_c295_aewc_scramble)
 
-	_btn_c295_aewc_recall = _make_btn("Thu Hồi Sân Đỗ", Vector2(150, 48), _style_btn, Color(0.95, 0.99, 1.0), "land", Color(0.76, 0.94, 1.0))
+	_btn_c295_aewc_recall = _make_btn("Thu Hồi Sân Đỗ", Vector2(142, 42), _style_btn_compact, Color(0.95, 0.99, 1.0), "land", Color(0.76, 0.94, 1.0))
 	_btn_c295_aewc_recall.name = "BtnC295AewcRecall"
+	_btn_c295_aewc_recall.add_theme_font_size_override("font_size", 12)
 	_btn_c295_aewc_recall.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_btn_c295_aewc_recall.pressed.connect(func() -> void:
 		IslandCommandManager.issue_fleet_order("c295_aewc", "recall")
-		_refresh_command_tab()
+		_refresh_air_squadron_tab()
 	)
 	flow.add_child(_btn_c295_aewc_recall)
 
-	var btn_cam := _make_btn("Xem Camera", Vector2(138, 48), _style_btn_active, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
+	var btn_cam := _make_btn("Xem Camera 360°", Vector2(150, 42), _style_btn_compact_cyan, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
 	btn_cam.name = "BtnC295AewcCamera"
+	btn_cam.add_theme_font_size_override("font_size", 12)
 	btn_cam.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	btn_cam.pressed.connect(func() -> void:
 		close_tablet()
 		aircraft_observer_requested.emit("c295_aewc")
 	)
 	flow.add_child(btn_cam)
+
+
+func _build_casa212_fleet_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardCasa212"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("plane", "Tuần Thám Biển CASA-212 (8981)", 13, Color(0.68, 0.92, 1.0), Color(0.64, 0.92, 1.0), 17)))
+
+	_lbl_casa212_status = Label.new()
+	_lbl_casa212_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_casa212_status.add_theme_font_size_override("font_size", 12)
+	_lbl_casa212_status.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
+	_lbl_casa212_status.text = "Trạng thái: Đậu sân đỗ"
+	vb.add_child(_lbl_casa212_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	var btn_recon := _make_btn("CASA-212 Trinh Sát Biển", Vector2(180, 42), _style_btn_compact, Color(0.95, 0.99, 1.0), "plane", Color(0.68, 0.94, 1.0))
+	btn_recon.name = "BtnCasa212Recon"
+	btn_recon.add_theme_font_size_override("font_size", 12)
+	btn_recon.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("casa212", "recon_sortie")
+		_refresh_air_squadron_tab()
+	)
+	flow.add_child(btn_recon)
+
+	var btn_cam := _make_btn("Xem Camera 360°", Vector2(150, 42), _style_btn_compact_cyan, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
+	btn_cam.name = "BtnCasa212Camera"
+	btn_cam.add_theme_font_size_override("font_size", 12)
+	btn_cam.pressed.connect(func() -> void:
+		close_tablet()
+		aircraft_observer_requested.emit("casa212")
+	)
+	flow.add_child(btn_cam)
+
+
+func _build_vn8618_fleet_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardVN8618Consolidated"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("helicopter", "Trực Thăng VN-8618 (Tiếp Tế DK1/15 & Thay Ca Giàn Khoan)", 13, Color(0.42, 0.96, 1.0), Color(0.36, 0.96, 1.0), 17)))
+
+	_lbl_vn8618_status = Label.new()
+	_lbl_vn8618_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_vn8618_status.add_theme_font_size_override("font_size", 12)
+	_lbl_vn8618_status.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
+	_lbl_vn8618_status.text = "Trạng thái: Đậu Sân Đỗ H2 · Đã giao DK1: 0 chuyến"
+	vb.add_child(_lbl_vn8618_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	_btn_dk1_heli_sortie = _make_btn("Bay Tiếp Tế DK1/15", Vector2(168, 42), _style_btn_compact_gold, Color(1.0, 0.96, 0.72), "dk1", Color(1.0, 0.88, 0.40))
+	_btn_dk1_heli_sortie.name = "BtnDK1ResupplySortie"
+	_btn_dk1_heli_sortie.add_theme_font_size_override("font_size", 12)
+	_btn_dk1_heli_sortie.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("dk1_heli", "supply_sortie")
+		_show_air_feedback("[VN-8618] Đã lệnh trực thăng cất cánh tiếp tế Nhà Giàn DK1/15.", false)
+		_refresh_air_squadron_tab()
+	)
+	flow.add_child(_btn_dk1_heli_sortie)
+
+	_btn_oil_heli_crew = _make_btn("Thay Ca Giàn Đại Hùng", Vector2(178, 42), _style_btn_compact, Color(0.95, 0.99, 1.0), "oil_rig", Color(1.0, 0.74, 0.30))
+	_btn_oil_heli_crew.name = "BtnVN8618OilRigCrew"
+	_btn_oil_heli_crew.add_theme_font_size_override("font_size", 12)
+	_btn_oil_heli_crew.pressed.connect(func() -> void:
+		var oil_mgr := get_node_or_null("/root/OilGasManager")
+		var dispatched := false
+		if oil_mgr != null and oil_mgr.has_method("request_crew_heli_sortie"):
+			dispatched = bool(oil_mgr.call("request_crew_heli_sortie", "crew_change"))
+		if dispatched:
+			_show_air_feedback("[VN-8618] Đã lệnh trực thăng bay thay ca kỹ sư Giàn ĐẠI HÙNG-TS.", false)
+		else:
+			_show_air_feedback("[VN-8618] VN-8618 đang bận bay hoặc thời tiết bão không cho cất cánh!", true)
+		_refresh_air_squadron_tab()
+	)
+	flow.add_child(_btn_oil_heli_crew)
+
+	var btn_cam := _make_btn("Xem Camera VN-8618", Vector2(166, 42), _style_btn_compact_cyan, Color(0.95, 0.99, 1.0), "eye", Color(0.44, 0.98, 0.88))
+	btn_cam.name = "BtnVN8618Camera"
+	btn_cam.add_theme_font_size_override("font_size", 12)
+	btn_cam.pressed.connect(func() -> void:
+		close_tablet()
+		aircraft_observer_requested.emit("vn8618")
+	)
+	flow.add_child(btn_cam)
+
+
+func _build_ec225_flycam_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardEC225Flycam"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("helicopter", "Trực Thăng EC-225 Thủ Trưởng & Flycam Cá Nhân", 13, Color(1.0, 0.88, 0.42), Color(0.98, 0.78, 0.34), 17)))
+
+	_lbl_ec225_status = Label.new()
+	_lbl_ec225_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_ec225_status.add_theme_font_size_override("font_size", 12)
+	_lbl_ec225_status.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+	_lbl_ec225_status.text = "Trạng thái EC-225: Sẵn sàng Sân Đỗ H"
+	vb.add_child(_lbl_ec225_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	var btn_ec := _make_btn("Chuẩn Bị EC-225 Đón Thủ Trưởng", Vector2(218, 42), _style_btn_compact_gold, Color(1.0, 0.96, 0.72), "helicopter", Color(1.0, 0.86, 0.36))
+	btn_ec.name = "BtnEC225Standby"
+	btn_ec.add_theme_font_size_override("font_size", 12)
+	btn_ec.pressed.connect(func() -> void:
+		IslandCommandManager.issue_fleet_order("ec225", "standby_commander")
+		_refresh_air_squadron_tab()
+	)
+	flow.add_child(btn_ec)
+
+	var btn_fly := _make_btn("Tung Flycam Cá Nhân (F6)", Vector2(188, 42), _style_btn_compact_active, Color(0.95, 0.99, 1.0), "drone", Color(0.36, 0.98, 0.88))
+	btn_fly.name = "BtnTabletFlycam"
+	btn_fly.add_theme_font_size_override("font_size", 12)
+	btn_fly.pressed.connect(func() -> void:
+		close_tablet()
+		flycam_requested.emit()
+	)
+	flow.add_child(btn_fly)
 
 
 func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, actions: Array) -> void:
@@ -6689,44 +7343,13 @@ func _add_fleet_card(parent: VBoxContainer, icon_id: String, title: String, acti
 		var uid: String = str(a[1])
 		var mid: String = str(a[2])
 		var ico: String = str(a[3]) if a.size() > 3 else ""
-		var is_direct_kilo := (uid == "ssn189" and mid == "direct_pilot")
-		var is_flycam := (uid == "flycam" and mid == "deploy")
-		var is_dk1_heli := (uid == "dk1_heli" and mid == "supply_sortie")
-		var is_casa_cam := (uid == "casa212" and mid == "observer_cam")
-		var b_style := _style_btn_gold if (is_direct_kilo or is_dk1_heli) else (_style_btn_active if (is_flycam or is_casa_cam) else null)
-		var b_col := Color(1.0, 0.96, 0.72) if (is_direct_kilo or is_dk1_heli) else Color(0.95, 0.99, 1.0)
-		var b_tint := Color(1.0, 0.90, 0.44) if is_direct_kilo else (Color(0.42, 0.96, 1.0) if is_dk1_heli else (Color(0.44, 0.98, 0.88) if is_casa_cam else (Color(0.36, 0.98, 0.88) if is_flycam else Color(0.68, 0.94, 1.0))))
-		var min_w := 0 if is_single else (204 if is_dk1_heli else (196 if is_flycam else (186 if is_direct_kilo else (132 if is_casa_cam else 118))))
-		var b := _make_btn(str(a[0]), Vector2(min_w, 44), b_style, b_col, ico, b_tint)
+		var min_w := 0 if is_single else 124
+		var b := _make_btn(str(a[0]), Vector2(min_w, 42), _style_btn_compact, Color(0.95, 0.99, 1.0), ico, Color(0.68, 0.94, 1.0))
+		b.add_theme_font_size_override("font_size", 12)
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		if is_single:
 			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if is_direct_kilo:
-			b.pressed.connect(func() -> void:
-				close_tablet()
-				direct_command_kilo636_requested.emit()
-			)
-		elif is_casa_cam:
-			b.name = "BtnCasa212Camera"
-			b.pressed.connect(func() -> void:
-				close_tablet()
-				aircraft_observer_requested.emit("casa212")
-			)
-		elif is_flycam:
-			b.name = "BtnTabletFlycam"
-			b.pressed.connect(func() -> void:
-				close_tablet()
-				flycam_requested.emit()
-			)
-		elif is_dk1_heli:
-			b.name = "BtnDK1ResupplySortie"
-			_btn_dk1_heli_sortie = b
-			b.pressed.connect(func() -> void:
-				IslandCommandManager.issue_fleet_order("dk1_heli", "supply_sortie")
-				_refresh_command_tab()
-			)
-		else:
-			b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
+		b.pressed.connect(func() -> void: IslandCommandManager.issue_fleet_order(uid, mid))
 		container.add_child(b)
 
 
@@ -6852,23 +7475,98 @@ func _build_logistics_warehouse_card(parent: VBoxContainer) -> void:
 	act_flow.add_theme_constant_override("v_separation", 6)
 	vb.add_child(act_flow)
 
-	_btn_log_dispatch = _make_btn("Cấp Lệnh Chạy KamAZ", Vector2(168, 44), _style_btn_gold, Color(1.0, 0.95, 0.62), "truck", Color(1.0, 0.88, 0.38))
+	_btn_log_dispatch = _make_btn("Cấp Lệnh Chạy KamAZ", Vector2(168, 42), _style_btn_gold, Color(1.0, 0.95, 0.62), "truck", Color(1.0, 0.88, 0.38))
 	_btn_log_dispatch.name = "BtnLogisticsDispatchKamAZ"
 	_btn_log_dispatch.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_btn_log_dispatch.pressed.connect(func() -> void:
 		if IslandCommandManager != null and IslandCommandManager.has_method("start_logistics_mission"):
-			IslandCommandManager.start_logistics_mission("")
+			var res: Dictionary = IslandCommandManager.start_logistics_mission("")
+			if _lbl_log_feedback != null and not str(res.get("toast", "")).is_empty():
+				_lbl_log_feedback.text = str(res.get("toast", ""))
+				_lbl_log_feedback.visible = true
 		_refresh_logistics_card()
 		if _map_canvas != null:
 			_map_canvas.queue_redraw()
 	)
 	act_flow.add_child(_btn_log_dispatch)
 
-	_btn_log_pin_gps = _make_btn("Ghim GPS Điểm Hàng", Vector2(156, 44), _style_btn_active, Color(0.95, 0.99, 1.0), "gps", Color(1.0, 0.88, 0.36))
+	_btn_log_pin_gps = _make_btn("Ghim GPS Điểm Hàng", Vector2(156, 42), _style_btn_active, Color(0.95, 0.99, 1.0), "gps", Color(1.0, 0.88, 0.36))
 	_btn_log_pin_gps.name = "BtnLogisticsPinGPS"
 	_btn_log_pin_gps.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_btn_log_pin_gps.pressed.connect(_on_logistics_pin_gps_pressed)
 	act_flow.add_child(_btn_log_pin_gps)
+
+	# Unified 9 KamAZ Routes (6 Island Supply + 3 Oil/Gas Fuel Depot)
+	_log_route_btns.clear()
+
+	var l_isl_r := Label.new()
+	l_isl_r.text = "6 Tuyến Hậu Cần Trên Đảo (Chọn trực tiếp cho KamAZ-65224):"
+	l_isl_r.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_isl_r.add_theme_font_size_override("font_size", 11)
+	l_isl_r.add_theme_color_override("font_color", Color(0.72, 0.90, 0.98))
+	vb.add_child(l_isl_r)
+
+	var isl_routes_flow := HFlowContainer.new()
+	isl_routes_flow.add_theme_constant_override("h_separation", 5)
+	isl_routes_flow.add_theme_constant_override("v_separation", 5)
+	vb.add_child(isl_routes_flow)
+
+	for rdef in KAMAZ_ISLAND_ROUTES:
+		var rid := str(rdef["id"])
+		var rlbl := str(rdef["label"])
+		var rico := str(rdef["icon"])
+		var rtint := rdef["tint"] as Color
+		var br := _make_btn(rlbl, Vector2(0, 38), _style_btn_compact, Color(0.94, 0.98, 1.0), rico, rtint)
+		br.add_theme_font_size_override("font_size", 11)
+		UIIcons.apply_button_icon(br, rico, 14, rtint)
+		br.add_theme_constant_override("h_separation", 4)
+		br.pressed.connect(func() -> void: _dispatch_kamaz_route(rid, rlbl))
+		isl_routes_flow.add_child(br)
+		_log_route_btns[rid] = br
+
+	var l_oil_r := Label.new()
+	l_oil_r.text = "3 Tuyến Nhiên Liệu Trạm Dầu Khí (Jet-A1 / Âu Tàu / Lữ Đoàn 147):"
+	l_oil_r.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_oil_r.add_theme_font_size_override("font_size", 11)
+	l_oil_r.add_theme_color_override("font_color", Color(1.0, 0.84, 0.44))
+	vb.add_child(l_oil_r)
+
+	var oil_routes_flow := HFlowContainer.new()
+	oil_routes_flow.add_theme_constant_override("h_separation", 5)
+	oil_routes_flow.add_theme_constant_override("v_separation", 5)
+	vb.add_child(oil_routes_flow)
+
+	for odef in KAMAZ_OIL_ROUTES:
+		var oid := str(odef["id"])
+		var olbl := str(odef["label"])
+		var oico := str(odef["icon"])
+		var otint := odef["tint"] as Color
+		var bo := _make_btn(olbl, Vector2(0, 38), _style_btn_compact, Color(1.0, 0.96, 0.86), oico, otint)
+		bo.add_theme_font_size_override("font_size", 11)
+		UIIcons.apply_button_icon(bo, oico, 14, otint)
+		bo.add_theme_constant_override("h_separation", 4)
+		bo.pressed.connect(func() -> void: _dispatch_kamaz_route(oid, olbl))
+		oil_routes_flow.add_child(bo)
+		_log_route_btns[oid] = bo
+
+	_lbl_log_feedback = Label.new()
+	_lbl_log_feedback.visible = false
+	_lbl_log_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_log_feedback.add_theme_font_size_override("font_size", 11)
+	_lbl_log_feedback.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+	vb.add_child(_lbl_log_feedback)
+
+
+func _dispatch_kamaz_route(route_id: String, route_label: String) -> void:
+	if IslandCommandManager != null and IslandCommandManager.has_method("start_logistics_mission"):
+		var res: Dictionary = IslandCommandManager.start_logistics_mission(route_id)
+		if _lbl_log_feedback != null:
+			_lbl_log_feedback.visible = true
+			_lbl_log_feedback.text = str(res.get("toast", "[KAMAZ] Đã giao tuyến: %s." % route_label))
+			_lbl_log_feedback.add_theme_color_override("font_color", Color(1.0, 0.90, 0.44) if bool(res.get("ok", true)) else Color(1.0, 0.60, 0.42))
+	_refresh_logistics_card()
+	if _map_canvas != null:
+		_map_canvas.queue_redraw()
 
 
 func _on_logistics_pin_gps_pressed() -> void:
@@ -6894,8 +7592,19 @@ func _on_logistics_pin_gps_pressed() -> void:
 	close_tablet()
 
 
+func _refresh_island_logistics_tab() -> void:
+	if not visible or _active_tab != TAB_ISLAND or _island_mode != "logistics":
+		_logistics_card_dirty = true
+		return
+	if _lbl_garrison_status != null and IslandCommandManager != null:
+		var t_left := int(ceil(IslandCommandManager.active_garrison_timer))
+		var t_tag := (" (còn %ds)" % t_left) if t_left > 0 else ""
+		_lbl_garrison_status.text = "Trạng thái bộ đội: %s%s" % [IslandCommandManager.get_garrison_order_label(), t_tag]
+	_refresh_logistics_card()
+
+
 func _refresh_logistics_card() -> void:
-	if not visible or _active_tab != 1 or _cmd_mode != "fleet":
+	if not visible or _active_tab != TAB_ISLAND or _island_mode != "logistics":
 		_logistics_card_dirty = true
 		return
 	_logistics_card_dirty = false
@@ -6919,6 +7628,14 @@ func _refresh_logistics_card() -> void:
 	if IslandCommandManager == null:
 		return
 	var active: Dictionary = IslandCommandManager.get_active_logistics_mission() if IslandCommandManager.has_method("get_active_logistics_mission") else {}
+	var active_id := str(active.get("id", ""))
+	for rid in _log_route_btns.keys():
+		var rb := _log_route_btns[rid] as Button
+		if rb != null:
+			var is_act := (not active_id.is_empty() and str(rid) == active_id)
+			var rst := _style_btn_compact_gold if is_act else _style_btn_compact
+			rb.add_theme_stylebox_override("normal", rst)
+			rb.add_theme_stylebox_override("hover", rst)
 	var done_cnt := int(IslandCommandManager.logistics_completed_count)
 	if _lbl_log_route_status != null:
 		if active.is_empty():
@@ -6944,53 +7661,29 @@ func _refresh_logistics_card() -> void:
 			_btn_log_pin_gps.text = "Ghim GPS Dỡ Hàng"
 
 
-func _refresh_command_tab() -> void:
-	if not visible or _active_tab != 1:
-		_cmd_tab_dirty = true
+func _refresh_navy_fleet_tab() -> void:
+	if not visible or _active_tab != TAB_NAVY or _navy_mode != "fleet":
+		_navy_tab_dirty = true
 		return
-	_sync_personnel_mode_button_count()
-	if _cmd_mode == "air_patrol":
-		_cmd_tab_dirty = true
-		_refresh_air_patrol_panel(false)
-		return
-	if _cmd_mode == "personnel":
-		_cmd_tab_dirty = true
-		return
-	_cmd_tab_dirty = false
-	if _lbl_garrison_status != null:
-		var t_left := int(ceil(IslandCommandManager.active_garrison_timer))
-		var t_tag := (" (còn %ds)" % t_left) if t_left > 0 else ""
-		_lbl_garrison_status.text = "Trạng thái bộ đội: %s%s" % [IslandCommandManager.get_garrison_order_label(), t_tag]
-	_refresh_logistics_card()
-	var s := IslandCommandManager.get_fleet_snapshot()
+	_navy_tab_dirty = false
+	var s := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
 	_refresh_fleet_command_card(s)
 	if _lbl_fleet_status != null:
-		var dk1_status := str(s.get("dk1_heli_status", "Đậu Sân Đỗ Tiếp Tế"))
-		var dk1_delivered := int(s.get("dk1_heli_supplies_delivered", 0))
-		_lbl_fleet_status.text = "Kilo 636 HQ-182: %s  |  CSB 8002: %s\nCASA-212: %s  |  EC-225: %s\nVN-8618 (Tiếp tế DK1): %s · Đã giao: %d chuyến" % [
-			s.get("ssn189_status", ""),
-			s.get("csb8002_state", "Neo Cầu Cảng 3"),
-			s.get("casa212_phase", ""),
-			s.get("ec225_status", ""),
-			dk1_status,
-			dk1_delivered,
+		_lbl_fleet_status.text = "HQ-179: %s  |  CSB 8002: %s\nKilo 636 HQ-182: %s  |  HQ-571: %s" % [
+			str(s.get("hq179_state", "Neo Cầu Cảng HQ-179")),
+			str(s.get("csb8002_state", "Neo Cầu Cảng 3")),
+			str(s.get("ssn189_status", "Neo Cầu Cảng 1")),
+			str(s.get("hq561_status", "Đang hải trình")),
 		]
-	if _btn_dk1_heli_sortie != null:
-		var dk1_busy := bool(s.get("dk1_heli_airborne", false)) or str(s.get("dk1_heli_phase", "parked_island")) != "parked_island"
-		var dst := _style_btn_active if dk1_busy else _style_btn_gold
-		_btn_dk1_heli_sortie.add_theme_stylebox_override("normal", dst)
-		_btn_dk1_heli_sortie.add_theme_stylebox_override("hover", dst)
 	var ka_state := str(s.get("ka27pl_state", "hangar_stowed"))
 	var ka_airborne := bool(s.get("ka27pl_airborne", false))
 	var ka_status_txt := _format_ka27_tablet_status(ka_state, ka_airborne)
 	if _lbl_hq179_status != null:
-		var hq_kt := float(s.get("hq179_knots", 0.0))
-		if absf(hq_kt) < 0.05:
-			hq_kt = 0.0
-		_lbl_hq179_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | Ka-27PL: %s | Xuồng: %s" % [
+		var hq_kmh := _read_snap_kmh(s, "hq179_speed_kmh")
+		_lbl_hq179_status.text = "Trạng thái: %s · HDG %03d° · %.1f km/h | Ka-27PL: %s | Xuồng: %s" % [
 			str(s.get("hq179_state", "Neo Cầu Cảng HQ-179")),
 			int(s.get("hq179_heading", 180)),
-			hq_kt,
+			hq_kmh,
 			ka_status_txt,
 			str(s.get("hq179_boat_label", "Trong Khoang")),
 		]
@@ -7008,67 +7701,83 @@ func _refresh_command_tab() -> void:
 			_last_hq179_ka27_btn_tier = ka_btn_tier
 			var k_txt := "Ka-27PL Xuất Kích ASW"
 			var k_ico := "helicopter"
-			var kst: StyleBoxFlat = _style_btn
+			var kst: StyleBoxFlat = _style_btn_compact
 			match ka_btn_tier:
 				1:
 					k_txt = "Ka-27PL Cất Cánh ASW"
 					k_ico = "helicopter"
-					kst = _style_btn_gold
+					kst = _style_btn_compact_gold
 				2:
 					k_txt = "Ka-27PL Đang Thu Hồi"
 					k_ico = "land"
-					kst = _style_btn_active
+					kst = _style_btn_compact_active
 				3:
 					k_txt = "Thu Hồi Ka-27PL Về Hầm"
 					k_ico = "land"
-					kst = _style_btn_active
+					kst = _style_btn_compact_active
 			_btn_hq179_ka27_toggle.text = k_txt
-			UIIcons.apply_button_icon(_btn_hq179_ka27_toggle, k_ico, 17, Color(0.46, 0.98, 0.90))
+			UIIcons.apply_button_icon(_btn_hq179_ka27_toggle, k_ico, 15, Color(0.46, 0.98, 0.90))
 			_btn_hq179_ka27_toggle.add_theme_stylebox_override("normal", kst)
 			_btn_hq179_ka27_toggle.add_theme_stylebox_override("hover", kst)
 	if _btn_hq179_boat_toggle != null:
 		var boat_out := str(s.get("hq179_boat_state", "stowed_in_bay")) != "stowed_in_bay"
 		_btn_hq179_boat_toggle.text = "Thu Xuồng HQ-179-01" if boat_out else "Hạ Xuồng HQ-179-01"
-		var bst := _style_btn_active if boat_out else _style_btn
+		var bst := _style_btn_compact_active if boat_out else _style_btn_compact
 		_btn_hq179_boat_toggle.add_theme_stylebox_override("normal", bst)
 		_btn_hq179_boat_toggle.add_theme_stylebox_override("hover", bst)
 	if _lbl_csb8002_status != null:
-		var csb_kt := float(s.get("csb8002_knots", 0.0))
-		if absf(csb_kt) < 0.05:
-			csb_kt = 0.0
-		_lbl_csb8002_status.text = "Trạng thái: %s · HDG %03d° · %.1f kt | SAR: %s" % [
+		var csb_kmh := _read_snap_kmh(s, "csb8002_speed_kmh")
+		_lbl_csb8002_status.text = "Trạng thái: %s · HDG %03d° · %.1f km/h | SAR: %s" % [
 			str(s.get("csb8002_state", "Neo Cầu Cảng 3")),
 			int(s.get("csb8002_heading", 180)),
-			csb_kt,
+			csb_kmh,
 			str(s.get("csb_heli_status", "Đậu Sàn Đáp")),
 		]
 	if _btn_csb_heli_toggle != null:
 		var heli_busy := bool(s.get("csb_heli_airborne", false)) or str(s.get("csb_heli_state", "parked")) == "spool_up"
-		_btn_csb_heli_toggle.text = "Thu Hồi Trực Thăng SAR Về Tàu" if heli_busy else "Trực Thăng SAR Tuần Tra/Về Tàu"
-		UIIcons.apply_button_icon(_btn_csb_heli_toggle, "land" if heli_busy else "helicopter", 17, Color(1.0, 0.86, 0.42))
-		var hst := _style_btn_active if heli_busy else _style_btn
+		_btn_csb_heli_toggle.text = "Thu Hồi SAR-01 Về Tàu" if heli_busy else "SAR-01 Tuần Tra / Về Tàu"
+		UIIcons.apply_button_icon(_btn_csb_heli_toggle, "land" if heli_busy else "helicopter", 15, Color(1.0, 0.86, 0.42))
+		var hst := _style_btn_compact_active if heli_busy else _style_btn_compact
 		_btn_csb_heli_toggle.add_theme_stylebox_override("normal", hst)
 		_btn_csb_heli_toggle.add_theme_stylebox_override("hover", hst)
+	if _lbl_kilo636_status != null:
+		var sub_kmh := _read_snap_kmh(s, "ssn189_speed_kmh")
+		var sub_depth := _clean_zero(float(s.get("ssn189_depth", 0.0)))
+		_lbl_kilo636_status.text = "Trạng thái: %s · HDG %03d° · %.1f km/h · Lặn %.0f m" % [
+			str(s.get("ssn189_status", "Neo Cầu Cảng 1")),
+			int(s.get("ssn189_heading", 270)),
+			sub_kmh,
+			sub_depth,
+		]
+
+
+func _refresh_air_squadron_tab() -> void:
+	if not visible or _active_tab != TAB_AIR or _air_mode != "squadron":
+		_air_tab_dirty = true
+		return
+	_air_tab_dirty = false
+	var s := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
+	var sq := _get_su30_squadron()
+	_update_su30_status_label(_lbl_su30_1_status, 0, "su30_1", s, sq)
+	_update_su30_status_label(_lbl_su30_2_status, 1, "su30_2", s, sq)
+
 	if _lbl_c295m_status != null:
 		var c295m_ph := str(s.get("c295m_phase", "Đậu Sân Đỗ S1"))
-		var c295m_kt := float(s.get("c295m_knots", 0.0))
-		if absf(c295m_kt) < 0.05:
-			c295m_kt = 0.0
+		var c295m_kmh := _read_snap_kmh(s, "c295m_speed_kmh")
 		var c295m_air := bool(s.get("c295m_airborne", false))
-		if c295m_air or c295m_kt > 1.0:
-			_lbl_c295m_status.text = "Trạng thái: %s · %.0f kt" % [c295m_ph, c295m_kt]
+		if c295m_air or c295m_kmh > 2.0:
+			_lbl_c295m_status.text = "Trạng thái: %s · %d km/h" % [c295m_ph, int(roundf(c295m_kmh))]
 		else:
 			_lbl_c295m_status.text = "Trạng thái: %s" % c295m_ph
+
 	if _lbl_c295_aewc_status != null:
 		var aewc_ph := str(s.get("c295_aewc_phase", "Trực Chiến Sân Đỗ S2"))
 		var aewc_on_st := bool(s.get("c295_aewc_on_station", false))
 		var aewc_air := bool(s.get("c295_aewc_airborne", false))
-		var aewc_kt := float(s.get("c295_aewc_knots", 0.0))
-		if absf(aewc_kt) < 0.05:
-			aewc_kt = 0.0
+		var aewc_kmh := _read_snap_kmh(s, "c295_aewc_speed_kmh")
 		var link_t_str := "LINK-T: PHÁT SÓNG TRỰC TUYẾN" if aewc_on_st else ("LINK-T: ĐỒNG BỘ ĐƯỜNG BAY" if aewc_air else "LINK-T: CHỜ CẤT CÁNH")
-		if aewc_air or aewc_kt > 1.0:
-			_lbl_c295_aewc_status.text = "Trạng thái: %s · %.0f kt | %s" % [aewc_ph, aewc_kt, link_t_str]
+		if aewc_air or aewc_kmh > 2.0:
+			_lbl_c295_aewc_status.text = "Trạng thái: %s · %d km/h | %s" % [aewc_ph, int(roundf(aewc_kmh)), link_t_str]
 		else:
 			_lbl_c295_aewc_status.text = "Trạng thái: %s | %s" % [aewc_ph, link_t_str]
 		_lbl_c295_aewc_status.add_theme_color_override(
@@ -7077,12 +7786,40 @@ func _refresh_command_tab() -> void:
 		)
 	if _btn_c295_aewc_scramble != null and _btn_c295_aewc_recall != null:
 		var aewc_busy := bool(s.get("c295_aewc_airborne", false)) or bool(s.get("c295_aewc_on_station", false))
-		var sc_st := _style_btn_active if aewc_busy else _style_btn_gold
+		var sc_st := _style_btn_compact_active if aewc_busy else _style_btn_compact_gold
 		_btn_c295_aewc_scramble.add_theme_stylebox_override("normal", sc_st)
 		_btn_c295_aewc_scramble.add_theme_stylebox_override("hover", sc_st)
-		var rc_st := _style_btn_gold if aewc_busy else _style_btn
+		var rc_st := _style_btn_compact_gold if aewc_busy else _style_btn_compact
 		_btn_c295_aewc_recall.add_theme_stylebox_override("normal", rc_st)
 		_btn_c295_aewc_recall.add_theme_stylebox_override("hover", rc_st)
+
+	if _lbl_casa212_status != null:
+		var casa_ph := str(s.get("casa212_phase", "Đậu sân đỗ"))
+		var casa_air := bool(s.get("casa212_airborne", false))
+		var casa_kmh := _read_snap_kmh(s, "casa212_speed_kmh") if s.has("casa212_speed_kmh") else (218.0 if casa_air else 0.0)
+		if casa_air or casa_kmh > 2.0:
+			_lbl_casa212_status.text = "Trạng thái: %s · %d km/h" % [casa_ph, int(roundf(casa_kmh))]
+		else:
+			_lbl_casa212_status.text = "Trạng thái: %s" % casa_ph
+
+	if _lbl_vn8618_status != null:
+		var dk1_st := str(s.get("dk1_heli_status", "Đậu Sân Đỗ H2"))
+		var dk1_del := int(s.get("dk1_heli_supplies_delivered", 0))
+		var shifts_n := 0
+		var oil_mgr := get_node_or_null("/root/OilGasManager")
+		if oil_mgr != null and oil_mgr.has_method("get_snapshot"):
+			var os_v: Variant = oil_mgr.call("get_snapshot")
+			if os_v is Dictionary:
+				shifts_n = int((os_v as Dictionary).get("shift_rotations_completed", 0))
+		_lbl_vn8618_status.text = "Trạng thái: %s · Đã giao DK1: %d chuyến · Thay ca Giàn: %d lượt" % [dk1_st, dk1_del, shifts_n]
+	if _btn_dk1_heli_sortie != null:
+		var dk1_busy := bool(s.get("dk1_heli_airborne", false)) or str(s.get("dk1_heli_phase", "parked_island")) != "parked_island"
+		var dst := _style_btn_compact_active if dk1_busy else _style_btn_compact_gold
+		_btn_dk1_heli_sortie.add_theme_stylebox_override("normal", dst)
+		_btn_dk1_heli_sortie.add_theme_stylebox_override("hover", dst)
+
+	if _lbl_ec225_status != null:
+		_lbl_ec225_status.text = "Trạng thái EC-225: %s" % str(s.get("ec225_status", "Sẵn sàng Sân Đỗ H"))
 
 
 func _refresh_fleet_command_card(s: Dictionary) -> void:
@@ -7097,7 +7834,7 @@ func _refresh_fleet_command_card(s: Dictionary) -> void:
 	var form_lbl := str(s.get("fleet_formation_label", f_state.get("fleet_formation_label", f_state.get("formation_label", "Độc Lập"))))
 	var roe_id := str(s.get("fleet_roe", f_state.get("fleet_roe", f_state.get("roe", "PEACEFUL"))))
 	var roe_lbl := str(s.get("fleet_roe_label", f_state.get("fleet_roe_label", f_state.get("roe_label", roe_id))))
-	var kilo_depth := float(s.get("fleet_kilo_target_depth", f_state.get("fleet_kilo_target_depth", f_state.get("kilo_target_depth", 0.0))))
+	var kilo_depth := _clean_zero(float(s.get("fleet_kilo_target_depth", f_state.get("fleet_kilo_target_depth", f_state.get("kilo_target_depth", 0.0)))))
 	var prog := str(s.get("fleet_progress_summary", f_state.get("fleet_progress_summary", f_state.get("progress_summary", "Sẵn sàng nhận lệnh"))))
 	if _lbl_fc_summary != null:
 		var depth_tag := "0m Nổi" if kilo_depth < 5.0 else ("18m Tiềm Vọng" if kilo_depth < 40.0 else "%.0fm Lặn Sâu" % kilo_depth)
@@ -7123,93 +7860,164 @@ func _refresh_fleet_command_card(s: Dictionary) -> void:
 			var st := _style_btn_compact_emerald if int(dk) == nearest_depth else _style_btn_compact
 			b.add_theme_stylebox_override("normal", st)
 			b.add_theme_stylebox_override("hover", st)
-	if _btn_fc_ka27 != null:
-		var ka_st := str(s.get("ka27pl_state", "hangar_stowed"))
-		var ka_air := bool(s.get("ka27pl_airborne", false))
-		var fc_tier := 0
-		if ka_st == "hangar_stowed":
-			fc_tier = 0
-		elif ka_st == "deck_spotted_ready":
-			fc_tier = 1
-		elif ka_st in ["asw_patrol", "dipping_sonar", "torpedo_drop"]:
-			fc_tier = 3
-		elif ka_st in ["taxi_out_to_pad", "taxi_out", "taxi_in_to_hangar", "spool_up", "spool_down", "takeoff", "landing_approach", "landing_descend", "landing"] or ka_st.begins_with("landing") or ka_st.begins_with("taxi_"):
-			fc_tier = 2
-		elif ka_air:
-			fc_tier = 3
-		if fc_tier != _last_fc_ka27_tier:
-			_last_fc_ka27_tier = fc_tier
-			var fc_txt := "Ka-27PL · Trong Hầm"
-			var kst: StyleBoxFlat = _style_btn_compact
-			match fc_tier:
-				1:
-					fc_txt = "Ka-27PL · Sân Đáp H"
-					kst = _style_btn_compact_gold
-				2:
-					fc_txt = "Ka-27PL · Chuẩn Bị"
-					kst = _style_btn_compact_cyan
-				3:
-					fc_txt = "Ka-27PL · Tuần Tra"
-					kst = _style_btn_compact_active
-			_btn_fc_ka27.text = fc_txt
-			_btn_fc_ka27.add_theme_stylebox_override("normal", kst)
-			_btn_fc_ka27.add_theme_stylebox_override("hover", kst)
-	if _btn_fc_sar01 != null:
-		var sar_busy := bool(s.get("csb_heli_airborne", false)) or str(s.get("csb_heli_state", "parked")) == "spool_up"
-		var sst := _style_btn_compact_active if sar_busy else _style_btn_compact
-		_btn_fc_sar01.add_theme_stylebox_override("normal", sst)
-		_btn_fc_sar01.add_theme_stylebox_override("hover", sst)
 
 
 # ==============================================================================
-# TAB 2 — DÂN VẬN & ĐỜI SỐNG (+ SUB-MODE: DẦU KHÍ BIỂN ĐÔNG)
+# TAB 3 — QUẢN LÝ ĐẢO (4 SUB-MODES: ĐẢO & HẬU CẦN | DẦU KHÍ | DÂN VẬN & BÃO | QUÂN LỰC 48)
 # ==============================================================================
-func _build_tab_civic(parent: Control) -> Control:
-	_tab_civic_root = Control.new()
-	_tab_civic_root.name = "TabCivicRoot"
-	_tab_civic_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	parent.add_child(_tab_civic_root)
+func _build_tab_island(parent: Control) -> Control:
+	_tab_island_root = Control.new()
+	_tab_island_root.name = "TabIslandRoot"
+	_tab_island_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(_tab_island_root)
 
-	var civic_outer_vb := VBoxContainer.new()
-	civic_outer_vb.name = "TabCivicOuterVBox"
-	civic_outer_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	civic_outer_vb.add_theme_constant_override("separation", 6)
-	_tab_civic_root.add_child(civic_outer_vb)
+	var isl_outer_vb := VBoxContainer.new()
+	isl_outer_vb.name = "TabIslandOuterVBox"
+	isl_outer_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	isl_outer_vb.add_theme_constant_override("separation", 6)
+	_tab_island_root.add_child(isl_outer_vb)
 
-	# Sleek 2-button Segmented Mode Bar mirroring Tab 1 (_cmd_mode_bar) — keeps top bar strictly at 7 tabs!
-	_civic_mode_bar = HBoxContainer.new()
-	_civic_mode_bar.name = "CivicModeBar"
-	_civic_mode_bar.add_theme_constant_override("separation", 6)
-	civic_outer_vb.add_child(_civic_mode_bar)
+	# 4-button Segmented Mode Bar: Đảo & Hậu Cần | Dầu Khí | Dân Vận & Bão | Quân Lực (48)
+	_island_mode_bar = HBoxContainer.new()
+	_island_mode_bar.name = "IslandModeBar"
+	_island_mode_bar.add_theme_constant_override("separation", 5)
+	isl_outer_vb.add_child(_island_mode_bar)
 
-	_btn_civic_mode_life = _make_btn("Dân Vận & Đời Sống", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "clipboard", Color(0.55, 0.96, 0.78))
-	_btn_civic_mode_life.name = "BtnCivicModeLife"
-	_btn_civic_mode_life.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_civic_mode_life.clip_text = true
-	_btn_civic_mode_life.add_theme_font_size_override("font_size", 13)
-	_btn_civic_mode_life.pressed.connect(func() -> void: set_civic_mode("civic"))
-	_civic_mode_bar.add_child(_btn_civic_mode_life)
+	_btn_isl_mode_logistics = _make_btn("Đảo & Hậu Cần", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "warehouse", Color(1.0, 0.88, 0.38))
+	_btn_isl_mode_logistics.name = "BtnIslandModeLogistics"
+	_btn_isl_mode_logistics.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_isl_mode_logistics.clip_text = true
+	_btn_isl_mode_logistics.add_theme_font_size_override("font_size", 12)
+	_btn_isl_mode_logistics.pressed.connect(func() -> void: set_island_mode("logistics"))
+	_island_mode_bar.add_child(_btn_isl_mode_logistics)
 
-	_btn_civic_mode_oil = _make_btn("Dầu Khí Biển Đông", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "fuel", Color(1.0, 0.66, 0.24))
-	_btn_civic_mode_oil.name = "BtnCivicModeOilGas"
-	_btn_civic_mode_oil.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_btn_civic_mode_oil.clip_text = true
-	_btn_civic_mode_oil.add_theme_font_size_override("font_size", 13)
-	_btn_civic_mode_oil.pressed.connect(func() -> void: set_civic_mode("oil_gas"))
-	_civic_mode_bar.add_child(_btn_civic_mode_oil)
+	_btn_isl_mode_oil = _make_btn("Dầu Khí", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "fuel", Color(1.0, 0.66, 0.24))
+	_btn_isl_mode_oil.name = "BtnIslandModeOilGas"
+	_btn_isl_mode_oil.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_isl_mode_oil.clip_text = true
+	_btn_isl_mode_oil.add_theme_font_size_override("font_size", 12)
+	_btn_isl_mode_oil.pressed.connect(func() -> void: set_island_mode("oil_gas"))
+	_island_mode_bar.add_child(_btn_isl_mode_oil)
 
-	var civic_content_stack := Control.new()
-	civic_content_stack.name = "CivicContentStack"
-	civic_content_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	civic_content_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	civic_outer_vb.add_child(civic_content_stack)
+	_btn_isl_mode_civic = _make_btn("Dân Vận & Bão", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "heart", Color(0.55, 0.96, 0.78))
+	_btn_isl_mode_civic.name = "BtnIslandModeCivic"
+	_btn_isl_mode_civic.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_isl_mode_civic.clip_text = true
+	_btn_isl_mode_civic.add_theme_font_size_override("font_size", 12)
+	_btn_isl_mode_civic.pressed.connect(func() -> void: set_island_mode("civic"))
+	_island_mode_bar.add_child(_btn_isl_mode_civic)
 
+	_btn_isl_mode_personnel = _make_btn("Quân Lực (48)", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "rank_star", Color(0.98, 0.84, 0.36))
+	_btn_isl_mode_personnel.name = "BtnIslandModePersonnel"
+	_btn_isl_mode_personnel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_isl_mode_personnel.clip_text = true
+	_btn_isl_mode_personnel.add_theme_font_size_override("font_size", 12)
+	_btn_isl_mode_personnel.pressed.connect(func() -> void: set_island_mode("personnel"))
+	_island_mode_bar.add_child(_btn_isl_mode_personnel)
+
+	var isl_stack := Control.new()
+	isl_stack.name = "IslandContentStack"
+	isl_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	isl_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	isl_outer_vb.add_child(isl_stack)
+
+	# Sub-Mode 1: Đảo & Hậu Cần (5 Garrison Commands + 6 Stock Bars + ALL 9 KamAZ Routes)
+	_island_logistics_container = Control.new()
+	_island_logistics_container.name = "IslandLogisticsContainer"
+	_island_logistics_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	isl_stack.add_child(_island_logistics_container)
+
+	_isl_hb = HBoxContainer.new()
+	_isl_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_isl_hb.add_theme_constant_override("separation", 12)
+	_island_logistics_container.add_child(_isl_hb)
+
+	_isl_single_sc = ScrollContainer.new()
+	_isl_single_sc.name = "TabIslandSingleScroll"
+	_isl_single_sc.scroll_deadzone = 18
+	_isl_single_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_isl_single_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_isl_single_sc.visible = false
+	_island_logistics_container.add_child(_isl_single_sc)
+
+	_isl_single_vb = VBoxContainer.new()
+	_isl_single_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_isl_single_vb.add_theme_constant_override("separation", 8)
+	_isl_single_vb.mouse_filter = Control.MOUSE_FILTER_PASS
+	_isl_single_sc.add_child(_isl_single_vb)
+
+	# Left Column: 5 Garrison Orders on Island
+	_isl_left_sc = ScrollContainer.new()
+	_isl_left_sc.scroll_deadzone = 18
+	_isl_left_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_isl_left_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_isl_hb.add_child(_isl_left_sc)
+
+	_isl_left_vb = VBoxContainer.new()
+	_isl_left_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_isl_left_vb.add_theme_constant_override("separation", 8)
+	_isl_left_sc.add_child(_isl_left_vb)
+
+	var h_gar := _wrap_icon_label(UIIcons.make_icon_label("hq", "5 LỆNH CHỈ HUY BỘ ĐỘI TRÊN ĐẢO (Hiệu ứng 3D tức thì)", 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 18))
+	_isl_left_vb.add_child(h_gar)
+
+	_lbl_garrison_status = Label.new()
+	_lbl_garrison_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_garrison_status.add_theme_font_size_override("font_size", 12)
+	_lbl_garrison_status.add_theme_color_override("font_color", Color(0.48, 0.96, 0.74))
+	_isl_left_vb.add_child(_lbl_garrison_status)
+
+	if IslandCommandManager != null:
+		for o in IslandCommandManager.GARRISON_ORDERS:
+			var oid: String = str(o["id"])
+			var st := _style_btn_danger if oid == "combat_alert" else _style_btn
+			var ico_tint := Color(1.0, 0.65, 0.56) if oid == "combat_alert" else Color(1.0, 0.88, 0.44)
+			var b := _make_btn("%s\n%s" % [o["title"], o["desc"]], Vector2(0, 56), st, Color(0.95, 0.99, 1.0), str(o["icon"]), ico_tint)
+			b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			b.pressed.connect(func() -> void: IslandCommandManager.issue_garrison_order(oid))
+			_isl_left_vb.add_child(b)
+
+	var b_norm := _make_btn("Kết thúc lệnh · Trở về lịch sinh hoạt 24h", Vector2(0, 44), _style_card, Color(0.95, 0.99, 1.0), "shield", Color(0.54, 0.94, 0.84))
+	b_norm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	b_norm.pressed.connect(func() -> void:
+		if IslandCommandManager != null:
+			IslandCommandManager.clear_garrison_order()
+	)
+	_isl_left_vb.add_child(b_norm)
+
+	# Right Column: Logistics Warehouse Stock Bars + Unified 9 KamAZ Routes
+	_isl_right_sc = ScrollContainer.new()
+	_isl_right_sc.scroll_deadzone = 18
+	_isl_right_sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_isl_right_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_isl_hb.add_child(_isl_right_sc)
+
+	_isl_right_vb = VBoxContainer.new()
+	_isl_right_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_isl_right_vb.add_theme_constant_override("separation", 8)
+	_isl_right_sc.add_child(_isl_right_vb)
+
+	_build_logistics_warehouse_card(_isl_right_vb)
+
+	_apply_scroll_pass_filters(_isl_left_vb)
+	_apply_scroll_pass_filters(_isl_right_vb)
+	TouchScrollGuard.install(_isl_left_sc)
+	TouchScrollGuard.refresh_children(_isl_left_sc)
+	TouchScrollGuard.install(_isl_right_sc)
+	TouchScrollGuard.refresh_children(_isl_right_sc)
+
+	# Sub-Mode 2: Dầu Khí Biển Đông
+	_build_oil_gas_subpage(isl_stack)
+
+	# Sub-Mode 3: Dân Vận & Bão
 	var sc := ScrollContainer.new()
 	sc.name = "TabCivicLifeScroll"
 	sc.scroll_deadzone = 18
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	civic_content_stack.add_child(sc)
+	sc.visible = false
+	isl_stack.add_child(sc)
 	_civic_sc = sc
 
 	_civic_list_vb = VBoxContainer.new()
@@ -7218,47 +8026,124 @@ func _build_tab_civic(parent: Control) -> Control:
 	sc.add_child(_civic_list_vb)
 	TouchScrollGuard.install(sc)
 
-	_build_oil_gas_subpage(civic_content_stack)
-	_sync_civic_mode_visuals()
-	return _tab_civic_root
+	# Sub-Mode 4: Quân Lực (48)
+	_personnel_panel = Control.new()
+	_personnel_panel.name = "IslandPersonnelSubPanel"
+	_personnel_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_personnel_panel.visible = false
+	isl_stack.add_child(_personnel_panel)
+	_build_personnel_subpanel(_personnel_panel)
+
+	_sync_personnel_mode_button_count()
+	_sync_island_mode_visuals()
+	return _tab_island_root
+
+
+func set_island_mode(mode: String) -> void:
+	var norm := "logistics"
+	if mode in ["oil_gas", "civic", "personnel"]:
+		norm = mode
+	if _island_mode == norm:
+		if visible and _active_tab == TAB_ISLAND:
+			match norm:
+				"logistics":
+					_refresh_island_logistics_tab()
+				"oil_gas":
+					_refresh_oil_gas_subpage()
+				"civic":
+					_refresh_civic_tab()
+				"personnel":
+					_refresh_personnel_tab()
+		return
+	_island_mode = norm
+	_sync_island_mode_visuals()
+	match _island_mode:
+		"logistics":
+			_isl_refresh_accum = 0.0
+			_refresh_island_logistics_tab()
+		"oil_gas":
+			_oil_refresh_accum = 0.0
+			_refresh_oil_gas_subpage()
+		"civic":
+			_refresh_civic_tab()
+		"personnel":
+			_refresh_personnel_tab()
 
 
 func set_civic_mode(mode: String) -> void:
-	var norm := "oil_gas" if mode == "oil_gas" else "civic"
-	if _civic_mode == norm:
-		if norm == "oil_gas" and visible and _active_tab == 2:
-			_refresh_oil_gas_subpage()
-		return
-	_civic_mode = norm
-	_sync_civic_mode_visuals()
-	if _civic_mode == "oil_gas":
-		_refresh_oil_gas_subpage()
-	else:
-		_refresh_civic_tab()
+	set_island_mode("oil_gas" if mode == "oil_gas" else "civic")
 
 
 func open_oil_gas_tab() -> void:
-	_civic_mode = "oil_gas"
-	_sync_civic_mode_visuals()
-	open_tablet(2)
+	_island_mode = "oil_gas"
+	_sync_island_mode_visuals()
+	open_tablet(TAB_ISLAND)
 
 
-func _sync_civic_mode_visuals() -> void:
-	var is_oil := (_civic_mode == "oil_gas")
-	if _civic_sc != null:
-		_civic_sc.visible = not is_oil
+func _sync_island_mode_visuals() -> void:
+	var is_log := (_island_mode == "logistics")
+	var is_oil := (_island_mode == "oil_gas")
+	var is_civ := (_island_mode == "civic")
+	var is_per := (_island_mode == "personnel")
+	if _island_logistics_container != null:
+		_island_logistics_container.visible = is_log
 	if _oil_gas_sc != null:
 		_oil_gas_sc.visible = is_oil
-	if _btn_civic_mode_life != null:
-		var st_l := _style_btn_compact_active if not is_oil else _style_btn_compact
-		_btn_civic_mode_life.add_theme_stylebox_override("normal", st_l)
-		_btn_civic_mode_life.add_theme_stylebox_override("hover", st_l)
-		_btn_civic_mode_life.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if not is_oil else Color(0.86, 0.94, 1.0))
-	if _btn_civic_mode_oil != null:
+	if _civic_sc != null:
+		_civic_sc.visible = is_civ
+	if _personnel_panel != null:
+		_personnel_panel.visible = is_per
+	if _btn_isl_mode_logistics != null:
+		var st_l := _style_btn_compact_active if is_log else _style_btn_compact
+		_btn_isl_mode_logistics.add_theme_stylebox_override("normal", st_l)
+		_btn_isl_mode_logistics.add_theme_stylebox_override("hover", st_l)
+		_btn_isl_mode_logistics.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_log else Color(0.86, 0.94, 1.0))
+	if _btn_isl_mode_oil != null:
 		var st_o := _style_btn_compact_gold if is_oil else _style_btn_compact
-		_btn_civic_mode_oil.add_theme_stylebox_override("normal", st_o)
-		_btn_civic_mode_oil.add_theme_stylebox_override("hover", st_o)
-		_btn_civic_mode_oil.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_oil else Color(0.86, 0.94, 1.0))
+		_btn_isl_mode_oil.add_theme_stylebox_override("normal", st_o)
+		_btn_isl_mode_oil.add_theme_stylebox_override("hover", st_o)
+		_btn_isl_mode_oil.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_oil else Color(0.86, 0.94, 1.0))
+	if _btn_isl_mode_civic != null:
+		var st_c := _style_btn_compact_emerald if is_civ else _style_btn_compact
+		_btn_isl_mode_civic.add_theme_stylebox_override("normal", st_c)
+		_btn_isl_mode_civic.add_theme_stylebox_override("hover", st_c)
+		_btn_isl_mode_civic.add_theme_color_override("font_color", Color(0.92, 1.0, 0.94) if is_civ else Color(0.86, 0.94, 1.0))
+	if _btn_isl_mode_personnel != null:
+		var st_p := _style_btn_compact_gold if is_per else _style_btn_compact
+		_btn_isl_mode_personnel.add_theme_stylebox_override("normal", st_p)
+		_btn_isl_mode_personnel.add_theme_stylebox_override("hover", st_p)
+		_btn_isl_mode_personnel.add_theme_color_override("font_color", Color(1.0, 0.96, 0.72) if is_per else Color(0.86, 0.94, 1.0))
+
+
+func _set_island_tab_single_column(single_col: bool) -> void:
+	if _isl_left_vb == null or _isl_right_vb == null or _isl_single_vb == null:
+		return
+	if _isl_is_single_col == single_col:
+		return
+	_isl_is_single_col = single_col
+	if single_col:
+		_detach_scroll_guard(_isl_left_sc)
+		_detach_scroll_guard(_isl_right_sc)
+		if _isl_left_vb.get_parent() != _isl_single_vb:
+			_isl_left_vb.reparent(_isl_single_vb, false)
+		if _isl_right_vb.get_parent() != _isl_single_vb:
+			_isl_right_vb.reparent(_isl_single_vb, false)
+		_isl_single_sc.visible = true
+		_isl_hb.visible = false
+		TouchScrollGuard.install(_isl_single_sc)
+		TouchScrollGuard.refresh_children(_isl_single_sc)
+	else:
+		_detach_scroll_guard(_isl_single_sc)
+		if _isl_left_vb.get_parent() != _isl_left_sc:
+			_isl_left_vb.reparent(_isl_left_sc, false)
+		if _isl_right_vb.get_parent() != _isl_right_sc:
+			_isl_right_vb.reparent(_isl_right_sc, false)
+		_isl_single_sc.visible = false
+		_isl_hb.visible = true
+		TouchScrollGuard.install(_isl_left_sc)
+		TouchScrollGuard.refresh_children(_isl_left_sc)
+		TouchScrollGuard.install(_isl_right_sc)
+		TouchScrollGuard.refresh_children(_isl_right_sc)
 
 
 func _build_oil_gas_subpage(parent: Control) -> void:
@@ -7309,10 +8194,10 @@ func _build_oil_gas_subpage(parent: Control) -> void:
 	_lbl_oil_kpi_fso = _make_bda_cell(_oil_kpi_grid, "Khoang FSO", "38.0% (0 chuyến)", Color(1.0, 0.84, 0.34))
 	_lbl_oil_kpi_fund = _make_bda_cell(_oil_kpi_grid, "Quỹ Năng Lượng", "12.5 tỷ VND", Color(0.46, 0.98, 0.72))
 	_lbl_oil_kpi_psv = _make_bda_cell(_oil_kpi_grid, "Tàu PSV-09", "Neo Bến Dầu Khí", Color(1.0, 0.72, 0.32))
-	_lbl_oil_kpi_heli = _make_bda_cell(_oil_kpi_grid, "EC-225 Thay Ca", "0 lượt luân chuyển", Color(0.56, 0.94, 1.0))
+	_lbl_oil_kpi_heli = _make_bda_cell(_oil_kpi_grid, "VN-8618 Thay Ca", "0 lượt luân chuyển", Color(0.56, 0.94, 1.0))
 	_lbl_oil_kpi_wells = _make_bda_cell(_oil_kpi_grid, "Trạng thái 6 giếng", "6/6 Hoạt động", Color(0.46, 0.98, 0.72))
 
-	# 2. Quick Operations & Tactical Actions Card
+	# 2. Quick Operations & Tactical Actions Card (VN-8618 -> Tab 2 Không Quân; 3 KamAZ fuel routes -> Tab 3 Đảo & Hậu Cần)
 	var ops_card := PanelContainer.new()
 	ops_card.name = "CardOilGasOps"
 	ops_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -7323,7 +8208,7 @@ func _build_oil_gas_subpage(parent: Control) -> void:
 	ops_vb.add_theme_constant_override("separation", 6)
 	ops_card.add_child(ops_vb)
 
-	var ops_hdr := _wrap_icon_label(UIIcons.make_icon_label("chart", "ĐIỀU HÀNH NHANH · SCADA, XUẤT DẦU FSO, HẬU CẦN & GIÁM SÁT BAY", 13, Color(0.54, 0.94, 1.0), Color(0.46, 0.92, 1.0), 16))
+	var ops_hdr := _wrap_icon_label(UIIcons.make_icon_label("chart", "ĐIỀU HÀNH NHANH · SCADA, XUẤT DẦU FSO, TÀU PSV-09 & GPS", 13, Color(0.54, 0.94, 1.0), Color(0.46, 0.92, 1.0), 16))
 	ops_vb.add_child(ops_hdr)
 
 	var ops_flow := HFlowContainer.new()
@@ -7357,7 +8242,7 @@ func _build_oil_gas_subpage(parent: Control) -> void:
 	)
 	ops_flow.add_child(_btn_oil_fso_export)
 
-	var b_psv := _make_btn("Điều PSV", Vector2(120, 42), _style_btn, Color(0.95, 0.99, 1.0), "boat", Color(1.0, 0.68, 0.28))
+	var b_psv := _make_btn("Điều PSV-09", Vector2(128, 42), _style_btn, Color(0.95, 0.99, 1.0), "boat", Color(1.0, 0.68, 0.28))
 	b_psv.name = "BtnTabDispatchPSV"
 	b_psv.pressed.connect(func() -> void:
 		var oil_mgr := get_node_or_null("/root/OilGasManager")
@@ -7370,25 +8255,6 @@ func _build_oil_gas_subpage(parent: Control) -> void:
 		_refresh_oil_gas_subpage()
 	)
 	ops_flow.add_child(b_psv)
-
-	var b_heli := _make_btn("Gọi EC-225 Thay Ca", Vector2(168, 42), _style_btn, Color(0.95, 0.99, 1.0), "helicopter", Color(0.46, 0.94, 1.0))
-	b_heli.name = "BtnTabHeliCrew"
-	b_heli.pressed.connect(func() -> void:
-		var oil_mgr := get_node_or_null("/root/OilGasManager")
-		var dispatched := false
-		if oil_mgr != null and oil_mgr.has_method("request_crew_heli_sortie"):
-			dispatched = bool(oil_mgr.call("request_crew_heli_sortie", "crew_change"))
-		if _lbl_oil_feedback != null:
-			_lbl_oil_feedback.visible = true
-			if dispatched:
-				_lbl_oil_feedback.text = "[VN-8618] Đã lệnh trực thăng EC-225 cất cánh bay thay ca kỹ sư Giàn ĐẠI HÙNG-TS."
-				_lbl_oil_feedback.add_theme_color_override("font_color", Color(0.52, 0.96, 1.0))
-			else:
-				_lbl_oil_feedback.text = "[VN-8618] VN-8618 đang bận bay hoặc bị bão giữ chân!"
-				_lbl_oil_feedback.add_theme_color_override("font_color", Color(1.0, 0.72, 0.30))
-		_refresh_oil_gas_subpage()
-	)
-	ops_flow.add_child(b_heli)
 
 	var b_gps_rig := _make_btn("Ghim GPS Giàn Khoan", Vector2(174, 42), _style_btn_gold, Color(1.0, 0.94, 0.58), "gps", Color(1.0, 0.86, 0.36))
 	b_gps_rig.name = "BtnTabGPSOilRig"
@@ -7405,36 +8271,6 @@ func _build_oil_gas_subpage(parent: Control) -> void:
 		close_tablet()
 	)
 	ops_flow.add_child(b_gps_hq)
-
-	var b_cam_vn := _make_btn("Camera Quan Sát VN-8618", Vector2(198, 42), _style_btn_active, Color(0.95, 0.99, 1.0), "camera", Color(0.48, 0.95, 1.0))
-	b_cam_vn.name = "BtnTabObsVN8618"
-	b_cam_vn.pressed.connect(func() -> void:
-		close_tablet()
-		aircraft_observer_requested.emit("vn8618")
-	)
-	ops_flow.add_child(b_cam_vn)
-
-	var fuel_routes := [
-		["BtnTabKamAZAirfield", "KamAZ Jet-A1 Sân Bay", "haul_oil_depot_to_airfield", 172.0],
-		["BtnTabKamAZPort", "KamAZ Diesel Âu Tàu", "haul_oil_depot_to_port", 168.0],
-		["BtnTabKamAZB147", "KamAZ Lữ Đoàn 147", "haul_oil_depot_to_b147", 162.0],
-	]
-	for fr in fuel_routes:
-		var fr_name: String = str(fr[0])
-		var fr_lbl: String = str(fr[1])
-		var fr_id: String = str(fr[2])
-		var fr_w: float = float(fr[3])
-		var b_fuel := _make_btn(fr_lbl, Vector2(fr_w, 42), _style_btn, Color(0.96, 0.99, 1.0), "truck", Color(1.0, 0.76, 0.30))
-		b_fuel.name = fr_name
-		b_fuel.pressed.connect(func() -> void:
-			if IslandCommandManager != null and IslandCommandManager.has_method("start_logistics_mission"):
-				var res: Dictionary = IslandCommandManager.start_logistics_mission(fr_id)
-				if _lbl_oil_feedback != null:
-					_lbl_oil_feedback.visible = true
-					_lbl_oil_feedback.text = str(res.get("toast", "[KAMAZ] Đã giao tuyến vận tải nhiên liệu: %s." % fr_lbl))
-					_lbl_oil_feedback.add_theme_color_override("font_color", Color(1.0, 0.86, 0.38))
-		)
-		ops_flow.add_child(b_fuel)
 
 	_lbl_oil_feedback = Label.new()
 	_lbl_oil_feedback.name = "LblOilGasFeedback"
@@ -7605,7 +8441,7 @@ func _refresh_oil_gas_subpage() -> void:
 func _refresh_civic_tab() -> void:
 	if _civic_list_vb == null:
 		return
-	if not visible or _active_tab != 2 or _civic_mode != "civic":
+	if not visible or _active_tab != TAB_ISLAND or _island_mode != "civic":
 		_civic_tab_dirty = true
 		return
 	_civic_tab_dirty = false
@@ -7689,7 +8525,7 @@ func _refresh_civic_tab() -> void:
 			s_row.add_child(b_rig_evac)
 
 		# ======================================================================
-		# SECTION 2: HQ-561 MAINLAND GIFTS & LETTERS CHAIN (4 PARCELS)
+		# SECTION 2: HQ-571 MAINLAND GIFTS & LETTERS CHAIN (4 PARCELS)
 		# ======================================================================
 		var g_card := PanelContainer.new()
 		g_card.add_theme_stylebox_override("panel", _style_card)
@@ -7724,12 +8560,12 @@ func _refresh_civic_tab() -> void:
 			g_grid.add_child(g_row)
 
 			var gcol := Color(0.54, 0.98, 0.68) if done_g else Color(0.95, 0.97, 1.0)
-			var gl := _wrap_icon_label(UIIcons.make_icon_label("check" if done_g else "gift", "%s (%dm)" % [str(pd["title"]), int(round(ppos.distance_to(gpos)))], 12, gcol, gcol, 15))
+			var gl := _wrap_icon_label(UIIcons.make_icon_label("check" if done_g else "gift", "%s (%s)" % [str(pd["title"]), _format_metric_dist(ppos.distance_to(gpos))], 12, gcol, gcol, 15))
 			g_row.add_child(gl)
 
 			if not done_g:
 				var gp_title := str(pd["title"])
-				var b_gpin := _make_btn("GPS", Vector2(78, 44), _style_btn, Color(0.95, 0.99, 1.0), "gps", Color(1.0, 0.86, 0.36))
+				var b_gpin := _make_btn("GPS", Vector2(78, 42), _style_btn, Color(0.95, 0.99, 1.0), "gps", Color(1.0, 0.86, 0.36))
 				b_gpin.pressed.connect(func() -> void:
 					GameState.set_gps_pin(gp_title, gpos, "gift")
 					close_tablet()
@@ -7737,7 +8573,7 @@ func _refresh_civic_tab() -> void:
 				g_row.add_child(b_gpin)
 
 		# ======================================================================
-		# SECTION 3: SỔ DÂN VẬN (ORGANIC CIVIC & CIVIL-MILITARY AVIATION SITUATIONS)
+		# SECTION 3: SỔ DÂN VẬN (10 ORGANIC CIVIC & CIVIL-MILITARY AVIATION SITUATIONS)
 		# ======================================================================
 		var total_civic := IslandLifeEvents.get_total_civic_count() if IslandLifeEvents.has_method("get_total_civic_count") else IslandLifeEvents.civic_situations.size()
 		var c8_hdr := _wrap_icon_label(UIIcons.make_icon_label("book", "SỔ DÂN VẬN TRƯỜNG SA (%d / %d tình huống đời thường & hàng không)" % [IslandLifeEvents.get_completed_civic_count(), total_civic], 14, Color(1.0, 0.90, 0.42), Color(1.0, 0.90, 0.42), 17))
@@ -7747,7 +8583,7 @@ func _refresh_civic_tab() -> void:
 			var sid := str(sit["id"])
 			var s_done := bool(sit["done"])
 			var spos: Vector3 = sit["pos"]
-			var sdist := int(round(ppos.distance_to(spos)))
+			var sdist_txt := _format_metric_dist(ppos.distance_to(spos))
 
 			var scard := PanelContainer.new()
 			scard.add_theme_stylebox_override("panel", _style_btn_active if s_done else _style_card)
@@ -7770,7 +8606,7 @@ func _refresh_civic_tab() -> void:
 			var urgent_tag := "KHẨN · " if (sid == "air_medevac_emergency" and IslandLifeEvents.has_method("has_active_medevac") and IslandLifeEvents.has_active_medevac()) else ""
 			var sl1 := _wrap_icon_label(UIIcons.make_icon_label(
 				"check" if s_done else str(sit["icon"]),
-				"%s %s" % [sit["title"], "· ĐÃ XONG" if s_done else ("· %sCách %dm (%s)" % [urgent_tag, sdist, reward_txt])],
+				"%s %s" % [sit["title"], "· ĐÃ XONG" if s_done else ("· %sCách %s (%s)" % [urgent_tag, sdist_txt, reward_txt])],
 				13, scol, scol, 16
 			))
 			sinfo.add_child(sl1)
@@ -7802,53 +8638,6 @@ func _refresh_civic_tab() -> void:
 						close_tablet()
 					)
 					srow.add_child(b_spin)
-
-	# ==========================================================================
-	# SECTION 4: ADDITIONAL OPEN-WORLD THỈNH NGUYỆN
-	# ==========================================================================
-	var hdr := _wrap_icon_label(UIIcons.make_icon_label("clipboard", "THỈNH NGUYỆN MỞ RỘNG (Tự do chọn ghim GPS hoặc bỏ qua)", 13, Color(0.76, 0.92, 0.98), Color(0.76, 0.92, 0.98), 16))
-	_civic_list_vb.add_child(hdr)
-
-	for task in IslandCommandManager.civic_tasks:
-		var status: String = str(task.get("status", "active"))
-		if status == "dismissed":
-			continue
-		var tid: String = str(task["id"])
-		var tpos: Vector3 = task["pos"]
-		var dist := int(round(ppos.distance_to(tpos)))
-
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", _style_card)
-		_civic_list_vb.add_child(card)
-
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		card.add_child(row)
-
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info)
-
-		var badge := " · ĐÃ XONG" if status == "done" else (" · Cách %dm · %s" % [dist, task["reward"]])
-		var tcol := Color(0.54, 0.98, 0.68) if status == "done" else Color(1.0, 0.94, 0.54)
-		var l1 := _wrap_icon_label(UIIcons.make_icon_label("check" if status == "done" else str(task["icon"]), "%s%s" % [task["title"], badge], 14, tcol, tcol, 16))
-		info.add_child(l1)
-
-		var l2 := Label.new()
-		l2.text = "Từ: %s — %s" % [task["giver"], task["desc"]]
-		l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l2.add_theme_font_size_override("font_size", 12)
-		info.add_child(l2)
-
-		if status != "done":
-			var b_pin := _make_btn("Ghim GPS", Vector2(114, 44), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
-			b_pin.pressed.connect(func() -> void: IslandCommandManager.pin_civic_task(tid))
-			row.add_child(b_pin)
-
-			var b_skip := _make_btn("Bỏ qua", Vector2(78, 44))
-			b_skip.pressed.connect(func() -> void: IslandCommandManager.dismiss_civic_task(tid))
-			row.add_child(b_skip)
 
 	_apply_scroll_pass_filters(_civic_list_vb)
 	if _civic_sc != null:
@@ -8029,7 +8818,7 @@ func _refresh_profile_tab() -> void:
 	var f_hdr := _wrap_icon_label(UIIcons.make_icon_label("heart", "GIA ĐÌNH THỦ TRƯỞNG %s TRÊN ĐẢO TRƯỜNG SA (4 Thành Viên)" % cmd_name.to_upper(), 14, Color(1.0, 0.88, 0.42), Color(1.0, 0.54, 0.62), 18))
 	fvb.add_child(f_hdr)
 
-	var f_self := _wrap_icon_label(UIIcons.make_icon_label("hq", "Thủ Trưởng %s · Chỉ Huy Trưởng Đảo · Tọa độ hiện tại (X: %.0f, Z: %.0f)" % [cmd_name, ppos.x, ppos.z], 12, Color(0.56, 0.96, 1.0), Color(1.0, 0.86, 0.36), 15))
+	var f_self := _wrap_icon_label(UIIcons.make_icon_label("hq", "Thủ Trưởng %s · Chỉ Huy Trưởng Đảo · Tọa độ hiện tại (X: %.0f, Z: %.0f)" % [cmd_name, _clean_zero(ppos.x), _clean_zero(ppos.z)], 12, Color(0.56, 0.96, 1.0), Color(1.0, 0.86, 0.36), 15))
 	fvb.add_child(f_self)
 
 	var fam_records := _get_commander_family_records()
@@ -8042,7 +8831,7 @@ func _refresh_profile_tab() -> void:
 		var findoors := bool(rec.get("is_indoors", false))
 		var fpos_v: Variant = rec.get("world_pos", Vector3(110.2, 2.62, -125.0))
 		var fpos: Vector3 = fpos_v as Vector3 if fpos_v is Vector3 else Vector3(110.2, 2.62, -125.0)
-		var fdist := int(round(ppos.distance_to(fpos)))
+		var fdist_txt := _format_metric_dist(ppos.distance_to(fpos))
 
 		var mcard := PanelContainer.new()
 		mcard.add_theme_stylebox_override("panel", _style_bda_cell)
@@ -8060,7 +8849,7 @@ func _refresh_profile_tab() -> void:
 		var m_ico := "heart" if fid == "fam_wife" else ("school" if fid in ["fam_son", "fam_daughter"] else "user")
 		var m_col := Color(1.0, 0.80, 0.86) if fid == "fam_wife" else (Color(0.56, 0.94, 1.0) if fid == "fam_son" else Color(1.0, 0.92, 0.56))
 		var in_tag := "Trong nhà" if findoors else "Ngoài trời"
-		var ml1 := _wrap_icon_label(UIIcons.make_icon_label(m_ico, "%s (%s) · %s [%s] · Cách %dm" % [fname, frel, floc, in_tag, fdist], 13, m_col, m_col, 15))
+		var ml1 := _wrap_icon_label(UIIcons.make_icon_label(m_ico, "%s (%s) · %s [%s] · Cách %s" % [fname, frel, floc, in_tag, fdist_txt], 13, m_col, m_col, 15))
 		minfo.add_child(ml1)
 
 		var ml2 := Label.new()
@@ -8081,25 +8870,48 @@ func _refresh_profile_tab() -> void:
 		)
 		mrow.add_child(b_fpin)
 
-	# 2. 7 Wonders of Truong Sa Checklist
+	# 2. 7 Wonders of Truong Sa Checklist (+ Ghim GPS button on every Wonder)
 	var w_hdr := _wrap_icon_label(UIIcons.make_icon_label("star", "7 KỲ QUAN QUẦN ĐẢO TRƯỜNG SA (%d / 7 đã khám phá qua Máy Ảnh)" % GameState.discovered_wonders.size(), 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17))
 	_profile_vb.add_child(w_hdr)
 
 	var w_grid := GridContainer.new()
-	w_grid.columns = 2
+	w_grid.columns = 1 if _is_ultra_compact else 2
 	w_grid.add_theme_constant_override("h_separation", 8)
 	w_grid.add_theme_constant_override("v_separation", 6)
 	_profile_vb.add_child(w_grid)
 
 	for w in GameState.WONDERS_CATALOG:
 		var got := GameState.discovered_wonders.has(str(w["id"]))
+		var wtitle := str(w["title"])
+		var wdesc := str(w["desc"])
+		var wpos_v: Variant = w.get("pos", Vector3.ZERO)
+		var wpos: Vector3 = wpos_v as Vector3 if wpos_v is Vector3 else Vector3.ZERO
+		var wdist_txt := _format_metric_dist(ppos.distance_to(wpos))
+
 		var wc := PanelContainer.new()
 		wc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		wc.add_theme_stylebox_override("panel", _style_btn_active if got else _style_card)
 		w_grid.add_child(wc)
+
+		var wrow := HBoxContainer.new()
+		wrow.add_theme_constant_override("separation", 6)
+		wc.add_child(wrow)
+
 		var wcol := Color(0.54, 0.98, 0.68) if got else Color(0.76, 0.86, 0.94)
-		var wl := _wrap_icon_label(UIIcons.make_icon_label("check" if got else "lock", "%s\n%s" % [w["title"], w["desc"]], 13, wcol, wcol, 16))
-		wc.add_child(wl)
+		var wl := _wrap_icon_label(UIIcons.make_icon_label("check" if got else "lock", "%s (Cách %s)\n%s" % [wtitle, wdist_txt, wdesc], 12, wcol, wcol, 16))
+		wrow.add_child(wl)
+
+		var b_wpin := _make_btn("Ghim GPS", Vector2(96, 38), _style_btn_compact_gold, Color(1.0, 0.94, 0.58), "gps", Color(1.0, 0.88, 0.38))
+		b_wpin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		b_wpin.add_theme_font_size_override("font_size", 11)
+		UIIcons.apply_button_icon(b_wpin, "gps", 14, Color(1.0, 0.88, 0.38))
+		b_wpin.pressed.connect(func() -> void:
+			GameState.set_gps_pin(wtitle, wpos, "star")
+			if _map_canvas != null:
+				_map_canvas.queue_redraw()
+			close_tablet()
+		)
+		wrow.add_child(b_wpin)
 
 	# 3. Photo Album (real PNG thumbnails from user://photos/)
 	var a_hdr := _wrap_icon_label(UIIcons.make_icon_label("photo", "ALBUM ẢNH THỦ TRƯỞNG %s (%d ảnh đã lưu tại user://photos/)" % [cmd_name.to_upper(), GameState.photo_album.size()], 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17))
@@ -8602,14 +9414,139 @@ func _refresh_exercise_bda_only() -> void:
 
 
 # ==============================================================================
-# TAB 6 (TAB_APPROVALS = 6) — PHÊ DUYỆT CÔNG VĂN & MỆNH LỆNH KHẨN CẤP
+# TAB 4 (TAB_MISSIONS = 4) — NHIỆM VỤ (3 SUB-MODES: TUẦN TRA | PHÊ DUYỆT | SỰ KIỆN)
 # ==============================================================================
-func _build_approvals_tab(parent: Control) -> Control:
+func _build_tab_missions(parent: Control) -> Control:
+	_tab_missions_root = Control.new()
+	_tab_missions_root.name = "TabMissionsRoot"
+	_tab_missions_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	parent.add_child(_tab_missions_root)
+
+	var outer_vb := VBoxContainer.new()
+	outer_vb.name = "TabMissionsOuterVBox"
+	outer_vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	outer_vb.add_theme_constant_override("separation", 6)
+	_tab_missions_root.add_child(outer_vb)
+
+	# 3-button Segmented Mode Bar: Tuần Tra | Phê Duyệt | Sự Kiện
+	_missions_mode_bar = HBoxContainer.new()
+	_missions_mode_bar.name = "MissionsModeBar"
+	_missions_mode_bar.add_theme_constant_override("separation", 6)
+	outer_vb.add_child(_missions_mode_bar)
+
+	_btn_missions_mode_patrol = _make_btn("Tuần Tra", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "patrol", Color(0.38, 0.94, 1.0))
+	_btn_missions_mode_patrol.name = "BtnMissionsModePatrol"
+	_btn_missions_mode_patrol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_missions_mode_patrol.clip_text = true
+	_btn_missions_mode_patrol.add_theme_font_size_override("font_size", 13)
+	_btn_missions_mode_patrol.pressed.connect(func() -> void: set_missions_mode("patrol"))
+	_missions_mode_bar.add_child(_btn_missions_mode_patrol)
+
+	_btn_missions_mode_approvals = _make_btn("Phê Duyệt", Vector2(0, 40), _style_btn_compact, Color(0.95, 0.99, 1.0), "check", Color(1.0, 0.80, 0.34))
+	_btn_missions_mode_approvals.name = "BtnMissionsModeApprovals"
+	_btn_missions_mode_approvals.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_missions_mode_approvals.clip_text = true
+	_btn_missions_mode_approvals.add_theme_font_size_override("font_size", 13)
+	_btn_missions_mode_approvals.pressed.connect(func() -> void: set_missions_mode("approvals"))
+	_missions_mode_bar.add_child(_btn_missions_mode_approvals)
+
+	_btn_missions_mode_events = _make_btn("Sự Kiện", Vector2(0, 40), _style_btn_compact, Color(0.95, 0.99, 1.0), "clipboard", Color(0.56, 0.96, 0.78))
+	_btn_missions_mode_events.name = "BtnMissionsModeEvents"
+	_btn_missions_mode_events.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_missions_mode_events.clip_text = true
+	_btn_missions_mode_events.add_theme_font_size_override("font_size", 13)
+	_btn_missions_mode_events.pressed.connect(func() -> void: set_missions_mode("events"))
+	_missions_mode_bar.add_child(_btn_missions_mode_events)
+
+	var m_stack := Control.new()
+	m_stack.name = "MissionsContentStack"
+	m_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	m_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer_vb.add_child(m_stack)
+
+	# Sub-Mode 1: Tuần Tra
+	_patrol_panel = Control.new()
+	_patrol_panel.name = "MissionsPatrolSubPanel"
+	_patrol_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	m_stack.add_child(_patrol_panel)
+	_build_patrol_subpanel(_patrol_panel)
+
+	# Sub-Mode 2: Phê Duyệt
+	_build_approvals_subpanel(m_stack)
+
+	# Sub-Mode 3: Sự Kiện (Island Urgent Events + Expanded Civic Petitions)
+	_build_events_subpanel(m_stack)
+
+	_sync_missions_mode_visuals()
+	return _tab_missions_root
+
+
+func set_missions_mode(mode: String) -> void:
+	var norm := "patrol"
+	if mode == "approvals" or mode == "events":
+		norm = mode
+	if _missions_mode == norm:
+		if visible and _active_tab == TAB_MISSIONS:
+			match norm:
+				"patrol":
+					_refresh_patrol_subpanel(true)
+				"approvals":
+					_refresh_approvals_tab()
+				"events":
+					_refresh_events_subpanel()
+		return
+	_missions_mode = norm
+	_sync_missions_mode_visuals()
+	match _missions_mode:
+		"patrol":
+			_patrol_refresh_accum = 0.0
+			_refresh_patrol_subpanel(true)
+		"approvals":
+			_refresh_approvals_tab()
+		"events":
+			_refresh_events_subpanel()
+
+
+func open_approvals_tab() -> void:
+	_missions_mode = "approvals"
+	_sync_missions_mode_visuals()
+	open_tablet(TAB_MISSIONS)
+
+
+func _sync_missions_mode_visuals() -> void:
+	var is_pat := (_missions_mode == "patrol")
+	var is_app := (_missions_mode == "approvals")
+	var is_evt := (_missions_mode == "events")
+	if _patrol_panel != null:
+		_patrol_panel.visible = is_pat
+	if _approvals_sc != null:
+		_approvals_sc.visible = is_app
+	if _events_sc != null:
+		_events_sc.visible = is_evt
+	if _btn_missions_mode_patrol != null:
+		var st_p := _style_btn_compact_cyan if is_pat else _style_btn_compact
+		_btn_missions_mode_patrol.add_theme_stylebox_override("normal", st_p)
+		_btn_missions_mode_patrol.add_theme_stylebox_override("hover", st_p)
+		_btn_missions_mode_patrol.add_theme_color_override("font_color", Color(0.92, 0.99, 1.0) if is_pat else Color(0.86, 0.94, 1.0))
+	if _btn_missions_mode_approvals != null:
+		var st_a := _style_btn_compact_danger if (_approval_urgent_count > 0 and is_app) else (_style_btn_compact_gold if is_app else (_style_tab_compact_urgent if _approval_urgent_count > 0 else _style_btn_compact))
+		_btn_missions_mode_approvals.add_theme_stylebox_override("normal", st_a)
+		_btn_missions_mode_approvals.add_theme_stylebox_override("hover", st_a)
+		_btn_missions_mode_approvals.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if (is_app or _approval_pending_count > 0) else Color(0.86, 0.94, 1.0))
+	if _btn_missions_mode_events != null:
+		var st_e := _style_btn_compact_emerald if is_evt else _style_btn_compact
+		_btn_missions_mode_events.add_theme_stylebox_override("normal", st_e)
+		_btn_missions_mode_events.add_theme_stylebox_override("hover", st_e)
+		_btn_missions_mode_events.add_theme_color_override("font_color", Color(0.92, 1.0, 0.94) if is_evt else Color(0.86, 0.94, 1.0))
+
+
+func _build_approvals_subpanel(parent: Control) -> void:
 	var sc := ScrollContainer.new()
 	sc.name = "TabApprovalsScroll"
 	sc.scroll_deadzone = 18
 	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.visible = false
 	parent.add_child(sc)
 	_approvals_sc = sc
 
@@ -8644,7 +9581,7 @@ func _build_approvals_tab(parent: Control) -> Control:
 	_lbl_app_urgent_val = _make_bda_cell(kpi_grid, "Khẩn cấp", "0", Color(1.0, 0.44, 0.36))
 	_lbl_app_done_val = _make_bda_cell(kpi_grid, "Đã duyệt", "0", Color(0.46, 0.98, 0.72))
 
-	# 2. Category Filter Pills: Tất Cả / Khẩn Cấp / Hậu Cần / Quân Sự / Dân Vận
+	# 2. Category Filter Pills: 7 filters
 	var filter_flow := HFlowContainer.new()
 	filter_flow.name = "ApprovalsFilterBar"
 	filter_flow.add_theme_constant_override("h_separation", 6)
@@ -8682,7 +9619,187 @@ func _build_approvals_tab(parent: Control) -> Control:
 	TouchScrollGuard.install(sc)
 	TouchScrollGuard.refresh_children(sc)
 	_sync_approval_filter_buttons()
-	return sc
+
+
+func _build_events_subpanel(parent: Control) -> void:
+	var sc := ScrollContainer.new()
+	sc.name = "TabEventsScroll"
+	sc.scroll_deadzone = 18
+	sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.visible = false
+	parent.add_child(sc)
+	_events_sc = sc
+
+	_events_list_vb = VBoxContainer.new()
+	_events_list_vb.name = "TabEventsListVBox"
+	_events_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_events_list_vb.add_theme_constant_override("separation", 8)
+	sc.add_child(_events_list_vb)
+	TouchScrollGuard.install(sc)
+
+
+func _refresh_events_subpanel() -> void:
+	if _events_list_vb == null:
+		return
+	if not visible or _active_tab != TAB_MISSIONS or _missions_mode != "events":
+		_events_tab_dirty = true
+		return
+	_events_tab_dirty = false
+	for c in _events_list_vb.get_children():
+		_events_list_vb.remove_child(c)
+		c.queue_free()
+
+	var ppos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3.ZERO
+
+	# Section 1: Active Island Urgent Events
+	var urg_hdr := _wrap_icon_label(UIIcons.make_icon_label("warning", "SỰ KIỆN KHẨN CẤP TRÊN ĐẢO & VÙNG BIỂN TRƯỜNG SA", 13, Color(1.0, 0.56, 0.38), Color(1.0, 0.44, 0.32), 16))
+	_events_list_vb.add_child(urg_hdr)
+
+	var urgent_count_shown := 0
+	if IslandLifeEvents != null and IslandLifeEvents.storm_stage in [1, 2, 3]:
+		urgent_count_shown += 1
+		var st_idx := clampi(IslandLifeEvents.storm_stage, 0, IslandLifeEvents.STORM_STAGE_NAMES.size() - 1)
+		var scard := PanelContainer.new()
+		scard.add_theme_stylebox_override("panel", _style_approval_urgent_card)
+		_events_list_vb.add_child(scard)
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 8)
+		scard.add_child(srow)
+		var sinfo := VBoxContainer.new()
+		sinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		srow.add_child(sinfo)
+		sinfo.add_child(_wrap_icon_label(UIIcons.make_icon_label("storm", "BÃO NHIỆT ĐỚI ĐANG HOẠT ĐỘNG · %s" % IslandLifeEvents.STORM_STAGE_NAMES[st_idx], 13, Color(1.0, 0.90, 0.54), Color(1.0, 0.64, 0.32), 16)))
+		var sl_desc := Label.new()
+		sl_desc.text = "Kiểm tra ngay 4 lệnh phòng chống bão (Âu Tàu, HQĐB 147, CSB 8002, Giàn ĐẠI HÙNG-TS)."
+		sl_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sl_desc.add_theme_font_size_override("font_size", 12)
+		sinfo.add_child(sl_desc)
+		var b_go_storm := _make_btn("Mở Ứng Phó Bão", Vector2(140, 42), _style_btn_gold, Color(1.0, 0.94, 0.56), "storm", Color(1.0, 0.86, 0.38))
+		b_go_storm.pressed.connect(func() -> void:
+			_island_mode = "civic"
+			_sync_island_mode_visuals()
+			select_tab(TAB_ISLAND)
+		)
+		srow.add_child(b_go_storm)
+
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_pending_approvals"):
+		var all_d: Array[Dictionary] = IslandCommandManager.get_pending_approvals()
+		for d in all_d:
+			var is_urg := bool(d.get("urgent", false)) or int(d.get("tier", 2)) == 1
+			if not is_urg:
+				continue
+			urgent_count_shown += 1
+			var ucard := PanelContainer.new()
+			ucard.add_theme_stylebox_override("panel", _style_approval_urgent_card)
+			_events_list_vb.add_child(ucard)
+			var urow := HBoxContainer.new()
+			urow.add_theme_constant_override("separation", 8)
+			ucard.add_child(urow)
+			var uinfo := VBoxContainer.new()
+			uinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			urow.add_child(uinfo)
+			var uico := str(d.get("icon", "warning"))
+			uinfo.add_child(_wrap_icon_label(UIIcons.make_icon_label(uico, str(d.get("title", "Sự kiện khẩn")), 13, Color(1.0, 0.92, 0.62), Color(1.0, 0.52, 0.34), 16)))
+			var udesc := Label.new()
+			udesc.text = str(d.get("summary", ""))
+			udesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			udesc.add_theme_font_size_override("font_size", 12)
+			uinfo.add_child(udesc)
+
+			var ubtns := HFlowContainer.new()
+			ubtns.add_theme_constant_override("h_separation", 6)
+			ubtns.add_theme_constant_override("v_separation", 5)
+			uinfo.add_child(ubtns)
+
+			var gps_i := _resolve_dossier_gps_target(d)
+			if bool(gps_i.get("has_pos", false)):
+				var gpos: Vector3 = gps_i["pos"] as Vector3
+				var glbl := str(gps_i["label"])
+				var gico := str(gps_i["icon"])
+				var b_ugps := _make_btn("Ghim GPS (%s)" % _format_metric_dist(ppos.distance_to(gpos)), Vector2(128, 38), _style_btn_compact_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.38))
+				b_ugps.add_theme_font_size_override("font_size", 11)
+				b_ugps.pressed.connect(func() -> void:
+					GameState.set_gps_pin(glbl, gpos, gico)
+					if _map_canvas != null:
+						_map_canvas.queue_redraw()
+					close_tablet()
+				)
+				ubtns.add_child(b_ugps)
+
+			var b_to_app := _make_btn("Xử Lý Tại Phê Duyệt", Vector2(146, 38), _style_btn_compact_active, Color(0.95, 0.99, 1.0), "check", Color(0.48, 1.0, 0.72))
+			b_to_app.add_theme_font_size_override("font_size", 11)
+			b_to_app.pressed.connect(func() -> void: set_missions_mode("approvals"))
+			ubtns.add_child(b_to_app)
+
+	if urgent_count_shown == 0:
+		var calm_card := PanelContainer.new()
+		calm_card.add_theme_stylebox_override("panel", _style_card)
+		_events_list_vb.add_child(calm_card)
+		calm_card.add_child(_wrap_icon_label(UIIcons.make_icon_label("check", "Hiện không có tình huống khẩn cấp nào trên đảo. Vùng trời và vùng biển Trường Sa đang yên bình!", 12, Color(0.56, 0.98, 0.76), Color(0.46, 0.98, 0.72), 16)))
+
+	# Section 2: Expanded Civic Petitions (6 IslandCommandManager.civic_tasks)
+	var pet_hdr := _wrap_icon_label(UIIcons.make_icon_label("clipboard", "THỈNH NGUYỆN MỞ RỘNG (Tự do chọn Ghim GPS hoặc Bỏ qua)", 13, Color(0.76, 0.92, 0.98), Color(0.76, 0.92, 0.98), 16))
+	_events_list_vb.add_child(pet_hdr)
+
+	var pet_shown := 0
+	if IslandCommandManager != null:
+		for task in IslandCommandManager.civic_tasks:
+			var status: String = str(task.get("status", "active"))
+			if status == "dismissed":
+				continue
+			pet_shown += 1
+			var tid: String = str(task["id"])
+			var tpos: Vector3 = task["pos"]
+			var dist_txt := _format_metric_dist(ppos.distance_to(tpos))
+
+			var card := PanelContainer.new()
+			card.add_theme_stylebox_override("panel", _style_btn_active if status == "done" else _style_card)
+			_events_list_vb.add_child(card)
+
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			card.add_child(row)
+
+			var info := VBoxContainer.new()
+			info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(info)
+
+			var badge := " · ĐÃ XONG" if status == "done" else (" · Cách %s · %s" % [dist_txt, str(task["reward"])])
+			var tcol := Color(0.54, 0.98, 0.68) if status == "done" else Color(1.0, 0.94, 0.54)
+			var l1 := _wrap_icon_label(UIIcons.make_icon_label("check" if status == "done" else str(task["icon"]), "%s%s" % [str(task["title"]), badge], 13, tcol, tcol, 16))
+			info.add_child(l1)
+
+			var l2 := Label.new()
+			l2.text = "Từ: %s — %s" % [str(task["giver"]), str(task["desc"])]
+			l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l2.add_theme_font_size_override("font_size", 12)
+			info.add_child(l2)
+
+			if status != "done":
+				var b_pin := _make_btn("Ghim GPS", Vector2(106, 42), _style_btn_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.40))
+				b_pin.pressed.connect(func() -> void:
+					IslandCommandManager.pin_civic_task(tid)
+					close_tablet()
+				)
+				row.add_child(b_pin)
+
+				var b_skip := _make_btn("Bỏ qua", Vector2(78, 42))
+				b_skip.pressed.connect(func() -> void: IslandCommandManager.dismiss_civic_task(tid))
+				row.add_child(b_skip)
+
+	if pet_shown == 0:
+		var emp_p := Label.new()
+		emp_p.text = "Đã xử lý hoặc bỏ qua toàn bộ thỉnh nguyện mở rộng."
+		emp_p.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		emp_p.add_theme_font_size_override("font_size", 12)
+		emp_p.add_theme_color_override("font_color", Color(0.72, 0.86, 0.94))
+		_events_list_vb.add_child(emp_p)
+
+	_apply_scroll_pass_filters(_events_list_vb)
+	if _events_sc != null:
+		TouchScrollGuard.refresh_children(_events_sc)
 
 
 func _select_approval_filter(filter_id: String) -> void:
@@ -8819,24 +9936,38 @@ func _resolve_dossier_gps_target(d: Dictionary) -> Dictionary:
 
 
 func _update_approval_tab_badge() -> void:
-	if _tab_buttons.size() <= TAB_APPROVALS:
-		return
-	var tb := _tab_buttons[TAB_APPROVALS]
-	if tb == null:
-		return
-	if _approval_pending_count > 0:
-		tb.text = "Duyệt (%d)" % _approval_pending_count
-	else:
-		tb.text = "Phê Duyệt"
-	if not _hide_tab_icons:
-		var ico_sz := 12 if (_is_ultra_compact or _is_compact_tabs) else 17
-		if _approval_urgent_count > 0:
-			UIIcons.apply_button_icon(tb, "warning", ico_sz, Color(1.0, 0.44, 0.36))
+	if _tab_buttons.size() > TAB_MISSIONS:
+		var tb := _tab_buttons[TAB_MISSIONS]
+		if tb != null:
+			if _approval_pending_count > 0:
+				tb.text = ("N.Vụ (%d)" if _is_ultra_compact else "Nhiệm Vụ (%d)") % _approval_pending_count
+			else:
+				tb.text = "Nhiệm Vụ"
+			if not _hide_tab_icons:
+				var ico_sz := 12 if (_is_ultra_compact or _is_compact_tabs) else 17
+				if _approval_urgent_count > 0:
+					UIIcons.apply_button_icon(tb, "warning", ico_sz, Color(1.0, 0.44, 0.36))
+				else:
+					UIIcons.apply_button_icon(tb, "clipboard", ico_sz, Color(1.0, 0.76, 0.34))
+				tb.add_theme_constant_override("h_separation", 2 if _is_ultra_compact else (3 if _is_compact_tabs else 6))
+			else:
+				tb.icon = null
+	if _btn_missions_mode_approvals != null:
+		if _approval_pending_count > 0:
+			_btn_missions_mode_approvals.text = ("Duyệt (%d)" if _is_ultra_compact else "Phê Duyệt (%d)") % _approval_pending_count
 		else:
-			UIIcons.apply_button_icon(tb, "check", ico_sz, Color(1.0, 0.76, 0.34))
-		tb.add_theme_constant_override("h_separation", 2 if _is_ultra_compact else (3 if _is_compact_tabs else 6))
-	else:
-		tb.icon = null
+			_btn_missions_mode_approvals.text = "Duyệt" if _is_ultra_compact else "Phê Duyệt"
+		if not _hide_tab_icons:
+			var m_ico_sz := 12 if _is_ultra_compact else 15
+			UIIcons.apply_button_icon(
+				_btn_missions_mode_approvals,
+				"warning" if _approval_urgent_count > 0 else "check",
+				m_ico_sz,
+				Color(1.0, 0.46, 0.36) if _approval_urgent_count > 0 else Color(1.0, 0.80, 0.34)
+			)
+		else:
+			_btn_missions_mode_approvals.icon = null
+	_sync_missions_mode_visuals()
 	_update_tab_button_styles()
 
 
@@ -9004,7 +10135,8 @@ func _refresh_approvals_tab() -> void:
 				_refresh_approvals_tab()
 				_refresh_logistics_card()
 				if is_primary_su30:
-					_refresh_air_patrol_panel(true)
+					_refresh_patrol_subpanel(true)
+					_refresh_air_squadron_tab()
 					if _map_canvas != null:
 						_map_canvas.queue_redraw()
 			)
@@ -9012,28 +10144,27 @@ func _refresh_approvals_tab() -> void:
 
 			var has_self_gps_action := false
 			var has_su30_scramble_btn := is_primary_su30
-			# Optional secondary tactical actions (e.g. Scramble Su-30MK2 / Scramble AEW&C / Bastion-P handoff / QNg-918 self-drive GPS rescue)
+			# Optional secondary tactical actions (skip legacy "reject"/"defer" duplicates — single clean Hoãn button below!)
 			if actions_arr.size() > 1:
 				for ai in range(1, actions_arr.size()):
 					if not (actions_arr[ai] is Dictionary):
 						continue
 					var a_extra := actions_arr[ai] as Dictionary
 					var extra_id := str(a_extra.get("id", ""))
-					if extra_id.is_empty():
+					if extra_id.is_empty() or extra_id in ["reject", "defer"]:
 						continue
 					var is_self_act := (extra_id == "self")
-					var is_reject_act := (extra_id == "reject")
 					var is_su30_act := (extra_id == "scramble_su30")
 					if is_self_act:
 						has_self_gps_action = true
 					if is_su30_act:
 						has_su30_scramble_btn = true
 					var extra_lbl := "Xuất Kích Su-30MK2" if is_su30_act else str(a_extra.get("label", extra_id))
-					var ex_min_sz := Vector2(154, 42) if is_su30_act else (Vector2(142, 42) if is_self_act else (Vector2(118, 42) if is_reject_act else Vector2(130, 42)))
-					var ex_style := _style_btn_amber_tactical if is_su30_act else (_style_btn_gold if is_self_act else (_style_btn_compact_danger if is_reject_act else _style_btn))
-					var ex_col := Color(1.0, 0.96, 0.76) if is_su30_act else (Color(1.0, 0.94, 0.56) if is_self_act else (Color(1.0, 0.90, 0.88) if is_reject_act else Color(0.94, 0.98, 1.0)))
-					var ex_ico := "fighter" if is_su30_act else ("gps" if is_self_act else ("close" if is_reject_act else "radar"))
-					var ex_ico_col := Color(1.0, 0.84, 0.36) if is_su30_act else (Color(1.0, 0.88, 0.40) if is_self_act else (Color(1.0, 0.72, 0.66) if is_reject_act else Color(0.46, 0.94, 1.0)))
+					var ex_min_sz := Vector2(154, 42) if is_su30_act else (Vector2(142, 42) if is_self_act else Vector2(130, 42))
+					var ex_style := _style_btn_amber_tactical if is_su30_act else (_style_btn_gold if is_self_act else _style_btn)
+					var ex_col := Color(1.0, 0.96, 0.76) if is_su30_act else (Color(1.0, 0.94, 0.56) if is_self_act else Color(0.94, 0.98, 1.0))
+					var ex_ico := "fighter" if is_su30_act else ("gps" if is_self_act else "radar")
+					var ex_ico_col := Color(1.0, 0.84, 0.36) if is_su30_act else (Color(1.0, 0.88, 0.40) if is_self_act else Color(0.46, 0.94, 1.0))
 					var b_ex := _make_btn(
 						extra_lbl,
 						ex_min_sz,
@@ -9053,11 +10184,12 @@ func _refresh_approvals_tab() -> void:
 						var t_e := str(res_e.get("toast", ""))
 						if _lbl_approvals_feedback != null and not t_e.is_empty():
 							_lbl_approvals_feedback.text = t_e
-							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.74, 0.54) if is_reject_act else (Color(1.0, 0.86, 0.38) if (is_self_act or is_su30_act) else Color(0.56, 0.98, 0.78)))
+							_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.86, 0.38) if (is_self_act or is_su30_act) else Color(0.56, 0.98, 0.78))
 							_lbl_approvals_feedback.visible = true
 						_refresh_approvals_tab()
 						if is_su30_act:
-							_refresh_air_patrol_panel(true)
+							_refresh_patrol_subpanel(true)
+							_refresh_air_squadron_tab()
 					)
 					btn_flow.add_child(b_ex)
 
@@ -9082,7 +10214,8 @@ func _refresh_approvals_tab() -> void:
 						_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.86, 0.38))
 						_lbl_approvals_feedback.visible = true
 					_refresh_approvals_tab()
-					_refresh_air_patrol_panel(true)
+					_refresh_patrol_subpanel(true)
+					_refresh_air_squadron_tab()
 					if _map_canvas != null:
 						_map_canvas.queue_redraw()
 				)
@@ -9113,14 +10246,17 @@ func _refresh_approvals_tab() -> void:
 					if _map_canvas != null:
 						_map_canvas.queue_redraw()
 					if _lbl_approvals_feedback != null:
-						_lbl_approvals_feedback.text = "[GPS] Đã ghim tọa độ: %s (X: %.0f, Z: %.0f)" % [g_lbl, g_pos.x, g_pos.z]
+						_lbl_approvals_feedback.text = "[GPS] Đã ghim tọa độ: %s (X: %.0f, Z: %.0f)" % [g_lbl, _clean_zero(g_pos.x), _clean_zero(g_pos.z)]
 						_lbl_approvals_feedback.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
 						_lbl_approvals_feedback.visible = true
 				)
 				btn_flow.add_child(b_gps)
 
-			# [Hoãn] defer dossier
-			var b_def := _make_btn("Hoãn", Vector2(82, 42), _style_btn, Color(0.88, 0.94, 0.98), "clock", Color(0.76, 0.88, 0.96))
+			# Single clean [Hoãn] / [Hoãn (1 ngày)] defer button (no duplicate reject/defer!)
+			var def_lbl := str(d.get("defer_label", "Hoãn"))
+			if def_lbl.is_empty():
+				def_lbl = "Hoãn"
+			var b_def := _make_btn(def_lbl, Vector2(124 if def_lbl.length() > 6 else 86, 42), _style_btn, Color(0.88, 0.94, 0.98), "clock", Color(0.76, 0.88, 0.96))
 			b_def.pressed.connect(func() -> void:
 				_suppress_approvals_signal_refresh = true
 				var res_d: Dictionary = IslandCommandManager.defer_dossier(cap_did)
@@ -9211,8 +10347,12 @@ func open_tablet(tab_idx: int = 0) -> void:
 	visible = true
 	GameState.tablet_open = true
 	GameState.release_mouse_capture()
-	_cmd_refresh_accum = 0.0
-	_air_patrol_refresh_accum = 0.0
+	_navy_refresh_accum = 0.0
+	_air_refresh_accum = 0.0
+	_atc_refresh_accum = 0.0
+	_isl_refresh_accum = 0.0
+	_oil_refresh_accum = 0.0
+	_patrol_refresh_accum = 0.0
 	_ex_refresh_accum = 0.0
 	_map_redraw_accum = 0.0
 	_urgent_pulse_accum = 0.0
@@ -9240,7 +10380,7 @@ func _update_tab_button_styles() -> void:
 		if tb == null:
 			continue
 		var is_sel := (i == _active_tab)
-		var is_urgent_tab := (i == TAB_APPROVALS and _approval_urgent_count > 0)
+		var is_urgent_tab := (i == TAB_MISSIONS and _approval_urgent_count > 0)
 		var st: StyleBoxFlat
 		if is_urgent_tab:
 			if use_compact_style:
@@ -9255,7 +10395,7 @@ func _update_tab_button_styles() -> void:
 		tb.add_theme_stylebox_override("hover", st)
 		if is_urgent_tab:
 			tb.add_theme_color_override("font_color", Color(1.0, 0.90, 0.86))
-		elif i == TAB_APPROVALS and _approval_pending_count > 0:
+		elif i == TAB_MISSIONS and _approval_pending_count > 0:
 			tb.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
 		else:
 			tb.add_theme_color_override("font_color", Color(0.95, 0.99, 1.0))
@@ -9267,7 +10407,7 @@ func select_tab(idx: int) -> void:
 		_tab_pages[i].visible = (i == _active_tab)
 	_update_tab_button_styles()
 	match _active_tab:
-		0:
+		TAB_MAP:
 			_map_redraw_accum = 0.0
 			_map_activity_accum = 0.0
 			if _map_canvas != null:
@@ -9284,36 +10424,55 @@ func select_tab(idx: int) -> void:
 				if _map_action_card != null and _map_action_card.visible and not _selected_poi.is_empty():
 					_refresh_map_action_card(false)
 				_map_canvas.queue_redraw()
-		1:
-			_cmd_refresh_accum = 0.0
-			_air_patrol_refresh_accum = 0.0
-			_sync_cmd_mode_visuals()
-			if _cmd_mode == "personnel":
-				_refresh_personnel_tab()
-			elif _cmd_mode == "air_patrol":
-				_refresh_air_patrol_panel(true)
-			else:
-				_refresh_command_tab()
-		2:
-			_oil_refresh_accum = 0.0
-			_sync_civic_mode_visuals()
-			if _civic_mode == "oil_gas":
-				_refresh_oil_gas_subpage()
-			else:
-				_refresh_civic_tab()
-		3: _refresh_profile_tab()
-		4: _refresh_settings_tab()
-		5:
+		TAB_NAVY:
+			_navy_refresh_accum = 0.0
 			_ex_refresh_accum = 0.0
-			_refresh_exercise_tab()
-		TAB_APPROVALS:
-			_refresh_approvals_tab()
+			_sync_navy_mode_visuals()
+			if _navy_mode == "exercise":
+				_refresh_exercise_tab()
+			else:
+				_refresh_navy_fleet_tab()
+		TAB_AIR:
+			_air_refresh_accum = 0.0
+			_atc_refresh_accum = 0.0
+			_sync_air_mode_visuals()
+			if _air_mode == "atc":
+				_refresh_air_atc_panel()
+			else:
+				_refresh_air_squadron_tab()
+		TAB_ISLAND:
+			_isl_refresh_accum = 0.0
+			_oil_refresh_accum = 0.0
+			_sync_island_mode_visuals()
+			match _island_mode:
+				"oil_gas":
+					_refresh_oil_gas_subpage()
+				"civic":
+					_refresh_civic_tab()
+				"personnel":
+					_refresh_personnel_tab()
+				_:
+					_refresh_island_logistics_tab()
+		TAB_MISSIONS:
+			_patrol_refresh_accum = 0.0
+			_sync_missions_mode_visuals()
+			match _missions_mode:
+				"approvals":
+					_refresh_approvals_tab()
+				"events":
+					_refresh_events_subpanel()
+				_:
+					_refresh_patrol_subpanel(true)
+		TAB_PROFILE:
+			_refresh_profile_tab()
+		TAB_SETTINGS:
+			_refresh_settings_tab()
 
 
 func _process(delta: float) -> void:
 	if not visible:
 		return
-	# Zero-allocation 10 Hz pulsing red border highlight on Tab 6 whenever urgent_count > 0
+	# Zero-allocation 10 Hz pulsing red border highlight on Tab 4 (Nhiệm Vụ) whenever urgent_count > 0
 	if _approval_urgent_count > 0:
 		_urgent_pulse_accum += delta
 		if _urgent_pulse_accum >= 0.10:
@@ -9334,7 +10493,7 @@ func _process(delta: float) -> void:
 				_style_tab_compact_urgent.border_color = pulse_col
 			if _style_tab_compact_urgent_active != null:
 				_style_tab_compact_urgent_active.border_color = pulse_col
-	if _active_tab == 0 and _map_canvas != null:
+	if _active_tab == TAB_MAP and _map_canvas != null:
 		if _map_hint_timer > 0.0:
 			_map_hint_timer -= delta
 			if _map_hint_timer <= 0.0 and _map_hint_pill != null:
@@ -9353,38 +10512,68 @@ func _process(delta: float) -> void:
 		_map_activity_accum += delta
 		if _map_activity_accum >= 0.50:
 			_map_activity_accum = 0.0
-			if _map_drawer_panel != null and _map_drawer_panel.visible:
+			if _map_drawer_panel != null and _map_drawer_panel.visible and _map_drawer_tab == "activity":
 				_refresh_map_activity_list()
 			if _map_action_card != null and _map_action_card.visible and not _selected_poi.is_empty():
 				var skind := str(_selected_poi.get("kind", ""))
 				if skind in ["vessel", "aircraft", "fishing", "c4isr"]:
 					_refresh_map_action_card(false)
-	elif _active_tab == 1:
-		if _cmd_mode == "air_patrol":
-			_air_patrol_refresh_accum += delta
-			if _air_patrol_refresh_accum >= 0.50:
-				_air_patrol_refresh_accum = 0.0
-				_refresh_air_patrol_panel(false)
-		elif _cmd_mode == "fleet":
-			if _cmd_tab_dirty:
-				_cmd_refresh_accum = 0.0
-				_refresh_command_tab()
-			elif _logistics_card_dirty:
-				_refresh_logistics_card()
+	elif _active_tab == TAB_NAVY:
+		if _navy_mode == "exercise":
+			_ex_refresh_accum += delta
+			if _ex_refresh_accum >= 0.50:
+				_ex_refresh_accum = 0.0
+				_refresh_exercise_bda_only()
+		else:
+			if _navy_tab_dirty:
+				_navy_refresh_accum = 0.0
+				_refresh_navy_fleet_tab()
 			else:
-				_cmd_refresh_accum += delta
-				if _cmd_refresh_accum >= 1.0:
-					_cmd_refresh_accum = 0.0
-					_refresh_command_tab()
-	elif _active_tab == 2:
-		if _civic_mode == "oil_gas":
+				_navy_refresh_accum += delta
+				if _navy_refresh_accum >= 1.0:
+					_navy_refresh_accum = 0.0
+					_refresh_navy_fleet_tab()
+	elif _active_tab == TAB_AIR:
+		if _air_mode == "atc":
+			_atc_refresh_accum += delta
+			if _atc_refresh_accum >= 0.50:
+				_atc_refresh_accum = 0.0
+				_refresh_air_atc_panel()
+		else:
+			if _air_tab_dirty:
+				_air_refresh_accum = 0.0
+				_refresh_air_squadron_tab()
+			else:
+				_air_refresh_accum += delta
+				if _air_refresh_accum >= 1.0:
+					_air_refresh_accum = 0.0
+					_refresh_air_squadron_tab()
+	elif _active_tab == TAB_ISLAND:
+		if _island_mode == "logistics":
+			if _logistics_card_dirty:
+				_isl_refresh_accum = 0.0
+				_refresh_island_logistics_tab()
+			else:
+				_isl_refresh_accum += delta
+				if _isl_refresh_accum >= 1.0:
+					_isl_refresh_accum = 0.0
+					_refresh_island_logistics_tab()
+		elif _island_mode == "oil_gas":
 			_oil_refresh_accum += delta
 			if _oil_refresh_accum >= 1.0:
 				_oil_refresh_accum = 0.0
 				_refresh_oil_gas_subpage()
-		elif _civic_tab_dirty:
+		elif _island_mode == "civic" and _civic_tab_dirty:
 			_refresh_civic_tab()
-	elif _active_tab == 3 and not _pending_thumb_loads.is_empty():
+	elif _active_tab == TAB_MISSIONS:
+		if _missions_mode == "patrol":
+			_patrol_refresh_accum += delta
+			if _patrol_refresh_accum >= 0.50:
+				_patrol_refresh_accum = 0.0
+				_refresh_patrol_subpanel(false)
+		elif _missions_mode == "events" and _events_tab_dirty:
+			_refresh_events_subpanel()
+	elif _active_tab == TAB_PROFILE and not _pending_thumb_loads.is_empty():
 		var item: Dictionary = _pending_thumb_loads.pop_front()
 		var fpath: String = str(item.get("path", ""))
 		var tr = item.get("rect", null)
@@ -9398,11 +10587,6 @@ func _process(delta: float) -> void:
 					var tex := ImageTexture.create_from_image(img)
 					_photo_thumb_cache[fpath] = tex
 					(tr as TextureRect).texture = tex
-	elif _active_tab == 5:
-		_ex_refresh_accum += delta
-		if _ex_refresh_accum >= 0.5:
-			_ex_refresh_accum = 0.0
-			_refresh_exercise_bda_only()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -9438,6 +10622,7 @@ func _apply_safe_area() -> void:
 		_frame.offset_right = -4.0
 		_frame.offset_bottom = 0.0
 
+	var prev_ultra_compact := _is_ultra_compact
 	var ultra_compact := safe_w < 740.0 or safe_h < 340.0
 	var compact_tabs := safe_w < 1260.0
 	var hide_tab_icons := safe_w < 640.0
@@ -9465,7 +10650,7 @@ func _apply_safe_area() -> void:
 		if tb == null:
 			continue
 		var td: Dictionary = TAB_DEFS[i]
-		if i != TAB_APPROVALS:
+		if i != TAB_MISSIONS:
 			tb.text = str(td["short"]) if compact_tabs else str(td["full"])
 		tb.clip_text = compact_tabs
 		if ultra_compact:
@@ -9491,7 +10676,7 @@ func _apply_safe_area() -> void:
 	if _btn_close != null:
 		if ultra_compact:
 			_btn_close.text = ""
-			_btn_close.custom_minimum_size = Vector2(36, 38)
+			_btn_close.custom_minimum_size = Vector2(38, 38)
 			UIIcons.apply_button_icon(_btn_close, "close", 15, Color(1.0, 0.84, 0.80))
 			_btn_close.add_theme_stylebox_override("normal", _style_btn_compact_danger)
 			_btn_close.add_theme_stylebox_override("hover", _style_btn_compact_danger)
@@ -9510,12 +10695,12 @@ func _apply_safe_area() -> void:
 			_btn_close.add_theme_stylebox_override("normal", _style_btn_danger)
 			_btn_close.add_theme_stylebox_override("hover", _style_btn_danger)
 
-	# Responsive Tab 0 Full-Bleed ECDIS floating overlays (iPhone 812x375 & Desktop 1280x720)
+	# Responsive Tab 0 Full-Bleed ECDIS floating overlays (iPhone 812x375 & Desktop 1280x720, touch >= 36px)
 	_map_last_safe_w = safe_w
 	if not _map_drawer_user_toggled and _map_drawer_panel != null:
 		_map_drawer_panel.visible = (safe_w >= 900.0)
 	var top_fs := 10 if safe_w < 780.0 else (11 if compact_tabs else 12)
-	var top_btn_h := 30 if ultra_compact else (32 if compact_tabs else 34)
+	var top_btn_h := 36 if compact_tabs else 38
 	if _map_top_hb != null:
 		_map_top_hb.add_theme_constant_override("separation", 3 if ultra_compact else (4 if compact_tabs else 5))
 	if _btn_map_isl != null:
@@ -9550,9 +10735,9 @@ func _apply_safe_area() -> void:
 		else:
 			UIIcons.apply_button_icon(_btn_map_me, "gps", 12 if compact_tabs else 14, Color(1.0, 0.90, 0.36))
 	if _btn_map_zin != null:
-		_btn_map_zin.custom_minimum_size = Vector2(34, 32) if ultra_compact else Vector2(38, 36)
+		_btn_map_zin.custom_minimum_size = Vector2(36, 36) if ultra_compact else Vector2(40, 38)
 	if _btn_map_zout != null:
-		_btn_map_zout.custom_minimum_size = Vector2(34, 32) if ultra_compact else Vector2(38, 36)
+		_btn_map_zout.custom_minimum_size = Vector2(36, 36) if ultra_compact else Vector2(40, 38)
 	for cb in _map_card_btns:
 		if cb != null:
 			cb.custom_minimum_size = Vector2(0, 36 if ultra_compact else 38)
@@ -9563,10 +10748,23 @@ func _apply_safe_area() -> void:
 		_lbl_card_meta.add_theme_font_size_override("font_size", 10 if ultra_compact else 11)
 	_layout_map_floating_overlays()
 
-	# Responsive Tab 1 Fleet Command (1-column vertical scroll when safe_w < 740) & Tab 5 Exercise button typography
-	_set_cmd_tab_single_column(safe_w < 740.0)
-	if _tab_cmd_hb != null:
-		_tab_cmd_hb.add_theme_constant_override("separation", 8 if ultra_compact else 12)
+	# Responsive Tab 1 Hải Quân (2-col -> 1-col scroll when safe_w < 740) & Tập Trận typography
+	_set_navy_tab_single_column(safe_w < 740.0)
+	if _navy_hb != null:
+		_navy_hb.add_theme_constant_override("separation", 8 if ultra_compact else 12)
+	var mode_h := 38 if ultra_compact else 40
+	var mode_fs := 11 if ultra_compact else 13
+	var mode_ico := 12 if ultra_compact else 15
+	if _navy_mode_bar != null:
+		_navy_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
+	if _btn_navy_mode_fleet != null:
+		_btn_navy_mode_fleet.text = "Biên Đội" if ultra_compact else "Biên Đội & Tàu"
+		_btn_navy_mode_fleet.custom_minimum_size = Vector2(0, mode_h)
+		_btn_navy_mode_fleet.add_theme_font_size_override("font_size", mode_fs)
+	if _btn_navy_mode_exercise != null:
+		_btn_navy_mode_exercise.text = "Tập Trận"
+		_btn_navy_mode_exercise.custom_minimum_size = Vector2(0, mode_h)
+		_btn_navy_mode_exercise.add_theme_font_size_override("font_size", mode_fs)
 	var fc_fs := 11 if ultra_compact else 12
 	for fb in _fc_compact_btns:
 		if fb != null:
@@ -9579,40 +10777,92 @@ func _apply_safe_area() -> void:
 		_btn_ex_cam.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
 	if _btn_ex_stop != null:
 		_btn_ex_stop.add_theme_font_size_override("font_size", 12 if ultra_compact else 14)
-	for afid in _approval_filter_btns.keys():
-		var afb := _approval_filter_btns[afid] as Button
-		if afb != null:
-			afb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
-			afb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
-	if _cmd_mode_bar != null:
-		_cmd_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
-	var cmd_ico_sz := 12 if ultra_compact else 16
-	if _btn_cmd_mode_fleet != null:
-		_btn_cmd_mode_fleet.text = "Hạm Đội" if ultra_compact else "Hạm Đội & Đảo"
-		_btn_cmd_mode_fleet.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
-		_btn_cmd_mode_fleet.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+
+	# Responsive Tab 2 Không Quân & embedded ATCControlPanelView
+	if _air_mode_bar != null:
+		_air_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
+	if _btn_air_mode_squadron != null:
+		_btn_air_mode_squadron.text = "Phi Đội" if ultra_compact else "Phi Đội & Bay"
+		_btn_air_mode_squadron.custom_minimum_size = Vector2(0, mode_h)
+		_btn_air_mode_squadron.add_theme_font_size_override("font_size", mode_fs)
+	if _btn_air_mode_atc != null:
+		_btn_air_mode_atc.text = "ATC" if ultra_compact else "Điều Phối ATC"
+		_btn_air_mode_atc.custom_minimum_size = Vector2(0, mode_h)
+		_btn_air_mode_atc.add_theme_font_size_override("font_size", mode_fs)
+	if _atc_panel_view != null and is_instance_valid(_atc_panel_view) and _atc_panel_view.has_method("setup"):
+		if ultra_compact != prev_ultra_compact:
+			_atc_panel_view.call("setup", _get_atc_controller(), _get_c4isr_network(), ultra_compact)
+
+	# Responsive Tab 3 Quản Lý Đảo (4 Sub-Modes + 1-column mobile logistics folding)
+	_set_island_tab_single_column(safe_w < 740.0)
+	if _isl_hb != null:
+		_isl_hb.add_theme_constant_override("separation", 8 if ultra_compact else 12)
+	if _island_mode_bar != null:
+		_island_mode_bar.add_theme_constant_override("separation", 3 if ultra_compact else 5)
+	var isl_fs := 10 if safe_w < 680.0 else (11 if ultra_compact else 12)
+	if _btn_isl_mode_logistics != null:
+		_btn_isl_mode_logistics.text = "Đảo & Kho" if ultra_compact else "Đảo & Hậu Cần"
+		_btn_isl_mode_logistics.custom_minimum_size = Vector2(0, mode_h)
+		_btn_isl_mode_logistics.add_theme_font_size_override("font_size", isl_fs)
 		if hide_tab_icons:
-			_btn_cmd_mode_fleet.icon = null
+			_btn_isl_mode_logistics.icon = null
 		else:
-			UIIcons.apply_button_icon(_btn_cmd_mode_fleet, "hq", cmd_ico_sz, Color(1.0, 0.88, 0.40))
-	if _btn_cmd_mode_air_patrol != null:
-		_btn_cmd_mode_air_patrol.text = "Tuần Tra · KQ" if ultra_compact else "Tuần Tra & Su-30"
-		_btn_cmd_mode_air_patrol.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
-		_btn_cmd_mode_air_patrol.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+			UIIcons.apply_button_icon(_btn_isl_mode_logistics, "warehouse", mode_ico, Color(1.0, 0.88, 0.38))
+	if _btn_isl_mode_oil != null:
+		_btn_isl_mode_oil.text = "Dầu Khí"
+		_btn_isl_mode_oil.custom_minimum_size = Vector2(0, mode_h)
+		_btn_isl_mode_oil.add_theme_font_size_override("font_size", isl_fs)
 		if hide_tab_icons:
-			_btn_cmd_mode_air_patrol.icon = null
+			_btn_isl_mode_oil.icon = null
 		else:
-			UIIcons.apply_button_icon(_btn_cmd_mode_air_patrol, "fighter", cmd_ico_sz, Color(0.38, 0.94, 1.0))
-	if _btn_cmd_mode_personnel != null:
+			UIIcons.apply_button_icon(_btn_isl_mode_oil, "fuel", mode_ico, Color(1.0, 0.66, 0.24))
+	if _btn_isl_mode_civic != null:
+		_btn_isl_mode_civic.text = "Dân Vận" if ultra_compact else "Dân Vận & Bão"
+		_btn_isl_mode_civic.custom_minimum_size = Vector2(0, mode_h)
+		_btn_isl_mode_civic.add_theme_font_size_override("font_size", isl_fs)
+		if hide_tab_icons:
+			_btn_isl_mode_civic.icon = null
+		else:
+			UIIcons.apply_button_icon(_btn_isl_mode_civic, "heart", mode_ico, Color(0.55, 0.96, 0.78))
+	if _btn_isl_mode_personnel != null:
 		_sync_personnel_mode_button_count()
-		_btn_cmd_mode_personnel.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
-		_btn_cmd_mode_personnel.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
+		_btn_isl_mode_personnel.custom_minimum_size = Vector2(0, mode_h)
+		_btn_isl_mode_personnel.add_theme_font_size_override("font_size", isl_fs)
 		if hide_tab_icons:
-			_btn_cmd_mode_personnel.icon = null
+			_btn_isl_mode_personnel.icon = null
 		else:
-			UIIcons.apply_button_icon(_btn_cmd_mode_personnel, "rank_star", cmd_ico_sz, Color(0.98, 0.84, 0.36))
-	if _air_patrol_kpi_grid != null:
-		_air_patrol_kpi_grid.columns = 2 if ultra_compact else 4
+			UIIcons.apply_button_icon(_btn_isl_mode_personnel, "rank_star", mode_ico, Color(0.98, 0.84, 0.36))
+	for rid in _log_route_btns.keys():
+		var rb := _log_route_btns[rid] as Button
+		if rb != null:
+			rb.custom_minimum_size = Vector2(0, 38)
+			rb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
+	if _oil_kpi_grid != null:
+		_oil_kpi_grid.columns = 2 if ultra_compact else 3
+	if _oil_wells_grid != null:
+		_oil_wells_grid.columns = 2 if ultra_compact else 3
+	for puid in _personnel_unit_btns.keys():
+		var pub := _personnel_unit_btns[puid] as Button
+		if pub != null:
+			pub.custom_minimum_size = Vector2(0, 38)
+			pub.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
+
+	# Responsive Tab 4 Nhiệm Vụ (Tuần Tra | Phê Duyệt | Sự Kiện)
+	if _missions_mode_bar != null:
+		_missions_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
+	if _btn_missions_mode_patrol != null:
+		_btn_missions_mode_patrol.text = "Tuần Tra"
+		_btn_missions_mode_patrol.custom_minimum_size = Vector2(0, mode_h)
+		_btn_missions_mode_patrol.add_theme_font_size_override("font_size", mode_fs)
+	if _btn_missions_mode_approvals != null:
+		_btn_missions_mode_approvals.custom_minimum_size = Vector2(0, mode_h)
+		_btn_missions_mode_approvals.add_theme_font_size_override("font_size", mode_fs)
+	if _btn_missions_mode_events != null:
+		_btn_missions_mode_events.text = "Sự Kiện"
+		_btn_missions_mode_events.custom_minimum_size = Vector2(0, mode_h)
+		_btn_missions_mode_events.add_theme_font_size_override("font_size", mode_fs)
+	if _patrol_kpi_grid != null:
+		_patrol_kpi_grid.columns = 2 if ultra_compact else 4
 	for psid in _patrol_sector_btns.keys():
 		var psb := _patrol_sector_btns[psid] as Button
 		if psb != null:
@@ -9623,22 +10873,8 @@ func _apply_safe_area() -> void:
 		if pmb != null:
 			pmb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 			pmb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
-	if _civic_mode_bar != null:
-		_civic_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
-	if _btn_civic_mode_life != null:
-		_btn_civic_mode_life.text = "Dân Vận" if ultra_compact else "Dân Vận & Đời Sống"
-		_btn_civic_mode_life.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
-		_btn_civic_mode_life.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
-	if _btn_civic_mode_oil != null:
-		_btn_civic_mode_oil.text = "Dầu Khí" if ultra_compact else "Dầu Khí Biển Đông"
-		_btn_civic_mode_oil.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
-		_btn_civic_mode_oil.add_theme_font_size_override("font_size", 11 if ultra_compact else 13)
-	if _oil_kpi_grid != null:
-		_oil_kpi_grid.columns = 2 if ultra_compact else 3
-	if _oil_wells_grid != null:
-		_oil_wells_grid.columns = 2 if ultra_compact else 3
-	for puid in _personnel_unit_btns.keys():
-		var pub := _personnel_unit_btns[puid] as Button
-		if pub != null:
-			pub.custom_minimum_size = Vector2(0, 38)
-			pub.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
+	for afid in _approval_filter_btns.keys():
+		var afb := _approval_filter_btns[afid] as Button
+		if afb != null:
+			afb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
+			afb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)

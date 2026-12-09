@@ -222,6 +222,7 @@ var _avenue_trees_added: Array[Dictionary] = []
 var _roadside_flower_bed_count: int = 0
 var _roadside_blossom_count: int = 0
 var _last_wind_val: float = -1.0
+var _last_wind_dir: Vector2 = Vector2.ZERO
 var _last_bloom_val: float = -1.0
 var _last_spray_speed: float = -1.0
 
@@ -304,10 +305,21 @@ func _process(_delta: float) -> void:
 
 func _sync_shader_uniforms(force: bool = false) -> void:
 	var wind := GameState.wind_strength
-	if force or absf(wind - _last_wind_val) > 0.002:
+	var wd := GameState.wind_dir_xz
+	if not wd.is_finite() or wd.length_squared() < 1e-6:
+		wd = Vector2(-0.70710678, 0.70710678)
+	var wind_dirty := force or absf(wind - _last_wind_val) > 0.002 or wd.distance_squared_to(_last_wind_dir) > 0.0001
+	if wind_dirty:
 		_last_wind_val = wind
-		for mat in _wind_materials:
+		_last_wind_dir = wd
+	var fol_phase := OceanPhysics.foliage_phase
+	var flt_phase := OceanPhysics.foliage_flutter_phase
+	for mat in _wind_materials:
+		if wind_dirty:
 			mat.set_shader_parameter("u_wind_strength", wind)
+			mat.set_shader_parameter("u_wind_dir", wd)
+		mat.set_shader_parameter("u_foliage_phase", fol_phase)
+		mat.set_shader_parameter("u_foliage_flutter_phase", flt_phase)
 	var bloom := GameState.bang_vuong_bloom
 	if force or absf(bloom - _last_bloom_val) > 0.002:
 		_last_bloom_val = bloom
@@ -355,6 +367,9 @@ func _make_wind_mat(
 	mat.set_shader_parameter("u_under_bounce_amount", under_amt)
 	mat.set_shader_parameter("u_sway_amp", sway_amp)
 	mat.set_shader_parameter("u_sway_freq", sway_freq)
+	mat.set_shader_parameter("u_wind_dir", GameState.wind_dir_xz)
+	mat.set_shader_parameter("u_foliage_phase", OceanPhysics.foliage_phase)
+	mat.set_shader_parameter("u_foliage_flutter_phase", OceanPhysics.foliage_flutter_phase)
 	mat.set_shader_parameter("u_roughness", rough)
 	mat.set_shader_parameter("u_alpha_scissor", alpha_scissor)
 	mat.set_shader_parameter("u_pin_bottom_uv", pin_bottom_uv)

@@ -6,7 +6,7 @@ extends Node3D
 ## - 29 Walkable Isolated Interiors via InteriorManager (0 LightmapGI) + 84 Living Island NPCs + 5 DK1/15 Soldiers
 ## - Open Ocean Archipelago (6 Offshore Islands, Coral Reef, 250m Abyss Wreck, Blue Whale/Dolphins/Manta/Seagulls)
 ## - Cleanly Separated GTA HUDs: ExplorationHUD (>90% open), VehicleHUD, SubmarineHUD, CSB8002HUD, HQ179HUD
-## - 6-Tab CommanderTablet + FleetCommandManager (4 Formations · ROE · Multi-WP GPS) + LiveFireExerciseDirector (14-Target Joint BDA)
+## - 7-Tab CommanderTablet + FleetCommandManager (4 Formations · ROE · Multi-WP GPS) + LiveFireExerciseDirector (14-Target Joint BDA)
 
 const PROXIMITY_SCAN_INTERVAL: float = 0.12
 const FISHING_MINIGAME_SCRIPT := preload("res://scenes/minigames/fishing_minigame.gd")
@@ -105,6 +105,9 @@ var _last_sky_sun_dir: Vector3 = Vector3.ZERO
 var _last_sky_weather: String = ""
 var _last_sky_storm: float = -1.0
 var _last_sky_rain: float = -1.0
+var _last_sky_wind_dir: Vector2 = Vector2.ZERO
+var _cloud_uv_phase: Vector2 = Vector2.ZERO
+var _cloud_warp_phase: float = 0.0
 var _wet_surfaces_synced_dry: bool = false
 var _rain_particles: GPUParticles3D = null
 var _storm_spindrift: GPUParticles3D = null
@@ -269,6 +272,7 @@ var _env_last_fog_density: float = -1.0
 var _env_last_fog_sky: float = -1.0
 var _last_window_glow_nf: float = -1.0
 var _last_flag_wind_val: float = -1.0
+var _last_flag_wind_dir: Vector2 = Vector2.ZERO
 var _joystick_customizer: JoystickCustomizerOverlay = null
 var _customizer_return_target: String = ""
 var _title_scenic_cam: Camera3D = null
@@ -307,8 +311,8 @@ var _active_vessel_info_cache: Dictionary = {
 	"id": "foot",
 	"name": "Thủ Trưởng Quốc Thông",
 	"draft_m": 0.0,
-	"max_knots": 3.5,
-	"knots": 0.0,
+	"max_speed_kmh": 6.5,
+	"speed_kmh": 0.0,
 	"yaw": 0.0,
 	"pos": Vector3.ZERO,
 	"can_gps_sail": false,
@@ -728,6 +732,11 @@ func _exit_tree() -> void:
 	SatelliteIslandsBuilder.clear_caches()
 	OilGasHQExterior.clear_caches()
 	Su30ModelBuilder.clear_caches()
+	C295ModelBuilder.clear_caches()
+	EC225ModelBuilder.clear_caches()
+	Ka27PLModelBuilder.clear_caches()
+	ShipBowWaveVFX.clear_caches()
+	CurvedWakeTrail.clear_caches()
 
 
 func _register_interior_context() -> void:
@@ -1075,7 +1084,7 @@ func _on_oil_crew_heli_dispatch_requested(mission_kind: String) -> void:
 func _open_oil_gas_tablet() -> void:
 	if _tablet == null or not is_instance_valid(_tablet):
 		return
-	_open_tablet_tab(2)
+	_open_tablet_tab(3)
 	if _tablet.is_tablet_open() and _tablet.has_method("open_oil_gas_tab"):
 		_tablet.call("open_oil_gas_tab")
 
@@ -1123,7 +1132,7 @@ func _on_sleep_scene_requested(wake_hour: float, wake_msg: String) -> void:
 func _open_personnel_tablet() -> void:
 	if _tablet == null or not is_instance_valid(_tablet):
 		return
-	_open_tablet_tab(1)
+	_open_tablet_tab(3)
 	if _tablet.is_tablet_open() and _tablet.has_method("open_personnel_tab"):
 		_tablet.open_personnel_tab()
 
@@ -1217,6 +1226,14 @@ func _setup_hq179_flagship() -> void:
 	_hq179_hud.bind_vessel(_hq179)
 	if _hud != null and _hq179_hud.has_method("set_exploration_hud"):
 		_hq179_hud.set_exploration_hud(_hud)
+
+	# Wire all 10/10 aircraft to AirfieldATCController (bind shipboard Ka-27PL 7543 & CSB SAR-01 helis)
+	if _atc_controller != null and is_instance_valid(_atc_controller) and _atc_controller.has_method("register_ship_helis"):
+		var _hq179_ka27: Node = _hq179.get_ka27_heli() if (_hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_ka27_heli")) else null
+		var _csb8002_sar: Node = _csb8002.get_sar_heli() if (_csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("get_sar_heli")) else null
+		_atc_controller.register_ship_helis(_hq179_ka27, _csb8002_sar)
+	if _island != null and is_instance_valid(_island) and _island.has_method("set_atc_controller"):
+		_island.set_atc_controller(_atc_controller)
 
 
 func _setup_missile_defense_systems() -> void:
@@ -1795,7 +1812,7 @@ func _on_cinematic_intro_finished(source: String) -> void:
 			_defense_hud.visible = _cinematic_saved_defense_hud
 		if _cinematic_saved_tablet_open and _tablet != null:
 			_cinematic_saved_tablet_open = false
-			_open_tablet_tab(4)
+			_open_tablet_tab(6)
 		else:
 			_cinematic_saved_tablet_open = false
 	else:
@@ -1871,7 +1888,7 @@ func _on_joystick_customizer_closed() -> void:
 	if target == "tablet":
 		if _tablet != null:
 			_tablet.visible = true
-			_tablet.select_tab(4)
+			_tablet.select_tab(6)
 		_set_tablet_background_cull(true)
 	elif target == "title":
 		if _title_screen != null and _title_screen.has_method("set_temporarily_hidden_for_customizer"):
@@ -2651,6 +2668,10 @@ func _process(delta: float) -> void:
 		_title_cam_time += delta
 		var sway_rad := sin(_title_cam_time * 0.24) * deg_to_rad(3.5)
 		_title_scenic_cam.rotation = Vector3(_title_cam_base_pitch, _title_cam_base_yaw + sway_rad, 0.0)
+	var cloud_dt := minf(delta, 0.05)
+	var cloud_spd := 0.002 + 0.0095 * clampf(GameState.wind_strength, 0.0, 2.4)
+	_cloud_uv_phase += GameState.wind_dir_xz * (cloud_dt * cloud_spd)
+	_cloud_warp_phase = fposmod(_cloud_warp_phase + cloud_dt * cloud_spd, TAU * 100.0)
 	_sync_atmosphere()
 	_update_rain_particles()
 	_update_storm_spindrift(delta)
@@ -2928,7 +2949,7 @@ func _connect_ui_and_player() -> void:
 		if not _uav_hud.exit_uav_pressed.is_connected(_on_uav_exit_pressed):
 			_uav_hud.exit_uav_pressed.connect(_on_uav_exit_pressed)
 
-	# V6.0.2 Wave 3: Direct-Drag Joystick Customizer Overlay (layer = 48, shared by Main Menu & Tablet Tab 5)
+	# V6.0.2 Wave 3: Direct-Drag Joystick Customizer Overlay (layer = 48, shared by Main Menu & Tablet Tab 6)
 	if _joystick_customizer == null:
 		_joystick_customizer = JoystickCustomizerOverlay.new()
 		_joystick_customizer.name = "JoystickCustomizerOverlay"
@@ -3678,6 +3699,12 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 			aewc_launched = _c295_aewc.scramble_aewc(false)
 		if AudioManager != null:
 			AudioManager.play_alert_siren()
+			var sfx_p: Variant = AudioManager.get("_sfx_player")
+			var siren_wav: Variant = AudioManager.get("_wav_siren")
+			if sfx_p is AudioStreamPlayer and siren_wav != null:
+				var sp := sfx_p as AudioStreamPlayer
+				if is_instance_valid(sp) and sp.stream == siren_wav:
+					sp.volume_db = -12.0
 		if IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d25")
 		var aewc_storm_hold := (
@@ -4962,8 +4989,8 @@ func get_active_vessel_info() -> Dictionary:
 	var vid := "foot"
 	var vname := "Thủ Trưởng Quốc Thông"
 	var draft_m := 0.0
-	var max_kts := 3.5
-	var kts := 0.0
+	var max_kmh := 6.5
+	var spd_kmh := 0.0
 	var yaw := 0.0
 	var can_gps := false
 	var can_rth := false
@@ -4973,10 +5000,10 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "hq179"
 			vname = "Kỳ Hạm HQ-179"
 			draft_m = 4.5
-			max_kts = 29.5
+			max_kmh = 54.6
 			var h_hydro: Variant = _hq179.get("_hydro")
 			if h_hydro != null and h_hydro is Object:
-				kts = absf(float((h_hydro as Object).get("surge_mps"))) * 1.94384
+				spd_kmh = absf(float((h_hydro as Object).get("surge_mps"))) * GameState.MPS_TO_KMH
 			yaw = float(_hq179.get("_yaw"))
 			can_gps = true
 			can_rth = true
@@ -4984,8 +5011,8 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "csb8002"
 			vname = "Tàu CSB 8002"
 			draft_m = 3.4
-			max_kts = 28.2
-			kts = absf(float(_csb8002.get("_speed_mps"))) * 1.94384
+			max_kmh = 52.2
+			spd_kmh = absf(float(_csb8002.get("_speed_mps"))) * GameState.MPS_TO_KMH
 			yaw = float(_csb8002.get("_yaw"))
 			can_gps = true
 			can_rth = true
@@ -4993,8 +5020,8 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "kilo636"
 			vname = "Tàu Ngầm Kilo 636"
 			draft_m = 6.0
-			max_kts = 32.1
-			kts = absf(float(_ssn189.get("_speed_mps"))) * 1.94384
+			max_kmh = 59.5
+			spd_kmh = absf(float(_ssn189.get("_speed_mps"))) * GameState.MPS_TO_KMH
 			yaw = float(_ssn189.get("_yaw"))
 			can_gps = true
 			can_rth = true
@@ -5002,8 +5029,8 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "cq01"
 			vname = "Xuồng CQ-01"
 			draft_m = 0.8
-			max_kts = 36.0
-			kts = absf(float(_cq_boat.get("_speed_mps"))) * 1.94384
+			max_kmh = 66.7
+			spd_kmh = absf(float(_cq_boat.get("_speed_mps"))) * GameState.MPS_TO_KMH
 			yaw = float(_cq_boat.get("_yaw"))
 			can_gps = true
 			can_rth = true
@@ -5011,8 +5038,8 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "rhib"
 			vname = "Xuồng CSB 8002-01"
 			draft_m = 0.8
-			max_kts = 35.0
-			kts = absf(float(_csb_rhib_cano.get("_speed_mps"))) * 1.94384
+			max_kmh = 64.8
+			spd_kmh = absf(float(_csb_rhib_cano.get("_speed_mps"))) * GameState.MPS_TO_KMH
 			yaw = float(_csb_rhib_cano.get("_yaw"))
 			can_gps = true
 			can_rth = true
@@ -5020,8 +5047,8 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "hq179_boat"
 			vname = "Xuồng HQ-179-01"
 			draft_m = 0.8
-			max_kts = 37.0
-			kts = absf(float(_hq179_boat.get("_speed_mps"))) * 1.94384
+			max_kmh = 68.4
+			spd_kmh = absf(float(_hq179_boat.get("_speed_mps"))) * GameState.MPS_TO_KMH
 			yaw = float(_hq179_boat.get("_yaw"))
 			can_gps = true
 			can_rth = true
@@ -5029,8 +5056,8 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "jeep"
 			vname = "Xe UAZ-469"
 			draft_m = 0.0
-			max_kts = 34.0
-			kts = absf(float(_commander_jeep.get("_speed_kmh"))) * 0.539957
+			max_kmh = 63.0
+			spd_kmh = absf(float(_commander_jeep.get("_speed_kmh")))
 			var j_fwd := _commander_jeep.global_transform.basis.z
 			yaw = atan2(-j_fwd.x, -j_fwd.z)
 			can_gps = _is_active_vehicle_in_chauffeur_mode()
@@ -5039,9 +5066,9 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "kamaz"
 			vname = "Xe KamAZ-65224"
 			draft_m = 0.0
-			max_kts = 24.3
+			max_kmh = 45.0
 			if _kamaz_truck.has_method("get_speed_kmh"):
-				kts = absf(float(_kamaz_truck.call("get_speed_kmh"))) * 0.539957
+				spd_kmh = absf(float(_kamaz_truck.call("get_speed_kmh")))
 			var k_fwd := _kamaz_truck.global_transform.basis.z
 			yaw = atan2(-k_fwd.x, -k_fwd.z)
 			can_gps = false
@@ -5050,8 +5077,8 @@ func get_active_vessel_info() -> Dictionary:
 			vid = "ec225"
 			vname = "Trực Thăng EC-225"
 			draft_m = 0.0
-			max_kts = 105.0
-			kts = absf(float(_helicopter.get("_cur_speed_mps"))) * 1.94384
+			max_kmh = 195.0
+			spd_kmh = absf(float(_helicopter.get("_cur_speed_mps"))) * GameState.MPS_TO_KMH
 			yaw = float(_helicopter.get("_cur_yaw"))
 			can_gps = false
 			can_rth = false
@@ -5061,13 +5088,16 @@ func get_active_vessel_info() -> Dictionary:
 		yaw = _player.rotation.y
 		if _player is CharacterBody3D:
 			var pv := (_player as CharacterBody3D).velocity
-			kts = Vector2(pv.x, pv.z).length() * 1.94384
+			spd_kmh = Vector2(pv.x, pv.z).length() * GameState.MPS_TO_KMH
+
+	if not is_finite(spd_kmh) or absf(spd_kmh) < 0.05:
+		spd_kmh = 0.0
 
 	_active_vessel_info_cache["id"] = vid
 	_active_vessel_info_cache["name"] = vname
 	_active_vessel_info_cache["draft_m"] = draft_m
-	_active_vessel_info_cache["max_knots"] = max_kts
-	_active_vessel_info_cache["knots"] = kts
+	_active_vessel_info_cache["max_speed_kmh"] = max_kmh
+	_active_vessel_info_cache["speed_kmh"] = spd_kmh
 	_active_vessel_info_cache["yaw"] = yaw
 	_active_vessel_info_cache["pos"] = pos
 	_active_vessel_info_cache["can_gps_sail"] = can_gps
@@ -6312,7 +6342,7 @@ func _setup_aircraft_observer_mode() -> void:
 
 	_observer_lbl_telem = Label.new()
 	_observer_lbl_telem.name = "LblObserverTelemetry"
-	_observer_lbl_telem.text = "Đậu QRA P-I · ALT 0m · 0 kt"
+	_observer_lbl_telem.text = "Đậu QRA P-I · CAO 0m · 0 km/h"
 	_observer_lbl_telem.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_observer_lbl_telem.clip_text = true
 	_observer_lbl_telem.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -6515,8 +6545,8 @@ func _get_observer_default_orbit_angles(aid: String, target: Node) -> Vector3:
 	var init_dist: float = _get_observer_default_orbit_dist(aid)
 	if target != null and is_instance_valid(target):
 		var pos: Vector3 = target.call("get_aircraft_world_pos") as Vector3 if target.has_method("get_aircraft_world_pos") else ((target as Node3D).global_position if target is Node3D else Vector3.ZERO)
-		var kts: float = float(target.call("get_airspeed_knots")) if target.has_method("get_airspeed_knots") else 0.0
-		if pos.y < 8.0 and kts < 2.0:
+		var spd_kmh: float = float(target.call("get_airspeed_kmh")) if target.has_method("get_airspeed_kmh") else 0.0
+		if pos.y < 8.0 and spd_kmh < 4.0:
 			if aid == "c295_aewc":
 				init_yaw = PI + 0.42
 				init_pitch = -0.20
@@ -6944,8 +6974,8 @@ func _tick_aircraft_observer(delta: float) -> void:
 			_obs_orbit_idle_t = 0.0
 		elif dt > 0.0:
 			_obs_orbit_idle_t += dt
-			var knots := float(_observer_aircraft.call("get_airspeed_knots")) if _observer_aircraft.has_method("get_airspeed_knots") else 0.0
-			if knots > 5.0 and _obs_orbit_idle_t > 3.0:
+			var spd_kmh := float(_observer_aircraft.call("get_airspeed_kmh")) if _observer_aircraft.has_method("get_airspeed_kmh") else 0.0
+			if spd_kmh > 10.0 and _obs_orbit_idle_t > 3.0:
 				_obs_orbit_yaw = lerp_angle(_obs_orbit_yaw, 0.0, clampf(dt * 1.1, 0.0, 1.0))
 		_apply_observer_orbit_camera_pose()
 	else:
@@ -6976,7 +7006,7 @@ func _refresh_aircraft_observer_hud() -> void:
 	var phase_s := str(_observer_aircraft.call("get_flight_phase"))
 	var pos: Vector3 = _observer_aircraft.call("get_aircraft_world_pos") as Vector3
 	var alt_i := maxi(0, roundi(maxf(pos.y - 2.6, 0.0)))
-	var kts_i := maxi(0, roundi(float(_observer_aircraft.call("get_airspeed_knots"))))
+	var kmh_i := maxi(0, roundi(float(_observer_aircraft.call("get_airspeed_kmh")))) if _observer_aircraft.has_method("get_airspeed_kmh") else 0
 
 	if _observer_ico != null and UIIcons != null:
 		if is_su30:
@@ -7046,7 +7076,7 @@ func _refresh_aircraft_observer_hud() -> void:
 			_observer_lbl_linkt.text = "MEDEVAC ƯU TIÊN" if is_med else "VẬN TẢI ĐẤT LIỀN"
 			_observer_lbl_linkt.add_theme_color_override("font_color", Color(1.0, 0.72, 0.42) if is_med else Color(0.46, 0.94, 1.0))
 	if _observer_lbl_telem != null:
-		_observer_lbl_telem.text = "%s · ALT %dm · %d kt" % [phase_s, alt_i, kts_i]
+		_observer_lbl_telem.text = "%s · CAO %dm · %d km/h" % [phase_s, alt_i, kmh_i]
 
 
 # ==============================================================================
@@ -7463,22 +7493,22 @@ func build_atc_flight_report() -> String:
 		var j1: Node = _su30_squadron.call("get_jet_node", 0) as Node
 		if j1 != null and is_instance_valid(j1) and j1.has_method("get_flight_phase"):
 			su1_str = str(j1.call("get_flight_phase"))
-			var k1 := float(j1.call("get_airspeed_knots")) if j1.has_method("get_airspeed_knots") else 0.0
-			if k1 > 5.0:
-				su1_str = "%s (%d kt)" % [su1_str, roundi(k1)]
+			var s1 := float(j1.call("get_airspeed_kmh")) if j1.has_method("get_airspeed_kmh") else 0.0
+			if s1 > 10.0:
+				su1_str = "%s (%d km/h)" % [su1_str, roundi(s1)]
 		var j2: Node = _su30_squadron.call("get_jet_node", 1) as Node
 		if j2 != null and is_instance_valid(j2) and j2.has_method("get_flight_phase"):
 			su2_str = str(j2.call("get_flight_phase"))
-			var k2 := float(j2.call("get_airspeed_knots")) if j2.has_method("get_airspeed_knots") else 0.0
-			if k2 > 5.0:
-				su2_str = "%s (%d kt)" % [su2_str, roundi(k2)]
+			var s2 := float(j2.call("get_airspeed_kmh")) if j2.has_method("get_airspeed_kmh") else 0.0
+			if s2 > 10.0:
+				su2_str = "%s (%d km/h)" % [su2_str, roundi(s2)]
 
 	var casa_str := "Đậu sân đỗ"
 	if _casa212 != null and is_instance_valid(_casa212):
 		casa_str = _casa212.get_flight_phase()
-		var kts := _casa212.get_airspeed_knots()
-		if kts > 5.0:
-			casa_str = "%s (%d kt)" % [casa_str, roundi(kts)]
+		var casa_kmh := _casa212.get_airspeed_kmh()
+		if casa_kmh > 10.0:
+			casa_str = "%s (%d km/h)" % [casa_str, roundi(casa_kmh)]
 
 	var uav_str := "Trực sẵn sàng (Hangar)"
 	if _airfield_uav != null and is_instance_valid(_airfield_uav):
@@ -7505,12 +7535,12 @@ func build_atc_flight_report() -> String:
 		aewc_str = _c295_aewc.get_flight_phase()
 
 	var weather_vi := GameState.get_weather_label_vi()
-	var wind_kt := _atc_controller.get_wind_knots() if _atc_controller != null else maxi(1, roundi(GameState.wind_strength * 20.0))
-	var wave_m := GameState.wave_height
+	var wind_kmh := roundi(_atc_controller.get_wind_kmh()) if _atc_controller != null else roundi(GameState.wind_speed_kmh)
+	var wave_m := GameState.get_display_wave_height_m()
 	var rwy_state := _atc_controller.get_runway_status_vi() if _atc_controller != null else ("Hạn chế gió giật" if GameState.storm_factor >= 0.55 else "Khai thác tốt")
 
-	return "[KHÔNG LƯU ATC 09/27] Su-30MK2 8581: %s | Su-30MK2 8582: %s | CASA-212: %s | C-295M: %s | AEW&C 8904: %s | UAV-01: %s | VN-8618: %s | ĐB 09/27: %s (%s, gió %d kt, sóng %.1fm)" % [
-		su1_str, su2_str, casa_str, c295m_str, aewc_str, uav_str, vn_str, rwy_state, weather_vi, wind_kt, wave_m
+	return "[KHÔNG LƯU ATC 09/27] Su-30MK2 8581: %s | Su-30MK2 8582: %s | CASA-212: %s | C-295M: %s | AEW&C 8904: %s | UAV-01: %s | VN-8618: %s | ĐB 09/27: %s (%s, gió %d km/h, sóng %.1fm)" % [
+		su1_str, su2_str, casa_str, c295m_str, aewc_str, uav_str, vn_str, rwy_state, weather_vi, wind_kmh, wave_m
 	]
 
 
@@ -7657,7 +7687,7 @@ func _on_csb_davit_toggle_requested() -> void:
 		if _csb_rhib_cano.can_hoist_now():
 			_handle_rhib_hoist_to_csb(false)
 		elif _hud != null:
-			_hud.show_toast("[XUỒNG CSB 8002-01] Canô RHIB đang ở xa mạn trái (> 16m) hoặc tốc độ chênh lệch lớn (> 8.5 kt). Hãy đưa Canô áp sát CSB 8002 trước khi cẩu!", 4.8)
+			_hud.show_toast("[XUỒNG CSB 8002-01] Canô RHIB đang ở xa mạn trái (> 16m) hoặc tốc độ chênh lệch lớn (> 16 km/h). Hãy đưa Canô áp sát CSB 8002 trước khi cẩu!", 4.8)
 	elif _hud != null:
 		_hud.show_toast("[XUỒNG CSB 8002-01] Cần cẩu mạn trái đang vận hành cáp, vui lòng chờ giây lát...", 3.0)
 
@@ -8005,7 +8035,7 @@ func _handle_hq179_boat_hoist(from_inside_boat: bool) -> void:
 		return
 	if not _hq179_boat.can_hoist_now():
 		if _hud != null:
-			_hud.show_toast("[XUỒNG HQ-179-01] Cần áp sát khoang mạn trái HQ-179 (< 20m) và giảm tốc (< 10 kt) trước khi thu xuồng!", 4.5)
+			_hud.show_toast("[XUỒNG HQ-179-01] Cần áp sát khoang mạn trái HQ-179 (< 20m) và giảm tốc (< 18 km/h) trước khi thu xuồng!", 4.5)
 		return
 	if from_inside_boat and _active_vehicle == _hq179_boat:
 		_touch_move_cache = Vector2.ZERO
@@ -8053,7 +8083,7 @@ func _handle_rhib_hoist_to_csb(from_inside_rhib: bool) -> void:
 		return
 	if not _csb_rhib_cano.can_hoist_now():
 		if _hud != null:
-			_hud.show_toast("[XUỒNG CSB 8002-01] Cần áp sát mạn trái CSB 8002 (< 16m) và giảm tốc (< 8.5 kt) trước khi cẩu lên tàu!", 4.5)
+			_hud.show_toast("[XUỒNG CSB 8002-01] Cần áp sát mạn trái CSB 8002 (< 16m) và giảm tốc (< 16 km/h) trước khi cẩu lên tàu!", 4.5)
 		return
 	if from_inside_rhib and _active_vehicle == _csb_rhib_cano:
 		_touch_move_cache = Vector2.ZERO
@@ -8507,8 +8537,16 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 			_sky_mat.set_shader_parameter("u_day_factor", GameState.day_factor)
 			_sky_mat.set_shader_parameter("u_sunset_factor", GameState.sunset_factor)
 			_sky_mat.set_shader_parameter("u_storm_factor", GameState.storm_factor)
+			_sky_mat.set_shader_parameter("u_wind_dir", GameState.wind_dir_xz)
 			_sky_mat.set_shader_parameter("u_horizon_color", GameState.horizon_color)
 			_sky_mat.set_shader_parameter("u_zenith_color", GameState.zenith_color)
+			_last_sky_wind_dir = GameState.wind_dir_xz
+	elif _sky_mat != null and _last_sky_wind_dir.distance_squared_to(GameState.wind_dir_xz) > 0.0001:
+		_last_sky_wind_dir = GameState.wind_dir_xz
+		_sky_mat.set_shader_parameter("u_wind_dir", GameState.wind_dir_xz)
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("u_cloud_uv_phase", _cloud_uv_phase)
+		_sky_mat.set_shader_parameter("u_cloud_warp_phase", _cloud_warp_phase)
 
 	if _world_env != null and _world_env.environment != null:
 		var env := _world_env.environment
@@ -8598,9 +8636,10 @@ func _sync_atmosphere(force_sky_sync: bool = false) -> void:
 	if force_sky_sync or absf(GameState.night_factor - _last_window_glow_nf) > 0.002:
 		_last_window_glow_nf = GameState.night_factor
 		WorldBuilderUtils.update_night_window_glow(GameState.night_factor)
-	if force_sky_sync or absf(GameState.wind_strength - _last_flag_wind_val) > 0.005:
+	if force_sky_sync or absf(GameState.wind_strength - _last_flag_wind_val) > 0.005 or _last_flag_wind_dir.distance_squared_to(GameState.wind_dir_xz) > 0.0001:
 		_last_flag_wind_val = GameState.wind_strength
-		WorldBuilderUtils.update_flag_wind(GameState.wind_strength)
+		_last_flag_wind_dir = GameState.wind_dir_xz
+		WorldBuilderUtils.update_flag_wind(GameState.wind_strength, GameState.wind_dir_xz, OceanPhysics.flag_phase)
 	var is_dry_now := (_surface_wetness <= 0.0001 and GameState.rain_factor <= 0.0001)
 	if not is_dry_now or not _wet_surfaces_synced_dry:
 		_wet_surfaces_synced_dry = is_dry_now
@@ -8658,7 +8697,8 @@ func _setup_rain_particles() -> void:
 	p.lifetime = 0.85
 	p.emitting = false
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	p.visibility_aabb = AABB(Vector3(-24, -22, -24), Vector3(48, 30, 48))
+	p.transform_align = GPUParticles3D.TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY
+	p.visibility_aabb = AABB(Vector3(-36.0, -26.0, -36.0), Vector3(72.0, 34.0, 72.0))
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
@@ -8677,7 +8717,7 @@ func _setup_rain_particles() -> void:
 	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	dmat.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
 	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	drop.material = dmat
 	p.draw_pass_1 = drop
@@ -8706,23 +8746,26 @@ func _update_rain_particles() -> void:
 	var active := GameState.rain_factor > 0.08 and (not InteriorManager.is_inside_interior or is_ext_uav) and not submerged
 	_rain_particles.emitting = active
 	if active and cam != null:
-		var wind := clampf(GameState.wind_strength, 0.2, 2.5)
-		var slant_x := 0.14 + wind * 0.20
-		var slant_z := 0.07 + wind * 0.10
-		# Align node basis strictly with fall_dir while keeping local pmat.direction = (0, -1, 0)
-		# so raindrop streaks stay 100% parallel to their true falling trajectory (zero double-slanting!)
-		var fall_dir := Vector3(slant_x, -1.0, slant_z).normalized()
-		var up_axis := -fall_dir
-		var right_axis := up_axis.cross(Vector3.BACK).normalized()
-		var back_axis := right_axis.cross(up_axis).normalized()
-		_rain_particles.basis = Basis(right_axis, up_axis, back_axis)
+		var wind_kmh := clampf(GameState.wind_speed_kmh, 0.0, 140.0)
+		var wdir: Vector2 = GameState.wind_dir_xz
+		if not wdir.is_finite() or wdir.length_squared() < 0.0001:
+			wdir = Vector2(-0.70710678, 0.70710678)
+		else:
+			wdir = wdir.normalized()
+		var horiz_spd := clampf(wind_kmh * 0.24, 0.0, 26.0)
+		var horiz_v := wdir * horiz_spd
+		var vert_fall := lerpf(25.0, 22.0, clampf(horiz_spd / 26.0, 0.0, 1.0))
+		var fall_vel := Vector3(horiz_v.x, -vert_fall, horiz_v.y)
+		var fall_spd := fall_vel.length()
+		_rain_particles.basis = Basis.IDENTITY
 		var pmat := _rain_particles.process_material as ParticleProcessMaterial
-		if pmat != null:
-			pmat.direction = Vector3(0.0, -1.0, 0.0)
-			pmat.gravity = fall_dir * 9.8
-			pmat.initial_velocity_min = 22.0 + wind * 5.0
-			pmat.initial_velocity_max = 30.0 + wind * 7.5
-		_rain_particles.global_position = cam.global_position + Vector3(-slant_x * 6.0, 14.0, -slant_z * 6.0)
+		if pmat != null and fall_spd > 0.01:
+			pmat.direction = fall_vel / fall_spd
+			pmat.initial_velocity_min = fall_spd * 0.88
+			pmat.initial_velocity_max = fall_spd * 1.12
+			pmat.gravity = Vector3(horiz_v.x * 0.42, -9.8, horiz_v.y * 0.42)
+		var slant_ratio := horiz_spd / vert_fall
+		_rain_particles.global_position = cam.global_position + Vector3(-wdir.x * slant_ratio * 11.0, 14.0, -wdir.y * slant_ratio * 11.0)
 		_rain_particles.amount_ratio = clampf(GameState.rain_factor, 0.25, 1.0)
 
 
@@ -8748,12 +8791,12 @@ func _setup_storm_spindrift() -> void:
 	pmat.gravity = Vector3(1.8, -1.5, 0.9)
 	pmat.damping_min = 0.7
 	pmat.damping_max = 1.5
-	pmat.angle_min = -180.0
-	pmat.angle_max = 180.0
-	pmat.angular_velocity_min = -18.0
-	pmat.angular_velocity_max = 18.0
-	pmat.scale_min = 3.2
-	pmat.scale_max = 6.2
+	pmat.angle_min = -12.0
+	pmat.angle_max = 12.0
+	pmat.angular_velocity_min = -6.0
+	pmat.angular_velocity_max = 6.0
+	pmat.scale_min = 0.85
+	pmat.scale_max = 1.55
 
 	var scale_curve := Curve.new()
 	scale_curve.add_point(Vector2(0.0, 0.40))
@@ -8778,7 +8821,7 @@ func _setup_storm_spindrift() -> void:
 
 	var smat := StandardMaterial3D.new()
 	smat.albedo_texture = WorldBuilderUtils.load_tex("ocean_spray_puff.png")
-	smat.albedo_color = Color(0.86, 0.91, 0.95, 0.24)
+	smat.albedo_color = Color(0.86, 0.91, 0.95, 0.20)
 	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	smat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	smat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
@@ -8791,7 +8834,7 @@ func _setup_storm_spindrift() -> void:
 	smat.render_priority = 2
 
 	var quad := QuadMesh.new()
-	quad.size = Vector2(1.0, 1.0)
+	quad.size = Vector2(1.8, 0.55)
 	quad.material = smat
 	p.draw_pass_1 = quad
 
@@ -8843,7 +8886,10 @@ func _update_storm_spindrift(delta: float) -> void:
 				outside_island_core = false
 				break
 	var low_over_sea := cam_pos.y < 42.0
-	var heavy_sea := (GameState.wave_height >= 2.2) or (GameState.storm_factor >= 0.45)
+	var wind_sev := clampf((GameState.wind_speed_kmh - 52.0) / 82.0, 0.0, 1.0)
+	var wave_sev := clampf((GameState.wave_height - 1.8) / 4.85, 0.0, 1.0)
+	var sev := maxf(wind_sev, wave_sev)
+	var heavy_sea := (GameState.wind_speed_kmh >= 52.0) or (GameState.wave_height >= 1.8)
 	var active := low_over_sea and outside_island_core and heavy_sea
 
 	if active:
@@ -8853,9 +8899,11 @@ func _update_storm_spindrift(delta: float) -> void:
 			_storm_spindrift.emitting = true
 		_spindrift_fade_timer = _storm_spindrift.lifetime + 0.15
 
-		var wdir := OceanPhysics.wind_dir
-		if wdir.length_squared() < 0.0001:
-			wdir = Vector2(0.891, 0.454)
+		var wdir := GameState.wind_dir_xz
+		if not wdir.is_finite() or wdir.length_squared() < 0.0001:
+			wdir = Vector2(-0.70710678, 0.70710678)
+		else:
+			wdir = wdir.normalized()
 		_storm_spindrift.global_position = Vector3(
 			cam_pos.x - wdir.x * 7.5,
 			wave_y + 2.5,
@@ -8871,12 +8919,9 @@ func _update_storm_spindrift(delta: float) -> void:
 			_spindrift_pmat.initial_velocity_max = spray_spd * 1.18
 			_spindrift_pmat.gravity = Vector3(wdir.x * 2.4, -1.5, wdir.y * 2.4)
 
-		var wave_sev := clampf((GameState.wave_height - 2.2) / (6.65 - 2.2), 0.0, 1.0)
-		var storm_sev := clampf((GameState.storm_factor - 0.45) / 0.55, 0.0, 1.0)
-		var severity := maxf(wave_sev, storm_sev * 0.85)
 		var open_sea_boost := lerpf(0.45, 1.0, smoothstep(0.90, 1.38, min_shore_t))
 		var alt_fade := 1.0 - smoothstep(24.0, 42.0, cam_pos.y)
-		_storm_spindrift.amount_ratio = clampf(lerpf(0.28, 1.0, severity) * open_sea_boost, 0.20, 1.0)
+		_storm_spindrift.amount_ratio = clampf(lerpf(0.28, 1.0, sev) * open_sea_boost, 0.20, 1.0)
 
 		if _spindrift_mat != null:
 			var df := clampf(GameState.day_factor, 0.0, 1.0)
@@ -8885,8 +8930,8 @@ func _update_storm_spindrift(delta: float) -> void:
 			var day_tint := Color(0.86, 0.91, 0.95, 1.0).lerp(sun_c, 0.22).lerp(horiz, 0.28)
 			var night_tint := Color(0.14, 0.20, 0.28, 1.0).lerp(horiz, 0.45)
 			var mist_col := night_tint.lerp(day_tint, df)
-			var mist_alpha := lerpf(0.12, 0.34, severity) * lerpf(0.55, 1.0, df) * open_sea_boost * alt_fade
-			_spindrift_mat.albedo_color = Color(mist_col.r, mist_col.g, mist_col.b, clampf(mist_alpha, 0.0, 0.42))
+			var mist_alpha := lerpf(0.16, 0.28, sev) * lerpf(0.55, 1.0, df) * open_sea_boost * alt_fade
+			_spindrift_mat.albedo_color = Color(mist_col.r, mist_col.g, mist_col.b, clampf(mist_alpha, 0.0, 0.28))
 	else:
 		if _storm_spindrift.emitting:
 			_storm_spindrift.emitting = false

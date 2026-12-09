@@ -45,14 +45,17 @@ const DA_TAY_APPROACH_XZ := Vector2(-2950.0, 1534.0)
 const AN_BANG_LANDING_EXIT := Vector3(3250.0, 2.10, 2096.0)
 const AN_BANG_APPROACH_XZ := Vector2(3250.0, 2068.0)
 const TRUONG_SA_BEACH_XZ := Vector2(116.0, -98.0)
-const MAX_FORWARD_MPS: float = 18.5  # ~36 knots planing speed
+const MAX_FORWARD_MPS: float = 18.5  # ~66.6 km/h planing speed
 const MAX_REVERSE_MPS: float = 5.5
-const MPS_TO_KNOTS: float = 1.94384
 const PARAM_RT_INTENSITY: StringName = &"u_intensity"
 const PARAM_RT_SCROLL: StringName = &"u_scroll"
 const PARAM_RT_DAY_FACTOR: StringName = &"u_day_factor"
 const PARAM_RT_SUN_COLOR: StringName = &"u_sun_color"
 const PARAM_RT_STORM_FACTOR: StringName = &"u_storm_factor"
+const PARAM_FLAG_WIND_DIR: StringName = &"u_wind_dir"
+const PARAM_FLAG_WIND_STR: StringName = &"u_wind_strength"
+const PARAM_FLAG_PHASE: StringName = &"u_flag_phase"
+const PARAM_FLAG_TEX: StringName = &"u_flag_tex"
 const SAT_ISLAND_ELLIPSES: Array[Vector4] = [
 	Vector4(-720.0, -1650.0, 106.0, 76.0),  # Song Tu Tay
 	Vector4(1320.0,   340.0,  92.0, 64.0),  # Sinh Ton
@@ -84,6 +87,7 @@ var _active_route_cache: PackedVector2Array = PackedVector2Array()
 
 var _hydro: ShipHydrodynamics3DOF = null
 var _has_ocean_orb_slope: bool = false
+var _has_ocean_wave_forces: bool = false
 var _has_ocean_calm: bool = false
 var _has_seabed_depth: bool = false
 var _has_ukc: bool = false
@@ -102,6 +106,7 @@ var _heave_vel: float = 0.0
 var _pitch_vel: float = 0.0
 var _roll_vel: float = 0.0
 var _head_sea_chop: float = 0.0
+var _bow_encounter: float = 0.0
 var _prop_spin_rad: float = 0.0
 var _anim_t: float = 0.0
 var _roostertail_intensity: float = 0.0
@@ -145,6 +150,8 @@ var _roostertail_mi: MeshInstance3D = null
 var _roostertail_mesh: ArrayMesh = null
 var _roostertail_shader: Shader = null
 var _roostertail_mat: ShaderMaterial = null
+var _flag_mi: MeshInstance3D = null
+var _flag_mat: ShaderMaterial = null
 var _dash_gauge_mat: StandardMaterial3D = null
 
 var _chase_pivot: Node3D = null
@@ -166,6 +173,7 @@ func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_has_ocean_orb_slope = (_ocean_physics != null and _ocean_physics.has_method("sample_wave_orbital_and_slope"))
+	_has_ocean_wave_forces = (_ocean_physics != null and _ocean_physics.has_method("sample_vessel_wave_forces_4pt"))
 	_has_ocean_calm = (_ocean_physics != null and _ocean_physics.has_method("get_ocean_calm_factor"))
 	_has_seabed_depth = (_ocean_physics != null and _ocean_physics.has_method("sample_seabed_depth"))
 	_has_ukc = (_ocean_physics != null and _ocean_physics.has_method("sample_under_keel_clearance"))
@@ -325,6 +333,19 @@ func _build_hull_and_parts() -> void:
 	WorldBuilderUtils.add_box(_hull_root, Vector3(-0.98, 2.10, -0.55), Vector3(0.10, 0.10, 0.16), WorldBuilderUtils.get_mat("beacon_red"), false, false)
 	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.98, 2.10, -0.55), Vector3(0.10, 0.10, 0.16), WorldBuilderUtils.get_mat("beacon_green"), false, false)
 	WorldBuilderUtils.add_box(_hull_root, Vector3( 0.00, 2.98,  1.32), Vector3(0.09, 0.12, 0.09), WorldBuilderUtils.get_mat("beacon_white"), false, false)
+
+	# 4B. Waving Vietnam National Flag on Port Radar-Arch Stainless Mast (apparent-wind shader, 1 DC, cast_shadow = OFF)
+	_flag_mi = WorldBuilderUtils.add_vietnam_flag(_hull_root, Vector3(-0.68, 3.50, 1.64), 0.84, 0.56, false)
+	if _flag_mi != null:
+		_flag_mi.name = "CQ01_VietnamFlag"
+		_flag_mi.rotation.y = -PI * 0.5
+		_flag_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_flag_mi.visibility_range_end = 340.0
+		_flag_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		_flag_mat = WorldBuilderUtils.make_vehicle_flag_mat()
+		if _flag_mat != null:
+			_flag_mi.material_override = _flag_mat
+			_update_vehicle_flag_wind()
 
 	# 5. Articulated Twin Outboard Engines via 2-instance MultiMeshInstance3D (16+ DCs -> 1-2 DCs!)
 	_build_twin_outboards_multimesh()
@@ -662,6 +683,13 @@ func _exit_tree() -> void:
 	_roostertail_mesh = null
 	_roostertail_mat = null
 	_roostertail_shader = null
+	if _flag_mi != null and is_instance_valid(_flag_mi):
+		_flag_mi.material_override = null
+	if _flag_mat != null:
+		_flag_mat.set_shader_parameter(PARAM_FLAG_TEX, null)
+		_flag_mat.shader = null
+	_flag_mi = null
+	_flag_mat = null
 	_telemetry_dict.clear()
 	_beacon_mat = null
 	_beacon_halo = null
@@ -878,15 +906,30 @@ func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> vo
 	if _hydro != null:
 		if not _is_controlling:
 			# Unoccupied offshore: coast smoothly to rest and stay anchored where parked (no wave drift away)
+			_bow_encounter = 0.0
+			_hydro.set_external_wind_wave(Vector2.ZERO, 0.0, 0.0, true)
 			_hydro.step(dt, 0.0, 0.0, fwd2, right2, Vector4.ZERO, _head_sea_chop, 1.0)
 			_hydro.damp_lateral_and_yaw(dt, 4.5)
 			_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 3.6 * dt)
 			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
 		else:
-			var raw_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur_xz.x, cur_xz.y) if _has_ocean_orb_slope else Vector4.ZERO
+			var raw_orb_slope := Vector4.ZERO
+			var yaw_broach := 0.0
+			var bow_enc := 0.0
+			if _has_ocean_wave_forces:
+				var wf: Dictionary = _ocean_physics.sample_vessel_wave_forces_4pt(cur_xz, fwd2, right2, 4.1, 1.45)
+				raw_orb_slope = Vector4(float(wf["orb_vx"]), float(wf["orb_vz"]), float(wf["slope_x"]), float(wf["slope_z"]))
+				yaw_broach = float(wf["yaw_broach_torque"])
+				bow_enc = float(wf["bow_encounter"])
+			elif _has_ocean_orb_slope:
+				raw_orb_slope = _ocean_physics.sample_wave_orbital_and_slope(cur_xz.x, cur_xz.y)
 			var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur_xz.x, cur_xz.y)) if _has_ocean_calm else 1.0
 			# Attenuate wave drift only when hovering stationary at dock; full wave interaction underway!
 			var wave_interact := smoothstep(0.30, 2.2, absf(_hydro.surge_mps) + absf(throttle) * 2.0)
+			_bow_encounter = 0.0 if moored_idle else bow_enc
+			var wind_vel_xz: Vector2 = (GameState.wind_dir_xz * (GameState.wind_speed_kmh * GameState.KMH_TO_MPS) * wave_interact) if GameState != null else Vector2.ZERO
+			var wave_h_norm: float = clampf(GameState.wave_height / 2.2, 0.0, 2.0) if GameState != null else -1.0
+			_hydro.set_external_wind_wave(wind_vel_xz, yaw_broach * wave_interact, bow_enc, moored_idle or wave_interact <= 0.001, wave_h_norm)
 			_hydro.step(dt, throttle, steer_in, fwd2, right2, raw_orb_slope * wave_interact, _head_sea_chop, calm_factor)
 			if absf(throttle) < 0.02 and absf(_hydro.surge_mps) < 0.65 and absf(steer_in) < 0.02:
 				_hydro.damp_lateral_and_yaw(dt, 4.0)
@@ -1021,8 +1064,21 @@ func _step_gps_autopilot(delta: float) -> void:
 		if absf(yaw_err) > 0.65 and desired_spd > 1.5:
 			ap_throttle = maxf(ap_throttle, 0.25)
 		_active_throttle = ap_throttle
-		var wave_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y) if _has_ocean_orb_slope else Vector4.ZERO
+		var wave_orb_slope := Vector4.ZERO
+		var yaw_broach := 0.0
+		var bow_enc := 0.0
+		if _has_ocean_wave_forces:
+			var wf: Dictionary = _ocean_physics.sample_vessel_wave_forces_4pt(cur, fwd2, right2, 4.1, 1.45)
+			wave_orb_slope = Vector4(float(wf["orb_vx"]), float(wf["orb_vz"]), float(wf["slope_x"]), float(wf["slope_z"]))
+			yaw_broach = float(wf["yaw_broach_torque"])
+			bow_enc = float(wf["bow_encounter"])
+		elif _has_ocean_orb_slope:
+			wave_orb_slope = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y)
 		var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur.x, cur.y)) if _has_ocean_calm else 1.0
+		_bow_encounter = bow_enc
+		var wind_vel_xz: Vector2 = (GameState.wind_dir_xz * (GameState.wind_speed_kmh * GameState.KMH_TO_MPS)) if GameState != null else Vector2.ZERO
+		var wave_h_norm: float = clampf(GameState.wave_height / 2.2, 0.0, 2.0) if GameState != null else -1.0
+		_hydro.set_external_wind_wave(wind_vel_xz, yaw_broach, bow_enc, is_last and dist < 35.0, wave_h_norm)
 		_hydro.step(dt, ap_throttle, ap_steer, fwd2, right2, wave_orb_slope, _head_sea_chop, calm_factor)
 		_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
 		_speed_mps = _hydro.surge_mps
@@ -1110,6 +1166,8 @@ func _step_auto_dock(delta: float) -> void:
 		_active_throttle = -0.58
 		_steer_angle = 0.0
 		if _hydro != null:
+			_bow_encounter = 0.0
+			_hydro.set_external_wind_wave(Vector2.ZERO, 0.0, 0.0, true)
 			_hydro.step(dt, -0.58, 0.0, fwd_u, right_u, Vector4.ZERO, 0.0, 1.0)
 			_hydro.damp_lateral_and_yaw(dt, 4.5)
 			_hydro.surge_mps = move_toward(_hydro.surge_mps, -3.4, 7.5 * dt)
@@ -1200,8 +1258,22 @@ func _step_auto_dock(delta: float) -> void:
 			if abs_yaw_err > 0.65 and desired_spd > 1.5 and _hydro.surge_mps < 3.0:
 				ap_throttle = maxf(ap_throttle, 0.22)
 		_active_throttle = ap_throttle
-		var wave_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y) if _has_ocean_orb_slope else Vector4.ZERO
+		var wave_orb_slope := Vector4.ZERO
+		var yaw_broach := 0.0
+		var bow_enc := 0.0
+		if _has_ocean_wave_forces:
+			var wf: Dictionary = _ocean_physics.sample_vessel_wave_forces_4pt(cur, fwd2, right2, 4.1, 1.45)
+			wave_orb_slope = Vector4(float(wf["orb_vx"]), float(wf["orb_vz"]), float(wf["slope_x"]), float(wf["slope_z"]))
+			yaw_broach = float(wf["yaw_broach_torque"])
+			bow_enc = float(wf["bow_encounter"])
+		elif _has_ocean_orb_slope:
+			wave_orb_slope = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y)
 		var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur.x, cur.y)) if _has_ocean_calm else 1.0
+		_bow_encounter = bow_enc
+		var disable_env: bool = on_final_leg or is_pre_berth or (dist < 42.0)
+		var wind_vel_xz: Vector2 = (GameState.wind_dir_xz * (GameState.wind_speed_kmh * GameState.KMH_TO_MPS)) if GameState != null else Vector2.ZERO
+		var wave_h_norm: float = clampf(GameState.wave_height / 2.2, 0.0, 2.0) if GameState != null else -1.0
+		_hydro.set_external_wind_wave(wind_vel_xz, yaw_broach, bow_enc, disable_env, wave_h_norm)
 		_hydro.step(dt, ap_throttle, ap_steer, fwd2, right2, wave_orb_slope, _head_sea_chop, calm_factor)
 		# Low-speed pivot & braking turn assist so CQ-01 never carves an 18.5 m arc into Pier 1
 		if abs_yaw_err > 1.05:
@@ -1456,6 +1528,11 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 		wave_pitch *= 0.22
 		wave_roll *= 0.22
 		bow_wave_y *= 0.28
+	elif OceanPhysics != null:
+		var beam_dot: float = absf(right2.dot(OceanPhysics.wind_dir))
+		if beam_dot > 0.65:
+			var beam_t: float = clampf((beam_dot - 0.65) / 0.35, 0.0, 1.0)
+			wave_roll = clampf(wave_roll * (1.0 + 0.24 * beam_t), -0.36, 0.36)
 
 	# Hydrodynamic planing trim, V-hull wave-crest hop & head-sea chop at high speed (Level 3-4 swells!)
 	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
@@ -1517,8 +1594,46 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 	if _bow_wave_vfx != null and is_instance_valid(_bow_wave_vfx):
 		var slam_strength := 0.0
 		if _speed_mps >= 0.0:
-			slam_strength = clampf(landing_slap * 1.45 + _head_sea_chop * 0.95 + fwd_speed_norm * maxf(0.0, wave_h - 0.50) * 0.42, 0.0, 1.5)
-		_bow_wave_vfx.update_vfx(dt, _speed_mps, drift_rad, slam_strength, not moored_idle)
+			var enc_boost := 0.0
+			if not moored_idle and _speed_mps > 1.0 and _bow_encounter > 0.55:
+				enc_boost = clampf((_bow_encounter - 0.55) / 0.45, 0.0, 1.0) * clampf(fwd_speed_norm, 0.25, 1.0) * 0.55
+			slam_strength = clampf(landing_slap * 1.45 + _head_sea_chop * 0.95 + fwd_speed_norm * maxf(0.0, wave_h - 0.50) * 0.42 + enc_boost, 0.0, 1.5)
+		var h_bow: float = b4.w
+		var h_stern: float = b4.w - tan(clampf(b4.y, -1.2, 1.2)) * 8.2
+		var h_mid: float = 2.0 * b4.x - 0.5 * (h_bow + h_stern)
+		var wave_roll_slope: float = tan(clampf(b4.z, -1.2, 1.2))
+		var fwd_n: Vector2 = fwd2.normalized() if fwd2.length_squared() > 1e-6 else Vector2(0.0, -1.0)
+		var vfx_bow_enc: float = 0.5
+		if OceanPhysics != null and OceanPhysics.wind_dir.length_squared() > 1e-6:
+			vfx_bow_enc = clampf(0.5 - 0.5 * fwd_n.dot(OceanPhysics.wind_dir), 0.0, 1.0)
+		var hull_y: float = global_position.y
+		var pitch_sin: float = sin(_pitch_rad)
+		var bow_world_y: float = hull_y + 4.1 * pitch_sin
+		var stern_world_y: float = hull_y - 4.1 * pitch_sin
+		var bow_submerge: float = 0.0 if moored_idle else maxf(0.0, h_bow - bow_world_y)
+		var wind_side_signed: float = right2.dot(GameState.wind_dir_xz) if GameState != null else 0.0
+		var vfx_clearance: float = maxf(0.0, global_position.y - target_wy)
+		var roll_slope_local: float = clampf(wave_roll_slope - sin(_roll_rad), -0.45, 0.45)
+		var hull_wave_profile: Vector4 = Vector4.ZERO
+		if not moored_idle:
+			hull_wave_profile = Vector4(
+				h_bow - bow_world_y,
+				h_mid - hull_y,
+				h_stern - stern_world_y,
+				roll_slope_local
+			)
+		_bow_wave_vfx.update_vfx(
+			dt,
+			_speed_mps,
+			drift_rad,
+			slam_strength,
+			not moored_idle,
+			vfx_bow_enc,
+			bow_submerge,
+			wind_side_signed,
+			vfx_clearance,
+			hull_wave_profile
+		)
 
 	# Update live CQ-01 position for Minimap & Radar Ops ONLY when active/moving; keep aux_speed = 0.0
 	# so ocean shader never renders a conflicting straight wake underneath CurvedWakeTrail!
@@ -1528,7 +1643,33 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 		_game_state.aux_speed = 0.0
 
 
+func _update_vehicle_flag_wind() -> void:
+	if _flag_mat == null:
+		return
+	var wind_dir_xz: Vector2 = GameState.wind_dir_xz if GameState != null else Vector2(-0.70710678, 0.70710678)
+	var wind_mps: float = (GameState.wind_speed_kmh * GameState.KMH_TO_MPS) if GameState != null else 0.0
+	var boat_vel_xz := Vector2.ZERO
+	if not _moored_idle:
+		if _hydro != null:
+			boat_vel_xz = _hydro.world_vel_xz
+		else:
+			boat_vel_xz = Vector2(-sin(_yaw), -cos(_yaw)) * _speed_mps
+	var apparent_w: Vector2 = wind_dir_xz * wind_mps - boat_vel_xz
+	var app_spd_mps: float = apparent_w.length()
+	var app_dir: Vector2 = (apparent_w / app_spd_mps) if app_spd_mps > 0.05 else wind_dir_xz
+	if app_dir.length_squared() <= 1e-6:
+		app_dir = Vector2(-0.70710678, 0.70710678)
+	else:
+		app_dir = app_dir.normalized()
+	var app_str: float = GameState.wind_kmh_to_strength(app_spd_mps * 3.6) if GameState != null else 0.45
+	var flag_ph: float = OceanPhysics.flag_phase if OceanPhysics != null else 0.0
+	_flag_mat.set_shader_parameter(PARAM_FLAG_WIND_DIR, app_dir)
+	_flag_mat.set_shader_parameter(PARAM_FLAG_WIND_STR, app_str)
+	_flag_mat.set_shader_parameter(PARAM_FLAG_PHASE, flag_ph)
+
+
 func _update_animated_parts(delta: float) -> void:
+	_update_vehicle_flag_wind()
 	# 1. Continuously rotating mini-radar bar
 	if _radar_bar != null:
 		_radar_bar.rotation.y += delta * 4.4
@@ -1575,7 +1716,12 @@ func _update_animated_parts(delta: float) -> void:
 		_roostertail_mi.visible = show_rt
 		if show_rt:
 			_roostertail_scroll = fposmod(_roostertail_scroll + delta * (1.2 + absf(_speed_mps) * 0.26 + prop_wash_pwr * 1.4), 100.0)
-			_roostertail_mi.rotation.y = engine_yaw * 1.05
+			var rt_right2 := Vector2(cos(_yaw), -sin(_yaw))
+			var rt_wind_side: float = rt_right2.dot(GameState.wind_dir_xz) if GameState != null else 0.0
+			var rt_wind_str: float = GameState.wind_strength if GameState != null else 0.45
+			var rt_cross_tilt: float = clampf(rt_wind_side * rt_wind_str * 0.16, -0.28, 0.28)
+			_roostertail_mi.rotation.y = engine_yaw * 1.05 + rt_cross_tilt * 0.45
+			_roostertail_mi.rotation.z = -rt_cross_tilt
 			var rt_w := lerpf(0.62, 1.15, _roostertail_intensity)
 			var rt_h := lerpf(0.32, 1.28, _roostertail_intensity)
 			var rt_l := lerpf(0.45, 1.38, _roostertail_intensity)
@@ -1875,12 +2021,14 @@ func get_active_route_xz() -> PackedVector2Array:
 
 
 func get_vessel_telemetry_dict() -> Dictionary:
-	var knots := absf(_speed_mps) * MPS_TO_KNOTS
+	var spd_kmh := absf(_speed_mps) * GameState.MPS_TO_KMH
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
 	var water_depth_m: float = float(_ocean_physics.sample_seabed_depth(global_position.x, global_position.z)) if _has_seabed_depth else 12.0
 	var ukc_m: float = float(_ocean_physics.sample_under_keel_clearance(global_position.x, global_position.z, DRAFT_M)) if _has_ukc else maxf(0.0, water_depth_m - DRAFT_M)
-	_telemetry_dict["knots"] = knots
+	_telemetry_dict["speed_kmh"] = spd_kmh
+	# Backward-compatible numeric key for Wave 3 HUD / CommandManager
+	_telemetry_dict["knots"] = spd_kmh * 0.539957
 	_telemetry_dict["speed_mps"] = _speed_mps
 	_telemetry_dict["heading"] = hdg
 	_telemetry_dict["water_depth_m"] = water_depth_m
@@ -1892,12 +2040,12 @@ func get_vessel_telemetry_dict() -> Dictionary:
 
 
 func get_hud_telemetry() -> String:
-	var knots := absf(_speed_mps) * MPS_TO_KNOTS
+	var spd_kmh := absf(_speed_mps) * GameState.MPS_TO_KMH
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
 	var mode_str := "NEO CẢNG" if _auto_docking else ("TỰ LÁI GPS" if _gps_autopilot else ("CẦU LÁI" if _camera_mode == 1 else "TUẦN TRA"))
 	var bcn_str := "ĐÈN XANH" if _beacon_enabled else "TẮT ĐÈN"
-	return "Xuồng CQ-01 · %.1f kt · HDG %03d° · %s · %s" % [knots, hdg, mode_str, bcn_str]
+	return "Xuồng CQ-01 · %.1f km/h · HDG %03d° · %s · %s" % [spd_kmh, hdg, mode_str, bcn_str]
 
 
 func get_action_buttons() -> Array[Dictionary]:

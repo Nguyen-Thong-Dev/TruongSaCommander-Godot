@@ -145,14 +145,17 @@ class DK1InteractStation extends Node3D:
 		var icm := get_node_or_null("/root/IslandCommandManager")
 		var t_str := str(gs.call("get_time_string")) if (gs != null and gs.has_method("get_time_string")) else "08:00"
 		var w_str := str(gs.get("weather")) if gs != null else "calm"
-		var wind_v := float(gs.get("wind_strength")) if gs != null else 0.45
-		var wave_v := float(gs.get("wave_height")) if gs != null else 0.62
-		var wind_bf := clampi(int(roundf(2.0 + wind_v * 5.0)), 2, 8)
+		var wind_bf: int = clampi(GameState.wind_beaufort_level, 0, 12) if GameState != null else 4
+		var wind_kmh: int = maxi(0, roundi(GameState.wind_speed_kmh)) if GameState != null else 24
+		var wind_compass: String = GameState.get_wind_compass_label(GameState.wind_from_deg) if GameState != null else "ĐB"
+		var wave_v: float = GameState.get_display_wave_height_m() if GameState != null else 1.3
 		var weather_vi := "Biển êm, tầm nhìn quang"
-		if w_str == "rain":
+		if w_str == "storm" or wind_bf >= 9:
+			weather_vi = "Bão biển, gió giật dữ dội" if w_str == "storm" else "Gió bão mạnh, biển động dữ dội"
+		elif w_str == "rain":
 			weather_vi = "Mưa biển rải rác"
-		elif w_str == "storm":
-			weather_vi = "Gió giông mạnh, sóng lớn"
+		elif wind_bf >= 7:
+			weather_vi = "Biển động, gió lớn"
 		var heli_status := "Đậu Sân Đỗ Tiếp Tế Trường Sa"
 		var delivered := 0
 		if icm != null and icm.has_method("get_fleet_snapshot"):
@@ -161,8 +164,8 @@ class DK1InteractStation extends Node3D:
 				var snap := snap_v as Dictionary
 				heli_status = str(snap.get("dk1_heli_status", heli_status))
 				delivered = int(snap.get("dk1_heli_supplies_delivered", 0))
-		return "[DK1/15 · %s] Đại úy Lê Văn Hùng báo cáo: %s, gió cấp %d, sóng cao %.1fm. 5 cán bộ chiến sĩ SSCĐ 100%%, vườn rau thủy canh xanh tốt. Trực thăng tiếp tế VN-8618: %s (đã giao %d chuyến)." % [
-			t_str, weather_vi, wind_bf, wave_v, heli_status, delivered
+		return "[DK1/15 · %s] Đại úy Lê Văn Hùng báo cáo: %s, gió %s %d km/h (cấp %d), sóng cao %.1f m. 5 cán bộ chiến sĩ SSCĐ 100%%, vườn rau thủy canh xanh tốt. Trực thăng tiếp tế VN-8618: %s (đã giao %d chuyến)." % [
+			t_str, weather_vi, wind_compass, wind_kmh, wind_bf, wave_v, heli_status, delivered
 		]
 
 	func _sign_dk1_guestbook() -> String:
@@ -645,17 +648,27 @@ class DK1LivingSoldier extends Node3D:
 		return line
 
 	func _build_commander_greeting() -> String:
-		var w_vi := "biển êm, gió nhẹ"
+		var w_vi := "biển êm"
+		var wind_bf := 4
+		var wind_kmh := 24
+		var wind_compass := "ĐB"
+		var wave_m := 1.3
 		if GameState != null:
-			if GameState.weather == "rain":
+			wind_bf = clampi(GameState.wind_beaufort_level, 0, 12)
+			wind_kmh = maxi(0, roundi(GameState.wind_speed_kmh))
+			wind_compass = GameState.get_wind_compass_label(GameState.wind_from_deg)
+			wave_m = GameState.get_display_wave_height_m()
+			if GameState.weather == "storm" or wind_bf >= 9:
+				w_vi = "có bão biển" if GameState.weather == "storm" else "biển động dữ dội"
+			elif GameState.weather == "rain":
 				w_vi = "có mưa rào biển"
-			elif GameState.weather == "storm":
-				w_vi = "gió bão mạnh, sóng cao"
+			elif wind_bf >= 7:
+				w_vi = "biển động"
 		var heli_txt := "sẵn sàng lịch bay 09:30 & 15:30"
 		if IslandCommandManager != null:
 			var snap := IslandCommandManager.get_fleet_snapshot()
 			heli_txt = str(snap.get("dk1_heli_status", heli_txt))
-		return "Báo cáo Thủ Trưởng! DK1/15 hiện %s, 5 cán bộ chiến sĩ trực SSCĐ 100%%. Trực thăng tiếp tế VN-8618: %s. Mời Thủ Trưởng vào Phòng Trực Ban và qua cầu treo thăm vườn rau thủy canh!" % [w_vi, heli_txt]
+		return "Báo cáo Thủ Trưởng! DK1/15 hiện %s (gió %s %d km/h · cấp %d, sóng %.1f m), 5 cán bộ chiến sĩ trực SSCĐ 100%%. Trực thăng tiếp tế VN-8618: %s. Mời Thủ Trưởng vào Phòng Trực Ban và qua cầu treo thăm vườn rau thủy canh!" % [w_vi, wind_compass, wind_kmh, wind_bf, wave_m, heli_txt]
 
 	func get_dialogue_data(player_pos: Vector3) -> Dictionary:
 		var line := interact_with_commander(player_pos)
@@ -787,10 +800,15 @@ func _process(delta: float) -> void:
 	_anim_t += dt
 	var cur_wind: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
 	var cur_night: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
+	var wd_v: Variant = _game_state.get("wind_dir_xz") if _game_state != null else Vector2(-0.70710678, 0.70710678)
+	var wd: Vector2 = wd_v if (wd_v is Vector2 and (wd_v as Vector2).is_finite() and (wd_v as Vector2).length_squared() > 1e-6) else Vector2(-0.70710678, 0.70710678)
+	wd = wd.normalized()
+	var clamped_ws := clampf(cur_wind, 0.0, 3.0)
+	if absf(clamped_ws - WorldBuilderUtils._flag_wind_strength) > 0.002 or wd.distance_squared_to(WorldBuilderUtils._flag_wind_dir) > 1e-5:
+		WorldBuilderUtils.update_flag_wind(cur_wind, wd)
 
 	if _flag_cloth != null:
-		var wind := 0.8 + cur_wind * 1.2
-		_flag_cloth.rotation.y = sin(_anim_t * 1.25 * wind) * (0.08 + cur_wind * 0.05)
+		_flag_cloth.rotation.y = atan2(-wd.y, wd.x) + sin(_anim_t * (2.5 + cur_wind)) * 0.08
 
 	if _dk1_radar != null:
 		_dk1_radar.rotation.y = wrapf(_dk1_radar.rotation.y + dt * 1.55, -PI, PI)
@@ -905,7 +923,8 @@ func _update_dk1_live_reactions(dt: float) -> void:
 	# 2. Storm Bracing & Photo Mode State
 	var w_str := str(_game_state.get("weather")) if _game_state != null else "calm"
 	var sf := float(_game_state.get("storm_factor")) if _game_state != null else 0.0
-	_storm_bracing = (w_str == "storm" or sf > 0.55)
+	var wind_bf := clampi(GameState.wind_beaufort_level, 0, 12) if GameState != null else 4
+	_storm_bracing = (w_str == "storm" or sf > 0.55 or wind_bf >= 9)
 
 	var is_cin := (_game_state != null and bool(_game_state.get("cinematic_playing")))
 	_photo_mode_active = false

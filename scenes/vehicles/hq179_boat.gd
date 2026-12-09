@@ -41,11 +41,10 @@ const HOIST_MAX_DIST: float = 20.0
 const HOIST_PORT_MAX_X: float = -4.5
 const HOIST_MAX_REL_SPEED: float = 5.2
 
-const MAX_FORWARD_MPS: float = 19.0  # ~37.0 knots stealth composite naval interceptor
+const MAX_FORWARD_MPS: float = 19.0  # ~68.4 km/h stealth composite naval interceptor
 const MAX_REVERSE_MPS: float = 5.6
 const COXSWAIN_CRUISE_MPS: float = 17.2
 const COXSWAIN_PURSUIT_MAX_MPS: float = 19.0
-const MPS_TO_KNOTS: float = 1.94384
 const DRAFT_M: float = 0.75
 const HALF_BEAM_M: float = 1.38
 const OVERBOARD_SIDE_OFFSET: float = HALF_BEAM_M + 2.8
@@ -174,6 +173,7 @@ var _launch_port_drift_xz: Vector2 = Vector2.ZERO
 # Marine 3-DOF Planing Hydrodynamics & 4-Point Buoyancy
 var _hydro: ShipHydrodynamics3DOF = null
 var _has_ocean_orb_slope: bool = false
+var _has_ocean_wave_forces: bool = false
 var _has_ocean_calm: bool = false
 var _has_seabed_depth: bool = false
 var _has_ukc: bool = false
@@ -189,6 +189,7 @@ var _heave_vel: float = 0.0
 var _pitch_vel: float = 0.0
 var _roll_vel: float = 0.0
 var _bow_slam_factor: float = 0.0
+var _bow_encounter: float = 0.0
 var _airborne_height: float = 0.0
 var _was_airborne: bool = false
 var _slam_burst_timer: float = 0.0
@@ -254,6 +255,7 @@ func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_has_ocean_orb_slope = (_ocean_physics != null and _ocean_physics.has_method("sample_wave_orbital_and_slope"))
+	_has_ocean_wave_forces = (_ocean_physics != null and _ocean_physics.has_method("sample_vessel_wave_forces_4pt"))
 	_has_ocean_calm = (_ocean_physics != null and _ocean_physics.has_method("get_ocean_calm_factor"))
 	_has_seabed_depth = (_ocean_physics != null and _ocean_physics.has_method("sample_seabed_depth"))
 	_has_ukc = (_ocean_physics != null and _ocean_physics.has_method("sample_under_keel_clearance"))
@@ -286,6 +288,8 @@ func _ready() -> void:
 	})
 
 	_telemetry_dict = {
+		"speed_kmh": 0.0,
+		# Backward-compatible numeric key for Wave 3 HUD
 		"knots": 0.0,
 		"speed_mps": 0.0,
 		"heading": 180,
@@ -1429,16 +1433,32 @@ func _step_manual_dynamics(delta: float, throttle: float, steer_in: float) -> vo
 			if not has_motion:
 				_hydro.reset_motion(false)
 				_speed_mps = 0.0
+				_bow_encounter = 0.0
 				_steer_angle = 0.0
 				return
+			_bow_encounter = 0.0
+			_hydro.set_external_wind_wave(Vector2.ZERO, 0.0, 0.0, true)
 			_hydro.step(dt, 0.0, 0.0, fwd2, right2, Vector4.ZERO, _bow_slam_factor, 1.0)
 			_hydro.damp_lateral_and_yaw(dt, 4.5)
 			_hydro.surge_mps = move_toward(_hydro.surge_mps, 0.0, 4.4 * dt)
 			_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
 		else:
-			var raw_orb_slope: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur_xz.x, cur_xz.y) if _has_ocean_orb_slope else Vector4.ZERO
+			var raw_orb_slope := Vector4.ZERO
+			var yaw_broach := 0.0
+			var bow_enc := 0.0
+			if _has_ocean_wave_forces:
+				var wf: Dictionary = _ocean_physics.sample_vessel_wave_forces_4pt(cur_xz, fwd2, right2, 3.4, 1.25)
+				raw_orb_slope = Vector4(float(wf["orb_vx"]), float(wf["orb_vz"]), float(wf["slope_x"]), float(wf["slope_z"]))
+				yaw_broach = float(wf["yaw_broach_torque"])
+				bow_enc = float(wf["bow_encounter"])
+			elif _has_ocean_orb_slope:
+				raw_orb_slope = _ocean_physics.sample_wave_orbital_and_slope(cur_xz.x, cur_xz.y)
 			var calm_factor: float = float(_ocean_physics.get_ocean_calm_factor(cur_xz.x, cur_xz.y)) if _has_ocean_calm else 1.0
 			var wave_interact := smoothstep(0.30, 2.2, absf(_hydro.surge_mps) + absf(throttle) * 2.0)
+			_bow_encounter = bow_enc
+			var wind_vel_xz: Vector2 = (GameState.wind_dir_xz * (GameState.wind_speed_kmh * GameState.KMH_TO_MPS) * wave_interact) if GameState != null else Vector2.ZERO
+			var wave_h_norm: float = clampf(GameState.wave_height / 2.2, 0.0, 2.0) if GameState != null else -1.0
+			_hydro.set_external_wind_wave(wind_vel_xz, yaw_broach * wave_interact, bow_enc, wave_interact <= 0.001, wave_h_norm)
 			_hydro.step(dt, throttle, steer_in, fwd2, right2, raw_orb_slope * wave_interact, _bow_slam_factor, calm_factor)
 			if absf(throttle) < 0.02 and absf(_hydro.surge_mps) < 0.65 and absf(steer_in) < 0.02:
 				_hydro.damp_lateral_and_yaw(dt, 4.2)
@@ -1548,8 +1568,15 @@ func _step_coxswain_carrier_station_keep(delta: float) -> void:
 		var spd_ratio := desired_spd / maxf(_hydro.max_fwd_mps, 1.0)
 		var sk_throttle := clampf(spd_ratio * spd_ratio + (desired_spd - _hydro.surge_mps) * 0.22, -0.50, 1.0)
 		_active_throttle = sk_throttle
-		var orb: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y) if _has_ocean_orb_slope else Vector4.ZERO
+		var orb := Vector4.ZERO
+		if _has_ocean_wave_forces:
+			var wf: Dictionary = _ocean_physics.sample_vessel_wave_forces_4pt(cur, fwd2, right2, 3.4, 1.25)
+			orb = Vector4(float(wf["orb_vx"]), float(wf["orb_vz"]), float(wf["slope_x"]), float(wf["slope_z"]))
+			_bow_encounter = float(wf["bow_encounter"])
+		elif _has_ocean_orb_slope:
+			orb = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y)
 		var calm: float = float(_ocean_physics.get_ocean_calm_factor(cur.x, cur.y)) if _has_ocean_calm else 1.0
+		_hydro.set_external_wind_wave(Vector2.ZERO, 0.0, 0.0, true)
 		_hydro.step(dt, sk_throttle, sk_steer, fwd2, right2, orb * 0.5, _bow_slam_factor, calm)
 		if dist_p < 15.0:
 			var damp_r := lerpf(4.8, 1.5, clampf(dist_p / 15.0, 0.0, 1.0))
@@ -1712,6 +1739,8 @@ func _advance_marine_route(delta: float, cruise_mps: float, final_reach_r: float
 		_stuck_reverse_timer -= dt
 		_active_throttle = -0.72
 		if _hydro != null:
+			_bow_encounter = 0.0
+			_hydro.set_external_wind_wave(Vector2.ZERO, 0.0, 0.0, true)
 			_hydro.step(dt, -0.72, _stuck_reverse_steer, fwd2, right2, Vector4.ZERO, 0.0, 1.0)
 			_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
 			_speed_mps = _hydro.surge_mps
@@ -1798,8 +1827,22 @@ func _advance_marine_route(delta: float, cruise_mps: float, final_reach_r: float
 			if abs_yaw_err > 0.65 and desired_spd > 1.5 and _hydro.surge_mps < 3.2:
 				ap_thr = maxf(ap_thr, 0.24)
 		_active_throttle = ap_thr
-		var orb: Vector4 = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y) if _has_ocean_orb_slope else Vector4.ZERO
+		var orb := Vector4.ZERO
+		var yaw_broach := 0.0
+		var bow_enc := 0.0
+		if _has_ocean_wave_forces:
+			var wf: Dictionary = _ocean_physics.sample_vessel_wave_forces_4pt(cur, fwd2, right2, 3.4, 1.25)
+			orb = Vector4(float(wf["orb_vx"]), float(wf["orb_vz"]), float(wf["slope_x"]), float(wf["slope_z"]))
+			yaw_broach = float(wf["yaw_broach_torque"])
+			bow_enc = float(wf["bow_encounter"])
+		elif _has_ocean_orb_slope:
+			orb = _ocean_physics.sample_wave_orbital_and_slope(cur.x, cur.y)
 		var calm: float = float(_ocean_physics.get_ocean_calm_factor(cur.x, cur.y)) if _has_ocean_calm else 1.0
+		_bow_encounter = bow_enc
+		var disable_env: bool = (_nav_dest_idx == 0 and is_last and dist < 42.0) or (is_last and dist < 24.0)
+		var wind_vel_xz: Vector2 = (GameState.wind_dir_xz * (GameState.wind_speed_kmh * GameState.KMH_TO_MPS)) if GameState != null else Vector2.ZERO
+		var wave_h_norm: float = clampf(GameState.wave_height / 2.2, 0.0, 2.0) if GameState != null else -1.0
+		_hydro.set_external_wind_wave(wind_vel_xz, yaw_broach, bow_enc, disable_env, wave_h_norm)
 		_hydro.step(dt, ap_thr, ap_steer, fwd2, right2, orb, _bow_slam_factor, calm)
 		if abs_yaw_err > 1.05 and not use_ff:
 			var pivot_r := clampf(yaw_err * 1.60, -1.25, 1.25)
@@ -2016,6 +2059,11 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 	var target_wy: float = b4.x
 	var wave_pitch: float = clampf(b4.y * 0.90, -0.32, 0.34)
 	var wave_roll: float = clampf(b4.z * 0.86, -0.32, 0.32)
+	if OceanPhysics != null:
+		var beam_dot: float = absf(right2.dot(OceanPhysics.wind_dir))
+		if beam_dot > 0.65:
+			var beam_t: float = clampf((beam_dot - 0.65) / 0.35, 0.0, 1.0)
+			wave_roll = clampf(wave_roll * (1.0 + 0.24 * beam_t), -0.36, 0.36)
 	var bow_wave_y: float = b4.w
 
 	var wave_h: float = float(_game_state.wave_height) if _game_state != null else 0.62
@@ -2086,8 +2134,46 @@ func _sync_buoyancy_and_wake(delta: float) -> void:
 		if _speed_mps >= 0.0:
 			var wave_chop := fwd_speed_norm * maxf(0.0, wave_h - 0.50) * 0.42
 			var burst_boost := 0.65 if _slam_burst_timer > 0.0 else 0.0
-			vfx_slam = clampf(_bow_slam_factor * 1.15 + landing_slap * 1.25 + wave_chop + burst_boost, 0.0, 1.5)
-		_bow_wave_vfx.update_vfx(dt, _speed_mps, drift_rad, vfx_slam, in_water)
+			var enc_boost := 0.0
+			if in_water and _speed_mps > 1.0 and _bow_encounter > 0.55:
+				enc_boost = clampf((_bow_encounter - 0.55) / 0.45, 0.0, 1.0) * clampf(fwd_speed_norm, 0.25, 1.0) * 0.55
+			vfx_slam = clampf(_bow_slam_factor * 1.15 + landing_slap * 1.25 + wave_chop + burst_boost + enc_boost, 0.0, 1.5)
+		var h_bow: float = b4.w
+		var h_stern: float = b4.w - tan(clampf(b4.y, -1.2, 1.2)) * 6.8
+		var h_mid: float = 2.0 * b4.x - 0.5 * (h_bow + h_stern)
+		var wave_roll_slope: float = tan(clampf(b4.z, -1.2, 1.2))
+		var fwd_n: Vector2 = fwd2.normalized() if fwd2.length_squared() > 1e-6 else Vector2(0.0, -1.0)
+		var vfx_bow_enc: float = 0.5
+		if OceanPhysics != null and OceanPhysics.wind_dir.length_squared() > 1e-6:
+			vfx_bow_enc = clampf(0.5 - 0.5 * fwd_n.dot(OceanPhysics.wind_dir), 0.0, 1.0)
+		var hull_y: float = global_position.y
+		var pitch_sin: float = sin(_pitch_rad)
+		var bow_world_y: float = hull_y + 3.4 * pitch_sin
+		var stern_world_y: float = hull_y - 3.4 * pitch_sin
+		var bow_submerge: float = maxf(0.0, h_bow - bow_world_y) if in_water else 0.0
+		var wind_side_signed: float = right2.dot(GameState.wind_dir_xz) if GameState != null else 0.0
+		var vfx_clearance: float = maxf(0.0, maxf(_airborne_height, global_position.y - target_wy))
+		var roll_slope_local: float = clampf(wave_roll_slope - sin(_roll_rad), -0.45, 0.45)
+		var hull_wave_profile: Vector4 = Vector4.ZERO
+		if in_water:
+			hull_wave_profile = Vector4(
+				h_bow - bow_world_y,
+				h_mid - hull_y,
+				h_stern - stern_world_y,
+				roll_slope_local
+			)
+		_bow_wave_vfx.update_vfx(
+			dt,
+			_speed_mps,
+			drift_rad,
+			vfx_slam,
+			in_water,
+			vfx_bow_enc,
+			bow_submerge,
+			wind_side_signed,
+			vfx_clearance,
+			hull_wave_profile
+		)
 
 
 func _update_animated_parts(delta: float) -> void:
@@ -2114,7 +2200,12 @@ func _update_animated_parts(delta: float) -> void:
 		_roostertail_mi.visible = show_rt
 		if show_rt:
 			_roostertail_scroll = fposmod(_roostertail_scroll + delta * (1.25 + absf(_speed_mps) * 0.28 + prop_wash_pwr * 1.4), 100.0)
-			_roostertail_mi.rotation.y = rud_norm * 0.50 * 1.05
+			var rt_right2 := Vector2(cos(_yaw), -sin(_yaw))
+			var rt_wind_side: float = rt_right2.dot(GameState.wind_dir_xz) if GameState != null else 0.0
+			var rt_wind_str: float = GameState.wind_strength if GameState != null else 0.45
+			var rt_cross_tilt: float = clampf(rt_wind_side * rt_wind_str * 0.16, -0.28, 0.28)
+			_roostertail_mi.rotation.y = rud_norm * 0.50 * 1.05 + rt_cross_tilt * 0.45
+			_roostertail_mi.rotation.z = -rt_cross_tilt
 			_roostertail_mi.scale = Vector3(lerpf(0.60, 1.12, _roostertail_intensity), lerpf(0.30, 1.25, _roostertail_intensity), lerpf(0.42, 1.35, _roostertail_intensity))
 			_roostertail_mat.set_shader_parameter(PARAM_RT_INTENSITY, _roostertail_intensity)
 			_roostertail_mat.set_shader_parameter(PARAM_RT_SCROLL, _roostertail_scroll)
@@ -2460,17 +2551,17 @@ func get_chauffeur_profile_defs() -> Array:
 
 
 func get_orderly_status_text() -> String:
-	var kts := absf(_speed_mps) * MPS_TO_KNOTS
+	var spd_kmh := absf(_speed_mps) * GameState.MPS_TO_KMH
 	if _drive_mode == DriveMode.COXSWAIN_DRIVING:
-		var dist_m := int(round(Vector2(_nav_target_xz.x - global_position.x, _nav_target_xz.y - global_position.z).length()))
-		return "Thủy Thủ HQ-179 · %.1f KT · -> %s (%dm)" % [kts, _nav_dest_name, dist_m]
+		var dist_str := GameState.format_distance_metric(Vector2(_nav_target_xz.x - global_position.x, _nav_target_xz.y - global_position.z).length())
+		return "Thủy Thủ HQ-179 · %.1f km/h · -> %s (%s)" % [spd_kmh, _nav_dest_name, dist_str]
 	if _drive_mode == DriveMode.COXSWAIN_IDLE:
 		return "Xuồng HQ-179-01 · Chờ lệnh đổ bộ"
 	return get_hud_telemetry()
 
 
 func get_chauffeur_status_dict() -> Dictionary:
-	var kts := absf(_speed_mps) * MPS_TO_KNOTS
+	var spd_kmh := absf(_speed_mps) * GameState.MPS_TO_KMH
 	var dist_m := 0
 	if _drive_mode == DriveMode.COXSWAIN_DRIVING:
 		dist_m = int(round(Vector2(_nav_target_xz.x - global_position.x, _nav_target_xz.y - global_position.z).length()))
@@ -2480,7 +2571,9 @@ func get_chauffeur_status_dict() -> Dictionary:
 		"dest_idx": _nav_dest_idx,
 		"dest_name": _nav_dest_name,
 		"distance_m": dist_m,
-		"knots": kts,
+		"speed_kmh": spd_kmh,
+		# Backward-compatible numeric key for Wave 3 HUD
+		"knots": spd_kmh * 0.539957,
 		"can_hoist": can_hoist_now(),
 		"status_text": get_orderly_status_text(),
 	}
@@ -2787,7 +2880,7 @@ func trigger_action(action_id: String) -> void:
 				_start_return_mothership_autopilot()
 		"hoist":
 			if not can_hoist_now():
-				boat_announcement.emit("[XUỒNG HQ-179-01] Cần áp sát khoang mạn trái HQ-179 (< 20m) và giảm tốc (< 10 kt) trước khi thu xuồng!")
+				boat_announcement.emit("[XUỒNG HQ-179-01] Cần áp sát khoang mạn trái HQ-179 (< 20m) và giảm tốc (< 18 km/h) trước khi thu xuồng!")
 			else:
 				_rth_station_keeping = false
 				hoist_requested.emit()
@@ -2796,12 +2889,14 @@ func trigger_action(action_id: String) -> void:
 
 
 func get_vessel_telemetry_dict() -> Dictionary:
-	var knots := absf(_speed_mps) * MPS_TO_KNOTS
+	var spd_kmh := absf(_speed_mps) * GameState.MPS_TO_KMH
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
 	var water_depth_m: float = float(_ocean_physics.sample_seabed_depth(global_position.x, global_position.z)) if _has_seabed_depth else 14.0
 	var ukc_m: float = float(_ocean_physics.sample_under_keel_clearance(global_position.x, global_position.z, DRAFT_M)) if _has_ukc else maxf(0.0, water_depth_m - DRAFT_M)
-	_telemetry_dict["knots"] = knots
+	_telemetry_dict["speed_kmh"] = spd_kmh
+	# Backward-compatible numeric key for Wave 3 HUD
+	_telemetry_dict["knots"] = spd_kmh * 0.539957
 	_telemetry_dict["speed_mps"] = _speed_mps
 	_telemetry_dict["heading"] = hdg
 	_telemetry_dict["water_depth_m"] = water_depth_m
@@ -2814,11 +2909,11 @@ func get_vessel_telemetry_dict() -> Dictionary:
 
 
 func get_hud_telemetry() -> String:
-	var knots := absf(_speed_mps) * MPS_TO_KNOTS
+	var spd_kmh := absf(_speed_mps) * GameState.MPS_TO_KMH
 	var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 	var hdg := int(round(fposmod(rad_to_deg(atan2(fwd.x, -fwd.y)), 360.0))) % 360
 	var mode_str := "VỀ TÀU MẸ" if _rth_autopilot else ("TỰ LÁI GPS" if _gps_autopilot else ("THỦY THỦ LÁI" if is_chauffeur_mode() else ("CẦU LÁI" if _camera_mode == 1 else "CƠ ĐỘNG")))
-	return "HQ-179-01 · %.1f KT · HDG %03d° · %s" % [knots, hdg, mode_str]
+	return "HQ-179-01 · %.1f km/h · HDG %03d° · %s" % [spd_kmh, hdg, mode_str]
 
 
 func get_save_state() -> Dictionary:

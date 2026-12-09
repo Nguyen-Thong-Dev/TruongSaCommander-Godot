@@ -76,6 +76,8 @@ var _flare_particles: GPUParticles3D = null
 var _flare_part_mat: ParticleProcessMaterial = null
 var _flare_part_quad: QuadMesh = null
 var _flare_part_draw_mat: StandardMaterial3D = null
+var _last_flare_wind: float = -1.0
+var _last_flare_wind_dir: Vector2 = Vector2.ZERO
 var _emissive_tier1_mat: StandardMaterial3D = null
 var _sign_tex: ImageTexture = null
 var _sign_mat: StandardMaterial3D = null
@@ -777,6 +779,9 @@ func _process(delta: float) -> void:
 
 	var cur_night: float = float(_game_state.get("night_factor")) if _game_state != null else 0.0
 	var cur_wind: float = float(_game_state.get("wind_strength")) if _game_state != null else 0.45
+	var wd_v: Variant = _game_state.get("wind_dir_xz") if _game_state != null else Vector2(-0.70710678, 0.70710678)
+	var wd: Vector2 = wd_v if (wd_v is Vector2 and (wd_v as Vector2).is_finite() and (wd_v as Vector2).length_squared() > 1e-6) else Vector2(-0.70710678, 0.70710678)
+	wd = wd.normalized()
 
 	# 1. Tier-2 Aviation Strobe Pulse (always lightweight scalar update)
 	if _strobe_mat != null:
@@ -785,7 +790,7 @@ func _process(delta: float) -> void:
 		_strobe_mat.emission_energy_multiplier = (0.40 + flash * 5.6) * night_boost
 
 	# 2. Tier-2 Live Gas Flare Flame & Tier-1 Gated Heat/Smoke Particles
-	_update_gas_flare(cam_dist_sq, cur_wind)
+	_update_gas_flare(cam_dist_sq, cur_wind, wd)
 
 	# Skip all Tier-1 animations, CCR lights & crew reaction updates when camera > 1800m (e.g. Truong Sa Island!)
 	if cam_dist_sq > TIER1_VIS_END_SQ:
@@ -808,8 +813,10 @@ func _process(delta: float) -> void:
 	if _rotary_table_pivot != null and not esd_now:
 		_rotary_table_pivot.rotation.y = wrapf(_rotary_table_pivot.rotation.y + dt * 2.4, -PI, PI)
 	if _flag_cloth_pivot != null:
-		var w_spd := 0.8 + cur_wind * 1.2
-		_flag_cloth_pivot.rotation.y = sin(_anim_t * 1.25 * w_spd) * (0.08 + cur_wind * 0.05)
+		var clamped_ws := clampf(cur_wind, 0.0, 3.0)
+		if absf(clamped_ws - WorldBuilderUtils._flag_wind_strength) > 0.002 or wd.distance_squared_to(WorldBuilderUtils._flag_wind_dir) > 1e-5:
+			WorldBuilderUtils.update_flag_wind(cur_wind, wd)
+		_flag_cloth_pivot.rotation.y = atan2(-wd.y, wd.x) + sin(_anim_t * (2.5 + cur_wind)) * 0.08
 
 	# 3B. Live 6-Well CCR Status LEDs (1-DC MultiMesh < 75m) & Level 2 BOP Blowout Alert Beacon/Plume
 	_led_sync_accum += dt
@@ -1739,7 +1746,7 @@ func _build_gas_flare_and_particles() -> void:
 	add_child(_flare_particles)
 
 
-func _update_gas_flare(cam_dist_sq: float, cur_wind: float) -> void:
+func _update_gas_flare(cam_dist_sq: float, cur_wind: float, wd: Vector2) -> void:
 	var lit := true
 	var inten := 1.0
 	var blowout := false
@@ -1749,16 +1756,19 @@ func _update_gas_flare(cam_dist_sq: float, cur_wind: float) -> void:
 		blowout = bool(_oil_mgr.get("blowout_alert_active"))
 
 	var active := lit and inten > 0.05
+	var lean := clampf(0.14 + cur_wind * 0.28, 0.10, 0.65)
+	var up_dir := Vector3(wd.x * lean, 1.0, wd.y * lean).normalized()
 	if _flare_mesh != null:
 		_flare_mesh.visible = active
 		if active:
 			var flick := 0.88 + 0.16 * sin(_anim_t * 13.7) + 0.08 * cos(_anim_t * 23.1)
 			var h_sc := clampf(inten, 0.35, 2.8) * flick
 			var w_sc := clampf(0.75 + inten * 0.32, 0.65, 1.85) * (0.94 + 0.06 * sin(_anim_t * 17.3))
-			_flare_mesh.scale = Vector3(w_sc, h_sc, w_sc)
-			# Lean flare flame naturally with tropical ocean wind
-			var lean := clampf(0.14 + cur_wind * 0.22, 0.10, 0.45)
-			_flare_mesh.rotation = Vector3(lean * 0.45, sin(_anim_t * 3.2) * 0.12, -lean)
+			# Lean flare flame along 3D downwind vector Vector3(wd.x * lean, 1.0, wd.y * lean) with zero shear
+			var ref_ax := Vector3(1.0, 0.0, 0.0) if absf(up_dir.x) < 0.9 else Vector3(0.0, 0.0, 1.0)
+			var b_z := ref_ax.cross(up_dir).normalized()
+			var b_x := up_dir.cross(b_z).normalized()
+			_flare_mesh.basis = Basis(b_x, up_dir, b_z).rotated(up_dir, sin(_anim_t * 3.2) * 0.12).scaled_local(Vector3(w_sc, h_sc, w_sc))
 			if _flare_mat != null:
 				_flare_mat.emission = Color(1.0, 0.28, 0.05) if blowout else Color(1.0, 0.54, 0.10)
 				_flare_mat.emission_energy_multiplier = (3.4 + inten * 2.2) * flick
@@ -1769,6 +1779,14 @@ func _update_gas_flare(cam_dist_sq: float, cur_wind: float) -> void:
 			_flare_particles.emitting = want_part
 		if _flare_particles.visible != want_part:
 			_flare_particles.visible = want_part
+		if want_part and (absf(cur_wind - _last_flare_wind) > 0.004 or wd.distance_squared_to(_last_flare_wind_dir) > 0.0001):
+			_last_flare_wind = cur_wind
+			_last_flare_wind_dir = wd
+			if _flare_part_mat != null:
+				_flare_part_mat.direction = up_dir
+				var drift := 0.45 + cur_wind * 1.45
+				_flare_part_mat.gravity = Vector3(wd.x * drift, 1.4, wd.y * drift)
+			_flare_particles.position = FLARE_TIP_LOCAL + up_dir * 2.2
 
 
 # ==============================================================================
