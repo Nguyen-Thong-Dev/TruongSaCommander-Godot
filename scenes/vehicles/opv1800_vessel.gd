@@ -31,9 +31,11 @@ const PIER_INTERACT_POS := Vector3(211.8, 2.85, 58.0)
 const PIER_EXIT_POS := Vector3(211.4, 2.95, 56.2)
 const SAR_PIER_PICKUP_POS := Vector3(216.5, 2.85, 54.0)
 const DEPARTURE_WP_XZ := Vector2(199.5, 175.0)
-const APPROACH_STAGING_XZ := Vector2(184.0, 175.0)
-const APPROACH_OUTER_XZ := Vector2(184.0, 265.0)
+const APPROACH_STAGING_XZ := Vector2(199.5, 175.0)
+const APPROACH_OUTER_XZ := Vector2(199.5, 225.0)
 const HELIDECK_PAD_LOCAL := Vector3(0.0, 4.65, 28.5)
+const DK1_CENTER_XZ := Vector2(1555.0, 1315.0)
+const FSO_SPM_CENTER_XZ := Vector2(475.0, 2690.0)
 
 # RHIB Carrier Local Coordinates (Seaward +X side when moored at Pier 3 West -> 34.65m open water!)
 const RHIB_STOWED_LOCAL := Vector3(6.25, 7.35, 8.20)
@@ -81,6 +83,8 @@ var _ocean_physics: Node = null
 var _audio_mgr: Node = null
 var _hud_ref: Node = null
 var _rhib_cano: Node = null
+var _cached_ec225: Node3D = null
+var _ec225_next_scan_t: float = 0.0
 var _has_ocean_wave_forces: bool = false
 var _has_ocean_orb_slope: bool = false
 var _has_ocean_calm: bool = false
@@ -199,6 +203,8 @@ var _ap_phase: int = ApPhase.AP_IDLE
 var _ap_waypoints: Array[Vector2] = []
 var _ap_wp_idx: int = 0
 var _ap_loop_patrol: bool = false
+var _ap_last_yaw_err: float = 0.0
+var _ap_last_dist: float = 9999.0
 var _fleet_speed_cap_mps: float = 0.0
 var _active_route_cache: PackedVector2Array = PackedVector2Array()
 var _telemetry_cache: Dictionary = {}
@@ -215,6 +221,9 @@ var _sar_target_xz: Vector2 = Vector2.ZERO
 var _sar_standoff_xz: Vector2 = Vector2.ZERO
 var _sar_victim_info: Dictionary = {}
 var _sar_align_timer: float = 0.0
+var _sar_rhib_launched: bool = false
+var _sar_rhib_retry_timer: float = 0.0
+var _sar_rhib_retry_elapsed: float = 0.0
 var _sar_stage_label: String = ""
 
 # Predefined Patrol / Mission Waypoints (Deep clear corridors)
@@ -299,6 +308,9 @@ func _exit_tree() -> void:
 			_game_state.call("release_mouse_capture")
 	disconnect_hud(_hud_ref)
 	_sar_stage = SarStage.SAR_IDLE
+	_sar_rhib_launched = false
+	_sar_rhib_retry_timer = 0.0
+	_sar_rhib_retry_elapsed = 0.0
 	_sar_victim_info.clear()
 	if _wc_mesh_l != null:
 		_wc_mesh_l.clear_surfaces()
@@ -341,6 +353,7 @@ func _exit_tree() -> void:
 	_telemetry_cache.clear()
 	_hydro = null
 	_rhib_cano = null
+	_cached_ec225 = null
 	_player_ref = null
 	_prev_camera = null
 	_game_state = null
@@ -675,14 +688,17 @@ func dispatch_maritime_sar(target_xz: Vector2, victim_info: Dictionary = {}) -> 
 	_sar_target_xz = target_xz
 	_sar_victim_info = victim_info.duplicate(true)
 	_sar_align_timer = 0.0
+	_sar_rhib_launched = false
+	_sar_rhib_retry_timer = 0.0
+	_sar_rhib_retry_elapsed = 0.0
 
-	# Compute clean standoff point exactly 35.0m from victim on the open-water / Truong Sa approach side
+	# Compute clean standoff point 72.0m from victim so 83m hull bow stays ~30m clear!
 	var cur_xz := Vector2(global_position.x, global_position.z)
 	var approach_dir := (cur_xz - target_xz)
 	if approach_dir.length_squared() < 1.0:
 		approach_dir = Vector2(-1.0, 0.0)
 	approach_dir = approach_dir.normalized()
-	var standoff := target_xz + approach_dir * 35.0
+	var standoff := target_xz + approach_dir * 72.0
 	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
 		standoff = _ocean_physics.call("clamp_marine_destination", standoff, false, false)
 	_sar_standoff_xz = standoff
@@ -695,7 +711,7 @@ func dispatch_maritime_sar(target_xz: Vector2, victim_info: Dictionary = {}) -> 
 	return true
 
 
-func abort_maritime_sar() -> void:
+func abort_maritime_sar(auto_return: bool = true) -> void:
 	if _sar_stage == SarStage.SAR_IDLE:
 		return
 	if _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("abort_sar_pickup_sortie"):
@@ -704,7 +720,12 @@ func abort_maritime_sar() -> void:
 	_sar_stage_label = ""
 	_sar_victim_info.clear()
 	_sar_align_timer = 0.0
+	_sar_rhib_launched = false
+	_sar_rhib_retry_timer = 0.0
+	_sar_rhib_retry_elapsed = 0.0
 	sar_mission_state_changed.emit(VESSEL_ID, "aborted", "CSB 8005 đã hủy nhiệm vụ cứu hộ SAR.")
+	if auto_return and not _is_moored_at_berth and not _is_controlling:
+		command_return_port(true)
 
 
 func get_sar_observer_camera_pose() -> Dictionary:
@@ -740,53 +761,75 @@ func _step_sar_mission(dt: float) -> void:
 	match _sar_stage:
 		SarStage.SAR_TRANSIT:
 			var dist_standoff := Vector2(global_position.x, global_position.z).distance_to(_sar_standoff_xz)
-			if not autopilot_mission or dist_standoff <= 18.0:
+			if not autopilot_mission or dist_standoff <= 24.0:
 				autopilot_mission = false
 				_ap_phase = ApPhase.AP_IDLE
 				_ap_waypoints.clear()
 				_sar_stage = SarStage.SAR_DECEL_ALIGN
 				_sar_align_timer = 0.0
-				_sar_stage_label = "Giảm tốc & quay mũi chống sóng"
-				_ap_label = "Giữ vị trí SAR (35m)"
-				sar_mission_state_changed.emit(VESSEL_ID, "aligning", "CSB 8005 tới cách nạn nhân 35m, giảm tốc về 0 km/h quay mũi chống sóng!")
+				_sar_stage_label = "Giảm tốc & xoay mạn phải thuận thả xuồng"
+				_ap_label = "Giữ vị trí SAR (72m)"
+				sar_mission_state_changed.emit(VESSEL_ID, "aligning", "CSB 8005 tới cách nạn nhân 72m, giảm tốc về 0 km/h xoay mạn phải thuận thả xuồng!")
 		SarStage.SAR_DECEL_ALIGN:
 			_sar_align_timer += dt
-			# Smoothly brake to 0 km/h and rotate bow into wind/waves
+			# Smoothly brake to 0 km/h and align Starboard (+X) RHIB davit broadside toward victim _sar_target_xz!
 			var target_yaw := _yaw
-			if _game_state != null and _game_state.get("wind_dir_xz") is Vector2:
+			var to_vic := _sar_target_xz - Vector2(global_position.x, global_position.z)
+			if to_vic.length_squared() > 1.0:
+				var vdir := to_vic.normalized()
+				target_yaw = atan2(-vdir.y, vdir.x)
+			elif _game_state != null and _game_state.get("wind_dir_xz") is Vector2:
 				var wd: Vector2 = _game_state.get("wind_dir_xz") as Vector2
 				if wd.length_squared() > 0.01:
-					# Face bow into incoming wind (-wd)
 					target_yaw = atan2(wd.x, wd.y)
 			var yaw_err := angle_difference(_yaw, target_yaw)
-			_yaw = wrapf(_yaw + clampf(yaw_err, -0.45 * dt, 0.45 * dt), -PI, PI)
+			_yaw = wrapf(_yaw + clampf(yaw_err, -0.68 * dt, 0.68 * dt), -PI, PI)
 			_speed_mps = move_toward(_speed_mps, 0.0, 3.8 * dt)
 			if _hydro != null:
 				_hydro.surge_mps = _speed_mps
 				_hydro.sway_mps = move_toward(_hydro.sway_mps, 0.0, 3.0 * dt)
 				_hydro.yaw_rate = 0.0
 				_hydro.world_vel_xz = Vector2(-sin(_yaw), -cos(_yaw)) * _speed_mps
-			if (absf(_speed_mps) < 0.35 and absf(yaw_err) < 0.22) or _sar_align_timer >= 4.5:
+			if (absf(_speed_mps) < 0.35 and absf(yaw_err) < 0.25) or _sar_align_timer >= 6.0:
 				_speed_mps = 0.0
 				if _hydro != null:
 					_hydro.reset_motion(false)
 				_sar_stage = SarStage.SAR_RHIB_ACTIVE
-				_sar_stage_label = "Hạ xuồng RHIB CSB 8005-01 vớt nạn nhân"
-				_ap_label = "Đang hạ xuồng cứu hộ"
-				sar_mission_state_changed.emit(VESSEL_ID, "rhib_launch", "CSB 8005 hạ xuồng RHIB CSB 8005-01 ra vớt nạn nhân!")
+				_sar_rhib_launched = false
+				_sar_rhib_retry_timer = 0.0
+				_sar_rhib_retry_elapsed = 0.0
 				if _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("start_sar_pickup_sortie"):
 					var ok: bool = bool(_rhib_cano.call("start_sar_pickup_sortie", _sar_target_xz, Callable(self, "_on_sar_rhib_picked_up"), Callable(self, "_on_sar_rhib_recovered")))
-					if not ok:
-						_on_sar_rhib_picked_up()
-						_on_sar_rhib_recovered()
+					if ok:
+						_sar_rhib_launched = true
+						_sar_stage_label = "Hạ xuồng RHIB CSB 8005-01 vớt nạn nhân"
+						_ap_label = "Đang hạ xuồng cứu hộ"
+						sar_mission_state_changed.emit(VESSEL_ID, "rhib_launch", "CSB 8005 hạ xuồng RHIB CSB 8005-01 ra vớt nạn nhân!")
+					else:
+						_sar_stage_label = "Chờ xuồng RHIB CSB 8005-01 sẵn sàng xuất kích"
+						_ap_label = "Chờ xuồng RHIB sẵn sàng"
 				else:
-					_on_sar_rhib_picked_up()
-					_on_sar_rhib_recovered()
+					_sar_stage_label = "Chờ xuồng RHIB CSB 8005-01 sẵn sàng xuất kích"
+					_ap_label = "Chờ xuồng RHIB sẵn sàng"
 		SarStage.SAR_RHIB_ACTIVE:
 			# Hold dead-stop station while RHIB CSB 8005-01 rescues victim & returns to davit
 			_speed_mps = move_toward(_speed_mps, 0.0, 4.0 * dt)
 			if _hydro != null:
 				_hydro.reset_motion(false)
+			if not _sar_rhib_launched:
+				_sar_rhib_retry_timer += dt
+				_sar_rhib_retry_elapsed += dt
+				if _sar_rhib_retry_timer >= 0.5:
+					_sar_rhib_retry_timer = 0.0
+					if _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("start_sar_pickup_sortie"):
+						var ok_retry: bool = bool(_rhib_cano.call("start_sar_pickup_sortie", _sar_target_xz, Callable(self, "_on_sar_rhib_picked_up"), Callable(self, "_on_sar_rhib_recovered")))
+						if ok_retry:
+							_sar_rhib_launched = true
+							_sar_stage_label = "Hạ xuồng RHIB CSB 8005-01 vớt nạn nhân"
+							_ap_label = "Đang hạ xuồng cứu hộ"
+							sar_mission_state_changed.emit(VESSEL_ID, "rhib_launch", "CSB 8005 hạ xuồng RHIB CSB 8005-01 ra vớt nạn nhân!")
+					if not _sar_rhib_launched and _sar_rhib_retry_elapsed >= 15.0:
+						abort_maritime_sar(true)
 		SarStage.SAR_RETURN_PORT:
 			if _is_moored_at_berth:
 				var done_info := _sar_victim_info.duplicate(true)
@@ -846,10 +889,33 @@ func command_return_port(silent: bool = false) -> void:
 	_use_throttle_override = false
 	_ap_waypoints.clear()
 	var cur := Vector2(global_position.x, global_position.z)
-	if cur.distance_to(APPROACH_OUTER_XZ) > 85.0:
+	if cur.x >= 170.0 and cur.x <= 206.5 and cur.y >= 42.0 and cur.y <= 156.0:
+		# Already cleanly inside Finger Pier 3 West slip corridor -> back straight into berth
+		_ap_phase = ApPhase.AP_BACK_IN_BERTH
+	elif cur.x > 225.0:
+		# East of Finger Pier 3: force a wide Southern swing (Z >= 220) before crossing West to berth axis X=199.5, Z=175!
+		if cur.y < 210.0:
+			var south_gate := Vector2(clampf(cur.x, 280.0, 465.0), 225.0)
+			var safe_east := _build_safe_route(cur, south_gate)
+			for wp in safe_east:
+				if _ap_waypoints.is_empty() or _ap_waypoints[_ap_waypoints.size() - 1].distance_squared_to(wp) > 25.0:
+					_ap_waypoints.append(wp)
+		elif cur.x > 340.0:
+			_ap_waypoints.append(Vector2(340.0, maxf(cur.y, 220.0)))
+		var cross_pt := Vector2(BERTH_POS.x, 220.0)
+		if _ap_waypoints.is_empty() or _ap_waypoints[_ap_waypoints.size() - 1].distance_squared_to(cross_pt) > 25.0:
+			_ap_waypoints.append(cross_pt)
+		_ap_phase = ApPhase.AP_APPROACH_OUTER
+	elif cur.x >= 172.0 and cur.x <= 216.0 and cur.y > 156.0 and cur.y <= 210.0:
+		_ap_waypoints.append(APPROACH_STAGING_XZ)
+		_ap_phase = ApPhase.AP_APPROACH_STAGING
+	elif cur.distance_to(APPROACH_OUTER_XZ) > 65.0:
 		var safe_leg := _build_safe_route(cur, APPROACH_OUTER_XZ)
 		for wp in safe_leg:
-			_ap_waypoints.append(wp)
+			if _ap_waypoints.is_empty() or _ap_waypoints[_ap_waypoints.size() - 1].distance_squared_to(wp) > 25.0:
+				_ap_waypoints.append(wp)
+		if _ap_waypoints.is_empty() or _ap_waypoints[_ap_waypoints.size() - 1].distance_squared_to(APPROACH_OUTER_XZ) > 25.0:
+			_ap_waypoints.append(APPROACH_OUTER_XZ)
 		_ap_phase = ApPhase.AP_APPROACH_OUTER
 	else:
 		_ap_waypoints.append(APPROACH_STAGING_XZ)
@@ -921,6 +987,9 @@ func set_fleet_speed_cap(mps: float) -> void:
 
 
 func _start_autopilot_to(mode_id: String, label: String, goals: Array[Vector2], loop_patrol: bool) -> void:
+	if mode_id == "return":
+		command_return_port(true)
+		return
 	var was_moored := _is_moored_at_berth
 	_set_moored_at_berth(false)
 	autopilot_mission = true
@@ -991,6 +1060,7 @@ func _physics_process(delta: float) -> void:
 			if _is_controlling and not _drone_remote_paused:
 				if _camera_mode == 2:
 					_step_onboard_walk(dt)
+				_sync_player_onboard_transform()
 				_update_cameras(dt)
 				_push_hud_telemetry(dt)
 			return
@@ -1035,6 +1105,7 @@ func _physics_process(delta: float) -> void:
 	if _is_controlling and not _drone_remote_paused:
 		if _camera_mode == 2:
 			_step_onboard_walk(dt)
+		_sync_player_onboard_transform()
 		_update_cameras(dt)
 		_push_hud_telemetry(dt)
 
@@ -1124,17 +1195,26 @@ func _compute_autopilot_controls(_dt: float) -> Vector2:
 
 	var desired_yaw := atan2(-to_t.x, -to_t.y)
 	var yaw_err := angle_difference(_yaw, desired_yaw)
-	var rudder_out: float = _hydro.compute_pd_rudder(yaw_err, 1.45, 0.85) if _hydro != null else clampf(-yaw_err * 1.4, -1.0, 1.0)
+	_ap_last_yaw_err = yaw_err
+	_ap_last_dist = dist
+	var rudder_out: float = _hydro.compute_pd_rudder(yaw_err, 1.50, 1.65) if _hydro != null else clampf(-yaw_err * 1.4, -1.0, 1.0)
 
-	var desired_mps: float = MAX_FORWARD_MPS * 0.84
+	var desired_mps: float = MAX_FORWARD_MPS * 0.86
 	if _ap_phase == ApPhase.AP_DEPART_PIER:
 		desired_mps = 6.8
+	elif _ap_phase == ApPhase.AP_APPROACH_OUTER and _ap_wp_idx >= _ap_waypoints.size() - 1 and dist < 68.0:
+		desired_mps = lerpf(5.8, MAX_FORWARD_MPS * 0.84, clampf(dist / 68.0, 0.0, 1.0))
 	elif _ap_phase == ApPhase.AP_APPROACH_STAGING:
-		desired_mps = lerpf(3.2, 7.5, clampf(dist / 90.0, 0.0, 1.0))
+		if cur.y <= 185.0 and cur.x >= 178.0 and cur.x <= 216.0:
+			_ap_waypoints.clear()
+			_ap_wp_idx = 0
+			_ap_phase = ApPhase.AP_BACK_IN_BERTH
+			return Vector2.ZERO
+		desired_mps = lerpf(3.8, 7.2, clampf(dist / 80.0, 0.0, 1.0))
 	elif _fleet_speed_cap_mps > 0.5:
 		desired_mps = minf(desired_mps, _fleet_speed_cap_mps)
-	if absf(yaw_err) > 0.75:
-		desired_mps *= 0.55
+	if absf(yaw_err) > 0.85:
+		desired_mps = minf(desired_mps, 5.2)
 
 	var spd_ratio := clampf(desired_mps / maxf(MAX_FORWARD_MPS, 1.0), 0.15, 1.0)
 	var throttle_out := clampf(spd_ratio * spd_ratio + (desired_mps - _speed_mps) * 0.16, -0.35, 1.0)
@@ -1143,18 +1223,24 @@ func _compute_autopilot_controls(_dt: float) -> Vector2:
 
 func _step_berth_back_in(dt: float) -> void:
 	# Smooth bow-thruster + twin-screw precision berthing into Finger Pier 3 West (199.5, 0.0, 58.0, yaw=PI)
+	if _hydro != null:
+		_hydro.reset_motion(false)
 	var cur := Vector2(global_position.x, global_position.z)
 	var berth_xz := Vector2(BERTH_POS.x, BERTH_POS.z)
 	# Step 1: align straight on berth axis X=199.5 outside slip (Z=148) facing South (PI), then back straight North to Z=58!
 	var align_pt := Vector2(BERTH_POS.x, 148.0)
-	var goal_xz := align_pt if (cur.y > 136.0 and absf(cur.x - BERTH_POS.x) > 3.5) else berth_xz
+	var goal_xz := align_pt if (cur.y > 136.0 and absf(cur.x - BERTH_POS.x) > 2.5) else berth_xz
 	var to_g := goal_xz - cur
 	var dist := to_g.length()
-	var move_spd := clampf(dist * 0.42, 1.4, 5.2)
+	var move_spd := clampf(dist * 0.45, 1.8, 5.6)
 	var step_v := to_g.normalized() * minf(dist, move_spd * dt) if dist > 0.05 else Vector2.ZERO
-	global_position.x += step_v.x
-	global_position.z += step_v.y
-	_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(dt * 1.45, 0.0, 1.0))
+	var next_x := global_position.x + step_v.x
+	var next_z := global_position.z + step_v.y
+	if next_z < 120.0:
+		next_x = clampf(next_x, 174.0, 202.5)
+	global_position.x = next_x
+	global_position.z = next_z
+	_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(dt * 1.55, 0.0, 1.0))
 	_speed_mps = -move_spd if goal_xz == berth_xz else move_spd
 	_rudder = 0.0
 
@@ -1162,7 +1248,7 @@ func _step_berth_back_in(dt: float) -> void:
 	global_position.y = lerpf(global_position.y, wy * 0.15, clampf(dt * 4.0, 0.0, 1.0))
 	rotation = Vector3(0.0, _yaw, 0.0)
 
-	if cur.distance_to(berth_xz) < 1.6 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.08:
+	if Vector2(global_position.x, global_position.z).distance_to(berth_xz) < 1.6 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.08:
 		autopilot_mission = false
 		_ap_mode = ""
 		_ap_phase = ApPhase.AP_IDLE
@@ -1194,8 +1280,17 @@ func _step_hydrodynamics_and_buoyancy(dt: float, throttle_cmd: float, rudder_cmd
 	var wave_h_norm: float = clampf(GameState.wave_height / 3.5, 0.0, 2.0) if GameState != null else 0.3
 
 	if _hydro != null:
-		_hydro.set_external_wind_wave(wind_vel_xz, yaw_broach, bow_enc, false, wave_h_norm)
+		var disable_env: bool = autopilot_mission and _ap_mode == "return" and cur.y < 340.0 and cur.x > 40.0 and cur.x < 460.0
+		_hydro.set_external_wind_wave(wind_vel_xz, yaw_broach, bow_enc, disable_env, wave_h_norm)
 		_hydro.step(dt, throttle_cmd, rudder_cmd, fwd2, right2, wave_orb_slope, 0.0, calm_factor)
+		if autopilot_mission:
+			var abs_ye := absf(_ap_last_yaw_err)
+			var use_thruster := (_ap_mode == "return" or _ap_mode == "gps" or _ap_mode == "sar_mission") or (abs_ye > 1.05)
+			if use_thruster and (abs_ye > 0.28 or _ap_last_dist < 110.0):
+				_hydro.apply_harbor_thruster_assist(_ap_last_yaw_err, dt, 0.38, 6.2)
+				if abs_ye > 0.65 and absf(_hydro.surge_mps) < 5.5:
+					_hydro.sway_mps *= exp(-2.8 * dt)
+					_hydro.world_vel_xz = fwd2 * _hydro.surge_mps + right2 * _hydro.sway_mps
 		_yaw = wrapf(_yaw + _hydro.yaw_rate * dt, -PI, PI)
 		_speed_mps = _hydro.surge_mps
 		_rudder = _hydro.get_rudder_norm()
@@ -1252,21 +1347,59 @@ func _push_point_out_obstacles(next_xz: Vector2) -> Vector2:
 			var min_r: float = float(_ocean_physics.truong_sa_shore_radius(ang)) * 1.245
 			p = ic + rel.normalized() * min_r
 
-	# Piers & Breakwaters (leaves Finger Pier 3 West slip X in [165..207] open for CSB 8005!)
-	p = _push_rect(p, 2.0, 256.0, -24.0, 16.0)      # Main Naval Pier Spine
-	p = _push_rect(p, 126.0, 165.0, 6.0, 108.0)     # Finger Pier 2 + Kilo 183
-	p = _push_rect(p, 207.2, 232.0, 6.0, 114.0)     # Finger Pier 3 solid concrete (CSB 8005 berth X=199.5, east edge 206.35 stays clear!)
-	p = _push_rect(p, 248.0, 366.0, -20.0, 128.0)   # Zone B + Drydock + SE Breakwater
-	p = _push_rect(p, 352.0, 426.0, -16.0, 156.0)   # HQ-179 Trestle & Outer Pier
-	p = _push_rect(p, -118.0, -10.0, -56.0, -24.0)  # Mainland Port
+	# Piers, Causeways, SW Fishing Lock & Breakwaters (leaves Finger Pier 3 West slip X in [165..202] open!)
+	var pier3_x0: float = 207.2 if _ap_phase == ApPhase.AP_BACK_IN_BERTH else 202.0
+	p = _push_rect(p, 2.0, 256.0, -24.0, 16.0)       # Main Naval Pier Spine
+	p = _push_rect(p, 126.0, 165.0, 6.0, 108.0)      # Finger Pier 2 + Kilo 183
+	p = _push_rect(p, pier3_x0, 234.0, 6.0, 114.0)   # Finger Pier 3 concrete (leaves HALF_BEAM_M=6.85m clearance!)
+	p = _push_rect(p, 248.0, 366.0, -20.0, 128.0)    # Zone B + Drydock + SE Breakwater
+	p = _push_rect(p, 352.0, 426.0, -16.0, 156.0)    # HQ-179 Trestle & Outer Pier
+	p = _push_rect(p, -2.0, 30.0, -118.0, -4.0)      # South Naval Causeway
+	p = _push_rect(p, -120.0, -10.0, -58.0, -20.0)   # Mainland Port
+	p = _push_rect(p, -26.9, 0.5, -46.5, -15.0)      # Mainland East Express Pier
+	p = _push_rect(p, -300.0, -136.0, -146.0, -28.0) # SW Fishing Lock & West Breakwater
+
+	# 6 Offshore Satellite Islands (OceanPhysics SAT_ISLAND_MASKS + HALF_BEAM_M + 35m safety margin)
+	var sat_margin: float = HALF_BEAM_M + 35.0
+	for isl: Vector4 in OceanPhysics.SAT_ISLAND_MASKS:
+		if isl.z > 0.0 and isl.w > 0.0:
+			p = _push_ellipse(p, Vector2(isl.x, isl.y), isl.z + sat_margin, isl.w + sat_margin)
+
+	# DK1/15 Platform (1555, 1315), Oil Rig Dai Hung-TS, FSO Truong Sa-01 & SPM Buoy (>= 85m clearance)
+	p = _push_circle(p, DK1_CENTER_XZ, 86.0)
+	p = _push_circle(p, OceanPhysics.OIL_RIG_CENTER, 86.0)
+	p = _push_circle(p, OceanPhysics.FSO_CENTER, 102.0)
+	p = _push_circle(p, FSO_SPM_CENTER_XZ, 85.0)
 
 	# Ship-to-ship separation via OceanPhysics (avoids CSB 8002, HQ-179, Kilo 636, PSV, etc.)
-	if _ocean_physics != null and _ocean_physics.has_method("push_out_other_ships"):
+	if not _is_moored_at_berth and _ocean_physics != null and _ocean_physics.has_method("push_out_other_ships"):
 		p = _ocean_physics.push_out_other_ships(VESSEL_ID, p, HALF_BEAM_M + 2.5)
 
 	# Keep within 6800m outer archipelago ocean envelope
 	if p.length() > 6800.0:
 		p = p.normalized() * 6800.0
+	return p
+
+
+static func _push_circle(p: Vector2, center: Vector2, radius: float) -> Vector2:
+	var rel := p - center
+	var dist := rel.length()
+	if dist < radius:
+		var dir := (rel / dist) if dist > 0.001 else Vector2(-1.0, 0.0)
+		return center + dir * radius
+	return p
+
+
+static func _push_ellipse(p: Vector2, center: Vector2, rx: float, rz: float) -> Vector2:
+	var rel := p - center
+	var nx := rel.x / rx
+	var nz := rel.y / rz
+	var d_sq := nx * nx + nz * nz
+	if d_sq < 1.0:
+		if d_sq < 0.00001:
+			return center + Vector2(-rx, 0.0)
+		var inv_d := 1.0 / sqrt(d_sq)
+		return Vector2(center.x + rel.x * inv_d, center.y + rel.y * inv_d)
 	return p
 
 
@@ -1586,17 +1719,19 @@ func _clamp_onboard_walk_pos(p: Vector3) -> Vector3:
 		z = clampf(z, -10.85, -1.75)
 		return Vector3(x, 11.40, z)
 
-	# 2. On Upper Deck, Port Stair 1 Landing Bridge & Open-Air Stair 2 (7.2 <= Y < 10.2)
+	# 2. On Upper Deck, Port Stair 1 Catwalk Landing Bridge & Open-Air Stair 2 (7.2 <= Y < 10.2)
 	if y >= 7.2:
 		if z >= -1.85 and z <= 1.75 and absf(x) <= 0.88:
 			var u := clampf((1.75 - z) / 3.60, 0.0, 1.0)
 			return Vector3(clampf(x, -0.72, 0.72), lerpf(8.80, 11.40, u), z)
-		# Stair 1 Top Landing Bridge (Z in [-2.85..-1.65], X in [-6.05..-4.45]): seamless walk onto Upper Deck with zero X-teleport!
-		if x < -4.55 and z >= -2.85 and z <= -1.65:
-			return Vector3(clampf(x, -6.00, -4.55), 8.80, clampf(z, -2.75, -1.70))
-		if x <= -4.95 and z > -1.65 and z <= 2.55:
-			# Descending Port Exterior Stairway to Main Deck
-			var u := clampf((z + 1.65) / 4.20, 0.0, 1.0)
+		# Stair 1 Top Catwalk Landing Bridge (Z in [+1.45..+5.70]): seamless walk from Stair 1 top (Z=+5.60) onto Upper Deck (Z=+1.45..+2.20)!
+		if x < -4.55 and z >= 1.45 and z <= 2.35:
+			return Vector3(clampf(x, -6.00, -4.55), 8.80, clampf(z, 1.48, 2.30))
+		if x <= -4.95 and z > 2.35 and z <= 5.70:
+			return Vector3(clampf(x, -6.00, -5.08), 8.80, z)
+		if x <= -4.95 and z > 5.70 and z <= 10.55:
+			# Descending Port Exterior Stairway #1 (Z=+5.60, Y=8.80 -> Z=+10.40, Y=4.65)
+			var u := clampf((z - 5.60) / 4.80, 0.0, 1.0)
 			return Vector3(clampf(x, -6.00, -5.08), lerpf(8.80, 4.65, u), z)
 		var ux := clampf(x, -4.55, 4.55)
 		var uz := clampf(z, -16.60, 2.20)
@@ -1614,14 +1749,18 @@ func _clamp_onboard_walk_pos(p: Vector3) -> Vector3:
 		return Vector3(ux, 8.80, uz)
 
 	# 3. Main Deck, Foredeck & Open Aft Helideck (Y < 7.2)
-	if x <= -4.95 and z >= -2.35 and z <= 2.55 and p.y >= 4.55 and _onboard_local_pos.z > z:
-		var u := clampf((2.55 - z) / 4.20, 0.0, 1.0)
+	# Relocated Port Exterior Stair #1 (Z=+10.40, Y=4.65 -> Z=+5.60, Y=8.80); boarding gate Z=+-0.50 stays strictly at Y=4.65m!
+	if x <= -4.95 and z >= 5.55 and z <= 10.55 and p.y >= 4.55 and (_onboard_local_pos.y > 4.95 or _onboard_local_pos.z > z):
+		var u := clampf((10.40 - z) / 4.80, 0.0, 1.0)
 		return Vector3(clampf(x, -6.00, -5.08), lerpf(4.65, 8.80, u), z)
 
-	# Open Aft Helideck (Z >= 18.0): full open landing area!
+	# Open Aft Helideck (Z >= 18.0): full open landing area with dynamic EC-225 hull collision push-out!
 	if z >= 18.0:
 		var max_hx: float = lerpf(6.10, 5.20, clampf((z - 18.0) / 22.0, 0.0, 1.0))
-		return Vector3(clampf(x, -max_hx, max_hx), 4.65, clampf(z, 18.0, 39.2))
+		var h_pos := Vector3(clampf(x, -max_hx, max_hx), 4.65, clampf(z, 18.0, 39.2))
+		h_pos = _push_out_docked_ec225(h_pos)
+		var max_hx2: float = lerpf(6.10, 5.20, clampf((h_pos.z - 18.0) / 22.0, 0.0, 1.0))
+		return Vector3(clampf(h_pos.x, -max_hx2, max_hx2), 4.65, clampf(h_pos.z, 18.0, 39.2))
 
 	# Sea Axe Foredeck (Z <= -18.8)
 	if z <= -18.8:
@@ -1635,6 +1774,63 @@ func _clamp_onboard_walk_pos(p: Vector3) -> Vector3:
 	else:
 		x = clampf(x, 5.35, 6.45)
 	return Vector3(x, 4.65, z)
+
+
+func _get_ec225_node() -> Node3D:
+	if _cached_ec225 != null and is_instance_valid(_cached_ec225):
+		return _cached_ec225
+	if _anim_t < _ec225_next_scan_t:
+		return null
+	_ec225_next_scan_t = _anim_t + 1.5
+	var tree := get_tree()
+	if tree == null:
+		return null
+	for n: Node in tree.get_nodes_in_group("interactable_vehicles"):
+		if n is HelicopterEC225:
+			_cached_ec225 = n as Node3D
+			return _cached_ec225
+	return null
+
+
+func _push_out_docked_ec225(cand: Vector3) -> Vector3:
+	var ec225 := _get_ec225_node()
+	if ec225 == null or not is_instance_valid(ec225):
+		return cand
+	var heli_loc := to_local(ec225.global_position)
+	if heli_loc.z < 18.0 or heli_loc.z > 41.0 or heli_loc.y < 3.8 or heli_loc.y > 8.6 or absf(heli_loc.x) > 7.5:
+		return cand
+	var cand_w := to_global(cand)
+	var h_loc := ec225.to_local(cand_w)
+	# Cabin + nose + main gear sponsons: |x| <= 2.35, z in [-6.85 .. +3.25]; tail boom: |x| <= 1.25, z in [+3.25 .. +8.45]
+	var bx: float = 2.35 if h_loc.z <= 3.25 else 1.25
+	var z_min: float = -6.85
+	var z_max: float = 8.45
+	if absf(h_loc.x) < bx and h_loc.z > z_min and h_loc.z < z_max:
+		var d_left := h_loc.x - (-bx)
+		var d_right := bx - h_loc.x
+		var d_fwd := h_loc.z - z_min
+		var d_aft := z_max - h_loc.z
+		var m := minf(minf(d_left, d_right), minf(d_fwd, d_aft))
+		if m == d_left:
+			h_loc.x = -bx
+		elif m == d_right:
+			h_loc.x = bx
+		elif m == d_fwd:
+			h_loc.z = z_min
+		else:
+			h_loc.z = z_max
+		var pushed_loc := to_local(ec225.to_global(h_loc))
+		return Vector3(pushed_loc.x, cand.y, pushed_loc.z)
+	return cand
+
+
+func _sync_player_onboard_transform() -> void:
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		return
+	if _camera_mode == 2:
+		_player_ref.global_transform = self.global_transform * Transform3D(Basis(Vector3.UP, _onboard_local_yaw), _onboard_local_pos)
+	else:
+		_player_ref.global_transform = self.global_transform * Transform3D(Basis.IDENTITY, Vector3(0.0, 11.40, -10.10))
 
 
 func _update_cameras(dt: float) -> void:
@@ -1971,7 +2167,7 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 
 func enter_vehicle(player: Node3D, initial_cam_mode: int = 0) -> void:
 	if is_busy_with_sar():
-		abort_maritime_sar()
+		abort_maritime_sar(false)
 	_player_ref = player
 	_is_controlling = true
 	_drone_remote_paused = false
@@ -1986,6 +2182,7 @@ func enter_vehicle(player: Node3D, initial_cam_mode: int = 0) -> void:
 	if vp != null:
 		_prev_camera = vp.get_camera_3d()
 	_sync_lod_visibility(true)
+	_sync_player_onboard_transform()
 	_refresh_active_camera()
 	vessel_announcement.emit("[CSB 8005] Thủ Trưởng đã lên tàu tuần tra Damen OPV 1800 CSB 8005! [V] Đổi góc nhìn/Đi bộ · [Space] Pháo mũi · [Q] Vòi rồng.")
 
@@ -1995,9 +2192,41 @@ func board_from_rhib_hoist(player: Node3D) -> void:
 	_onboard_local_pos = Vector3(5.65, 4.65, 4.60)
 	_onboard_local_yaw = PI * 0.5
 	_onboard_local_pitch = -0.04
+	_sync_player_onboard_transform()
 	_update_cameras(0.016)
 	walk_mode_changed.emit(true)
 	vessel_announcement.emit("[CSB 8005] Đã cẩu xuồng CSB 8005-01 lên boong! Thủ Trưởng đứng cạnh bảng điều khiển cần cẩu (Chế độ Đi Bộ).")
+
+
+func enter_onboard_walk_from_helideck(player_node: Node3D, world_pos: Vector3) -> bool:
+	if player_node == null or not is_instance_valid(player_node):
+		return false
+	if is_busy_with_sar():
+		abort_maritime_sar(false)
+	_player_ref = player_node
+	_is_controlling = true
+	_drone_remote_paused = false
+	_camera_mode = 2
+	_touch_move = Vector2.ZERO
+	_touch_rudder = 0.0
+	_touch_sprint_active = false
+	var vp := get_viewport()
+	if vp != null:
+		_prev_camera = vp.get_camera_3d()
+	var loc := to_local(world_pos)
+	loc.y = 4.65
+	loc.z = clampf(loc.z, 18.2, 38.8)
+	loc.x = clampf(loc.x, -5.6, 5.6)
+	_onboard_local_pos = _clamp_onboard_walk_pos(loc)
+	_onboard_local_yaw = 0.0
+	_onboard_local_pitch = -0.04
+	_sync_lod_visibility(true)
+	_sync_player_onboard_transform()
+	_update_cameras(0.016)
+	_refresh_active_camera()
+	walk_mode_changed.emit(true)
+	vessel_announcement.emit("[CSB 8005] Thủ Trưởng đã xuống sân đáp trực thăng CSB 8005 (Chế độ Đi Bộ Trên Tàu)!")
+	return true
 
 
 func exit_vehicle() -> Vector3:
@@ -2275,7 +2504,7 @@ func get_save_state() -> Dictionary:
 
 
 func restore_save_state(data: Dictionary) -> void:
-	abort_maritime_sar()
+	abort_maritime_sar(false)
 	_water_cannon_on = false
 	if _wc_mi_l != null:
 		_wc_mi_l.visible = false
@@ -2286,6 +2515,14 @@ func restore_save_state(data: Dictionary) -> void:
 	for s: Dictionary in _shell_pool:
 		s["active"] = false
 		(s["node"] as MeshInstance3D).visible = false
+	if _hydro != null:
+		_hydro.reset_motion(false)
+	_speed_mps = 0.0
+	_rudder = 0.0
+	_pitch_rad = 0.0
+	_roll_rad = 0.0
+	_heave_y = 0.0
+	_world_vel = Vector3.ZERO
 
 	if data.is_empty() or bool(data.get("moored", true)):
 		autopilot_mission = false

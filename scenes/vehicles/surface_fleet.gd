@@ -11,7 +11,7 @@ class_name SurfaceFleet
 ##     4. berthed           (Wave-locked at (-66.0, 0.0, -24.8), 4 mooring ropes, gangway & twin live cargo cranes)
 ##     5. departing         (Stow gangway/ropes -> horn -> lateral unberth to (-66, 10) -> channel exit to offshore)
 ## - Preserves 100% of external APIs, signals, and SaveManager/IslandCommandManager/CommanderTablet keys!
-## - Molniya 1241.8 Squadron (HQ-377, HQ-378, HQ-375 Drydock) are rendered inside NavalDockyard via Molniya12418Builder.
+## - Molniya 1241.8 HQ-375 inside the Floating Drydock is rendered inside NavalDockyard via Molniya12418Builder (HQ-377/378 replaced by CSB 8005 in v11.0.0).
 
 signal hq561_announcement(msg: String)
 signal fleet_announcement(msg: String)
@@ -295,9 +295,8 @@ func get_fleet_world_positions() -> Dictionary:
 		"hq561_phase": _hq561_phase,
 		"express_ferry": _express_last_pos,
 		"express_ferry_phase": _express_phase,
-		"hq377": Vector2(166.5, 52.0),
-		"hq378": Vector2(201.5, 52.0),
 		"hq375": Vector2(303.0, 58.0),
+		"csb8005": Vector2(OPV1800Vessel.BERTH_POS.x, OPV1800Vessel.BERTH_POS.z),
 		"csb8002": Vector2(CSB8002Vessel.BERTH_POS.x, CSB8002Vessel.BERTH_POS.z),
 		"csb8002_mode": "standby",
 	}

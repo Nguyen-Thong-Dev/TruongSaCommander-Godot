@@ -1344,10 +1344,10 @@ func _resolve_obstacle_avoidance(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 7.0, 127.5, -13.6, 9.2)
 	# V4.0 Wave 2: Extended Naval Port Spine [126..250, -10..6]
 	p = _push_out_rect(p, 124.0, 253.0, -13.2, 9.2)
-	# Finger Pier 2 [142..158, 6..100] + Molniya 377 [161.4..171.6, 23.5..80.5]
-	p = _push_out_rect(p, 138.8, 175.0, 6.0, 103.5)
-	# Finger Pier 3 [210..226, 6..108] + Molniya 378 [196.4..206.6, 23.5..80.5]
-	p = _push_out_rect(p, 193.0, 229.5, 6.0, 111.5)
+	# Finger Pier 2 [142..158, 6..100] (Molniya 377 removed in v11.0.0; East slip is open water!)
+	p = _push_out_rect(p, 138.8, 161.5, 6.0, 103.5)
+	# Finger Pier 3 [210..226, 6..108] (Molniya 378 removed in v11.0.0; CSB 8005 at Pier 3 West (199.5, 58.0) tracked via live ship footprint!)
+	p = _push_out_rect(p, 206.5, 229.5, 6.0, 111.5)
 	# Zone B Heavy Technical Apron [250..354, -14..14]
 	p = _push_out_rect(p, 247.0, 357.5, -17.2, 17.2)
 	# Floating Drydock [292..314, 20..96] + Access Bridge [296..310, 14..20]

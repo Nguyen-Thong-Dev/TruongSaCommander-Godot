@@ -1227,10 +1227,10 @@ func _resolve_nav_boundaries(prev_xz: Vector2, next_xz: Vector2) -> Vector2:
 	p = _push_out_rect(p, 2.0, 134.0, -18.0, 15.5)
 	# Extended Naval Port Spine [126..250, -10..6]
 	p = _push_out_rect(p, 124.0, 258.0, -18.0, 15.5)
-	# Finger Pier 2 + Kilo 636 HQ-183 (West at 133.5, 58.0) + Molniya 377 (East) [124..180, 6..108]
-	p = _push_out_rect(p, 124.0, 180.0, 6.0, 108.0)
-	# Finger Pier 3 + Molniya 378 [196..226, 6..108]
-	p = _push_out_rect(p, 188.0, 234.0, 6.0, 116.0)
+	# Finger Pier 2 + Kilo 636 HQ-183 (West at 133.5, 58.0; Molniya 377 removed in v11.0.0) [124..166, 6..108]
+	p = _push_out_rect(p, 124.0, 166.0, 6.0, 108.0)
+	# Finger Pier 3 solid concrete (Molniya 378 removed in v11.0.0; CSB 8005 at Pier 3 West (199.5, 58.0) tracked via live ship footprint) [202..234, 6..116]
+	p = _push_out_rect(p, 202.0, 234.0, 6.0, 116.0)
 	# Zone B Heavy Technical Apron [250..354, -14..14]
 	p = _push_out_rect(p, 246.0, 362.0, -22.0, 22.0)
 	# Floating Drydock [292..314, 14..96]

@@ -281,13 +281,13 @@ func _build_zone_a_piers_and_gates() -> void:
 	_add_text_signboard(self, Vector3(223.8, py + 2.85, 58.0), Vector2(5.2, 1.08), "BẾN TÀU CSB 8002 · DN-2000", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 76, 0.0052, true, 0.12, 135.0)
 	# Waiting movable boarding gangway platform neatly parked on Finger Pier 3 East apron for CSB 8002
 	WorldBuilderUtils.add_box(self, Vector3(222.8, py + 0.36, 46.0), Vector3(2.2, 0.72, 6.2), m_blue, true, false)
-	WorldBuilderUtils.add_box(self, Vector3(222.8, py + 1.15, 46.0), Vector3(2.3, 0.08, 6.3), m_white, false, false)
-	# Finger Pier 3 West (CSB 8005 Damen OPV 1800 v11.0.0 berth at x=199.5, z=58.0; symmetric with CSB 8002)
-	WorldBuilderUtils.add_cylinder(self, Vector3(212.2, py + 1.12, 58.0), 0.09, 0.09, 2.24, m_steel, false, false, 8)
-	_add_text_signboard(self, Vector3(212.2, py + 2.85, 58.0), Vector2(5.8, 1.08), "BẾN TÀU CSB 8005 · DAMEN OPV 1800", -PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 72, 0.0046, true, 0.12, 135.0)
+	WorldBuilderUtils.add_box(self, Vector3(222.8, py + 0.76, 46.0), Vector3(2.3, 0.08, 6.3), m_white, false, false)
+	# Finger Pier 3 West (CSB 8005 Damen OPV 1800 v11.0.0 berth at x=199.5, z=58.0; signboard placed cleanly at Z=51.0 clear of gangway!)
+	WorldBuilderUtils.add_cylinder(self, Vector3(212.2, py + 1.12, 51.0), 0.09, 0.09, 2.24, m_steel, false, false, 8)
+	_add_text_signboard(self, Vector3(212.2, py + 2.85, 51.0), Vector2(5.8, 1.08), "BẾN TÀU CSB 8005 · DAMEN OPV 1800", -PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 72, 0.0046, true, 0.12, 135.0)
 	# Waiting movable boarding gangway platform neatly parked on Finger Pier 3 West apron for CSB 8005
 	WorldBuilderUtils.add_box(self, Vector3(213.2, py + 0.36, 46.0), Vector3(2.2, 0.72, 6.2), m_blue, true, false)
-	WorldBuilderUtils.add_box(self, Vector3(213.2, py + 1.15, 46.0), Vector3(2.3, 0.08, 6.3), m_white, false, false)
+	WorldBuilderUtils.add_box(self, Vector3(213.2, py + 0.76, 46.0), Vector3(2.3, 0.08, 6.3), m_white, false, false)
 
 	# --------------------------------------------------------------------------
 	# Naval Port Security Control Gate at (14.0, 2.85, -14.0) (straddles South Causeway!)

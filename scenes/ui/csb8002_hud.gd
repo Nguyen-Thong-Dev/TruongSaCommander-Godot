@@ -966,7 +966,11 @@ func update_telemetry(tel: Dictionary) -> void:
 	if _btn_cannon != null:
 		_btn_cannon.visible = show_helm_ctrls
 		if show_helm_ctrls:
-			_btn_cannon.text = "23mm" if _is_compact_w else "Pháo 23mm"
+			var is_csb8005 := (str(tel.get("vessel_id", "")) == "csb8005") or (_vessel_ref != null and is_instance_valid(_vessel_ref) and str(_vessel_ref.get("VESSEL_ID")) == "csb8005")
+			if is_csb8005:
+				_btn_cannon.text = "30mm" if _is_compact_w else "Pháo 30mm"
+			else:
+				_btn_cannon.text = "23mm" if _is_compact_w else "Pháo 23mm"
 			_set_btn_style(_btn_cannon, _style_gold if firing else _style_active_orange)
 
 	if _btn_autopilot != null:
