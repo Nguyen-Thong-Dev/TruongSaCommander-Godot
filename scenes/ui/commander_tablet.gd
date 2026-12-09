@@ -7,7 +7,7 @@ class_name CommanderTablet
 ## - Tab 2 (`TAB_AIR`): Không Quân (2 Sub-Modes: Phi Đội & Bay [Su-30MK2, Fixed-Wing, Helis & Flycam] | Điều Phối ATC)
 ## - Tab 3 (`TAB_ISLAND`): Quản Lý Đảo (4 Sub-Modes: Đảo & Hậu Cần [9 KamAZ Routes] | Dầu Khí | Dân Vận & Bão | Quân Lực 48)
 ## - Tab 4 (`TAB_MISSIONS`): Nhiệm Vụ (3 Sub-Modes: Tuần Tra | Phê Duyệt [Badge + Urgent Pulse] | Sự Kiện)
-## - Tab 5 (`TAB_PROFILE`): Hồ Sơ (Stats, Inventory, Save/Load, 4 Outfits, Family of 4 + Phương Anh 5-Chip Wardrobe, 7 Wonders + GPS, 24-Photo Album, 37-Line Diary)
+## - Tab 5 (`TAB_PROFILE`): Hồ Sơ (Stats, Inventory, Save/Load, 4 Outfits, Family of 4 + Phương Anh 5-Chip Wardrobe, 7 Wonders + GPS, 24-Photo Album, 38-Line Diary)
 ## - Tab 6 (`TAB_SETTINGS`): Cài Đặt (Shared `SettingsPanelView("ingame")` w/ Wind, Beaufort, Wave Override & Pacing)
 
 signal tablet_closed
@@ -27,6 +27,8 @@ signal exercise_camera_toggle_requested()
 signal oil_scada_requested()
 signal sail_to_gps_requested(world_xz: Vector2, label: String)
 signal ship_action_requested(ship_id: String, action_id: String)
+signal sar_camera_requested()
+signal sar_self_pilot_requested(target_pos: Vector3, label: String)
 
 const TAB_MAP: int = 0
 const TAB_NAVY: int = 1
@@ -446,6 +448,8 @@ class ArchipelagoMapCanvas extends Control:
 	var _psv_ref: Node = null
 	var _patrol_mgr_ref: Node = null
 	var _su30_sq_ref: Node = null
+	var _sar_mgr_ref: Node = null
+	var _ambulance_ref: Node = null
 	var _icon_cache: Dictionary = {} # icon_id -> Texture2D
 
 	# Pre-computed static world geometry + cached screen projections
@@ -562,6 +566,8 @@ class ArchipelagoMapCanvas extends Control:
 		_psv_ref = null
 		_patrol_mgr_ref = null
 		_su30_sq_ref = null
+		_sar_mgr_ref = null
+		_ambulance_ref = null
 		overlay_controls.clear()
 		_icon_cache.clear()
 		_placed_label_rects.clear()
@@ -1063,6 +1069,28 @@ class ArchipelagoMapCanvas extends Control:
 			if n != null and is_instance_valid(n):
 				_su30_sq_ref = n
 				return _su30_sq_ref
+		return null
+
+	func _get_sar_mgr() -> Node:
+		if _sar_mgr_ref != null and is_instance_valid(_sar_mgr_ref):
+			return _sar_mgr_ref
+		var tree := get_tree()
+		if tree != null:
+			var n := tree.get_first_node_in_group("maritime_sar_manager")
+			if n != null and is_instance_valid(n):
+				_sar_mgr_ref = n
+				return _sar_mgr_ref
+		return null
+
+	func _get_ambulance() -> Node:
+		if _ambulance_ref != null and is_instance_valid(_ambulance_ref):
+			return _ambulance_ref
+		var tree := get_tree()
+		if tree != null:
+			var n := tree.get_first_node_in_group("hospital_ambulance")
+			if n != null and is_instance_valid(n):
+				_ambulance_ref = n
+				return _ambulance_ref
 		return null
 
 	func _get_poi_live_pos(poi: Dictionary) -> Vector3:
@@ -2753,6 +2781,44 @@ class ArchipelagoMapCanvas extends Control:
 		if layer_c4isr_radar or bool(ex_bda.get("active", false)):
 			_draw_exercise_targets(ex_bda, font)
 
+		# 8B. Active Maritime SAR SOS Distress Beacon & Hospital Ambulance 115 Marker (always visible when active!)
+		var sar_t_s := float(Time.get_ticks_msec()) * 0.001
+		var sar_mgr := _get_sar_mgr()
+		if sar_mgr != null and sar_mgr.has_method("get_map_marker_info"):
+			var sm_v: Variant = sar_mgr.call("get_map_marker_info")
+			if sm_v is Dictionary and bool((sm_v as Dictionary).get("active", false)):
+				var sm := sm_v as Dictionary
+				var sos_xz := _to_xz(sm.get("pos", Vector3.ZERO), Vector2.ZERO)
+				var sos_sc := _world_to_screen(sos_xz.x, sos_xz.y)
+				if vis_rect.grow(36.0).has_point(sos_sc):
+					var wave1 := fposmod(sar_t_s * 0.85, 1.0)
+					var wave2 := fposmod(sar_t_s * 0.85 + 0.5, 1.0)
+					var blink_sos := 0.55 + 0.45 * sin(sar_t_s * 9.0)
+					draw_arc(sos_sc, 9.0 + wave1 * 26.0, 0.0, TAU, 24, Color(1.0, 0.22, 0.16, (1.0 - wave1) * 0.85), 2.0, true)
+					draw_arc(sos_sc, 9.0 + wave2 * 26.0, 0.0, TAU, 24, Color(1.0, 0.42, 0.18, (1.0 - wave2) * 0.72), 1.6, true)
+					draw_circle(sos_sc, 7.6, Color(1.0, 0.12, 0.10, 0.72 + 0.28 * blink_sos))
+					draw_arc(sos_sc, 8.2, 0.0, TAU, 20, Color(1.0, 0.94, 0.62, 0.96), 1.8, true)
+					var sos_lbl := str(sm.get("label", "SOS CỨU HỘ"))
+					_try_draw_label(font, sos_sc + Vector2(12.0, 4.0), sos_lbl, 11, Color(1.0, 0.36, 0.28), true)
+
+		var amb_node := _get_ambulance()
+		if amb_node != null and amb_node.has_method("get_map_marker_info"):
+			var am_v: Variant = amb_node.call("get_map_marker_info")
+			if am_v is Dictionary and bool((am_v as Dictionary).get("active", false)):
+				var am := am_v as Dictionary
+				var amb_xz := _to_xz(am.get("pos", Vector3.ZERO), Vector2.ZERO)
+				if amb_xz.is_finite():
+					var amb_sc := _world_to_screen(amb_xz.x, amb_xz.y)
+					if vis_rect.grow(36.0).has_point(amb_sc):
+						var flash_red := (int(floorf(sar_t_s * 5.0)) % 2) == 0
+						var halo_col := Color(1.0, 0.20, 0.18, 0.90) if flash_red else Color(0.20, 0.68, 1.0, 0.90)
+						draw_arc(amb_sc, 10.5, 0.0, TAU, 20, halo_col, 2.2, true)
+						draw_circle(amb_sc, 6.2, Color(0.14, 0.78, 0.96, 0.96))
+						draw_line(amb_sc + Vector2(-3.5, 0.0), amb_sc + Vector2(3.5, 0.0), Color.WHITE, 1.8, true)
+						draw_line(amb_sc + Vector2(0.0, -3.5), amb_sc + Vector2(0.0, 3.5), Color.WHITE, 1.8, true)
+						var amb_lbl := str(am.get("label", "Xe Cấp Cứu 115"))
+						_try_draw_label(font, amb_sc + Vector2(11.0, 4.0), amb_lbl, 11, Color(0.56, 0.94, 1.0), true)
+
 		# 9. Selected Custom Sea Point Reticle
 		if not selected_entity.is_empty() and str(selected_entity.get("kind", "")) == "sea":
 			var sp3: Vector3 = selected_entity["pos"] as Vector3
@@ -2813,6 +2879,7 @@ var _patrol_mgr_ref: Node = null
 var _su30_sq_ref: Node = null
 var _atc_ctrl_ref: Node = null
 var _c4isr_net_ref: Node = null
+var _sar_mgr_ref: Node = null
 
 # Tab 0 ECDIS Map refs (Full-bleed canvas + 3 floating overlays + 3-tab Right Drawer)
 var _tab_map_root: Control = null
@@ -3092,6 +3159,10 @@ var _suppress_approvals_signal_refresh: bool = false
 var _events_sc: ScrollContainer = null
 var _events_list_vb: VBoxContainer = null
 var _events_tab_dirty: bool = true
+var _sar_events_refresh_accum: float = 0.0
+var _sar_card_timer_lbl: Label = null
+var _sar_card_detail_lbl: Label = null
+var _sar_card_last_state: int = -1
 
 # Tab 5 Hồ Sơ & Album refs
 var _profile_sc: ScrollContainer = null
@@ -3185,6 +3256,7 @@ func _ready() -> void:
 		if not oil_mgr.is_connected("oil_state_changed", _on_oil_gas_state_changed):
 			oil_mgr.connect("oil_state_changed", _on_oil_gas_state_changed)
 	_sync_approval_counts_from_manager()
+	call_deferred("_bind_sar_manager_if_ready")
 	_apply_safe_area()
 
 
@@ -3226,12 +3298,18 @@ func _exit_tree() -> void:
 	if _atc_panel_view != null and is_instance_valid(_atc_panel_view) and _atc_panel_view.has_signal("toast_requested"):
 		if _atc_panel_view.is_connected("toast_requested", _on_atc_panel_toast):
 			_atc_panel_view.disconnect("toast_requested", _on_atc_panel_toast)
+	if _sar_mgr_ref != null and is_instance_valid(_sar_mgr_ref) and _sar_mgr_ref.has_signal("sar_state_changed"):
+		if _sar_mgr_ref.is_connected("sar_state_changed", _on_sar_state_changed):
+			_sar_mgr_ref.disconnect("sar_state_changed", _on_sar_state_changed)
 	_fleet_cmd_ref = null
 	_exercise_dir_ref = null
 	_patrol_mgr_ref = null
 	_su30_sq_ref = null
 	_atc_ctrl_ref = null
 	_c4isr_net_ref = null
+	_sar_mgr_ref = null
+	_sar_card_timer_lbl = null
+	_sar_card_detail_lbl = null
 	_atc_panel_view = null
 	_player_ref = null
 	_jeep_ref = null
@@ -3359,6 +3437,34 @@ func _get_c4isr_network() -> Node:
 			_c4isr_net_ref = n
 			return _c4isr_net_ref
 	return null
+
+
+func _get_sar_manager() -> Node:
+	if _sar_mgr_ref != null and is_instance_valid(_sar_mgr_ref):
+		return _sar_mgr_ref
+	var tree := get_tree()
+	if tree != null:
+		var n := tree.get_first_node_in_group("maritime_sar_manager")
+		if n != null and is_instance_valid(n):
+			_sar_mgr_ref = n
+			if _sar_mgr_ref.has_signal("sar_state_changed") and not _sar_mgr_ref.is_connected("sar_state_changed", _on_sar_state_changed):
+				_sar_mgr_ref.connect("sar_state_changed", _on_sar_state_changed)
+			return _sar_mgr_ref
+	return null
+
+
+func _bind_sar_manager_if_ready() -> void:
+	_get_sar_manager()
+
+
+func _on_sar_state_changed(_snap: Dictionary) -> void:
+	_update_approval_tab_badge()
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "events":
+		_refresh_events_subpanel()
+	else:
+		_events_tab_dirty = true
+	if visible and _active_tab == TAB_MAP and _map_canvas != null:
+		_map_canvas.queue_redraw()
 
 
 func _on_garrison_order_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null) -> void:
@@ -9719,10 +9825,11 @@ func _sync_missions_mode_visuals() -> void:
 		_btn_missions_mode_approvals.add_theme_stylebox_override("hover", st_a)
 		_btn_missions_mode_approvals.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if (is_app or _approval_pending_count > 0) else Color(0.86, 0.94, 1.0))
 	if _btn_missions_mode_events != null:
-		var st_e := _style_btn_compact_emerald if is_evt else _style_btn_compact
+		var sar_urg_e := _is_maritime_sar_waiting_dispatch()
+		var st_e := _style_btn_compact_danger if (sar_urg_e and is_evt) else (_style_btn_compact_emerald if is_evt else (_style_tab_compact_urgent if sar_urg_e else _style_btn_compact))
 		_btn_missions_mode_events.add_theme_stylebox_override("normal", st_e)
 		_btn_missions_mode_events.add_theme_stylebox_override("hover", st_e)
-		_btn_missions_mode_events.add_theme_color_override("font_color", Color(0.92, 1.0, 0.94) if is_evt else Color(0.86, 0.94, 1.0))
+		_btn_missions_mode_events.add_theme_color_override("font_color", Color(1.0, 0.92, 0.80) if sar_urg_e else (Color(0.92, 1.0, 0.94) if is_evt else Color(0.86, 0.94, 1.0)))
 
 
 func _build_approvals_subpanel(parent: Control) -> void:
@@ -9831,11 +9938,16 @@ func _refresh_events_subpanel() -> void:
 		_events_tab_dirty = true
 		return
 	_events_tab_dirty = false
+	_sar_card_timer_lbl = null
+	_sar_card_detail_lbl = null
 	for c in _events_list_vb.get_children():
 		_events_list_vb.remove_child(c)
 		c.queue_free()
 
 	var ppos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3.ZERO
+
+	# Section 0: Random Maritime SAR 24/7 Mission Card (v11.0.0)
+	_build_maritime_sar_events_card(ppos)
 
 	# Section 1: Active Island Urgent Events
 	var urg_hdr := _wrap_icon_label(UIIcons.make_icon_label("warning", "SỰ KIỆN KHẨN CẤP TRÊN ĐẢO & VÙNG BIỂN TRƯỜNG SA", 13, Color(1.0, 0.56, 0.38), Color(1.0, 0.44, 0.32), 16))
@@ -9985,6 +10097,302 @@ func _refresh_events_subpanel() -> void:
 	_apply_scroll_pass_filters(_events_list_vb)
 	if _events_sc != null:
 		TouchScrollGuard.refresh_children(_events_sc)
+
+
+func _is_maritime_sar_waiting_dispatch() -> bool:
+	var sar_mgr := _get_sar_manager()
+	if sar_mgr != null and sar_mgr.has_method("is_waiting_dispatch"):
+		return bool(sar_mgr.call("is_waiting_dispatch"))
+	return false
+
+
+func _build_maritime_sar_events_card(_ppos: Vector3) -> void:
+	var sar_mgr := _get_sar_manager()
+	var snap: Dictionary = {}
+	if sar_mgr != null and sar_mgr.has_method("get_sar_ui_snapshot"):
+		var sv: Variant = sar_mgr.call("get_sar_ui_snapshot")
+		if sv is Dictionary:
+			snap = sv as Dictionary
+
+	var is_active := bool(snap.get("active", false))
+	var state_i := int(snap.get("state", 0))
+	var completed_n := int(snap.get("completed_count", 0))
+	_sar_card_last_state = state_i
+
+	var card := PanelContainer.new()
+	card.name = "CardMaritimeSar247"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _style_approval_urgent_card if is_active else _style_card)
+	_events_list_vb.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	if not is_active:
+		vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+			"sos",
+			"CỨU HỘ BIỂN NGẪU NHIÊN (SAR 24/7)",
+			13,
+			Color(0.46, 0.96, 1.0),
+			Color(1.0, 0.52, 0.24),
+			17
+		)))
+		var idle_lbl := Label.new()
+		idle_lbl.text = "Trạng thái: TRỰC SẴN SÀNG 24/7 · Lực lượng EC-225, VN-8618, CSB 8002, CSB 8005 & Xe Cấp Cứu 115 đang ứng trực. Đã cứu hộ thành công: %d ca." % completed_n
+		idle_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		idle_lbl.add_theme_font_size_override("font_size", 12)
+		idle_lbl.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0))
+		vb.add_child(idle_lbl)
+
+		var btn_row := HBoxContainer.new()
+		btn_row.add_theme_constant_override("separation", 8)
+		vb.add_child(btn_row)
+
+		var b_trig := _make_btn("Kích hoạt Cứu hộ Biển", Vector2(210, 42), _style_btn_gold, Color(1.0, 0.95, 0.62), "sos", Color(1.0, 0.48, 0.24))
+		b_trig.name = "BtnTriggerMaritimeSar"
+		b_trig.add_theme_font_size_override("font_size", 12)
+		b_trig.pressed.connect(func() -> void:
+			var sm := _get_sar_manager()
+			if sm != null and sm.has_method("trigger_manual_sar_mission"):
+				sm.call("trigger_manual_sar_mission")
+				_refresh_events_subpanel()
+				if _map_canvas != null:
+					_map_canvas.queue_redraw()
+		)
+		btn_row.add_child(b_trig)
+		return
+
+	# Active SOS Mission (either Waiting Dispatch or Rescue/Ambulance In Progress)
+	var seq_n := int(snap.get("mission_seq", 1))
+	var v_name := str(snap.get("name", "Ngư dân gặp nạn"))
+	var vessel_name := str(snap.get("vessel_name", "Tàu cá"))
+	var prov := str(snap.get("province", "Biển Đông"))
+	var v_cnt := int(snap.get("victim_count", 1))
+	var incident := str(snap.get("incident", ""))
+	var tgt_xz: Vector2 = snap.get("target_xz", Vector2.ZERO) as Vector2
+	var tgt_pos: Vector3 = snap.get("target_pos", Vector3(tgt_xz.x, 0.5, tgt_xz.y)) as Vector3
+	var dist_txt := str(snap.get("distance_text", _format_metric_dist(tgt_xz.length())))
+	var step_idx := int(snap.get("step_idx", 0))
+	var unit_lbl := str(snap.get("rescue_unit_label", ""))
+
+	var hdr_txt := (
+		"CỨU HỘ BIỂN NGẪU NHIÊN (SAR 24/7) · SOS #%d CHỜ LỆNH" % seq_n
+		if state_i == 1 else
+		"CỨU HỘ BIỂN NGẪU NHIÊN (SAR 24/7) · ĐANG CỨU HỘ #%d" % seq_n
+	)
+	vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"sos",
+		hdr_txt,
+		13,
+		Color(1.0, 0.90, 0.48),
+		Color(1.0, 0.34, 0.24),
+		17
+	)))
+
+	var vic_lbl := Label.new()
+	vic_lbl.text = "Ngư dân: %s (%d người · %s · %s) - %s" % [v_name, v_cnt, vessel_name, prov, incident]
+	vic_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vic_lbl.add_theme_font_size_override("font_size", 12)
+	vic_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.88))
+	vb.add_child(vic_lbl)
+
+	_sar_card_timer_lbl = Label.new()
+	_sar_card_timer_lbl.name = "LblMaritimeSarTelemetry"
+	_sar_card_timer_lbl.text = _format_sar_telemetry_line(snap)
+	_sar_card_timer_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_sar_card_timer_lbl.add_theme_font_size_override("font_size", 12)
+	_sar_card_timer_lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.38))
+	vb.add_child(_sar_card_timer_lbl)
+
+	if state_i == 1:
+		# Waiting Dispatch: 4 clear force dispatch buttons with ETA + Self-Pilot + Camera
+		var opts: Array = []
+		if sar_mgr != null and sar_mgr.has_method("get_dispatch_options"):
+			var ov: Variant = sar_mgr.call("get_dispatch_options")
+			if ov is Array:
+				opts = ov as Array
+
+		var grid := GridContainer.new()
+		grid.name = "SarDispatchGrid"
+		grid.columns = 2
+		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_theme_constant_override("h_separation", 6)
+		grid.add_theme_constant_override("v_separation", 6)
+		vb.add_child(grid)
+
+		for item: Variant in opts:
+			if not (item is Dictionary):
+				continue
+			var od := item as Dictionary
+			var aid := str(od.get("id", ""))
+			var blbl := str(od.get("button_label", aid))
+			var is_rdy := bool(od.get("ready", false))
+			var eta_s := str(od.get("eta_text", "--:--"))
+			var odist := str(od.get("distance_text", dist_txt))
+			var rsn := str(od.get("reason", "Bận"))
+			var is_heli := (aid == "ec225" or aid == "vn8618")
+			var btn_txt := ("%s · %s · ETA %s" % [blbl, odist, eta_s]) if is_rdy else ("%s (%s)" % [blbl, rsn])
+			var b_st := _style_btn_compact_cyan if (is_rdy and is_heli) else (_style_btn_compact_emerald if is_rdy else _style_btn_compact)
+			var b_ico := "helicopter" if is_heli else "csb"
+			var b_tint := Color(0.46, 0.95, 1.0) if is_heli else Color(0.46, 0.98, 0.74)
+			var fb := _make_btn(btn_txt, Vector2(0, 44), b_st, Color(0.96, 0.99, 1.0), b_ico, b_tint)
+			fb.name = "BtnSarDispatch_%s" % aid
+			fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			fb.clip_text = true
+			fb.add_theme_font_size_override("font_size", 11)
+			fb.disabled = not is_rdy
+			fb.pressed.connect(func() -> void:
+				var sm := _get_sar_manager()
+				if sm != null and sm.has_method("dispatch_asset"):
+					sm.call("dispatch_asset", aid)
+					_refresh_events_subpanel()
+					if _map_canvas != null:
+						_map_canvas.queue_redraw()
+			)
+			grid.add_child(fb)
+
+		var extra_hb := HFlowContainer.new()
+		extra_hb.add_theme_constant_override("h_separation", 6)
+		extra_hb.add_theme_constant_override("v_separation", 6)
+		vb.add_child(extra_hb)
+
+		var b_self := _make_btn("Tự lái đi cứu", Vector2(152, 42), _style_btn_gold, Color(1.0, 0.95, 0.62), "gps", Color(1.0, 0.88, 0.40))
+		b_self.name = "BtnSarSelfPilot"
+		b_self.add_theme_font_size_override("font_size", 12)
+		b_self.pressed.connect(func() -> void:
+			close_tablet()
+			sar_self_pilot_requested.emit(tgt_pos, "SOS CỨU HỘ · %s" % v_name)
+		)
+		extra_hb.add_child(b_self)
+
+		var b_cam_wait := _make_btn("Camera 360° Theo Dõi", Vector2(180, 42), _style_btn_compact_active, Color(0.95, 0.99, 1.0), "eye", Color(0.46, 0.96, 1.0))
+		b_cam_wait.name = "BtnSarTrackCamera"
+		b_cam_wait.add_theme_font_size_override("font_size", 12)
+		b_cam_wait.pressed.connect(func() -> void:
+			close_tablet()
+			sar_camera_requested.emit()
+		)
+		extra_hb.add_child(b_cam_wait)
+
+		var b_map_wait := _make_btn("Xem Trên Hải Đồ", Vector2(148, 42), _style_btn_compact, Color(0.92, 0.98, 1.0), "map", Color(0.45, 0.92, 1.0))
+		b_map_wait.add_theme_font_size_override("font_size", 12)
+		b_map_wait.pressed.connect(func() -> void:
+			select_tab(TAB_MAP)
+			if _map_canvas != null:
+				_map_canvas.focus_world_pos(tgt_xz, 0.16)
+				_map_canvas.queue_redraw()
+		)
+		extra_hb.add_child(b_map_wait)
+	else:
+		# In Progress / Ambulance Transfer: 5-step progress bar + live detail + 360 Camera CTA
+		_sar_card_detail_lbl = Label.new()
+		_sar_card_detail_lbl.name = "LblMaritimeSarDetail"
+		var unit_prefix := ("[%s] " % unit_lbl) if not unit_lbl.is_empty() else ""
+		_sar_card_detail_lbl.text = "%s%s" % [unit_prefix, str(snap.get("stage_detail", "Đang triển khai cứu hộ..."))]
+		_sar_card_detail_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_sar_card_detail_lbl.add_theme_font_size_override("font_size", 12)
+		_sar_card_detail_lbl.add_theme_color_override("font_color", Color(0.56, 0.98, 0.84))
+		vb.add_child(_sar_card_detail_lbl)
+
+		# 5-Step Progress Strip (strictly ASCII arrows ->)
+		var step_flow := HFlowContainer.new()
+		step_flow.name = "SarFiveStepBar"
+		step_flow.add_theme_constant_override("h_separation", 4)
+		step_flow.add_theme_constant_override("v_separation", 4)
+		vb.add_child(step_flow)
+
+		var step_names: PackedStringArray = PackedStringArray([
+			"Tiếp cận",
+			"Cẩu/Vớt",
+			"Về đảo",
+			"Xe Cấp Cứu đón",
+			"Nhập Bệnh Viện",
+		])
+		for si: int in range(step_names.size()):
+			var pill := PanelContainer.new()
+			var p_st := _style_btn_compact_emerald if si < step_idx else (_style_btn_compact_gold if si == step_idx else _style_chip_off)
+			pill.add_theme_stylebox_override("panel", p_st)
+			var sl := Label.new()
+			sl.text = "%d. %s" % [si + 1, step_names[si]]
+			sl.add_theme_font_size_override("font_size", 11)
+			sl.add_theme_color_override(
+				"font_color",
+				Color(0.72, 1.0, 0.80) if si < step_idx else (Color(1.0, 0.96, 0.64) if si == step_idx else Color(0.68, 0.78, 0.86))
+			)
+			pill.add_child(sl)
+			step_flow.add_child(pill)
+			if si < step_names.size() - 1:
+				var arr := Label.new()
+				arr.text = "->"
+				arr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				arr.add_theme_font_size_override("font_size", 11)
+				arr.add_theme_color_override("font_color", Color(0.68, 0.88, 0.98))
+				step_flow.add_child(arr)
+
+		var act_hb := HFlowContainer.new()
+		act_hb.add_theme_constant_override("h_separation", 8)
+		act_hb.add_theme_constant_override("v_separation", 6)
+		vb.add_child(act_hb)
+
+		var b_cam := _make_btn("Camera 360° Theo Dõi", Vector2(204, 44), _style_btn_gold, Color(1.0, 0.96, 0.68), "eye", Color(0.46, 0.96, 1.0))
+		b_cam.name = "BtnSarTrackCamera"
+		b_cam.add_theme_font_size_override("font_size", 12)
+		b_cam.pressed.connect(func() -> void:
+			close_tablet()
+			sar_camera_requested.emit()
+		)
+		act_hb.add_child(b_cam)
+
+		var b_map := _make_btn("Xem Trên Hải Đồ", Vector2(154, 44), _style_btn_compact, Color(0.92, 0.98, 1.0), "map", Color(0.45, 0.92, 1.0))
+		b_map.add_theme_font_size_override("font_size", 12)
+		b_map.pressed.connect(func() -> void:
+			select_tab(TAB_MAP)
+			if _map_canvas != null:
+				_map_canvas.focus_world_pos(tgt_xz, 0.16)
+				_map_canvas.queue_redraw()
+		)
+		act_hb.add_child(b_map)
+
+
+func _format_sar_telemetry_line(snap: Dictionary) -> String:
+	var tgt_xz: Vector2 = snap.get("target_xz", Vector2.ZERO) as Vector2
+	var dist_txt := str(snap.get("distance_text", _format_metric_dist(tgt_xz.length())))
+	var wind_kmh := float(snap.get("wind_kmh", 24.0))
+	var wind_bft := int(snap.get("wind_beaufort", 4))
+	var rem_txt := str(snap.get("remaining_text", "10:00"))
+	var exp_note := " (Quá hạn ưu tiên)" if bool(snap.get("priority_expired", false)) else ""
+	return "Tọa độ: (%.0f, %.0f) · Cách %s · Gió %.0f km/h (Cấp %d) · Đồng hồ ưu tiên: %s%s" % [
+		tgt_xz.x,
+		tgt_xz.y,
+		dist_txt,
+		wind_kmh,
+		wind_bft,
+		rem_txt,
+		exp_note,
+	]
+
+
+func _tick_sar_events_card_1hz() -> void:
+	var sar_mgr := _get_sar_manager()
+	if sar_mgr == null or not sar_mgr.has_method("get_sar_ui_snapshot"):
+		return
+	var sv: Variant = sar_mgr.call("get_sar_ui_snapshot")
+	if not (sv is Dictionary):
+		return
+	var snap := sv as Dictionary
+	var st_now := int(snap.get("state", 0))
+	if st_now != _sar_card_last_state:
+		_refresh_events_subpanel()
+		return
+	if st_now == 0:
+		return
+	if _sar_card_timer_lbl != null and is_instance_valid(_sar_card_timer_lbl):
+		_sar_card_timer_lbl.text = _format_sar_telemetry_line(snap)
+	if _sar_card_detail_lbl != null and is_instance_valid(_sar_card_detail_lbl):
+		var unit_lbl := str(snap.get("rescue_unit_label", ""))
+		var unit_prefix := ("[%s] " % unit_lbl) if not unit_lbl.is_empty() else ""
+		_sar_card_detail_lbl.text = "%s%s" % [unit_prefix, str(snap.get("stage_detail", ""))]
 
 
 func _select_approval_filter(filter_id: String) -> void:
@@ -10565,7 +10973,7 @@ func _update_tab_button_styles() -> void:
 		if tb == null:
 			continue
 		var is_sel := (i == _active_tab)
-		var is_urgent_tab := (i == TAB_MISSIONS and _approval_urgent_count > 0)
+		var is_urgent_tab := (i == TAB_MISSIONS and (_approval_urgent_count > 0 or _is_maritime_sar_waiting_dispatch()))
 		var st: StyleBoxFlat
 		if is_urgent_tab:
 			if use_compact_style:
@@ -10657,8 +11065,8 @@ func select_tab(idx: int) -> void:
 func _process(delta: float) -> void:
 	if not visible:
 		return
-	# Zero-allocation 10 Hz pulsing red border highlight on Tab 4 (Nhiệm Vụ) whenever urgent_count > 0
-	if _approval_urgent_count > 0:
+	# Zero-allocation 10 Hz pulsing red border highlight on Tab 4 (Nhiệm Vụ) whenever urgent_count > 0 or SOS waiting
+	if _approval_urgent_count > 0 or _is_maritime_sar_waiting_dispatch():
 		_urgent_pulse_accum += delta
 		if _urgent_pulse_accum >= 0.10:
 			_urgent_pulse_phase = fmod(_urgent_pulse_phase + _urgent_pulse_accum * 4.5, TAU)
@@ -10756,8 +11164,15 @@ func _process(delta: float) -> void:
 			if _patrol_refresh_accum >= 0.50:
 				_patrol_refresh_accum = 0.0
 				_refresh_patrol_subpanel(false)
-		elif _missions_mode == "events" and _events_tab_dirty:
-			_refresh_events_subpanel()
+		elif _missions_mode == "events":
+			if _events_tab_dirty:
+				_sar_events_refresh_accum = 0.0
+				_refresh_events_subpanel()
+			else:
+				_sar_events_refresh_accum += delta
+				if _sar_events_refresh_accum >= 1.0:
+					_sar_events_refresh_accum = 0.0
+					_tick_sar_events_card_1hz()
 	elif _active_tab == TAB_PROFILE and not _pending_thumb_loads.is_empty():
 		var item: Dictionary = _pending_thumb_loads.pop_front()
 		var fpath: String = str(item.get("path", ""))

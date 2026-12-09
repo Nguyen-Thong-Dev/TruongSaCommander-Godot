@@ -5,7 +5,7 @@ extends Node
 ## 2. HQ-571 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 11 Town Families, Fishermen, DK1/15)
 ## 3. 10 Organic Civic Outreach & Civil-Military Aviation Situations ("Sổ Dân Vận", incl. C-295M Airlift & MEDEVAC!)
 ## 4. Relaxing Island Life (Cafe Wonder Clues, Cultural Night Guitar, Pier/Lock Fishing)
-## 5. 37-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 4, incl. Oil & Gas + Su-30MK2 Air-Sea Milestones!)
+## 5. 38-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 5, incl. Oil & Gas, Su-30MK2 & Maritime SAR 115 Milestones!)
 
 signal life_event_announced(msg: String)
 signal storm_stage_changed(stage: int, label: String)
@@ -61,7 +61,7 @@ const WONDER_CLUES: PackedStringArray = [
 	"[QUÁN NƯỚC] \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
 ]
 
-## 37-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
+## 38-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
 const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Gia Đình Quốc Thông", "text": "06:45 sáng, Chỉ Huy Trưởng Quốc Thông cùng vợ Phương Anh và hai con Quốc Minh, Minh Anh đứng trên hiên gỗ Nhà Công Vụ nhìn ra tàu ngầm Kilo 636 HQ-182 Hà Nội neo uy nghi giữa nắng vàng Trường Sa."},
 	{"id": "d02", "title": "02. Lễ Chào Cờ Dưới Cột Mốc Chủ Quyền", "text": "Toàn quân dân trang nghiêm chào Quốc kỳ giữa gió biển. Lời thề giữ biển khắc sâu trong tim mỗi người lính đảo."},
@@ -100,6 +100,7 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d35", "title": "35. Lệnh Khóa ESD & Sơ Tán An Toàn Kíp Kỹ Sư Trước Bão Lớn", "text": "Trước cơn sóng dữ Biển Đông, lệnh khóa khẩn cấp ESD và chuyến bay sơ tán khẩn cấp đưa toàn bộ kỹ sư từ Giàn Đại Hùng-TS về Đảo Trường Sa Lớn an toàn tuyệt đối — tính mạng con người là trên hết!"},
 	{"id": "d36", "title": "36. Hổ Mang Chúa Su-30MK2 Cất Cánh Từ Trường Sa", "text": "Từ Sân đỗ Trực chiến QRA Lô P-I phía Bắc đường băng 09/27, cặp tiêm kích đa năng Su-30MK2 số hiệu 8581 và 8582 rền vang hai động cơ đốt tăng lực AL-31FP lao vút lên bầu trời xanh Trường Sa, mở rộng lưới radar Bars N011M bảo vệ vững chắc vùng trời Tổ quốc!"},
 	{"id": "d37", "title": "37. Hiệp Đồng Tuần Tra Không - Hải Quân Toàn Quần Đảo", "text": "Biên đội tiêm kích Su-30MK2 gầm vang trên không hiệp đồng chặt chẽ cùng Kỳ Hạm HQ-179 Đinh Tiên Hoàng, Tàu CSB 8002 và Tàu Ngầm Kilo 636 HQ-182 rẽ sóng tuần tra khắp quần đảo Trường Sa - thế trận phòng thủ liên hoàn vững như bàn thạch nơi đầu sóng ngọn gió!"},
+	{"id": "d38", "title": "38. Cứu Hộ Ngư Dân Biển Xa · Hợp Đồng Quân - Dân Y 115", "text": "Giữa sóng gió trùng khơi Trường Sa, lực lượng Trực thăng SAR và Tàu Cảnh Sát Biển kịp thời cẩu vớt ngư dân gặp nạn, bàn giao thẳng cho Xe Cấp Cứu 115 đưa về Bệnh Viện Quân Dân Y Trường Sa điều trị an toàn - không để bất kỳ ngư dân nào bị bỏ lại trên biển!"},
 ]
 
 # --- 4-Stage Tropical Storm State ---
@@ -167,6 +168,7 @@ var _fishing_town: Node = null
 var _rainbow_timer: float = 0.0
 var _last_flag_bugle_day: int = -1
 var _last_gift_pickup_day: int = -1
+var _active_sar_patient: Dictionary = {}
 
 
 func _ready() -> void:
@@ -179,6 +181,7 @@ func _exit_tree() -> void:
 	if GameState != null and GameState.wonder_discovered.is_connected(_on_wonder_unlocked):
 		GameState.wonder_discovered.disconnect(_on_wonder_unlocked)
 	_disconnect_oil_gas_signals()
+	_active_sar_patient.clear()
 	_fishing_town = null
 
 
@@ -225,6 +228,16 @@ func _process(delta: float) -> void:
 	# Freeze daily auto-events & storm progression while the real-time AAA cinematic intro is playing
 	if GameState != null and GameState.cinematic_playing:
 		return
+	# Tick active Maritime SAR patient recovery timer in medical_clinic Bed 1 (zero-alloc)
+	if not _active_sar_patient.is_empty():
+		var sar_paused := (GameState != null and (GameState.title_screen_open or GameState.time_paused))
+		if not sar_paused:
+			var rem_s: float = float(_active_sar_patient.get("remaining_sec", 0.0)) - minf(delta, 0.25)
+			if rem_s <= 0.0:
+				_active_sar_patient.clear()
+				life_data_changed.emit()
+			else:
+				_active_sar_patient["remaining_sec"] = rem_s
 	# Zero-allocation steady-state clock checks
 	if GameState != null:
 		# Play Morning Flag Ceremony Bugle automatically at 06:15 once per in-game day!
@@ -889,7 +902,68 @@ func perform_pier_fishing() -> String:
 
 
 # ==============================================================================
-# 5. 37-ENTRY NHẬT KÝ THỦ TRƯỞNG
+# 4B. MARITIME SAR HOSPITAL PATIENT RECORD (v11.0.0 — Bed 1 in medical_clinic)
+# ==============================================================================
+func set_active_sar_patient(victim_info: Dictionary, rescue_unit_label: String = "", duration_sec: float = 300.0) -> void:
+	var unit_lbl := rescue_unit_label.strip_edges()
+	if unit_lbl.is_empty():
+		unit_lbl = str(victim_info.get("rescue_unit_label", "Lực lượng SAR Trường Sa")).strip_edges()
+	if unit_lbl.is_empty():
+		unit_lbl = "Lực lượng SAR Trường Sa"
+	var p_name := str(victim_info.get("name", "Ngư dân gặp nạn")).strip_edges()
+	if p_name.is_empty():
+		p_name = "Ngư dân gặp nạn"
+	var v_name := str(victim_info.get("vessel_name", "Tàu cá Trường Sa")).strip_edges()
+	if v_name.is_empty():
+		v_name = "Tàu cá Trường Sa"
+	var prov := str(victim_info.get("province", "Khánh Hòa")).strip_edges()
+	if prov.is_empty():
+		prov = "Khánh Hòa"
+	_active_sar_patient = {
+		"active": true,
+		"name": p_name,
+		"vessel_name": v_name,
+		"province": prov,
+		"rescue_unit_id": str(victim_info.get("rescue_unit_id", "")),
+		"rescue_unit_label": unit_lbl,
+		"victim_count": maxi(1, int(victim_info.get("victim_count", 1))),
+		"visited": false,
+		"remaining_sec": maxf(1.0, duration_sec),
+	}
+	life_data_changed.emit()
+
+
+func get_active_sar_patient() -> Dictionary:
+	if _active_sar_patient.is_empty():
+		return {}
+	if not bool(_active_sar_patient.get("active", false)) or float(_active_sar_patient.get("remaining_sec", 0.0)) <= 0.0:
+		_active_sar_patient.clear()
+		return {}
+	return _active_sar_patient.duplicate(true)
+
+
+func mark_sar_patient_visited() -> bool:
+	if _active_sar_patient.is_empty():
+		return false
+	if not bool(_active_sar_patient.get("active", false)) or float(_active_sar_patient.get("remaining_sec", 0.0)) <= 0.0:
+		_active_sar_patient.clear()
+		return false
+	if bool(_active_sar_patient.get("visited", false)):
+		return false
+	_active_sar_patient["visited"] = true
+	life_data_changed.emit()
+	return true
+
+
+func clear_active_sar_patient() -> void:
+	if _active_sar_patient.is_empty():
+		return
+	_active_sar_patient.clear()
+	life_data_changed.emit()
+
+
+# ==============================================================================
+# 5. 38-ENTRY NHẬT KÝ THỦ TRƯỞNG
 # ==============================================================================
 func unlock_diary(diary_id: String) -> void:
 	if diary_id.is_empty() or unlocked_diary_ids.has(diary_id):
@@ -952,6 +1026,7 @@ func export_save_dict() -> Dictionary:
 		"oil_medevac_dispatched": oil_medevac_dispatched,
 		"oil_medevac_completed_count": oil_medevac_completed_count,
 		"standalone_rig_evac_rewarded_day": _standalone_rig_evac_rewarded_day,
+		"active_sar_patient": _active_sar_patient.duplicate(true) if not _active_sar_patient.is_empty() else {},
 	}
 
 
@@ -998,6 +1073,7 @@ func import_save_dict(d: Dictionary) -> void:
 	medevac_confirmed_source = ""
 	_last_medevac_auto_day = -1
 	_last_medevac_drill_day = -1
+	_active_sar_patient.clear()
 
 	caught_fish_bag.clear()
 	for k in gift_parcels.keys():
@@ -1055,6 +1131,22 @@ func import_save_dict(d: Dictionary) -> void:
 		oil_medevac_case_title = "%s - %s" % [str(om_c["patient"]), str(om_c["condition"])]
 	oil_medevac_completed_count = maxi(0, int(d.get("oil_medevac_completed_count", 0)))
 	_standalone_rig_evac_rewarded_day = int(d.get("standalone_rig_evac_rewarded_day", -1))
+	var raw_sar_p: Variant = d.get("active_sar_patient", {})
+	if raw_sar_p is Dictionary and not (raw_sar_p as Dictionary).is_empty():
+		var spd := raw_sar_p as Dictionary
+		var rem_restored := float(spd.get("remaining_sec", 0.0))
+		if bool(spd.get("active", false)) and rem_restored > 0.5:
+			_active_sar_patient = {
+				"active": true,
+				"name": str(spd.get("name", "Ngư dân gặp nạn")),
+				"vessel_name": str(spd.get("vessel_name", "Tàu cá Trường Sa")),
+				"province": str(spd.get("province", "Khánh Hòa")),
+				"rescue_unit_id": str(spd.get("rescue_unit_id", "")),
+				"rescue_unit_label": str(spd.get("rescue_unit_label", "Lực lượng SAR Trường Sa")),
+				"victim_count": maxi(1, int(spd.get("victim_count", 1))),
+				"visited": bool(spd.get("visited", false)),
+				"remaining_sec": rem_restored,
+			}
 	for item in bag_copy:
 		if item is Dictionary:
 			var fd := item as Dictionary
