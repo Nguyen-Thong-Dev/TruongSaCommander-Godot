@@ -1,0 +1,272 @@
+{
+  "version": "10.0.0",
+  "texture_size": [
+    512,
+    512
+  ],
+  "uv_convention": {
+    "u_origin": "left (u=0.0 -> x=0)",
+    "v_origin": "top (v=0.0 -> y=0, Godot/glTF image top-left)",
+    "front_face_u_range": [
+      0.08,
+      0.92
+    ],
+    "front_face_v_range": [
+      0.08,
+      0.92
+    ],
+    "notes": "Neck, ears, hands, and back of head sample pure_skin_sample_uv inside pure_skin_rect."
+  },
+  "pure_skin_rect": [
+    0.0,
+    0.0,
+    0.06,
+    0.06
+  ],
+  "pure_skin_guard_rect": [
+    0.0,
+    0.0,
+    0.09,
+    0.09
+  ],
+  "pure_skin_sample_uv": [
+    0.02,
+    0.02
+  ],
+  "brow_band_v": [
+    0.352,
+    0.396
+  ],
+  "brow_left_rect": [
+    0.285,
+    0.352,
+    0.44,
+    0.396
+  ],
+  "brow_right_rect": [
+    0.56,
+    0.352,
+    0.715,
+    0.396
+  ],
+  "brow_center_v": 0.376,
+  "eye_left_rect": [
+    0.295,
+    0.4,
+    0.435,
+    0.47
+  ],
+  "eye_right_rect": [
+    0.565,
+    0.4,
+    0.705,
+    0.47
+  ],
+  "eye_left_center": [
+    0.365,
+    0.435
+  ],
+  "eye_right_center": [
+    0.635,
+    0.435
+  ],
+  "nose_center": [
+    0.5,
+    0.548
+  ],
+  "nose_rect": [
+    0.445,
+    0.458,
+    0.555,
+    0.576
+  ],
+  "mouth_rect": [
+    0.415,
+    0.62,
+    0.585,
+    0.686
+  ],
+  "mouth_center": [
+    0.5,
+    0.653
+  ],
+  "cheek_left_center": [
+    0.312,
+    0.555
+  ],
+  "cheek_right_center": [
+    0.688,
+    0.555
+  ],
+  "faces": {
+    "face_phuong_anh.png": {
+      "skin_rgb": [
+        236,
+        196,
+        167
+      ],
+      "skin_color_norm": [
+        0.925,
+        0.769,
+        0.655
+      ],
+      "style": "phuong_anh"
+    },
+    "face_male_fair.png": {
+      "skin_rgb": [
+        228,
+        184,
+        152
+      ],
+      "skin_color_norm": [
+        0.894,
+        0.722,
+        0.596
+      ],
+      "style": "male"
+    },
+    "face_male_medium.png": {
+      "skin_rgb": [
+        212,
+        162,
+        126
+      ],
+      "skin_color_norm": [
+        0.831,
+        0.635,
+        0.494
+      ],
+      "style": "male"
+    },
+    "face_male_tanned.png": {
+      "skin_rgb": [
+        192,
+        138,
+        102
+      ],
+      "skin_color_norm": [
+        0.753,
+        0.541,
+        0.4
+      ],
+      "style": "male_tanned"
+    },
+    "face_male_deep.png": {
+      "skin_rgb": [
+        168,
+        114,
+        82
+      ],
+      "skin_color_norm": [
+        0.659,
+        0.447,
+        0.322
+      ],
+      "style": "male_deep"
+    },
+    "face_female_fair.png": {
+      "skin_rgb": [
+        234,
+        192,
+        162
+      ],
+      "skin_color_norm": [
+        0.918,
+        0.753,
+        0.635
+      ],
+      "style": "female"
+    },
+    "face_female_medium.png": {
+      "skin_rgb": [
+        216,
+        168,
+        134
+      ],
+      "skin_color_norm": [
+        0.847,
+        0.659,
+        0.525
+      ],
+      "style": "female"
+    },
+    "face_teen_male.png": {
+      "skin_rgb": [
+        218,
+        170,
+        136
+      ],
+      "skin_color_norm": [
+        0.855,
+        0.667,
+        0.533
+      ],
+      "style": "teen_male"
+    },
+    "face_teen_female.png": {
+      "skin_rgb": [
+        230,
+        186,
+        154
+      ],
+      "skin_color_norm": [
+        0.902,
+        0.729,
+        0.604
+      ],
+      "style": "teen_female"
+    },
+    "face_child.png": {
+      "skin_rgb": [
+        226,
+        178,
+        144
+      ],
+      "skin_color_norm": [
+        0.886,
+        0.698,
+        0.565
+      ],
+      "style": "child"
+    },
+    "face_monk.png": {
+      "skin_rgb": [
+        204,
+        154,
+        118
+      ],
+      "skin_color_norm": [
+        0.8,
+        0.604,
+        0.463
+      ],
+      "style": "monk"
+    },
+    "face_elder_male.png": {
+      "skin_rgb": [
+        196,
+        146,
+        112
+      ],
+      "skin_color_norm": [
+        0.769,
+        0.573,
+        0.439
+      ],
+      "style": "elder_male"
+    },
+    "face_elder_female.png": {
+      "skin_rgb": [
+        214,
+        168,
+        136
+      ],
+      "skin_color_norm": [
+        0.839,
+        0.659,
+        0.533
+      ],
+      "style": "elder_female"
+    }
+  }
+}
