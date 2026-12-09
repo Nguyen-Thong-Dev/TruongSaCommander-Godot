@@ -133,6 +133,14 @@ var _btn_hoist: Button = null
 var _btn_sar_hoist: Button = null
 var _btn_cargo_op: Button = null
 var _btn_chauffeur_switch: Button = null
+var _heli_alt_bar: VBoxContainer = null
+var _btn_heli_alt_up: Button = null
+var _btn_heli_alt_down: Button = null
+var _heli_alt_up_held: bool = false
+var _heli_alt_down_held: bool = false
+var _heli_alt_up_touch_id: int = -1
+var _heli_alt_down_touch_id: int = -1
+var _last_heli_manual_state: int = -1
 var _update_timer: float = 0.0
 
 var _style_glass: StyleBoxFlat = null
@@ -176,6 +184,9 @@ func _exit_tree() -> void:
 	_active_vehicle = null
 	_btn_sar_hoist = null
 	_style_sar_orange = null
+	_heli_alt_bar = null
+	_btn_heli_alt_up = null
+	_btn_heli_alt_down = null
 
 
 func _init_styles() -> void:
@@ -482,6 +493,37 @@ func _build_ui() -> void:
 	_btn_gas_pedal.name = "GasPedalBtn"
 	_pedal_bar.add_child(_btn_gas_pedal)
 
+	# 7. Right-Edge Helicopter Manual-Flight Altitude Controls (LÊN / XUỐNG, shown ONLY during EC-225 MANUAL_FLIGHT!)
+	_heli_alt_bar = VBoxContainer.new()
+	_heli_alt_bar.name = "HeliAltitudeBar"
+	_heli_alt_bar.anchor_left = 1.0
+	_heli_alt_bar.anchor_top = 1.0
+	_heli_alt_bar.anchor_right = 1.0
+	_heli_alt_bar.anchor_bottom = 1.0
+	_heli_alt_bar.offset_left = -82.0
+	_heli_alt_bar.offset_top = -232.0
+	_heli_alt_bar.offset_right = -4.0
+	_heli_alt_bar.offset_bottom = -114.0
+	_heli_alt_bar.alignment = BoxContainer.ALIGNMENT_END
+	_heli_alt_bar.add_theme_constant_override("separation", 6)
+	_heli_alt_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_heli_alt_bar.visible = false
+	_safe_root.add_child(_heli_alt_bar)
+
+	_btn_heli_alt_up = _make_tactile_control_btn("LÊN", Vector2(76, 54), _style_pedal_gas, Color(0.92, 1.0, 0.96), "arrow_up", Color(0.46, 0.98, 0.74), 12)
+	_btn_heli_alt_up.name = "HeliAltUpBtn"
+	_btn_heli_alt_up.button_down.connect(_on_heli_alt_up_down)
+	_btn_heli_alt_up.button_up.connect(_on_heli_alt_up_up)
+	_btn_heli_alt_up.tree_exited.connect(_clear_heli_alt_holds)
+	_heli_alt_bar.add_child(_btn_heli_alt_up)
+
+	_btn_heli_alt_down = _make_tactile_control_btn("XUỐNG", Vector2(76, 54), _style_gold, Color(1.0, 0.96, 0.86), "arrow_down", Color(1.0, 0.82, 0.40), 12)
+	_btn_heli_alt_down.name = "HeliAltDownBtn"
+	_btn_heli_alt_down.button_down.connect(_on_heli_alt_down_down)
+	_btn_heli_alt_down.button_up.connect(_on_heli_alt_down_up)
+	_btn_heli_alt_down.tree_exited.connect(_clear_heli_alt_holds)
+	_heli_alt_bar.add_child(_btn_heli_alt_down)
+
 
 func _make_tactile_control_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color, icon_id: String, icon_tint: Color, font_size: int) -> Button:
 	var b := Button.new()
@@ -523,14 +565,108 @@ func _clear_all_touch_holds() -> void:
 	_brake_touch_id = -1
 	_set_steer_state(false, false)
 	_set_pedal_state(false, false)
+	_clear_heli_alt_holds()
+
+
+func _on_heli_alt_up_down() -> void:
+	_heli_alt_up_held = true
+	_sync_heli_alt_input()
+
+
+func _on_heli_alt_up_up() -> void:
+	_heli_alt_up_held = false
+	_sync_heli_alt_input()
+
+
+func _on_heli_alt_down_down() -> void:
+	_heli_alt_down_held = true
+	_sync_heli_alt_input()
+
+
+func _on_heli_alt_down_up() -> void:
+	_heli_alt_down_held = false
+	_sync_heli_alt_input()
+
+
+func _clear_heli_alt_holds() -> void:
+	_heli_alt_up_held = false
+	_heli_alt_down_held = false
+	_heli_alt_up_touch_id = -1
+	_heli_alt_down_touch_id = -1
+	_sync_heli_alt_input()
+
+
+func _sync_heli_alt_input() -> void:
+	var up_on := _heli_alt_up_held or (_heli_alt_up_touch_id != -1)
+	var dn_on := _heli_alt_down_held or (_heli_alt_down_touch_id != -1)
+	if _btn_heli_alt_up != null and is_instance_valid(_btn_heli_alt_up):
+		_btn_heli_alt_up.modulate = Color(1.18, 1.25, 1.18, 1.0) if up_on else Color.WHITE
+	if _btn_heli_alt_down != null and is_instance_valid(_btn_heli_alt_down):
+		_btn_heli_alt_down.modulate = Color(1.22, 1.16, 1.05, 1.0) if dn_on else Color.WHITE
+	var val := (1.0 if up_on else 0.0) - (1.0 if dn_on else 0.0)
+	if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("set_manual_altitude_input"):
+		_active_vehicle.call("set_manual_altitude_input", val)
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or _active_vehicle == null or _vehicle_kind == "heli":
+	if not visible or _active_vehicle == null:
 		return
 	if GameState != null and GameState.is_gameplay_input_blocked():
-		if _steer_left_held or _steer_right_held or _gas_held or _brake_held:
+		if _steer_left_held or _steer_right_held or _gas_held or _brake_held or _heli_alt_up_held or _heli_alt_down_held or _heli_alt_up_touch_id != -1 or _heli_alt_down_touch_id != -1:
 			_clear_all_touch_holds()
+		return
+	if _vehicle_kind == "heli":
+		var alt_vis := _heli_alt_bar != null and _heli_alt_bar.is_visible_in_tree()
+		if not alt_vis:
+			return
+		if event is InputEventScreenTouch:
+			var ht := event as InputEventScreenTouch
+			if ht.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if ht.pressed:
+				if _btn_heli_alt_up != null and _btn_heli_alt_up.get_global_rect().has_point(ht.position) and _heli_alt_up_touch_id == -1:
+					_heli_alt_up_touch_id = ht.index
+					_sync_heli_alt_input()
+					get_viewport().set_input_as_handled()
+					return
+				if _btn_heli_alt_down != null and _btn_heli_alt_down.get_global_rect().has_point(ht.position) and _heli_alt_down_touch_id == -1:
+					_heli_alt_down_touch_id = ht.index
+					_sync_heli_alt_input()
+					get_viewport().set_input_as_handled()
+					return
+			else:
+				if ht.index == _heli_alt_up_touch_id:
+					_heli_alt_up_touch_id = -1
+					_sync_heli_alt_input()
+					return
+				if ht.index == _heli_alt_down_touch_id:
+					_heli_alt_down_touch_id = -1
+					_sync_heli_alt_input()
+					return
+		elif event is InputEventScreenDrag:
+			var hd := event as InputEventScreenDrag
+			if hd.device == InputEvent.DEVICE_ID_EMULATION:
+				return
+			if hd.index == _heli_alt_up_touch_id:
+				if _btn_heli_alt_down != null and _btn_heli_alt_down.get_global_rect().has_point(hd.position) and _heli_alt_down_touch_id == -1:
+					_heli_alt_up_touch_id = -1
+					_heli_alt_down_touch_id = hd.index
+					_sync_heli_alt_input()
+				elif not _heli_alt_bar.get_global_rect().grow(44.0).has_point(hd.position):
+					_heli_alt_up_touch_id = -1
+					_sync_heli_alt_input()
+				get_viewport().set_input_as_handled()
+				return
+			if hd.index == _heli_alt_down_touch_id:
+				if _btn_heli_alt_up != null and _btn_heli_alt_up.get_global_rect().has_point(hd.position) and _heli_alt_up_touch_id == -1:
+					_heli_alt_down_touch_id = -1
+					_heli_alt_up_touch_id = hd.index
+					_sync_heli_alt_input()
+				elif not _heli_alt_bar.get_global_rect().grow(44.0).has_point(hd.position):
+					_heli_alt_down_touch_id = -1
+					_sync_heli_alt_input()
+				get_viewport().set_input_as_handled()
+				return
 		return
 	var steer_vis := _steer_cluster != null and _steer_cluster.is_visible_in_tree()
 	var pedal_vis := _pedal_bar != null and _pedal_bar.is_visible_in_tree()
@@ -745,10 +881,13 @@ func hide_hud() -> void:
 	_last_ukc_tier = -1
 	_last_cargo_tier = -1
 	_last_sar_hoist_state = -1
+	_last_heli_manual_state = -1
 	if _marine_depth_pill != null:
 		_marine_depth_pill.visible = false
 	if _cargo_status_pill != null:
 		_cargo_status_pill.visible = false
+	if _heli_alt_bar != null:
+		_heli_alt_bar.visible = false
 	visible = false
 	set_actions([])
 
@@ -792,6 +931,8 @@ func _detect_vehicle_kind() -> void:
 		_cargo_status_pill.visible = is_truck
 	_last_ukc_tier = -1
 	_last_cargo_tier = -1
+	_last_heli_manual_state = -1
+	_sync_heli_altitude_controls(false)
 	_apply_responsive_layout()
 
 
@@ -869,7 +1010,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 			vehicle_action_pressed.emit(aid)
 			if vehicle_action_pressed.get_connections().is_empty() and _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("trigger_action"):
 				_active_vehicle.call("trigger_action", aid)
-			if aid == "return_mothership" or aid == "gps_auto" or aid == "dock":
+			if aid == "return_mothership" or aid == "gps_auto" or aid == "dock" or aid == "heli_manual_fly" or aid == "heli_fly_sar_target":
 				_refresh_telemetry()
 		)
 		_action_row_bot.add_child(btn)
@@ -969,6 +1110,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 
 	_sync_rhib_hoist_button(false)
 	_sync_sar_hoist_button(false)
+	_sync_heli_altitude_controls(false)
 	_sync_return_mothership_button()
 	if _vehicle_kind == "truck" and _active_vehicle is Node3D and is_instance_valid(_active_vehicle):
 		_sync_truck_logistics_ui((_active_vehicle as Node3D).global_position, false)
@@ -1086,6 +1228,29 @@ func _sync_sar_hoist_button(relayout_on_change: bool = true) -> void:
 	_btn_sar_hoist.visible = can_sar
 	_btn_sar_hoist.disabled = not can_sar
 	_set_btn_style(_btn_sar_hoist, _style_sar_orange if can_sar else _style_btn)
+	if vis_changed and relayout_on_change:
+		_apply_responsive_layout()
+
+
+func _sync_heli_altitude_controls(relayout_on_change: bool = true) -> void:
+	if _heli_alt_bar == null or not is_instance_valid(_heli_alt_bar):
+		return
+	var show_alt := (
+		_vehicle_kind == "heli"
+		and _active_vehicle != null
+		and is_instance_valid(_active_vehicle)
+		and _active_vehicle.has_method("set_manual_altitude_input")
+		and _active_vehicle.has_method("is_manual_flight_active")
+		and bool(_active_vehicle.call("is_manual_flight_active"))
+	)
+	var st_i := 1 if show_alt else 0
+	var vis_changed := (_heli_alt_bar.visible != show_alt)
+	if not vis_changed and _last_heli_manual_state == st_i:
+		return
+	_last_heli_manual_state = st_i
+	_heli_alt_bar.visible = show_alt
+	if not show_alt:
+		_clear_heli_alt_holds()
 	if vis_changed and relayout_on_change:
 		_apply_responsive_layout()
 
@@ -1252,7 +1417,11 @@ func _refresh_telemetry() -> void:
 		if _lbl_badge != null:
 			_lbl_badge.text = "VỀ TÀU" if is_rth else ("GPS" if is_gps else ("CẨU" if can_hoist else "RHIB"))
 		if _lbl_subinfo != null:
-			_lbl_subinfo.text = "CSB 8002-01"
+			var raw_cs: Variant = _active_vehicle.get("rhib_callsign")
+			var callsign := str(raw_cs).strip_edges() if raw_cs != null else ""
+			if callsign.is_empty() or callsign == "<null>":
+				callsign = "CSB 8002-01"
+			_lbl_subinfo.text = callsign
 		if _steer_indicator != null:
 			var rhib_steer := float(_active_vehicle.get("_steer_angle"))
 			_steer_indicator.set_steer_norm(rhib_steer, 28.0, "BÁNH LÁI")
@@ -1312,6 +1481,7 @@ func _refresh_telemetry() -> void:
 		if _lbl_subinfo != null:
 			_lbl_subinfo.text = str(_active_vehicle.call("get_status_label")) if _active_vehicle.has_method("get_status_label") else "EC-225"
 		_sync_sar_hoist_button(true)
+		_sync_heli_altitude_controls(true)
 
 	if _heading_tape != null:
 		_heading_tape.set_heading_and_gps(hdg_deg, vpos)
@@ -1584,3 +1754,27 @@ func _apply_responsive_layout() -> void:
 
 		_action_bar.offset_top = -(act_h * 2.0 + 4.0 + bot_m) if use_two_rows else -(act_h + bot_m)
 		_sync_return_mothership_button()
+
+	if _heli_alt_bar != null:
+		var alt_w := 66.0 if _is_super_compact else (72.0 if _is_compact_w else 78.0)
+		var alt_h := 46.0 if (_is_super_compact or is_short_h) else 54.0
+		var alt_sep := 4 if (_is_super_compact or is_short_h) else 6
+		var alt_total_h := alt_h * 2.0 + float(alt_sep)
+		var act_top_from_bot := -_action_bar.offset_top if _action_bar != null else (54.0 + bot_m)
+		var max_bot_from_bot := maxf(safe_h - (top_h + 10.0) - alt_total_h, 0.0)
+		var alt_bot_from_bot := minf(act_top_from_bot + 8.0, max_bot_from_bot)
+		_heli_alt_bar.add_theme_constant_override("separation", alt_sep)
+		_heli_alt_bar.offset_right = -4.0
+		_heli_alt_bar.offset_left = -(alt_w + 4.0)
+		_heli_alt_bar.offset_bottom = -alt_bot_from_bot
+		_heli_alt_bar.offset_top = -(alt_bot_from_bot + alt_total_h)
+		var alt_fs := 11 if _is_super_compact else 12
+		var alt_ico_w := 16 if (_is_super_compact or is_short_h) else 20
+		if _btn_heli_alt_up != null:
+			_btn_heli_alt_up.custom_minimum_size = Vector2(alt_w, alt_h)
+			_btn_heli_alt_up.add_theme_font_size_override("font_size", alt_fs)
+			_btn_heli_alt_up.add_theme_constant_override("icon_max_width", alt_ico_w)
+		if _btn_heli_alt_down != null:
+			_btn_heli_alt_down.custom_minimum_size = Vector2(alt_w, alt_h)
+			_btn_heli_alt_down.add_theme_font_size_override("font_size", alt_fs)
+			_btn_heli_alt_down.add_theme_constant_override("icon_max_width", alt_ico_w)

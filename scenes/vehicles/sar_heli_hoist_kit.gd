@@ -40,12 +40,14 @@ const RAISE_DURATION_SEC: float = 7.5
 const MAX_CABLE_LEN_M: float = 22.0
 const MIN_CABLE_LEN_M: float = 1.2
 const BASKET_FLOOR_LOCAL_Y: float = -1.28
-const HOOK_SEA_TARGET_OFFSET_M: float = 1.32 # Keeps basket floor (-1.28m) kissing live wave crest (+0.04m)
-const HOOK_SEA_FLOOR_OFFSET_M: float = 1.24  # Clamps basket floor cleanly at waterline (never submerged!)
+const HOOK_SEA_TARGET_OFFSET_M: float = 1.77 # Raised +0.45m so rescue basket & swimmer stand proud above 1.3m wave crests!
+const HOOK_SEA_FLOOR_OFFSET_M: float = 1.69  # Raised +0.45m floor clamp keeps basket cleanly above live sea troughs/crests
 const CABLE_SEGMENTS: int = 6
 const MAX_WIND_TILT_RAD: float = 0.20943951  # deg_to_rad(12.0)
 const DOWNWASH_MAX_AGL_M: float = 26.0
 const DOWNWASH_RING_RADIUS_M: float = 9.5
+const SAT_ISLAND_EXTRA_MARGIN_M: float = 40.0
+const DECK_EXCLUSION_RADIUS_M: float = 28.0
 const SPRAY_PARTICLE_AMOUNT: int = 40        # <= 48 guardrail
 
 const PART_STATIC: float = 0.0
@@ -71,6 +73,8 @@ var _is_headless: bool = false
 
 var _game_state: Node = null
 var _ocean_physics: Node = null
+var _exclude_vessels: Array[Node3D] = []
+var _vessel_scan_t: float = 2.0
 
 var _state: HoistState = HoistState.IDLE
 var _state_t: float = 0.0
@@ -157,6 +161,7 @@ func _exit_tree() -> void:
 	_downwash_particles = null
 	_game_state = null
 	_ocean_physics = null
+	_exclude_vessels.clear()
 	_live_instances = maxi(_live_instances - 1, 0)
 	if _live_instances == 0:
 		clear_caches()
@@ -513,14 +518,20 @@ func _tick_searchlight(_dt: float) -> void:
 		var look_dir := diff / dist
 		var up_v := Vector3.UP if absf(look_dir.y) < 0.96 else Vector3.FORWARD
 		_searchlight_pivot.global_basis = Basis.looking_at(look_dir, up_v)
-		var beam_len := clampf(dist + 4.0, 10.0, 48.0)
+		var max_water_len := dist
+		if look_dir.y < -0.05:
+			var ray_to_wave := maxf((orig.y - sea_y) / (-look_dir.y), 1.0)
+			max_water_len = minf(dist, ray_to_wave)
+		var beam_len := clampf(max_water_len, 2.0, 48.0)
 		_searchlight_mi.scale = Vector3(1.0, beam_len / 32.0, 1.0)
 		_searchlight_mi.position = Vector3(0.0, 0.0, -beam_len * 0.5)
 
 
-func _tick_downwash_vfx(_dt: float) -> void:
+func _tick_downwash_vfx(dt: float) -> void:
 	if _downwash_root == null:
 		return
+	if _rotor_rpm >= 0.55:
+		_refresh_exclude_vessels_if_needed(dt)
 	var wpos := global_position
 	var over_water := _is_over_open_sea(wpos.x, wpos.z)
 	var wave_y := _sample_wave_height(wpos.x, wpos.z) if over_water else 0.0
@@ -534,7 +545,7 @@ func _tick_downwash_vfx(_dt: float) -> void:
 	if not active:
 		return
 
-	_downwash_root.global_position = Vector3(wpos.x, wave_y + 0.14, wpos.z)
+	_downwash_root.global_position = Vector3(wpos.x, wave_y + 0.28, wpos.z)
 	_downwash_root.global_basis = Basis.IDENTITY
 
 	var intensity := clampf(1.0 - (agl / DOWNWASH_MAX_AGL_M), 0.0, 1.0) * clampf((_rotor_rpm - 0.45) / 0.55, 0.0, 1.0)
@@ -543,19 +554,85 @@ func _tick_downwash_vfx(_dt: float) -> void:
 		_downwash_ring_mat.set_shader_parameter("u_time", _anim_t)
 
 
+func _refresh_exclude_vessels_if_needed(dt: float) -> void:
+	_vessel_scan_t += dt
+	var need_scan := _exclude_vessels.size() < 3
+	if not need_scan:
+		for v: Node3D in _exclude_vessels:
+			if v == null or not is_instance_valid(v):
+				need_scan = true
+				break
+	if not need_scan or _vessel_scan_t < 2.0:
+		return
+	_vessel_scan_t = 0.0
+	if not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	_exclude_vessels.clear()
+	for grp: String in ["csb8005_vessel", "coast_guard_sar_ship", "hq179_vessel"]:
+		var nodes := tree.get_nodes_in_group(grp)
+		for n in nodes:
+			if n is Node3D and is_instance_valid(n) and not _exclude_vessels.has(n as Node3D):
+				_exclude_vessels.append(n as Node3D)
+
+
 func _is_over_open_sea(wx: float, wz: float) -> bool:
+	if _exclude_vessels.is_empty():
+		_refresh_exclude_vessels_if_needed(0.0)
 	if _ocean_physics != null and is_instance_valid(_ocean_physics):
 		if _ocean_physics.has_method("get_normalized_island_t"):
 			var t_val := float(_ocean_physics.call("get_normalized_island_t", wx, wz))
 			if t_val < 1.02:
 				return false
-	# Exclude DK1/15 deck footprint (1555, 1315) & Oil Rig deck footprint (220, 2620)
+	# Exclude all 6 satellite islands (OceanPhysics.SAT_ISLAND_MASKS + 40m coastal buffer)
+	for sm: Vector4 in OceanPhysics.SAT_ISLAND_MASKS:
+		if sm.z <= 0.0 or sm.w <= 0.0:
+			continue
+		var rx := sm.z + SAT_ISLAND_EXTRA_MARGIN_M
+		var rz := sm.w + SAT_ISLAND_EXTRA_MARGIN_M
+		var sdx := (wx - sm.x) / rx
+		var sdz := (wz - sm.y) / rz
+		if sdx * sdx + sdz * sdz <= 1.0:
+			return false
+	# Exclude DK1/15 deck footprint (1555, 1315) & Oil Rig DAI HUNG-TS helipad (220, 2600) + deck (220, 2620)
+	var deck_r2 := DECK_EXCLUSION_RADIUS_M * DECK_EXCLUSION_RADIUS_M
 	var dk1_d2 := (wx - 1555.0) * (wx - 1555.0) + (wz - 1315.0) * (wz - 1315.0)
-	if dk1_d2 < 18.0 * 18.0:
+	if dk1_d2 < deck_r2:
+		return false
+	var rig_pad_d2 := (wx - 220.0) * (wx - 220.0) + (wz - 2600.0) * (wz - 2600.0)
+	if rig_pad_d2 < deck_r2:
 		return false
 	var rig_d2 := (wx - 220.0) * (wx - 220.0) + (wz - 2620.0) * (wz - 2620.0)
-	if rig_d2 < 36.0 * 36.0:
+	if rig_d2 < 38.0 * 38.0:
 		return false
+	# Exclude CSB 8005, CSB 8002 & HQ-179 ship decks / helidecks within 28m
+	for v: Node3D in _exclude_vessels:
+		if v == null or not is_instance_valid(v):
+			continue
+		var vp := v.global_position
+		var vdx := wx - vp.x
+		var vdz := wz - vp.z
+		var vd2 := vdx * vdx + vdz * vdz
+		if vd2 > 82.0 * 82.0:
+			continue
+		if vd2 <= deck_r2:
+			return false
+		if v.has_method("get_helideck_world_pose"):
+			var pose_v: Variant = v.call("get_helideck_world_pose")
+			if pose_v is Dictionary:
+				var hp_v: Variant = (pose_v as Dictionary).get("pos", null)
+				if hp_v is Vector3:
+					var hp := hp_v as Vector3
+					var hdx := wx - hp.x
+					var hdz := wz - hp.z
+					if hdx * hdx + hdz * hdz <= deck_r2:
+						return false
+		var loc := v.to_local(Vector3(wx, vp.y, wz))
+		var half_len := 72.0 if v.is_in_group("hq179_vessel") else 52.0
+		if absf(loc.x) <= DECK_EXCLUSION_RADIUS_M and absf(loc.z) <= half_len:
+			return false
 	return true
 
 
@@ -648,7 +725,7 @@ func _build_kit_nodes() -> void:
 
 	_downwash_ring_mat = ShaderMaterial.new()
 	_downwash_ring_mat.shader = _get_or_build_downwash_shader()
-	_downwash_ring_mat.render_priority = 2
+	_downwash_ring_mat.render_priority = 3
 	_downwash_ring_mat.set_shader_parameter("u_intensity", 0.0)
 	_downwash_ring_mat.set_shader_parameter("u_time", 0.0)
 
@@ -946,8 +1023,9 @@ static func _get_or_build_searchlight_mesh() -> CylinderMesh:
 shader_type spatial;
 render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
 void fragment() {
-	float along = clamp(1.0 - UV.y, 0.0, 1.0);
-	float len_fade = pow(along, 1.55) * smoothstep(0.0, 0.08, UV.y);
+	float v_norm = clamp(UV.y * 2.0, 0.0, 1.0);
+	float along = clamp(1.0 - UV.y * 2.0, 0.0, 1.0);
+	float len_fade = pow(along, 1.55) * smoothstep(0.0, 0.08, v_norm);
 	float edge_fade = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.35);
 	ALBEDO = vec3(0.96, 0.98, 1.0);
 	ALPHA = 0.24 * len_fade * edge_fade;
@@ -1005,9 +1083,9 @@ void fragment() {
 	float spiral_b = cos(ang * 8.0 - u_time * 10.5 - r * 14.0) * 0.5 + 0.5;
 	float ripples = sin(r * 24.0 - u_time * 8.5) * 0.5 + 0.5;
 
-	float foam = (ring_outer * (0.45 + 0.55 * spiral_a) + ring_inner * (0.50 + 0.50 * spiral_b)) * (0.62 + 0.38 * ripples);
-	float alpha = clamp(foam * u_intensity * 0.68, 0.0, 0.72);
-	ALBEDO = mix(vec3(0.76, 0.90, 0.96), vec3(0.96, 0.99, 1.0), spiral_a * 0.65 + ripples * 0.35);
+	float foam = (ring_outer * (0.58 + 0.52 * spiral_a) + ring_inner * (0.58 + 0.50 * spiral_b)) * (0.72 + 0.36 * ripples);
+	float alpha = clamp(foam * u_intensity * 0.92, 0.0, 0.88);
+	ALBEDO = mix(vec3(0.84, 0.94, 0.99), vec3(1.0, 1.0, 1.0), clamp(spiral_a * 0.60 + ripples * 0.40 + 0.15, 0.0, 1.0));
 	ALPHA = alpha;
 }
 """
@@ -1035,7 +1113,7 @@ static func _get_or_build_spray_proc_mat() -> ParticleProcessMaterial:
 	pm.damping_max = 2.8
 	pm.scale_min = 1.6
 	pm.scale_max = 3.6
-	pm.color = Color(0.92, 0.97, 1.0, 0.42)
+	pm.color = Color(0.94, 0.98, 1.0, 0.54)
 	_cached_spray_proc_mat = pm
 	return pm
 
@@ -1052,7 +1130,7 @@ static func _get_or_build_spray_quad() -> QuadMesh:
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.vertex_color_use_as_albedo = true
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.albedo_color = Color(0.95, 0.99, 1.0, 0.52)
+	mat.albedo_color = Color(0.96, 0.99, 1.0, 0.62)
 	if _cached_spray_tex != null:
 		mat.albedo_texture = _cached_spray_tex
 	mat.render_priority = 3
