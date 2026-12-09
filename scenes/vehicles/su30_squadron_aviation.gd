@@ -3256,12 +3256,12 @@ class Su30JetController extends Node3D:
 		_aircraft_root.name = "Su30Root_%s" % tail_num
 		add_child(_aircraft_root)
 
-		# Compound Jolt AnimatableBody3D collider for Su-30MK2 8581/8582 (nose, fuselage, swept 14.7m wings, twin fins, tricycle gear)
+		# Compound Jolt AnimatableBody3D collider for Su-30MK2 8581/8582 (nose, fuselage, 42-deg aft-swept 14.7m wings, twin fins, tricycle gear)
 		var box_specs: Array[Dictionary] = [
 			{"pos": Vector3(0.0, 2.15, -6.55), "size": Vector3(1.85, 1.75, 8.60)},
 			{"pos": Vector3(0.0, 2.05, 2.15), "size": Vector3(3.85, 1.90, 9.80)},
-			{"pos": Vector3(-4.35, 1.92, 2.45), "size": Vector3(5.30, 0.95, 2.90), "rot": Vector3(0.0, -0.48, 0.0)},
-			{"pos": Vector3(4.35, 1.92, 2.45), "size": Vector3(5.30, 0.95, 2.90), "rot": Vector3(0.0, 0.48, 0.0)},
+			{"pos": Vector3(-4.55, 2.02, 2.75), "size": Vector3(5.95, 0.95, 2.85), "rot": Vector3(0.0, 0.46, 0.0)},
+			{"pos": Vector3(4.55, 2.02, 2.75), "size": Vector3(5.95, 0.95, 2.85), "rot": Vector3(0.0, -0.46, 0.0)},
 			{"pos": Vector3(0.0, 3.95, 6.75), "size": Vector3(3.95, 4.65, 5.20)},
 			{"pos": Vector3(0.0, 0.72, -0.50), "size": Vector3(4.30, 1.38, 10.60)},
 		]

@@ -174,13 +174,18 @@ var _touch_look_sens: float = 0.0052
 var _rmb_looking: bool = false
 var _touch_move_vec: Vector2 = Vector2.ZERO
 
-## Mobile helideck (CSB 8005 / group "mobile_helideck") live pose cache (duck-typed)
+## Mobile helideck (CSB 8005 / group "mobile_helideck") live pose cache (duck-typed, throttled & per-tick cached)
 var _mobile_deck_node: Node3D = null
 var _mobile_deck_label: String = "Sân đáp CSB 8005"
 var _mobile_deck_last_pos: Vector3 = Vector3.ZERO
 var _mobile_deck_last_yaw: float = 0.0
 var _mobile_deck_last_vel: Vector3 = Vector3.ZERO
-var _mobile_deck_scan_t: float = 0.0
+var _mobile_deck_scan_t: float = 1.0
+var _mobile_deck_pose_valid: bool = false
+var _mobile_deck_pose_proc_frame: int = -1
+var _mobile_deck_pose_phys_frame: int = -1
+var _mobile_deck_pose_cache: Dictionary = {}
+var _empty_pose_dict: Dictionary = {}
 
 ## Autonomous Maritime SAR mission state (Wave 2 API)
 var _sar_active: bool = false
@@ -228,6 +233,9 @@ func _exit_tree() -> void:
 	_sar_victim_info.clear()
 	_manual_sar_victim_info.clear()
 	_mobile_deck_node = null
+	_mobile_deck_pose_valid = false
+	_mobile_deck_pose_cache.clear()
+	_empty_pose_dict.clear()
 	_sar_hoist_kit = null
 	_ocean_physics = null
 	_atc_ref = null
@@ -348,27 +356,39 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not _player_controlling or GameState.is_gameplay_input_blocked():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		var handled := false
 		if event.keycode == KEY_V:
 			trigger_action("cam")
+			handled = true
 		elif event.keycode == KEY_H:
 			trigger_action("sar_hoist")
-		elif event.keycode == KEY_M:
+			handled = true
+		elif event.keycode == KEY_F:
 			trigger_action("heli_manual_fly")
+			handled = true
 		elif event.keycode == KEY_L:
 			if _flight_mode == FlightMode.MANUAL_FLIGHT:
 				_initiate_nearest_pad_landing()
+				handled = true
 		elif event.keycode == KEY_1:
 			trigger_action("heli_tour_island")
+			handled = true
 		elif event.keycode == KEY_2:
 			trigger_action("heli_fly_dk1")
+			handled = true
 		elif event.keycode == KEY_3:
 			trigger_action("heli_fly_oil_rig")
+			handled = true
 		elif event.keycode == KEY_4:
-			if _find_mobile_helideck_node() != null:
+			if _find_mobile_helideck_node(true) != null:
 				trigger_action("heli_fly_mobile_deck")
+				handled = true
 		elif event.keycode == KEY_K or event.keycode == KEY_SPACE:
 			if _flight_mode != FlightMode.PARKED and _flight_mode != FlightMode.MANUAL_FLIGHT and _flight_mode != FlightMode.SAR_MISSION:
 				trigger_action("skip_flight")
+				handled = true
+		if handled:
+			get_viewport().set_input_as_handled()
 
 
 # ==============================================================================
@@ -402,7 +422,7 @@ func enter_vehicle(player: Node3D) -> void:
 	_sync_compound_collider()
 	_activate_current_camera()
 	var loc_name := "Đảo Trường Sa Lớn" if _current_pad == PadLocation.TRUONG_SA else _get_pad_display_name(_current_pad)
-	flight_announcement.emit("Đã lên EC-225 Super Puma tại %s · Chọn hành trình bay hoặc [M] Tự lái!" % loc_name)
+	flight_announcement.emit("Đã lên EC-225 Super Puma tại %s · Chọn hành trình bay hoặc [F] Tự lái!" % loc_name)
 
 
 func _get_height_above_deck() -> float:
@@ -542,13 +562,13 @@ func get_action_buttons() -> Array[Dictionary]:
 		{"id": "heli_fly_dk1", "label": dk1_label},
 		{"id": "heli_fly_oil_rig", "label": rig_label},
 	]
-	if _find_mobile_helideck_node() != null:
+	if _find_mobile_helideck_node(true) != null:
 		var mob_label := "Bay về Trường Sa" if _current_pad == PadLocation.MOBILE_HELIDECK else "Bay CSB 8005"
 		btns.append({"id": "heli_fly_mobile_deck", "label": mob_label})
 	if _manual_sar_active and not _manual_sar_victim_onboard:
 		btns.append({"id": "heli_fly_sar_target", "label": "Bay Tới SAR"})
 	else:
-		var man_lbl := "Hạ Cánh Gần Nhất" if _flight_mode == FlightMode.MANUAL_FLIGHT else "Tự Lái [M]"
+		var man_lbl := "Hạ Cánh Gần Nhất" if _flight_mode == FlightMode.MANUAL_FLIGHT else "Tự Lái [F]"
 		btns.append({"id": "heli_manual_fly", "label": man_lbl})
 	btns.append({"id": "skip_flight", "label": "Bỏ qua nhanh"})
 	btns.append({"id": "cam", "label": "Góc nhìn"})
@@ -586,12 +606,15 @@ func trigger_action(action_id: String) -> void:
 # ==============================================================================
 # FLIGHT MODE ORCHESTRATION (4-PAD NETWORK: TRUONG SA / DK1 / OIL RIG / CSB 8005)
 # ==============================================================================
-func _find_mobile_helideck_node() -> Node3D:
+func _find_mobile_helideck_node(force_scan: bool = false) -> Node3D:
 	if _mobile_deck_node != null and is_instance_valid(_mobile_deck_node) and _mobile_deck_node.has_method("get_helideck_world_pose"):
 		return _mobile_deck_node
 	_mobile_deck_node = null
 	if not is_inside_tree():
 		return null
+	if not force_scan and _mobile_deck_scan_t < 1.0:
+		return null
+	_mobile_deck_scan_t = 0.0
 	var tree := get_tree()
 	if tree == null:
 		return null
@@ -608,17 +631,26 @@ func _find_mobile_helideck_node() -> Node3D:
 	return _mobile_deck_node
 
 
-func _query_mobile_helideck_pose() -> Dictionary:
-	var node := _find_mobile_helideck_node()
+func _query_mobile_helideck_pose(force_refresh: bool = false) -> Dictionary:
+	var p_frame := Engine.get_process_frames()
+	var phy_frame := Engine.get_physics_frames()
+	if not force_refresh and p_frame == _mobile_deck_pose_proc_frame and phy_frame == _mobile_deck_pose_phys_frame:
+		return _mobile_deck_pose_cache if _mobile_deck_pose_valid else _empty_pose_dict
+	_mobile_deck_pose_proc_frame = p_frame
+	_mobile_deck_pose_phys_frame = phy_frame
+	var node := _find_mobile_helideck_node(force_refresh)
 	if node == null:
-		return {}
+		_mobile_deck_pose_valid = false
+		return _empty_pose_dict
 	var pose_v: Variant = node.call("get_helideck_world_pose")
 	if not (pose_v is Dictionary):
-		return {}
+		_mobile_deck_pose_valid = false
+		return _empty_pose_dict
 	var pose := pose_v as Dictionary
 	var p_v: Variant = pose.get("pos", Vector3.ZERO)
 	if not (p_v is Vector3):
-		return {}
+		_mobile_deck_pose_valid = false
+		return _empty_pose_dict
 	_mobile_deck_last_pos = p_v as Vector3
 	_mobile_deck_last_yaw = float(pose.get("yaw", 0.0))
 	var v_v: Variant = pose.get("vel", Vector3.ZERO)
@@ -626,7 +658,12 @@ func _query_mobile_helideck_pose() -> Dictionary:
 	var lbl := str(pose.get("label", "Sân đáp CSB 8005"))
 	if not lbl.is_empty():
 		_mobile_deck_label = lbl
-	return pose
+	_mobile_deck_pose_cache["pos"] = _mobile_deck_last_pos
+	_mobile_deck_pose_cache["yaw"] = _mobile_deck_last_yaw
+	_mobile_deck_pose_cache["vel"] = _mobile_deck_last_vel
+	_mobile_deck_pose_cache["label"] = _mobile_deck_label
+	_mobile_deck_pose_valid = true
+	return _mobile_deck_pose_cache
 
 
 func _sample_wave_height(wx: float, wz: float) -> float:
@@ -920,7 +957,7 @@ func start_pad_transfer(dest_pad: PadLocation) -> void:
 	var from_airborne_manual := (_flight_mode == FlightMode.MANUAL_FLIGHT)
 	if not from_airborne_manual and (_flight_mode != FlightMode.PARKED or dest_pad == _current_pad):
 		return
-	if dest_pad == PadLocation.MOBILE_HELIDECK and _query_mobile_helideck_pose().is_empty():
+	if dest_pad == PadLocation.MOBILE_HELIDECK and _query_mobile_helideck_pose(true).is_empty():
 		flight_announcement.emit("Chưa phát hiện sân đáp di động CSB 8005 trên hải đồ!")
 		return
 	_manual_sar_hoist_lock = false
@@ -981,7 +1018,7 @@ func start_mobile_deck_transfer() -> bool:
 	if _current_pad == PadLocation.MOBILE_HELIDECK and _flight_mode == FlightMode.PARKED:
 		start_pad_transfer(PadLocation.TRUONG_SA)
 		return true
-	if _query_mobile_helideck_pose().is_empty():
+	if _query_mobile_helideck_pose(true).is_empty():
 		flight_announcement.emit("Chưa phát hiện sân đáp di động CSB 8005!")
 		return false
 	start_pad_transfer(PadLocation.MOBILE_HELIDECK)
@@ -1458,7 +1495,7 @@ func _tick_tour_island(dt: float) -> void:
 			_tick_hover_check_phase(dt, depart_yaw)
 		FlightPhase.CLIMB_OUT:
 			_rotor_rpm = 1.0
-			if _has_helipad_clearance and _helipad_clearance_purpose == "TAKEOFF" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
+			if _has_helipad_clearance and _helipad_clearance_purpose != "LANDING" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
 				_release_helipad_clearance()
 			var to_e := entry_pt - global_position
 			var e_xz := Vector2(to_e.x, to_e.z)
@@ -1477,7 +1514,7 @@ func _tick_tour_island(dt: float) -> void:
 				_phase_t = 0.0
 		FlightPhase.CRUISE_OR_TOUR:
 			_rotor_rpm = 1.0
-			if _has_helipad_clearance and _helipad_clearance_purpose == "TAKEOFF" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
+			if _has_helipad_clearance and _helipad_clearance_purpose != "LANDING" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
 				_release_helipad_clearance()
 			var mean_r := 0.5 * (_tour_rx + _tour_rz)
 			var omega_orbit := TOUR_SPEED_MPS / maxf(mean_r, 100.0)
@@ -1565,7 +1602,7 @@ func _tick_pad_transfer(dt: float) -> void:
 			_tick_hover_check_phase(dt, leg_yaw)
 		FlightPhase.CLIMB_OUT:
 			_rotor_rpm = 1.0
-			if _has_helipad_clearance and _helipad_clearance_purpose == "TAKEOFF" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
+			if _has_helipad_clearance and _helipad_clearance_purpose != "LANDING" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
 				_release_helipad_clearance()
 			var to_dst := Vector2(_flight_dest_pos.x - global_position.x, _flight_dest_pos.z - global_position.z)
 			var hdist := to_dst.length()
@@ -1582,7 +1619,7 @@ func _tick_pad_transfer(dt: float) -> void:
 				_phase_t = 0.0
 		FlightPhase.CRUISE_OR_TOUR:
 			_rotor_rpm = 1.0
-			if _has_helipad_clearance and _helipad_clearance_purpose == "TAKEOFF" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
+			if _has_helipad_clearance and _helipad_clearance_purpose != "LANDING" and (global_position.y - PAD_TRUONG_SA.y) > HELIPAD_CLEAR_ALT_M:
 				_release_helipad_clearance()
 			if _waiting_helipad_landing:
 				var omega_h := ISLAND_HOLD_SPEED_MPS / ISLAND_HOLD_RADIUS_M
@@ -1613,7 +1650,9 @@ func _tick_pad_transfer(dt: float) -> void:
 			var desired_land := _resolve_vn8618_safe_pad_pos(_flight_dest_pad, _flight_dest_pos)
 			var raw_to_dest := Vector2(_flight_dest_pos.x - global_position.x, _flight_dest_pos.z - global_position.z)
 			var raw_hdist := raw_to_dest.length()
-			if raw_hdist < 950.0:
+			if _flight_dest_pad == PadLocation.MOBILE_HELIDECK:
+				_smooth_land_target = desired_land
+			elif raw_hdist < 950.0:
 				_smooth_land_target = _smooth_land_target.move_toward(desired_land, 5.5 * dt)
 			else:
 				_smooth_land_target = _flight_dest_pos
