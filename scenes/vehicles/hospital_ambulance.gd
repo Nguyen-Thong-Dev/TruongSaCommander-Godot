@@ -62,7 +62,7 @@ const ADMITTING_DURATION_SEC: float = 5.0
 const SIREN_SAMPLE_RATE: int = 22050
 
 # Verified 100% paved asphalt/concrete outbound routes clearing ALL static + EC-225/VN-8618 compound colliders!
-# (Z=-258.8 keeps >= 4.8m clearance from Airfield South Fence AND completely clears EC-225/VN-8618 tail colliders!)
+# (Z=-256.8 centers inside the Jolt 0-hit corridor: >= 0.60m South of EC-225 tail (-258.47) & >= 1.54m North of South Fence (-254.19)!)
 const ROUTE_EC225_OUT: Array[Vector3] = [
 	Vector3(-124.0, 2.48, -160.8),
 	Vector3(-142.0, 2.48, -161.0),
@@ -81,8 +81,9 @@ const ROUTE_EC225_OUT: Array[Vector3] = [
 	Vector3( 114.5, 2.585, -281.0),
 	Vector3( 115.8, 2.585, -274.0),
 	Vector3( 115.8, 2.60, -261.0),
-	Vector3( 117.8, 2.60, -258.8), # Clears Airfield South Fence by >= 4.8m & EC-225 tail collider!
-	Vector3( 132.0, 2.64, -258.8), # EC-225 starboard rescue-door pickup stop
+	Vector3( 116.6, 2.60, -258.2), # Smooth corner entry clearing both EC-225 tail & South Fence
+	Vector3( 118.8, 2.60, -256.8),
+	Vector3( 132.0, 2.64, -256.8), # EC-225 starboard rescue-door pickup stop
 ]
 
 const ROUTE_VN8618_OUT: Array[Vector3] = [
@@ -103,9 +104,10 @@ const ROUTE_VN8618_OUT: Array[Vector3] = [
 	Vector3( 114.5, 2.585, -281.0),
 	Vector3( 115.8, 2.585, -274.0),
 	Vector3( 115.8, 2.60, -261.0),
-	Vector3( 117.8, 2.60, -258.8),
-	Vector3( 132.0, 2.64, -258.8),
-	Vector3( 143.5, 2.62, -258.8), # VN-8618 pickup stop (>= 4.8m clear of South Fence & VN-8618 tail!)
+	Vector3( 116.6, 2.60, -258.2),
+	Vector3( 118.8, 2.60, -256.8),
+	Vector3( 132.0, 2.64, -256.8),
+	Vector3( 143.5, 2.62, -256.8), # VN-8618 pickup stop (0-hit Jolt corridor between tail & South Fence!)
 ]
 
 # Pier 3 routes split cleanly into West lane (X=215.85) & East lane (X=220.15) clearing all centerline X=218 lamps/boxes & gangways!
@@ -590,9 +592,10 @@ func _build_return_sub_legs(pickup_kind: String) -> Array[Dictionary]:
 	if pickup_kind == "ec225_pad" or pickup_kind == "vn8618_pad":
 		var rev_pad: Array[Vector3] = []
 		if pickup_kind == "vn8618_pad":
-			rev_pad.append(Vector3(143.5, 2.62, -258.8))
-		rev_pad.append(Vector3(132.0, 2.64, -258.8))
-		rev_pad.append(Vector3(117.8, 2.60, -258.8))
+			rev_pad.append(Vector3(143.5, 2.62, -256.8))
+		rev_pad.append(Vector3(132.0, 2.64, -256.8))
+		rev_pad.append(Vector3(118.8, 2.60, -256.8))
+		rev_pad.append(Vector3(116.6, 2.60, -258.2))
 		rev_pad.append(Vector3(115.8, 2.60, -261.0))
 		rev_pad.append(Vector3(115.8, 2.585, -274.0))
 		rev_pad.append(Vector3(116.5, 2.585, -279.8))

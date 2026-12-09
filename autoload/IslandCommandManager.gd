@@ -53,7 +53,7 @@ const ASSIGNABLE_POSTS: Array[Dictionary] = [
 	{"id": "post_radar_ops", "label": "Trạm Radar", "pos": Vector3(-64.0, 2.52, -217.0)},
 	{"id": "post_aewc", "label": "Hầm AEW&C", "pos": Vector3(-20.0, 2.65, -361.0)},
 	{"id": "post_logistics", "label": "Kho Hậu Cần", "pos": Vector3(44.0, 2.52, -127.8)},
-	{"id": "post_clinic", "label": "Bệnh Xá Quân Y", "pos": Vector3(-134.8, 2.62, -168.0)},
+	{"id": "post_clinic", "label": "Bệnh Viện Quân Dân Y", "pos": Vector3(-134.8, 2.62, -168.0)},
 ]
 
 ## V8.2.0 Canonical Unit Filter Categories for Phòng Quân Lực (48 Military Personnel)
