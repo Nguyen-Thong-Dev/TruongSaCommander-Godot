@@ -919,7 +919,7 @@ func _render_ppi_console(
 			elif mode_index == 0:
 				_draw_text(img, "HQ-182", clampi(bx - 34, 6, PPI_SIZE - 44), clampi(by + 7, 24, PPI_SIZE - 26), scol)
 		else:
-			var is_csb := (uid == "csb8002")
+			var is_csb := (uid == "csb8002" or uid == "csb8005")
 			var is_571 := (uid == "hq571")
 			var n_col := Color(0.32, 0.88, 1.0, 1.0) if is_csb else (Color(0.96, 0.84, 0.34, 1.0) if is_571 else primary)
 			if mode_index == 1:
@@ -929,15 +929,15 @@ func _render_ppi_console(
 				if is_csb:
 					img.fill_rect(Rect2i(bx - 3, by - 3, 6, 6), n_col)
 					_draw_circle_outline(img, bx, by, 6, n_col, 0.72)
-					_draw_text(img, "CSB 8002", clampi(bx + 6, 6, PPI_SIZE - 54), clampi(by - 3, 24, PPI_SIZE - 26), n_col)
+					var csb_y := -10 if uid == "csb8005" else 2
+					_draw_text(img, short_nm, clampi(bx + 6, 6, PPI_SIZE - 54), clampi(by + csb_y, 24, PPI_SIZE - 26), n_col)
 				elif is_571:
 					_draw_disc(img, bx, by, 3, n_col)
 					_draw_text(img, "HQ-571", clampi(bx + 5, 6, PPI_SIZE - 44), clampi(by - 3, 24, PPI_SIZE - 26), n_col)
 				else:
 					_draw_disc(img, bx, by, 2, n_col)
-					if uid == "hq377" or (mode_index == 2 and uid == "hq375"):
-						var m_y := -8 if uid == "hq377" else 6
-						_draw_text(img, short_nm, clampi(bx + 5, 6, PPI_SIZE - 44), clampi(by + m_y, 24, PPI_SIZE - 26), n_col)
+					if mode_index == 2 and uid == "hq375":
+						_draw_text(img, short_nm, clampi(bx + 5, 6, PPI_SIZE - 44), clampi(by + 6, 24, PPI_SIZE - 26), n_col)
 
 	var t_cnt := c4isr_tracks.size()
 	for ti: int in range(t_cnt):

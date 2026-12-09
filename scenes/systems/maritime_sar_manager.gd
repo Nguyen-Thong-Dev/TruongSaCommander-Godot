@@ -180,7 +180,9 @@ class SarVictimCluster extends Node3D:
 	var _flare_flame_mi: MeshInstance3D = null
 	var _flare_smoke: GPUParticles3D = null
 	var _smoke_proc_mat: ParticleProcessMaterial = null
+	var _smoke_mat: StandardMaterial3D = null
 	var _flame_mat: StandardMaterial3D = null
+	static var _cached_soft_smoke_tex: Texture2D = null
 
 	func setup_cluster(v_count: int, ocean_phys: Node = null, game_state: Node = null) -> void:
 		_victim_count = clampi(v_count, 1, 2)
@@ -191,6 +193,12 @@ class SarVictimCluster extends Node3D:
 		_build_flare_smoke_dc4(ocean_phys, game_state)
 
 	func _exit_tree() -> void:
+		if _flare_smoke != null and is_instance_valid(_flare_smoke):
+			_flare_smoke.emitting = false
+			_flare_smoke.draw_pass_1 = null
+			_flare_smoke.process_material = null
+		if _smoke_mat != null:
+			_smoke_mat.albedo_texture = null
 		_victims_root = null
 		_victims_skel = null
 		_victims_mi = null
@@ -198,6 +206,7 @@ class SarVictimCluster extends Node3D:
 		_flare_flame_mi = null
 		_flare_smoke = null
 		_smoke_proc_mat = null
+		_smoke_mat = null
 		_flame_mat = null
 
 	func set_victims_rescued_hidden(hidden: bool) -> void:
@@ -267,7 +276,7 @@ class SarVictimCluster extends Node3D:
 			var fl := (0.92 + 0.24 * sin(_anim_t * 15.0) + 0.12 * cos(_anim_t * 23.0)) * (1.0 + night_f * 0.55)
 			_flare_flame_mi.scale = Vector3(fl, fl * 1.12, fl)
 
-		# Tilt orange smoke plume downwind at 2 Hz using live wind vector (0 allocations)
+		# Tilt orange smoke plume downwind & moderate night brightness at 2 Hz (0 allocations)
 		if not _victims_hidden and _smoke_proc_mat != null:
 			_wind_sync_accum += dt
 			if _wind_sync_accum >= 0.5:
@@ -276,6 +285,10 @@ class SarVictimCluster extends Node3D:
 				var wx_g := clampf(wv.x * 0.38, -11.0, 11.0)
 				var wz_g := clampf(wv.z * 0.38, -11.0, 11.0)
 				_smoke_proc_mat.gravity = Vector3(wx_g, 2.35, wz_g)
+				if _smoke_mat != null:
+					var nf := float(game_state.get("night_factor")) if (game_state != null and is_instance_valid(game_state)) else 0.0
+					var dim := lerpf(0.94, 0.52, clampf(nf, 0.0, 1.0))
+					_smoke_mat.albedo_color = Color(dim, dim * 0.94, dim * 0.88, 1.0)
 
 	static func _sample_wind_vector(ocean_phys: Node, game_state: Node) -> Vector3:
 		if ocean_phys != null and is_instance_valid(ocean_phys):
@@ -447,6 +460,29 @@ class SarVictimCluster extends Node3D:
 		_flare_flame_mi.visibility_range_end = 2600.0
 		add_child(_flare_flame_mi)
 
+	static func _get_or_create_soft_smoke_tex() -> Texture2D:
+		if _cached_soft_smoke_tex != null:
+			return _cached_soft_smoke_tex
+		const SPRAY_TEX_PATH := "res://assets/textures/ocean_spray_puff.png"
+		if ResourceLoader.exists(SPRAY_TEX_PATH):
+			var loaded := load(SPRAY_TEX_PATH) as Texture2D
+			if loaded != null:
+				_cached_soft_smoke_tex = loaded
+				return _cached_soft_smoke_tex
+		const SZ := 64
+		var img := Image.create(SZ, SZ, false, Image.FORMAT_RGBA8)
+		var half := float(SZ - 1) * 0.5
+		for y: int in range(SZ):
+			for x: int in range(SZ):
+				var dx := (float(x) - half) / half
+				var dy := (float(y) - half) / half
+				var r2 := dx * dx + dy * dy
+				var a := exp(-r2 * 3.4) * clampf(1.0 - r2, 0.0, 1.0)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(a, 0.0, 1.0)))
+		img.generate_mipmaps()
+		_cached_soft_smoke_tex = ImageTexture.create_from_image(img)
+		return _cached_soft_smoke_tex
+
 	func _build_flare_smoke_dc4(ocean_phys: Node = null, game_state: Node = null) -> void:
 		_smoke_proc_mat = ParticleProcessMaterial.new()
 		_smoke_proc_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
@@ -459,39 +495,45 @@ class SarVictimCluster extends Node3D:
 		_smoke_proc_mat.gravity = Vector3(clampf(init_wv.x * 0.38, -11.0, 11.0), 2.35, clampf(init_wv.z * 0.38, -11.0, 11.0))
 		_smoke_proc_mat.damping_min = 0.25
 		_smoke_proc_mat.damping_max = 0.55
-		_smoke_proc_mat.scale_min = 1.0
-		_smoke_proc_mat.scale_max = 1.45
+		_smoke_proc_mat.angle_min = -180.0
+		_smoke_proc_mat.angle_max = 180.0
+		_smoke_proc_mat.scale_min = 0.92
+		_smoke_proc_mat.scale_max = 1.32
 
 		var sc_curve := Curve.new()
-		sc_curve.add_point(Vector2(0.0, 0.52))
-		sc_curve.add_point(Vector2(0.28, 2.15))
-		sc_curve.add_point(Vector2(0.72, 4.10))
-		sc_curve.add_point(Vector2(1.0, 5.40))
+		sc_curve.add_point(Vector2(0.0, 0.48))
+		sc_curve.add_point(Vector2(0.28, 1.85))
+		sc_curve.add_point(Vector2(0.72, 3.45))
+		sc_curve.add_point(Vector2(1.0, 4.65))
 		var sc_tex := CurveTexture.new()
 		sc_tex.curve = sc_curve
 		_smoke_proc_mat.scale_curve = sc_tex
 
 		var grad := Gradient.new()
-		grad.set_color(0, Color(1.0, 0.36, 0.05, 0.88))
-		grad.add_point(0.35, Color(1.0, 0.46, 0.10, 0.78))
-		grad.add_point(0.75, Color(0.98, 0.54, 0.18, 0.42))
-		grad.set_color(grad.get_point_count() - 1, Color(0.95, 0.58, 0.26, 0.0))
+		grad.set_color(0, Color(0.95, 0.36, 0.07, 0.80))
+		grad.add_point(0.35, Color(0.92, 0.44, 0.13, 0.66))
+		grad.add_point(0.75, Color(0.86, 0.50, 0.20, 0.32))
+		grad.set_color(grad.get_point_count() - 1, Color(0.82, 0.52, 0.24, 0.0))
 		var grad_tex := GradientTexture1D.new()
 		grad_tex.gradient = grad
 		_smoke_proc_mat.color_ramp = grad_tex
 
-		var puff_mesh := SphereMesh.new()
-		puff_mesh.radius = 0.72
-		puff_mesh.height = 1.44
-		puff_mesh.radial_segments = 6
-		puff_mesh.rings = 4
+		var puff_mesh := QuadMesh.new()
+		puff_mesh.size = Vector2(2.4, 2.4)
 		var puff_mat := StandardMaterial3D.new()
+		puff_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		puff_mat.billboard_keep_scale = true
 		puff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		puff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		puff_mat.vertex_color_use_as_albedo = true
-		puff_mat.albedo_color = Color.WHITE
+		puff_mat.albedo_texture = _get_or_create_soft_smoke_tex()
+		var nf := float(game_state.get("night_factor")) if (game_state != null and is_instance_valid(game_state)) else 0.0
+		var dim := lerpf(0.94, 0.52, clampf(nf, 0.0, 1.0))
+		puff_mat.albedo_color = Color(dim, dim * 0.94, dim * 0.88, 1.0)
 		puff_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		puff_mat.render_priority = 2
 		puff_mesh.material = puff_mat
+		_smoke_mat = puff_mat
 
 		_flare_smoke = GPUParticles3D.new()
 		_flare_smoke.name = "FlareSmokeParticles"
@@ -731,8 +773,17 @@ func bind_ambulance(ambulance: Node) -> void:
 
 func reset_for_new_game() -> void:
 	_abort_dispatched_unit_if_any()
+	for unit_node: Node in [_ec225, _vn8618, _csb8002, _csb8005]:
+		if unit_node != null and is_instance_valid(unit_node):
+			if unit_node.has_method("is_busy_with_sar") and bool(unit_node.call("is_busy_with_sar")):
+				if unit_node.has_method("abort_maritime_sar"):
+					unit_node.call("abort_maritime_sar")
 	_clear_ec225_manual_target()
 	_destroy_victim_cluster()
+	if _game_state != null and is_instance_valid(_game_state):
+		if _game_state.get("gps_active") and str(_game_state.get("gps_label")).begins_with("SOS"):
+			if _game_state.has_method("clear_gps_pin"):
+				_game_state.call("clear_gps_pin")
 	_state = SarState.IDLE
 	_active_mission.clear()
 	_target_xz = Vector2.ZERO
@@ -754,6 +805,21 @@ func reset_for_new_game() -> void:
 	sar_state_changed.emit(get_sar_ui_snapshot())
 
 
+func get_save_state() -> Dictionary:
+	return {
+		"completed_count": _completed_count,
+		"mission_seq": _mission_seq,
+	}
+
+
+func restore_save_state(data: Dictionary) -> void:
+	if data.is_empty():
+		return
+	_completed_count = maxi(0, int(data.get("completed_count", 0)))
+	_mission_seq = maxi(0, int(data.get("mission_seq", 0)))
+	sar_state_changed.emit(get_sar_ui_snapshot())
+
+
 # ==============================================================================
 # COORDINATE GENERATION & EXCLUSION CHECK (OPEN OCEAN ONLY)
 # ==============================================================================
@@ -767,6 +833,9 @@ static func is_valid_sar_ocean_xz(xz: Vector2) -> bool:
 		return false
 	if xz.distance_to(FLAGSHIP_PIER_XZ) < FLAGSHIP_PIER_EXCLUSION_R_M:
 		return false
+	# 1b. Exclude North Harbor basin & Flagship HQ-179 Pier rectangle
+	if xz.x >= -20.0 and xz.x <= 520.0 and xz.y >= -130.0 and xz.y <= 240.0:
+		return false
 	# 2. All 6 Satellite Islands >= 280m
 	for i: int in range(SATELLITE_ISLANDS_XZ.size()):
 		if xz.distance_to(SATELLITE_ISLANDS_XZ[i]) < SATELLITE_EXCLUSION_R_M:
@@ -779,12 +848,23 @@ static func is_valid_sar_ocean_xz(xz: Vector2) -> bool:
 
 
 func sample_open_ocean_sar_xz() -> Vector2:
+	var has_ocean := (_ocean_phys != null and is_instance_valid(_ocean_phys))
 	for _attempt: int in range(SAMPLE_MAX_ATTEMPTS):
 		var theta := _rng.randf_range(0.0, TAU)
 		var radius := _rng.randf_range(SAMPLE_MIN_R_M, SAMPLE_MAX_R_M)
 		var cand := Vector2(cos(theta) * radius, sin(theta) * radius)
-		if is_valid_sar_ocean_xz(cand):
-			return cand
+		if not is_valid_sar_ocean_xz(cand):
+			continue
+		if has_ocean:
+			if _ocean_phys.has_method("sample_seabed_depth") and float(_ocean_phys.call("sample_seabed_depth", cand.x, cand.y)) < 14.0:
+				continue
+			if _ocean_phys.has_method("get_normalized_island_t") and float(_ocean_phys.call("get_normalized_island_t", cand.x, cand.y)) < 1.50:
+				continue
+			if _ocean_phys.has_method("clamp_marine_destination"):
+				var clamped := _ocean_phys.call("clamp_marine_destination", cand, false, false) as Vector2
+				if clamped.distance_to(cand) > 5.0:
+					continue
+		return cand
 	var fb_idx := _rng.randi_range(0, FALLBACK_OPEN_OCEAN_POINTS.size() - 1)
 	return FALLBACK_OPEN_OCEAN_POINTS[fb_idx]
 
@@ -952,10 +1032,14 @@ func dispatch_asset(asset_id: String) -> bool:
 			return false
 
 	if not ok:
+		if norm == "ec225":
+			_register_ec225_manual_target()
 		var fail_msg := "[CỨU HỘ SAR] %s hiện đang bận hoặc do Thủ trưởng tự lái, hãy chọn đơn vị khác!" % unit_label
 		sar_announced.emit(fail_msg)
 		return false
 
+	# Clear EC-225 manual SAR target in ALL AI dispatch branches (P1-10)
+	_clear_ec225_manual_target()
 	_dispatched_unit_id = norm
 	_dispatched_unit_label = unit_label
 	_active_mission["rescue_unit_id"] = norm
@@ -1262,11 +1346,13 @@ func _on_victim_picked_up_at_sea() -> void:
 	if _state == SarState.IDLE or _victims_picked_up:
 		return
 	_victims_picked_up = true
+	if _manual_rescue_unit_id != "ec225":
+		_clear_ec225_manual_target()
 	if _victim_cluster != null and is_instance_valid(_victim_cluster):
 		_victim_cluster.set_victims_rescued_hidden(true)
-	if _state == SarState.WAITING_DISPATCH or _state == SarState.EN_ROUTE or _state == SarState.RESCUING:
-		_state = SarState.RETURNING
-		_stage_detail_vi = "%s đã vớt an toàn ngư dân, đang khẩn trương đưa về Đảo Trường Sa!" % (
+	if _state == SarState.WAITING_DISPATCH or _state == SarState.EN_ROUTE:
+		_state = SarState.RESCUING
+		_stage_detail_vi = "%s đã tiếp cận nạn nhân, đang kéo cáp / đưa lên tàu an toàn!" % (
 			_dispatched_unit_label if not _dispatched_unit_label.is_empty() else "Lực lượng SAR"
 		)
 	_sync_map_marker_cache()
@@ -1312,12 +1398,12 @@ func _on_unit_sar_state_changed(unit_id: String, stage: String, detail: String) 
 		"spool_up", "takeoff", "outbound", "transit", "aligning":
 			if _state < SarState.EN_ROUTE:
 				_state = SarState.EN_ROUTE
-		"hoisting", "rhib_launch", "securing":
+		"hoisting", "rhib_launch", "securing", "victim_picked_up":
 			if _state < SarState.RESCUING:
 				_state = SarState.RESCUING
-			if stage == "securing":
+			if stage == "securing" or stage == "victim_picked_up":
 				_on_victim_picked_up_at_sea()
-		"victim_picked_up", "victim_onboard", "returning", "returning_port":
+		"victim_onboard", "returning", "returning_port":
 			_on_victim_picked_up_at_sea()
 			if _state < SarState.RETURNING:
 				_state = SarState.RETURNING
@@ -1383,6 +1469,10 @@ func _poll_manual_surface_rescue() -> void:
 			_active_mission["rescue_unit_label"] = pickup_lbl
 			_clear_ec225_manual_target()
 			_on_victim_picked_up_at_sea()
+			_state = SarState.RETURNING
+			_stage_detail_vi = "%s đã vớt an toàn ngư dân, đang khẩn trương đưa về Cầu cảng 3!" % pickup_lbl
+			_sync_map_marker_cache()
+			sar_state_changed.emit(get_sar_ui_snapshot())
 			var pier_name := "Cầu cảng 3 Đông" if pickup_unit == "csb8002" else "Cầu cảng 3 Tây"
 			sar_announced.emit("[CỨU HỘ SAR] %s đã vớt an toàn %s! Đưa tàu về %s để bàn giao Xe Cấp Cứu 115." % [
 				pickup_lbl,
@@ -1754,8 +1844,15 @@ func _check_vn8618_ready() -> Dictionary:
 	if _vn8618.has_method("is_busy_with_sar") and bool(_vn8618.call("is_busy_with_sar")):
 		return {"ready": false, "reason": "Đang bay SAR"}
 	var ph := str(_vn8618.call("get_phase")) if _vn8618.has_method("get_phase") else "parked_island"
-	var held_spool := (ph == "spool_up" and bool(_vn8618.get("_waiting_helipad_takeoff")))
-	if ph != "parked_island" and not held_spool:
+	if ph == "spool_up":
+		var agl := 0.0
+		if _vn8618.has_method("_get_current_agl"):
+			agl = float(_vn8618.call("_get_current_agl"))
+		elif _vn8618 is Node3D:
+			agl = maxf(0.0, (_vn8618 as Node3D).global_position.y - 2.62)
+		if agl <= 1.2:
+			return {"ready": true, "reason": "Sẵn sàng (ưu tiên SAR)"}
+	if ph != "parked_island":
 		return {"ready": false, "reason": "Đang bay tiếp tế"}
 	return {"ready": true, "reason": "Sẵn sàng cất cánh"}
 

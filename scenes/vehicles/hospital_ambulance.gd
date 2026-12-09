@@ -42,7 +42,7 @@ const WHEEL_RADIUS_M: float = 0.36
 const DOOR_HINGE_X: float = 0.98
 const DOOR_HINGE_Y: float = 1.24
 const DOOR_HINGE_Z: float = 2.66
-const DOOR_OPEN_MAX_RAD: float = 2.0943951 # deg_to_rad(120.0)
+const DOOR_OPEN_MAX_RAD: float = 1.8849556 # deg_to_rad(108.0) — wide 108 deg opening clearing stretcher & medics!
 
 const PRIORITY_CRUISE_SPEED_MPS: float = 9.5 # ~34.2 km/h emergency response speed
 const REVERSE_CRUISE_SPEED_MPS: float = 3.8  # ~13.7 km/h smooth reversing speed
@@ -62,7 +62,7 @@ const ADMITTING_DURATION_SEC: float = 5.0
 const SIREN_SAMPLE_RATE: int = 22050
 
 # Verified 100% paved asphalt/concrete outbound routes clearing ALL static + EC-225/VN-8618 compound colliders!
-# (EC-225 @ (128,-266) yaw=-PI/4 tail/stabilizer extends SW to X>=120.46, Z<=-258.47; SE Fence B @ Z=-253.60 -> Z=-256.4 clears BOTH!)
+# (Z=-258.8 keeps >= 4.8m clearance from Airfield South Fence AND completely clears EC-225/VN-8618 tail colliders!)
 const ROUTE_EC225_OUT: Array[Vector3] = [
 	Vector3(-124.0, 2.48, -160.8),
 	Vector3(-142.0, 2.48, -161.0),
@@ -81,8 +81,8 @@ const ROUTE_EC225_OUT: Array[Vector3] = [
 	Vector3( 114.5, 2.585, -281.0),
 	Vector3( 115.8, 2.585, -274.0),
 	Vector3( 115.8, 2.60, -261.0),
-	Vector3( 118.2, 2.60, -256.4), # Clears EC-225 tail fin & stabilizer by >= 1.0m & SE Fence by >= 1.7m!
-	Vector3( 132.0, 2.64, -256.4), # EC-225 starboard rescue-door pickup stop
+	Vector3( 117.8, 2.60, -258.8), # Clears Airfield South Fence by >= 4.8m & EC-225 tail collider!
+	Vector3( 132.0, 2.64, -258.8), # EC-225 starboard rescue-door pickup stop
 ]
 
 const ROUTE_VN8618_OUT: Array[Vector3] = [
@@ -103,9 +103,9 @@ const ROUTE_VN8618_OUT: Array[Vector3] = [
 	Vector3( 114.5, 2.585, -281.0),
 	Vector3( 115.8, 2.585, -274.0),
 	Vector3( 115.8, 2.60, -261.0),
-	Vector3( 118.2, 2.60, -256.4),
-	Vector3( 132.0, 2.64, -256.4),
-	Vector3( 144.0, 2.62, -256.4), # VN-8618 pickup stop (> 4.4m clear of VN-8618 tail/stabilizer & SE Fence!)
+	Vector3( 117.8, 2.60, -258.8),
+	Vector3( 132.0, 2.64, -258.8),
+	Vector3( 143.5, 2.62, -258.8), # VN-8618 pickup stop (>= 4.8m clear of South Fence & VN-8618 tail!)
 ]
 
 # Pier 3 routes split cleanly into West lane (X=215.85) & East lane (X=220.15) clearing all centerline X=218 lamps/boxes & gangways!
@@ -146,11 +146,11 @@ const ROUTE_PIER3_CSB8002_OUT: Array[Vector3] = [
 ]
 
 # Smooth obstacle-free stretcher admission waypoints in ambulance local space at IDLE_POS/IDLE_YAW (+Z=East, +X=North):
-# Exits straight past open 120-deg RearDoorR (+1.46, +3.49) to W1 (0, 4.10) -> rounds cleanly outside door & NE column
-# at W2 (+1.75, +3.85) -> rolls straight West along Z_world=-162.55 to W3 (+1.75, -0.55), strictly North of handrail (-162.01)!
-const ADMIT_STRETCHER_W0 := Vector3(0.00, 0.0,  0.85) # world (-123.15, 2.48, -160.80) inside rear bay
-const ADMIT_STRETCHER_W1 := Vector3(0.00, 0.0,  4.10) # world (-119.90, 2.48, -160.80) clear behind 120-deg rear doors
-const ADMIT_STRETCHER_W2 := Vector3(1.75, 0.0,  3.85) # world (-120.15, 2.48, -162.55) clears RearDoorR & NE column
+# Exits straight past open 108-deg RearDoorR (+1.28, +3.57) to W1 (0, 4.25) -> rounds cleanly outside door & NE column
+# at W2 (+1.75, +3.88) -> rolls straight West along Z_world=-162.55 to W3 (+1.75, -0.55), strictly North of handrail (-162.01)!
+const ADMIT_STRETCHER_W0 := Vector3(0.00, 0.0,  0.85) # world (-123.15, 2.48, -160.80) inside rear bay (Y lifted to 0.58m!)
+const ADMIT_STRETCHER_W1 := Vector3(0.00, 0.0,  4.25) # world (-119.75, 2.48, -160.80) clear behind 108-deg rear doors
+const ADMIT_STRETCHER_W2 := Vector3(1.75, 0.0,  3.88) # world (-120.12, 2.48, -162.55) clears RearDoorR (+1.28) & NE column
 const ADMIT_STRETCHER_W3 := Vector3(1.75, 0.0, -0.55) # world (-124.55, 2.48, -162.55) South Emergency Door landing
 
 # Static wheel local anchor offsets (FL, FR, RL, RR)
@@ -171,6 +171,9 @@ const PARAM_WALK_PHASE: StringName = &"u_walk_phase"
 const PARAM_WALK_AMP: StringName = &"u_walk_amp"
 const PARAM_CREW_VIS: StringName = &"u_crew_vis"
 const PARAM_HAS_PATIENT: StringName = &"u_has_patient"
+const PARAM_STRETCHER_Y: StringName = &"u_stretcher_y"
+const PARAM_MEDIC1_OFS: StringName = &"u_medic1_ofs"
+const PARAM_MEDIC2_OFS: StringName = &"u_medic2_ofs"
 
 var _is_headless: bool = false
 var _game_state: Node = null
@@ -240,6 +243,7 @@ var _stretcher_mi: MeshInstance3D = null
 var _stretcher_mat: ShaderMaterial = null
 var _crew_vis_flag: bool = false
 var _walk_phase: float = 0.0
+var _stretcher_yaw: float = 0.0
 var _nav_obstacle: NavigationObstacle3D = null
 var _siren_audio: AudioStreamPlayer3D = null
 var _siren_wav: AudioStreamWAV = null
@@ -284,9 +288,11 @@ func _exit_tree() -> void:
 		_chassis_mi.mesh = null
 		_chassis_mi.material_override = null
 	if _wheels_mm != null and is_instance_valid(_wheels_mm):
-		if _wheels_mm.multimesh != null:
-			_wheels_mm.multimesh.mesh = null
+		var mm := _wheels_mm.multimesh
 		_wheels_mm.multimesh = null
+		if mm != null:
+			mm.instance_count = 0
+			mm.mesh = null
 	if _lights_mi != null and is_instance_valid(_lights_mi):
 		_lights_mi.mesh = null
 		_lights_mi.material_override = null
@@ -370,6 +376,47 @@ func dispatch_pickup(pickup_kind: String, pickup_label: String, victim_info: Dic
 
 func is_busy() -> bool:
 	return _state != AmbState.IDLE
+
+
+func reset_for_new_game() -> void:
+	_state = AmbState.IDLE
+	_state_t = 0.0
+	_pickup_kind = ""
+	_pickup_label = ""
+	_victim_info.clear()
+	_patient_onboard = false
+	_sub_legs.clear()
+	_sub_leg_idx = 0
+	_route_pts = PackedVector3Array()
+	_route_cum = PackedFloat32Array()
+	_route_len = 0.0
+	_route_dist = 0.0
+	_leg_reverse = false
+	_cur_speed_mps = 0.0
+	_cur_yaw = IDLE_YAW
+	_prev_yaw = IDLE_YAW
+	_steer_angle = 0.0
+	_pitch_angle = 0.0
+	_is_braking = false
+	_is_reversing = false
+	_emergency_lights_active = false
+	_yielding = false
+	_yield_watchdog_t = 0.0
+	_watchdog_bypass_t = 0.0
+	_horn_cd = 0.0
+	_stretcher_yaw = 0.0
+	global_position = IDLE_POS
+	rotation = Vector3(0.0, _cur_yaw, 0.0)
+	if _body_pivot != null:
+		_body_pivot.rotation.x = 0.0
+		_body_pivot.position.y = 0.0
+	if _nav_obstacle != null:
+		_nav_obstacle.velocity = Vector3.ZERO
+	_apply_door_angle(0.0, true)
+	_set_handoff_visible(false, false, false)
+	_update_wheels_multimesh()
+	_sync_siren_audio(false)
+	_update_lights_and_beams(true)
 
 
 func get_state_label_vi() -> String:
@@ -543,9 +590,9 @@ func _build_return_sub_legs(pickup_kind: String) -> Array[Dictionary]:
 	if pickup_kind == "ec225_pad" or pickup_kind == "vn8618_pad":
 		var rev_pad: Array[Vector3] = []
 		if pickup_kind == "vn8618_pad":
-			rev_pad.append(Vector3(144.0, 2.62, -256.4))
-		rev_pad.append(Vector3(132.0, 2.64, -256.4))
-		rev_pad.append(Vector3(118.2, 2.60, -256.4))
+			rev_pad.append(Vector3(143.5, 2.62, -258.8))
+		rev_pad.append(Vector3(132.0, 2.64, -258.8))
+		rev_pad.append(Vector3(117.8, 2.60, -258.8))
 		rev_pad.append(Vector3(115.8, 2.60, -261.0))
 		rev_pad.append(Vector3(115.8, 2.585, -274.0))
 		rev_pad.append(Vector3(116.5, 2.585, -279.8))
@@ -860,11 +907,12 @@ func _begin_loading_patient() -> void:
 	_cur_speed_mps = 0.0
 	_steer_angle = 0.0
 	_is_reversing = false
+	_stretcher_yaw = 0.0
 	_update_wheels_multimesh()
 	if _body_pivot != null:
 		_body_pivot.rotation.x = 0.0
 		_body_pivot.position.y = 0.0
-	_set_handoff_visible(true, true, false)
+	_set_handoff_visible(true, false, false)
 	var msg := "Xe Cấp Cứu 115 đã tới %s. Hai quân y đang đẩy băng ca tiếp nhận nạn nhân!" % _pickup_label
 	ambulance_status_changed.emit("loading_patient", msg)
 
@@ -885,24 +933,25 @@ func _step_loading_patient(dt: float) -> void:
 	var show_crew := true
 	if t < 0.75:
 		s_z = 0.85
-		show_crew = (t > 0.35)
+		show_crew = (t > 0.62)
 	elif t < 2.20:
 		var u := clampf((t - 0.75) / 1.45, 0.0, 1.0)
-		s_z = lerpf(0.85, 4.35, u * u * (3.0 - 2.0 * u))
+		s_z = lerpf(0.85, 4.60, u * u * (3.0 - 2.0 * u))
 		walking = true
 	elif t < 3.45:
-		s_z = 4.35
+		s_z = 4.60
 		if t >= 2.80 and not _patient_onboard:
 			_patient_onboard = true
 	elif t < 5.15:
 		var u := clampf((t - 3.45) / 1.70, 0.0, 1.0)
-		s_z = lerpf(4.35, 0.85, u * u * (3.0 - 2.0 * u))
+		s_z = lerpf(4.60, 0.85, u * u * (3.0 - 2.0 * u))
 		walking = true
 	else:
 		s_z = 0.85
 		show_crew = false
 
-	_update_stretcher_and_crew_pose(Vector3(0.0, 0.0, s_z), 0.0, show_crew, _patient_onboard, walking, dt)
+	_stretcher_yaw = lerp_angle(_stretcher_yaw, 0.0, clampf(dt * 9.0, 0.0, 1.0))
+	_update_stretcher_and_crew_pose(Vector3(0.0, 0.0, s_z), _stretcher_yaw, show_crew, _patient_onboard, walking, dt)
 
 	if t >= LOADING_DURATION_SEC:
 		_apply_door_angle(0.0, true)
@@ -924,11 +973,12 @@ func _begin_admitting_patient() -> void:
 	_cur_speed_mps = 0.0
 	_steer_angle = 0.0
 	_is_reversing = false
+	_stretcher_yaw = 0.0
 	_update_wheels_multimesh()
 	if _body_pivot != null:
 		_body_pivot.rotation.x = 0.0
 		_body_pivot.position.y = 0.0
-	_set_handoff_visible(true, true, true)
+	_set_handoff_visible(true, false, true)
 	var msg := "Xe Cấp Cứu 115 đã lùi chuẩn vào Mái che Cấp Cứu! Quân y đang đưa nạn nhân vào Bệnh Viện."
 	ambulance_status_changed.emit("admitting_patient", msg)
 
@@ -974,7 +1024,7 @@ func _step_admitting_patient(dt: float) -> void:
 	var show_crew := true
 	if t < 0.65:
 		path_u = 0.0
-		show_crew = (t > 0.30)
+		show_crew = (t > 0.54)
 	elif t < 2.85:
 		var u := clampf((t - 0.65) / 2.20, 0.0, 1.0)
 		path_u = u * u * (3.0 - 2.0 * u)
@@ -993,7 +1043,9 @@ func _step_admitting_patient(dt: float) -> void:
 		show_crew = false
 
 	var sample := _sample_admit_stretcher_path(path_u)
-	_update_stretcher_and_crew_pose(sample["pos"] as Vector3, float(sample["yaw"]), show_crew, _patient_onboard, walking, dt)
+	var target_yaw := float(sample["yaw"])
+	_stretcher_yaw = lerp_angle(_stretcher_yaw, target_yaw, clampf(dt * 9.0, 0.0, 1.0))
+	_update_stretcher_and_crew_pose(sample["pos"] as Vector3, _stretcher_yaw, show_crew, _patient_onboard, walking, dt)
 
 	if t >= ADMITTING_DURATION_SEC:
 		var admitted_info := _victim_info.duplicate(true)
@@ -1667,6 +1719,9 @@ uniform float u_walk_phase = 0.0;
 uniform float u_walk_amp = 0.0;
 uniform float u_crew_vis = 0.0;
 uniform float u_has_patient = 0.0;
+uniform float u_stretcher_y = 0.0;
+uniform vec3 u_medic1_ofs = vec3(0.0);
+uniform vec3 u_medic2_ofs = vec3(0.0);
 
 void vertex() {
 	float part = UV2.x;
@@ -1675,27 +1730,35 @@ void vertex() {
 		// Covered victim on stretcher (collapsed cleanly when empty!)
 		if (u_has_patient < 0.5) {
 			VERTEX = vec3(0.0, 0.78, 0.0);
+		} else {
+			VERTEX.y += u_stretcher_y;
 		}
 	} else if (part > 0.5) {
 		// Two articulated military paramedics (collapsed cleanly when doors shut!)
 		if (u_crew_vis < 0.5) {
 			VERTEX = vec3(0.0, 0.78, 0.0);
-		} else if (part < 2.5) {
-			// Walking leg swing around hip pivot (Y = 0.84m, Z = piv_z)
-			float leg_sign = (part < 1.5) ? 1.0 : -1.0;
-			float ang = leg_sign * sin(u_walk_phase) * u_walk_amp * 0.44;
-			float ca = cos(ang);
-			float sa = sin(ang);
-			vec3 piv = vec3(VERTEX.x, 0.84, piv_z);
-			vec3 d = VERTEX - piv;
-			VERTEX = vec3(VERTEX.x, d.y * ca - d.z * sa + 0.84, d.y * sa + d.z * ca + piv_z);
-			vec3 n = NORMAL;
-			NORMAL = normalize(vec3(n.x, n.y * ca - n.z * sa, n.y * sa + n.z * ca));
 		} else {
-			// Torso, head, caps & stretcher-gripping arms: natural walking bounce!
-			float bob = abs(sin(u_walk_phase)) * 0.024 * u_walk_amp;
-			VERTEX.y += bob;
+			if (part < 2.5) {
+				// Walking leg swing around hip pivot (Y = 0.84m, Z = piv_z)
+				float leg_sign = (part < 1.5) ? 1.0 : -1.0;
+				float ang = leg_sign * sin(u_walk_phase) * u_walk_amp * 0.44;
+				float ca = cos(ang);
+				float sa = sin(ang);
+				vec3 piv = vec3(VERTEX.x, 0.84, piv_z);
+				vec3 d = VERTEX - piv;
+				VERTEX = vec3(VERTEX.x, d.y * ca - d.z * sa + 0.84, d.y * sa + d.z * ca + piv_z);
+				vec3 n = NORMAL;
+				NORMAL = normalize(vec3(n.x, n.y * ca - n.z * sa, n.y * sa + n.z * ca));
+			} else {
+				// Torso, head, caps & stretcher-gripping arms: natural walking bounce!
+				float bob = abs(sin(u_walk_phase)) * 0.024 * u_walk_amp;
+				VERTEX.y += bob;
+			}
+			VERTEX += (piv_z > 0.0) ? u_medic1_ofs : u_medic2_ofs;
 		}
+	} else {
+		// Wheeled stainless stretcher lifted smoothly to cabin floor Y=0.58m inside bay!
+		VERTEX.y += u_stretcher_y;
 	}
 }
 
@@ -1712,6 +1775,9 @@ void fragment() {
 	_stretcher_mat.set_shader_parameter(PARAM_WALK_AMP, 0.0)
 	_stretcher_mat.set_shader_parameter(PARAM_CREW_VIS, 0.0)
 	_stretcher_mat.set_shader_parameter(PARAM_HAS_PATIENT, 0.0)
+	_stretcher_mat.set_shader_parameter(PARAM_STRETCHER_Y, 0.0)
+	_stretcher_mat.set_shader_parameter(PARAM_MEDIC1_OFS, Vector3.ZERO)
+	_stretcher_mat.set_shader_parameter(PARAM_MEDIC2_OFS, Vector3.ZERO)
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1775,7 +1841,7 @@ void fragment() {
 	_stretcher_mi.mesh = mesh
 	_stretcher_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_stretcher_mi.visibility_range_end = 110.0
-	_stretcher_mi.extra_cull_margin = 1.2
+	_stretcher_mi.extra_cull_margin = 4.5
 	_stretcher_pivot.add_child(_stretcher_mi)
 
 
@@ -1924,11 +1990,47 @@ func _update_stretcher_and_crew_pose(s_pos: Vector3, s_yaw: float, show_crew: bo
 	if walking:
 		_walk_phase = wrapf(_walk_phase + dt * 7.8, 0.0, TAU)
 	_crew_vis_flag = show_crew
+
+	# Smoothly elevate stretcher + patient to cabin floor Y = 0.58m inside rear bay (s_z <= 2.20),
+	# ramping down to road level Y = 0.0 across rear bumper threshold s_z in [2.20 .. 3.15].
+	var stretcher_y := 0.0
+	if absf(s_pos.x) < 0.95 and s_pos.z < 3.15:
+		var u_ramp := clampf((3.15 - s_pos.z) / (3.15 - 2.20), 0.0, 1.0)
+		stretcher_y = 0.58 * (u_ramp * u_ramp * (3.0 - 2.0 * u_ramp))
+
+	# Keep BOTH paramedics on ground (Y=0.0) and strictly outside rear bumper & door sweep (Z >= 3.30..3.35),
+	# with Paramedic 2 (nurse, local -1.18) smoothly stepping aside (-0.58, 3.35) while sliding stretcher into cabin!
+	var rot_b := Basis(Vector3.UP, s_yaw)
+	var inv_b := Basis(Vector3.UP, -s_yaw)
+	var medic1_ofs := Vector3.ZERO
+	var p1_amb := s_pos + rot_b * Vector3(0.0, 0.0, 1.18)
+	if absf(p1_amb.x) < 1.12 and p1_amb.z < 3.30:
+		var p1_safe := Vector3(p1_amb.x, 0.0, 3.30)
+		medic1_ofs = inv_b * (p1_safe - p1_amb)
+
+	var medic2_ofs := Vector3.ZERO
+	var p2_amb := s_pos + rot_b * Vector3(0.0, 0.0, -1.18)
+	if absf(p2_amb.x) < 1.05 and p2_amb.z < 3.50:
+		var ux := clampf((1.05 - absf(p2_amb.x)) / 0.35, 0.0, 1.0)
+		var uz := clampf((3.50 - p2_amb.z) / 0.30, 0.0, 1.0)
+		var bx := ux * ux * (3.0 - 2.0 * ux)
+		var bz := uz * uz * (3.0 - 2.0 * uz)
+		var blend := bx * bz
+		var p2_safe := Vector3(
+			lerpf(p2_amb.x, -0.58, blend),
+			0.0,
+			lerpf(p2_amb.z, maxf(p2_amb.z, 3.35), blend)
+		)
+		medic2_ofs = inv_b * (p2_safe - p2_amb)
+
 	if _stretcher_mat != null:
 		_stretcher_mat.set_shader_parameter(PARAM_CREW_VIS, 1.0 if show_crew else 0.0)
 		_stretcher_mat.set_shader_parameter(PARAM_HAS_PATIENT, 1.0 if with_patient else 0.0)
 		_stretcher_mat.set_shader_parameter(PARAM_WALK_PHASE, _walk_phase)
 		_stretcher_mat.set_shader_parameter(PARAM_WALK_AMP, 1.0 if walking else 0.0)
+		_stretcher_mat.set_shader_parameter(PARAM_STRETCHER_Y, stretcher_y)
+		_stretcher_mat.set_shader_parameter(PARAM_MEDIC1_OFS, medic1_ofs)
+		_stretcher_mat.set_shader_parameter(PARAM_MEDIC2_OFS, medic2_ofs)
 
 
 func _update_lights_and_beams(force: bool) -> void:

@@ -180,6 +180,7 @@ var _sar_patient_active: bool = false
 var _sar_patient_info: Dictionary = {}
 var _sar_patient_visited_local: bool = false
 var _sar_patient_last_key: String = ""
+var _sar_patient_last_rem_sec: float = -1.0
 var _sar_patient_poll_accum: float = 0.0
 var _sar_patient_pose_accum: float = 0.0
 
@@ -227,6 +228,7 @@ func _exit_tree() -> void:
 	_sar_patient_info.clear()
 	_sar_patient_visited_local = false
 	_sar_patient_last_key = ""
+	_sar_patient_last_rem_sec = -1.0
 	_game_state = null
 	_atc_ref = null
 	_c295_ref = null
@@ -532,7 +534,8 @@ func _build_sar_patient_bed1(m_blanket: Material, m_glass: Material) -> void:
 
 	var holder := Node3D.new()
 	holder.name = "RescuedFishermanHolder"
-	holder.position = Vector3(6.05, 0.60, -4.15)
+	# Shifted +0.18m East toward pillow (6.23 vs 6.05) so feet stay >= 0.14m inside Bed 1 footboard (X=5.17)!
+	holder.position = Vector3(6.23, 0.60, -4.15)
 	holder.rotation.y = PI * 0.5 # Head resting cleanly on East pillow (6.87, 0.655, -4.15), legs extending West
 	_sar_patient_root.add_child(holder)
 
@@ -543,22 +546,40 @@ func _build_sar_patient_bed1(m_blanket: Material, m_glass: Material) -> void:
 			"skin_tone": "male_tanned",
 			"shirt": Color(0.26, 0.48, 0.68),
 			"trousers": Color(0.18, 0.24, 0.30),
-			"shoes": Color(0.16, 0.16, 0.18),
+			"shoes": Color(0.84, 0.88, 0.90),
 			"hat": "none",
 		})
 		var bm := _sar_patient_rig.get("body_mesh") as MeshInstance3D
 		if bm != null:
 			bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Collapse protruding shoe tips cleanly into ankles under the medical blanket (0mm poke-through, 0 discard!)
+		var skel := _sar_patient_rig.get("skeleton") as Skeleton3D
+		var bone_ids: PackedInt32Array = _sar_patient_rig.get("bone_ids", PackedInt32Array())
+		if skel != null and bone_ids.size() > HumanoidRigHelper.BoneSlot.TOE_R:
+			for slot_id: int in [
+				HumanoidRigHelper.BoneSlot.FOOT_L,
+				HumanoidRigHelper.BoneSlot.FOOT_R,
+			]:
+				var bid := bone_ids[slot_id]
+				if bid >= 0:
+					skel.set_bone_pose_scale(bid, Vector3(0.18, 0.18, 0.18))
+			for slot_id: int in [
+				HumanoidRigHelper.BoneSlot.TOE_L,
+				HumanoidRigHelper.BoneSlot.TOE_R,
+			]:
+				var bid := bone_ids[slot_id]
+				if bid >= 0:
+					skel.set_bone_pose_scale(bid, Vector3(0.01, 0.01, 0.01))
 		HumanoidRigHelper.apply_pose(_sar_patient_rig, "sleep_lie", 0.0, 0.0, 0.0, 0.0, 1.0)
 
-	# Draped teal-blue medical recovery blanket tucked gently over torso & legs
+	# Draped teal-blue medical recovery blanket (+0.04m raised top, snug chest-to-ankle coverage -> 0mm belt/knee/shoe clip!)
 	var blank_mesh := BoxMesh.new()
-	blank_mesh.size = Vector3(1.16, 0.17, 0.72)
+	blank_mesh.size = Vector3(1.22, 0.21, 0.76)
 	blank_mesh.material = m_blanket
 	var blank_mi := MeshInstance3D.new()
 	blank_mi.name = "SARPatientBlanket"
 	blank_mi.mesh = blank_mesh
-	blank_mi.position = Vector3(5.84, 0.735, -4.15)
+	blank_mi.position = Vector3(5.97, 0.775, -4.15)
 	blank_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sar_patient_root.add_child(blank_mi)
 	_owned_screen_meshes.append(blank_mi)
@@ -611,19 +632,31 @@ func _sync_sar_patient_state(force: bool = false) -> void:
 		return
 	var info := _fetch_active_sar_patient_safe()
 	var is_active := not info.is_empty()
+	if not is_active:
+		_sar_patient_visited_local = false
+		_sar_patient_last_rem_sec = -1.0
+
 	var pname := str(info.get("name", ""))
 	var unit_id := str(info.get("rescue_unit_id", ""))
+	var case_seq := int(info.get("mission_seq", info.get("seq", 0)))
+	var rem_sec := float(info.get("remaining_sec", 0.0))
+	var prev_seq := int(_sar_patient_info.get("mission_seq", _sar_patient_info.get("seq", 0)))
+	var prev_case_id := "%d|%s|%s" % [prev_seq, str(_sar_patient_info.get("name", "")), str(_sar_patient_info.get("rescue_unit_id", ""))]
+	var next_case_id := "%d|%s|%s" % [case_seq, pname, unit_id]
+	var is_new_case := is_active and (
+		(not _sar_patient_active)
+		or (next_case_id != prev_case_id)
+		or (_sar_patient_last_rem_sec >= 0.0 and rem_sec > _sar_patient_last_rem_sec + 5.0)
+	)
+	if is_new_case:
+		_sar_patient_visited_local = bool(info.get("visited", false))
+	if is_active:
+		_sar_patient_last_rem_sec = rem_sec
+
 	var is_visited := bool(info.get("visited", false)) or _sar_patient_visited_local
-	var sig_key := "%d|%s|%s|%d" % [1 if is_active else 0, pname, unit_id, 1 if is_visited else 0]
+	var sig_key := "%d|%d|%s|%s|%d" % [1 if is_active else 0, case_seq, pname, unit_id, 1 if is_visited else 0]
 	if not force and sig_key == _sar_patient_last_key:
 		return
-
-	var prev_case_id := str(_sar_patient_info.get("name", "")) + "|" + str(_sar_patient_info.get("rescue_unit_id", ""))
-	var next_case_id := pname + "|" + unit_id
-	if is_active and next_case_id != prev_case_id:
-		_sar_patient_visited_local = bool(info.get("visited", false))
-		is_visited = _sar_patient_visited_local
-		sig_key = "%d|%s|%s|%d" % [1, pname, unit_id, 1 if is_visited else 0]
 
 	_sar_patient_last_key = sig_key
 	_sar_patient_active = is_active

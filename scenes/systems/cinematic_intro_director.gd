@@ -2105,7 +2105,7 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"start": 121.0, "end": 126.6, "speaker": "Thuyền Trưởng CSB 8002", "role": "Cảnh Sát Biển & Xưởng Molniya", "is_military": true,
-			"line": "Tàu đa năng CSB 8002 cùng biên đội tên lửa Molniya 375, 377, 378 ngày đêm bảo vệ ngư dân và thực thi pháp luật trên biển.",
+			"line": "Tàu đa năng CSB 8002, tàu tuần tra CSB 8005 (Damen OPV 1800) cùng tàu tên lửa Molniya 375 ngày đêm bảo vệ ngư dân và thực thi pháp luật trên biển.",
 		},
 		{
 			"start": 127.6, "end": 133.5, "speaker": "Đại úy Lê Văn Hùng", "role": "Nhà Giàn DK1/15 Trùng Khơi", "is_military": true,

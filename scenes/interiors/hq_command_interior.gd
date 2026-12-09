@@ -1328,7 +1328,7 @@ func _build_3d_archipelago_sandtable() -> void:
 	InteriorVisualUtils.add_box(st, dk + Vector3(0.0, 0.12, 0.0), Vector3(0.22, 0.04, 0.22), m_steel, false, false)
 	InteriorVisualUtils.add_box(st, dk + Vector3(0.0, 0.16, 0.0), Vector3(0.18, 0.03, 0.18), m_gold, false, false)
 
-	# 4. Sculpted Miniature Naval Fleet Silhouettes (HQ-182, CSB 8002, Molniya 377/378, HQ-571, CQ-01)
+	# 4. Sculpted Miniature Naval Fleet Silhouettes (HQ-182, CSB 8002, CSB 8005, Molniya 375, HQ-571, CQ-01)
 	var mini_sub := InteriorVisualUtils.add_cyl(st, Vector3(0.06, 0.995, 0.88), 0.034, 0.034, 0.34, m_sub, false, false, 10)
 	mini_sub.rotation.z = PI * 0.5
 	InteriorVisualUtils.add_box(st, Vector3(0.10, 1.035, 0.88), Vector3(0.075, 0.052, 0.028), m_sub, false, false)
@@ -2533,8 +2533,7 @@ func _refresh_live_tactical_screens() -> void:
 				hq571_pos = (fpos_v as Dictionary)["hq561"] as Vector2
 		if _surface_fleet.has_method("get_hq561_status"):
 			hq571_status = str(_surface_fleet.call("get_hq561_status"))
-	var hq377_pos: Vector2 = snap.get("hq377_pos", Vector2(166.5, 52.0)) as Vector2
-	var hq378_pos: Vector2 = snap.get("hq378_pos", Vector2(201.5, 52.0)) as Vector2
+	var csb8005_pos: Vector2 = snap.get("csb8005_pos", Vector2(199.5, 58.0)) as Vector2
 	var hq375_pos: Vector2 = snap.get("hq375_pos", Vector2(303.0, 58.0)) as Vector2
 
 	var casa_pos: Vector3 = snap.get("casa212_pos", Vector3(16.0, 2.57, -294.0)) as Vector3
@@ -2566,11 +2565,14 @@ func _refresh_live_tactical_screens() -> void:
 		_img_left.fill_rect(Rect2i(fpx.x - 2, fpx.y - 2, 5, 5), Color(0.96, 0.86, 0.44, 1.0))
 	_draw_text(_img_left, "TÀU CÁ", 140, 174, 1, Color(0.94, 0.84, 0.46, 1.0))
 
-	for mp: Vector2 in [hq377_pos, hq378_pos, hq375_pos]:
-		var mpx := _world_to_fleet_px(mp.x, mp.y)
-		_img_left.fill_rect(Rect2i(mpx.x - 2, mpx.y - 2, 5, 5), Color(0.32, 0.96, 0.56, 1.0))
-	var mol_lbl := _world_to_fleet_px(hq378_pos.x, hq378_pos.y)
-	_draw_text(_img_left, "377/378/375", mol_lbl.x + 8, mol_lbl.y - 12, 1, Color(0.42, 0.98, 0.62, 1.0))
+	var mpx := _world_to_fleet_px(hq375_pos.x, hq375_pos.y)
+	_img_left.fill_rect(Rect2i(mpx.x - 2, mpx.y - 2, 5, 5), Color(0.32, 0.96, 0.56, 1.0))
+	_draw_text(_img_left, "HQ-375", mpx.x + 8, mpx.y - 10, 1, Color(0.42, 0.98, 0.62, 1.0))
+
+	var csb5_px := _world_to_fleet_px(csb8005_pos.x, csb8005_pos.y)
+	_img_left.fill_rect(Rect2i(csb5_px.x - 4, csb5_px.y - 4, 9, 9), Color(0.96, 0.98, 1.0, 1.0))
+	_img_left.fill_rect(Rect2i(csb5_px.x - 2, csb5_px.y - 2, 5, 5), Color(0.18, 0.68, 0.96, 1.0))
+	_draw_text(_img_left, "CSB 8005", csb5_px.x - 54, csb5_px.y - 12, 1, Color(0.76, 0.96, 1.0, 1.0))
 
 	var sub_px := _world_to_fleet_px(sub_pos.x, sub_pos.y)
 	_draw_filled_circle(_img_left, sub_px.x, sub_px.y, 4, Color(0.18, 0.94, 1.0, 1.0))

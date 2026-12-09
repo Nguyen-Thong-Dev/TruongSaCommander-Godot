@@ -1406,7 +1406,7 @@ func _build_residential_town_roads_and_buildings() -> void:
 	_west_complex_glow_mat.emission = Color(1.0, 0.86, 0.54)
 	_west_complex_glow_mat.emission_energy_multiplier = 0.14
 
-	# Tram Y Te Quan Dan Y (-124, -168) + South Exterior Emergency Canopy (-124.0, 2.40, -160.8)
+	# Benh Vien Quan Dan Y (-124, -168) + South Exterior Emergency Canopy (-124.0, 2.40, -160.8)
 	# (Main West door (-132, -168) = local (-8.0, 0) 100% clear!)
 	var med := Node3D.new()
 	med.name = "MedicalClinic"
@@ -1416,7 +1416,8 @@ func _build_residential_town_roads_and_buildings() -> void:
 	WorldBuilderUtils.add_building_trim(med, 14.0, 5.0, 10.0, WorldBuilderUtils.get_mat("granite_plinth"), 0.50, -1.0)
 	WorldBuilderUtils.add_hip_roof(med, Vector3(0.0, 5.0, 0.0), 14.0, 10.0, 2.20, m_roof_b, 0.90, true)
 	WorldBuilderUtils.add_framed_doorway(med, Vector3(-7.0, 0.0, 0.0), -PI * 0.5, 2.1, 2.48, true, "glass", false, true, 0.48)
-	WorldBuilderUtils.add_framed_sign(med, Vector3(-7.04, 3.86, 0.0), Vector2(5.2, 1.30), "signs/sign_medical_clinic.png", -PI * 0.5, m_red)
+	# West main entrance red signboard frame ("BỆNH VIỆN QUÂN DÂN Y TRƯỜNG SA · CẤP CỨU 24/7" quad mounted inside _build_hospital_emergency_canopy_and_benches)
+	WorldBuilderUtils.add_box(med, Vector3(-7.04, 3.86, 0.0), Vector3(0.10, 1.18, 5.42), m_red, false, false)
 	# Crisp sculpted red medical cross on North facade & upper South wall (South raised +0.18m to clear canopy & cornice!)
 	WorldBuilderUtils.add_box(med, Vector3(0.0, 3.65, -5.06), Vector3(1.55, 0.44, 0.12), m_red, false, false)
 	WorldBuilderUtils.add_box(med, Vector3(0.0, 3.65, -5.06), Vector3(0.44, 1.55, 0.12), m_red, false, false)
@@ -2172,6 +2173,22 @@ func _build_hospital_emergency_canopy_and_benches(med: Node3D, g: float, ry: flo
 		WorldBuilderUtils.add_box(port, Vector3(rx_c, 3.74, 2.26), Vector3(0.56, 0.18, 0.08), m_red, false, false)
 		WorldBuilderUtils.add_box(port, Vector3(rx_c, 3.74, 2.26), Vector3(0.18, 0.56, 0.08), m_red, false, false)
 	_build_hospital_canopy_signboard(port)
+	# Reuse crisp "BỆNH VIỆN QUÂN DÂN Y TRƯỜNG SA · CẤP CỨU 24/7" texture on West main entrance signboard (+0 VRAM!)
+	if _hospital_canopy_sign_mat != null:
+		var west_qm := QuadMesh.new()
+		west_qm.size = Vector2(5.20, 0.98)
+		west_qm.material = _hospital_canopy_sign_mat
+		var west_mi := MeshInstance3D.new()
+		west_mi.name = "HospitalWestEntranceSignboard"
+		west_mi.mesh = west_qm
+		west_mi.position = Vector3(-7.10, 3.86, 0.0)
+		west_mi.rotation.y = -PI * 0.5
+		west_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		west_mi.visibility_range_end = 190.0
+		west_mi.visibility_range_end_margin = 16.0
+		west_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		west_mi.set_meta("no_batch", true)
+		med.add_child(west_mi)
 
 	# Compact Wheelchair & Stretcher Accessibility Ramp hugging Clinic South wall (Z_local 5.00..6.02 -> world Z -163.0..-161.98)
 	# Leaves entire center portico bay (-124.0, 2.48, -160.8) 100% unobstructed for Hospital Ambulance 115!
@@ -2184,8 +2201,7 @@ func _build_hospital_emergency_canopy_and_benches(med: Node3D, g: float, ry: flo
 	var rail_top := WorldBuilderUtils.add_cylinder(med, Vector3(-2.535, 0.96, 5.99), 0.024, 0.024, 3.45, m_steel, false, false, 6)
 	rail_top.rotation.z = PI * 0.5
 
-	# Electric MEDEVAC Cart + Stainless Wheeled Stretcher (merged SurfaceTool <= 2 DC, cast_shadow = OFF!)
-	_build_medevac_cart_and_stretcher(ry)
+	# V11.0.0: Legacy static MEDEVAC cart removed so the Hospital Emergency Canopy apron around Ambulance 115 stays wide open (-2 DC)!
 
 	# 2 Exterior Hospital Waiting Benches at (-133.5, 2.40, -163.8) & (-133.5, 2.40, -172.2)
 	# Flanking the West main entrance door (-132.0, -168.0) cleanly (+0 DC via auto-batching + sittable_anchors!)
@@ -2225,7 +2241,7 @@ func _build_hospital_emergency_canopy_and_benches(med: Node3D, g: float, ry: flo
 		mk.set_meta("yaw", PI * 0.5)
 		mk.set_meta("seat_height", 0.49)
 		mk.set_meta("seat_type", "stone_bench")
-		mk.set_meta("seat_name", "Ghế Chờ Bệnh Xá Trường Sa")
+		mk.set_meta("seat_name", "Ghế Chờ Bệnh Viện Quân Dân Y")
 		bh.add_child(mk)
 		_canteen_sittable_anchors.append(mk)
 
@@ -3083,7 +3099,7 @@ static func _generate_west_complex_sign_atlas() -> ImageTexture:
 	img.fill_rect(Rect2i(640, 496, 384, 16), c_red)
 	img.fill_rect(Rect2i(640, 256, 12, 256), c_red)
 	img.fill_rect(Rect2i(1012, 256, 12, 256), c_red)
-	TruongSaIsland._lm_draw_text_centered(img, "CẤP CỨU · BỆNH XÁ", 832.0, 324.0, 14.8, 48.0, 3.5, 4.2, c_red)
+	TruongSaIsland._lm_draw_text_centered(img, "CẤP CỨU · BỆNH VIỆN", 832.0, 324.0, 14.8, 48.0, 3.5, 4.2, c_red)
 	TruongSaIsland._lm_draw_text_centered(img, "TRƯỜNG SA LỚN", 832.0, 412.0, 14.5, 32.0, 3.6, 3.2, c_teal_dk)
 
 	img.resize(img.get_width() >> 1, img.get_height() >> 1, Image.INTERPOLATE_LANCZOS)
