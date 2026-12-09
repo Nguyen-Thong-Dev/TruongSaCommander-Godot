@@ -728,18 +728,21 @@ static func _build_aft_helideck_structure(st: SurfaceTool) -> void:
 
 
 static func _build_exterior_stairs_and_rails(st: SurfaceTool) -> void:
-	# Walkable Port Exterior Stairway: Main Deck (Y=4.65, Z=2.40) -> Upper Deck Landing Bridge (Y=8.80, Z=-2.20) at X=-5.55
+	# Relocated Walkable Port Exterior Stairway #1 (100% clear of boarding gate Z=+-0.50 & 3 liferafts Z=-1.8/-0.5/+1.0!):
+	# Main Deck (X=-5.55, Y=4.65, Z=+10.40) -> Upper Deck Catwalk Landing (X=-5.55, Y=8.80, Z=+5.60 -> Z=+1.50)
 	var s1_steps: int = 12
 	for i: int in range(s1_steps):
 		var u: float = float(i) / float(s1_steps - 1)
 		var sy: float = lerpf(MAIN_DECK_Y + 0.16, UPPER_DECK_Y - 0.12, u)
-		var sz: float = lerpf(2.40, -2.20, u)
+		var sz: float = lerpf(10.40, 5.60, u)
 		_st_box(st, Vector3(-5.55, sy, sz), Vector3(0.92, 0.08, 0.36), C_STEEL_MID)
-	_st_strut(st, Vector3(-6.02, MAIN_DECK_Y + 1.02, 2.50), Vector3(-6.02, UPPER_DECK_Y + 1.02, -2.30), 0.045, C_HULL_WHITE)
-	# Port Stair 1 Top Landing Bridge seamlessly joining X=-6.05 to open Upper Deck walkway X=-4.45 (Z in [-2.85..-1.65])
-	_st_box(st, Vector3(-5.25, UPPER_DECK_Y - 0.07, -2.25), Vector3(1.62, 0.14, 1.24), C_DECK_GREY)
-	_st_box(st, Vector3(-6.02, UPPER_DECK_Y + 1.00, -2.25), Vector3(0.05, 0.05, 1.24), C_HULL_WHITE)
-	_st_box(st, Vector3(-5.25, UPPER_DECK_Y + 1.00, -2.85), Vector3(1.56, 0.05, 0.05), C_HULL_WHITE)
+	_st_strut(st, Vector3(-6.02, MAIN_DECK_Y + 1.02, 10.50), Vector3(-6.02, UPPER_DECK_Y + 1.02, 5.50), 0.045, C_HULL_WHITE)
+	# Port Stair 1 Top Catwalk & Landing Bridge (Z=+5.70 -> +1.45) seamlessly joining onto Upper Deck walkway X=-4.55!
+	_st_box(st, Vector3(-5.45, UPPER_DECK_Y - 0.07, 3.60), Vector3(1.22, 0.14, 4.28), C_DECK_GREY)
+	_st_box(st, Vector3(-5.25, UPPER_DECK_Y - 0.07, 1.95), Vector3(1.62, 0.14, 1.04), C_DECK_GREY)
+	_st_box(st, Vector3(-6.02, UPPER_DECK_Y + 1.00, 3.58), Vector3(0.05, 0.05, 4.26), C_HULL_WHITE)
+	_st_box(st, Vector3(-6.02, UPPER_DECK_Y + 0.52, 3.58), Vector3(0.04, 0.04, 4.26), C_STEEL_MID)
+	_st_box(st, Vector3(-5.34, UPPER_DECK_Y + 1.00, 1.45), Vector3(1.40, 0.05, 0.05), C_HULL_WHITE)
 
 	# Walkable Upper-to-Bridge Aft Stairway (100% open-air aft of recessed Tier 2 Z=-2.00): Upper Deck (Z=+1.65) -> Bridge Door (Z=-1.75)
 	var s2_steps: int = 9
@@ -751,10 +754,9 @@ static func _build_exterior_stairs_and_rails(st: SurfaceTool) -> void:
 	for sx: float in [-0.76, 0.76]:
 		_st_strut(st, Vector3(sx, UPPER_DECK_Y + 1.02, 1.70), Vector3(sx, BRIDGE_FLOOR_Y + 1.02, -1.80), 0.045, C_HULL_WHITE)
 
-	# Upper deck perimeter guardrails (Y=8.80) along port/starboard edges (leaving Stair 1 landing entry open at Port Z=[-2.85..-1.65]!)
-	_st_box(st, Vector3(-4.65, UPPER_DECK_Y + 1.00, -9.80), Vector3(0.05, 0.05, 13.8), C_HULL_WHITE)
-	_st_box(st, Vector3(-4.65, UPPER_DECK_Y + 0.52, -9.80), Vector3(0.04, 0.04, 13.8), C_STEEL_MID)
-	_st_box(st, Vector3(-4.65, UPPER_DECK_Y + 1.00,  0.35), Vector3(0.05, 0.05,  3.9), C_HULL_WHITE)
+	# Upper deck perimeter guardrails (Y=8.80) along port/starboard edges (leaving Stair 1 catwalk entry open at Port Z=[+1.45..+2.32]!)
+	_st_box(st, Vector3(-4.65, UPPER_DECK_Y + 1.00, -7.65), Vector3(0.05, 0.05, 18.1), C_HULL_WHITE)
+	_st_box(st, Vector3(-4.65, UPPER_DECK_Y + 0.52, -7.65), Vector3(0.04, 0.04, 18.1), C_STEEL_MID)
 	_st_box(st, Vector3( 4.65, UPPER_DECK_Y + 1.00, -7.45), Vector3(0.05, 0.05, 19.4), C_HULL_WHITE)
 	_st_box(st, Vector3( 4.65, UPPER_DECK_Y + 0.52, -7.45), Vector3(0.04, 0.04, 19.4), C_STEEL_MID)
 	# Upper deck aft terrace handrail (Z = +2.32, Y = 8.80)
@@ -844,7 +846,7 @@ static func _get_or_build_livery_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# 1. Diagonal Vietnam Coast Guard Stripes conforming smoothly along both bow flanks (Z in [-33.5 .. -21.5])
+	# 1. Diagonal Vietnam Coast Guard Stripes conforming smoothly over stealth chine knuckle along both bow flanks (Z in [-33.5 .. -21.5], 2 quads/slice, +0 DC)
 	var z_slices: Array[float] = [-33.5, -30.5, -27.5, -24.5, -21.5]
 	for si: int in range(z_slices.size() - 1):
 		var z0: float = z_slices[si]
@@ -853,30 +855,54 @@ static func _get_or_build_livery_mesh() -> ArrayMesh:
 		var u1: float = float(si + 1) / float(z_slices.size() - 1)
 		var st0 := _sample_hull_station(z0)
 		var st1 := _sample_hull_station(z1)
-		var y0_bot: float = 0.72; var y0_top: float = float(st0["deck_y"]) - 0.14
-		var y1_bot: float = 0.72; var y1_top: float = float(st1["deck_y"]) - 0.14
-		var x0_bot: float = float(st0["hb_wl"]) * 1.02 + 0.045
-		var x0_top: float = float(st0["hb_deck"]) * 1.005 + 0.045
-		var x1_bot: float = float(st1["hb_wl"]) * 1.02 + 0.045
-		var x1_top: float = float(st1["hb_deck"]) * 1.005 + 0.045
+		var y0_bot: float = 0.78
+		var y0_ch: float = float(st0["deck_y"]) * 0.64
+		var y0_top: float = float(st0["deck_y"]) - 0.12
+		var y1_bot: float = 0.78
+		var y1_ch: float = float(st1["deck_y"]) * 0.64
+		var y1_top: float = float(st1["deck_y"]) - 0.12
+		var x0_bot: float = float(st0["hb_wl"]) * 1.02 + 0.065
+		var x0_ch: float = maxf(float(st0["hb_wl"]), float(st0["hb_deck"])) * 1.018 + 0.065
+		var x0_top: float = float(st0["hb_deck"]) * 1.018 + 0.065
+		var x1_bot: float = float(st1["hb_wl"]) * 1.02 + 0.065
+		var x1_ch: float = maxf(float(st1["hb_wl"]), float(st1["hb_deck"])) * 1.018 + 0.065
+		var x1_top: float = float(st1["hb_deck"]) * 1.018 + 0.065
+		var v0_ch: float = lerpf(0.48, 0.02, clampf((y0_ch - y0_bot) / maxf(y0_top - y0_bot, 0.01), 0.0, 1.0))
+		var v1_ch: float = lerpf(0.48, 0.02, clampf((y1_ch - y1_bot) / maxf(y1_top - y1_bot, 0.01), 0.0, 1.0))
 
-		# Starboard (+X) outward stripe quad (aft-low -> aft-high -> fwd-high -> fwd-low)
+		# Starboard (+X) outward lower + upper chine-conforming quads
 		_st_uv_quad(
 			st,
 			Vector3(x1_bot, y1_bot, z1),
+			Vector3(x1_ch,  y1_ch,  z1),
+			Vector3(x0_ch,  y0_ch,  z0),
+			Vector3(x0_bot, y0_bot, z0),
+			Vector2(u1, 0.48), Vector2(u1, v1_ch), Vector2(u0, v0_ch), Vector2(u0, 0.48)
+		)
+		_st_uv_quad(
+			st,
+			Vector3(x1_ch,  y1_ch,  z1),
 			Vector3(x1_top, y1_top, z1),
 			Vector3(x0_top, y0_top, z0),
-			Vector3(x0_bot, y0_bot, z0),
-			Vector2(u1, 0.48), Vector2(u1, 0.02), Vector2(u0, 0.02), Vector2(u0, 0.48)
+			Vector3(x0_ch,  y0_ch,  z0),
+			Vector2(u1, v1_ch), Vector2(u1, 0.02), Vector2(u0, 0.02), Vector2(u0, v0_ch)
 		)
-		# Port (-X) outward stripe quad (fwd-low -> fwd-high -> aft-high -> aft-low)
+		# Port (-X) outward lower + upper chine-conforming quads
 		_st_uv_quad(
 			st,
 			Vector3(-x0_bot, y0_bot, z0),
+			Vector3(-x0_ch,  y0_ch,  z0),
+			Vector3(-x1_ch,  y1_ch,  z1),
+			Vector3(-x1_bot, y1_bot, z1),
+			Vector2(u0, 0.48), Vector2(u0, v0_ch), Vector2(u1, v1_ch), Vector2(u1, 0.48)
+		)
+		_st_uv_quad(
+			st,
+			Vector3(-x0_ch,  y0_ch,  z0),
 			Vector3(-x0_top, y0_top, z0),
 			Vector3(-x1_top, y1_top, z1),
-			Vector3(-x1_bot, y1_bot, z1),
-			Vector2(u0, 0.48), Vector2(u0, 0.02), Vector2(u1, 0.02), Vector2(u1, 0.48)
+			Vector3(-x1_ch,  y1_ch,  z1),
+			Vector2(u0, v0_ch), Vector2(u0, 0.02), Vector2(u1, 0.02), Vector2(u1, v1_ch)
 		)
 
 	# 2. Aft Helideck Yellow Circle + 'H' + Perimeter Box lying flush at Y = 4.668m (Z in [+19.0 .. +38.0], X in [-5.8 .. +5.8])
@@ -1266,28 +1292,28 @@ static func _get_or_build_davit_cables_mesh() -> ArrayMesh:
 # ==============================================================================
 
 static func _spawn_hull_label3ds(parent: Node3D) -> void:
-	# Sample exact stealth chine knuckle (hb_deck * 1.015) around Z = -12.0 so labels sit cleanly outside hull surface (+0.10..0.25m clear!)
-	var s_fwd := _sample_hull_station(-17.0)
-	var s_mid := _sample_hull_station(-12.0)
-	var s_aft := _sample_hull_station(-7.0)
+	# Position hull labels along the straight parallel midbody (Z = -6.5, sampling -11.5 .. -1.5) cleanly proud of chine knuckle!
+	var s_fwd := _sample_hull_station(-11.5)
+	var s_mid := _sample_hull_station(-6.5)
+	var s_aft := _sample_hull_station(-1.5)
 	var x_fwd_c: float = float(s_fwd["hb_deck"]) * 1.015
 	var x_mid_c: float = float(s_mid["hb_deck"]) * 1.015
 	var x_aft_c: float = float(s_aft["hb_deck"]) * 1.015
-	var x_label: float = maxf(x_mid_c, (x_fwd_c + x_aft_c) * 0.5) + 0.13
+	var x_label: float = maxf(x_mid_c, maxf(x_fwd_c, x_aft_c)) + 0.16
 	var flare_rad: float = atan2(x_aft_c - x_fwd_c, 10.0)
 
 	# 1. Port Flank (-X): "8005   VIETNAM COAST GUARD"
 	var lbl_port := _make_hull_label("8005   VIETNAM COAST GUARD", 92, 0.0115)
 	lbl_port.name = "OPV_PortHullLabel"
-	lbl_port.position = Vector3(-x_label, 2.95, -12.0)
-	lbl_port.rotation = Vector3(0.0, -PI * 0.5 + flare_rad, 0.0)
+	lbl_port.position = Vector3(-x_label, 2.95, -6.5)
+	lbl_port.rotation = Vector3(0.0, -PI * 0.5 - flare_rad, 0.0)
 	parent.add_child(lbl_port)
 
 	# 2. Starboard Flank (+X): "VIETNAM COAST GUARD   8005"
 	var lbl_stbd := _make_hull_label("VIETNAM COAST GUARD   8005", 92, 0.0115)
 	lbl_stbd.name = "OPV_StbdHullLabel"
-	lbl_stbd.position = Vector3(x_label, 2.95, -12.0)
-	lbl_stbd.rotation = Vector3(0.0, PI * 0.5 - flare_rad, 0.0)
+	lbl_stbd.position = Vector3(x_label, 2.95, -6.5)
+	lbl_stbd.rotation = Vector3(0.0, PI * 0.5 + flare_rad, 0.0)
 	parent.add_child(lbl_stbd)
 
 	# 3. Stern Transom (+Z): "CSB 8005\nVIETNAM COAST GUARD"
@@ -1533,8 +1559,9 @@ static func _set_vis_range_recursive(node: Node, max_dist: float) -> void:
 # ==============================================================================
 
 static func _build_walkable_colliders(parent: Node3D) -> void:
-	var sb := StaticBody3D.new()
+	var sb := AnimatableBody3D.new()
 	sb.name = "OPV1800DeckColliders"
+	sb.sync_to_physics = false
 	sb.collision_layer = 1
 	sb.collision_mask = 0
 	parent.add_child(sb)
@@ -1548,20 +1575,21 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	# 4. Superstructure core solid wall collider (prevents walking through enclosed hangar/cabins)
 	_add_col_box(sb, Vector3(0.0, 7.05, 10.35), Vector3(8.80, 4.70, 14.20))
 	_add_col_box(sb, Vector3(0.0, 6.72, -7.50), Vector3(9.40, 4.10, 19.40))
-	# 5. Upper Deck platform (Y = 8.80, Z in [-17.20..+2.30] covering side walkways, aft terrace & Stair 2 foot) + Port Stair 1 Top Landing Bridge + Tier 2 Core Wall
+	# 5. Upper Deck platform (Y = 8.80, Z in [-17.20..+2.30]) + Relocated Port Stair 1 Catwalk Landing (Z=+1.45..+5.70) + Tier 2 Core Wall
 	_add_col_box(sb, Vector3(0.0, UPPER_DECK_Y - 0.20, -7.45), Vector3(9.30, 0.40, 19.50))
-	_add_col_box(sb, Vector3(-5.25, UPPER_DECK_Y - 0.12, -2.25), Vector3(1.68, 0.24, 1.30))
+	_add_col_box(sb, Vector3(-5.45, UPPER_DECK_Y - 0.12, 3.60), Vector3(1.25, 0.24, 4.30))
+	_add_col_box(sb, Vector3(-5.25, UPPER_DECK_Y - 0.12, 1.95), Vector3(1.68, 0.24, 1.15))
 	_add_col_box(sb, Vector3(0.0, 10.10, -7.30), Vector3(6.30, 2.50, 10.50))
 	# 6. 360 Panoramic Bridge Floor + Wings (Y = 11.40)
 	_add_col_box(sb, Vector3(0.0, BRIDGE_FLOOR_Y - 0.16, -7.30), Vector3(8.50, 0.32, 10.40))
 	_add_col_box(sb, Vector3(-5.50, BRIDGE_FLOOR_Y - 0.16, -7.90), Vector3(2.55, 0.32, 3.40))
 	_add_col_box(sb, Vector3( 5.50, BRIDGE_FLOOR_Y - 0.16, -7.90), Vector3(2.55, 0.32, 3.40))
-	# 7. Exterior Stair Ramps (Main -> Upper & Upper -> Bridge)
-	_add_col_box(sb, Vector3(-5.55, 6.70, 0.10), Vector3(0.95, 0.20, 6.20), Vector3(0.72, 0.0, 0.0))
+	# 7. Exterior Stair Ramps (Relocated Port Main Z=+10.40 -> Upper Z=+5.60 & Upper -> Bridge)
+	_add_col_box(sb, Vector3(-5.55, 6.72, 8.00), Vector3(0.95, 0.20, 6.45), Vector3(0.713, 0.0, 0.0))
 	_add_col_box(sb, Vector3(0.0, 10.10, -0.05), Vector3(1.50, 0.20, 4.30), Vector3(0.65, 0.0, 0.0))
 
 
-static func _add_col_box(sb: StaticBody3D, pos: Vector3, size: Vector3, rot_euler: Vector3 = Vector3.ZERO) -> void:
+static func _add_col_box(sb: CollisionObject3D, pos: Vector3, size: Vector3, rot_euler: Vector3 = Vector3.ZERO) -> void:
 	var cs := CollisionShape3D.new()
 	var sh := BoxShape3D.new()
 	sh.size = size

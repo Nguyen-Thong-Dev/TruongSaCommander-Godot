@@ -5459,8 +5459,8 @@ func _step_deck_walk(dt: float) -> void:
 	if _is_ka27_blocking_deck_point(_walk_local_pos.x, _walk_local_pos.z, _walk_local_pos.y):
 		var heli_local: Vector3 = _get_ka27_footprint_local()
 		var heli_x: float = heli_local.x if heli_local.is_finite() else 0.0
-		var stbd_x: float = maxf(2.45, heli_x + 2.45)
-		var port_x: float = minf(-2.45, heli_x - 2.45)
+		var stbd_x: float = maxf(2.55, heli_x + 2.55)
+		var port_x: float = minf(-2.55, heli_x - 2.55)
 		var stbd_y: float = _sample_walkable_deck_y(stbd_x, _walk_local_pos.z, _walk_local_pos.y)
 		var port_y: float = _sample_walkable_deck_y(port_x, _walk_local_pos.z, _walk_local_pos.y)
 		var stbd_ok: bool = is_finite(stbd_y)
@@ -5481,13 +5481,13 @@ func _step_deck_walk(dt: float) -> void:
 			push_x = port_x
 			push_y = port_y
 		else:
-			var fb_stbd_y: float = _sample_walkable_deck_y(2.45, _walk_local_pos.z, _walk_local_pos.y)
-			var fb_port_y: float = _sample_walkable_deck_y(-2.45, _walk_local_pos.z, _walk_local_pos.y)
+			var fb_stbd_y: float = _sample_walkable_deck_y(2.55, _walk_local_pos.z, _walk_local_pos.y)
+			var fb_port_y: float = _sample_walkable_deck_y(-2.55, _walk_local_pos.z, _walk_local_pos.y)
 			if is_finite(fb_stbd_y) and (not is_finite(fb_port_y) or _walk_local_pos.x >= 0.0):
-				push_x = 2.45
+				push_x = 2.55
 				push_y = fb_stbd_y
 			elif is_finite(fb_port_y):
-				push_x = -2.45
+				push_x = -2.55
 				push_y = fb_port_y
 		if is_finite(push_x):
 			_walk_local_pos.x = move_toward(_walk_local_pos.x, push_x, 8.5 * dt)
@@ -5619,16 +5619,16 @@ func _is_ka27_blocking_deck_point(lx: float, lz: float, cur_y: float) -> bool:
 		return false
 	var dx: float = lx - heli_local.x
 	var dz: float = lz - heli_local.z
-	if absf(dx) > 2.35 or dz < -5.35 or dz > 6.35:
+	if absf(dx) > 2.45 or dz < -5.55 or dz > 6.55:
 		return false
-	# Forward nose + chunky cabin + splayed heavy main landing gear wheels (leaves ~2.0m clear aisles on both sides!)
-	if absf(dx) <= 2.02 and dz >= -5.20 and dz <= 2.55:
+	# Forward nose + chunky cabin + splayed heavy main landing gear wheels (leaves clear aisles on both sides!)
+	if absf(dx) <= 2.28 and dz >= -5.45 and dz <= 2.70:
 		return true
 	# Narrow aft tail boom
-	if absf(dx) <= 0.82 and dz >= 2.55 and dz <= 4.65:
+	if absf(dx) <= 1.15 and dz >= 2.70 and dz <= 4.70:
 		return true
 	# Broad horizontal stabilizer + twin vertical tail fins
-	if absf(dx) <= 2.15 and dz >= 4.65 and dz <= 6.25:
+	if absf(dx) <= 2.35 and dz >= 4.70 and dz <= 6.45:
 		return true
 	return false
 

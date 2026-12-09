@@ -175,6 +175,9 @@ var _sar_target_xz: Vector2 = Vector2.ZERO
 var _sar_standoff_xz: Vector2 = Vector2.ZERO
 var _sar_victim_info: Dictionary = {}
 var _sar_align_timer: float = 0.0
+var _sar_rhib_launched: bool = false
+var _sar_rhib_retry_timer: float = 0.0
+var _sar_rhib_retry_elapsed: float = 0.0
 var _sar_stage_label: String = ""
 var _port_rope_ladder_mesh: MeshInstance3D = null
 var _rope_ladder_deployed: bool = false
@@ -457,6 +460,9 @@ func _exit_tree() -> void:
 		_ocean_physics.unregister_ship_footprint("csb8002")
 	_rhib_cano = null
 	_sar_stage = SarMissionStage.SAR_IDLE
+	_sar_rhib_launched = false
+	_sar_rhib_retry_timer = 0.0
+	_sar_rhib_retry_elapsed = 0.0
 	_sar_victim_info.clear()
 	if _binoculars_active:
 		set_binoculars_view(false)
@@ -3126,6 +3132,11 @@ func _resolve_rescue_on_arrival() -> void:
 # SEAMLESS ONBOARD WALK MODE (ZERO-DRIFT LOCAL SHIP COORDS + STAIRS + PROMPTS)
 # ==============================================================================
 func _step_onboard_walk(dt: float, input_blocked: bool) -> void:
+	# Zero-trap gentle push-out if CSB SAR-01 lands onto the Commander while standing on aft helideck
+	if _is_sar_heli_blocking_deck_point(_onboard_local_pos.x, _onboard_local_pos.z, _onboard_local_pos.y):
+		var heli_loc := to_local(_sar_heli.global_position)
+		var push_x := 2.65 if _onboard_local_pos.x >= heli_loc.x else -2.65
+		_onboard_local_pos.x = move_toward(_onboard_local_pos.x, clampf(push_x, -5.45, 5.45), 7.5 * dt)
 	var moved_any: bool = false
 	if not input_blocked:
 		var kb_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) \
@@ -3242,7 +3253,31 @@ func _resolve_onboard_position(cur_pos: Vector3, cand_pos: Vector3) -> Vector3:
 	return cur_pos
 
 
+func _is_sar_heli_blocking_deck_point(lx: float, lz: float, cur_y: float) -> bool:
+	if _sar_heli == null or not is_instance_valid(_sar_heli):
+		return false
+	if cur_y < 3.6 or cur_y > 7.8:
+		return false
+	var heli_loc := to_local(_sar_heli.global_position)
+	if heli_loc.y < 3.8 or heli_loc.y > 8.2:
+		return false
+	var dx := lx - heli_loc.x
+	var dz := lz - heli_loc.z
+	if absf(dx) > 2.35 or dz < -6.10 or dz > 7.60:
+		return false
+	# Forward nose, cabin & landing gear sponsons (0.86x EC-225; leaves ~3.4m aisles along both helideck sides!)
+	if absf(dx) <= 2.20 and dz >= -5.90 and dz <= 2.85:
+		return true
+	# Narrow aft tail boom & fenestron fin
+	if absf(dx) <= 1.15 and dz >= 2.85 and dz <= 7.45:
+		return true
+	return false
+
+
 func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
+	# 0. Dynamic CSB SAR-01 helicopter hull blocker when parked/low on aft helideck
+	if _is_sar_heli_blocking_deck_point(lx, lz, cur_y):
+		return NAN
 	# 1. Enforce interior furniture blockers (e.g. CIC central sandtable cutout)
 	for wb in _walk_blockers:
 		var b_min_x: float = float(wb.get("min_x", 0.0))
@@ -4627,7 +4662,7 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 
 func enter_vehicle(player: Node3D) -> void:
 	if is_busy_with_sar():
-		abort_maritime_sar()
+		abort_maritime_sar(false)
 	_player_ref = player
 	_is_controlling = true
 	_is_walking_onboard = false
@@ -5850,7 +5885,7 @@ func _reset_all_weapons_pools_and_fx() -> void:
 
 
 func restore_save_state(data: Dictionary) -> void:
-	abort_maritime_sar()
+	abort_maritime_sar(false)
 	_use_pending_exit_override = false
 	_reset_all_weapons_pools_and_fx()
 	if data.is_empty():
@@ -5979,13 +6014,16 @@ func dispatch_maritime_sar(target_xz: Vector2, victim_info: Dictionary = {}) -> 
 	_sar_target_xz = target_xz
 	_sar_victim_info = victim_info.duplicate(true)
 	_sar_align_timer = 0.0
+	_sar_rhib_launched = false
+	_sar_rhib_retry_timer = 0.0
+	_sar_rhib_retry_elapsed = 0.0
 
 	var cur_xz := Vector2(global_position.x, global_position.z)
 	var approach_dir := cur_xz - target_xz
 	if approach_dir.length_squared() < 1.0:
 		approach_dir = Vector2(-1.0, 0.0)
 	approach_dir = approach_dir.normalized()
-	var standoff := target_xz + approach_dir * 35.0
+	var standoff := target_xz + approach_dir * 72.0
 	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
 		standoff = _ocean_physics.call("clamp_marine_destination", standoff, false, false)
 	_sar_standoff_xz = standoff
@@ -5997,7 +6035,7 @@ func dispatch_maritime_sar(target_xz: Vector2, victim_info: Dictionary = {}) -> 
 	return true
 
 
-func abort_maritime_sar() -> void:
+func abort_maritime_sar(auto_return: bool = true) -> void:
 	if _sar_stage == SarMissionStage.SAR_IDLE:
 		return
 	if _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("abort_sar_pickup_sortie"):
@@ -6006,7 +6044,12 @@ func abort_maritime_sar() -> void:
 	_sar_stage_label = ""
 	_sar_victim_info.clear()
 	_sar_align_timer = 0.0
+	_sar_rhib_launched = false
+	_sar_rhib_retry_timer = 0.0
+	_sar_rhib_retry_elapsed = 0.0
 	sar_mission_state_changed.emit("csb8002", "aborted", "CSB 8002 đã hủy nhiệm vụ cứu hộ SAR.")
+	if auto_return and not _is_moored_at_berth and not _is_controlling:
+		start_autopilot_patrol("return")
 
 
 func get_sar_observer_camera_pose() -> Dictionary:
@@ -6040,50 +6083,74 @@ func _step_maritime_sar_mission(dt: float) -> void:
 	match _sar_stage:
 		SarMissionStage.SAR_TRANSIT:
 			var dist_standoff := Vector2(global_position.x, global_position.z).distance_to(_sar_standoff_xz)
-			if not autopilot_mission or dist_standoff <= 18.0:
+			if not autopilot_mission or _ap_phase == 3 or dist_standoff <= 24.0:
 				autopilot_mission = false
 				_ap_phase = 0
 				_ap_route.clear()
 				_sar_stage = SarMissionStage.SAR_DECEL_ALIGN
 				_sar_align_timer = 0.0
-				_sar_stage_label = "Giảm tốc & quay mũi chống sóng"
-				_ap_mission_label = "Giữ vị trí SAR (35m)"
-				sar_mission_state_changed.emit("csb8002", "aligning", "CSB 8002 tới cách nạn nhân 35m, giảm tốc về 0 km/h quay mũi chống sóng!")
+				_sar_stage_label = "Giảm tốc & xoay mạn trái thuận thả xuồng"
+				_ap_mission_label = "Giữ vị trí SAR (72m)"
+				sar_mission_state_changed.emit("csb8002", "aligning", "CSB 8002 tới cách nạn nhân 72m, giảm tốc về 0 km/h xoay mạn trái thuận thả xuồng!")
 		SarMissionStage.SAR_DECEL_ALIGN:
 			_sar_align_timer += dt
+			# Rotate Port (-X) davit broadside smoothly toward victim _sar_target_xz so RHIB launches with a clear corridor!
 			var target_yaw := _yaw
-			if _game_state != null and _game_state.get("wind_dir_xz") is Vector2:
+			var to_vic := _sar_target_xz - Vector2(global_position.x, global_position.z)
+			if to_vic.length_squared() > 1.0:
+				var vdir := to_vic.normalized()
+				target_yaw = atan2(vdir.y, -vdir.x)
+			elif _game_state != null and _game_state.get("wind_dir_xz") is Vector2:
 				var wd: Vector2 = _game_state.get("wind_dir_xz") as Vector2
 				if wd.length_squared() > 0.01:
 					target_yaw = atan2(wd.x, wd.y)
 			var yaw_err := angle_difference(_yaw, target_yaw)
-			_yaw = wrapf(_yaw + clampf(yaw_err, -0.42 * dt, 0.42 * dt), -PI, PI)
+			_yaw = wrapf(_yaw + clampf(yaw_err, -0.68 * dt, 0.68 * dt), -PI, PI)
 			_speed_mps = move_toward(_speed_mps, 0.0, 3.8 * dt)
 			if _hydro != null:
 				_hydro.surge_mps = _speed_mps
 				_hydro.sway_mps = move_toward(_hydro.sway_mps, 0.0, 3.0 * dt)
 				_hydro.yaw_rate = 0.0
 				_hydro.world_vel_xz = Vector2(-sin(_yaw), -cos(_yaw)) * _speed_mps
-			if (absf(_speed_mps) < 0.35 and absf(yaw_err) < 0.22) or _sar_align_timer >= 4.5:
+			if (absf(_speed_mps) < 0.35 and absf(yaw_err) < 0.25) or _sar_align_timer >= 6.0:
 				_speed_mps = 0.0
 				if _hydro != null:
 					_hydro.reset_motion(false)
 				_sar_stage = SarMissionStage.SAR_RHIB_ACTIVE
-				_sar_stage_label = "Hạ xuồng RHIB CSB 8002-01 vớt nạn nhân"
-				_ap_mission_label = "Đang hạ xuồng cứu hộ"
-				sar_mission_state_changed.emit("csb8002", "rhib_launch", "CSB 8002 hạ xuồng RHIB CSB 8002-01 ra vớt nạn nhân!")
+				_sar_rhib_launched = false
+				_sar_rhib_retry_timer = 0.0
+				_sar_rhib_retry_elapsed = 0.0
 				if _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("start_sar_pickup_sortie"):
 					var ok: bool = bool(_rhib_cano.call("start_sar_pickup_sortie", _sar_target_xz, Callable(self, "_on_sar_rhib_picked_up"), Callable(self, "_on_sar_rhib_recovered")))
-					if not ok:
-						_on_sar_rhib_picked_up()
-						_on_sar_rhib_recovered()
+					if ok:
+						_sar_rhib_launched = true
+						_sar_stage_label = "Hạ xuồng RHIB CSB 8002-01 vớt nạn nhân"
+						_ap_mission_label = "Đang hạ xuồng cứu hộ"
+						sar_mission_state_changed.emit("csb8002", "rhib_launch", "CSB 8002 hạ xuồng RHIB CSB 8002-01 ra vớt nạn nhân!")
+					else:
+						_sar_stage_label = "Chờ xuồng RHIB CSB 8002-01 sẵn sàng xuất kích"
+						_ap_mission_label = "Chờ xuồng RHIB sẵn sàng"
 				else:
-					_on_sar_rhib_picked_up()
-					_on_sar_rhib_recovered()
+					_sar_stage_label = "Chờ xuồng RHIB CSB 8002-01 sẵn sàng xuất kích"
+					_ap_mission_label = "Chờ xuồng RHIB sẵn sàng"
 		SarMissionStage.SAR_RHIB_ACTIVE:
 			_speed_mps = move_toward(_speed_mps, 0.0, 4.0 * dt)
 			if _hydro != null:
 				_hydro.reset_motion(false)
+			if not _sar_rhib_launched:
+				_sar_rhib_retry_timer += dt
+				_sar_rhib_retry_elapsed += dt
+				if _sar_rhib_retry_timer >= 0.5:
+					_sar_rhib_retry_timer = 0.0
+					if _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("start_sar_pickup_sortie"):
+						var ok_retry: bool = bool(_rhib_cano.call("start_sar_pickup_sortie", _sar_target_xz, Callable(self, "_on_sar_rhib_picked_up"), Callable(self, "_on_sar_rhib_recovered")))
+						if ok_retry:
+							_sar_rhib_launched = true
+							_sar_stage_label = "Hạ xuồng RHIB CSB 8002-01 vớt nạn nhân"
+							_ap_mission_label = "Đang hạ xuồng cứu hộ"
+							sar_mission_state_changed.emit("csb8002", "rhib_launch", "CSB 8002 hạ xuồng RHIB CSB 8002-01 ra vớt nạn nhân!")
+					if not _sar_rhib_launched and _sar_rhib_retry_elapsed >= 15.0:
+						abort_maritime_sar(true)
 		SarMissionStage.SAR_RETURN_PORT:
 			if _is_moored_at_berth:
 				var done_info := _sar_victim_info.duplicate(true)

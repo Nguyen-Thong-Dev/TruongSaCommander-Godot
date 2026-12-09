@@ -121,7 +121,7 @@ const COXSWAIN_APPEARANCE: Dictionary = {
 }
 
 const CHAUFFEUR_DESTINATIONS: Array[Dictionary] = [
-	{"id": "csb8002",       "short": "Tàu CSB",     "name": "Về Tàu CSB 8002",   "icon": "csb",        "pos_xz": Vector2(247.5, 49.8),     "dynamic_carrier": true},
+	{"id": "carrier",       "short": "Tàu CSB",     "name": "Về Tàu Mẹ",         "icon": "csb",        "pos_xz": Vector2(247.5, 49.8),     "dynamic_carrier": true},
 	{"id": "beach",         "short": "Bãi Cát",     "name": "Bãi Cát Trường Sa", "icon": "island",     "pos_xz": Vector2(138.6, -66.8),    "dynamic_carrier": false},
 	{"id": "naval_port",    "short": "Quân Cảng",   "name": "Quân Cảng",         "icon": "anchor",     "pos_xz": Vector2(106.0, -15.5),    "dynamic_carrier": false},
 	{"id": "mainland_port", "short": "Cảng Khách",  "name": "Cảng Khách",        "icon": "port",       "pos_xz": Vector2(-56.0, -28.0),    "dynamic_carrier": false},
@@ -169,9 +169,13 @@ var _sar_on_picked_up: Callable = Callable()
 var _sar_on_recovered_to_ship: Callable = Callable()
 var _sar_boarding_timer: float = 0.0
 var _sar_hoist_wait_timer: float = 0.0
+var _sar_stall_timer: float = 0.0
+var _sar_low_spd_timer: float = 0.0
+var _sar_progress_ref_xz: Vector2 = Vector2.ZERO
 var _sar_victims_onboard: bool = false
 var _sar_victim_root: Node3D = null
 var _mark_mi: MeshInstance3D = null
+var _chauffeur_destinations_cache: Array[Dictionary] = []
 
 # Control & Navigation State
 var _is_controlling: bool = false
@@ -242,6 +246,7 @@ var _rmb_looking: bool = false
 # Scene Nodes & Visual References
 var _game_state: Node = null
 var _ocean_physics: Node = null
+var _interior_mgr: Node = null
 var _cached_psv: Node3D = null
 var _psv_lookup_t: float = 0.0
 var _hull_root: Node3D = null
@@ -283,6 +288,8 @@ var _chauffeur_action_buttons: Array[Dictionary] = [
 func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
+	_interior_mgr = get_node_or_null("/root/InteriorManager")
+	_rebuild_chauffeur_destinations_cache()
 	_has_ocean_orb_slope = (_ocean_physics != null and _ocean_physics.has_method("sample_wave_orbital_and_slope"))
 	_has_ocean_wave_forces = (_ocean_physics != null and _ocean_physics.has_method("sample_vessel_wave_forces_4pt"))
 	_has_ocean_calm = (_ocean_physics != null and _ocean_physics.has_method("get_ocean_calm_factor"))
@@ -350,9 +357,12 @@ func _exit_tree() -> void:
 	_sar_stage = SarSortieStage.SAR_NONE
 	_sar_on_picked_up = Callable()
 	_sar_on_recovered_to_ship = Callable()
+	_sar_stall_timer = 0.0
+	_sar_low_spd_timer = 0.0
 	_sar_victims_onboard = false
 	_sar_victim_root = null
 	_mark_mi = null
+	_chauffeur_destinations_cache.clear()
 	_hydro = null
 	_carrier = null
 	carrier_vessel = null
@@ -360,6 +370,7 @@ func _exit_tree() -> void:
 	_prev_camera = null
 	_game_state = null
 	_ocean_physics = null
+	_interior_mgr = null
 	_cached_psv = null
 	_hull_root = null
 	_hull_collider = null
@@ -1197,10 +1208,20 @@ func configure_carrier(
 	outboard_local_pos = p_outboard_local
 	pickup_local_pos = p_pickup_local
 	ship_collision_id = p_collision_id
+	_rebuild_chauffeur_destinations_cache()
 	if _mark_mi != null and is_instance_valid(_mark_mi):
 		_mark_mi.mesh = _get_or_build_marking_glass_mesh(rhib_callsign)
 	if _rhib_state == RhibState.STOWED_ON_DAVIT and _carrier != null and is_instance_valid(_carrier):
 		_snap_to_carrier_stowed()
+
+
+func _rebuild_chauffeur_destinations_cache() -> void:
+	_chauffeur_destinations_cache.clear()
+	for i: int in range(CHAUFFEUR_DESTINATIONS.size()):
+		var entry: Dictionary = CHAUFFEUR_DESTINATIONS[i].duplicate()
+		if i == 0:
+			entry["name"] = "Về Tàu %s" % carrier_callsign
+		_chauffeur_destinations_cache.append(entry)
 
 
 func bind_carrier(csb_node: Node3D) -> void:
@@ -1253,6 +1274,9 @@ func start_sar_pickup_sortie(
 	_sar_victims_onboard = false
 	_sar_boarding_timer = 0.0
 	_sar_hoist_wait_timer = 0.0
+	_sar_stall_timer = 0.0
+	_sar_low_spd_timer = 0.0
+	_sar_progress_ref_xz = Vector2(global_position.x, global_position.z)
 	_gps_autopilot = false
 	_rth_autopilot = false
 	_rth_station_keeping = false
@@ -1278,10 +1302,31 @@ func abort_sar_pickup_sortie() -> void:
 	_sar_on_recovered_to_ship = Callable()
 	_sar_boarding_timer = 0.0
 	_sar_hoist_wait_timer = 0.0
+	_sar_stall_timer = 0.0
+	_sar_low_spd_timer = 0.0
 	_sar_victims_onboard = false
 	if _sar_victim_root != null:
 		_sar_victim_root.visible = false
 	_nav_route.clear()
+	_nav_wp_idx = 0
+	_nav_dest_idx = -1
+	_nav_dest_name = ""
+	if _rhib_state != RhibState.STOWED_ON_DAVIT and not _is_controlling:
+		_rhib_state = RhibState.STOWED_ON_DAVIT
+		_beacon_enabled = false
+		_gps_autopilot = false
+		_rth_autopilot = false
+		_rth_station_keeping = false
+		_set_drive_mode(DriveMode.PARKED_WATER)
+		_hide_deployed_fx()
+		if _carrier != null and is_instance_valid(_carrier):
+			if _carrier.has_method("set_port_davit_deployed"):
+				_carrier.call("set_port_davit_deployed", false)
+			if _carrier.has_method("set_port_davit_cables_visible"):
+				_carrier.call("set_port_davit_cables_visible", false)
+			_snap_to_carrier_stowed()
+		_sync_collider_and_visual_modes()
+		davit_state_changed.emit(_rhib_state)
 	_sync_occupant_rigs()
 
 
@@ -1304,12 +1349,102 @@ func get_sar_stage_name() -> String:
 	return ""
 
 
+static func _segment_intersects_box_2d(a: Vector2, b: Vector2, half_x: float, half_z: float) -> bool:
+	var d := b - a
+	var tmin := 0.0
+	var tmax := 1.0
+	if absf(d.x) < 0.0001:
+		if a.x < -half_x or a.x > half_x:
+			return false
+	else:
+		var tx1 := (-half_x - a.x) / d.x
+		var tx2 := (half_x - a.x) / d.x
+		tmin = maxf(tmin, minf(tx1, tx2))
+		tmax = minf(tmax, maxf(tx1, tx2))
+	if absf(d.y) < 0.0001:
+		if a.y < -half_z or a.y > half_z:
+			return false
+	else:
+		var ty1 := (-half_z - a.y) / d.y
+		var ty2 := (half_z - a.y) / d.y
+		tmin = maxf(tmin, minf(ty1, ty2))
+		tmax = minf(tmax, maxf(ty1, ty2))
+	return tmax >= tmin and tmax >= 0.0 and tmin <= 1.0
+
+
+func _plan_sar_route_avoiding_carrier(target_xz: Vector2) -> void:
+	_plan_shallow_route(target_xz)
+	if _carrier == null or not is_instance_valid(_carrier):
+		return
+	var cur_l3 := _carrier.to_local(Vector3(global_position.x, _carrier.global_position.y, global_position.z))
+	var tgt_l3 := _carrier.to_local(Vector3(target_xz.x, _carrier.global_position.y, target_xz.y))
+	var cur_l := Vector2(cur_l3.x, cur_l3.z)
+	var tgt_l := Vector2(tgt_l3.x, tgt_l3.z)
+	if not _segment_intersects_box_2d(cur_l, tgt_l, 10.0, 48.0):
+		return
+	var d_bow := absf(cur_l.y + 54.0) + absf(tgt_l.y + 54.0)
+	var d_stern := absf(cur_l.y - 54.0) + absf(tgt_l.y - 54.0)
+	var end_z: float = -54.0 if d_bow <= d_stern else 54.0
+	var cur_side: float = _get_davit_side_sign() if absf(cur_l.x) < 1.0 else signf(cur_l.x)
+	var tgt_side: float = signf(tgt_l.x) if absf(tgt_l.x) > 4.0 else -cur_side
+	var wp1_w := _carrier.to_global(Vector3(cur_side * 18.0, 0.0, end_z))
+	var bypass_wps: Array[Vector2] = [Vector2(wp1_w.x, wp1_w.z)]
+	if tgt_l.x * cur_side < 8.0:
+		var wp2_w := _carrier.to_global(Vector3(tgt_side * 18.0, 0.0, end_z))
+		bypass_wps.append(Vector2(wp2_w.x, wp2_w.z))
+	for i: int in range(bypass_wps.size() - 1, -1, -1):
+		_nav_route.insert(0, bypass_wps[i])
+	_nav_wp_idx = 0
+
+
+func _unstick_sar_from_carrier(to_carrier: bool) -> void:
+	var cur := Vector2(global_position.x, global_position.z)
+	_sar_low_spd_timer = 0.0
+	_sar_stall_timer = 0.0
+	_sar_progress_ref_xz = cur
+	_stuck_reverse_timer = 0.0
+	_stuck_timer = 0.0
+	if _carrier != null and is_instance_valid(_carrier):
+		var c_loc := _carrier.to_local(Vector3(cur.x, _carrier.global_position.y, cur.y))
+		var push_side: float = signf(c_loc.x) if absf(c_loc.x) > 0.5 else _get_davit_side_sign()
+		if absf(c_loc.x) < 18.0 and absf(c_loc.z) < 58.0:
+			var push_x: float = push_side * maxf(16.0, absf(c_loc.x) + 16.0)
+			var push_w := _carrier.to_global(Vector3(push_x, 0.0, clampf(c_loc.z, -54.0, 54.0)))
+			var safe_push := _resolve_obstacle_avoidance(cur, Vector2(push_w.x, push_w.z))
+			global_position.x = safe_push.x
+			global_position.z = safe_push.y
+			_sar_progress_ref_xz = safe_push
+			_speed_mps = 0.0
+			if _hydro != null:
+				_hydro.reset_motion(false)
+		if to_carrier:
+			var side := _get_davit_side_sign()
+			var c_loc2 := _carrier.to_local(Vector3(global_position.x, _carrier.global_position.y, global_position.z))
+			var live_pickup := _get_carrier_pickup_xz()
+			_nav_route.clear()
+			if c_loc2.x * side < 4.0:
+				var end_z: float = -54.0 if c_loc2.z <= 0.0 else 54.0
+				var wp1 := _carrier.to_global(Vector3(signf(c_loc2.x) * 18.0 if absf(c_loc2.x) > 0.5 else -side * 18.0, 0.0, end_z))
+				var wp2 := _carrier.to_global(Vector3(side * 18.0, 0.0, end_z))
+				_nav_route.append(Vector2(wp1.x, wp1.z))
+				_nav_route.append(Vector2(wp2.x, wp2.z))
+			_nav_route.append(live_pickup)
+			_nav_wp_idx = 0
+		else:
+			_plan_sar_route_avoiding_carrier(_sar_target_xz)
+	elif not to_carrier:
+		_plan_shallow_route(_sar_target_xz)
+
+
 func _begin_sar_transit_to_victim() -> void:
 	_sar_stage = SarSortieStage.SAR_TO_VICTIM
+	_sar_stall_timer = 0.0
+	_sar_low_spd_timer = 0.0
+	_sar_progress_ref_xz = Vector2(global_position.x, global_position.z)
 	_nav_dest_idx = -1
 	_nav_dest_name = "Vị trí nạn nhân SAR"
 	_nav_target_xz = _sar_target_xz
-	_plan_shallow_route(_sar_target_xz)
+	_plan_sar_route_avoiding_carrier(_sar_target_xz)
 	_sync_occupant_rigs()
 	rhib_announcement.emit("[XUỒNG %s] Thủy thủ cứu hộ xuất phát rẽ sóng thẳng tới tọa độ nạn nhân!" % rhib_callsign)
 
@@ -1329,19 +1464,36 @@ func _step_sar_pickup_sortie(delta: float) -> void:
 				_nav_route.clear()
 				_sar_victims_onboard = true
 				_sar_boarding_timer = 2.5
+				_sar_stall_timer = 0.0
+				_sar_low_spd_timer = 0.0
 				_sar_stage = SarSortieStage.SAR_BOARDING_WAIT
 				_sync_occupant_rigs()
 				if _sar_on_picked_up.is_valid():
 					_sar_on_picked_up.call()
 				rhib_announcement.emit("[XUỒNG %s] Đã vớt thành công nạn nhân mặc áo phao lên xuồng! Kiểm tra sơ cứu (2.5 giây)..." % rhib_callsign)
 				return
+			# Anti-stall watchdog (12.0s) & carrier hull rub unstick (< 0.8 m/s for > 2.5s)
+			if cur.distance_to(_sar_progress_ref_xz) >= 3.0:
+				_sar_progress_ref_xz = cur
+				_sar_stall_timer = 0.0
+			else:
+				_sar_stall_timer += dt
+			if absf(_speed_mps) < 0.8:
+				_sar_low_spd_timer += dt
+			else:
+				_sar_low_spd_timer = 0.0
+			if _sar_low_spd_timer > 2.5 or _sar_stall_timer >= 12.0:
+				_unstick_sar_from_carrier(false)
+				return
 			# Smooth deceleration inside 12.0m for precision pickup stop < 3.5m
 			var target_cruise := COXSWAIN_CRUISE_MPS
 			if dist < 12.0:
 				target_cruise = lerpf(2.8, 9.5, clampf((dist - 3.5) / 8.5, 0.0, 1.0))
 			if _nav_route.is_empty():
-				_nav_route.append(_sar_target_xz)
-				_nav_wp_idx = 0
+				_plan_sar_route_avoiding_carrier(_sar_target_xz)
+				if _nav_route.is_empty():
+					_nav_route.append(_sar_target_xz)
+					_nav_wp_idx = 0
 			_advance_marine_route(dt, target_cruise, 3.2, Vector2.ZERO, target_cruise)
 		SarSortieStage.SAR_BOARDING_WAIT:
 			_step_manual_dynamics(dt, 0.0, 0.0)
@@ -1349,6 +1501,9 @@ func _step_sar_pickup_sortie(delta: float) -> void:
 			if _sar_boarding_timer <= 0.0:
 				_sar_stage = SarSortieStage.SAR_TO_CARRIER
 				_sar_hoist_wait_timer = 0.0
+				_sar_stall_timer = 0.0
+				_sar_low_spd_timer = 0.0
+				_sar_progress_ref_xz = Vector2(global_position.x, global_position.z)
 				_nav_dest_idx = 0
 				_nav_dest_name = "Về Tàu %s" % carrier_callsign
 				var live_pickup := _get_carrier_pickup_xz()
@@ -1366,6 +1521,8 @@ func _step_sar_pickup_sortie(delta: float) -> void:
 			var dav_xz := _get_davit_local_xz()
 			var d_dav := Vector2(c_loc.x - dav_xz.x, c_loc.z - dav_xz.y).length()
 			if c_loc.x * side >= 3.5 and d_dav <= 14.5:
+				_sar_stall_timer = 0.0
+				_sar_low_spd_timer = 0.0
 				_step_coxswain_carrier_station_keep(dt)
 				_sar_hoist_wait_timer += dt
 				if can_hoist_now() or _sar_hoist_wait_timer >= 2.2:
@@ -1379,6 +1536,19 @@ func _step_sar_pickup_sortie(delta: float) -> void:
 						_hydro.world_vel_xz = Vector2(cvel.x, cvel.z)
 					if request_hoist_to_davit():
 						_sar_stage = SarSortieStage.SAR_HOISTING
+				return
+			# Anti-stall watchdog (12.0s) & carrier hull rub unstick (< 0.8 m/s for > 2.5s)
+			if cur.distance_to(_sar_progress_ref_xz) >= 3.0:
+				_sar_progress_ref_xz = cur
+				_sar_stall_timer = 0.0
+			else:
+				_sar_stall_timer += dt
+			if absf(_speed_mps) < 0.8:
+				_sar_low_spd_timer += dt
+			else:
+				_sar_low_spd_timer = 0.0
+			if _sar_low_spd_timer > 2.5 or _sar_stall_timer >= 12.0:
+				_unstick_sar_from_carrier(true)
 				return
 			if _nav_route.is_empty():
 				_nav_route.append(_get_carrier_pickup_xz())
@@ -1703,10 +1873,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if _rhib_state == RhibState.STOWED_ON_DAVIT:
 		var in_other_int := (
-			InteriorManager != null
-			and InteriorManager.is_in_interior()
-			and InteriorManager.current_building_id != "commander_home"
-			and not InteriorManager.is_external_uav_pilot_view_active()
+			_interior_mgr != null
+			and is_instance_valid(_interior_mgr)
+			and bool(_interior_mgr.call("is_in_interior"))
+			and str(_interior_mgr.get("current_building_id")) != "commander_home"
+			and not bool(_interior_mgr.call("is_external_uav_pilot_view_active"))
 		)
 		var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
 		var is_far := (cam != null and is_instance_valid(cam) and cam.global_position.distance_squared_to(global_position) > 600.0 * 600.0)
@@ -1730,10 +1901,11 @@ func _physics_process(delta: float) -> void:
 		return
 	if not _is_controlling and _sar_stage == SarSortieStage.SAR_NONE and _drive_mode != DriveMode.COXSWAIN_DRIVING and not _gps_autopilot and not _rth_autopilot and absf(_speed_mps) < 0.05:
 		var in_other_int_w := (
-			InteriorManager != null
-			and InteriorManager.is_in_interior()
-			and InteriorManager.current_building_id != "commander_home"
-			and not InteriorManager.is_external_uav_pilot_view_active()
+			_interior_mgr != null
+			and is_instance_valid(_interior_mgr)
+			and bool(_interior_mgr.call("is_in_interior"))
+			and str(_interior_mgr.get("current_building_id")) != "commander_home"
+			and not bool(_interior_mgr.call("is_external_uav_pilot_view_active"))
 		)
 		var cam_w := get_viewport().get_camera_3d() if get_viewport() != null else null
 		var far_w := (cam_w != null and is_instance_valid(cam_w) and cam_w.global_position.distance_squared_to(global_position) > 600.0 * 600.0)
@@ -3032,11 +3204,13 @@ func get_active_destination_index() -> int:
 
 
 func get_chauffeur_destinations() -> Array[Dictionary]:
-	return CHAUFFEUR_DESTINATIONS
+	if _chauffeur_destinations_cache.is_empty():
+		_rebuild_chauffeur_destinations_cache()
+	return _chauffeur_destinations_cache
 
 
 func get_quick_destinations() -> Array[Dictionary]:
-	return CHAUFFEUR_DESTINATIONS
+	return get_chauffeur_destinations()
 
 
 func get_chauffeur_profile_defs() -> Array:

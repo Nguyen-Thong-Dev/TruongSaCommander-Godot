@@ -313,11 +313,19 @@ func reset_fleet_commands() -> void:
 # MULTI-WAYPOINT GPS QUEUES (1..4 SAFE CLAMPED WAYPOINTS PER SHIP)
 # ==============================================================================
 
+func _is_ship_busy_with_sar(ship: Node) -> bool:
+	return ship != null and is_instance_valid(ship) and ship.has_method("is_busy_with_sar") and bool(ship.call("is_busy_with_sar"))
+
+
 func add_ship_waypoint(ship_id: String, world_xz: Vector2, clear_existing: bool = false) -> bool:
 	var sid := _normalize_ship_id(ship_id)
 	if sid.is_empty() or not world_xz.is_finite():
 		return false
 	_resolve_missing_refs()
+	var ship_node := _get_ship_node(sid)
+	if _is_ship_busy_with_sar(ship_node):
+		fleet_announcement.emit("[HẠM ĐỘI] %s đang làm nhiệm vụ cứu hộ SAR khẩn cấp - giữ nguyên hành trình SAR!" % _get_ship_display_name(sid))
+		return false
 
 	var safe_xz := _clamp_marine_xz(world_xz)
 	var q := _get_manual_queue(sid)
@@ -494,6 +502,14 @@ func command_formation(formation_id: String, anchor_xz: Vector2 = Vector2.INF) -
 				_formation_anchor_xz.y,
 			]
 
+	var sar_busy_names: Array[String] = []
+	if _is_ship_busy_with_sar(_csb8002):
+		sar_busy_names.append("CSB 8002")
+	if _is_ship_busy_with_sar(_csb8005):
+		sar_busy_names.append("CSB 8005")
+	if fid != FORMATION_NONE and not sar_busy_names.is_empty() and not msg.is_empty():
+		msg += " (Giữ nguyên hành trình cứu hộ SAR cho %s)" % " & ".join(sar_busy_names)
+
 	_rebuild_public_waypoints_view()
 	_refresh_state_snapshot()
 	fleet_command_changed.emit()
@@ -556,19 +572,24 @@ func command_fleet_waypoint(world_xz: Vector2, clear_existing: bool = false) -> 
 		wp_csb5 = _ensure_min_separation_multi(wp_csb5, [wp_hq, wp_csb, wp_kilo], -fwd)
 
 		var added_any := false
+		var sar_skipped: Array[String] = []
 		if _manual_wps_hq179.size() < MAX_WAYPOINTS_PER_SHIP:
 			var empty_hq := _manual_wps_hq179.is_empty()
 			_manual_wps_hq179.append(wp_hq)
 			if empty_hq or not _is_ship_on_autopilot(_hq179):
 				_dispatch_ship_goto(SHIP_HQ179, _manual_wps_hq179[0], "Biên Đội GPS")
 			added_any = true
-		if _manual_wps_csb8002.size() < MAX_WAYPOINTS_PER_SHIP:
+		if _is_ship_busy_with_sar(_csb8002):
+			sar_skipped.append("CSB 8002")
+		elif _manual_wps_csb8002.size() < MAX_WAYPOINTS_PER_SHIP:
 			var empty_csb := _manual_wps_csb8002.is_empty()
 			_manual_wps_csb8002.append(wp_csb)
 			if empty_csb or not _is_ship_on_autopilot(_csb8002):
 				_dispatch_ship_goto(SHIP_CSB8002, _manual_wps_csb8002[0], "Biên Đội GPS")
 			added_any = true
-		if _csb8005 != null and is_instance_valid(_csb8005) and _manual_wps_csb8005.size() < MAX_WAYPOINTS_PER_SHIP:
+		if _is_ship_busy_with_sar(_csb8005):
+			sar_skipped.append("CSB 8005")
+		elif _csb8005 != null and is_instance_valid(_csb8005) and _manual_wps_csb8005.size() < MAX_WAYPOINTS_PER_SHIP:
 			var empty_csb5 := _manual_wps_csb8005.is_empty()
 			_manual_wps_csb8005.append(wp_csb5)
 			if empty_csb5 or not _is_ship_on_autopilot(_csb8005):
@@ -585,7 +606,8 @@ func command_fleet_waypoint(world_xz: Vector2, clear_existing: bool = false) -> 
 		_refresh_state_snapshot()
 		fleet_command_changed.emit()
 		if added_any:
-			fleet_announcement.emit("[BIÊN ĐỘI · GPS] Toàn biên đội cơ động tới (%.0f, %.0f) (giãn cách an toàn chống va chạm)!" % [safe_xz.x, safe_xz.y])
+			var sar_note := (" (Giữ nguyên nhiệm vụ SAR cho %s)" % " & ".join(sar_skipped)) if not sar_skipped.is_empty() else ""
+			fleet_announcement.emit("[BIÊN ĐỘI · GPS] Toàn biên đội cơ động tới (%.0f, %.0f) (giãn cách an toàn chống va chạm)!%s" % [safe_xz.x, safe_xz.y, sar_note])
 		else:
 			fleet_announcement.emit("[BIÊN ĐỘI · GPS] Các tàu đã đạt tối đa 4 điểm GPS! Hãy nhấn Xóa Tuyến để lập lộ trình mới.")
 		return
@@ -785,11 +807,16 @@ func command_fleet_return_to_harbor() -> String:
 	_rth_detached_ships[SHIP_CSB8005] = true
 	_rth_detached_ships[SHIP_KILO636] = true
 
+	var sar_busy_names: Array[String] = []
 	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("command_return_to_harbor"):
 		_hq179.call("command_return_to_harbor")
-	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("start_autopilot_patrol"):
+	if _is_ship_busy_with_sar(_csb8002):
+		sar_busy_names.append("CSB 8002")
+	elif _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("start_autopilot_patrol"):
 		_csb8002.call("start_autopilot_patrol", "return")
-	if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("start_autopilot_patrol"):
+	if _is_ship_busy_with_sar(_csb8005):
+		sar_busy_names.append("CSB 8005")
+	elif _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("start_autopilot_patrol"):
 		_csb8005.call("start_autopilot_patrol", "return")
 	if _kilo636 != null and is_instance_valid(_kilo636) and _kilo636.has_method("recall_to_berth"):
 		_kilo636.call("recall_to_berth")
@@ -797,7 +824,8 @@ func command_fleet_return_to_harbor() -> String:
 	_rebuild_public_waypoints_view()
 	_refresh_state_snapshot()
 	fleet_command_changed.emit()
-	var msg := "[BIÊN ĐỘI · VỀ CẢNG] Toàn biên đội (HQ-179 · CSB 8002 · CSB 8005 · Kilo 636) cơ động quay về neo đậu an toàn tại Quân Cảng Trường Sa!"
+	var sar_note := (" (Giữ nguyên nhiệm vụ cứu hộ SAR cho %s)" % " & ".join(sar_busy_names)) if not sar_busy_names.is_empty() else ""
+	var msg := "[BIÊN ĐỘI · VỀ CẢNG] Biên đội hải quân cơ động quay về neo đậu an toàn tại Quân Cảng Trường Sa!%s" % sar_note
 	fleet_announcement.emit(msg)
 	return msg
 
@@ -883,6 +911,8 @@ func _step_ship_waypoint_queue(ship_id: String, queue: Array[Vector2]) -> bool:
 	if ship == null or not is_instance_valid(ship) or not (ship is Node3D):
 		return false
 	if bool(_rth_detached_ships.get(ship_id, false)) or (ship.has_method("is_rth_active") and bool(ship.call("is_rth_active"))):
+		return false
+	if _is_ship_busy_with_sar(ship):
 		return false
 
 	var cur_p := (ship as Node3D).global_position
@@ -1054,6 +1084,8 @@ func _maybe_reissue_formation_ship(ship_id: String, station_xz: Vector2, leader_
 	if ship == null or not is_instance_valid(ship) or not (ship is Node3D):
 		return
 	if bool(_rth_detached_ships.get(ship_id, false)) or (ship.has_method("is_rth_active") and bool(ship.call("is_rth_active"))):
+		return
+	if _is_ship_busy_with_sar(ship):
 		return
 
 	var cur_p := (ship as Node3D).global_position
@@ -1607,6 +1639,8 @@ func _dispatch_ship_goto(ship_id: String, target_xz: Vector2, label: String) -> 
 	var ship := _get_ship_node(ship_id)
 	if ship == null or not is_instance_valid(ship):
 		return
+	if _is_ship_busy_with_sar(ship):
+		return
 
 	var safe_xz := _clamp_marine_xz(target_xz)
 	if ship.has_method("command_goto_world_xz"):
@@ -1628,6 +1662,8 @@ func _stop_ship_gps_if_idle_and_allowed(ship_id: String) -> void:
 		return
 	var ship := _get_ship_node(ship_id)
 	if ship == null or not is_instance_valid(ship):
+		return
+	if _is_ship_busy_with_sar(ship):
 		return
 	if ship_id == SHIP_HQ179:
 		if ship.has_method("get_autopilot_mode") and str(ship.call("get_autopilot_mode")) == "gps":
@@ -1660,7 +1696,7 @@ func _sync_ship_view_array(ship_id: String, manual_q: Array[Vector2], form_goal:
 		return
 	var ship_ref: Node = _get_ship_node(ship_id)
 	var is_rth := (ship_ref != null and ship_ref.has_method("is_rth_active") and bool(ship_ref.call("is_rth_active")))
-	if _active_formation != FORMATION_NONE and form_goal.is_finite() and not _is_ship_manually_piloted(ship_id) and not bool(_rth_detached_ships.get(ship_id, false)) and not is_rth:
+	if _active_formation != FORMATION_NONE and form_goal.is_finite() and not _is_ship_manually_piloted(ship_id) and not bool(_rth_detached_ships.get(ship_id, false)) and not is_rth and not _is_ship_busy_with_sar(ship_ref):
 		var cur_xz := _get_ship_xz(ship_id, form_goal)
 		if cur_xz.distance_to(form_goal) > FORMATION_STATION_HOLD_M:
 			out_view.append(form_goal)
