@@ -31,6 +31,7 @@ var _btn_new_game: Button = null
 var _btn_cinematic: Button = null
 var _btn_settings: Button = null
 var _btn_guide: Button = null
+var _lbl_footer: Label = null
 
 # In-Menu Sub-Modals (Settings, Guide, New-Game Confirmation)
 var _modal_dimmer: ColorRect = null
@@ -166,9 +167,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v9.0.0)
+	# Subtitle + Release Version Badge (v10.0.0)
 	var sub := Label.new()
-	sub.text = "v9.0.0 - Biển Động, Gió Toàn Cầu & ATC"
+	sub.text = "v10.0.0 - Đảo Sống Động · Nhân Vật 25 Khớp & Phương Anh"
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -227,14 +228,18 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v9.0.0)
+	# Footer badge (v10.0.0 — strictly 1 single line even at 740x360!)
 	var footer := Label.new()
-	footer.text = "v9.0.0 · Metal 30/60 FPS · Gió Biển & ATC"
-	footer.add_theme_font_size_override("font_size", 12)
+	footer.name = "LblTitleFooter"
+	footer.text = "v10.0.0 · Metal 30/60 FPS · Gió Biển, ATC & Đảo Sống Động"
+	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	footer.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	footer.autowrap_mode = TextServer.AUTOWRAP_OFF
+	footer.clip_text = true
+	footer.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	vbox.add_child(footer)
+	_lbl_footer = footer
 
 	_apply_scroll_pass_filters(vbox)
 	TouchScrollGuard.install(card_scroll)
@@ -302,7 +307,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v9.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v10.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -383,12 +388,12 @@ func _build_modals() -> void:
 		[
 			"submarine",
 			"4. Tàu Ngầm Kilo 636 HQ-182, Phương Tiện & Phím Tắt PC",
-			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng (5 Tầng 15 Khoang Đi Bộ Liền Mạch): nhấn [E] tại Cầu Lên Tàu hoặc khi bơi để lên Boong 2 Tầng với HUD Đi Boong thoáng, hoặc nhấn [G] Cầm Lái Ngay; mở 3 cửa kín nước ngoại thất (Sau Đài Chỉ Huy, Mạn Phải Boong Chính, Vách Trước Hầm Ka-27PL) bước thẳng không màn hình tải qua 8 cầu thang bộ xuống trọn 5 tầng 15 khoang (Tầng 02 CIC/Thông Tin/Sonar Zarya-M, Tầng 01 (Hạm Trưởng, Bếp-Phòng Ăn, Quân Y, Khoang Nghỉ), Tầng -01 (Hầm Đạn 130mm, 48 VLS, Trạm Chống Chìm, Ngư Lôi Paket-NK, Kho Lương Thực-Lạnh -18 C), Tầng -02 Phòng Máy CODAG/Máy Phụ/Kho Dầu JP-5) với Bảng Hỏa Lực CIC & Cam VLS Trực Tiếp; mở/đóng cửa hầm Ka-27PL [E], chạm 'Đẩy Ka-27' / 'Bay Ka-27' & phóng Flycam Hạm Đội HQ-179 ([F6]).\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift (hoặc giữ nút Chạy Nhanh đa chạm) · Nhảy: Space · Ống Nhòm Quân Sự 2x/4x: [B] · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái Xuồng / Cầm Lái Ngay HQ-179 & Kilo 636: [G].\n- Xe Vận Tải KamAZ-65224 6x6 (Lữ Đoàn 147 Bay 1): lái trực tiếp trên toàn đảo & cầu cảng, nhận 9 tuyến vận tải Kho Hậu Cần (#30) & Trạm Dầu Khí từ Tablet hoặc bàn điều vận và nhấn [E] tại điểm bốc/dỡ hàng.\n- Tablet Thủ Trưởng Quốc Thông (7 Tab chuẩn hóa v9.0.0): [M] 0 Bản Đồ ECDIS 100% Hệ Mét (ngăn kéo Lớp | Tuyến | Hoạt Động, chọn Cá Nhân / HQ-179 / CSB 8002 / Kilo 636 / Biên Đội chấm tới 4 điểm GPS, theo dõi sống UAZ-469 & KamAZ-65224) · [Tab] 1 Hải Quân (Biên Đội & Tàu + 4 kịch bản Tập Trận BDA) · 2 Không Quân (Phi Đội & Bay + Điều Phối ATC 2 luồng cho đủ 10 máy bay) · 3 Quản Lý Đảo (Đảo & 9 tuyến Hậu Cần + Dầu Khí + Dân Vận & Bão + Quân Lực 48) · 4 Nhiệm Vụ (6 nhiệm vụ Tuần Tra + Phê Duyệt 2 Cấp + Sự Kiện) · 5 Hồ Sơ (Gia Đình Quốc Thông + 7 Kỳ Quan Ghim GPS) · 6 Cài Đặt (Gió, 13 cấp Beaufort, tách Cấp Sóng & Nhịp Sự Kiện).\n- Flycam Cá Nhân & Hạm Đội (CSB 8002 / HQ-179): [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
+			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng (5 Tầng 15 Khoang Đi Bộ Liền Mạch): nhấn [E] tại Cầu Lên Tàu hoặc khi bơi để lên Boong 2 Tầng với HUD Đi Boong thoáng, hoặc nhấn [G] Cầm Lái Ngay; mở 3 cửa kín nước ngoại thất (Sau Đài Chỉ Huy, Mạn Phải Boong Chính, Vách Trước Hầm Ka-27PL) bước thẳng không màn hình tải qua 8 cầu thang bộ xuống trọn 5 tầng 15 khoang (Tầng 02 CIC/Thông Tin/Sonar Zarya-M, Tầng 01 (Hạm Trưởng, Bếp-Phòng Ăn, Quân Y, Khoang Nghỉ), Tầng -01 (Hầm Đạn 130mm, 48 VLS, Trạm Chống Chìm, Ngư Lôi Paket-NK, Kho Lương Thực-Lạnh -18 C), Tầng -02 Phòng Máy CODAG/Máy Phụ/Kho Dầu JP-5) với Bảng Hỏa Lực CIC & Cam VLS Trực Tiếp; mở/đóng cửa hầm Ka-27PL [E], chạm 'Đẩy Ka-27' / 'Bay Ka-27' & phóng Flycam Hạm Đội HQ-179 ([F6]).\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift (hoặc giữ nút Chạy Nhanh đa chạm) · Nhảy: Space · Ống Nhòm Quân Sự 2x/4x: [B] · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái Xuồng / Cầm Lái Ngay HQ-179 & Kilo 636: [G].\n- Xe Vận Tải KamAZ-65224 6x6 (Lữ Đoàn 147 Bay 1): lái trực tiếp trên toàn đảo & cầu cảng, nhận 9 tuyến vận tải Kho Hậu Cần (#30) & Trạm Dầu Khí từ Tablet hoặc bàn điều vận và nhấn [E] tại điểm bốc/dỡ hàng.\n- Tablet Thủ Trưởng Quốc Thông (7 Tab chuẩn hóa v10.0.0): [M] 0 Bản Đồ ECDIS 100% Hệ Mét (ngăn kéo Lớp | Tuyến | Hoạt Động, chọn Cá Nhân / HQ-179 / CSB 8002 / Kilo 636 / Biên Đội chấm tới 4 điểm GPS, theo dõi sống UAZ-469 & KamAZ-65224) · [Tab] 1 Hải Quân (Biên Đội & Tàu + 4 kịch bản Tập Trận BDA) · 2 Không Quân (Phi Đội & Bay + Điều Phối ATC 2 luồng cho đủ 10 máy bay) · 3 Quản Lý Đảo (Đảo & 9 tuyến Hậu Cần + Dầu Khí + Dân Vận & Bão + Quân Lực 48) · 4 Nhiệm Vụ (6 nhiệm vụ Tuần Tra + Phê Duyệt 2 Cấp + Sự Kiện) · 5 Hồ Sơ (Gia Đình Quốc Thông + Tủ Đồ 4 Bộ Phương Anh + 7 Kỳ Quan Ghim GPS) · 6 Cài Đặt (Gió, 13 cấp Beaufort, tách Cấp Sóng & Nhịp Sự Kiện).\n- Flycam Cá Nhân & Hạm Đội (CSB 8002 / HQ-179): [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
 		],
 		[
-			"fuel",
-			"5. Điểm Mới v9.0.0: Biển Động, Gió Toàn Cầu, ATC 2 Luồng & Hệ Mét",
-			"- Điểm mới v9.0.0: Hệ thống Gió Toàn Cầu 0..360 độ & 13 cấp Beaufort tự đồng bộ 7 cấp sóng (hỗ trợ Tách riêng Cấp Sóng) cùng đại dương 6 sóng Gerstner xoay pha liên tục không xé mặt nước, mây/cờ/cây/ống gió/đuốc Giàn Khoan & mưa ngả theo gió thực; thủy động học 3-DOF tính dạt gió, xoay mũi đón gió, xô sóng ngang & cản sóng đầu mũi cho toàn hạm đội (bảo toàn 100% Tự Vào Cảng); Điều Phối Không Lưu ATC 2 luồng cho đủ 10 máy bay (Đường băng 09/27 + Sân Đỗ H & trực thăng tàu chiến) với bảng điều khiển dùng chung tại Tháp ATC [E] & Tablet Tab 2 (Ưu Tiên #1 / Tạm Giữ / Cấp Phép), phi công tĩnh trong buồng lái, Nhịp Sự Kiện 3 chế độ (Thư Giãn / Cân Bằng / Căng Thẳng) & chuẩn 100% Hệ Mét (km/h, m / km).\n- Su-30MK2 QRA, ECDIS & Dầu Khí Biển Đông: Biên đội Su-30MK2 (8581 & 8582) tại Lô P-I + Camera Quan Sát 360 độ 6 máy bay, Hải Đồ ECDIS toàn màn hình (thước đo A <-> B, 7 lớp, thẻ AIS sống), mạng đường nhựa Y=2.48m, lưới điện TBA-1/2/3, Vườn Tăng Gia Lô P-B, tổ hợp Giàn Khoan ĐẠI HÙNG-TS (220, 2620), FSO Trường Sa-01, PSV Trường Sa-09 và Trụ Sở Dầu Khí SCADA 6 giếng WELL-01..WELL-06.",
+			"heart",
+			"5. Điểm Mới v10.0.0: Đảo Sống Động, Nhân Vật 25 Khớp & Phương Anh",
+			"- Điểm mới v10.0.0: Đại tu toàn bộ 5 khung nhân vật 25 khớp Blender 5.3 (gồm hình mẫu riêng cho Vợ Phương Anh) cùng 10 phụ kiện rời 1-DC (tóc bồng bềnh đung đưa theo gió biển, áo dài hoa bàng vuông, đầm biển, tạp dề bếp, nón lá, mũ rộng vành, túi cói, máy ảnh báo chí), shader chớp mắt & biểu cảm 0-DC (neutral/mỉm cười/cảnh giác), ~88 hoạt ảnh hòa trộn mượt Crossfade Slerp 4 dáng đi & hướng mắt nhìn theo Thủ Trưởng; Tủ Đồ 4 Bộ cho Vợ Phương Anh (Tự Động / Áo Dài / Đầm Biển / Đồ Bếp / Lụa Tối) đồng bộ 2 chiều ngay trong Hộp Thoại & Tablet Tab 5 Hồ Sơ; 14 phong cách trang phục dân sự ven biển (ngư dân, tiểu thương, người cao tuổi tập thái cực quyền, học sinh đổi đồ sau giờ học, đội bóng chuyền Đỏ/Xanh) cùng phản ứng giữ mũ/trú mưa theo gió thực & Save Schema v11.\n- Kế thừa trọn vẹn v9.0.0 (Gió Toàn Cầu 0..360 độ, 13 cấp Beaufort, Biển Động 6 sóng pha liên tục, thủy động gió/sóng 3-DOF, ATC 2 luồng 10 máy bay, phi công tĩnh, Nhịp Sự Kiện & 100% Hệ Mét km/h, m / km), Biên đội QRA Su-30MK2 8581/8582, Hải Đồ ECDIS & tổ hợp Dầu Khí ĐẠI HÙNG-TS.",
 		],
 	]
 	for sec: Array in guide_sections:
@@ -541,6 +546,9 @@ func _apply_safe_area() -> void:
 		for b: Button in [_btn_continue, _btn_new_game, _btn_cinematic, _btn_settings, _btn_guide]:
 			if b != null:
 				b.custom_minimum_size = Vector2(btn_w, b.custom_minimum_size.y)
+		if _lbl_footer != null:
+			var footer_fs := 10 if card_w < 365.0 else (11 if card_w < 405.0 else 12)
+			_lbl_footer.add_theme_font_size_override("font_size", footer_fs)
 
 	# Clamp Settings & Guide modals strictly within safe area (zero clipping at 1.30x!)
 	if _settings_modal != null:

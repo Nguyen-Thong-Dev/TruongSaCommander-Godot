@@ -1,19 +1,22 @@
 extends Node
 class_name NPCBrainDirector
 
-## V6.8.0 Living Island NPC Brain Director (Metal iOS 60 FPS, 100% Zero-Alloc Steady-State).
+## V10.0.0 Living Island NPC Brain Director (Metal iOS 30/60 FPS, 100% Zero-Alloc Steady-State).
 ## Centralizes:
 ## 1. Pre-allocated 16m x 16m 2D Spatial Hash Grid (flat PackedInt32Array linked lists, 10 Hz rebuild)
 ##    for O(1)-neighborhood queries & drop-in grid-accelerated soft NPC separation (3x3 cells).
-## 2. World Stimulus Blackboard & 4-Tier Priority Reflex Stack (human latency 0.08-0.45s):
+## 2. World Stimulus Blackboard & 5-Tier Priority Reflex Stack (human latency 0.08-0.45s):
 ##    - P100 VEHICLE_EVADE: CommanderJeep (+Z fwd) & IslandTraffic (-Z fwd) moving corridors + horn honks
 ##    - P90  COMBAT_SHELTER & STORM_EMERGENCY (+ Post-Storm Rainbow Sky Viewing)
-##    - P80  SPECTACLE_REACT: Bastion-P / S-400 launches & intercepts + low-flying aircraft (<100m, <130m)
+##    - P80  SPECTACLE_REACT: Bastion-P / S-400 launches & intercepts + low-flying aircraft (<100m, <145m)
 ##    - P70  PLAYER_SOCIAL & PHOTO_MODE: Camera pose/salute, photo-saved thanks, outfit-aware greetings
+##    - P62  WEATHER_SHELTER (v9.0.0 Wind >= Beaufort 7 & Rain): Routes free-roaming outdoor civilians
+##           toward nearest house porch / shelter with wind_hold_hat / rain_dash_cover / shelter_huddle
 ## 3. Time-Sliced Utility AI (10 NPCs/frame ~7 Hz/NPC, priority 36..42, strict duty_lock guardrails):
-##    - 25+ Outdoor Bench Reservations (cached once from "sittable_anchors") + Polite Commander Seat Yield
+##    - Complete ~100-Animation Whitelist (including all +25 V10 animations -> ZERO fallback to idle!)
+##    - 25+ Outdoor Bench Reservations (sit_chair -> sit_idle_relaxed) + Polite Commander Seat Yield
 ##    - 2-3 NPC 2-Turn Topic-Paired Conversational Clusters (MAX_CLUSTERS=6 flat pool, exact gaze lock)
-##    - Micro-Actions (Seawall Lookouts, HQ-571 / C-295M Activity Watching, Stretch Relax, Check Phone)
+##    - Contextual V10 Micro-Actions (Monument Selfie, Pagoda Incense, Midday Fan, Market/Canteen/Mil)
 ##    - 7-Tag Episodic Memory Recording across world events -> contextual [E] reactions
 ## Strict Guardrails: 0 new CharacterBody3D, 0 dynamic lights, 0 per-tick heap allocations,
 ## 0 Unicode emojis or non-ASCII arrows, full signal disconnect & ref cleanup in _exit_tree().
@@ -68,6 +71,152 @@ const CLUSTER_FLAT_SLOTS: int = MAX_CLUSTERS * MAX_CLUSTER_MEMBERS
 const VBALL_COURT_CENTER := Vector3(-240.0, 2.52, -203.0)
 const C295_STAND1_LOOK := Vector3(90.0, 4.8, -296.0)
 const MAINLAND_PORT_CENTER := Vector3(-56.0, 2.85, -36.0)
+const MONUMENT_POS := Vector3(0.0, 2.52, -135.0)
+const PAGODA_YARD_POS := Vector3(110.5, 2.48, -185.0)
+const MARKET_CENTER_POS := Vector3(-86.0, 2.48, -179.0)
+const CANTEEN_CENTER_POS := Vector3(-218.5, 2.52, -198.0)
+
+const WEATHER_GALE_BEAUFORT_MIN: int = 7
+const WEATHER_SHELTER_REFRESH_SEC: float = 2.0
+
+# Complete V10 Animation Whitelist (~100 valid HumanoidRigHelper.apply_pose() actions -> 0 erroneous idle fallbacks!)
+const V10_NEW_ANIMATIONS: PackedStringArray = [
+	"market_bargain",
+	"hand_over_bag",
+	"crouch_sort_produce",
+	"mend_fishing_net",
+	"carry_meal_tray",
+	"canteen_laugh_pat",
+	"hand_fan_heat",
+	"hold_child_hand",
+	"monument_selfie",
+	"elder_taichi",
+	"incense_bow",
+	"laundry_hang",
+	"radio_shoulder_check",
+	"read_tactical_map",
+	"squad_morning_jog",
+	"pull_mooring_line",
+	"rifle_guard_shift",
+	"arms_crossed_brief",
+	"binocular_sweep",
+	"salute_relax",
+	"wind_hold_hat",
+	"rain_dash_cover",
+	"wife_greet_warm",
+	"wife_tie_apron",
+	"sit_idle_relaxed",
+]
+
+const ANIMATION_WHITELIST: Dictionary = {
+	# Core Locomotion & Base Stances
+	"idle": true,
+	"stand": true,
+	"guard_stand": true,
+	"walk": true,
+	"run": true,
+	"jog": true,
+	"march": true,
+	"jump": true,
+	"fall": true,
+	"swim_tread": true,
+	"swim_stroke": true,
+	# Social, Ceremony & Seated
+	"salute": true,
+	"wave": true,
+	"sit_chair": true,
+	"sit_talk": true,
+	"sit_phone": true,
+	"steer_wheel": true,
+	"drink_tea": true,
+	"type_radar": true,
+	"type_console": true,
+	"read_book": true,
+	"read_book_2hand": true,
+	"study_class": true,
+	"study_write": true,
+	"eat_meal": true,
+	"sit_watch_tv": true,
+	"sleep_lie": true,
+	# Commander Family & Intimate Moments
+	"sleep_cuddle_husband": true,
+	"sleep_cuddle_wife": true,
+	"kiss_forehead_giver": true,
+	"kiss_forehead_receiver": true,
+	"hug_wife_giver": true,
+	"hug_wife_receiver": true,
+	"pat_head_son": true,
+	"pat_head_daughter": true,
+	"pat_head_receive": true,
+	"hug_kid_giver": true,
+	"hug_kid_receiver": true,
+	"pet_dog_crouch": true,
+	# Island Work, Medical, Cultural & Training
+	"play_guitar": true,
+	"meditate_pray": true,
+	"cook_stir": true,
+	"cook_stir_2hand": true,
+	"sort_fish": true,
+	"sort_mail": true,
+	"water_garden": true,
+	"repair_weld": true,
+	"examine_med": true,
+	"doctor_exam": true,
+	"inspect_cargo": true,
+	"inspect_sandtable": true,
+	"sweep_broom": true,
+	"fish_cast_reel": true,
+	"chalk_teach": true,
+	"binoculars_look": true,
+	"marshall_dual_wave": true,
+	"pull_up": true,
+	"pull_up_high": true,
+	"parallel_dips": true,
+	"pushup": true,
+	"climb_obstacle": true,
+	"volleyball_play": true,
+	"volleyball_dig": true,
+	"volleyball_set": true,
+	"kid_play_bounce": true,
+	# Brain Director Reflex & Micro-Animations
+	"talk_pair": true,
+	"patrol_talk": true,
+	"listen_nod": true,
+	"watch_sky": true,
+	"point_sky": true,
+	"dodge_sidestep": true,
+	"photo_pose": true,
+	"check_phone": true,
+	"stretch_relax": true,
+	"shelter_huddle": true,
+	"cheer_clap": true,
+	# V10 +25 Vietnamese Coastal Life, Military Duty, Family & Weather Animations
+	"market_bargain": true,
+	"hand_over_bag": true,
+	"crouch_sort_produce": true,
+	"mend_fishing_net": true,
+	"carry_meal_tray": true,
+	"canteen_laugh_pat": true,
+	"hand_fan_heat": true,
+	"hold_child_hand": true,
+	"monument_selfie": true,
+	"elder_taichi": true,
+	"incense_bow": true,
+	"laundry_hang": true,
+	"radio_shoulder_check": true,
+	"read_tactical_map": true,
+	"squad_morning_jog": true,
+	"pull_mooring_line": true,
+	"rifle_guard_shift": true,
+	"arms_crossed_brief": true,
+	"binocular_sweep": true,
+	"salute_relax": true,
+	"wind_hold_hat": true,
+	"rain_dash_cover": true,
+	"wife_greet_warm": true,
+	"wife_tie_apron": true,
+	"sit_idle_relaxed": true,
+}
 
 # Pre-baked safe coastal seawall lookouts (100% clear of roads & water) + matching outward sea gaze vectors
 const SEAWALL_LOOKOUTS: PackedVector3Array = [
@@ -231,6 +380,16 @@ const BARK_STORM_HOLD: PackedStringArray = [
 	"Sóng gió lên cao rồi, đứng sát dưới mái hiên cho an toàn!",
 	"Bão đổ bộ mạnh quá! Cứ giữ vững chỗ trú chờ bão tan!",
 	"Mưa rào trắng trời rồi, bà con yên tâm trú dưới mái nhé!",
+]
+const BARK_WIND_GALE_CIV: PackedStringArray = [
+	"Gió biển thổi mạnh cấp 7 rồi, giữ chặt nón kẻo bay!",
+	"Gió giật ngoài khơi lớn quá, mau về dưới mái hiên thôi!",
+	"Gió Trường Sa lên mạnh lắm, bà con né vào hiên nhà cho an toàn!",
+]
+const BARK_RAIN_SHELTER_CIV: PackedStringArray = [
+	"Trời đổ mưa rồi! Mau chạy vào mái hiên trú cho khỏi ướt!",
+	"Mưa biển kéo tới nhanh quá, bà con chạy vào hiên nhà tránh mưa nhé!",
+	"Hạt mưa nặng quá, về mái hiên chờ ngớt mưa thôi nào!",
 ]
 
 const BARK_RAINBOW_CHILD: PackedStringArray = [
@@ -478,6 +637,11 @@ var _rainbow_active: bool = false
 var _was_photo_mode_open: bool = false
 var _was_cinematic_playing: bool = false
 var _weather_is_wet: bool = false
+var _weather_is_gale: bool = false
+var _weather_beaufort: int = 2
+var _weather_shelter_active: bool = false
+var _weather_shelter_accum: float = 0.0
+var _global_weather_bark_cd: float = 0.0
 var _weather_sync_accum: float = 0.0
 var _utility_cursor: int = 0
 var _prev_c295_phase: int = -1
@@ -773,6 +937,11 @@ func reset_for_session() -> void:
 
 	_tick_accum = 0.0
 	_shelter_refresh_accum = 0.0
+	_weather_shelter_accum = 0.0
+	_weather_shelter_active = false
+	_weather_is_gale = false
+	_weather_beaufort = 2
+	_global_weather_bark_cd = 0.0
 	_weather_sync_accum = 0.0
 	_combat_alert_active = false
 	_garrison_order = ""
@@ -1101,18 +1270,38 @@ func compute_grid_separation(npc: IslandNPC) -> Vector2:
 	return sep
 
 
+static func is_animation_whitelisted(anim_name: String) -> bool:
+	return ANIMATION_WHITELIST.has(anim_name)
+
+
+static func sanitize_animation_name(anim_name: String, is_seated: bool = false) -> String:
+	if ANIMATION_WHITELIST.has(anim_name):
+		return anim_name
+	return "sit_idle_relaxed" if is_seated else "idle"
+
+
 func _on_weather_changed(weather_name: String) -> void:
-	_weather_is_wet = (weather_name == "rain" or weather_name == "storm")
-	if _weather_is_wet:
+	var prev_adverse := _weather_is_wet or _weather_is_gale
+	_refresh_weather_wet_cache()
+	if weather_name == "rain" or weather_name == "storm":
+		_weather_is_wet = true
+	if (_weather_is_wet or _weather_is_gale) and not prev_adverse:
 		clear_all_utility_behaviors()
+		_weather_shelter_accum = WEATHER_SHELTER_REFRESH_SEC
 
 
 func _refresh_weather_wet_cache() -> void:
 	if _game_state != null and is_instance_valid(_game_state):
 		var w_v: Variant = _game_state.get("weather")
-		_weather_is_wet = (w_v == "rain" or w_v == "storm")
+		var rain_f: float = float(_game_state.get("rain_factor")) if _game_state.get("rain_factor") != null else 0.0
+		var bf_v: Variant = _game_state.get("wind_beaufort_level")
+		_weather_beaufort = int(bf_v) if bf_v != null else 2
+		_weather_is_wet = (w_v == "rain" or w_v == "storm" or rain_f > 0.35)
+		_weather_is_gale = (_weather_beaufort >= WEATHER_GALE_BEAUFORT_MIN)
 	else:
 		_weather_is_wet = false
+		_weather_is_gale = false
+		_weather_beaufort = 2
 
 
 func _is_cinematic_playing() -> bool:
@@ -1175,6 +1364,8 @@ func _tick_brain(step_dt: float) -> void:
 		_global_evade_bark_cd = maxf(0.0, _global_evade_bark_cd - step_dt)
 	if _global_aircraft_bark_cd > 0.0:
 		_global_aircraft_bark_cd = maxf(0.0, _global_aircraft_bark_cd - step_dt)
+	if _global_weather_bark_cd > 0.0:
+		_global_weather_bark_cd = maxf(0.0, _global_weather_bark_cd - step_dt)
 	if _su30_lookup_cd > 0.0:
 		_su30_lookup_cd = maxf(0.0, _su30_lookup_cd - step_dt)
 	for i in range(_npc_count):
@@ -1185,11 +1376,15 @@ func _tick_brain(step_dt: float) -> void:
 		if _npc_evade_cd[i] > 0.0:
 			_npc_evade_cd[i] = maxf(0.0, _npc_evade_cd[i] - step_dt)
 
-	# Low-rate weather wet-state fallback sync (0.5 Hz, 0 allocations) in addition to weather_changed signal
+	# Low-rate weather wet/gale sync (1.0 Hz, 0 allocations) in addition to weather_changed signal
 	_weather_sync_accum += step_dt
-	if _weather_sync_accum >= 2.0:
+	if _weather_sync_accum >= 1.0:
 		_weather_sync_accum = 0.0
+		var prev_adverse := _weather_is_wet or _weather_is_gale
 		_refresh_weather_wet_cache()
+		if (_weather_is_wet or _weather_is_gale) and not prev_adverse:
+			clear_all_utility_behaviors()
+			_weather_shelter_accum = WEATHER_SHELTER_REFRESH_SEC
 
 	# 1. Rebuild 16m x 16m spatial grid for all physically outdoor NPCs
 	_rebuild_spatial_grid()
@@ -1211,6 +1406,9 @@ func _tick_brain(step_dt: float) -> void:
 			_refresh_active_emergency_shelters()
 	else:
 		_shelter_refresh_accum = 0.0
+
+	# 3b. P62: v9.0.0 Rain & Strong Wind (>= Beaufort 7) civilian porch/shelter coordination
+	_tick_weather_shelter(step_dt)
 
 	# 4. P80: Live missile sky tracking + low-flying aircraft spectacle reactions + episodic event detectors
 	if _active_missile_watch_timer > 0.0:
@@ -1434,9 +1632,9 @@ func _on_jeep_horn_honked(world_pos: Vector3, radius: float) -> void:
 			continue
 		if npc.get_reflex_mode() == "vehicle_evade" and npc.get_reflex_priority() >= 100:
 			continue
-		var pose := "salute" if npc.is_military else "wave"
+		var pose := "salute_relax" if npc.is_military else ("wife_greet_warm" if npc.npc_id == "fam_wife" else "wave")
 		var delay := _human_delay(npc._rng_seed, 11) * 0.65
-		npc.apply_brain_reflex("vehicle_evade", 85, 3.0, Vector3.INF, world_pos, pose, "", delay)
+		npc.apply_brain_reflex("vehicle_evade", 85, 3.0, Vector3.INF, world_pos, pose, "", delay, "none" if not npc.is_military else "")
 
 
 func _on_kamaz_horn_honked(world_pos: Vector3, _radius: float) -> void:
@@ -1574,7 +1772,16 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 				bark = _pick_from_pool(BARK_STORM_HOLD, npc._rng_seed + stage)
 			barks_used += 1
 		var delay := _human_delay(npc._rng_seed, salt)
-		npc.apply_brain_reflex("storm_shelter", prio, dur, shelter_pos, Vector3.INF, "shelter_huddle", bark, delay)
+		var dx_s := npc.global_position.x - shelter_pos.x
+		var dz_s := npc.global_position.z - shelter_pos.z
+		var at_porch := (dx_s * dx_s + dz_s * dz_s <= 2.25)
+		var storm_pose := "shelter_huddle"
+		if stage == 1:
+			if at_porch:
+				storm_pose = "wind_hold_hat" if (_weather_beaufort >= WEATHER_GALE_BEAUFORT_MIN and (npc._rng_seed % 2 == 0)) else "shelter_huddle"
+			else:
+				storm_pose = "wind_hold_hat" if (_weather_beaufort >= WEATHER_GALE_BEAUFORT_MIN or npc.is_military) else "rain_dash_cover"
+		npc.apply_brain_reflex("storm_shelter", prio, dur, shelter_pos, Vector3.INF, storm_pose, bark, delay, "none", 0.0)
 
 
 func on_rainbow_visibility_changed(active: bool) -> void:
@@ -1658,10 +1865,92 @@ func _refresh_active_emergency_shelters() -> void:
 		var cur_prio := npc.get_reflex_priority()
 		if need_storm and not _is_fixed_post_npc(npc):
 			if cur_prio < storm_prio or npc.get_reflex_mode() == "storm_shelter":
-				npc.apply_brain_reflex("storm_shelter", storm_prio, 12.0, npc.get_nearest_shelter_pos(), Vector3.INF, "shelter_huddle", "", 0.0)
+				var shelter_pos := npc.get_nearest_shelter_pos()
+				var dx_s := npc.global_position.x - shelter_pos.x
+				var dz_s := npc.global_position.z - shelter_pos.z
+				var at_porch := (dx_s * dx_s + dz_s * dz_s <= 2.25)
+				var storm_pose := "shelter_huddle"
+				if _storm_stage == 1:
+					if at_porch:
+						storm_pose = "wind_hold_hat" if (_weather_beaufort >= WEATHER_GALE_BEAUFORT_MIN and (npc._rng_seed % 2 == 0)) else "shelter_huddle"
+					else:
+						storm_pose = "wind_hold_hat" if (_weather_beaufort >= WEATHER_GALE_BEAUFORT_MIN or npc.is_military) else "rain_dash_cover"
+				npc.apply_brain_reflex("storm_shelter", storm_prio, 12.0, shelter_pos, Vector3.INF, storm_pose, "", 0.0, "none", 0.0)
 		elif _combat_alert_active and not npc.is_military:
 			if cur_prio < 90 or npc.get_reflex_mode() == "combat_shelter":
-				npc.apply_brain_reflex("combat_shelter", 90, 12.0, npc.get_nearest_shelter_pos(), Vector3.INF, "shelter_huddle", "", 0.0)
+				npc.apply_brain_reflex("combat_shelter", 90, 12.0, npc.get_nearest_shelter_pos(), Vector3.INF, "shelter_huddle", "", 0.0, "none", 0.0)
+
+
+func _tick_weather_shelter(step_dt: float) -> void:
+	# P62 Weather Shelter Coordinator (v9.0.0 Rain & Strong Wind >= Beaufort 7):
+	# Routes free-roaming outdoor civilians toward house porches / shelters using wind_hold_hat / rain_dash_cover
+	# WITHOUT interrupting military guards, fixed sentries, covered market vendors, or core scripted duties!
+	var emergency_owns := _combat_alert_active or (_storm_stage >= 1 and _storm_stage <= 3)
+	var need_weather_shelter := (not emergency_owns) and (_weather_is_wet or _weather_is_gale)
+	if not need_weather_shelter:
+		if _weather_shelter_active:
+			_weather_shelter_active = false
+			_weather_shelter_accum = 0.0
+			for i in range(_npc_count):
+				var npc := _npcs[i]
+				if npc != null and is_instance_valid(npc) and npc.get_reflex_mode() == "weather_shelter":
+					npc.clear_brain_reflex("weather_shelter")
+		return
+
+	_weather_shelter_accum += step_dt
+	var just_triggered := not _weather_shelter_active
+	if not just_triggered and _weather_shelter_accum < WEATHER_SHELTER_REFRESH_SEC:
+		return
+	_weather_shelter_accum = 0.0
+	_weather_shelter_active = true
+
+	var ref_pos := _get_observer_pos()
+	var allow_barks := not _is_title_screen_open() and (_global_weather_bark_cd <= 0.0)
+	var barks_used := 0
+	for i in range(_npc_count):
+		var npc := _npcs[i]
+		if npc == null or not is_instance_valid(npc):
+			continue
+		if npc.is_military or not npc.is_physically_outdoors() or npc.is_busy_locked():
+			continue
+		if _is_fixed_post_npc(npc) or npc.goal_mode == "volleyball" or npc.goal_mode == "offshore" or npc._in_family_scene:
+			continue
+		# Preserve covered market vendors, open-air canteen host, pagoda monk & core scripted duties!
+		if npc.faction_group == "market_vendor" or npc.npc_id == "cafe_owner" or npc.body_type == "monk_elder":
+			continue
+		if is_duty_order_locked_for_npc(npc):
+			continue
+		if npc.get_reflex_priority() > 62:
+			continue
+
+		var shelter_pos := npc.get_nearest_shelter_pos()
+		var dx_s := npc.global_position.x - shelter_pos.x
+		var dz_s := npc.global_position.z - shelter_pos.z
+		var at_porch := (dx_s * dx_s + dz_s * dz_s <= 2.25)
+
+		var w_pose := "shelter_huddle"
+		if at_porch:
+			if _weather_is_gale and not _weather_is_wet:
+				w_pose = "wind_hold_hat" if (npc._rng_seed % 2 == 0) else "shelter_huddle"
+			elif _weather_is_gale and _weather_is_wet:
+				w_pose = "wind_hold_hat" if (npc._rng_seed % 3 == 0) else "shelter_huddle"
+			else:
+				w_pose = "shelter_huddle"
+		else:
+			if _weather_is_wet and not _weather_is_gale:
+				w_pose = "rain_dash_cover"
+			elif _weather_is_wet and _weather_is_gale:
+				w_pose = "wind_hold_hat" if (npc._rng_seed % 2 == 0) else "rain_dash_cover"
+			else:
+				w_pose = "wind_hold_hat"
+
+		var bark := ""
+		if allow_barks and barks_used < 2 and npc.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+			bark = _pick_from_pool(BARK_WIND_GALE_CIV if _weather_is_gale else BARK_RAIN_SHELTER_CIV, npc._rng_seed)
+			barks_used += 1
+			_global_weather_bark_cd = 14.0
+		var delay := _human_delay(npc._rng_seed, 21) if just_triggered else 0.0
+		npc.apply_brain_reflex("weather_shelter", 62, 8.5, shelter_pos, Vector3.INF, sanitize_animation_name(w_pose), bark, delay, "none", 0.0)
 
 
 # ==============================================================================
@@ -2097,9 +2386,14 @@ func _tick_commander_greeting() -> void:
 	var chosen := _npcs[best_idx]
 	var outfit_idx := int(_game_state.get("current_outfit")) if _game_state != null else 0
 	var greet_line := _pick_outfit_greeting(chosen, outfit_idx)
-	var pose := "salute" if chosen.is_military else "wave"
+	var pose := "wave"
+	if chosen.npc_id == "fam_wife":
+		pose = "wife_greet_warm"
+	elif chosen.is_military:
+		pose = "salute" if (outfit_idx == 0 or _combat_alert_active or _garrison_order == "flag_parade") else "salute_relax"
+	var greet_prop := "" if chosen.is_military else "none"
 	var delay := _human_delay(chosen._rng_seed, 10)
-	if chosen.apply_brain_reflex("player_greet", 70, 3.2, Vector3.INF, ppos, pose, greet_line, delay):
+	if chosen.apply_brain_reflex("player_greet", 70, 3.2, Vector3.INF, ppos, sanitize_animation_name(pose), greet_line, delay, greet_prop):
 		chosen.set_gaze_override(ppos + Vector3(0.0, 1.56, 0.0), 3.2, 70)
 		chosen.last_player_greet_t = float(Time.get_ticks_msec()) * 0.001
 		if chosen.faction_group == "commander_family":
@@ -2207,6 +2501,26 @@ func is_duty_order_locked_for_npc(npc: IslandNPC) -> bool:
 		return true
 	if _garrison_order == "brigade_training" and npc != null and npc.is_military:
 		return true
+	if npc != null and is_instance_valid(npc):
+		# Protect V10 scripted island duties & micro-performances from Utility AI theft!
+		var ga := npc.goal_activity
+		if (
+			ga == "crouch_sort_produce"
+			or ga == "mend_fishing_net"
+			or ga == "pull_mooring_line"
+			or ga == "rifle_guard_shift"
+			or ga == "binocular_sweep"
+			or ga == "elder_taichi"
+			or ga == "incense_bow"
+			or ga == "squad_morning_jog"
+			or ga == "wife_tie_apron"
+			or ga == "laundry_hang"
+			or ga == "hold_child_hand"
+			or npc.goal_move_anim == "squad_morning_jog"
+		):
+			return true
+		if npc.faction_group == "market_vendor" and (ga == "market_bargain" or ga == "hand_over_bag"):
+			return true
 	return false
 
 
@@ -2307,6 +2621,9 @@ func _tick_seat_reservations() -> void:
 			if is_instance_valid(occ):
 				occ.clear_brain_reflex("utility_seat")
 			continue
+		# Smooth seated micro-transition: once locked onto bench with plain sit_chair, relax naturally into sit_idle_relaxed!
+		if occ._reflex_seated and occ._reflex_pose == "sit_chair" and (occ._reflex_prop.is_empty() or occ._reflex_prop == "none"):
+			occ._reflex_pose = "sit_idle_relaxed"
 		if check_player:
 			var spos := _seat_pos[s]
 			if absf(ppos.y - spos.y) < 2.2:
@@ -2339,8 +2656,8 @@ func _tick_seat_reservations() -> void:
 							bark = _pick_from_pool(BARK_SEAT_YIELD_FAMILY_WIFE if occ.npc_id == "fam_wife" else BARK_SEAT_YIELD_FAMILY_KIDS, occ._rng_seed)
 						else:
 							bark = _pick_from_pool(BARK_SEAT_YIELD_MIL if occ.is_military else BARK_SEAT_YIELD_CIV, occ._rng_seed)
-						var pose := "salute" if occ.is_military else "wave"
-						occ.apply_brain_reflex("seat_yield", 55, 2.8, clear_pos, ppos, pose, bark, 0.0)
+						var pose := "salute_relax" if occ.is_military else ("wife_greet_warm" if occ.npc_id == "fam_wife" else "wave")
+						occ.apply_brain_reflex("seat_yield", 55, 2.8, clear_pos, ppos, sanitize_animation_name(pose), bark, 0.0, "" if occ.is_military else "none")
 						occ.set_gaze_override(ppos + Vector3(0.0, 1.56, 0.0), 2.8, 56)
 
 
@@ -2416,7 +2733,7 @@ func _tick_utility_slice() -> void:
 	if _is_player_strictly_indoors():
 		return
 
-	var block_actions := _combat_alert_active or _weather_is_wet or (_storm_stage >= 1 and _storm_stage <= 3)
+	var block_actions := _combat_alert_active or _weather_is_wet or _weather_is_gale or (_storm_stage >= 1 and _storm_stage <= 3)
 	if not block_actions and _game_state != null:
 		if bool(_game_state.get("cinematic_playing")) or bool(_game_state.get("photo_mode_open")):
 			block_actions = true
@@ -2549,6 +2866,59 @@ func _try_start_utility_seat(idx: int, npc: IslandNPC) -> bool:
 func _try_start_utility_micro(idx: int, npc: IslandNPC) -> bool:
 	var npos := npc.global_position
 	var roll := absi(npc._rng_seed + int(_elapsed_t * 0.5)) % 4
+	var hr := float(_game_state.get("time_of_day")) if (_game_state != null and _game_state.get("time_of_day") != null) else 12.0
+
+	# 0. V10 Contextual Micro-Transitions (Zero-Alloc, Zone & Time-of-Day Aware -> ZERO fallback to static idle!)
+	if not npc.is_child:
+		# 0a. Midday tropical heat (11:30-14:00) -> outdoor adult civilians fan themselves naturally
+		if not npc.is_military and hr >= 11.5 and hr < 14.0 and roll <= 1:
+			if npc.apply_brain_reflex("utility_micro", 36, 5.2, Vector3.INF, Vector3.INF, "hand_fan_heat", "", _human_delay(npc._rng_seed, 22) * 0.4, "none", 0.0):
+				npc.need_rest = maxf(0.10, npc.need_rest - 0.18)
+				_npc_utility_cd[idx] = 16.0 + float(npc._rng_seed % 8)
+				return true
+		# 0b. Near Sovereignty Monument (< 24m) -> visitors & civilians snap a souvenir selfie!
+		if not npc.is_military and roll == 0:
+			var d_mon_sq := Vector2(npos.x - MONUMENT_POS.x, npos.z - MONUMENT_POS.z).length_squared()
+			if d_mon_sq <= 24.0 * 24.0 and d_mon_sq >= 4.0 * 4.0:
+				if npc.apply_brain_reflex("utility_micro", 36, 5.6, Vector3.INF, MONUMENT_POS + Vector3(0.0, 2.2, 0.0), "monument_selfie", "", _human_delay(npc._rng_seed, 23) * 0.4, "smartphone", 0.0):
+					npc.set_gaze_override(MONUMENT_POS + Vector3(0.0, 2.2, 0.0), 5.6, 38)
+					npc.need_curiosity = maxf(0.10, npc.need_curiosity - 0.28)
+					_npc_utility_cd[idx] = 22.0 + float(npc._rng_seed % 9)
+					return true
+		# 0c. Near Chua Truong Sa Lon (< 22m) -> reverent incense bow
+		if not npc.is_military and roll <= 1:
+			var d_pag_sq := Vector2(npos.x - PAGODA_YARD_POS.x, npos.z - PAGODA_YARD_POS.z).length_squared()
+			if d_pag_sq <= 22.0 * 22.0:
+				if npc.apply_brain_reflex("utility_micro", 36, 5.4, Vector3.INF, PAGODA_YARD_POS + Vector3(0.0, 1.8, -6.0), "incense_bow", "", _human_delay(npc._rng_seed, 24) * 0.4, "none", 0.0):
+					npc.need_rest = maxf(0.10, npc.need_rest - 0.22)
+					_npc_utility_cd[idx] = 22.0 + float(npc._rng_seed % 9)
+					return true
+		# 0d. Near Open-Air Canteen (< 22m, 16:30-21:00) -> convivial canteen_laugh_pat!
+		if hr >= 16.5 and hr < 21.0 and roll <= 1:
+			var d_can_sq := Vector2(npos.x - CANTEEN_CENTER_POS.x, npos.z - CANTEEN_CENTER_POS.z).length_squared()
+			if d_can_sq <= 22.0 * 22.0:
+				if npc.apply_brain_reflex("utility_micro", 36, 4.8, Vector3.INF, CANTEEN_CENTER_POS + Vector3(0.0, 1.5, 0.0), "canteen_laugh_pat", "", _human_delay(npc._rng_seed, 25) * 0.4, "none", 0.0):
+					npc.need_social = maxf(0.10, npc.need_social - 0.24)
+					_npc_utility_cd[idx] = 17.0 + float(npc._rng_seed % 8)
+					return true
+		# 0e. Near Town Market (< 22m, 07:00-11:30) -> lively market_bargain / hand_over_bag!
+		if not npc.is_military and hr >= 7.0 and hr < 11.5 and roll <= 1:
+			var d_mkt_sq := Vector2(npos.x - MARKET_CENTER_POS.x, npos.z - MARKET_CENTER_POS.z).length_squared()
+			if d_mkt_sq <= 22.0 * 22.0:
+				var mkt_pose := "market_bargain" if ((npc._rng_seed + int(_elapsed_t)) % 2 == 0) else "hand_over_bag"
+				if npc.apply_brain_reflex("utility_micro", 36, 4.8, Vector3.INF, MARKET_CENTER_POS + Vector3(0.0, 1.4, 0.0), mkt_pose, "", _human_delay(npc._rng_seed, 26) * 0.4, "none", 0.0):
+					npc.need_social = maxf(0.10, npc.need_social - 0.22)
+					_npc_utility_cd[idx] = 16.0 + float(npc._rng_seed % 8)
+					return true
+		# 0f. Off-duty Outdoor Military Micro-Checks (radio_shoulder_check / read_tactical_map / arms_crossed_brief)
+		if npc.is_military and roll >= 2:
+			var mil_pick := absi(npc._rng_seed + int(_elapsed_t * 0.25)) % 3
+			var mil_pose := "radio_shoulder_check" if mil_pick == 0 else ("read_tactical_map" if mil_pick == 1 else "arms_crossed_brief")
+			var mil_prop := "clipboard" if mil_pick == 1 else "none"
+			if npc.apply_brain_reflex("utility_micro", 36, 5.2, Vector3.INF, Vector3.INF, mil_pose, "", _human_delay(npc._rng_seed, 27) * 0.4, mil_prop, 0.0):
+				npc.need_curiosity = maxf(0.10, npc.need_curiosity - 0.20)
+				_npc_utility_cd[idx] = 17.0 + float(npc._rng_seed % 8)
+				return true
 
 	# 1. Watch live island activity (HQ-571 at Mainland Port or C-295M at Stand 1) when within < 85m
 	if roll == 0 or npc.need_curiosity >= 0.72:
@@ -2604,8 +2974,16 @@ func _try_start_utility_micro(idx: int, npc: IslandNPC) -> bool:
 			var look_sea := target_sea + ldir * 28.0 + Vector3(0.0, 2.2, 0.0)
 			var walk_d := sqrt(best_d2)
 			var dur_sea := 9.5 + float(npc._rng_seed % 5) + walk_d * 0.50
-			var sea_pose := "watch_sky" if (npc._rng_seed % 2 == 0) else "idle"
-			if npc.apply_brain_reflex("utility_micro", 36, dur_sea, target_sea, look_sea, sea_pose, "", _human_delay(npc._rng_seed, 16) * 0.5):
+			var sea_pose := "watch_sky"
+			var sea_prop := "none"
+			if npc.is_military and (npc._rng_seed % 2 == 0):
+				sea_pose = "binocular_sweep"
+				sea_prop = "binoculars"
+			elif npc.is_military:
+				sea_pose = "arms_crossed_brief"
+			elif npc._rng_seed % 2 == 1:
+				sea_pose = "stretch_relax"
+			if npc.apply_brain_reflex("utility_micro", 36, dur_sea, target_sea, look_sea, sanitize_animation_name(sea_pose), "", _human_delay(npc._rng_seed, 16) * 0.5, sea_prop, 0.0):
 				npc.set_gaze_override(look_sea, dur_sea, 38)
 				_npc_utility_cd[idx] = dur_sea + 14.0
 				return true
@@ -2751,7 +3129,7 @@ func _try_form_social_cluster(seed_idx: int) -> bool:
 		var spot := m_npc.snap_point_to_navmesh(raw_spot)
 		_cl_member_pos[flat_base + mi] = spot
 		var delay := _human_delay(m_npc._rng_seed, 19 + mi) * 0.45
-		if not m_npc.apply_brain_reflex("utility_social", 42, 16.0, spot, center, "idle", "", delay):
+		if not m_npc.apply_brain_reflex("utility_social", 42, 16.0, spot, center, "listen_nod", "", delay):
 			applied_all = false
 			break
 
@@ -2863,35 +3241,42 @@ func _tick_social_clusters(step_dt: float) -> void:
 		var b_eye := npc_b.global_position + Vector3(0.0, b_eye_y, 0.0)
 
 		var allow_cluster_bubbles := not _is_cinematic_playing() and not _is_title_screen_open()
+		var cl_center := _cl_center[cid]
+		var cl_hr := float(_game_state.get("time_of_day")) if (_game_state != null and _game_state.get("time_of_day") != null) else 12.0
+		var cl_near_canteen := (cl_hr >= 16.5 and cl_hr < 21.0 and Vector2(cl_center.x - CANTEEN_CENTER_POS.x, cl_center.z - CANTEEN_CENTER_POS.z).length_squared() <= 24.0 * 24.0)
+		var cl_near_market := (cl_hr >= 7.0 and cl_hr < 11.5 and Vector2(cl_center.x - MARKET_CENTER_POS.x, cl_center.z - MARKET_CENTER_POS.z).length_squared() <= 24.0 * 24.0)
+		var cl_all_mil := (npc_a.is_military and npc_b.is_military)
+		var speak_pose_1 := "canteen_laugh_pat" if cl_near_canteen else ("market_bargain" if (cl_near_market and not cl_all_mil) else "talk_pair")
+		var listen_pose_1 := "arms_crossed_brief" if cl_all_mil else ("hand_over_bag" if (cl_near_market and not cl_all_mil) else "listen_nod")
 		if state == 2:
-			# Turn 1 (0.0 .. 3.6s): Member A plays talk_pair & speaks Turn-1; B (and C) listen with listen_nod & gaze straight at A!
+			# Turn 1 (0.0 .. 3.6s): Member A speaks Turn-1; B (and C) listen & gaze straight at A!
 			if _cl_turn1_spoken[cid] == 0:
 				_cl_turn1_spoken[cid] = 1
 				var line1 := _get_cluster_line(_cl_topic[cid], _cl_variant[cid], true)
-				npc_a.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, b_eye, "talk_pair", "", 0.0)
+				npc_a.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, b_eye, sanitize_animation_name(speak_pose_1), "", 0.0, "none")
 				npc_a.set_gaze_override(b_eye, 3.6, 44)
 				if allow_cluster_bubbles and npc_a.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 					npc_a.show_speech_bubble(line1, 3.4)
-				npc_b.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, "listen_nod", "", 0.0)
+				npc_b.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, sanitize_animation_name(listen_pose_1), "", 0.0, "none")
 				npc_b.set_gaze_override(a_eye, 3.6, 44)
 				if npc_c != null:
-					npc_c.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, "listen_nod", "", 0.0)
+					npc_c.apply_brain_reflex("utility_social", 42, 8.2, Vector3.INF, a_eye, "listen_nod", "", 0.0, "none")
 					npc_c.set_gaze_override(a_eye, 3.6, 44)
 			if _cl_timer[cid] >= 3.8:
 				_cl_active[cid] = 3
 		elif state == 3:
-			# Turn 2 (3.8 .. 7.4s): Member B looks straight at A, plays talk_pair & speaks exact matching Turn-2 answer; A (and C) listen with listen_nod & gaze at B!
+			# Turn 2 (3.8 .. 7.4s): Member B looks straight at A & speaks exact matching Turn-2 answer; A (and C) listen & gaze at B!
 			if _cl_turn2_spoken[cid] == 0:
 				_cl_turn2_spoken[cid] = 1
 				var line2 := _get_cluster_line(_cl_topic[cid], _cl_variant[cid], false)
-				npc_b.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, a_eye, "talk_pair", "", 0.0)
+				npc_b.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, a_eye, sanitize_animation_name(speak_pose_1), "", 0.0, "none")
 				npc_b.set_gaze_override(a_eye, 3.6, 44)
 				if allow_cluster_bubbles and npc_b.global_position.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
 					npc_b.show_speech_bubble(line2, 3.4)
-				npc_a.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, "listen_nod", "", 0.0)
+				npc_a.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, sanitize_animation_name(listen_pose_1), "", 0.0, "none")
 				npc_a.set_gaze_override(b_eye, 3.6, 44)
 				if npc_c != null:
-					npc_c.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, "listen_nod", "", 0.0)
+					npc_c.apply_brain_reflex("utility_social", 42, 4.0, Vector3.INF, b_eye, "listen_nod", "", 0.0, "none")
 					npc_c.set_gaze_override(b_eye, 3.6, 44)
 			if _cl_timer[cid] >= 7.4:
 				_dissolve_cluster(cid, true)

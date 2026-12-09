@@ -12,19 +12,22 @@ Optional CLI arguments (after `--`):
 
 Produces:
   1. 5 smooth-skinned 25-bone glTF 2.0 (.glb) character rigs in assets/models/:
-     - HumanoidRig.glb        (~6,500 tris, 8 surfaces)
-     - HumanoidFemale.glb     (~6,800 tris, 8 surfaces)
-     - HumanoidPhuongAnh.glb  (~7,400 tris, 8 surfaces, pearl earrings & delicate necklace)
+     - HumanoidRig.glb        (~6,500 tris, 8 surfaces; belt+buckle+watch isolated in Mat_Accent, soft collar)
+     - HumanoidFemale.glb     (~6,600 tris, 7 surfaces; sleek waist without thick leather belt)
+     - HumanoidPhuongAnh.glb  (~7,100 tris, 8 surfaces; pearl earrings only, necklace detached)
      - HumanoidChild.glb      (~6,000 tris, 8 surfaces)
-     - HumanoidMonk.glb       (~5,800 tris, 7 surfaces)
-  2. 9 detached 1-DC 3D accessories in assets/models/characters/:
+     - HumanoidMonk.glb       (~6,000 tris, 7 surfaces; continuous closed saffron Kasaya sash)
+  2. 12 detached 1-DC 3D accessories in assets/models/characters/:
      - Hair_PhuongAnh_Flowing.glb
+     - Hair_PhuongAnh_FlowTail.glb
      - Hair_PhuongAnh_UpdoBun.glb
-     - Gear_AoDai_PhuongAnh.glb
-     - Gear_MidiDress_PhuongAnh.glb
+     - Gear_AoDai_PhuongAnh.glb       (front panel on SkirtFlow, doubleSided)
+     - Gear_AoDai_PhuongAnh_Back.glb  (back panel on Hips, doubleSided)
+     - Gear_MidiDress_PhuongAnh.glb   (doubleSided)
      - Gear_KitchenApron_PhuongAnh.glb
+     - Accessory_PearlNecklace.glb    (on Chest, COLOR_0)
      - Accessory_NonLa.glb
-     - Accessory_SunHat_Wide.glb
+     - Accessory_SunHat_Wide.glb      (doubleSided)
      - Accessory_StrawBag.glb
      - Accessory_PressCamera.glb
   3. assets/models/v10_character_manifest.json
@@ -730,7 +733,7 @@ def get_variant_spec(variant: str) -> dict:
             "arm_r":    0.040, "wrist_r": 0.028,
             "thigh_r":  0.072, "knee_r":  0.049, "ankle_r": 0.035,
             "shoe_len": 0.215, "shoe_w":  0.082,
-            "belt_h":   0.030,
+            "belt_h":   0.0,
             "hair_style": "female_cap",
             "shoe_style": "ballet_flat",
             "has_monk_robe": False,
@@ -772,7 +775,7 @@ def get_variant_spec(variant: str) -> dict:
             "shoe_style": "ballet_flat",
             "has_monk_robe": False,
             "has_watch": False,
-            "has_jewelry": True,  # Pearl earrings + delicate necklace in Mat_Accent!
+            "has_jewelry": True,  # Pearl drop earrings in Mat_Accent (necklace detached as Accessory_PearlNecklace.glb!)
             # Hero mesh density (~7,400 tris)
             "head_lon": 34, "head_lat": 24, "torso_seg": 28, "limb_seg": 16, "shoe_seg": 16,
         }
@@ -981,8 +984,10 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
 
     if spec["has_monk_robe"]:
         mat_list = ["Mat_SkinFace", "Mat_Shirt", "Mat_Forearm", "Mat_Trousers", "Mat_Shin", "Mat_Shoes", "Mat_Extra"]
-    else:
+    elif spec["has_jewelry"] or spec["belt_h"] > 1e-4 or spec["has_watch"]:
         mat_list = ["Mat_SkinFace", "Mat_Shirt", "Mat_Forearm", "Mat_Trousers", "Mat_Shin", "Mat_Shoes", "Mat_Hair", "Mat_Accent"]
+    else:
+        mat_list = ["Mat_SkinFace", "Mat_Shirt", "Mat_Forearm", "Mat_Trousers", "Mat_Shin", "Mat_Shoes", "Mat_Hair"]
 
     mb = BlenderMeshBuilder("HumanoidBody", mat_list, double_sided=False)
 
@@ -1378,6 +1383,7 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
     #    G1-2: Smooth 18-22 deg downward shoulder slope (ZERO blocky shoulder pads!)
     #    G1-4: Tailored continuous waist-to-hip hem (ZERO doll hip notch/bulge!)
     # ------------------------------------------------------------------
+    is_male = (variant == "male_adult")
     y_waist = y_hips + (y_spine - y_hips) * 0.72
     y_shirt_bot = (y_hips - 0.025) if is_monk else (y_hips + 0.002)
     y_r1 = y_hips + (y_waist - y_hips) * 0.48
@@ -1387,9 +1393,15 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
     y_r6 = y_shld + d_sn * 0.30       # Outer shoulder slope (drops smoothly ~18-22 deg into lowered deltoid!)
     y_r7 = y_shld + d_sn * 0.78       # Trapezius / inner shoulder ridge (strictly > y_r6 everywhere!)
     y_r8 = y_neck + d_hc * 0.05       # Collar base seam (v=0.060)
-    y_r9 = y_neck + d_hc * 0.28       # Raised outer folded collar (v=0.035)
-    y_r10 = y_neck + d_hc * 0.42      # Crisp top collar crest (v=0.018)
-    y_r11 = y_neck + d_hc * 0.36      # Inner collar lip tucked neatly against neck (v=0.004)
+    # HF10 P1-5: Soften & lower folded collar ~50% on HumanoidRig so volleyball/casual shirts never show a rigid white collar ring!
+    if is_male:
+        y_r9  = y_neck + d_hc * 0.165
+        y_r10 = y_neck + d_hc * 0.235
+        y_r11 = y_neck + d_hc * 0.205
+    else:
+        y_r9  = y_neck + d_hc * 0.28  # Raised outer folded collar (v=0.035)
+        y_r10 = y_neck + d_hc * 0.42  # Crisp top collar crest (v=0.018)
+        y_r11 = y_neck + d_hc * 0.36  # Inner collar lip tucked neatly against neck (v=0.004)
 
     chest_rz_f = spec["chest_rz"] * (1.13 if is_pa else (1.11 if is_fem else 1.04))
     chest_rz_b = spec["chest_rz"] * (0.95 if is_fem else 1.00)
@@ -1403,6 +1415,10 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
     shirt_bot_rzb = hip_rz_b * (0.93 if is_monk else 0.995)
     shld_drop_6 = d_sn * (0.64 if is_fem else (0.58 if is_monk else 0.56))
     shld_drop_7 = d_sn * (0.20 if is_fem else 0.16)
+    col_r8_x, col_r8_zf, col_r8_zb = (1.22, 1.16, 1.18) if is_male else (1.38, 1.30, 1.32)
+    col_r9_x, col_r9_zf, col_r9_zb = (1.18, 1.14, 1.15) if is_male else (1.36, 1.29, 1.30)
+    col_r10_x, col_r10_zf, col_r10_zb = (1.11, 1.08, 1.09) if is_male else (1.22, 1.15, 1.18)
+    col_wave_scale = 0.50 if is_male else 1.00
     torso_profile = [
         (y_shirt_bot, shirt_bot_rx, shirt_bot_rzf, shirt_bot_rzb, 0.000, 0.980, 0.0, 0.0),
         (y_r1, lerpf(shirt_bot_rx, spec["waist_rx"], 0.42), lerpf(shirt_bot_rzf, waist_rz_f, 0.42), lerpf(shirt_bot_rzb, waist_rz_b, 0.42), -0.002, 0.855, 0.0, 0.0),
@@ -1412,10 +1428,10 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
         (y_r5, spec["shoulder_x"] * (0.87 if is_fem else 0.91), spec["chest_rz"] * 0.90, spec["chest_rz"] * 0.92, 0.002, 0.220, 0.0, 0.0),
         (y_r6, spec["shoulder_x"] * (0.81 if is_fem else 0.85), spec["chest_rz"] * 0.68, spec["chest_rz"] * 0.72, 0.003, 0.130, shld_drop_6, 0.0),
         (y_r7, max(spec["neck_r"] * 1.65, spec["shoulder_x"] * 0.52), spec["neck_r"] * 1.48, spec["neck_r"] * 1.54, 0.003, 0.088, shld_drop_7, 0.0),
-        (y_r8, spec["neck_r"] * 1.38, spec["neck_r"] * 1.30, spec["neck_r"] * 1.32, 0.002, 0.060, 0.0, 0.0),
-        (y_r9, spec["neck_r"] * 1.36, spec["neck_r"] * 1.29, spec["neck_r"] * 1.30, 0.001, 0.035, 0.0, d_hc * 0.08),
-        (y_r10, spec["neck_r"] * 1.22, spec["neck_r"] * 1.15, spec["neck_r"] * 1.18, 0.001, 0.018, 0.0, d_hc * 0.10),
-        (y_r11, spec["neck_r"] * 1.01, spec["neck_r"] * 0.97, spec["neck_r"] * 0.99, 0.000, 0.004, 0.0, d_hc * 0.08),
+        (y_r8,  spec["neck_r"] * col_r8_x,  spec["neck_r"] * col_r8_zf,  spec["neck_r"] * col_r8_zb,  0.002, 0.060, 0.0, 0.0),
+        (y_r9,  spec["neck_r"] * col_r9_x,  spec["neck_r"] * col_r9_zf,  spec["neck_r"] * col_r9_zb,  0.001, 0.035, 0.0, d_hc * 0.08 * col_wave_scale),
+        (y_r10, spec["neck_r"] * col_r10_x, spec["neck_r"] * col_r10_zf, spec["neck_r"] * col_r10_zb, 0.001, 0.018, 0.0, d_hc * 0.10 * col_wave_scale),
+        (y_r11, spec["neck_r"] * 1.01,      spec["neck_r"] * 0.97,       spec["neck_r"] * 0.99,       0.000, 0.004, 0.0, d_hc * 0.08 * col_wave_scale),
     ]
 
     n_tseg = spec["torso_seg"]
@@ -1451,7 +1467,7 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
             if collar_wave > 0.0:
                 # Open subtle V-notch dip at front throat (-Z) & raised tailored nape (+Z)
                 front_v = max(0.0, ct) ** 2.2
-                py += (-ct) * collar_wave - front_v * (d_hc * (0.14 if is_fem else 0.09))
+                py += (-ct) * collar_wave - front_v * (d_hc * (0.14 if is_fem else (0.05 if is_male else 0.09)))
 
             u_uv = f * 0.76
 
@@ -1477,10 +1493,32 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
         torso_rings.append(ring)
     mb.add_loft("Mat_Shirt", torso_rings, closed_u=False, seam_duplicated=True, cap_start=(not is_monk), cap_end=False)
 
+    def torso_radii_at(yq: float) -> Tuple[float, float, float, float]:
+        # Exact linear interpolation across torso_profile rings (clamped cleanly at bottom/top)
+        if yq <= torso_profile[0][0]:
+            p0 = torso_profile[0]
+            return (p0[1], p0[2], p0[3], p0[4])
+        if yq >= torso_profile[-1][0]:
+            pL = torso_profile[-1]
+            return (pL[1], pL[2], pL[3], pL[4])
+        for idx_p in range(len(torso_profile) - 1):
+            p0, p1 = torso_profile[idx_p], torso_profile[idx_p + 1]
+            if p0[0] <= yq <= p1[0]:
+                t_p = (yq - p0[0]) / max(1e-6, p1[0] - p0[0])
+                return (
+                    lerpf(p0[1], p1[1], t_p),
+                    lerpf(p0[2], p1[2], t_p),
+                    lerpf(p0[3], p1[3], t_p),
+                    lerpf(p0[4], p1[4], t_p),
+                )
+        p0 = torso_profile[0]
+        return (p0[1], p0[2], p0[3], p0[4])
+
     # ------------------------------------------------------------------
     # 4b. MAT_ACCENT DETAILS:
-    #     - Male / Female / Child: Sculpted 3D Waist Belt + Metallic Buckle (+ Left Wristwatch on Male)
-    #     - Phương Anh: Delicate Pearl Drop Earrings + Slender Pearl-Pendant Necklace!
+    #     - Male / Child: Sculpted 3D Waist Belt + Metallic Buckle (+ Left Wristwatch on Male)
+    #     - Female: Sleek natural waist (HF10 P1-5: thick leather belt & buckle removed!)
+    #     - Phương Anh: Delicate Pearl Drop Earrings ONLY (HF10 P1-4: necklace detached to Accessory_PearlNecklace.glb!)
     # ------------------------------------------------------------------
     if is_pa:
         # 1. Twin Pearl Drop Earrings (Mat_Accent, weighted to Head) right beneath earlobes!
@@ -1491,46 +1529,13 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
             # Tiny gold stud + lustrous pearl drop
             mb.add_sphere("Mat_Accent", (ex, ey_lobe, ez_lobe), (0.0032, 0.0032, 0.0032), [("Head", 1.0)], col_or_ao=0.95, n_lon=8, n_lat=6)
             mb.add_sphere("Mat_Accent", (ex + side * 0.001, ey_lobe - 0.0095, ez_lobe), (0.0048, 0.0058, 0.0048), [("Head", 1.0)], col_or_ao=1.0, n_lon=10, n_lat=8)
-
-        # 2. Delicate Pearl-Pendant Necklace draping gracefully over collarbone (Mat_Accent, weighted to Neck/Chest)
-        nk_pts = []
-        n_chain = 24
-        for i in range(n_chain):
-            ang = (i / n_chain) * math.tau
-            st, ct = math.sin(ang), math.cos(ang)  # ct=+1 front (-Z)
-            rx_c = spec["neck_r"] * 1.48
-            rz_c = spec["neck_r"] * 1.40
-            # Drops gently into a graceful V-dip across upper chest in front
-            dip = max(0.0, ct) ** 1.4 * 0.048
-            cy_n = y_neck + 0.008 - dip
-            px_n = st * rx_c
-            pz_n = -ct * rz_c - max(0.0, ct) * 0.012
-            nk_pts.append(((px_n, cy_n, pz_n), 0.0024, 0.96))
-        mb.add_tube("Mat_Accent", nk_pts, [("Chest", 0.65), ("Neck", 0.35)], n_seg=6, closed_path=True)
-        # Center pearl pendant drop at front collarbone center
-        mb.add_sphere("Mat_Accent", (0.0, y_neck - 0.045, -(spec["neck_r"] * 1.40 + 0.014)), (0.0055, 0.0068, 0.0052), [("Chest", 0.80), ("Neck", 0.20)], col_or_ao=1.0, n_lon=10, n_lat=8)
-    elif not is_monk:
+    elif (not is_monk) and spec["belt_h"] > 1e-4:
         # Sculpted 3D Waist Belt + Beveled Metallic Buckle (Mat_Accent)
         # Interpolates exact torso_profile superellipse radii at each belt ring Y + 6.5mm 360-deg clearance!
         bh = spec["belt_h"]
         belt_y0 = y_hips + (0.012 if is_child else 0.015)
         belt_y1 = belt_y0 + bh
         belt_jw = torso_weights((belt_y0 + belt_y1) * 0.5)
-
-        def torso_radii_at(yq: float) -> Tuple[float, float, float, float]:
-            # Exact linear interpolation across torso_profile rings 0..2
-            for idx_p in range(len(torso_profile) - 1):
-                p0, p1 = torso_profile[idx_p], torso_profile[idx_p + 1]
-                if p0[0] <= yq <= p1[0]:
-                    t_p = (yq - p0[0]) / max(1e-6, p1[0] - p0[0])
-                    return (
-                        lerpf(p0[1], p1[1], t_p),
-                        lerpf(p0[2], p1[2], t_p),
-                        lerpf(p0[3], p1[3], t_p),
-                        lerpf(p0[4], p1[4], t_p),
-                    )
-            p0 = torso_profile[0]
-            return (p0[1], p0[2], p0[3], p0[4])
 
         belt_rings = []
         for by, clr, ao_b in (
@@ -1616,36 +1621,66 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
             robe_rings.append(ring)
         mb.add_loft("Mat_Trousers", robe_rings, closed_u=False, seam_duplicated=True, cap_start=True, cap_end=False)
 
-        # Draped 3D Solid Saffron Kasaya Sash ("Cà Sa", Mat_Extra) with real 9mm thickness
-        sash_rings = []
-        n_path = 22
-        for si_s in range(n_path + 1):
+        # HF10 P1-2: Continuous closed-loop 3D Saffron Kasaya Sash ("Cà Sa", Mat_Extra) parameterized by theta = t * tau
+        # Wraps smoothly from right waist -> front chest -> left shoulder crest -> back -> right waist (t=0 == t=1, ZERO gap/spike!)
+        n_path = 36
+        y_lo = y_hips + 0.045
+        y_hi = y_shld + 0.036
+        x_r = spec["hip_rx"] * 1.09
+        x_l = -spec["shoulder_x"] * 0.56
+        sash_centers: List[Vector] = []
+        sash_u_up: List[float] = []
+        for si_s in range(n_path):
             t = si_s / n_path
-            if t <= 0.5:
-                f = t / 0.5
-                cy_s = (y_hips + 0.03) + f * ((y_shld + 0.022) - (y_hips + 0.03))
-                cx_s = spec["hip_rx"] * 1.01 * (1.0 - f) + (-spec["shoulder_x"] * 0.58) * f
-                cz_s = (spec["chest_rz"] * 1.13 + 0.013) * math.sin(f * math.pi) + (spec["hip_rz"] * 0.94 + 0.013) * (1.0 - f)
-                n_out = Vector((cx_s, 0.22 * math.sin(f * math.pi), cz_s))
+            theta = t * math.tau
+            ct_s, st_s = math.cos(theta), math.sin(theta)  # ct=+1 right waist, -1 left shoulder; st=+1 front (-Z), -1 back (+Z)
+            u_up = 0.5 * (1.0 - ct_s)
+            cy_s = lerpf(y_lo, y_hi, u_up ** 0.94)
+            cx_s = lerpf(x_r, x_l, u_up)
+            tr_x, tr_zf, tr_zb, tr_zo = torso_radii_at(cy_s)
+            robe_blend = smoothstep(y_hips + 0.08, y_hips + 0.035, cy_s)
+            env_x = max(tr_x, spec["hip_rx"] * 1.07 * robe_blend)
+            env_zf = max(tr_zf, spec["hip_rz"] * 1.08 * robe_blend)
+            env_zb = max(tr_zb, spec["hip_rz"] * 1.08 * robe_blend)
+            ux = clampf(abs(cx_s) / max(0.05, env_x), 0.0, 0.99)
+            ct_t = math.sqrt(max(0.0, 1.0 - (ux ** (1.0 / 0.87)) ** 2))
+            z_surf = (ct_t ** 0.87) * (env_zf if st_s >= 0.0 else env_zb)
+            z_mag = (z_surf + 0.013) * math.tanh(abs(st_s) * 5.0)
+            cz_s = -math.copysign(z_mag, st_s) + tr_zo * (1.0 - smoothstep(0.85, 1.0, u_up))
+            sash_centers.append(Vector((cx_s, cy_s, cz_s)))
+            sash_u_up.append(u_up)
+
+        sash_rings = []
+        for si_s in range(n_path + 1):
+            idx = si_s % n_path
+            t_uv = si_s / n_path
+            c_pt = sash_centers[idx]
+            u_up = sash_u_up[idx]
+            tang = (sash_centers[(idx + 1) % n_path] - sash_centers[(idx - 1) % n_path]).normalized()
+            # Outward normal points radially away from torso spine, tilting cleanly to +Y over the left shoulder crest
+            sh_top = smoothstep(0.76, 1.0, u_up)
+            rad_out = Vector((c_pt.x, 0.0, c_pt.z))
+            if rad_out.length > 1e-5:
+                rad_out.normalize()
+            n_raw = rad_out * (1.0 - sh_top) + Vector((0.0, 1.0, 0.0)) * sh_top
+            n_out = n_raw - tang * n_raw.dot(tang)
+            if n_out.length < 1e-5:
+                n_out = Vector((0.0, 1.0, 0.0))
             else:
-                f = (t - 0.5) / 0.5
-                cy_s = (y_shld + 0.022) * (1.0 - f) + (y_hips + 0.03) * f
-                cx_s = (-spec["shoulder_x"] * 0.58) * (1.0 - f) + spec["hip_rx"] * 1.01 * f
-                cz_s = -(spec["chest_rz"] * 1.17 + 0.016) * math.sin(f * math.pi) - (spec["hip_rz"] * 1.05 + 0.012) * (1.0 - math.sin(f * math.pi))
-                n_out = Vector((cx_s, 0.22 * math.cos(f * math.pi * 0.5), cz_s))
-            if n_out.length > 1e-6:
                 n_out.normalize()
-            w_dir = Vector((0.042, -0.022, 0.0))
+            w_axis = tang.cross(n_out).normalized()
+            half_w = lerpf(0.044, 0.036, sh_top)
+            half_th = 0.0062
             ring = []
             for wi in range(10):
                 ang = (wi / 10.0) * math.tau
                 ca, sa = math.cos(ang), math.sin(ang)
-                p_vec = Vector((cx_s, cy_s, cz_s)) + w_dir * ca + n_out * (sa * 0.006)
+                p_vec = c_pt + w_axis * (ca * half_w) + n_out * (sa * half_th)
                 jw = torso_weights(p_vec.y, p_vec.x)
                 ao_s = 0.85 if sa < -0.2 else 0.98
-                ring.append(((p_vec.x, p_vec.y, p_vec.z), (0.5 + ca * 0.4, t), jw, ao_s))
+                ring.append(((p_vec.x, p_vec.y, p_vec.z), (0.5 + ca * 0.4, t_uv), jw, ao_s))
             sash_rings.append(ring)
-        mb.add_loft("Mat_Extra", sash_rings, closed_u=True, cap_start=True, cap_end=True)
+        mb.add_loft("Mat_Extra", sash_rings, closed_u=True, cap_start=False, cap_end=False)
     else:
         pelv_rings = []
         n_pseg = 22
@@ -1700,20 +1735,25 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
             t_all = clampf((y_shld - y_val) / max(0.01, y_shld - y_wrist), 0.0, 1.0)
             return _sx + _side * (0.042 * t_all)
 
-        # (a) Upper Arm Sleeve (Mat_Shirt) — G1-2: Lowered deltoid cap (-2.5cm) blending smoothly into sloped shoulders!
+        # (a) Upper Arm Sleeve (Mat_Shirt) — V10.0.0 QA P0-2 Anatomical Deltoid Cap + Socket Cushion:
+        #     1. Upper arm starts flush with y_shld (ZERO boxy shoulder-pad bump at rest!) and weights 86..96% UpperArm
+        #        -> rotates cleanly at 0..180 deg with ZERO LBS collapse/pinch!
+        #     2. Ellipsoid Shoulder Socket Cushion (add_sphere -> guaranteed outward normals) spans Chest -> Shoulder -> UpperArm
+        #        centered inside the joint (sx - side*0.014, y_shld - arm_r*0.52) -> 0.00mm air gap & 0.00mm notch at ANY angle!
         r_mult = 1.08 if is_monk else 1.0
+        r_cap = arm_r * r_mult
         ua_levels = [
-            (y_shld - 0.002,  arm_r * 0.56 * r_mult, [(b_ch, 0.42), (b_sh, 0.44), (b_ua, 0.14)], 0.04),
-            (y_shld - 0.020,  arm_r * 0.88 * r_mult, [(b_ch, 0.18), (b_sh, 0.36), (b_ua, 0.46)], 0.10),
-            (y_shld - 0.054,  arm_r * (0.94 if is_fem else 0.98) * r_mult, [(b_sh, 0.14), (b_ua, 0.86)], 0.18),
-            (y_shld - 0.116,  arm_r * (0.91 if is_fem else 0.95) * r_mult, [(b_ua, 1.0)],                0.28),
-            (y_elbow + 0.060, arm_r * 0.89 * r_mult, [(b_ua, 0.90), (b_fa, 0.10)],               0.37),
-            (y_elbow + 0.024, arm_r * 0.90 * r_mult, [(b_ua, 0.72), (b_fa, 0.28)],               0.44),
-            (y_elbow + 0.012, arm_r * 0.85 * r_mult, [(b_ua, 0.64), (b_fa, 0.36)],               0.48),
+            (y_shld - 0.002,       r_cap * 0.72, [(b_sh, 0.14), (b_ua, 0.86)], 0.04, 0.006),
+            (y_shld - 0.018,       r_cap * 0.96, [(b_sh, 0.08), (b_ua, 0.92)], 0.09, 0.003),
+            (y_shld - 0.052,       r_cap * (0.95 if is_fem else 0.99), [(b_sh, 0.03), (b_ua, 0.97)], 0.18, 0.0),
+            (y_shld - 0.116,       r_cap * (0.91 if is_fem else 0.95), [(b_ua, 1.0)],                0.28, 0.0),
+            (y_elbow + 0.060,      r_cap * 0.89, [(b_ua, 0.90), (b_fa, 0.10)], 0.37, 0.0),
+            (y_elbow + 0.024,      r_cap * 0.90, [(b_ua, 0.72), (b_fa, 0.28)], 0.44, 0.0),
+            (y_elbow + 0.012,      r_cap * 0.85, [(b_ua, 0.64), (b_fa, 0.36)], 0.48, 0.0),
         ]
         ua_rings = []
-        for ui, (ay, rad, jw, v_rel) in enumerate(ua_levels):
-            ax_c = arm_pt(ay) - side * (0.044 if ui == 0 else (0.016 if ui == 1 else 0.0))
+        for ui, (ay, rad, jw, v_rel, x_inset) in enumerate(ua_levels):
+            ax_c = (sx - side * x_inset) if ui <= 1 else arm_pt(ay)
             v_u = v_rel if s_tag == "L" else (0.54 + ((v_rel - 0.04) / 0.44) * 0.42)
             ring = []
             for k in range(n_arm + 1):
@@ -1725,15 +1765,28 @@ def build_character_rig(variant: str, face_contract: dict) -> Tuple[bpy.types.Ob
                 inward = -side * math.sin(th)
                 ao_a = 0.99
                 if ui <= 2:
-                    pit_w = smoothstep(-0.1, 0.85, inward) * (1.0 - ui * 0.26)
-                    ao_a = min(ao_a, 1.0 - pit_w * 0.28)
-                elif ui == 6:
+                    pit_w = smoothstep(-0.1, 0.85, inward) * max(0.0, 1.0 - ui * 0.28)
+                    ao_a = min(ao_a, 1.0 - pit_w * 0.20)
+                elif ui == len(ua_levels) - 1:
                     ao_a = min(ao_a, 0.82)
                 elif inward > 0.3:
                     ao_a = min(ao_a, 0.92)
                 ring.append(((px, ay, pz), (u_u, v_u), jw, ao_a))
             ua_rings.append(ring)
         mb.add_loft("Mat_Shirt", ua_rings, closed_u=False, seam_duplicated=True, cap_start=True, cap_end=False)
+
+        # Anatomical Shoulder Socket Cushion (outward-normal ellipsoid bridging torso clavicle cleanly into deltoid!)
+        sh_uv = (0.88, 0.09 if s_tag == "L" else 0.59)
+        mb.add_sphere(
+            "Mat_Shirt",
+            (sx - side * 0.014, y_shld - r_cap * 0.46, 0.0),
+            (r_cap * 1.24, r_cap * 0.86, r_cap * 0.94),
+            [(b_ch, 0.14), (b_sh, 0.60), (b_ua, 0.26)],
+            col_or_ao=0.97,
+            uv=sh_uv,
+            n_lon=12,
+            n_lat=8,
+        )
 
         # (b) Forearm (Mat_Forearm) with natural forearm muscle taper to slim wrist
         fa_levels = [
@@ -2103,6 +2156,7 @@ def inspect_glb_metrics(glb_path: Path) -> dict:
     nodes = gltf.get("nodes", [])
     mesh = gltf["meshes"][0]
     surfaces = [gltf["materials"][p["material"]]["name"] for p in mesh["primitives"]]
+    double_sided_flags = [bool(gltf["materials"][p["material"]].get("doubleSided", False)) for p in mesh["primitives"]]
     verts = 0
     tris = 0
     mins = [1e9, 1e9, 1e9]
@@ -2129,6 +2183,7 @@ def inspect_glb_metrics(glb_path: Path) -> dict:
         "max": [round(v, 4) for v in maxs],
         "height_m": round(maxs[1] - mins[1], 4),
         "surfaces": surfaces,
+        "double_sided": double_sided_flags,
         "bone_names": bones,
         "has_color_0": has_color,
     }
@@ -2408,63 +2463,70 @@ def build_accessory_mesh(acc_key: str) -> Tuple[bpy.types.Object, dict]:
         obj = mb.build_object()
         return obj, {"attach_bone": "Head", "local_offset": [0.0, 0.0, 0.0], "local_rot_deg": [0.0, 0.0, 0.0]}
 
-    elif acc_key == "Gear_AoDai_PhuongAnh":
-        # G1-4: Curved waist seam tucked flush into torso (ZERO flat horizontal ledge!) + organic flowing silk drape!
-        mb = BlenderMeshBuilder("Gear_AoDai_PhuongAnh", ["Mat_AoDai_Panels"], double_sided=False)
-        MAT_INFO["Mat_AoDai_Panels"] = ((1.0, 1.0, 1.0, 1.0), 0.62, 0.02)
+    elif acc_key in ("Gear_AoDai_PhuongAnh", "Gear_AoDai_PhuongAnh_Back"):
+        # HF10 P0-3: Split Áo Dài into Front Panel (SkirtFlow, drapes over lap when seated)
+        # & Back Panel (Hips, hangs softly behind chair backrest without clipping calves!), BOTH doubleSided!
+        is_back = (acc_key == "Gear_AoDai_PhuongAnh_Back")
+        mat_name = "Mat_AoDai_Back" if is_back else "Mat_AoDai_Panels"
+        mb = BlenderMeshBuilder(acc_key, [mat_name], double_sided=True)
+        MAT_INFO[mat_name] = ((1.0, 1.0, 1.0, 1.0), 0.62, 0.02)
 
         hip_rx, hip_rz = pa["hip_rx"], pa["hip_rz"]
         waist_rx, waist_rz = pa["waist_rx"], pa["waist_rz"]
         rows, cols = 12, 12
-        top_y = 0.028
-        bot_y = -0.575
+        # Back panel attaches to Hips (0.045m below SkirtFlow), so shift Y by +pa_sf_rel_hips[1] for exact waist/hem alignment!
+        y_off = pa_sf_rel_hips[1] if is_back else 0.0
+        top_y = 0.028 + y_off
+        bot_y = -0.575 + y_off
+        z_sign = 1.0 if is_back else -1.0  # -1 = front floral silk (-Z), +1 = back blush silk (+Z)
 
-        for z_sign in (-1.0, 1.0):  # -1 = front panel (floral silk), +1 = back panel (pure luminous blush silk!)
-            grid_o, grid_i = [], []
-            for ri in range(rows):
-                f = ri / (rows - 1)
-                t_waist = smoothstep(0.0, 0.20, f)
-                hip_bulge = math.exp(-((f - 0.20) / 0.16) ** 2)
-                w_half = lerpf(waist_rx * 0.82, hip_rx * 1.15, smoothstep(0.0, 0.95, f)) + hip_bulge * 0.015
-                # Row 0 tucks strictly INSIDE the torso waist silhouette so there is ZERO flat horizontal pasted-on ledge!
-                z_waist_tuck = waist_rz * 0.90
-                z_hip_drape = lerpf(waist_rz + 0.008, hip_rz + 0.026, smoothstep(0.08, 1.0, f)) + hip_bulge * 0.012
-                z_base = lerpf(z_waist_tuck, z_hip_drape, t_waist)
-                thk = lerpf(0.0028, 0.0040, t_waist)
-                row_o, row_i = [], []
-                for ci in range(cols):
-                    u = ci / (cols - 1)
-                    a = (u - 0.5) * 2.0  # -1..+1
-                    # Curved organic upper waist arch (rises gently at center, curves down cleanly into side slits!)
-                    top_curve = (0.018 * (1.0 - a * a) - 0.022 * (a * a)) * (1.0 - smoothstep(0.0, 0.35, f))
-                    # Subtle graceful curved silk hem at bottom
-                    bot_curve = 0.006 * (a * a) * smoothstep(0.65, 1.0, f)
-                    y_h = lerpf(top_y, bot_y, f) + top_curve + bot_curve
-                    # Smooth wrap curving organically around hips & legs + soft vertical silk drapery ripples!
-                    arch = (1.0 - a * a) * lerpf(0.022, 0.018, f)
-                    ripple = 0.0055 * math.cos(a * math.pi * 2.5) * (f ** 1.35)
-                    px = a * w_half
-                    pz_o = z_sign * (z_base + arch + ripple)
-                    pz_i = z_sign * (z_base + arch + ripple - thk)
-                    ao = lerpf(0.94, 0.99, smoothstep(0.0, 0.20, f)) - max(0.0, -math.cos(a * math.pi * 2.5)) * 0.04 * f
-                    if z_sign < 0.0:
-                        u_uv = 0.22 + u * 0.34
-                        v_uv = 0.54 + f * 0.44
-                    else:
-                        u_uv = 0.58 + u * 0.16
-                        v_uv = 0.25 + f * 0.68
-                    row_o.append(((px, y_h, pz_o), (u_uv, v_uv), [], ao))
-                    row_i.append(((px, y_h, pz_i), (u_uv, v_uv), [], ao * 0.90))
-                grid_o.append(row_o)
-                grid_i.append(row_i)
-            mb.add_solid_sheet("Mat_AoDai_Panels", grid_o, grid_i, smooth=True)
+        grid_o, grid_i = [], []
+        for ri in range(rows):
+            f = ri / (rows - 1)
+            t_waist = smoothstep(0.0, 0.20, f)
+            hip_bulge = math.exp(-((f - 0.20) / 0.16) ** 2)
+            w_half = lerpf(waist_rx * 0.82, hip_rx * 1.15, smoothstep(0.0, 0.95, f)) + hip_bulge * 0.015
+            # Row 0 tucks strictly INSIDE the torso waist silhouette so there is ZERO flat horizontal pasted-on ledge!
+            z_waist_tuck = waist_rz * 0.90
+            z_hip_drape = lerpf(waist_rz + 0.008, hip_rz + 0.026, smoothstep(0.08, 1.0, f)) + hip_bulge * 0.012
+            z_base = lerpf(z_waist_tuck, z_hip_drape, t_waist)
+            thk = lerpf(0.0028, 0.0040, t_waist)
+            row_o, row_i = [], []
+            for ci in range(cols):
+                u = ci / (cols - 1)
+                a = (u - 0.5) * 2.0  # -1..+1
+                # Curved organic upper waist arch (rises gently at center, curves down cleanly into side slits!)
+                top_curve = (0.018 * (1.0 - a * a) - 0.022 * (a * a)) * (1.0 - smoothstep(0.0, 0.35, f))
+                # Subtle graceful curved silk hem at bottom
+                bot_curve = 0.006 * (a * a) * smoothstep(0.65, 1.0, f)
+                y_h = lerpf(top_y, bot_y, f) + top_curve + bot_curve
+                # Smooth wrap curving organically around hips & legs + soft vertical silk drapery ripples!
+                arch = (1.0 - a * a) * lerpf(0.022, 0.018, f)
+                ripple = 0.0055 * math.cos(a * math.pi * 2.5) * (f ** 1.35)
+                px = a * w_half
+                pz_o = z_sign * (z_base + arch + ripple)
+                pz_i = z_sign * (z_base + arch + ripple - thk)
+                ao = lerpf(0.94, 0.99, smoothstep(0.0, 0.20, f)) - max(0.0, -math.cos(a * math.pi * 2.5)) * 0.04 * f
+                if not is_back:
+                    u_uv = 0.22 + u * 0.34
+                    v_uv = 0.54 + f * 0.44
+                else:
+                    u_uv = 0.58 + u * 0.16
+                    v_uv = 0.25 + f * 0.68
+                row_o.append(((px, y_h, pz_o), (u_uv, v_uv), [], ao))
+                row_i.append(((px, y_h, pz_i), (u_uv, v_uv), [], ao * 0.90))
+            grid_o.append(row_o)
+            grid_i.append(row_i)
+        mb.add_solid_sheet(mat_name, grid_o, grid_i, smooth=True)
 
         obj = mb.build_object()
-        return obj, {"attach_bone": "SkirtFlow", "local_offset": [0.0, 0.0, 0.0], "local_rot_deg": [0.0, 0.0, 0.0]}
+        attach_b = "Hips" if is_back else "SkirtFlow"
+        return obj, {"attach_bone": attach_b, "local_offset": [0.0, 0.0, 0.0], "local_rot_deg": [0.0, 0.0, 0.0]}
 
     elif acc_key == "Gear_MidiDress_PhuongAnh":
         # Pivot = SkirtFlow bone origin (waist!) — tucked cleanly into midi dress waist sash, mapped to outfit_pa_island_midi.png!
-        mb = BlenderMeshBuilder("Gear_MidiDress_PhuongAnh", ["Mat_Midi_Skirt"], double_sided=False)
+        # HF10 P0-3: double_sided=True so low-angle views never expose hollow culled hem!
+        mb = BlenderMeshBuilder("Gear_MidiDress_PhuongAnh", ["Mat_Midi_Skirt"], double_sided=True)
         MAT_INFO["Mat_Midi_Skirt"] = ((1.0, 1.0, 1.0, 1.0), 0.72, 0.00)
 
         hip_rx, hip_rz = pa["hip_rx"], pa["hip_rz"]
@@ -2645,8 +2707,9 @@ def build_accessory_mesh(acc_key: str) -> Tuple[bpy.types.Object, dict]:
         c_silk    = (0.82, 0.20, 0.24, 1.0)  # traditional crimson-rose silk chin strap!
 
         # Closed solid double-walled cone (outer + woven rim + inner underside with concentric bamboo ribs!)
-        y_rim = hcy + 0.054
-        y_tip = hcy + 0.258
+        # HF10 P2-1: Lower rim by ~12mm so Non La seats snugly on male & female heads!
+        y_rim = hcy + 0.042
+        y_tip = hcy + 0.246
         r_rim = 0.218
         n_seg = 28
         # Slight authentic convex-to-straight palm-leaf cone profile (outer up -> tip -> inner down)
@@ -2679,15 +2742,15 @@ def build_accessory_mesh(acc_key: str) -> Tuple[bpy.types.Object, dict]:
             rings.append(ring)
         mb.add_loft("Mat_NonLa", rings, closed_u=False, seam_duplicated=True, cap_start=False, cap_end=False)
 
-        # Delicate silk chin strap looping naturally beneath chin!
+        # HF10 P2-1: Widened silk chin strap (x=+-0.108, z shifted +0.008m back) clearing both male & female cheeks!
         strap_pts = [
-            ((-0.094, y_rim + 0.056, -0.006), 0.0042, c_silk),
-            ((-0.092, hcy - 0.025,   -0.012), 0.0042, c_silk),
-            ((-0.068, hcy - 0.092,   -0.028), 0.0042, c_silk),
-            (( 0.000, hcy - 0.124,   -0.040), 0.0045, c_silk),
-            (( 0.068, hcy - 0.092,   -0.028), 0.0042, c_silk),
-            (( 0.092, hcy - 0.025,   -0.012), 0.0042, c_silk),
-            (( 0.094, y_rim + 0.056, -0.006), 0.0042, c_silk),
+            ((-0.108, y_rim + 0.054,  0.002), 0.0042, c_silk),
+            ((-0.108, hcy - 0.025,   -0.004), 0.0042, c_silk),
+            ((-0.080, hcy - 0.092,   -0.020), 0.0042, c_silk),
+            (( 0.000, hcy - 0.124,   -0.032), 0.0045, c_silk),
+            (( 0.080, hcy - 0.092,   -0.020), 0.0042, c_silk),
+            (( 0.108, hcy - 0.025,   -0.004), 0.0042, c_silk),
+            (( 0.108, y_rim + 0.054,  0.002), 0.0042, c_silk),
         ]
         mb.add_tube("Mat_NonLa", strap_pts, [], n_seg=6, scale_xy=(0.45, 1.25))
 
@@ -2696,7 +2759,8 @@ def build_accessory_mesh(acc_key: str) -> Tuple[bpy.types.Object, dict]:
 
     elif acc_key == "Accessory_SunHat_Wide":
         # Pivot = Head bone origin (wide-brim women's straw sunhat with pastel ribbon!)
-        mb = BlenderMeshBuilder("Accessory_SunHat_Wide", ["Mat_SunHat"], double_sided=False)
+        # HF10 P0-3: double_sided=True so low camera angles never expose culled brim underside!
+        mb = BlenderMeshBuilder("Accessory_SunHat_Wide", ["Mat_SunHat"], double_sided=True)
         MAT_INFO["Mat_SunHat"] = ((1.0, 1.0, 1.0, 1.0), 0.80, 0.00)
 
         hcy = pa_hcy_rel_head
@@ -2891,6 +2955,47 @@ def build_accessory_mesh(acc_key: str) -> Tuple[bpy.types.Object, dict]:
         obj = mb.build_object()
         return obj, {"attach_bone": "Chest", "local_offset": [0.0, 0.0, 0.0], "local_rot_deg": [0.0, 0.0, 0.0]}
 
+    elif acc_key == "Accessory_PearlNecklace":
+        # HF10 P1-4 NEW: Detached delicate gold-chain + pearl pendant necklace (Chest bone origin on Phương Anh!)
+        # Enabled exclusively on pa_island_midi & pa_evening_silk (hidden cleanly on pa_ao_dai & pa_home_chef!)
+        mb = BlenderMeshBuilder("Accessory_PearlNecklace", ["Mat_PearlNecklace"], double_sided=False)
+        MAT_INFO["Mat_PearlNecklace"] = ((1.0, 1.0, 1.0, 1.0), 0.18, 0.22)
+
+        y_neck_rel = pa["neck_dy"]
+        neck_r = pa["neck_r"]
+        c_gold = (0.94, 0.80, 0.42, 1.0)
+        c_gold_sh = (0.82, 0.66, 0.30, 1.0)
+        c_pearl = (0.99, 0.97, 0.93, 1.0)
+
+        # Graceful continuous collarbone chain curving cleanly proud of upper chest (-Z) & nape (+Z)
+        nk_pts = []
+        n_chain = 28
+        for i in range(n_chain):
+            ang = (i / n_chain) * math.tau
+            st, ct = math.sin(ang), math.cos(ang)  # ct=+1 front (-Z), -1 back (+Z)
+            rx_c = neck_r * 1.50
+            rz_c = neck_r * 1.40
+            front_w = max(0.0, ct)
+            dip = (front_w ** 1.45) * 0.030
+            cy_n = y_neck_rel + 0.008 - dip + max(0.0, -ct) * 0.004
+            px_n = st * rx_c
+            # Follow upper-chest collarbone slope forward so pendant & chain clear chest cleanly (+8mm)!
+            pz_n = -ct * rz_c - (front_w ** 1.35) * 0.030
+            col_c = c_gold if ct >= -0.2 else c_gold_sh
+            nk_pts.append(((px_n, cy_n, pz_n), 0.0022, col_c))
+        mb.add_tube("Mat_PearlNecklace", nk_pts, [], n_seg=6, closed_path=True)
+
+        # Delicate gold bail + lustrous central teardrop pearl pendant + twin flanking seed pearls!
+        p_y = y_neck_rel + 0.008 - 0.030
+        p_z = -(neck_r * 1.40 + 0.030)
+        mb.add_sphere("Mat_PearlNecklace", (0.0, p_y - 0.001, p_z - 0.001), (0.0026, 0.0032, 0.0026), [], col_or_ao=c_gold, n_lon=8, n_lat=6)
+        mb.add_sphere("Mat_PearlNecklace", (0.0, p_y - 0.0085, p_z - 0.0035), (0.0056, 0.0070, 0.0054), [], col_or_ao=c_pearl, n_lon=12, n_lat=8)
+        for s_p in (-1.0, 1.0):
+            mb.add_sphere("Mat_PearlNecklace", (s_p * 0.0145, p_y + 0.0030, p_z + 0.0040), (0.0034, 0.0034, 0.0034), [], col_or_ao=c_pearl, n_lon=8, n_lat=6)
+
+        obj = mb.build_object()
+        return obj, {"attach_bone": "Chest", "local_offset": [0.0, 0.0, 0.0], "local_rot_deg": [0.0, 0.0, 0.0]}
+
     raise ValueError(f"Unknown accessory: {acc_key}")
 
 
@@ -2899,8 +3004,10 @@ ACCESSORY_LIST = [
     "Hair_PhuongAnh_FlowTail",
     "Hair_PhuongAnh_UpdoBun",
     "Gear_AoDai_PhuongAnh",
+    "Gear_AoDai_PhuongAnh_Back",
     "Gear_MidiDress_PhuongAnh",
     "Gear_KitchenApron_PhuongAnh",
+    "Accessory_PearlNecklace",
     "Accessory_NonLa",
     "Accessory_SunHat_Wide",
     "Accessory_StrawBag",
@@ -3233,6 +3340,11 @@ def render_5_previews(samples: int = 36, lineup_only: bool = False) -> List[Path
                 tint_rgba=(1.0, 1.0, 1.0, 1.0) if (TEX_DIR / "outfit_pa_ao_dai.png").exists() else (0.98, 0.84, 0.88, 1.0),
                 tex_name=pa_aodai_tex, rough=0.62,
             )
+            attach_accessory_preview(
+                r, "Gear_AoDai_PhuongAnh_Back", pa_wp, "Hips",
+                tint_rgba=(1.0, 1.0, 1.0, 1.0) if (TEX_DIR / "outfit_pa_ao_dai.png").exists() else (0.98, 0.84, 0.88, 1.0),
+                tex_name=pa_aodai_tex, rough=0.62,
+            )
 
     add_camera(scene, (0.0, 0.96, -5.85), (0.0, 0.86, 0.0), lens_mm=50.0)
     out1 = PREVIEWS_DIR / "blender_5rigs_lineup.png"
@@ -3263,6 +3375,11 @@ def render_5_previews(samples: int = 36, lineup_only: bool = False) -> List[Path
             tint_rgba=(1.0, 1.0, 1.0, 1.0) if (TEX_DIR / "outfit_pa_ao_dai.png").exists() else (0.98, 0.84, 0.88, 1.0),
             tex_name=pa_aodai_tex, rough=0.62,
         )
+        attach_accessory_preview(
+            r, "Gear_AoDai_PhuongAnh_Back", pa_wp, "Hips",
+            tint_rgba=(1.0, 1.0, 1.0, 1.0) if (TEX_DIR / "outfit_pa_ao_dai.png").exists() else (0.98, 0.84, 0.88, 1.0),
+            tex_name=pa_aodai_tex, rough=0.62,
+        )
     add_camera(scene, (0.0, 0.92, -4.55), (0.0, 0.83, 0.0), lens_mm=50.0)
     out2 = PREVIEWS_DIR / "blender_phuong_anh_front_34_back.png"
     scene.render.filepath = str(out2)
@@ -3285,8 +3402,9 @@ def render_5_previews(samples: int = 36, lineup_only: bool = False) -> List[Path
             ("Hair_PhuongAnh_Flowing", "Head", None, "", 0.72),
             ("Hair_PhuongAnh_FlowTail", "HairFlow", None, "", 0.72),
             ("Gear_AoDai_PhuongAnh", "SkirtFlow", (1.0, 1.0, 1.0, 1.0), pa_aodai_tex, 0.62),
+            ("Gear_AoDai_PhuongAnh_Back", "Hips", (1.0, 1.0, 1.0, 1.0), pa_aodai_tex, 0.62),
         ]),
-        # 2. Island Midi + SunHat + StrawBag
+        # 2. Island Midi + SunHat + StrawBag + PearlNecklace
         (-0.37, {
             "face_tex": pa_face_tex, "shirt_tex": pa_midi_tex,
             "shirt_tint": (1.0, 1.0, 1.0, 1.0),
@@ -3298,6 +3416,7 @@ def render_5_previews(samples: int = 36, lineup_only: bool = False) -> List[Path
             ("Hair_PhuongAnh_Flowing", "Head", None, "", 0.72),
             ("Hair_PhuongAnh_FlowTail", "HairFlow", None, "", 0.72),
             ("Gear_MidiDress_PhuongAnh", "SkirtFlow", (1.0, 1.0, 1.0, 1.0), pa_midi_tex, 0.70),
+            ("Accessory_PearlNecklace", "Chest", None, "", 0.18),
             ("Accessory_SunHat_Wide", "Head", None, "", 0.80),
             ("Accessory_StrawBag", "Chest", None, "", 0.80),
         ]),
@@ -3324,6 +3443,7 @@ def render_5_previews(samples: int = 36, lineup_only: bool = False) -> List[Path
         }, [
             ("Hair_PhuongAnh_Flowing", "Head", None, "", 0.72),
             ("Hair_PhuongAnh_FlowTail", "HairFlow", None, "", 0.72),
+            ("Accessory_PearlNecklace", "Chest", None, "", 0.18),
         ]),
     ]
     for lx, cfg, accs in outfits:
@@ -3567,7 +3687,13 @@ def main() -> None:
             ai = argv.index("--only-accessory")
             if ai + 1 < len(argv):
                 only_acc = argv[ai + 1]
-        acc_targets = [only_acc] if only_acc else ACCESSORY_LIST
+        acc_targets = [a.strip() for a in only_acc.split(",") if a.strip()] if only_acc else ACCESSORY_LIST
+        DOUBLE_SIDED_REQUIRED = {
+            "Gear_AoDai_PhuongAnh",
+            "Gear_AoDai_PhuongAnh_Back",
+            "Gear_MidiDress_PhuongAnh",
+            "Accessory_SunHat_Wide",
+        }
         print(f"\n=== STEP 2: BUILDING & EXPORTING {len(acc_targets)} DETACHED 1-DC ACCESSORIES ===")
         for acc_key in acc_targets:
             clear_scene()
@@ -3576,6 +3702,9 @@ def main() -> None:
             stats = export_active_glb(out_path, is_rig=False)
             assert len(stats["surfaces"]) == 1, f"Accessory {acc_key} must be strictly 1 DC! Got {stats['surfaces']}"
             assert stats["has_color_0"], f"Missing COLOR_0 in {acc_key}"
+            is_ds = bool(stats["double_sided"][0]) if stats["double_sided"] else False
+            if acc_key in DOUBLE_SIDED_REQUIRED:
+                assert is_ds, f"Accessory {acc_key} MUST have doubleSided=true in glTF material!"
             manifest["accessories"][acc_key] = {
                 "path": f"res://assets/models/characters/{acc_key}.glb",
                 "filename": f"{acc_key}.glb",
@@ -3587,13 +3716,23 @@ def main() -> None:
                 "bounds_min": stats["min"],
                 "bounds_max": stats["max"],
                 "surface": stats["surfaces"][0],
+                "double_sided": is_ds,
             }
             print(
                 f"  [ACC] {acc_key + '.glb':34s} | {stats['bytes']/1024:5.1f} KB | "
                 f"{stats['verts']:4d} verts | {stats['tris']:4d} tris | "
-                f"bone={acc_meta['attach_bone']:10s} | 1-DC={stats['surfaces'][0]}"
+                f"bone={acc_meta['attach_bone']:10s} | ds={str(is_ds):5s} | 1-DC={stats['surfaces'][0]}"
             )
 
+    # Keep manifest accessories ordered cleanly per ACCESSORY_LIST
+    ordered_acc = {}
+    for k in ACCESSORY_LIST:
+        if k in manifest["accessories"]:
+            ordered_acc[k] = manifest["accessories"][k]
+    for k, v in manifest["accessories"].items():
+        if k not in ordered_acc:
+            ordered_acc[k] = v
+    manifest["accessories"] = ordered_acc
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"\n[MANIFEST] Written: {MANIFEST_PATH}")
 

@@ -1,14 +1,16 @@
 extends Node3D
 class_name LivingIslandAI
 
-## Wave 4 GTA 24h Living Island AI Orchestrator (`LivingIslandAI.tscn`):
-## - Spawns 95 uniquely named Vietnamese NPCs across all island factions, Commander family, dual-wing school & 24h hospital
+## V10.0.0 GTA 24h Living Island AI Orchestrator (`LivingIslandAI.tscn`):
+## - Spawns 104 uniquely named Vietnamese NPCs (48 military + 56 civilians across 14 Vietnamese coastal styles + Phuong Anh!)
 ## - Drives full 24h Living Island schedule + 3-shift 24/7 Radar + 4-hour rotating Guards + 24h Hospital + MainlandPort life
 ## - Runs real 3v3 Floodlit Volleyball (16:30-19:30) at Relocated West Town Court (-240, 2.52, -203) with parabolic flying ball
 ## - Coordinates Open-Air Military-Civilian Canteen (-218.5, 2.52, -198.0), Cultural Hall (-219, 2.65, -212.6) & Evening Hub (16:30-21:00)
-## - Seamless InteriorManager sync & get_commander_family_live_status() API for CommanderTablet Tab 3!
+## - Seamless InteriorManager sync & get_commander_family_live_status() API for CommanderTablet Tab 5!
 
 const NPC_SCENE: PackedScene = preload("res://scenes/characters/IslandNPC.tscn")
+const VOLLEYBALL_JERSEY_STYLES: PackedStringArray = ["civ_volleyball_red", "civ_volleyball_blue"]
+const SUN_NON_LA_NPC_IDS: PackedStringArray = ["civ_2", "civ_4", "fam_6", "mkt_veggie"]
 
 ## Relocated West Town Volleyball Court (-240.0, 2.52, -203.0), X[-252..-228], Z[-211..-195], net along x = -240 (top y = 5.0m)
 const VBALL_CENTER := Vector3(-240.0, 2.52, -203.0)
@@ -206,13 +208,27 @@ func _exit_tree() -> void:
 	IslandNPC.clear_shared_shapes()
 
 
+func _sync_sun_non_la_for_npc(npc: IslandNPC, is_sunny_day: bool) -> void:
+	if not SUN_NON_LA_NPC_IDS.has(npc.npc_id) or npc._rig.is_empty():
+		return
+	var wear_non_la := is_sunny_day and npc.goal_mode != "indoor" and npc.goal_mode != "offshore" and not npc._staged_indoors
+	var want_hat := "non_la" if wear_non_la else "none"
+	if str(npc.appearance_spec.get("hat", "none")) != want_hat:
+		npc.appearance_spec["hat"] = want_hat
+		HumanoidRigHelper.set_hat_override(npc._rig, want_hat, Color(0.90, 0.82, 0.60))
+		npc._enforce_npc_visual_hygiene()
+
+
 func _on_weather_changed(weather_name: String) -> void:
 	var is_rainy := (weather_name == "rain" or weather_name == "storm")
 	if is_rainy and _vball_mesh != null:
 		_vball_mesh.visible = false
+	var hr := GameState.time_of_day if GameState != null else _last_time_hours
+	var is_sunny_day := (weather_name == "calm") and (hr >= 6.5 and hr < 17.5)
 	for npc in npcs:
 		if npc != null and is_instance_valid(npc):
 			npc.on_weather_changed(weather_name, false)
+			_sync_sun_non_la_for_npc(npc, is_sunny_day)
 
 
 func _initialize_population() -> void:
@@ -637,6 +653,8 @@ func _compute_schedule_int_key(hr: float) -> int:
 	var c295_bit := 1 if _is_c295m_terminal_rush() else 0
 	var rig_evac_bit := 1 if (OilGasManager != null and bool(OilGasManager.rig_evacuated)) else 0
 	var garden_aft_bit := 1 if (hr >= 15.5 and hr < 16.5) else 0
+	var taichi_bit := 1 if (hr >= 5.5 and hr < 6.75) else 0
+	var midday_heat_bit := 1 if (hr >= 11.5 and hr < 14.0) else 0
 	return (
 		phase_idx
 		| (radar_shift << 4)
@@ -648,6 +666,8 @@ func _compute_schedule_int_key(hr: float) -> int:
 		| (c295_bit << 17)
 		| (rig_evac_bit << 18)
 		| (garden_aft_bit << 19)
+		| (taichi_bit << 20)
+		| (midday_heat_bit << 21)
 	)
 
 
@@ -662,7 +682,9 @@ func _compute_schedule_key(hr: float) -> String:
 	var c295_tag := "C1" if _is_c295m_terminal_rush() else "C0"
 	var evac_tag := "E1" if (OilGasManager != null and bool(OilGasManager.rig_evacuated)) else "E0"
 	var vg_tag := "VG1" if (hr >= 15.5 and hr < 16.5) else "VG0"
-	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, evac_tag, vg_tag, _garrison_order]
+	var tc_tag := "TC1" if (hr >= 5.5 and hr < 6.75) else "TC0"
+	var mh_tag := "MH1" if (hr >= 11.5 and hr < 14.0) else "MH0"
+	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_%s_%s_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, evac_tag, vg_tag, tc_tag, mh_tag, _garrison_order]
 
 
 func _get_time_phase_idx(hr: float) -> int:
@@ -729,6 +751,7 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 		_brain_director.set_garrison_order_state(_garrison_order, _combat_alert_active)
 		_brain_director.clear_all_utility_behaviors()
 
+	var is_sunny_day := (hr >= 6.5 and hr < 17.5) and (GameState == null or (GameState.weather == "calm" and GameState.rain_factor < 0.25))
 	for i in range(npcs.size()):
 		var npc := npcs[i]
 		if npc.get_reflex_priority() > 0 and npc.get_reflex_priority() <= 50:
@@ -740,6 +763,10 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 		npc.compute_duty_lock()
 		if npc.is_student:
 			npc.sync_student_outfit_and_backpack(hr)
+		elif npc.npc_id == "fam_wife" or npc.volleyball_team >= 0 or npc._dyn_vball_team >= 0:
+			# Sync Phuong Anh 4-outfit wardrobe & Red/Blue volleyball jerseys (civ_volleyball_red / civ_volleyball_blue) cleanly for hr!
+			npc.sync_dynamic_outfit(hr, npc.goal_activity, npc.is_physically_outdoors())
+		_sync_sun_non_la_for_npc(npc, is_sunny_day)
 		if int(goal.get("volleyball_team", -1)) >= 0:
 			_vball_players.append(npc)
 
@@ -851,12 +878,12 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 				var pz := -130.0 + float(row) * 3.0
 				return _plaza_ceremony(px, pz)
 		"brigade_training":
-			# Brigade 147 runs exact pull-ups (all 3 bars), parallel bar dips, flat-sand pushups & armed 1.05km jogging!
+			# Brigade 147 runs exact pull-ups (all 3 bars), parallel bar dips, flat-sand pushups & armed 1.05km squad_morning_jog!
 			if grp == "marine":
 				var m_idx := int(id.trim_prefix("mar_")) - 1
 				match m_idx:
 					0, 1:
-						var loop_goal := _loop_jog(4.4)
+						var loop_goal := _loop_squad_jog(4.4)
 						loop_goal["prop"] = "rifle"
 						loop_goal["alt_prop"] = "rifle"
 						return loop_goal
@@ -983,7 +1010,29 @@ func _trigger_random_paired_conversation() -> void:
 			continue
 		if npc.goal_mode == "outdoor_loop" or npc.goal_mode == "volleyball":
 			continue
-		if npc.goal_activity == "sleep_lie" or npc.goal_activity == "pushup" or npc.goal_activity == "salute" or npc.goal_activity == "pull_up" or npc.goal_activity == "pull_up_high" or npc.goal_activity == "parallel_dips":
+		if (
+			npc.goal_activity == "sleep_lie"
+			or npc.goal_activity == "pushup"
+			or npc.goal_activity == "salute"
+			or npc.goal_activity == "salute_relax"
+			or npc.goal_activity == "pull_up"
+			or npc.goal_activity == "pull_up_high"
+			or npc.goal_activity == "parallel_dips"
+			or npc.goal_activity == "elder_taichi"
+			or npc.goal_activity == "incense_bow"
+			or npc.goal_activity == "rifle_guard_shift"
+			or npc.goal_activity == "binocular_sweep"
+			or npc.goal_activity == "pull_mooring_line"
+			or npc.goal_activity == "crouch_sort_produce"
+			or npc.goal_activity == "mend_fishing_net"
+			or npc.goal_activity == "squad_morning_jog"
+			or npc.goal_activity == "monument_selfie"
+			or npc.goal_activity == "wife_tie_apron"
+			or npc.goal_activity == "laundry_hang"
+			or npc.goal_activity == "hold_child_hand"
+			or npc._current_anim == "wind_hold_hat"
+			or npc._current_anim == "rain_dash_cover"
+		):
 			continue
 		if npc.global_position.distance_squared_to(ppos) <= 28.0 * 28.0:
 			_pair_candidates_buf.append(npc)
@@ -1163,7 +1212,7 @@ func _resolve_family_activity_label(npc: IslandNPC, is_in: bool, room_id: String
 	if is_in:
 		match room_id:
 			"commander_home":
-				if cur_act == "cook_stir" or cur_act == "cook_stir_2hand" or cur_slot == "cook":
+				if cur_act == "cook_stir" or cur_act == "cook_stir_2hand" or cur_act == "wife_tie_apron" or cur_act == "carry_meal_tray" or cur_slot == "cook":
 					return "Đang nấu cơm gia đình"
 				if cur_act == "eat_meal" or cur_slot.begins_with("dining_"):
 					return "Dùng bữa cơm gia đình"
@@ -1187,6 +1236,14 @@ func _resolve_family_activity_label(npc: IslandNPC, is_in: bool, room_id: String
 		return "Đang đi bộ tới " + dest_lbl
 	if cur_act == "salute":
 		return "Dự lễ Chào cờ buổi sáng"
+	if cur_act == "hold_child_hand":
+		return "Nắm tay con đi dạo hóng gió biển" if npc.npc_id == "fam_wife" else "Nắm tay mẹ dạo chơi ven biển"
+	if cur_act == "wife_greet_warm":
+		return "Đón Thủ Trưởng & dạo chơi quanh đảo"
+	if cur_act == "wind_hold_hat":
+		return "Giữ nón tránh gió biển mạnh"
+	if cur_act == "rain_dash_cover":
+		return "Chạy vào mái hiên tránh mưa"
 	if Vector2(wpos.x - VBALL_CENTER.x, wpos.z - VBALL_CENTER.z).length_squared() < 24.0 * 24.0:
 		return "Cổ vũ bóng chuyền ven biển"
 	if Vector2(wpos.x - CANTEEN_CENTER.x, wpos.z - CANTEEN_CENTER.z).length_squared() < 16.0 * 16.0:
@@ -1280,6 +1337,8 @@ func restore_family_after_home_activity() -> void:
 		fnpc.compute_duty_lock()
 		if fnpc.is_student:
 			fnpc.sync_student_outfit_and_backpack(hr)
+		elif fnpc.npc_id == "fam_wife":
+			fnpc.sync_dynamic_outfit(hr, fnpc.goal_activity, fnpc.is_physically_outdoors())
 	_last_time_hours = hr
 	_last_sched_int_key = _compute_schedule_int_key(hr)
 	if InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_room != null:
@@ -1329,11 +1388,11 @@ func _resolve_goal_for_npc(
 		if mkt_v > 0:
 			match id:
 				"mkt_seafood":
-					return _outdoor(Vector3(-89.8, 2.48, -182.2), -PI * 0.5, "sort_fish", "wave", "fish_tray", 0.95)
+					return _outdoor(Vector3(-89.8, 2.48, -182.2), -PI * 0.5, "sort_fish", "hand_over_bag", "fish_tray", 0.95)
 				"mkt_veggie":
-					return _outdoor(Vector3(-89.8, 2.48, -176.2), -PI * 0.5, "sort_fish", "talk_pair", "none", 0.95)
+					return _outdoor(Vector3(-89.8, 2.48, -176.2), -PI * 0.5, "crouch_sort_produce", "hand_over_bag", "none", 0.95)
 				_: # mkt_drinks (Chu Bay Nuoc Mia behind Stalls 6-7)
-					return _outdoor(Vector3(-76.2, 2.48, -175.8), PI * 0.5, "cook_stir", "wave", "tea_cup", 0.95)
+					return _outdoor(Vector3(-76.2, 2.48, -175.8), PI * 0.5, "cook_stir", "hand_over_bag", "tea_cup", 0.95)
 		var v_home := npc.home_building if not npc.home_building.is_empty() else "civilian_house_4"
 		var v_door := _get_door_return_pos(v_home)
 		var is_h11 := (v_home == "civilian_house_11")
@@ -1393,7 +1452,7 @@ func _resolve_goal_for_npc(
 		var post_pos := Vector3(16.8, 2.52, -252.6) if is_west else Vector3(31.2, 2.52, -252.6)
 		# Alternate slight patrol watch between shifts while keeping both gate posts anchored at (16.8 / 31.2, 2.52, -252.6)
 		var patrol_r := 0.95 if ((guard_shift == 0 and is_west) or (guard_shift == 1 and not is_west)) else 0.0
-		return _outdoor(post_pos, PI, "idle", "salute", "rifle", patrol_r, "march")
+		return _outdoor(post_pos, PI, "rifle_guard_shift", "radio_shoulder_check", "rifle", patrol_r, "march")
 
 	# 0b2. V6.0 WAVE 4: COMMAND HQ HONOR GATE SENTRIES (hq_guard_1..2) & COURTYARD PERIMETER PATROL (hq_guard_3..4) — 24/7!
 	if grp == "hq_guard":
@@ -1414,7 +1473,7 @@ func _resolve_goal_for_npc(
 					"night_watch":
 						return _indoor("uav_barracks", "uav_bunk_1", "sleep_lie", "sleep_lie", "none", "none", bar_door)
 					_:
-						return _indoor("uav_ops", "uav_map_table", "inspect_sandtable", "patrol_talk", "clipboard", "clipboard", ops_door)
+						return _indoor("uav_ops", "uav_map_table", "read_tactical_map", "inspect_sandtable", "clipboard", "clipboard", ops_door)
 			"uav_op_1":
 				match phase:
 					"afternoon_drill", "fleet_return":
@@ -1457,7 +1516,7 @@ func _resolve_goal_for_npc(
 			_: # uav_crew_1 — keeps uav_barracks lively across all daytime/evening phases!
 				match phase:
 					"dawn_jog", "sports_sunset":
-						return _indoor("uav_barracks", "uav_board_inspect", "patrol_talk", "idle", "clipboard", "clipboard", bar_door)
+						return _indoor("uav_barracks", "uav_board_inspect", "arms_crossed_brief", "patrol_talk", "clipboard", "clipboard", bar_door)
 					"hq561_morning", "noon_lunch":
 						return _indoor("uav_barracks", "uav_desk_study", "read_book_2hand", "sit_talk", "open_book", "open_book", bar_door)
 					"cultural_night":
@@ -1504,7 +1563,8 @@ func _resolve_goal_for_npc(
 		if my_pool == guard_shift:
 			var post := GUARD_POSTS[post_idx]
 			var post_rad := 0.0 if post_idx == 1 else 2.4
-			return _outdoor(post["pos"], float(post["yaw"]), "idle", "salute", "rifle", post_rad, "march")
+			var guard_alt := "rifle_guard_shift" if post_idx == 1 else "radio_shoulder_check"
+			return _outdoor(post["pos"], float(post["yaw"]), "rifle_guard_shift", guard_alt, "rifle", post_rad, "march")
 
 		# Off-guard Marines:
 		# - post_idx 3 (mar_4/mar_9): 24/7 SAM Coordination console (aewc_sam_4) inside aewc_bunker!
@@ -1530,8 +1590,8 @@ func _resolve_goal_for_npc(
 				if post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				elif post_idx == 4:
-					return _outdoor(Vector3(166.0, 2.52, -196.0), 0.2, "sweep_broom", "idle", "broom", 2.2)
-				return _loop_jog(4.2)
+					return _loop_squad_jog(4.1)
+				return _loop_squad_jog(4.2)
 			"flag_ceremony":
 				if post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
@@ -1563,9 +1623,10 @@ func _resolve_goal_for_npc(
 					Vector3(184.0, 2.48, -186.0),
 					Vector3(222.0, 2.48, -188.0),
 				]
-				var act := "repair_weld" if post_idx == 4 else "salute"
-				var prop := "wrench" if post_idx == 4 else "rifle"
-				return _outdoor(drill_pts[post_idx], 0.0, act, "idle", prop, 2.4, "run")
+				var act := "repair_weld" if post_idx == 4 else ("read_tactical_map" if post_idx == 0 else "radio_shoulder_check")
+				var alt_d := "radio_shoulder_check" if post_idx == 4 else "arms_crossed_brief"
+				var prop := "wrench" if post_idx == 4 else ("clipboard" if post_idx == 0 else "rifle")
+				return _outdoor(drill_pts[post_idx], 0.0, act, alt_d, prop, 2.4, "run")
 			"fleet_return":
 				if post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
@@ -1582,30 +1643,30 @@ func _resolve_goal_for_npc(
 				elif post_idx == 1:
 					return _indoor("marine_barracks", "duty_desk", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(196.0, 2.52, -216.6))
 				elif is_evening_hub:
-					return _outdoor(Vector3(-214.0, 2.52, -193.2), 0.3, "talk_pair", "wave", "tea_cup", 1.6)
+					return _outdoor(Vector3(-214.0, 2.52, -193.2), 0.3, "canteen_laugh_pat", "talk_pair", "none", 1.6)
 				return _outdoor(Vector3(14.0 + float(post_idx) * 4.5, 2.52, -130.0), 0.0, "idle", "talk_pair", "none", 3.5)
 			_:
 				return _indoor("marine_barracks", "bunk_%d" % (1 + post_idx), "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 
-	# 3. COMMAND & STAFF (6 Continuous 24/7 HQ Officers/Staff + Logistics Warehouse #30 + Night AEW&C HQ Relay!)
+	# 3. COMMAND & STAFF (7 Continuous 24/7 HQ Officers/Staff + Logistics Warehouse #30 + Night AEW&C HQ Relay!)
 	if grp == "military":
 		var hq_door := Vector3(0.0, 2.52, -204.5)
 		match id:
 			"cmd_cos":
 				match phase:
 					"dawn_jog":
-						return _outdoor(Vector3(101.5, 2.52, -124.5), -PI * 0.5, "idle", "salute", "clipboard", 1.8)
+						return _outdoor(Vector3(101.5, 2.52, -124.5), -PI * 0.5, "arms_crossed_brief", "salute_relax", "clipboard", 1.8)
 					"flag_ceremony":
-						# Morning greeting right outside Commander Quoc Thong's new Pedestrian Gate (103.0, 2.48, -124.5)!
-						return _outdoor(Vector3(101.5, 2.52, -124.5), -PI * 0.5, "salute", "patrol_talk", "clipboard", 1.6)
+						# Morning greeting right outside Commander Quoc Thong's Pedestrian Gate (103.0, 2.48, -124.5)!
+						return _outdoor(Vector3(101.5, 2.52, -124.5), -PI * 0.5, "salute_relax", "arms_crossed_brief", "clipboard", 1.6)
 					"cultural_night":
-						return _indoor("commander_office", "chief_of_staff_stand", "idle", "talk_pair", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
+						return _indoor("commander_office", "chief_of_staff_stand", "arms_crossed_brief", "read_tactical_map", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
 					_:
-						return _indoor("hq_command", "briefing_1", "inspect_sandtable", "patrol_talk", "clipboard", "clipboard", hq_door)
+						return _indoor("hq_command", "briefing_1", "read_tactical_map", "inspect_sandtable", "clipboard", "clipboard", hq_door)
 			"cmd_pol":
 				match phase:
 					"dawn_jog":
-						return _loop_jog(3.6)
+						return _loop_squad_jog(3.8)
 					"noon_lunch":
 						return _indoor("hq_command", "briefing_2", "eat_meal", "sit_talk", "none", "tea_cup", hq_door)
 					"night_watch":
@@ -1614,21 +1675,24 @@ func _resolve_goal_for_npc(
 						return _indoor("hq_command", "briefing_2", "sit_talk", "read_book_2hand", "clipboard", "open_book", hq_door)
 			"cmd_ops":
 				if phase == "morning_work" or phase == "fleet_return":
-					return _outdoor(Vector3(34.0, 2.52, -102.0), PI, "binoculars_look", "patrol_talk", "binoculars", 1.2)
+					return _outdoor(Vector3(34.0, 2.52, -102.0), PI, "binocular_sweep", "radio_shoulder_check", "binoculars", 1.2)
 				return _indoor("hq_command", "briefing_3", "type_console", "sit_talk", "none", "clipboard", hq_door)
 			"hq_comms":
 				return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", hq_door)
 			"hq_aide":
 				if phase == "dawn_jog":
 					return _outdoor(Vector3(4.5, 2.52, -203.5), PI, "sweep_broom", "idle", "broom", 1.8)
+				if phase == "hq561_morning":
+					# Harbor sailor assisting ship mooring hawser lines along Naval Pier during HQ-571 docking!
+					return _outdoor(Vector3(38.0, 2.52, -98.0), PI, "pull_mooring_line", "salute_relax", "none", 0.85)
 				if phase == "night_watch":
 					return _indoor("aewc_bunker", "aewc_hq_relay_6", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
-				return _indoor("hq_command", "hq_aide_slot", "patrol_talk", "idle", "tea_cup", "clipboard", hq_door)
+				return _indoor("hq_command", "hq_aide_slot", "arms_crossed_brief", "patrol_talk", "tea_cup", "clipboard", hq_door)
 			"hq_personnel":
 				var hq_west_door := Vector3(-14.0, 2.65, -206.6)
 				match phase:
 					"dawn_jog":
-						return _loop_jog(3.5)
+						return _loop_squad_jog(3.7)
 					"noon_lunch":
 						return _indoor("hq_command", "briefing_west", "eat_meal", "sit_talk", "none", "tea_cup", hq_west_door)
 					"night_watch":
@@ -1661,9 +1725,9 @@ func _resolve_goal_for_npc(
 				if is_vball_hours:
 					return _vball(1, 4)
 				if is_evening_hub:
-					return _outdoor(Vector3(-223.8, 2.52, -206.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
+					return _outdoor(Vector3(-223.8, 2.52, -206.2), 0.35, "canteen_laugh_pat", "talk_pair", "none", 1.8)
 				match phase:
-					"dawn_jog": return _loop_jog(4.0)
+					"dawn_jog": return _loop_squad_jog(4.0)
 					"flag_ceremony": return _plaza_ceremony(2.5, -132.0)
 					"morning_work":
 						return _outdoor(Vector3(82.0, 2.585, -298.5), -PI * 0.5, "repair_weld", "examine_med", "wrench", 1.6)
@@ -1737,63 +1801,67 @@ func _resolve_goal_for_npc(
 			elif v_idx == 0:
 				return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "clipboard", "none", lib_door)
 			elif v_idx == 2:
-				return _outdoor(Vector3(-220.4, 2.52, -193.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
-			return _outdoor(Vector3(-222.5, 2.52, -193.2), 0.25, "talk_pair", "wave", "tea_cup", 1.8)
+				return _outdoor(Vector3(-220.4, 2.52, -193.2), 0.35, "canteen_laugh_pat", "talk_pair", "none", 1.8)
+			return _outdoor(Vector3(-222.5, 2.52, -193.2), 0.25, "canteen_laugh_pat", "wave", "none", 1.8)
 		match phase:
 			"dawn_jog", "flag_ceremony":
 				if v_idx < 2:
 					return _plaza_ceremony(-12.0 + float(v_idx) * 2.6, -129.0)
 				elif v_idx == 2:
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
-				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"morning_work":
 				if v_idx == 0:
 					return _outdoor(Vector3(-38.6, 2.85, -34.8), 0.24, "examine_med", "talk_pair", "clipboard", 1.6)
 				elif v_idx == 1:
-					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_talk", "book", "none", air_term_door_v)
+					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_idle_relaxed", "book", "none", air_term_door_v)
 				elif v_idx == 2:
 					return _indoor("guest_house", "reception", "sit_chair", "read_book", "book", "book", Vector3(-31.8, 2.52, -172.0))
 				return _outdoor(Vector3(-49.5, 2.85, -34.6), 0.0, "examine_med", "talk_pair", "none", 1.6)
 			"hq561_morning":
 				if v_idx == 0:
-					return _outdoor(Vector3(-54.5, 2.85, -33.0), 0.15, "talk_pair", "wave", "clipboard", 2.2)
+					# Photojournalist capturing souvenir moment by Sovereignty Monument!
+					return _outdoor(Vector3(-8.4, 2.52, -135.5), -1.85, "monument_selfie", "photo_pose", "smartphone", 1.4)
 				elif v_idx == 1:
 					return _outdoor(Vector3(-33.8, 2.85, -40.8), PI, "wave", "talk_pair", "none", 1.8)
 				elif v_idx == 2:
-					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_talk", "clipboard", "none", air_term_door_v)
-				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_idle_relaxed", "clipboard", "none", air_term_door_v)
+				# Delegation visitor offering reverent incense bow at Chua Truong Sa Lon!
+				return _outdoor(Vector3(110.5, 2.48, -185.0), 0.0, "incense_bow", "meditate_pray", "none", 0.6)
 			"noon_lunch":
 				if v_idx == 0:
 					return _indoor("guest_house", "sit_tea", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 1:
 					return _indoor("guest_house", "lounge_stand", "patrol_talk", "idle", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 2:
-					return _indoor("mainland_terminal", "wait_1", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-56.0, 2.85, -36.0))
+					return _outdoor(Vector3(-34.0, 2.85, -40.8), PI, "hand_fan_heat", "talk_pair", "none", 1.4)
 				return _indoor("guest_house", "reception", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"afternoon_drill":
 				if v_idx == 0:
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 1:
-					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_talk", "book", "none", air_term_door_v)
+					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_idle_relaxed", "book", "none", air_term_door_v)
 				elif v_idx == 2:
-					return _outdoor(Vector3(-23.2, 2.85, -39.6), 0.0, "talk_pair", "idle", "clipboard", 1.5)
-				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+					var vis_aft_act := "hand_fan_heat" if eff_hr < 14.0 else "talk_pair"
+					return _outdoor(Vector3(-23.2, 2.85, -39.6), 0.0, vis_aft_act, "idle", "none", 1.5)
+				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"fleet_return":
 				if v_idx == 0:
 					return _outdoor(Vector3(-32.5, 2.85, -40.8), PI, "talk_pair", "wave", "clipboard", 1.8)
 				elif v_idx == 1:
 					return _outdoor(Vector3(-38.4, 2.85, -34.6), 0.24, "talk_pair", "wave", "none", 1.8)
 				elif v_idx == 2:
-					return _indoor("air_terminal", "terminal_wait_1", "sit_chair", "sit_talk", "book", "none", air_term_door_v)
+					return _outdoor(Vector3(-8.4, 2.52, -134.0), -2.05, "monument_selfie", "photo_pose", "smartphone", 1.2)
 				return _outdoor(Vector3(-57.8, 2.85, -33.4), 0.15, "wave", "talk_pair", "none", 2.0)
 			"sports_sunset":
 				if v_idx == 0:
-					return _outdoor(VBALL_EAST_PROMENADE_SPOTS[2], PI * 0.5, "wave", "talk_pair", "clipboard", 1.2)
+					return _outdoor(VBALL_EAST_PROMENADE_SPOTS[2], PI * 0.5, "wave", "cheer_clap", "clipboard", 1.2)
 				elif v_idx == 1:
-					return _outdoor(VBALL_EAST_PROMENADE_SPOTS[3], PI * 0.5, "wave", "talk_pair", "none", 1.2)
+					return _outdoor(VBALL_EAST_PROMENADE_SPOTS[3], PI * 0.5, "wave", "cheer_clap", "none", 1.2)
 				elif v_idx == 2:
-					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "none", "none", Vector3(-31.8, 2.52, -172.0))
-				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+					return _indoor("guest_house", "reception", "sit_chair", "sit_idle_relaxed", "none", "none", Vector3(-31.8, 2.52, -172.0))
+				# Golden-hour souvenir selfie by Sovereignty Monument!
+				return _outdoor(Vector3(8.4, 2.52, -134.0), 2.05, "monument_selfie", "photo_pose", "smartphone", 1.2)
 			"cultural_night":
 				if v_idx == 1:
 					return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", lib_door)
@@ -1830,9 +1898,9 @@ func _resolve_goal_for_npc(
 			elif f_idx == 2:
 				return _outdoor(VBALL_EAST_PROMENADE_SPOTS[1], PI * 0.5, "wave", "talk_pair", "none", 1.2)
 			elif f_idx == 3:
-				return _outdoor(Vector3(-215.5, 2.52, -193.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
+				return _outdoor(Vector3(-215.5, 2.52, -193.2), 0.35, "canteen_laugh_pat", "talk_pair", "none", 1.8)
 			elif f_idx == 5:
-				return _outdoor(Vector3(-217.8, 2.52, -193.2), 0.25, "talk_pair", "wave", "tea_cup", 1.8)
+				return _outdoor(Vector3(-217.8, 2.52, -193.2), 0.25, "canteen_laugh_pat", "wave", "none", 1.8)
 			return _outdoor(Vector3(-188.0 + float(f_idx) * 3.8, 2.65, -130.0), 0.0, "idle", "talk_pair", "none", 3.0)
 		if eff_hr >= 19.5 and eff_hr < 21.0:
 			if f_idx == 0:
@@ -1840,20 +1908,22 @@ func _resolve_goal_for_npc(
 			elif f_idx == 1:
 				if eff_hr >= 19.75 and allow_normal_lib_eve:
 					return _indoor("library_hall", "audience_2", "sit_chair", "sit_talk", "none", "none", lib_door)
-				return _outdoor(Vector3(-213.8, 2.52, -193.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
+				return _outdoor(Vector3(-213.8, 2.52, -193.2), 0.35, "canteen_laugh_pat", "talk_pair", "none", 1.8)
 			elif f_idx == 2:
-				return _outdoor(Vector3(-215.0, 2.52, -193.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
+				return _outdoor(Vector3(-215.0, 2.52, -193.2), 0.35, "talk_pair", "canteen_laugh_pat", "none", 1.8)
 			elif f_idx == 3:
-				return _outdoor(Vector3(-217.2, 2.52, -193.2), 0.25, "talk_pair", "wave", "tea_cup", 1.8)
+				return _outdoor(Vector3(-217.2, 2.52, -193.2), 0.25, "canteen_laugh_pat", "wave", "none", 1.8)
 			elif f_idx == 4:
-				return _outdoor(Vector3(-219.4, 2.52, -193.2), 0.25, "talk_pair", "wave", "tea_cup", 1.8)
+				return _outdoor(Vector3(-219.4, 2.52, -193.2), 0.25, "talk_pair", "canteen_laugh_pat", "none", 1.8)
 			elif f_idx == 5:
-				return _outdoor(Vector3(-221.6, 2.52, -193.2), 0.25, "talk_pair", "wave", "tea_cup", 1.8)
+				return _outdoor(Vector3(-221.6, 2.52, -193.2), 0.25, "canteen_laugh_pat", "wave", "none", 1.8)
 			return _outdoor(Vector3(-188.0 + float(f_idx) * 3.8, 2.65, -130.0), 0.0, "idle", "talk_pair", "none", 3.0)
 		match phase:
 			"dawn_jog":
 				if f_idx == 3 or f_idx == 5 or f_idx == 7:
 					return _outdoor(Vector3(-214.0 + float(f_idx) * 7.2, 2.65, -124.5), PI, "fish_cast_reel", "idle", "fishing_rod", 0.6)
+				if f_idx == 4:
+					return _outdoor(Vector3(-192.0, 2.65, -124.5), PI, "pull_mooring_line", "sort_fish", "none", 0.9)
 				return _outdoor(Vector3(-214.0 + float(f_idx) * 7.2, 2.65, -124.5), PI, "sort_fish" if f_idx % 2 == 0 else "patrol_talk", "idle", "fish_tray", 3.2)
 			"flag_ceremony", "morning_work", "hq561_morning", "noon_lunch", "afternoon_drill":
 				if f_idx < 5:
@@ -1861,18 +1931,24 @@ func _resolve_goal_for_npc(
 				elif f_idx == 5:
 					return _indoor("seafood_house", "crate_sort", "sort_fish", "patrol_talk", "fish_tray", "fish_tray", Vector3(-174.0, 2.65, -120.2))
 				elif f_idx == 6:
+					if phase == "morning_work" or phase == "hq561_morning":
+						return _outdoor(Vector3(-196.0, 2.65, -125.0), PI, "mend_fishing_net", "talk_pair", "none", 0.8)
 					return _canteen_seat(4)
 				else:
-					return _outdoor(Vector3(-184.0, 2.65, -125.0), PI, "repair_weld", "idle", "wrench", 3.2)
+					return _outdoor(Vector3(-184.0, 2.65, -125.0), PI, "mend_fishing_net", "repair_weld", "none", 1.2)
 			"fleet_return":
 				if f_idx == 0:
 					return _indoor("seafood_house", "weigh_station", "sort_fish", "patrol_talk", "fish_tray", "clipboard", Vector3(-174.0, 2.65, -120.2))
 				elif f_idx == 1:
 					return _indoor("seafood_house", "crate_sort", "sort_fish", "idle", "fish_tray", "fish_tray", Vector3(-174.0, 2.65, -120.2))
 				elif f_idx == 2:
-					return _indoor("seafood_house", "fisherman_chat", "sit_talk", "drink_tea", "tea_cup", "tea_cup", Vector3(-174.0, 2.65, -120.2))
-				elif f_idx == 4 or f_idx == 5:
-					return _outdoor(Vector3(-208.0 + float(f_idx - 3) * 9.0, 2.65, -124.5), PI, "fish_cast_reel", "patrol_talk", "fishing_rod", 0.6)
+					return _indoor("seafood_house", "fisherman_chat", "sit_talk", "sit_idle_relaxed", "tea_cup", "tea_cup", Vector3(-174.0, 2.65, -120.2))
+				elif f_idx == 3:
+					return _outdoor(Vector3(-204.0, 2.65, -124.5), PI, "mend_fishing_net", "talk_pair", "none", 0.8)
+				elif f_idx == 4:
+					return _outdoor(Vector3(-196.0, 2.65, -124.5), PI, "pull_mooring_line", "patrol_talk", "none", 0.9)
+				elif f_idx == 5:
+					return _outdoor(Vector3(-190.0, 2.65, -124.5), PI, "fish_cast_reel", "patrol_talk", "fishing_rod", 0.6)
 				return _outdoor(Vector3(-208.0 + float(f_idx - 3) * 9.0, 2.65, -124.5), 0.0, "patrol_talk", "sort_fish", "fish_tray", 3.5)
 			"sports_sunset", "cultural_night":
 				if f_idx == 6 or f_idx == 7:
@@ -2045,6 +2121,8 @@ func _resolve_goal_for_npc(
 				"fleet_return":
 					if s_num == 3 or s_num == 6:
 						return _indoor(house_id, "study", "study_write", "read_book_2hand", "pen", "open_book", house_door)
+					if s_num == 2:
+						return _outdoor(Vector3(-143.6, 2.48, -206.0), 0.0, "hold_child_hand", "wave", "none", 2.2)
 					return _outdoor(Vector3(-152.0 + float(s_num) * 4.2, 2.48, -206.0), 0.0, "kid_play_bounce" if s_num == 1 else "talk_pair", "talk_pair", "volleyball" if s_num == 1 else "book", 4.0, "run")
 				"sports_sunset":
 					return _outdoor(VBALL_NORTH_SPOTS[(s_num - 1) % VBALL_NORTH_SPOTS.size()], PI, "wave", "talk_pair", "none", 1.1, "run")
@@ -2066,18 +2144,26 @@ func _resolve_goal_for_npc(
 				_:
 					return _indoor("library_hall", "reading_table", "read_book_2hand", "sit_talk", "open_book", "open_book", lib_door)
 		else: # cafe_owner — staffs OUTDOOR Open-Air Military-Civilian Canteen (-218.5,-198.0) from 06:00 to 21:00 (0 indoor town_cafe!)
+			if eff_hr >= 16.5 and eff_hr < 21.0:
+				return _outdoor(CANTEEN_BAR_POS, 0.72, "carry_meal_tray", "canteen_laugh_pat", "none", 0.85)
+			if eff_hr >= 11.5 and eff_hr < 14.0:
+				return _outdoor(CANTEEN_BAR_POS, 0.72, "hand_fan_heat", "carry_meal_tray", "none", 0.85)
 			if eff_hr >= 6.0 and eff_hr < 21.0:
-				return _outdoor(CANTEEN_BAR_POS, 0.72, "cook_stir_2hand", "wave", "tea_cup", 0.85)
+				return _outdoor(CANTEEN_BAR_POS, 0.72, "cook_stir_2hand", "carry_meal_tray", "tea_cup", 0.85)
 			var c_door := _get_door_return_pos("civilian_house_4")
 			if (eff_hr >= 21.0 and eff_hr < 21.5) or (eff_hr >= 5.25 and eff_hr < 6.0):
 				return _indoor("civilian_house_4", "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", c_door)
 			return _indoor("civilian_house_4", "bookcase_browse", "patrol_talk", "idle", "open_book", "book", c_door)
 
-	# 8. 6 TOWN FAMILY HOMEMAKERS / ELDERS (`fam_1..6` -> lively homes daytime + Vibrant Evening Hub 16:30-21:00!)
+	# 8. 6 TOWN FAMILY HOMEMAKERS / ELDERS (`fam_1..6` -> lively homes daytime + Dawn Tai Chi + Vibrant Evening Hub 16:30-21:00!)
 	if grp == "family":
 		var f_num := clampi(int(id.trim_prefix("fam_")), 1, 6)
 		var f_house := "civilian_house_%d" % f_num
 		var f_door := _get_door_return_pos(f_house)
+		# Early morning 05:30-06:45: Ong Do Van Bay (fam_5) & Ba Pham Thi Tu (fam_3) practice elder_taichi at the Square!
+		if (f_num == 3 or f_num == 5) and eff_hr >= 5.5 and eff_hr < 6.75:
+			var tc_pos := Vector3(-14.5, 2.52, -124.0) if f_num == 5 else Vector3(-11.5, 2.52, -124.0)
+			return _outdoor(tc_pos, -PI * 0.5, "elder_taichi", "elder_taichi", "none", 0.0)
 		if eff_hr >= 16.5 and eff_hr < 18.5:
 			if f_num == 1:
 				return _canteen_seat(5)
@@ -2086,8 +2172,8 @@ func _resolve_goal_for_npc(
 			elif f_num == 4:
 				return _canteen_seat(7)
 			elif f_num == 6:
-				return _outdoor(Vector3(-218.2, 2.52, -206.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
-			return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _outdoor(Vector3(-218.2, 2.52, -206.2), 0.35, "canteen_laugh_pat", "talk_pair", "none", 1.8)
+			return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 		if eff_hr >= 18.5 and eff_hr < 19.5:
 			if f_num == 1:
 				return _canteen_seat(5)
@@ -2099,7 +2185,7 @@ func _resolve_goal_for_npc(
 				return _canteen_seat(8)
 			elif f_num == 6:
 				return _canteen_seat(9)
-			return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+			return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 		if eff_hr >= 19.5 and eff_hr < 21.0:
 			if f_num == 1:
 				return _canteen_seat(0)
@@ -2110,8 +2196,8 @@ func _resolve_goal_for_npc(
 			elif f_num == 4:
 				return _canteen_seat(3)
 			elif f_num == 6:
-				return _outdoor(Vector3(-218.2, 2.52, -206.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
-			return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _outdoor(Vector3(-218.2, 2.52, -206.2), 0.35, "canteen_laugh_pat", "wave", "none", 1.8)
+			return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 		match phase:
 			"dawn_jog":
 				if f_num == 4:
@@ -2123,9 +2209,9 @@ func _resolve_goal_for_npc(
 				if f_num == 1:
 					return _indoor(f_house, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", f_door)
 				elif f_num == 2 or f_num == 3:
-					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 				elif f_num == 5:
-					return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+					return _indoor(f_house, "watch_tv", "sit_chair", "sit_idle_relaxed", "tea_cup", "none", f_door)
 				return _plaza_ceremony(-4.0 + float(f_num) * 1.8, -125.0)
 			"morning_work":
 				if f_num == 6:
@@ -2133,48 +2219,56 @@ func _resolve_goal_for_npc(
 				elif f_num == 1:
 					return _indoor(f_house, "cook", "cook_stir_2hand", "patrol_talk", "cooking_pan", "tea_cup", f_door)
 				elif f_num == 2 or f_num == 3:
-					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
-				return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "watch_tv", "sit_chair", "sit_idle_relaxed", "tea_cup", "none", f_door)
 			"hq561_morning":
-				if f_num == 2 or f_num == 6:
+				if f_num == 6:
+					# Hanging fresh island laundry beside House 6 in coastal morning sun!
+					return _outdoor(Vector3(-190.5, 2.48, -196.0), 0.0, "laundry_hang", "talk_pair", "none", 0.6)
+				elif f_num == 2:
 					return _outdoor(Vector3(-138.0 - float(f_num) * 5.0, 2.48, -192.0), 0.0, "talk_pair", "wave", "none", 3.5)
 				elif f_num == 1 or f_num == 4:
 					return _indoor(f_house, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", f_door)
-				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 			"noon_lunch":
-				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 			"afternoon_drill":
-				if f_num == 4:
-					return _outdoor(VEG_GARDEN_WORK_SPOTS[2], 0.0, "water_garden", "talk_pair", "watering_can", 0.85)
+				if f_num == 1:
+					# Midday laundry hanging outside House 1 yard!
+					return _outdoor(Vector3(-104.0, 2.48, -207.2), 0.0, "laundry_hang", "hand_fan_heat", "none", 0.6)
+				elif f_num == 4:
+					return _outdoor(VEG_GARDEN_WORK_SPOTS[2], 0.0, "water_garden", "hand_fan_heat", "watering_can", 0.85)
 				elif f_num == 2 or f_num == 6:
 					return _indoor(f_house, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", f_door)
-				elif f_num == 1 or f_num == 5:
-					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
-				return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+				elif f_num == 5:
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "watch_tv", "sit_chair", "sit_idle_relaxed", "tea_cup", "none", f_door)
 			"fleet_return":
 				if f_num == 2:
-					return _outdoor(Vector3(-186.0, 2.65, -134.0), 0.4, "talk_pair", "wave", "none", 3.5)
+					return _outdoor(Vector3(-144.8, 2.48, -206.0), 0.0, "hold_child_hand", "talk_pair", "none", 2.2)
 				elif f_num == 1 or f_num == 4 or f_num == 6:
 					return _indoor(f_house, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", f_door)
 				elif f_num == 3:
-					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
-				return _indoor(f_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", f_door)
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "watch_tv", "sit_chair", "sit_idle_relaxed", "tea_cup", "none", f_door)
 			"sports_sunset":
-				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 			"cultural_night":
 				if f_num == 1 or f_num == 3 or f_num == 5:
-					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+					return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 				return _indoor(f_house, "bookcase_browse", "patrol_talk", "idle", "book", "tea_cup", f_door)
 			_:
-				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", f_door)
+				return _indoor(f_house, "sofa_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", f_door)
 
-	# 9. 6 TOWN FAMILIES + PAGODA MONK (Stands peacefully praying in front of Chua Truong Sa Lon!)
+	# 9. 6 TOWN FAMILIES + PAGODA MONK (Stands peacefully praying & bowing incense in front of Chua Truong Sa Lon!)
 	if id == "pagoda_monk":
 		match phase:
 			"noon_lunch", "night_watch":
-				return _outdoor(Vector3(113.5, 2.48, -193.5), 0.0, "meditate_pray", "meditate_pray", "none", 0.0)
+				return _outdoor(Vector3(113.5, 2.48, -193.5), 0.0, "meditate_pray", "incense_bow", "none", 0.0)
+			"dawn_jog", "flag_ceremony", "cultural_night":
+				return _outdoor(Vector3(113.0, 2.48, -184.5), 0.0, "incense_bow", "meditate_pray", "none", 1.2)
 			_:
-				return _outdoor(Vector3(113.0, 2.48, -184.5), PI, "meditate_pray", "wave", "none", 1.8)
+				return _outdoor(Vector3(113.0, 2.48, -184.5), PI, "meditate_pray", "incense_bow", "none", 1.8)
 
 	# Civilian Town Residents `civ_1..6` -> `civilian_house_1..6` (0 town_cafe + MainlandPort daytime life + Evening Hub!)
 	var c_num := clampi(int(id.trim_prefix("civ_")), 1, 6)
@@ -2191,19 +2285,19 @@ func _resolve_goal_for_npc(
 		elif c_num == 5:
 			return _loop_jog(3.5)
 		elif c_num == 6:
-			return _outdoor(Vector3(-220.4, 2.52, -206.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
+			return _outdoor(Vector3(-220.4, 2.52, -206.2), 0.35, "canteen_laugh_pat", "talk_pair", "none", 1.8)
 		return _indoor(my_house, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", my_door)
 	if eff_hr >= 18.5 and eff_hr < 19.5:
 		if c_num == 1:
-			return _outdoor(VBALL_NORTH_SPOTS[5], PI, "wave", "talk_pair", "none", 1.1)
+			return _outdoor(VBALL_NORTH_SPOTS[5], PI, "wave", "cheer_clap", "none", 1.1)
 		elif c_num == 2:
-			return _outdoor(VBALL_SOUTH_EAST_SPOTS[0], 0.0, "wave", "talk_pair", "none", 1.1)
+			return _outdoor(VBALL_SOUTH_EAST_SPOTS[0], 0.0, "wave", "cheer_clap", "none", 1.1)
 		elif c_num == 3:
-			return _outdoor(Vector3(-219.6, 2.52, -206.2), 0.25, "talk_pair", "wave", "tea_cup", 1.6)
+			return _outdoor(Vector3(-219.6, 2.52, -206.2), 0.25, "canteen_laugh_pat", "talk_pair", "none", 1.6)
 		elif c_num == 4:
 			return _canteen_seat(3)
 		elif c_num == 5:
-			return _outdoor(VBALL_SOUTH_EAST_SPOTS[1], 0.0, "wave", "talk_pair", "none", 1.1)
+			return _outdoor(VBALL_SOUTH_EAST_SPOTS[1], 0.0, "wave", "cheer_clap", "none", 1.1)
 		return _canteen_seat(4)
 	if eff_hr >= 19.5 and eff_hr < 21.0:
 		if c_num == 1:
@@ -2218,7 +2312,7 @@ func _resolve_goal_for_npc(
 			return _canteen_seat(7)
 		elif c_num == 5:
 			return _canteen_seat(8)
-		return _outdoor(Vector3(-220.4, 2.52, -206.2), 0.35, "talk_pair", "wave", "tea_cup", 1.8)
+		return _outdoor(Vector3(-220.4, 2.52, -206.2), 0.35, "canteen_laugh_pat", "talk_pair", "none", 1.8)
 
 	match phase:
 		"dawn_jog":
@@ -2267,13 +2361,21 @@ func _resolve_goal_for_npc(
 			return _indoor(my_house, "eat_dinner", "eat_meal", "sit_talk", "none", "tea_cup", my_door)
 		"afternoon_drill":
 			if c_num == 1:
-				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
+				return _indoor(my_house, "watch_tv", "sit_chair", "sit_idle_relaxed", "tea_cup", "none", my_door)
+			elif c_num == 2:
+				# Offering midday incense at Chua Truong Sa Lon!
+				return _outdoor(Vector3(110.5, 2.48, -185.0), 0.0, "incense_bow", "hand_fan_heat", "none", 0.6)
+			elif c_num == 4:
+				# Hanging laundry beside House 4 yard!
+				return _outdoor(Vector3(-104.0, 2.48, -182.8), PI, "laundry_hang", "hand_fan_heat", "none", 0.6)
 			elif c_num == 5:
-				# MainlandPort Waiting Pavilion afternoon life!
-				return _outdoor(Vector3(-34.0, 2.85, -41.0), PI, "talk_pair", "idle", "none", 1.8)
+				# MainlandPort Waiting Pavilion afternoon life (fans in midday heat 11:30-14:00)!
+				var p_act := "hand_fan_heat" if eff_hr < 14.0 else "talk_pair"
+				return _outdoor(Vector3(-34.0, 2.85, -41.0), PI, p_act, "idle", "none", 1.8)
 			elif c_num == 6:
 				return _canteen_seat(3)
-			return _outdoor(Vector3(-130.0 - float(c_num) * 7.5, 2.48, -196.0), 0.4, "talk_pair", "idle", "watering_can" if c_num == 4 else "none", 3.8)
+			var c_aft_act := "hand_fan_heat" if eff_hr < 14.0 else "talk_pair"
+			return _outdoor(Vector3(-130.0 - float(c_num) * 7.5, 2.48, -196.0), 0.4, c_aft_act, "idle", "none", 3.8)
 		"fleet_return":
 			if c_num == 2:
 				return _canteen_seat(1)
@@ -2297,7 +2399,10 @@ func _resolve_goal_for_npc(
 
 func _canteen_seat(seat_idx: int) -> Dictionary:
 	var s: Dictionary = CANTEEN_SEATS[seat_idx % CANTEEN_SEATS.size()]
-	return _outdoor_seat(s["pos"] as Vector3, float(s["yaw"]), "drink_tea", "sit_talk", "tea_cup", 0.45)
+	var is_relaxed := (seat_idx % 2 == 1)
+	var act := "sit_idle_relaxed" if is_relaxed else "drink_tea"
+	var alt := "sit_talk" if is_relaxed else "sit_idle_relaxed"
+	return _outdoor_seat(s["pos"] as Vector3, float(s["yaw"]), act, alt, "tea_cup", 0.45)
 
 
 func _resolve_assigned_post_goal(
@@ -2397,43 +2502,44 @@ func _resolve_commander_family_goal(
 	var home_door := _get_door_return_pos("commander_home")
 	if id == "fam_wife":
 		if hr >= 5.5 and hr < 6.25:
-			return _indoor("commander_home", "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", home_door)
+			return _indoor("commander_home", "cook", "wife_tie_apron", "cook_stir_2hand", "none", "cooking_pan", home_door)
 		if hr >= 6.25 and hr < 6.8333:
 			return _indoor("commander_home", "dining_wife", "eat_meal", "sit_talk", "none", "tea_cup", home_door)
 		if hr >= 6.8333 and hr < 7.0:
-			return _indoor("commander_home", "sofa_wife", "drink_tea", "sit_talk", "tea_cup", "none", home_door)
+			return _indoor("commander_home", "sofa_wife", "drink_tea", "sit_idle_relaxed", "tea_cup", "none", home_door)
 		if hr >= 7.0 and hr < 8.0:
-			return _outdoor(Vector3(-83.0, 2.48, -179.0), -PI * 0.5, "talk_pair", "inspect_cargo", "none", 1.4)
+			return _outdoor(Vector3(-83.0, 2.48, -179.0), -PI * 0.5, "market_bargain", "hand_over_bag", "none", 1.4)
 		if hr >= 8.0 and hr < 9.0:
 			return _canteen_seat(0)
 		if hr >= 9.0 and hr < 10.25:
-			return _indoor("civilian_house_7", "sofa_tea", "sit_talk", "drink_tea", "tea_cup", "tea_cup", _get_door_return_pos("civilian_house_7"))
+			return _indoor("civilian_house_7", "sofa_tea", "sit_talk", "sit_idle_relaxed", "tea_cup", "tea_cup", _get_door_return_pos("civilian_house_7"))
 		if hr >= 10.25 and hr < 11.25:
-			return _indoor("medical_clinic", "wait_chair_3", "sit_talk", "sit_chair", "none", "none", cli_door)
+			return _indoor("medical_clinic", "wait_chair_3", "sit_talk", "sit_idle_relaxed", "none", "none", cli_door)
 		if hr >= 11.25 and hr < 11.75:
-			return _indoor("commander_home", "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", home_door)
+			return _indoor("commander_home", "cook", "cook_stir_2hand", "carry_meal_tray", "cooking_pan", "none", home_door)
 		if hr >= 11.75 and hr < 13.25:
 			return _indoor("commander_home", "dining_wife", "eat_meal", "sit_talk", "none", "tea_cup", home_door)
 		if hr >= 13.25 and hr < 14.5:
-			return _indoor("commander_home", "sofa_wife", "drink_tea", "read_book_2hand", "tea_cup", "open_book", home_door)
+			return _indoor("commander_home", "sofa_wife", "drink_tea", "sit_idle_relaxed", "tea_cup", "open_book", home_door)
 		if hr >= 14.5 and hr < 15.3333:
-			# Afternoon residence yard stroll near outdoor dog Vang!
-			return _outdoor(Vector3(107.6, 2.48, -121.4), -0.65, "wave", "talk_pair", "none", 2.2)
+			# Afternoon residence yard stroll & warm welcome near outdoor dog Vang!
+			return _outdoor(Vector3(107.6, 2.48, -121.4), -0.65, "wife_greet_warm", "talk_pair", "none", 2.2)
 		if hr >= 15.3333 and hr < 16.25:
-			return _outdoor(Vector3(-120.0, 2.48, -142.0), 0.3, "talk_pair", "wave", "none", 3.2)
+			# Strolling hand-in-hand with daughter Minh Anh through West Town!
+			return _outdoor(Vector3(-146.9, 2.52, -214.0), 0.0, "hold_child_hand", "wife_greet_warm", "none", 2.0)
 		if hr >= 16.25 and hr < 16.5:
-			return _outdoor(Vector3(-175.0, 2.52, -162.0), -0.4, "talk_pair", "wave", "none", 2.2)
+			return _outdoor(Vector3(-174.5, 2.52, -162.4), -0.4, "hold_child_hand", "wife_greet_warm", "none", 1.8)
 		if hr >= 16.5 and hr < 17.75:
-			return _outdoor(VBALL_EAST_PROMENADE_SPOTS[0], PI * 0.5, "wave", "talk_pair", "none", 1.0)
+			return _outdoor(VBALL_EAST_PROMENADE_SPOTS[0], PI * 0.5, "wife_greet_warm", "cheer_clap", "none", 1.0)
 		if hr >= 17.75 and hr < 18.4167:
-			# 17:45-18:25 Phuong Anh returns home early to cook warm family dinner!
-			return _indoor("commander_home", "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", home_door)
+			# 17:45-18:25 Phuong Anh returns home early to tie apron & cook warm family dinner!
+			return _indoor("commander_home", "cook", "cook_stir_2hand", "wife_tie_apron", "cooking_pan", "none", home_door)
 		if hr >= 18.4167 and hr < 19.5:
 			# 18:30-19:30 FAMILY DINNER TOGETHER at commander_home!
 			return _indoor("commander_home", "dining_wife", "eat_meal", "sit_talk", "none", "none", home_door)
 		if hr >= 19.5 and hr < 21.75:
 			# 19:30-21:45 FAMILY TV TOGETHER (VTV1) with Vang curled on rug!
-			return _indoor("commander_home", "sofa_wife", "sit_watch_tv", "sit_talk", "tea_cup", "tea_cup", home_door)
+			return _indoor("commander_home", "sofa_wife", "sit_watch_tv", "sit_idle_relaxed", "tea_cup", "tea_cup", home_door)
 		return _indoor("commander_home", "sleep_wife", "sleep_lie", "sleep_lie", "none", "none", home_door)
 
 	if id == "fam_son":
@@ -2487,9 +2593,9 @@ func _resolve_commander_family_goal(
 		# Afternoon residence yard stroll & play near outdoor dog Vang!
 		return _outdoor(Vector3(108.4, 2.48, -119.2), -0.55, "wave", "talk_pair", "none", 2.0, "run")
 	if hr >= 15.3333 and hr < 16.25:
-		return _outdoor(Vector3(-148.0, 2.52, -214.0), 0.0, "wave", "talk_pair", "book", 2.6, "run")
+		return _outdoor(Vector3(-148.0, 2.52, -214.0), 0.0, "hold_child_hand", "wave", "none", 2.0, "walk")
 	if hr >= 16.25 and hr < 16.5:
-		return _outdoor(Vector3(-173.4, 2.52, -162.8), -0.4, "wave", "talk_pair", "none", 2.0, "run")
+		return _outdoor(Vector3(-173.4, 2.52, -162.8), -0.4, "hold_child_hand", "talk_pair", "none", 1.8, "walk")
 	if hr >= 16.5 and hr < 18.25:
 		return _outdoor(VBALL_EAST_PROMENADE_SPOTS[1], PI * 0.5, "wave", "talk_pair", "none", 1.0, "run")
 	if hr >= 18.25 and hr < 18.5:
@@ -2599,45 +2705,45 @@ func _resolve_market_shopper_goal(id: String, mkt_s: int, _radar_shift: int, gua
 		# Phien Cho Sang (06:30-10:15): 5 rotating civilians (4 aisle + 1 veranda tea stool) + 1 off-guard marine
 		match id:
 			"civ_1":
-				return _outdoor(Vector3(-85.8, 2.48, -177.2), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+				return _outdoor(Vector3(-85.8, 2.48, -177.2), PI * 0.5, "market_bargain", "hand_over_bag", "none", 1.05)
 			"civ_4":
-				return _outdoor(Vector3(-85.8, 2.48, -182.8), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+				return _outdoor(Vector3(-85.8, 2.48, -182.8), PI * 0.5, "hand_over_bag", "market_bargain", "none", 1.05)
 			"civ_5":
-				return _outdoor(Vector3(-80.2, 2.48, -183.4), -PI * 0.5, "examine_med", "talk_pair", "none", 1.05)
+				return _outdoor(Vector3(-80.2, 2.48, -183.4), -PI * 0.5, "market_bargain", "crouch_sort_produce", "none", 1.05)
 			"fam_2":
-				return _outdoor(Vector3(-80.2, 2.48, -177.8), -PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+				return _outdoor(Vector3(-80.2, 2.48, -177.8), -PI * 0.5, "market_bargain", "hand_over_bag", "none", 1.05)
 			"fam_6":
-				return _outdoor_seat(Vector3(-85.4, 2.48, -170.68), PI, "drink_tea", "sit_talk", "tea_cup", 0.38)
+				return _outdoor_seat(Vector3(-85.4, 2.48, -170.68), PI, "drink_tea", "sit_idle_relaxed", "tea_cup", 0.38)
 			"mar_5":
 				if guard_shift == 1: # Strictly when off-guard so all 5 Guard Posts stay 100% staffed!
-					return _outdoor(Vector3(-80.6, 2.48, -174.6), -PI * 0.5, "talk_pair", "examine_med", "clipboard", 0.95)
+					return _outdoor(Vector3(-80.6, 2.48, -174.6), -PI * 0.5, "hand_over_bag", "market_bargain", "clipboard", 0.95)
 			"mar_10":
 				if guard_shift == 0:
-					return _outdoor(Vector3(-80.6, 2.48, -174.6), -PI * 0.5, "talk_pair", "examine_med", "clipboard", 0.95)
+					return _outdoor(Vector3(-80.6, 2.48, -174.6), -PI * 0.5, "hand_over_bag", "market_bargain", "clipboard", 0.95)
 	elif mkt_s == 2:
 		# Phien Cho Chieu (15:00-16:30): 5 civilians + 2 returning fishermen (2 on veranda tea stools)
 		match id:
 			"civ_2":
-				return _outdoor(Vector3(-85.8, 2.48, -182.0), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+				return _outdoor(Vector3(-85.8, 2.48, -182.0), PI * 0.5, "market_bargain", "hand_over_bag", "none", 1.05)
 			"civ_3":
-				return _outdoor(Vector3(-80.2, 2.48, -180.6), -PI * 0.5, "examine_med", "talk_pair", "none", 1.05)
+				return _outdoor(Vector3(-80.2, 2.48, -180.6), -PI * 0.5, "hand_over_bag", "market_bargain", "none", 1.05)
 			"fam_4":
-				return _outdoor(Vector3(-85.8, 2.48, -175.6), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+				return _outdoor(Vector3(-85.8, 2.48, -175.6), PI * 0.5, "market_bargain", "hand_over_bag", "none", 1.05)
 			"fam_6":
-				return _outdoor(Vector3(-80.2, 2.48, -177.2), -PI * 0.5, "examine_med", "talk_pair", "none", 1.05)
+				return _outdoor(Vector3(-80.2, 2.48, -177.2), -PI * 0.5, "hand_over_bag", "market_bargain", "none", 1.05)
 			"civ_6":
-				return _outdoor_seat(Vector3(-85.4, 2.48, -170.68), PI, "drink_tea", "sit_talk", "tea_cup", 0.38)
+				return _outdoor_seat(Vector3(-85.4, 2.48, -170.68), PI, "drink_tea", "sit_idle_relaxed", "tea_cup", 0.38)
 			"fish_4":
-				return _outdoor_seat(Vector3(-80.6, 2.48, -170.68), PI, "drink_tea", "sit_talk", "tea_cup", 0.38)
+				return _outdoor_seat(Vector3(-80.6, 2.48, -170.68), PI, "drink_tea", "sit_idle_relaxed", "tea_cup", 0.38)
 			"fish_5":
-				return _outdoor(Vector3(-80.6, 2.48, -174.4), -PI * 0.5, "talk_pair", "wave", "tea_cup", 0.95)
+				return _outdoor(Vector3(-80.6, 2.48, -174.4), -PI * 0.5, "canteen_laugh_pat", "hand_over_bag", "none", 0.95)
 	elif mkt_s == 3:
 		# Phien Cho Toi (18:00-20:30): Evening shoppers keeping the lit market lively alongside Evening Hub!
 		match id:
 			"uav_crew_1":
-				return _outdoor(Vector3(-85.4, 2.48, -178.4), PI * 0.5, "talk_pair", "examine_med", "none", 1.05)
+				return _outdoor(Vector3(-85.4, 2.48, -178.4), PI * 0.5, "hand_over_bag", "market_bargain", "none", 1.05)
 			"fish_5":
-				return _outdoor_seat(Vector3(-80.6, 2.48, -170.68), PI, "drink_tea", "sit_talk", "tea_cup", 0.38)
+				return _outdoor_seat(Vector3(-80.6, 2.48, -170.68), PI, "drink_tea", "sit_idle_relaxed", "tea_cup", 0.38)
 	return {}
 
 
@@ -2724,8 +2830,8 @@ func _resolve_hq_guard_goal(id: String, combat_alert: bool, parade_salute: bool)
 	# IslandNPC local forward is -Z -> yaw = PI faces strictly South (+Z) out the Grand Main Gate toward Plaza!
 	if id == "hq_guard_1" or id == "hq_guard_2":
 		var sentry_pos := HQ_GATE_SENTRY_W if id == "hq_guard_1" else HQ_GATE_SENTRY_E
-		var act := "salute" if (combat_alert or parade_salute) else "idle"
-		var alt := "salute" if parade_salute else "idle"
+		var act := "salute" if (combat_alert or parade_salute) else "rifle_guard_shift"
+		var alt := "salute" if parade_salute else "rifle_guard_shift"
 		return _outdoor(sentry_pos, PI, act, alt, "rifle", 0.0, "march")
 
 	# hq_guard_3 & hq_guard_4 walk steadily on opposite sides of the audited 4-waypoint front-courtyard loop!
@@ -2765,6 +2871,20 @@ func _loop_jog(speed: float) -> Dictionary:
 		"prop": "none",
 		"alt_prop": "none",
 		"move_anim": "run",
+		"speed": speed,
+		"patrol_radius": 0.0,
+	}
+
+
+func _loop_squad_jog(speed: float) -> Dictionary:
+	return {
+		"mode": "outdoor_loop",
+		"loop_points": _jog_track_3d,
+		"activity": "squad_morning_jog",
+		"alt_activity": "stretch_relax",
+		"prop": "none",
+		"alt_prop": "none",
+		"move_anim": "squad_morning_jog",
 		"speed": speed,
 		"patrol_radius": 0.0,
 	}
@@ -2860,9 +2980,9 @@ func _resolve_oil_gas_staff_goal(id: String, phase: String) -> Dictionary:
 			match phase:
 				"dawn_jog", "flag_ceremony", "fleet_return", "sports_sunset":
 					# 3.67m separated from og_logistics (128.4, -225.2) on clear Fuel Transfer apron
-					return _outdoor(Vector3(131.6, 2.48, -223.4), -0.5, "inspect_cargo", "patrol_talk", "walkie_talkie", 1.1)
+					return _outdoor(Vector3(131.6, 2.48, -223.4), -0.5, "radio_shoulder_check", "inspect_cargo", "walkie_talkie", 1.1)
 				"morning_work":
-					return _outdoor(Vector3(256.0, 2.85, -6.0), -PI * 0.5, "inspect_cargo", "patrol_talk", "walkie_talkie", 2.2)
+					return _outdoor(Vector3(256.0, 2.85, -6.0), -PI * 0.5, "radio_shoulder_check", "patrol_talk", "walkie_talkie", 2.2)
 				"noon_lunch":
 					return _indoor("civilian_house_9", "sofa_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", h9_door)
 				_:
@@ -2992,39 +3112,41 @@ func _spawn_all_56_npcs() -> void:
 	var pal_nurse_fem_2 := _make_palette("medical_blouse", Color(0.95, 0.99, 0.98), Color(0.16, 0.36, 0.48), Color(0.86, 0.18, 0.20), "nurse_cap", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "medical_coat", "hair_bun", "female_medium")
 	var pal_medic := _make_palette("medical_blouse", Color(0.94, 0.98, 0.98), Color(0.16, 0.32, 0.38), Color(0.86, 0.18, 0.18), "field_cap", Color(0.14, 0.34, 0.42), true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "medical_coat", "", "male_tanned")
 
-	# Fishermen (Casual Polo + Boonie Hat + Khan Ran Scarf) & Teachers / Pagoda Monk
-	var pal_fisherman := _make_palette("casual_polo", Color(0.26, 0.50, 0.68), Color(0.24, 0.28, 0.34), Color(0.82, 0.68, 0.32), "boonie_hat", Color(0.56, 0.52, 0.38), true, true, "male_adult", "deep", Color(0.20, 0.44, 0.78), "khan_ran", "", "male_deep")
-	var pal_fisherman2 := _make_palette("casual_polo", Color(0.68, 0.36, 0.26), Color(0.22, 0.26, 0.30), Color(0.74, 0.64, 0.42), "boonie_hat", Color(0.36, 0.44, 0.34), true, true, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "khan_ran", "", "male_tanned")
-	var pal_teacher := _make_palette("ao_dai", Color(0.76, 0.88, 0.96), Color(0.95, 0.96, 0.98), Color(0.94, 0.80, 0.34), "none", Color.WHITE, false, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "ao_dai_panels", "hair_bun", "female_fair")
+	# V10 8 Fishermen (civ_fisherman_sunshirt + khan_ran + waterproof rubber_boots + alternating non_la / boonie_hat) & Teachers / Pagoda Monk
+	var pal_fisherman_nonla := _make_palette("civ_fisherman_sunshirt", Color(0.76, 0.88, 0.96), Color(0.18, 0.24, 0.30), Color(0.84, 0.72, 0.36), "non_la", Color(0.88, 0.80, 0.58), false, false, "male_adult", "deep", Color(0.20, 0.44, 0.78), "khan_ran", "", "male_deep", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "", true, Color(0.11, 0.22, 0.28))
+	var pal_fisherman_boonie := _make_palette("civ_fisherman_sunshirt", Color(0.92, 0.86, 0.72), Color(0.20, 0.24, 0.28), Color(0.76, 0.64, 0.40), "boonie_hat", Color(0.38, 0.44, 0.34), false, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "khan_ran", "", "male_tanned", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "", true, Color(0.12, 0.20, 0.24))
+	var pal_teacher := _make_palette("ao_dai", Color(0.76, 0.88, 0.96), Color(0.95, 0.96, 0.98), Color(0.94, 0.80, 0.34), "none", Color.WHITE, false, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "ao_dai_panels", "hair_bun", "female_fair", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
 	var pal_teacher_ms := _make_palette("civilian_shirt", Color(0.80, 0.90, 0.96), Color(0.16, 0.20, 0.30), Color(0.32, 0.22, 0.14), "none", Color.WHITE, false, false, "male_adult", "medium", Color(0.20, 0.44, 0.78), "none", "", "male_medium")
-	var pal_monk := _make_palette("monk_robe", Color(0.56, 0.38, 0.20), Color(0.50, 0.34, 0.18), Color(0.84, 0.60, 0.18), "none", Color.WHITE, false, false, "monk_elder", "monk", Color(0.86, 0.58, 0.14), "none", "", "monk")
+	var pal_monk := _make_palette("monk_robe", Color(0.56, 0.38, 0.20), Color(0.50, 0.34, 0.18), Color(0.84, 0.60, 0.18), "none", Color.WHITE, false, false, "monk_elder", "monk", Color(0.86, 0.58, 0.14), "none", "", "monk", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "elder")
 
-	# Commander Family Palettes (Phuong Anh casual polo + skirt + long_flowing, Quoc Minh teen_male, Minh Anh child + school_skirt + pigtails)
-	var pal_fam_wife := _make_palette("casual_polo", Color(0.95, 0.78, 0.64), Color(0.20, 0.26, 0.38), Color(0.94, 0.80, 0.32), "none", Color.WHITE, true, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "female_skirt", "long_flowing", "female_fair", Color(0.08, 0.07, 0.07), Color(0.20, 0.26, 0.38))
+	# V10 Commander Family Palettes (Phuong Anh exclusive HumanoidPhuongAnh.glb + 4 dynamic outfits; Quoc Minh & Minh Anh fresh casual homewear!)
+	var pal_fam_wife := _make_palette("pa_ao_dai", Color(0.98, 0.99, 1.0), Color(0.95, 0.97, 0.99), Color(0.92, 0.80, 0.42), "none", Color.WHITE, false, false, "phuong_anh", "phuong_anh", Color(0.20, 0.44, 0.78), "pa_ao_dai", "pa_flowing_wave", "phuong_anh", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
 	var pal_fam_son_sch := _make_palette("school_student", Color.WHITE, Color(0.12, 0.20, 0.40), Color(0.16, 0.38, 0.74), "none", Color.WHITE, true, false, "teen_male", "fair", Color(0.16, 0.40, 0.78), "none", "", "teen_male")
-	var pal_fam_son_cas := _make_palette("sailor_stripe", Color.WHITE, Color(0.16, 0.26, 0.42), Color(0.18, 0.44, 0.76), "none", Color.WHITE, true, true, "teen_male", "fair", Color(0.16, 0.40, 0.78), "none", "", "teen_male")
+	var pal_fam_son_cas := _make_palette("civ_coastal_stripe", Color(0.96, 0.98, 1.0), Color(0.16, 0.26, 0.42), Color(0.18, 0.44, 0.76), "none", Color.WHITE, true, true, "teen_male", "fair", Color(0.16, 0.40, 0.78), "none", "", "teen_male")
 	var pal_fam_dau_sch := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.92, 0.42, 0.56), "none", Color.WHITE, true, true, "child", "child", Color(0.92, 0.44, 0.62), "school_skirt", "pigtails", "child", Color(0.08, 0.07, 0.07), Color(0.14, 0.24, 0.48))
-	var pal_fam_dau_cas := _make_palette("casual_polo", Color(0.98, 0.72, 0.80), Color(0.22, 0.34, 0.56), Color(0.94, 0.46, 0.62), "none", Color.WHITE, true, true, "child", "child", Color(0.92, 0.44, 0.62), "school_skirt", "pigtails", "child", Color(0.08, 0.07, 0.07), Color(0.22, 0.34, 0.56))
+	var pal_fam_dau_cas := _make_palette("civ_collar_blouse", Color(0.98, 0.84, 0.90), Color(0.22, 0.34, 0.56), Color(0.94, 0.46, 0.62), "none", Color.WHITE, true, true, "child", "child", Color(0.92, 0.44, 0.62), "school_skirt", "pigtails", "child", Color(0.08, 0.07, 0.07), Color(0.22, 0.34, 0.56))
 
-	# Middle-School Teen Palettes (teen_male / teen_female faces + school_skirt + varied hairstyles!)
+	# V10 Middle-School Teen Palettes (school_student 06:15-11:30 -> fresh V10 Vietnamese coastal casual outside school!)
 	var pal_mstu_m1_sch := _make_palette("school_student", Color.WHITE, Color(0.14, 0.22, 0.42), Color(0.18, 0.50, 0.34), "none", Color.WHITE, true, false, "teen_male", "medium", Color(0.18, 0.54, 0.36), "none", "", "teen_male")
-	var pal_mstu_m1_cas := _make_palette("casual_polo", Color(0.26, 0.62, 0.78), Color(0.20, 0.24, 0.32), Color(0.18, 0.50, 0.34), "none", Color.WHITE, true, true, "teen_male", "medium", Color(0.18, 0.54, 0.36), "none", "", "teen_male")
-	var pal_mstu_f1_sch := _make_palette("school_student", Color.WHITE, Color(0.14, 0.22, 0.42), Color(0.88, 0.34, 0.44), "none", Color.WHITE, true, false, "teen_female", "fair", Color(0.86, 0.36, 0.48), "school_skirt", "ponytail", "teen_female", Color(0.08, 0.07, 0.07), Color(0.14, 0.22, 0.42))
-	var pal_mstu_f1_cas := _make_palette("casual_polo", Color(0.94, 0.66, 0.46), Color(0.20, 0.26, 0.38), Color(0.88, 0.34, 0.44), "none", Color.WHITE, true, false, "teen_female", "fair", Color(0.86, 0.36, 0.48), "school_skirt", "ponytail", "teen_female", Color(0.08, 0.07, 0.07), Color(0.20, 0.26, 0.38))
+	var pal_mstu_m1_cas := _make_palette("civ_coastal_stripe", Color(0.94, 0.98, 1.0), Color(0.20, 0.24, 0.32), Color(0.18, 0.50, 0.34), "none", Color.WHITE, true, true, "teen_male", "medium", Color(0.18, 0.54, 0.36), "none", "", "teen_male")
+	var pal_mstu_f1_sch := _make_palette("school_student", Color.WHITE, Color(0.14, 0.22, 0.42), Color(0.88, 0.34, 0.44), "none", Color.WHITE, true, false, "teen_female", "fair", Color(0.86, 0.36, 0.48), "school_skirt", "ponytail", "teen_female", Color(0.08, 0.07, 0.07), Color(0.14, 0.22, 0.42), Color(-1.0, 0.0, 0.0), "female")
+	var pal_mstu_f1_cas := _make_palette("civ_floral_midi", Color(0.98, 0.92, 0.86), Color(0.20, 0.26, 0.38), Color(0.88, 0.34, 0.44), "none", Color.WHITE, true, false, "teen_female", "fair", Color(0.86, 0.36, 0.48), "school_skirt", "ponytail", "teen_female", Color(0.08, 0.07, 0.07), Color(0.22, 0.30, 0.44), Color(-1.0, 0.0, 0.0), "female")
 	var pal_mstu_m2_sch := _make_palette("school_student", Color.WHITE, Color(0.14, 0.22, 0.42), Color(0.86, 0.62, 0.18), "none", Color.WHITE, true, false, "teen_male", "tanned", Color(0.84, 0.58, 0.18), "none", "", "teen_male")
-	var pal_mstu_m2_cas := _make_palette("casual_polo", Color(0.88, 0.74, 0.28), Color(0.18, 0.24, 0.34), Color(0.86, 0.62, 0.18), "none", Color.WHITE, true, true, "teen_male", "tanned", Color(0.84, 0.58, 0.18), "none", "", "teen_male")
-	var pal_mstu_f2_sch := _make_palette("school_student", Color.WHITE, Color(0.14, 0.22, 0.42), Color(0.24, 0.64, 0.72), "none", Color.WHITE, true, false, "teen_female", "medium", Color(0.22, 0.64, 0.76), "school_skirt", "bob_cut", "teen_female", Color(0.08, 0.07, 0.07), Color(0.14, 0.22, 0.42))
-	var pal_mstu_f2_cas := _make_palette("casual_polo", Color(0.56, 0.84, 0.74), Color(0.20, 0.26, 0.38), Color(0.24, 0.64, 0.72), "none", Color.WHITE, true, false, "teen_female", "medium", Color(0.22, 0.64, 0.76), "school_skirt", "bob_cut", "teen_female", Color(0.08, 0.07, 0.07), Color(0.20, 0.26, 0.38))
+	var pal_mstu_m2_cas := _make_palette("civ_plaid_shirt", Color(0.94, 0.88, 0.78), Color(0.18, 0.24, 0.34), Color(0.86, 0.62, 0.18), "none", Color.WHITE, true, true, "teen_male", "tanned", Color(0.84, 0.58, 0.18), "none", "", "teen_male")
+	var pal_mstu_f2_sch := _make_palette("school_student", Color.WHITE, Color(0.14, 0.22, 0.42), Color(0.24, 0.64, 0.72), "none", Color.WHITE, true, false, "teen_female", "medium", Color(0.22, 0.64, 0.76), "school_skirt", "bob_cut", "teen_female", Color(0.08, 0.07, 0.07), Color(0.14, 0.22, 0.42), Color(-1.0, 0.0, 0.0), "female")
+	var pal_mstu_f2_cas := _make_palette("civ_ao_ba_ba_pastel", Color(0.96, 0.90, 0.64), Color(0.20, 0.26, 0.38), Color(0.24, 0.64, 0.72), "none", Color.WHITE, true, false, "teen_female", "medium", Color(0.22, 0.64, 0.76), "school_skirt", "bob_cut", "teen_female", Color(0.08, 0.07, 0.07), Color(0.20, 0.26, 0.38), Color(-1.0, 0.0, 0.0), "female")
 
-	# Distinct Female Adult & Elder Palettes (ao_dai_panels / female_skirt + varied hairstyles + salt-and-pepper elder hair!)
-	var pal_fem_artist := _make_palette("ao_dai", Color(0.88, 0.22, 0.34), Color(0.94, 0.92, 0.88), Color(0.96, 0.82, 0.26), "none", Color.WHITE, false, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "ao_dai_panels", "long_flowing", "female_fair")
-	var pal_fem_teal := _make_palette("ao_dai", Color(0.22, 0.64, 0.68), Color(0.18, 0.24, 0.34), Color(0.92, 0.80, 0.36), "none", Color.WHITE, true, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "ao_dai_panels", "ponytail", "female_fair")
-	var pal_fem_coral := _make_palette("casual_polo", Color(0.90, 0.48, 0.42), Color(0.20, 0.26, 0.36), Color(0.94, 0.82, 0.38), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "female_skirt", "hair_bun", "female_medium", Color(0.08, 0.07, 0.07), Color(0.20, 0.26, 0.36))
-	var pal_fem_lotus := _make_palette("ao_dai", Color(0.92, 0.64, 0.74), Color(0.22, 0.26, 0.34), Color(0.94, 0.78, 0.32), "none", Color.WHITE, true, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "ao_dai_panels", "bob_cut", "female_fair")
-	var pal_fem_sky := _make_palette("civilian_shirt", Color(0.46, 0.72, 0.92), Color(0.18, 0.24, 0.36), Color(0.86, 0.72, 0.32), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "female_skirt", "bob_cut", "female_medium", Color(0.08, 0.07, 0.07), Color(0.18, 0.24, 0.36))
-	var pal_fem_amber := _make_palette("ao_dai", Color(0.92, 0.74, 0.36), Color(0.22, 0.24, 0.30), Color(0.86, 0.24, 0.22), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "ao_dai_panels", "hair_bun", "female_medium")
-	var pal_elder_female := _make_palette("ao_dai", Color(0.84, 0.64, 0.72), Color(0.22, 0.24, 0.32), Color(0.90, 0.76, 0.34), "none", Color.WHITE, false, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "ao_dai_panels", "hair_bun", "elder_female", Color(0.60, 0.60, 0.62))
-	var pal_elder_male := _make_palette("casual_polo", Color(0.54, 0.64, 0.72), Color(0.28, 0.30, 0.36), Color(0.42, 0.30, 0.18), "none", Color.WHITE, true, false, "male_adult", "medium", Color(0.20, 0.44, 0.78), "none", "", "elder_male", Color(0.60, 0.60, 0.62))
+	# V10 Vietnamese Coastal Female Adult, Delegation & Elder Palettes (100% authentic local wardrobe!)
+	var pal_fem_artist := _make_palette("civ_artist_aodai_red", Color(0.68, 0.10, 0.15), Color(0.95, 0.93, 0.88), Color(0.96, 0.82, 0.26), "none", Color.WHITE, false, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "ao_dai_panels", "long_flowing", "female_fair", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
+	var pal_fem_lotus := _make_palette("ao_dai", Color(0.92, 0.64, 0.74), Color(0.94, 0.92, 0.95), Color(0.94, 0.78, 0.32), "none", Color.WHITE, false, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "ao_dai_panels", "bob_cut", "female_fair", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
+	var pal_fem_baba_lotus := _make_palette("civ_ao_ba_ba_pastel", Color(0.95, 0.74, 0.80), Color(0.18, 0.20, 0.26), Color(0.94, 0.82, 0.38), "non_la", Color(0.90, 0.82, 0.60), false, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "none", "hair_bun", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
+	var pal_fem_baba_jade := _make_palette("civ_ao_ba_ba_pastel", Color(0.64, 0.88, 0.78), Color(0.18, 0.20, 0.26), Color(0.88, 0.74, 0.30), "non_la", Color(0.90, 0.82, 0.60), false, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "none", "hair_bun", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
+	var pal_fem_floral_midi := _make_palette("civ_floral_midi", Color(0.98, 0.94, 0.88), Color(0.22, 0.26, 0.34), Color(0.92, 0.78, 0.36), "none", Color.WHITE, true, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "female_skirt", "ponytail", "female_fair", Color(0.08, 0.07, 0.07), Color(0.93, 0.87, 0.78), Color(-1.0, 0.0, 0.0), "female")
+	var pal_fem_home_linen := _make_palette("civ_home_linen", Color(0.92, 0.88, 0.80), Color(0.22, 0.26, 0.32), Color(0.86, 0.72, 0.32), "non_la", Color(0.90, 0.82, 0.60), true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "none", "bob_cut", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
+	var pal_fem_blouse_meteo := _make_palette("civ_collar_blouse", Color(0.92, 0.96, 1.0), Color(0.16, 0.22, 0.34), Color(0.24, 0.56, 0.82), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "none", "bob_cut", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
+	var pal_fem_blouse_term := _make_palette("civ_collar_blouse", Color(0.88, 0.96, 0.96), Color(0.14, 0.20, 0.32), Color(0.18, 0.58, 0.64), "none", Color.WHITE, true, false, "female_adult", "fair", Color(0.20, 0.44, 0.78), "none", "hair_bun", "female_fair", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "female")
+	var pal_elder_female := _make_palette("civ_elder_baba_female", Color(0.94, 0.88, 0.90), Color(0.18, 0.18, 0.22), Color(0.88, 0.76, 0.44), "none", Color.WHITE, false, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "none", "hair_bun", "elder_female", Color(0.60, 0.60, 0.62), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "elder")
+	var pal_elder_male := _make_palette("civ_elder_linen_male", Color(0.92, 0.89, 0.82), Color(0.24, 0.26, 0.32), Color(0.46, 0.34, 0.20), "none", Color.WHITE, false, false, "male_adult", "medium", Color(0.20, 0.44, 0.78), "none", "", "elder_male", Color(0.60, 0.60, 0.62), Color(-1.0, 0.0, 0.0), Color(-1.0, 0.0, 0.0), "elder")
 
 	# Distinct Primary-School Child Palettes (06:15-11:30 School Uniform: White shirt + Red Pioneer Scarf + Navy Trousers/School Skirt)
 	var pal_stu_boy1 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.16, 0.32, 0.62), "none", Color.WHITE, true, true, "child", "child", Color(0.18, 0.46, 0.84), "none", "", "child")
@@ -3034,24 +3156,31 @@ func _spawn_all_56_npcs() -> void:
 	var pal_stu_boy3 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.88, 0.68, 0.16), "none", Color.WHITE, true, true, "child", "child", Color(0.94, 0.72, 0.18), "none", "", "child")
 	var pal_stu_girl3 := _make_palette("school_student", Color.WHITE, Color(0.14, 0.24, 0.48), Color(0.24, 0.64, 0.78), "none", Color.WHITE, true, true, "child", "child", Color(0.28, 0.72, 0.86), "school_skirt", "bob_cut", "child", Color(0.08, 0.07, 0.07), Color(0.14, 0.24, 0.48))
 
-	# Casual Home/After-School Child Palettes (< 06:15 & >= 11:30: Bright Kids Polo / Sailor Stripes + Shorts/Skirt, NO Red Scarf!)
-	var pal_stu_casual1 := _make_palette("sailor_stripe", Color.WHITE, Color(0.16, 0.34, 0.54), Color(0.18, 0.46, 0.80), "none", Color.WHITE, true, true, "child", "child", Color(0.18, 0.46, 0.84), "none", "", "child")
-	var pal_stu_casual2 := _make_palette("casual_polo", Color(0.96, 0.62, 0.76), Color(0.24, 0.38, 0.62), Color(0.94, 0.38, 0.54), "none", Color.WHITE, true, true, "child", "child", Color(0.88, 0.28, 0.38), "school_skirt", "pigtails", "child", Color(0.08, 0.07, 0.07), Color(0.24, 0.38, 0.62))
-	var pal_stu_casual3 := _make_palette("casual_polo", Color(0.98, 0.82, 0.30), Color(0.16, 0.40, 0.44), Color(0.92, 0.62, 0.14), "none", Color.WHITE, true, true, "child", "child", Color(0.20, 0.66, 0.38), "none", "", "child")
-	var pal_stu_casual4 := _make_palette("casual_polo", Color(0.96, 0.58, 0.32), Color(0.18, 0.28, 0.46), Color(0.94, 0.48, 0.22), "none", Color.WHITE, true, true, "child", "child", Color(0.94, 0.46, 0.58), "school_skirt", "ponytail", "child", Color(0.08, 0.07, 0.07), Color(0.18, 0.28, 0.46))
-	var pal_stu_casual5 := _make_palette("casual_polo", Color(0.42, 0.78, 0.96), Color(0.38, 0.40, 0.30), Color(0.22, 0.62, 0.88), "none", Color.WHITE, true, true, "child", "child", Color(0.94, 0.72, 0.18), "none", "", "child")
-	var pal_stu_casual6 := _make_palette("casual_polo", Color(0.56, 0.88, 0.70), Color(0.30, 0.28, 0.50), Color(0.28, 0.74, 0.56), "none", Color.WHITE, true, true, "child", "child", Color(0.28, 0.72, 0.86), "school_skirt", "bob_cut", "child", Color(0.08, 0.07, 0.07), Color(0.30, 0.28, 0.50))
+	# V10 Casual Home/After-School Child Palettes (< 06:15 & >= 11:30: Coastal Stripes / Collar Blouse / Linen / Floral / Plaid / Taro Pastel!)
+	var pal_stu_casual1 := _make_palette("civ_coastal_stripe", Color(0.96, 0.98, 1.0), Color(0.16, 0.34, 0.54), Color(0.18, 0.46, 0.80), "none", Color.WHITE, true, true, "child", "child", Color(0.18, 0.46, 0.84), "none", "", "child")
+	var pal_stu_casual2 := _make_palette("civ_collar_blouse", Color(0.96, 0.78, 0.86), Color(0.24, 0.38, 0.62), Color(0.94, 0.38, 0.54), "none", Color.WHITE, true, true, "child", "child", Color(0.88, 0.28, 0.38), "school_skirt", "pigtails", "child", Color(0.08, 0.07, 0.07), Color(0.24, 0.38, 0.62))
+	var pal_stu_casual3 := _make_palette("civ_home_linen", Color(0.96, 0.90, 0.74), Color(0.16, 0.40, 0.44), Color(0.92, 0.62, 0.14), "none", Color.WHITE, true, true, "child", "child", Color(0.20, 0.66, 0.38), "none", "", "child")
+	var pal_stu_casual4 := _make_palette("civ_floral_midi", Color(0.98, 0.92, 0.84), Color(0.18, 0.28, 0.46), Color(0.94, 0.48, 0.22), "none", Color.WHITE, true, true, "child", "child", Color(0.94, 0.46, 0.58), "school_skirt", "ponytail", "child", Color(0.08, 0.07, 0.07), Color(0.18, 0.28, 0.46))
+	var pal_stu_casual5 := _make_palette("civ_plaid_shirt", Color(0.86, 0.94, 1.0), Color(0.32, 0.36, 0.30), Color(0.22, 0.62, 0.88), "none", Color.WHITE, true, true, "child", "child", Color(0.94, 0.72, 0.18), "none", "", "child")
+	var pal_stu_casual6 := _make_palette("civ_ao_ba_ba_pastel", Color(0.84, 0.74, 0.94), Color(0.30, 0.28, 0.50), Color(0.56, 0.42, 0.78), "none", Color.WHITE, true, true, "child", "child", Color(0.28, 0.72, 0.86), "school_skirt", "bob_cut", "child", Color(0.08, 0.07, 0.07), Color(0.30, 0.28, 0.50))
 
-	# Distinct Male Civilian & Visitor Palettes
-	var pal_civ_a := _make_palette("casual_polo", Color(0.28, 0.58, 0.44), Color(0.30, 0.34, 0.40), Color(0.42, 0.28, 0.16), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "none", "", "male_tanned")
-	var pal_civ_c := _make_palette("casual_polo", Color(0.34, 0.52, 0.78), Color(0.46, 0.42, 0.34), Color(0.42, 0.28, 0.16), "none", Color.WHITE, true, true, "male_adult", "medium", Color(0.20, 0.44, 0.78), "none", "", "male_medium")
-	var pal_visitor := _make_palette("civilian_shirt", Color(0.90, 0.78, 0.34), Color(0.18, 0.24, 0.32), Color(0.36, 0.24, 0.14), "none", Color.WHITE, true, false, "male_adult", "fair", Color(0.20, 0.44, 0.78), "none", "", "male_fair")
+	# V10 Distinct Male Civilian, Technician, Press & Delegation Palettes (ZERO monotonous casual_polo!)
+	var pal_civ_plaid_a := _make_palette("civ_plaid_shirt", Color(0.88, 0.94, 0.90), Color(0.26, 0.30, 0.36), Color(0.42, 0.28, 0.16), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "none", "", "male_tanned")
+	var pal_civ_plaid_b := _make_palette("civ_plaid_shirt", Color(0.94, 0.86, 0.78), Color(0.36, 0.34, 0.28), Color(0.42, 0.28, 0.16), "none", Color.WHITE, true, true, "male_adult", "medium", Color(0.20, 0.44, 0.78), "none", "", "male_medium")
+	var pal_civ_plaid_c := _make_palette("civ_plaid_shirt", Color(0.84, 0.90, 0.96), Color(0.22, 0.26, 0.34), Color(0.40, 0.28, 0.18), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "none", "", "male_tanned")
+	var pal_civ_stripe_a := _make_palette("civ_coastal_stripe", Color(0.96, 0.98, 1.0), Color(0.42, 0.38, 0.32), Color(0.20, 0.42, 0.68), "none", Color.WHITE, true, true, "male_adult", "medium", Color(0.20, 0.44, 0.78), "none", "", "male_medium")
+	var pal_civ_stripe_b := _make_palette("civ_coastal_stripe", Color(0.92, 0.96, 0.98), Color(0.18, 0.24, 0.34), Color(0.18, 0.46, 0.70), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "none", "", "male_tanned")
+	var pal_civ_util_elec := _make_palette("civilian_shirt", Color(0.42, 0.56, 0.70), Color(0.22, 0.26, 0.32), Color(0.42, 0.28, 0.16), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "none", "", "male_tanned")
+	var pal_civ_meteo_male := _make_palette("civilian_shirt", Color(0.46, 0.66, 0.58), Color(0.20, 0.25, 0.32), Color(0.36, 0.24, 0.14), "none", Color.WHITE, true, false, "male_adult", "medium", Color(0.20, 0.44, 0.78), "none", "", "male_medium")
+	var pal_civ_postal_male := _make_palette("civilian_shirt", Color(0.88, 0.76, 0.38), Color(0.18, 0.24, 0.34), Color(0.36, 0.24, 0.14), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "none", "", "male_tanned")
+	var pal_vis_press := _make_palette("civ_press_vest", Color(0.95, 0.95, 0.93), Color(0.22, 0.24, 0.28), Color(0.84, 0.68, 0.24), "none", Color.WHITE, true, false, "male_adult", "fair", Color(0.20, 0.44, 0.78), "press_camera", "", "male_fair")
+	var pal_vis_delegate := _make_palette("civilian_shirt", Color(0.86, 0.91, 0.96), Color(0.18, 0.22, 0.30), Color(0.36, 0.24, 0.14), "none", Color.WHITE, false, false, "male_adult", "fair", Color(0.20, 0.44, 0.78), "none", "", "male_fair")
 
-	# Market Vendors & Open-Air Canteen Owner (Unified 1-DC 3D vendor_apron Gear!)
-	var pal_vendor_seafood := _make_palette("casual_polo", Color(0.24, 0.50, 0.68), Color(0.18, 0.22, 0.30), Color(0.92, 0.78, 0.34), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "hair_bun", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.14, 0.42, 0.68))
-	var pal_vendor_veggie := _make_palette("casual_polo", Color(0.36, 0.62, 0.42), Color(0.20, 0.24, 0.28), Color(0.88, 0.76, 0.32), "fisherman_hat", Color(0.88, 0.79, 0.56), true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "hair_bun", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.20, 0.48, 0.26))
-	var pal_vendor_drinks := _make_palette("casual_polo", Color(0.90, 0.84, 0.64), Color(0.24, 0.28, 0.34), Color(0.76, 0.22, 0.20), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "vendor_apron", "", "male_tanned", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.68, 0.18, 0.18))
-	var pal_canteen_owner := _make_palette("casual_polo", Color(0.90, 0.52, 0.44), Color(0.20, 0.26, 0.36), Color(0.94, 0.82, 0.38), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "ponytail", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.18, 0.46, 0.38))
+	# V10 Market Vendors & Open-Air Canteen Owner (civ_vendor_pattern + colorful 1-DC 3D vendor_apron + non_la for veggie vendor!)
+	var pal_vendor_seafood := _make_palette("civ_vendor_pattern", Color(0.86, 0.94, 0.98), Color(0.18, 0.22, 0.30), Color(0.92, 0.78, 0.34), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "hair_bun", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.14, 0.42, 0.68), "female")
+	var pal_vendor_veggie := _make_palette("civ_vendor_pattern", Color(0.88, 0.96, 0.88), Color(0.20, 0.24, 0.28), Color(0.88, 0.76, 0.32), "non_la", Color(0.90, 0.82, 0.60), true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "hair_bun", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.20, 0.50, 0.28), "female")
+	var pal_vendor_drinks := _make_palette("civ_vendor_pattern", Color(0.96, 0.92, 0.82), Color(0.24, 0.28, 0.34), Color(0.76, 0.22, 0.20), "none", Color.WHITE, true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "vendor_apron", "", "male_tanned", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.70, 0.18, 0.18))
+	var pal_canteen_owner := _make_palette("civ_vendor_pattern", Color(0.98, 0.86, 0.84), Color(0.20, 0.26, 0.36), Color(0.94, 0.82, 0.38), "none", Color.WHITE, true, false, "female_adult", "medium", Color(0.20, 0.44, 0.78), "vendor_apron", "ponytail", "female_medium", Color(0.08, 0.07, 0.07), Color(-1.0, 0.0, 0.0), Color(0.16, 0.48, 0.40), "female")
 
 	# V8.4.0 Oil & Gas Branch & Offshore Rig Rotational Crew Palettes (Wave 1 oil_ops_navy / oil_engineer_orange + hard_hat_* + safety_vest!)
 	var pal_og_ops_white := _make_palette("oil_ops_navy", Color(0.11, 0.20, 0.34), Color(0.08, 0.14, 0.24), Color(0.94, 0.74, 0.16), "hard_hat_white", Color(0.95, 0.96, 0.98), false, false, "male_adult", "fair", Color(0.14, 0.28, 0.48), "none", "", "male_fair")
@@ -3095,26 +3224,26 @@ func _spawn_all_56_npcs() -> void:
 		# --- 4. Aviation, Meteo & Mainland Terminal (6) ---
 		{"id": "av_1", "name": "Thiếu tá Nguyễn Hồng Phong", "role": "Sĩ quan Không phận & Cảnh báo sớm", "group": "aviation", "military": true, "home": "aewc_bunker", "work": "aewc_bunker", "slot": "aewc_atc_5", "appearance": pal_airforce_officer_headset, "area_report": "Hầm Chỉ Huy Cảnh Báo Sớm & Phòng Không hợp nhất 100% tín hiệu C-295 AEW&C 8904, Radar đảo, UAV-01 và điều hành bay ĐB 09/27!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Đài Hiệp đồng ATC trong Hầm Cảnh Báo Sớm bám sát C-295M 8901, C-295 AEW&C 8904, CASA-212 và UAV-01!", "Đường băng 09/27 và sân đỗ H sạch gọn, sẵn sàng đón tàu bay vận tải và xuất kích cảnh giới 24/7!", "Ba trận địa tên lửa S-400 và Bastion-P luôn đồng bộ tham số mục tiêu trực tiếp từ Hầm C4ISR!"])},
 		{"id": "av_2", "name": "Thượng úy Lý Văn Quân", "role": "Kỹ thuật Hàng không C-295 & CASA-212", "group": "aviation", "military": true, "home": "marine_barracks", "work": "marine_barracks", "appearance": pal_airforce_field, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tổ kỹ thuật vừa kiểm tra động cơ PW127G cho C-295M 8901 tại Stand 1 và CASA-212 trước Hangar!", "Đĩa radar EL/W-2090 của C-295 AEW&C 8904 trong Nhà vòm Stand 2 đã hiệu chuẩn đạt chuẩn sẵn sàng xuất kích!"])},
-		{"id": "met_1", "name": "Kỹ sư Trịnh Văn Hậu", "role": "Trưởng Trạm Khí Tượng", "group": "aviation", "military": false, "home": "meteo_station", "work": "meteo_station", "slot": "meteo_barograph", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Khí áp kế báo thời tiết Trường Sa 24h tới rất thuận lợi cho tàu thuyền!", "Dữ liệu gió và sóng biển được phát điện về đất liền mỗi 3 tiếng ạ!"])},
-		{"id": "met_2", "name": "Chị Đinh Thị Mai", "role": "Quan trắc viên Khí tượng", "group": "aviation", "military": false, "home": "guest_house", "work": "meteo_station", "slot": "meteo_radio", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Em vừa đo tốc độ gió ngoài cầu cảng xong ạ!"])},
-		{"id": "term_1", "name": "Chị Nguyễn Thị Thu Hà", "role": "Nhân viên Cảng Khách", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "ticket_desk", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Bảng LED Nhà Ga đã cập nhật lịch tàu HQ-571 cập bến 08:30 và 15:00 rồi ạ!"])},
-		{"id": "term_2", "name": "Anh Cao Minh Đức", "role": "Bưu tá Bưu cục Trường Sa", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "postal_sort", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Thủ Trưởng ơi, tàu đất liền vừa mang hơn 200 lá thư tay và bưu kiện cho cán bộ chiến sĩ!"])},
+		{"id": "met_1", "name": "Kỹ sư Trịnh Văn Hậu", "role": "Trưởng Trạm Khí Tượng", "group": "aviation", "military": false, "home": "meteo_station", "work": "meteo_station", "slot": "meteo_barograph", "appearance": pal_civ_meteo_male, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Khí áp kế báo thời tiết Trường Sa 24h tới rất thuận lợi cho tàu thuyền!", "Dữ liệu gió và sóng biển được phát điện về đất liền mỗi 3 tiếng ạ!"])},
+		{"id": "met_2", "name": "Chị Đinh Thị Mai", "role": "Quan trắc viên Khí tượng", "group": "aviation", "military": false, "home": "guest_house", "work": "meteo_station", "slot": "meteo_radio", "appearance": pal_fem_blouse_meteo, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Em vừa đo tốc độ gió ngoài cầu cảng xong ạ!"])},
+		{"id": "term_1", "name": "Chị Nguyễn Thị Thu Hà", "role": "Nhân viên Cảng Khách", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "ticket_desk", "appearance": pal_fem_blouse_term, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Bảng LED Nhà Ga đã cập nhật lịch tàu HQ-571 cập bến 08:30 và 15:00 rồi ạ!"])},
+		{"id": "term_2", "name": "Anh Cao Minh Đức", "role": "Bưu tá Bưu cục Trường Sa", "group": "aviation", "military": false, "home": "guest_house", "work": "mainland_terminal", "slot": "postal_sort", "appearance": pal_civ_postal_male, "dialogues": PackedStringArray(["Thủ Trưởng ơi, tàu đất liền vừa mang hơn 200 lá thư tay và bưu kiện cho cán bộ chiến sĩ!"])},
 
 		# --- 5. HQ-561 Mainland Visitors (4) ---
-		{"id": "vis_1", "name": "Nhà báo Trần Thanh Tùng", "role": "Đoàn Công tác Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_visitor, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Đặt chân lên Trường Sa Lớn xanh mát thế này thật sự xúc động quá!", "Tôi vừa chụp được bộ ảnh bình minh Cột Mốc Chủ Quyền tuyệt đẹp!"])},
+		{"id": "vis_1", "name": "Nhà báo Trần Thanh Tùng", "role": "Đoàn Công tác Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_vis_press, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Đặt chân lên Trường Sa Lớn xanh mát thế này thật sự xúc động quá!", "Tôi vừa chụp được bộ ảnh bình minh Cột Mốc Chủ Quyền tuyệt đẹp!"])},
 		{"id": "vis_2", "name": "NSƯT Phạm Ngọc Anh", "role": "Đoàn Văn công Đất liền", "group": "visitor", "military": false, "home": "guest_house", "work": "library_hall", "appearance": pal_fem_artist, "dialogues": PackedStringArray(["Tối nay 18h30 mời Thủ Trưởng ghé Nhà Văn Hóa nghe bọn em hát Nơi Đảo Xa nhé!"])},
-		{"id": "vis_3", "name": "Kỹ sư Lê Hoàng Việt", "role": "Đoàn Công tác Hà Nội", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Hệ thống điện mặt trời và lọc nước ngọt trên đảo hiện đại ngoài sức tưởng tượng, thưa Thủ Trưởng!"])},
+		{"id": "vis_3", "name": "Kỹ sư Lê Hoàng Việt", "role": "Đoàn Công tác Hà Nội", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_vis_delegate, "dialogues": PackedStringArray(["Hệ thống điện mặt trời và lọc nước ngọt trên đảo hiện đại ngoài sức tưởng tượng, thưa Thủ Trưởng!"])},
 		{"id": "vis_4", "name": "Chị Võ Thị Kim Ngân", "role": "Đoàn Đại biểu TP.HCM", "group": "visitor", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_fem_lotus, "dialogues": PackedStringArray(["Các em nhỏ ở Trường Tiểu - Trung Học Trường Sa lễ phép và học giỏi lắm anh Thủ Trưởng ạ!"])},
 
 		# --- 6. 8 Fishing Lock Fishermen (Ngư dân Âu Tàu) ---
-		{"id": "fish_1", "name": "Thuyền trưởng Huỳnh Văn Ba", "role": "Ngư dân Bình Định", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Cảm ơn Thủ Trưởng và bộ đội nhiều lắm! Có Âu Tàu Trường Sa bà con yên tâm vươn khơi!", "Chiều nay 15h tàu cá tụi tôi cập bến đầy khoang cá ngừ đại dương luôn!"])},
-		{"id": "fish_2", "name": "Anh Nguyễn Văn Tèo", "role": "Ngư dân Quảng Ngãi", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Thủ Trưởng ơi, nước ngọt và đá cây ở Âu Tàu cấp miễn phí quý hơn vàng giữa biển khơi!"])},
-		{"id": "fish_3", "name": "Chú Võ Minh Tâm", "role": "Ngư dân Phú Yên", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Tàu tôi vừa vào Trạm Thu Mua cân xong mẻ mực lá tươi rói, mời Thủ Trưởng thưởng thức!"])},
-		{"id": "fish_4", "name": "Anh Lê Thanh Hải", "role": "Ngư dân Khánh Hòa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Gió lặng thế này mai 5h sáng tụi em lại ra khơi bám ngư trường!"])},
-		{"id": "fish_5", "name": "Anh Trần Văn Khá", "role": "Ngư dân Bình Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Nghe đài khí tượng đảo báo biển êm nên anh em thuyền viên phấn khởi lắm!"])},
-		{"id": "fish_6", "name": "Chú Phan Văn Sáu", "role": "Ngư dân Quảng Nam", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Mỗi lần vào Âu Tàu Trường Sa gặp bộ đội là thấy ấm lòng như về tới nhà!"])},
-		{"id": "fish_7", "name": "Anh Đặng Quốc Đạt", "role": "Ngư dân Ninh Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman, "dialogues": PackedStringArray(["Bác sĩ Trạm Y tế khám bệnh phát thuốc tận tình lắm anh Thủ Trưởng ạ!"])},
-		{"id": "fish_8", "name": "Anh Trương Văn Lợi", "role": "Thợ máy tàu cá Bà Rịa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman2, "dialogues": PackedStringArray(["Em đang sửa lại chân vịt tàu cá, cảm ơn xưởng kỹ thuật đảo cho mượn đồ nghề!"])},
+		{"id": "fish_1", "name": "Thuyền trưởng Huỳnh Văn Ba", "role": "Ngư dân Bình Định", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_nonla, "dialogues": PackedStringArray(["Cảm ơn Thủ Trưởng và bộ đội nhiều lắm! Có Âu Tàu Trường Sa bà con yên tâm vươn khơi!", "Chiều nay 15h tàu cá tụi tôi cập bến đầy khoang cá ngừ đại dương luôn!"])},
+		{"id": "fish_2", "name": "Anh Nguyễn Văn Tèo", "role": "Ngư dân Quảng Ngãi", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_boonie, "dialogues": PackedStringArray(["Thủ Trưởng ơi, nước ngọt và đá cây ở Âu Tàu cấp miễn phí quý hơn vàng giữa biển khơi!"])},
+		{"id": "fish_3", "name": "Chú Võ Minh Tâm", "role": "Ngư dân Phú Yên", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_nonla, "dialogues": PackedStringArray(["Tàu tôi vừa vào Trạm Thu Mua cân xong mẻ mực lá tươi rói, mời Thủ Trưởng thưởng thức!"])},
+		{"id": "fish_4", "name": "Anh Lê Thanh Hải", "role": "Ngư dân Khánh Hòa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_boonie, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Gió lặng thế này mai 5h sáng tụi em lại ra khơi bám ngư trường!"])},
+		{"id": "fish_5", "name": "Anh Trần Văn Khá", "role": "Ngư dân Bình Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_nonla, "dialogues": PackedStringArray(["Nghe đài khí tượng đảo báo biển êm nên anh em thuyền viên phấn khởi lắm!"])},
+		{"id": "fish_6", "name": "Chú Phan Văn Sáu", "role": "Ngư dân Quảng Nam", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_boonie, "dialogues": PackedStringArray(["Mỗi lần vào Âu Tàu Trường Sa gặp bộ đội là thấy ấm lòng như về tới nhà!"])},
+		{"id": "fish_7", "name": "Anh Đặng Quốc Đạt", "role": "Ngư dân Ninh Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_nonla, "dialogues": PackedStringArray(["Bác sĩ Trạm Y tế khám bệnh phát thuốc tận tình lắm anh Thủ Trưởng ạ!"])},
+		{"id": "fish_8", "name": "Anh Trương Văn Lợi", "role": "Thợ máy tàu cá Bà Rịa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_boonie, "dialogues": PackedStringArray(["Em đang sửa lại chân vịt tàu cá, cảm ơn xưởng kỹ thuật đảo cho mượn đồ nghề!"])},
 
 		# --- 7. Public Services: Living Hospital (5), Dual-Wing School (12), Library/Guitar, Open-Air Canteen (19) ---
 		{"id": "med_doc", "name": "Bác sĩ Thiếu tá Nguyễn Hữu Phước", "role": "Bệnh xá trưởng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "doctor_desk", "appearance": pal_doctor, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Trạm Y tế sẵn sàng cấp cứu 24/7 cho quân, dân và ngư dân!", "Máy ECG, siêu âm di động và tủ thuốc dã chiến đều đầy đủ, Thủ Trưởng nhớ giữ gìn sức khỏe nhé!"])},
@@ -3138,19 +3267,19 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "cafe_owner", "name": "Cô Nguyễn Thị Bích Ngọc", "role": "Chủ Quán Nước Mở Quân Dân", "group": "cultural", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "slot": "cook", "appearance": pal_canteen_owner, "dialogues": PackedStringArray(["Mời anh Thủ Trưởng ghé Quán Nước Mở sát sân bóng chuyền làm ly trà đá mát lạnh giải nhiệt gió biển nhé!", "Chiều tối nay bà con, chiến sĩ với các cháu tụ tập xem bóng chuyền uống nước mía đông vui lắm anh ạ!"])},
 
 		# --- 8. 6 Town Families + Pagoda Monk (7) ---
-		{"id": "civ_1", "name": "Anh Phạm Văn Minh", "role": "Hộ dân Nhà Số 1", "group": "civilian", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào anh Thủ Trưởng! Vườn rau cải và mồng tơi nhà em xanh tốt lắm, tí em biếu nhà Thủ Trưởng một rổ!"])},
-		{"id": "civ_2", "name": "Chị Trần Thị Lan", "role": "Hộ dân Nhà Số 2", "group": "civilian", "military": false, "home": "civilian_house_2", "work": "civilian_house_2", "appearance": pal_fem_coral, "dialogues": PackedStringArray(["Anh Thủ Trưởng đi tuần về ghé nhà em dùng bữa cơm cá biển nóng hổi nhé!"])},
-		{"id": "civ_3", "name": "Chú Nguyễn Văn Hải", "role": "Hộ dân Nhà Số 3", "group": "civilian", "military": false, "home": "civilian_house_3", "work": "civilian_house_3", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Sáng nào chú cũng đi bộ vòng đường chạy 1.05km, gió Trường Sa khỏe người lắm cháu Thủ Trưởng!"])},
-		{"id": "civ_4", "name": "Cô Lê Thị Hoa", "role": "Hộ dân Nhà Số 4", "group": "civilian", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_fem_amber, "dialogues": PackedStringArray(["Đảo mình ngày càng khang trang, tối nào bà con cũng ra ngắm Hoa Bàng Vuông nở thơm phức!"])},
-		{"id": "civ_5", "name": "Anh Đỗ Quốc Tuấn", "role": "Kỹ thuật điện nước · Nhà Số 5", "group": "civilian", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Báo cáo anh Thủ Trưởng, dàn pin mặt trời 11 hộ dân và đèn đường chạy ổn định 100%!"])},
-		{"id": "civ_6", "name": "Chú Võ Văn Sơn", "role": "Hộ dân Nhà Số 6", "group": "civilian", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Sống giữa tình quân dân Trường Sa ấm áp thế này, gia đình chú gắn bó mãi với đảo!"])},
+		{"id": "civ_1", "name": "Anh Phạm Văn Minh", "role": "Hộ dân Nhà Số 1", "group": "civilian", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_civ_plaid_a, "dialogues": PackedStringArray(["Chào anh Thủ Trưởng! Vườn rau cải và mồng tơi nhà em xanh tốt lắm, tí em biếu nhà Thủ Trưởng một rổ!"])},
+		{"id": "civ_2", "name": "Chị Trần Thị Lan", "role": "Hộ dân Nhà Số 2", "group": "civilian", "military": false, "home": "civilian_house_2", "work": "civilian_house_2", "appearance": pal_fem_baba_lotus, "dialogues": PackedStringArray(["Anh Thủ Trưởng đi tuần về ghé nhà em dùng bữa cơm cá biển nóng hổi nhé!"])},
+		{"id": "civ_3", "name": "Chú Nguyễn Văn Hải", "role": "Hộ dân Nhà Số 3", "group": "civilian", "military": false, "home": "civilian_house_3", "work": "civilian_house_3", "appearance": pal_civ_stripe_a, "dialogues": PackedStringArray(["Sáng nào chú cũng đi bộ vòng đường chạy 1.05km, gió Trường Sa khỏe người lắm cháu Thủ Trưởng!"])},
+		{"id": "civ_4", "name": "Cô Lê Thị Hoa", "role": "Hộ dân Nhà Số 4", "group": "civilian", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_fem_baba_jade, "dialogues": PackedStringArray(["Đảo mình ngày càng khang trang, tối nào bà con cũng ra ngắm Hoa Bàng Vuông nở thơm phức!"])},
+		{"id": "civ_5", "name": "Anh Đỗ Quốc Tuấn", "role": "Kỹ thuật điện nước · Nhà Số 5", "group": "civilian", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_civ_util_elec, "dialogues": PackedStringArray(["Báo cáo anh Thủ Trưởng, dàn pin mặt trời 11 hộ dân và đèn đường chạy ổn định 100%!"])},
+		{"id": "civ_6", "name": "Chú Võ Văn Sơn", "role": "Hộ dân Nhà Số 6", "group": "civilian", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_civ_plaid_b, "dialogues": PackedStringArray(["Sống giữa tình quân dân Trường Sa ấm áp thế này, gia đình chú gắn bó mãi với đảo!"])},
 		# --- 8b. 6 Town Family Homemakers & Elders (`fam_1..6` -> warm lived-in family homes all day!) ---
-		{"id": "fam_1", "name": "Chị Nguyễn Thị Hương", "role": "Nội trợ · Gia đình Nhà Số 1", "group": "family", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_fem_teal, "dialogues": PackedStringArray(["Mời Thủ Trưởng vào nhà ngồi uống chén trà nóng và thưởng thức đĩa trái cây tươi nhé!", "Nhà cửa sáng sủa mát gió biển, các cháu đi học về lúc nào cũng vui rộn ràng!"])},
-		{"id": "fam_2", "name": "Anh Lê Quốc Hùng", "role": "Gia đình Nhà Số 2", "group": "family", "military": false, "home": "civilian_house_2", "work": "civilian_house_2", "appearance": pal_civ_c, "dialogues": PackedStringArray(["Chào anh Thủ Trưởng! Em vừa đi thăm lưới về, mời anh ngồi chơi uống trà với vợ chồng em!"])},
+		{"id": "fam_1", "name": "Chị Nguyễn Thị Hương", "role": "Nội trợ · Gia đình Nhà Số 1", "group": "family", "military": false, "home": "civilian_house_1", "work": "civilian_house_1", "appearance": pal_fem_floral_midi, "dialogues": PackedStringArray(["Mời Thủ Trưởng vào nhà ngồi uống chén trà nóng và thưởng thức đĩa trái cây tươi nhé!", "Nhà cửa sáng sủa mát gió biển, các cháu đi học về lúc nào cũng vui rộn ràng!"])},
+		{"id": "fam_2", "name": "Anh Lê Quốc Hùng", "role": "Gia đình Nhà Số 2", "group": "family", "military": false, "home": "civilian_house_2", "work": "civilian_house_2", "appearance": pal_civ_stripe_b, "dialogues": PackedStringArray(["Chào anh Thủ Trưởng! Em vừa đi thăm lưới về, mời anh ngồi chơi uống trà với vợ chồng em!"])},
 		{"id": "fam_3", "name": "Bà Phạm Thị Tư", "role": "Người cao tuổi · Gia đình Nhà Số 3", "group": "family", "military": false, "home": "civilian_house_3", "work": "civilian_house_3", "appearance": pal_elder_female, "dialogues": PackedStringArray(["Chào cháu Thủ Trưởng ghé chơi! Bà vừa pha ấm trà mới, nhà cửa nay khang trang thoáng mát quá!"])},
-		{"id": "fam_4", "name": "Anh Trần Văn Nam", "role": "Gia đình Nhà Số 4", "group": "family", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_civ_a, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Em đang phụ mẹ chuẩn bị bữa cơm trưa với canh chua cá biển nóng hổi!"])},
+		{"id": "fam_4", "name": "Anh Trần Văn Nam", "role": "Gia đình Nhà Số 4", "group": "family", "military": false, "home": "civilian_house_4", "work": "civilian_house_4", "appearance": pal_civ_plaid_c, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Em đang phụ mẹ chuẩn bị bữa cơm trưa với canh chua cá biển nóng hổi!"])},
 		{"id": "fam_5", "name": "Ông Đỗ Văn Bảy", "role": "Người cao tuổi · Gia đình Nhà Số 5", "group": "family", "military": false, "home": "civilian_house_5", "work": "civilian_house_5", "appearance": pal_elder_male, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Ông đang xem thời sự VTV1 thấy đảo mình ngày càng xanh đẹp phấn khởi quá!"])},
-		{"id": "fam_6", "name": "Chị Hoàng Thị Nga", "role": "Nội trợ · Gia đình Nhà Số 6", "group": "family", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_fem_sky, "dialogues": PackedStringArray(["Mời Thủ Trưởng ghé thăm gia đình em! Bé Thảo Nhi vừa vẽ bức tranh tàu hải quân đẹp lắm ạ!"])},
+		{"id": "fam_6", "name": "Chị Hoàng Thị Nga", "role": "Nội trợ · Gia đình Nhà Số 6", "group": "family", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_fem_home_linen, "dialogues": PackedStringArray(["Mời Thủ Trưởng ghé thăm gia đình em! Bé Thảo Nhi vừa vẽ bức tranh tàu hải quân đẹp lắm ạ!"])},
 		{"id": "pagoda_monk", "name": "Thầy Thích Minh Tâm", "role": "Trụ trì Chùa Trường Sa Lớn", "group": "civilian", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_monk, "area_report": "Chùa Trường Sa Lớn hương khói thanh tịnh, tiếng chuông sớm chiều cầu quốc thái dân an!", "dialogues": PackedStringArray(["A Di Đà Phật! Nguyện cầu mưa thuận gió hòa, sóng yên biển lặng cho quân dân Trường Sa bình an!", "Chào Thủ Trưởng! Sáng nay hoa Bàng Vuông trước sân chùa tỏa hương thật thanh khiết!", "Thầy cầu chúc các chiến sĩ vững tay súng, bà con ngư dân đi biển bình an!", "Mỗi tiếng chuông chùa ngân vang là thêm một nhịp nối Trường Sa với đất liền thân yêu!"])},
 
 		# --- 9. 5 Dedicated Kilo 636 HQ-182 Hà Nội Diesel-Electric Submarine Crew (Always Active Indoors!) ---
@@ -3182,7 +3311,7 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "hq_guard_4", "name": "Hạ sĩ Trần Văn Tùng", "role": "Tuần Tra Khuôn Viên · Sở Chỉ Huy", "group": "hq_guard", "military": true, "home": "marine_barracks", "work": "hq_command", "appearance": pal_navy_k82, "area_report": "Hai tổ tuần tra đối xứng luân phiên khép kín toàn bộ khuôn viên Sở Chỉ Huy ngày đêm!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Khuôn viên Sở Chỉ Huy Quần đảo Trường Sa giữ vững an ninh tuyệt đối 24/7!", "Nghiêm! Chúc Thủ Trưởng một ngày chỉ huy công tác thật nhiều sức khỏe!"])},
 
 		# --- 13. V8.0.0 Commander Family Living on Truong Sa Island (+3 -> 95 Total!) ---
-		{"id": "fam_wife", "name": "Phương Anh", "role": "Vợ Thủ Trưởng Quốc Thông", "group": "commander_family", "military": false, "child": false, "is_student": false, "body_type": "female_adult", "home": "commander_home", "work": "commander_home", "slot": "cook", "appearance": pal_fam_wife, "area_report": "Nhà Công Vụ Chỉ Huy Trưởng luôn ấm cúng gọn gàng, Quốc Minh và Minh Anh chăm ngoan học giỏi chờ bố Quốc Thông về ăn cơm!", "dialogues": PackedStringArray(["Anh Quốc Thông ơi, công việc trên đảo bận rộn nhưng anh nhớ ăn uống đầy đủ và nghỉ trưa nhé!", "Sáng nay em đi chợ mua được cá mú tươi từ Âu Tàu với rau xanh vườn đảo, trưa anh về sớm ăn cơm với hai con nhé!", "Chiều nay hai mẹ con ra sân bóng chuyền cổ vũ Quốc Minh, anh Quốc Thông xong việc ghé xem với cả nhà nha anh ơi!"])},
+		{"id": "fam_wife", "name": "Phương Anh", "role": "Vợ Thủ Trưởng Quốc Thông", "group": "commander_family", "military": false, "child": false, "is_student": false, "body_type": "phuong_anh", "home": "commander_home", "work": "commander_home", "slot": "cook", "appearance": pal_fam_wife, "area_report": "Nhà Công Vụ Chỉ Huy Trưởng luôn ấm cúng gọn gàng, Quốc Minh và Minh Anh chăm ngoan học giỏi chờ bố Quốc Thông về ăn cơm!", "dialogues": PackedStringArray(["Anh Quốc Thông ơi, công việc trên đảo bận rộn nhưng anh nhớ ăn uống đầy đủ và nghỉ trưa nhé!", "Sáng nay em đi chợ mua được cá mú tươi từ Âu Tàu với rau xanh vườn đảo, trưa anh về sớm ăn cơm với hai con nhé!", "Chiều nay hai mẹ con ra sân bóng chuyền cổ vũ Quốc Minh, anh Quốc Thông xong việc ghé xem với cả nhà nha anh ơi!"])},
 		{"id": "fam_son", "name": "Quốc Minh", "role": "Con trai · Học sinh Lớp 7 THCS", "group": "commander_family", "military": false, "child": false, "is_student": true, "school_level": "middle", "body_type": "teen_male", "home": "commander_home", "work": "school", "slot": "ms_desk_1", "appearance": pal_fam_son_sch, "school_appearance": pal_fam_son_sch, "casual_appearance": pal_fam_son_cas, "area_report": "Con học lớp 7 thầy Quân vui lắm bố ơi, chiều nay con được các chú Lữ đoàn 147 rủ đánh bóng chuyền 3v3 đấy ạ!", "dialogues": PackedStringArray(["Bố ơi! Hôm nay thầy Quân khen con thuộc hết tên các đảo trong quần đảo Trường Sa đấy ạ!", "Bố Quốc Thông ơi, chiều nay bố rảnh nhớ ra sân bóng chuyền ven biển xem con đập bóng nhé!", "Tối con làm xong bài tập Toán rồi sẽ cùng em Minh Anh ra phòng khách xem thời sự VTV1 với bố mẹ ạ!"])},
 		{"id": "fam_daughter", "name": "Minh Anh", "role": "Con gái · Học sinh Lớp 3 Tiểu học", "group": "commander_family", "military": false, "child": true, "is_student": true, "school_level": "primary", "body_type": "child", "home": "commander_home", "work": "school", "slot": "pri_desk_7", "appearance": pal_fam_dau_sch, "school_appearance": pal_fam_dau_sch, "casual_appearance": pal_fam_dau_cas, "area_report": "Ở lớp Tiểu học con học ngoan lắm bố ơi, chiều nào con cũng đi cùng mẹ Phương Anh cổ vũ anh Quốc Minh!", "dialogues": PackedStringArray(["Bố ơi! Con vẽ bức tranh bố Quốc Thông đứng bên Cột Mốc Chủ Quyền tặng bố treo ở phòng khách đấy ạ!", "Bố ơi chiều nay bố nắm tay con đi dạo ven biển với mẹ và anh Quốc Minh nhé!", "Con yêu bố Quốc Thông nhất trên đảo Trường Sa luôn ạ!"])},
 
@@ -3357,11 +3486,16 @@ static func _make_palette(
 	face_style: String = "",
 	hair_col: Color = Color(0.08, 0.07, 0.07),
 	skirt_col: Color = Color(-1.0, 0.0, 0.0),
-	apron_col: Color = Color(-1.0, 0.0, 0.0)
+	apron_col: Color = Color(-1.0, 0.0, 0.0),
+	gait_style: String = "",
+	rubber_boots: bool = false,
+	boot_col: Color = Color(0.11, 0.22, 0.28)
 ) -> Dictionary:
 	var eff_face := face_style
 	if eff_face.is_empty():
-		if body_type == "monk_elder":
+		if body_type == "phuong_anh":
+			eff_face = "phuong_anh"
+		elif body_type == "monk_elder":
 			eff_face = "monk"
 		elif body_type == "child":
 			eff_face = "child"
@@ -3375,6 +3509,14 @@ static func _make_palette(
 			eff_face = "male_" + skin_tone
 		else:
 			eff_face = "male_medium"
+	var eff_gait := gait_style
+	if eff_gait.is_empty():
+		if eff_face.begins_with("elder_") or body_type == "monk_elder":
+			eff_gait = "elder"
+		elif body_type == "phuong_anh" or body_type == "female_adult" or body_type == "teen_female":
+			eff_gait = "female"
+		elif body_type == "child":
+			eff_gait = "child"
 	var d: Dictionary = {
 		"body_type": body_type,
 		"face_style": eff_face,
@@ -3394,6 +3536,11 @@ static func _make_palette(
 	}
 	if not hair_style.is_empty():
 		d["hair_style"] = hair_style
+	if not eff_gait.is_empty():
+		d["gait_style"] = eff_gait
+	if rubber_boots:
+		d["rubber_boots"] = true
+		d["boot_color"] = boot_col
 	if skirt_col.r >= 0.0:
 		d["skirt_color"] = skirt_col
 	if apron_col.r >= 0.0:

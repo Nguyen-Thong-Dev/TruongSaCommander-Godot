@@ -1,13 +1,13 @@
 extends CanvasLayer
 class_name CommanderTablet
 
-## v9.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Unified Tactical Apps):
+## v10.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Unified Tactical Apps):
 ## - Tab 0 (`TAB_MAP`): Bản Đồ (100% Metric ECDIS + 3-Tab Right Drawer: Lớp (7) | Tuyến | Hoạt Động)
 ## - Tab 1 (`TAB_NAVY`): Hải Quân (2 Sub-Modes: Biên Đội & Tàu [0 duplicate buttons] | Tập Trận)
 ## - Tab 2 (`TAB_AIR`): Không Quân (2 Sub-Modes: Phi Đội & Bay [Su-30MK2, Fixed-Wing, Helis & Flycam] | Điều Phối ATC)
 ## - Tab 3 (`TAB_ISLAND`): Quản Lý Đảo (4 Sub-Modes: Đảo & Hậu Cần [9 KamAZ Routes] | Dầu Khí | Dân Vận & Bão | Quân Lực 48)
 ## - Tab 4 (`TAB_MISSIONS`): Nhiệm Vụ (3 Sub-Modes: Tuần Tra | Phê Duyệt [Badge + Urgent Pulse] | Sự Kiện)
-## - Tab 5 (`TAB_PROFILE`): Hồ Sơ (Stats, Inventory, Save/Load, 4 Outfits, Family of 4, 7 Wonders + GPS, 24-Photo Album, 37-Line Diary)
+## - Tab 5 (`TAB_PROFILE`): Hồ Sơ (Stats, Inventory, Save/Load, 4 Outfits, Family of 4 + Phương Anh 5-Chip Wardrobe, 7 Wonders + GPS, 24-Photo Album, 37-Line Diary)
 ## - Tab 6 (`TAB_SETTINGS`): Cài Đặt (Shared `SettingsPanelView("ingame")` w/ Wind, Beaufort, Wave Override & Pacing)
 
 signal tablet_closed
@@ -48,6 +48,14 @@ const TAB_DEFS: Array[Dictionary] = [
 ]
 
 const WAVE_LEVEL_BEAUFORT_NUMS: PackedInt32Array = [1, 3, 5, 7, 9, 11, 12]
+
+const PHUONG_ANH_WARDROBE_CHIPS: Array[Dictionary] = [
+	{"id": "auto", "label": "Tự Động"},
+	{"id": "pa_ao_dai", "label": "Áo Dài"},
+	{"id": "pa_island_midi", "label": "Đầm Biển"},
+	{"id": "pa_home_chef", "label": "Đồ Bếp"},
+	{"id": "pa_evening_silk", "label": "Lụa Tối"},
+]
 
 static func _clean_zero(v: float) -> float:
 	if not is_finite(v) or absf(v) < 0.05:
@@ -3050,6 +3058,8 @@ var _events_tab_dirty: bool = true
 # Tab 5 Hồ Sơ & Album refs
 var _profile_sc: ScrollContainer = null
 var _profile_vb: VBoxContainer = null
+var _pa_outfit_chip_btns: Dictionary = {} # outfit_id -> Button
+var _lbl_pa_outfit_status: Label = null
 var _photo_thumb_cache: Dictionary = {} # path -> ImageTexture
 var _pending_thumb_loads: Array[Dictionary] = []
 
@@ -3114,6 +3124,8 @@ func _ready() -> void:
 			GameState.photo_saved.connect(_on_photo_saved)
 		if GameState.has_signal("warehouse_stock_changed") and not GameState.warehouse_stock_changed.is_connected(_on_warehouse_stock_changed):
 			GameState.warehouse_stock_changed.connect(_on_warehouse_stock_changed)
+		if GameState.has_signal("phuong_anh_outfit_changed") and not GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
+			GameState.phuong_anh_outfit_changed.connect(_on_phuong_anh_outfit_changed)
 	if IslandCommandManager != null:
 		if not IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
 			IslandCommandManager.garrison_order_changed.connect(_on_garrison_order_changed)
@@ -3151,6 +3163,8 @@ func _exit_tree() -> void:
 			GameState.photo_saved.disconnect(_on_photo_saved)
 		if GameState.has_signal("warehouse_stock_changed") and GameState.warehouse_stock_changed.is_connected(_on_warehouse_stock_changed):
 			GameState.warehouse_stock_changed.disconnect(_on_warehouse_stock_changed)
+		if GameState.has_signal("phuong_anh_outfit_changed") and GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
+			GameState.phuong_anh_outfit_changed.disconnect(_on_phuong_anh_outfit_changed)
 	if IslandCommandManager != null:
 		if IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
 			IslandCommandManager.garrison_order_changed.disconnect(_on_garrison_order_changed)
@@ -3214,6 +3228,8 @@ func _exit_tree() -> void:
 	_oil_well_cell_lbls.clear()
 	_pending_thumb_loads.clear()
 	_photo_thumb_cache.clear()
+	_pa_outfit_chip_btns.clear()
+	_lbl_pa_outfit_status = null
 	_tab_buttons.clear()
 	_tab_pages.clear()
 	_last_hq179_ka27_btn_tier = -1
@@ -3416,6 +3432,33 @@ func _on_commander_stats_changed() -> void:
 func _on_photo_saved(_entry: Dictionary) -> void:
 	if visible and _active_tab == TAB_PROFILE:
 		_refresh_profile_tab()
+
+
+func _on_phuong_anh_outfit_changed(_outfit_id: String) -> void:
+	_sync_pa_outfit_chips()
+
+
+func _on_pa_outfit_chip_pressed(outfit_id: String) -> void:
+	if GameState != null and GameState.has_method("set_phuong_anh_outfit_override"):
+		GameState.set_phuong_anh_outfit_override(outfit_id)
+	_sync_pa_outfit_chips()
+
+
+func _sync_pa_outfit_chips() -> void:
+	var cur_id := GameState.phuong_anh_outfit_override if GameState != null else "auto"
+	if _lbl_pa_outfit_status != null and is_instance_valid(_lbl_pa_outfit_status):
+		var cur_lbl := GameState.get_phuong_anh_outfit_label(cur_id) if (GameState != null and GameState.has_method("get_phuong_anh_outfit_label")) else "Tự Động Theo Lịch"
+		_lbl_pa_outfit_status.text = "Đổi trang phục Vợ Phương Anh: %s" % cur_lbl
+	for oid_v: Variant in _pa_outfit_chip_btns.keys():
+		var oid := str(oid_v)
+		var btn := _pa_outfit_chip_btns[oid_v] as Button
+		if btn == null or not is_instance_valid(btn):
+			continue
+		var active := (oid == cur_id)
+		var st: StyleBox = _style_btn_compact_gold if active else _style_btn_compact
+		btn.add_theme_stylebox_override("normal", st)
+		btn.add_theme_stylebox_override("hover", st)
+		btn.add_theme_color_override("font_color", Color(1.0, 0.95, 0.62) if active else Color(0.90, 0.96, 1.0))
 
 
 func _apply_scroll_pass_filters(node: Node) -> void:
@@ -8735,6 +8778,8 @@ func _refresh_profile_tab() -> void:
 	if _profile_vb == null:
 		return
 	_pending_thumb_loads.clear()
+	_pa_outfit_chip_btns.clear()
+	_lbl_pa_outfit_status = null
 	for c in _profile_vb.get_children():
 		_profile_vb.remove_child(c)
 		c.queue_free()
@@ -8869,6 +8914,43 @@ func _refresh_profile_tab() -> void:
 			close_tablet()
 		)
 		mrow.add_child(b_fpin)
+
+		# V10.0.0 Commander Quốc Thông Wardrobe Selector (5 chips for Wife Phương Anh, 2-way synced!)
+		if fid == "fam_wife":
+			var w_card := PanelContainer.new()
+			w_card.name = "PhuongAnhWardrobeCard"
+			w_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			w_card.add_theme_stylebox_override("panel", _style_bda_cell)
+			fvb.add_child(w_card)
+
+			var w_vb := VBoxContainer.new()
+			w_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			w_vb.add_theme_constant_override("separation", 6)
+			w_card.add_child(w_vb)
+
+			var cur_pa_lbl := GameState.get_phuong_anh_outfit_label() if (GameState != null and GameState.has_method("get_phuong_anh_outfit_label")) else "Tự Động Theo Lịch"
+			var w_hdr := _wrap_icon_label(UIIcons.make_icon_label("wardrobe", "Đổi trang phục Vợ Phương Anh: %s" % cur_pa_lbl, 12, Color(1.0, 0.90, 0.56), Color(1.0, 0.86, 0.36), 15))
+			if w_hdr.get_child_count() >= 2 and w_hdr.get_child(1) is Label:
+				_lbl_pa_outfit_status = w_hdr.get_child(1) as Label
+			w_vb.add_child(w_hdr)
+
+			var w_flow := HFlowContainer.new()
+			w_flow.name = "PhuongAnhWardrobeFlow"
+			w_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			w_flow.add_theme_constant_override("h_separation", 6)
+			w_flow.add_theme_constant_override("v_separation", 6)
+			w_vb.add_child(w_flow)
+
+			for chip_def: Dictionary in PHUONG_ANH_WARDROBE_CHIPS:
+				var oid := str(chip_def["id"])
+				var clbl := str(chip_def["label"])
+				var cbtn := _make_btn(clbl, Vector2(0.0, 38.0), _style_btn_compact, Color(0.90, 0.96, 1.0))
+				cbtn.name = "BtnTabPaOutfit_" + oid
+				cbtn.add_theme_font_size_override("font_size", 12)
+				cbtn.pressed.connect(_on_pa_outfit_chip_pressed.bind(oid))
+				w_flow.add_child(cbtn)
+				_pa_outfit_chip_btns[oid] = cbtn
+			_sync_pa_outfit_chips()
 
 	# 2. 7 Wonders of Truong Sa Checklist (+ Ghim GPS button on every Wonder)
 	var w_hdr := _wrap_icon_label(UIIcons.make_icon_label("star", "7 KỲ QUAN QUẦN ĐẢO TRƯỜNG SA (%d / 7 đã khám phá qua Máy Ảnh)" % GameState.discovered_wonders.size(), 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17))

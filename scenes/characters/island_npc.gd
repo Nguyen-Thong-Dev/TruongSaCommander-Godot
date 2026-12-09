@@ -1528,7 +1528,7 @@ func _build_phuong_anh_outfit_spec(outfit_id: String, show_sun_hat: bool, show_s
 				"shoes": Color(0.86, 0.82, 0.88),
 				"hair": Color(0.08, 0.07, 0.07),
 				"accent": Color(0.86, 0.78, 0.94),
-				"short_sleeves": true,
+				"short_sleeves": false,
 				"shorts": false,
 				"gear": "none",
 				"hair_style": "pa_flowing_wave",
@@ -4420,7 +4420,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 
 	var target_anim := base_anim
 	var target_prop := base_prop
-	var move_ratio := 1.0
+	var move_ratio := 0.0
 	var stride_coupled := false
 	var at_outdoor_seat := (not _staged_indoors) and _current_slot_is_seated and (_indoor_state == 0) and (not _weather_shelter_active) and (_moving_speed <= 0.22) and (global_position.distance_squared_to(goal_pos) <= 1.25 * 1.25)
 	var seated_now := (_staged_indoors and _current_slot_is_seated) or at_outdoor_seat
@@ -4429,11 +4429,16 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		if _reflex_has_target and not _reflex_arrived:
 			if _reflex_mode == "vehicle_evade":
 				target_anim = "dodge_sidestep"
+			elif (_reflex_mode == "weather_shelter" or _reflex_mode == "storm_shelter") and (_reflex_pose == "rain_dash_cover" or _reflex_pose == "wind_hold_hat"):
+				target_anim = _reflex_pose
 			elif _reflex_mode == "combat_shelter" or _reflex_mode == "storm_shelter":
 				target_anim = "run"
 			else:
 				target_anim = "run" if _moving_speed > 2.6 else "walk"
-			target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
+			if target_anim == "rain_dash_cover" or target_anim == "wind_hold_hat":
+				target_prop = goal_prop if goal_prop == "rifle" else "none"
+			else:
+				target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
 			stride_coupled = (_moving_speed > 0.22)
 		elif _reflex_seated:
 			# Utility bench sitting: exact seated skeleton pose + optional coffee_cup / smartphone prop!
@@ -4455,16 +4460,35 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 			target_anim = "sit_talk"
 			target_prop = base_prop
 		elif _reflex_mode == "vehicle_evade":
-			# Once safely at curb, switch cleanly from dodge_sidestep to salute (military) or wave (civilian)!
-			target_anim = "salute" if is_military else "wave"
+			# Once safely at curb, switch cleanly from dodge_sidestep to salute (military) or warm greet / wave (civilian)!
+			target_anim = "salute" if is_military else ("wife_greet_warm" if npc_id == "fam_wife" else "wave")
 			target_prop = base_prop if base_prop == "rifle" else "none"
 		else:
 			target_anim = _reflex_pose if not _reflex_pose.is_empty() else ("salute" if is_military else "idle")
+			if (_reflex_mode == "weather_shelter" or _reflex_mode == "storm_shelter") and target_anim == "rain_dash_cover":
+				target_anim = "shelter_huddle"
 			if not _reflex_prop.is_empty():
 				target_prop = _reflex_prop
 			elif target_anim == "check_phone":
 				target_prop = "smartphone"
-			elif target_anim == "salute" or target_anim == "wave" or target_anim == "photo_pose" or target_anim == "cheer_clap" or target_anim == "point_sky" or target_anim == "watch_sky" or target_anim == "shelter_huddle" or target_anim == "stretch_relax":
+			elif (
+				target_anim == "salute"
+				or target_anim == "salute_relax"
+				or target_anim == "wave"
+				or target_anim == "wife_greet_warm"
+				or target_anim == "wife_tie_apron"
+				or target_anim == "photo_pose"
+				or target_anim == "cheer_clap"
+				or target_anim == "point_sky"
+				or target_anim == "watch_sky"
+				or target_anim == "shelter_huddle"
+				or target_anim == "stretch_relax"
+				or target_anim == "wind_hold_hat"
+				or target_anim == "rain_dash_cover"
+				or target_anim == "hand_fan_heat"
+				or target_anim == "canteen_laugh_pat"
+				or target_anim == "arms_crossed_brief"
+			):
 				target_prop = base_prop if base_prop == "rifle" else "none"
 			else:
 				target_prop = base_prop
@@ -4492,7 +4516,16 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		else:
 			target_anim = _reaction_anim
 			# Keep rifle prop during salute so HumanoidRigHelper auto-slings it cleanly onto back!
-			if (_reaction_anim == "salute" or _reaction_anim == "wave") and base_prop != "rifle":
+			if (
+				_reaction_anim == "salute"
+				or _reaction_anim == "salute_relax"
+				or _reaction_anim == "wave"
+				or _reaction_anim == "wife_greet_warm"
+				or _reaction_anim == "wind_hold_hat"
+				or _reaction_anim == "rain_dash_cover"
+				or _reaction_anim == "hand_fan_heat"
+				or _reaction_anim == "canteen_laugh_pat"
+			) and base_prop != "rifle":
 				target_prop = "none"
 			else:
 				target_prop = base_prop
@@ -4541,17 +4574,22 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		var is_raining_now := (GameState.weather == "rain" or GameState.weather == "storm" or GameState.rain_factor > 0.35)
 		if is_raining_now and _weather_active_gear != "umbrella" and _moving_speed > 0.25 and (target_anim == "walk" or target_anim == "jog" or target_anim == "run"):
 			target_anim = "rain_dash_cover"
+			target_prop = "none"
 			stride_coupled = true
 		elif GameState.wind_beaufort_level >= 6 and _weather_active_gear != "umbrella" and (target_anim == "idle" or target_anim == "walk"):
 			target_anim = "wind_hold_hat"
+			target_prop = "none"
 			stride_coupled = (_moving_speed > 0.22)
-			if not stride_coupled:
-				move_ratio = 0.0
 
 	if appearance_spec.get("gear", "") == "vendor_apron":
+		var show_apron_now := (target_anim != "sleep_lie") and (_weather_active_gear != "poncho")
 		var gear_h := _rig.get("uniform_gear_holder") as Node3D
-		if gear_h != null:
-			gear_h.visible = (target_anim != "sleep_lie")
+		if gear_h != null and gear_h.visible != show_apron_now:
+			gear_h.visible = show_apron_now
+		if str(_rig.get("active_proc_hips_gear", "")) == "vendor_apron_skirt":
+			var hips_gear_h := _rig.get("hips_gear_holder") as Node3D
+			if hips_gear_h != null and hips_gear_h.visible != show_apron_now:
+				hips_gear_h.visible = show_apron_now
 
 	var prev_bar_ex := _is_bar_exercise_anim(_current_anim)
 	_current_anim = target_anim
@@ -4570,7 +4608,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		elif body_type == "teen_male" or body_type == "teen_female":
 			base_stride *= 0.88
 		var ref_spd := INDOOR_WALK_SPEED if _staged_indoors else maxf(goal_move_speed, 1.8)
-		move_ratio = clampf(_moving_speed / ref_spd, 0.35, 1.0)
+		move_ratio = clampf(_moving_speed / ref_spd, 0.0, 1.0)
 		# EXACT velocity-coupled stride radians -> 0% foot skating!
 		_anim_phase += (_moving_speed / base_stride) * PI * delta
 	else:
@@ -4706,7 +4744,7 @@ func on_commander_horn(world_pos: Vector3, radius: float) -> void:
 	if _is_exact_podium_post(goal_pos) or _current_slot_is_seated or goal_mode == "volleyball" or is_fixed_guard_post():
 		var dir := world_pos - global_position
 		_reaction_yaw = atan2(-dir.x, -dir.z)
-		_reaction_anim = "salute" if is_military else "wave"
+		_reaction_anim = "salute" if is_military else ("wife_greet_warm" if npc_id == "fam_wife" else "wave")
 		_reaction_timer = 3.2
 		if d2 < 9.0 * 9.0 or (_rng_seed % 4 == 0) or faction_group == "commander_family":
 			if faction_group == "commander_family":
@@ -4779,7 +4817,7 @@ func on_commander_salute(world_pos: Vector3, radius: float) -> void:
 		return
 	var dir := world_pos - global_position
 	_reaction_yaw = atan2(-dir.x, -dir.z)
-	_reaction_anim = "salute" if is_military else "wave"
+	_reaction_anim = "salute" if is_military else ("wife_greet_warm" if npc_id == "fam_wife" else "wave")
 	_reaction_timer = 2.6
 	if d2 < 6.5 * 6.5 and (_rng_seed % 3 == 0 or faction_group == "commander_family"):
 		if faction_group == "commander_family":
@@ -4818,7 +4856,7 @@ func interact_with_commander(player_pos: Vector3) -> String:
 	last_player_greet_t = float(Time.get_ticks_msec()) * 0.001
 	var dir := player_pos - global_position
 	_reaction_yaw = atan2(-dir.x, -dir.z)
-	_reaction_anim = "salute" if is_military else "wave"
+	_reaction_anim = "salute" if is_military else ("wife_greet_warm" if npc_id == "fam_wife" else "wave")
 	_reaction_timer = 4.2
 	var line := _pick_contextual_dialogue()
 	show_speech_bubble(line, 5.5)
@@ -4838,7 +4876,7 @@ func get_dialogue_data(player_pos: Vector3) -> Dictionary:
 
 
 func respond_encourage() -> Dictionary:
-	_reaction_anim = "salute" if is_military else "wave"
+	_reaction_anim = "salute" if is_military else ("wife_greet_warm" if npc_id == "fam_wife" else "wave")
 	_reaction_timer = 3.6
 	var awarded := false
 	var merit_awarded := false

@@ -51,6 +51,22 @@ const OUTFIT_DESCRIPTIONS: PackedStringArray = [
 	"Áo phông kẻ sọc Hải quân + quần short chạy bộ & dạo biển (casual_island)",
 ]
 
+const PHUONG_ANH_WARDROBE_CHIPS: Array[Dictionary] = [
+	{"id": "auto", "label": "Tự Động"},
+	{"id": "pa_ao_dai", "label": "Áo Dài"},
+	{"id": "pa_island_midi", "label": "Đầm Biển"},
+	{"id": "pa_home_chef", "label": "Đồ Bếp"},
+	{"id": "pa_evening_silk", "label": "Lụa Tối"},
+]
+
+const PHUONG_ANH_WARDROBE_REPLIES: Dictionary = {
+	"pa_ao_dai": "Anh Quốc Thông thích em mặc Áo dài hoa bàng vuông này nhất đúng không? Em thay ngay đây anh nhé!",
+	"pa_island_midi": "Váy xanh biển đảo này mát lắm anh ơi, chiều nay hai vợ chồng mình dạo biển nha!",
+	"pa_home_chef": "Em búi tóc đeo tạp dề vào bếp nấu canh chua cá mú cho anh ngay!",
+	"pa_evening_silk": "Em thay đồ lụa thoải mái rồi, anh xong việc nghỉ ngơi với em và hai con nhé!",
+	"auto": "Để em tự thay đồ theo giờ sinh hoạt cho gọn gàng nha anh!",
+}
+
 ## Static landmark pins drawn cleanly on Rotating Circular Minimap (vector UIIcons)
 const MINIMAP_LANDMARKS: Array[Dictionary] = [
 	{"icon": "home", "col": Color(1.0, 0.85, 0.32), "pos": Vector2(120.0, -124.0)}, # Nhà Riêng Thủ Trưởng
@@ -763,6 +779,10 @@ var _btn_dlg_fam_1: Button = null
 var _btn_dlg_fam_2: Button = null
 var _fam_action_1: String = ""
 var _fam_action_2: String = ""
+var _dlg_scroll: ScrollContainer = null
+var _wife_wardrobe_box: VBoxContainer = null
+var _wife_wardrobe_flow: HFlowContainer = null
+var _wife_wardrobe_btns: Dictionary = {} # outfit_id -> Button
 var _active_dialogue_npc: Node = null
 
 # V8.2.0 Compact Bottom Pet Dog Interaction Card (Safe-Area Compliant!)
@@ -789,6 +809,8 @@ var _style_modal: StyleBoxFlat = null
 var _style_modal_btn: StyleBoxFlat = null
 var _style_modal_btn_hi: StyleBoxFlat = null
 var _style_family_btn: StyleBoxFlat = null
+var _style_wardrobe_chip: StyleBoxFlat = null
+var _style_wardrobe_chip_active: StyleBoxFlat = null
 
 
 func _ready() -> void:
@@ -802,6 +824,8 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_apply_safe_area)
 	if not GameState.settings_changed.is_connected(_on_settings_changed):
 		GameState.settings_changed.connect(_on_settings_changed)
+	if GameState.has_signal("phuong_anh_outfit_changed") and not GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
+		GameState.phuong_anh_outfit_changed.connect(_on_phuong_anh_outfit_changed)
 	if IslandCommandManager != null and IslandCommandManager.has_signal("approvals_changed"):
 		if not IslandCommandManager.is_connected("approvals_changed", _on_approvals_changed):
 			IslandCommandManager.connect("approvals_changed", _on_approvals_changed)
@@ -835,6 +859,8 @@ func _exit_tree() -> void:
 		vp.size_changed.disconnect(_apply_safe_area)
 	if GameState != null and GameState.settings_changed.is_connected(_on_settings_changed):
 		GameState.settings_changed.disconnect(_on_settings_changed)
+	if GameState != null and GameState.has_signal("phuong_anh_outfit_changed") and GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
+		GameState.phuong_anh_outfit_changed.disconnect(_on_phuong_anh_outfit_changed)
 	if IslandCommandManager != null and IslandCommandManager.has_signal("approvals_changed") and IslandCommandManager.is_connected("approvals_changed", _on_approvals_changed):
 		IslandCommandManager.disconnect("approvals_changed", _on_approvals_changed)
 	if IslandLifeEvents != null:
@@ -860,6 +886,10 @@ func _exit_tree() -> void:
 	_active_dialogue_npc = null
 	_active_pet_dog = null
 	_family_btn_row = null
+	_dlg_scroll = null
+	_wife_wardrobe_box = null
+	_wife_wardrobe_flow = null
+	_wife_wardrobe_btns.clear()
 	_pet_dog_panel = null
 	_bunk_sleep_phase = 0
 	_bunk_sleep_timer = 0.0
@@ -1066,6 +1096,21 @@ func _init_styles() -> void:
 	_style_family_btn.border_color = Color(1.0, 0.66, 0.54, 0.95)
 	_style_family_btn.content_margin_top = 8.0
 	_style_family_btn.content_margin_bottom = 8.0
+
+	_style_wardrobe_chip = _style_modal_btn.duplicate() as StyleBoxFlat
+	_style_wardrobe_chip.bg_color = Color(0.06, 0.16, 0.28, 0.92)
+	_style_wardrobe_chip.border_color = Color(0.36, 0.80, 0.96, 0.68)
+	_style_wardrobe_chip.set_border_width_all(1)
+	_style_wardrobe_chip.set_corner_radius_all(10)
+	_style_wardrobe_chip.content_margin_left = 10.0
+	_style_wardrobe_chip.content_margin_top = 4.0
+	_style_wardrobe_chip.content_margin_right = 10.0
+	_style_wardrobe_chip.content_margin_bottom = 4.0
+
+	_style_wardrobe_chip_active = _style_wardrobe_chip.duplicate() as StyleBoxFlat
+	_style_wardrobe_chip_active.bg_color = Color(0.24, 0.17, 0.05, 0.96)
+	_style_wardrobe_chip_active.border_color = Color(1.0, 0.84, 0.28, 0.98)
+	_style_wardrobe_chip_active.set_border_width_all(2)
 
 	_style_btn_exit = _style_btn.duplicate() as StyleBoxFlat
 	_style_btn_exit.bg_color = Color(0.32, 0.10, 0.12, 0.90)
@@ -1838,16 +1883,30 @@ func _build_npc_dialogue_panel() -> void:
 	_btn_dlg_close.pressed.connect(close_npc_dialogue)
 	hdr.add_child(_btn_dlg_close)
 
+	_dlg_scroll = ScrollContainer.new()
+	_dlg_scroll.name = "NPCDialogueScroll"
+	_dlg_scroll.scroll_deadzone = 18
+	_dlg_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dlg_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_dlg_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(_dlg_scroll)
+
+	var body_vb := VBoxContainer.new()
+	body_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body_vb.add_theme_constant_override("separation", 7)
+	_dlg_scroll.add_child(body_vb)
+
 	_lbl_dlg_speech = Label.new()
+	_lbl_dlg_speech.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_dlg_speech.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_lbl_dlg_speech.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl_dlg_speech.add_theme_font_size_override("font_size", 14)
 	_lbl_dlg_speech.add_theme_color_override("font_color", Color(0.97, 0.98, 1.0))
-	vb.add_child(_lbl_dlg_speech)
+	body_vb.add_child(_lbl_dlg_speech)
 
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 10)
-	vb.add_child(btn_row)
+	body_vb.add_child(btn_row)
 
 	_btn_dlg_encourage = _make_btn("Thăm hỏi / Động viên (+Uy tín)", Vector2(0, 48), _style_modal_btn_hi, Color(0.94, 1.0, 0.95), "chat", Color(0.70, 1.0, 0.84))
 	_btn_dlg_encourage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1864,7 +1923,7 @@ func _build_npc_dialogue_panel() -> void:
 	_family_btn_row.name = "FamilyAffectionRow"
 	_family_btn_row.visible = false
 	_family_btn_row.add_theme_constant_override("separation", 10)
-	vb.add_child(_family_btn_row)
+	body_vb.add_child(_family_btn_row)
 
 	_btn_dlg_fam_1 = _make_btn("Ôm Phương Anh", Vector2(0, 44), _style_family_btn, Color(1.0, 0.95, 0.90), "hug", Color(1.0, 0.76, 0.64))
 	_btn_dlg_fam_1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1875,6 +1934,51 @@ func _build_npc_dialogue_panel() -> void:
 	_btn_dlg_fam_2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_dlg_fam_2.pressed.connect(_on_dlg_family_action_pressed.bind(2))
 	_family_btn_row.add_child(_btn_dlg_fam_2)
+
+	# V10.0.0 Commander Quốc Thông Wardrobe Selector (5 chips, visible ONLY for npc_id == "fam_wife"!)
+	_wife_wardrobe_box = VBoxContainer.new()
+	_wife_wardrobe_box.name = "WifeWardrobeBox"
+	_wife_wardrobe_box.visible = false
+	_wife_wardrobe_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wife_wardrobe_box.add_theme_constant_override("separation", 5)
+	body_vb.add_child(_wife_wardrobe_box)
+
+	var w_hdr := HBoxContainer.new()
+	w_hdr.add_theme_constant_override("separation", 6)
+	w_hdr.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_wife_wardrobe_box.add_child(w_hdr)
+	if UIIcons != null:
+		var w_ico := UIIcons.make_icon_rect("wardrobe", 15, Color(1.0, 0.86, 0.36))
+		w_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		w_hdr.add_child(w_ico)
+	var w_lbl := Label.new()
+	w_lbl.text = "Đổi trang phục cho vợ:"
+	w_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	w_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	w_lbl.add_theme_font_size_override("font_size", 12)
+	w_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
+	w_hdr.add_child(w_lbl)
+
+	_wife_wardrobe_flow = HFlowContainer.new()
+	_wife_wardrobe_flow.name = "WifeWardrobeFlow"
+	_wife_wardrobe_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_wife_wardrobe_flow.add_theme_constant_override("h_separation", 6)
+	_wife_wardrobe_flow.add_theme_constant_override("v_separation", 6)
+	_wife_wardrobe_box.add_child(_wife_wardrobe_flow)
+
+	_wife_wardrobe_btns.clear()
+	for chip_def: Dictionary in PHUONG_ANH_WARDROBE_CHIPS:
+		var oid := str(chip_def["id"])
+		var clbl := str(chip_def["label"])
+		var cbtn := _make_btn(clbl, Vector2(0.0, 38.0), _style_wardrobe_chip, Color(0.90, 0.96, 1.0))
+		cbtn.name = "BtnWifeOutfit_" + oid
+		cbtn.add_theme_font_size_override("font_size", 12)
+		cbtn.pressed.connect(_on_wife_wardrobe_chip_pressed.bind(oid))
+		_wife_wardrobe_flow.add_child(cbtn)
+		_wife_wardrobe_btns[oid] = cbtn
+
+	TouchScrollGuard.install(_dlg_scroll)
+	TouchScrollGuard.refresh_children(_dlg_scroll)
 
 
 func _build_pet_dog_panel() -> void:
@@ -1952,10 +2056,46 @@ func _sync_dialogue_panel_height() -> void:
 	if _dialogue_panel == null:
 		return
 	var fam_vis := (_family_btn_row != null and _family_btn_row.visible)
-	var base_h := 240.0 if fam_vis else 196.0
+	var wardrobe_vis := (_wife_wardrobe_box != null and _wife_wardrobe_box.visible)
+	var base_h := 196.0
+	if wardrobe_vis:
+		base_h = 330.0 if _last_safe_w < 600.0 else 300.0
+	elif fam_vis:
+		base_h = 240.0
 	var max_h := maxf(180.0, _last_safe_h - 14.0)
 	_dialogue_panel.offset_top = -minf(base_h, max_h)
 	_dialogue_panel.offset_bottom = -10.0
+
+
+func _on_phuong_anh_outfit_changed(_outfit_id: String) -> void:
+	_sync_wife_wardrobe_chips()
+
+
+func _sync_wife_wardrobe_chips() -> void:
+	if _wife_wardrobe_btns.is_empty():
+		return
+	var cur_id := GameState.phuong_anh_outfit_override if GameState != null else "auto"
+	for oid_v: Variant in _wife_wardrobe_btns.keys():
+		var oid := str(oid_v)
+		var btn := _wife_wardrobe_btns[oid_v] as Button
+		if btn == null or not is_instance_valid(btn):
+			continue
+		var active := (oid == cur_id)
+		var st: StyleBox = _style_wardrobe_chip_active if active else _style_wardrobe_chip
+		btn.add_theme_stylebox_override("normal", st)
+		btn.add_theme_stylebox_override("hover", st)
+		btn.add_theme_color_override("font_color", Color(1.0, 0.94, 0.60) if active else Color(0.90, 0.96, 1.0))
+
+
+func _on_wife_wardrobe_chip_pressed(outfit_id: String) -> void:
+	if GameState != null and GameState.has_method("set_phuong_anh_outfit_override"):
+		GameState.set_phuong_anh_outfit_override(outfit_id)
+	_sync_wife_wardrobe_chips()
+	var reply := str(PHUONG_ANH_WARDROBE_REPLIES.get(outfit_id, PHUONG_ANH_WARDROBE_REPLIES["auto"]))
+	if _lbl_dlg_speech != null:
+		_lbl_dlg_speech.text = "\"%s\"" % reply
+	var badge_lbl := GameState.get_phuong_anh_outfit_label(outfit_id) if (GameState != null and GameState.has_method("get_phuong_anh_outfit_label")) else outfit_id
+	_show_dlg_reward_badge(badge_lbl, "wardrobe")
 
 
 func _on_dlg_family_action_pressed(slot: int) -> void:
@@ -2061,13 +2201,17 @@ func open_npc_dialogue(data: Dictionary) -> void:
 	_show_dlg_reward_badge(init_badge, "star" if not init_badge.is_empty() else "heart")
 
 	# V8.2.0 Contextual Family Affection buttons ONLY for commander_family NPCs
+	# V10.0.0 Wardrobe Selector (5 chips) ONLY for Phương Anh (npc_id == "fam_wife")
 	var show_fam := false
+	var nid := ""
 	_fam_action_1 = ""
 	_fam_action_2 = ""
 	if _active_dialogue_npc != null and is_instance_valid(_active_dialogue_npc):
+		var raw_nid: Variant = _active_dialogue_npc.get("npc_id")
+		if raw_nid != null:
+			nid = str(raw_nid)
 		var fg := str(_active_dialogue_npc.get("faction_group"))
 		if fg == "commander_family":
-			var nid := str(_active_dialogue_npc.get("npc_id"))
 			if nid == "fam_wife":
 				show_fam = true
 				_fam_action_1 = "hug_wife"
@@ -2092,8 +2236,18 @@ func open_npc_dialogue(data: Dictionary) -> void:
 					_btn_dlg_fam_2.text = "Ôm con"
 					if UIIcons != null:
 						UIIcons.apply_button_icon(_btn_dlg_fam_2, "hug", 18, Color(1.0, 0.80, 0.64))
+	if nid.is_empty():
+		nid = str(data.get("npc_id", ""))
+	var show_wife_wardrobe := (nid == "fam_wife")
 	if _family_btn_row != null:
 		_family_btn_row.visible = show_fam
+	if _wife_wardrobe_box != null:
+		_wife_wardrobe_box.visible = show_wife_wardrobe
+		if show_wife_wardrobe:
+			_sync_wife_wardrobe_chips()
+	if _dlg_scroll != null:
+		_dlg_scroll.scroll_vertical = 0
+		TouchScrollGuard.refresh_children(_dlg_scroll)
 	_sync_dialogue_panel_height()
 
 	_dialogue_panel.visible = true
@@ -2111,6 +2265,8 @@ func close_npc_dialogue() -> void:
 	_dialogue_panel.visible = false
 	if _family_btn_row != null:
 		_family_btn_row.visible = false
+	if _wife_wardrobe_box != null:
+		_wife_wardrobe_box.visible = false
 	_fam_action_1 = ""
 	_fam_action_2 = ""
 	if _dlg_reward_badge != null:

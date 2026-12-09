@@ -6,8 +6,8 @@
     "male_adult": {
       "path": "res://assets/models/HumanoidRig.glb",
       "filename": "HumanoidRig.glb",
-      "verts": 3669,
-      "tris": 6708,
+      "verts": 3889,
+      "tris": 7140,
       "height_m": 1.7159,
       "bounds_min": [
         -0.2793,
@@ -80,8 +80,8 @@
     "female_adult": {
       "path": "res://assets/models/HumanoidFemale.glb",
       "filename": "HumanoidFemale.glb",
-      "verts": 3797,
-      "tris": 6950,
+      "verts": 3871,
+      "tris": 7166,
       "height_m": 1.6083,
       "bounds_min": [
         -0.2296,
@@ -91,7 +91,7 @@
       "bounds_max": [
         0.2296,
         1.6083,
-        0.1162
+        0.1149
       ],
       "bone_names": [
         "Hips",
@@ -127,8 +127,7 @@
         "Mat_Trousers",
         "Mat_Shin",
         "Mat_Shoes",
-        "Mat_Hair",
-        "Mat_Accent"
+        "Mat_Hair"
       ],
       "palm_r": [
         0.042,
@@ -154,8 +153,8 @@
     "phuong_anh": {
       "path": "res://assets/models/HumanoidPhuongAnh.glb",
       "filename": "HumanoidPhuongAnh.glb",
-      "verts": 3989,
-      "tris": 7386,
+      "verts": 3967,
+      "tris": 7350,
       "height_m": 1.5813,
       "bounds_min": [
         -0.2238,
@@ -228,8 +227,8 @@
     "child": {
       "path": "res://assets/models/HumanoidChild.glb",
       "filename": "HumanoidChild.glb",
-      "verts": 3361,
-      "tris": 6122,
+      "verts": 3581,
+      "tris": 6554,
       "height_m": 1.2153,
       "bounds_min": [
         -0.2018,
@@ -302,8 +301,8 @@
     "monk_elder": {
       "path": "res://assets/models/HumanoidMonk.glb",
       "filename": "HumanoidMonk.glb",
-      "verts": 3209,
-      "tris": 5916,
+      "verts": 3567,
+      "tris": 6608,
       "height_m": 1.6496,
       "bounds_min": [
         -0.2716,
@@ -313,7 +312,7 @@
       "bounds_max": [
         0.2716,
         1.6496,
-        0.2207
+        0.1753
       ],
       "bone_names": [
         "Hips",
@@ -400,231 +399,8 @@
         0.2118,
         0.104
       ],
-      "surface": "Mat_Hair_PhuongAnh"
-    },
-    "Hair_PhuongAnh_UpdoBun": {
-      "path": "res://assets/models/characters/Hair_PhuongAnh_UpdoBun.glb",
-      "filename": "Hair_PhuongAnh_UpdoBun.glb",
-      "attach_bone": "Head",
-      "local_offset": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "local_rot_deg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "verts": 856,
-      "tris": 1684,
-      "bounds_min": [
-        -0.0868,
-        0.0436,
-        -0.095
-      ],
-      "bounds_max": [
-        0.0868,
-        0.2112,
-        0.1301
-      ],
-      "surface": "Mat_Hair_Updo"
-    },
-    "Gear_AoDai_PhuongAnh": {
-      "path": "res://assets/models/characters/Gear_AoDai_PhuongAnh.glb",
-      "filename": "Gear_AoDai_PhuongAnh.glb",
-      "attach_bone": "SkirtFlow",
-      "local_offset": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "local_rot_deg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "verts": 576,
-      "tris": 1144,
-      "bounds_min": [
-        -0.1782,
-        -0.575,
-        -0.159
-      ],
-      "bounds_max": [
-        0.1782,
-        0.0457,
-        0.159
-      ],
-      "surface": "Mat_AoDai_Panels"
-    },
-    "Gear_MidiDress_PhuongAnh": {
-      "path": "res://assets/models/characters/Gear_MidiDress_PhuongAnh.glb",
-      "filename": "Gear_MidiDress_PhuongAnh.glb",
-      "attach_bone": "SkirtFlow",
-      "local_offset": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "local_rot_deg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "verts": 261,
-      "tris": 448,
-      "bounds_min": [
-        -0.2366,
-        -0.445,
-        -0.1763
-      ],
-      "bounds_max": [
-        0.2366,
-        0.044,
-        0.1763
-      ],
-      "surface": "Mat_Midi_Skirt"
-    },
-    "Gear_KitchenApron_PhuongAnh": {
-      "path": "res://assets/models/characters/Gear_KitchenApron_PhuongAnh.glb",
-      "filename": "Gear_KitchenApron_PhuongAnh.glb",
-      "attach_bone": "Chest",
-      "local_offset": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "local_rot_deg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "verts": 720,
-      "tris": 1332,
-      "bounds_min": [
-        -0.1922,
-        -0.645,
-        -0.1789
-      ],
-      "bounds_max": [
-        0.1922,
-        0.1697,
-        0.1478
-      ],
-      "surface": "Mat_Kitchen_Apron"
-    },
-    "Accessory_NonLa": {
-      "path": "res://assets/models/characters/Accessory_NonLa.glb",
-      "filename": "Accessory_NonLa.glb",
-      "attach_bone": "Head",
-      "local_offset": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "local_rot_deg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "verts": 392,
-      "tris": 700,
-      "bounds_min": [
-        -0.218,
-        -0.0348,
-        -0.218
-      ],
-      "bounds_max": [
-        0.218,
-        0.3492,
-        0.218
-      ],
-      "surface": "Mat_NonLa"
-    },
-    "Accessory_SunHat_Wide": {
-      "path": "res://assets/models/characters/Accessory_SunHat_Wide.glb",
-      "filename": "Accessory_SunHat_Wide.glb",
-      "attach_bone": "Head",
-      "local_offset": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "local_rot_deg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "verts": 519,
-      "tris": 898,
-      "bounds_min": [
-        -0.2466,
-        0.0992,
-        -0.255
-      ],
-      "bounds_max": [
-        0.2466,
-        0.2412,
-        0.267
-      ],
-      "surface": "Mat_SunHat"
-    },
-    "Accessory_StrawBag": {
-      "path": "res://assets/models/characters/Accessory_StrawBag.glb",
-      "filename": "Accessory_StrawBag.glb",
-      "attach_bone": "Chest",
-      "local_offset": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "local_rot_deg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "verts": 353,
-      "tris": 678,
-      "bounds_min": [
-        0.111,
-        -0.43,
-        -0.11
-      ],
-      "bounds_max": [
-        0.2846,
-        0.1822,
-        0.154
-      ],
-      "surface": "Mat_StrawBag"
-    },
-    "Accessory_PressCamera": {
-      "path": "res://assets/models/characters/Accessory_PressCamera.glb",
-      "filename": "Accessory_PressCamera.glb",
-      "attach_bone": "Chest",
-      "local_offset": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "local_rot_deg": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "verts": 445,
-      "tris": 712,
-      "bounds_min": [
-        -0.0916,
-        -0.07,
-        -0.28
-      ],
-      "bounds_max": [
-        0.0916,
-        0.2052,
-        0.0753
-      ],
-      "surface": "Mat_PressCamera"
+      "surface": "Mat_Hair_PhuongAnh",
+      "double_sided": false
     },
     "Hair_PhuongAnh_FlowTail": {
       "path": "res://assets/models/characters/Hair_PhuongAnh_FlowTail.glb",
@@ -652,7 +428,298 @@
         0.0488,
         0.1855
       ],
-      "surface": "Mat_Hair_FlowTail"
+      "surface": "Mat_Hair_FlowTail",
+      "double_sided": false
+    },
+    "Hair_PhuongAnh_UpdoBun": {
+      "path": "res://assets/models/characters/Hair_PhuongAnh_UpdoBun.glb",
+      "filename": "Hair_PhuongAnh_UpdoBun.glb",
+      "attach_bone": "Head",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 856,
+      "tris": 1684,
+      "bounds_min": [
+        -0.0868,
+        0.0436,
+        -0.095
+      ],
+      "bounds_max": [
+        0.0868,
+        0.2112,
+        0.1301
+      ],
+      "surface": "Mat_Hair_Updo",
+      "double_sided": false
+    },
+    "Gear_AoDai_PhuongAnh": {
+      "path": "res://assets/models/characters/Gear_AoDai_PhuongAnh.glb",
+      "filename": "Gear_AoDai_PhuongAnh.glb",
+      "attach_bone": "SkirtFlow",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 288,
+      "tris": 572,
+      "bounds_min": [
+        -0.1782,
+        -0.575,
+        -0.159
+      ],
+      "bounds_max": [
+        0.1782,
+        0.0457,
+        -0.0746
+      ],
+      "surface": "Mat_AoDai_Panels",
+      "double_sided": true
+    },
+    "Gear_AoDai_PhuongAnh_Back": {
+      "path": "res://assets/models/characters/Gear_AoDai_PhuongAnh_Back.glb",
+      "filename": "Gear_AoDai_PhuongAnh_Back.glb",
+      "attach_bone": "Hips",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 288,
+      "tris": 572,
+      "bounds_min": [
+        -0.1782,
+        -0.53,
+        0.0746
+      ],
+      "bounds_max": [
+        0.1782,
+        0.0907,
+        0.159
+      ],
+      "surface": "Mat_AoDai_Back",
+      "double_sided": true
+    },
+    "Gear_MidiDress_PhuongAnh": {
+      "path": "res://assets/models/characters/Gear_MidiDress_PhuongAnh.glb",
+      "filename": "Gear_MidiDress_PhuongAnh.glb",
+      "attach_bone": "SkirtFlow",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 261,
+      "tris": 448,
+      "bounds_min": [
+        -0.2366,
+        -0.445,
+        -0.1763
+      ],
+      "bounds_max": [
+        0.2366,
+        0.044,
+        0.1763
+      ],
+      "surface": "Mat_Midi_Skirt",
+      "double_sided": true
+    },
+    "Gear_KitchenApron_PhuongAnh": {
+      "path": "res://assets/models/characters/Gear_KitchenApron_PhuongAnh.glb",
+      "filename": "Gear_KitchenApron_PhuongAnh.glb",
+      "attach_bone": "Chest",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 720,
+      "tris": 1332,
+      "bounds_min": [
+        -0.1922,
+        -0.645,
+        -0.1789
+      ],
+      "bounds_max": [
+        0.1922,
+        0.1697,
+        0.1478
+      ],
+      "surface": "Mat_Kitchen_Apron",
+      "double_sided": false
+    },
+    "Accessory_PearlNecklace": {
+      "path": "res://assets/models/characters/Accessory_PearlNecklace.glb",
+      "filename": "Accessory_PearlNecklace.glb",
+      "attach_bone": "Chest",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 458,
+      "tris": 888,
+      "bounds_min": [
+        -0.0577,
+        0.1345,
+        -0.0907
+      ],
+      "bounds_max": [
+        0.0577,
+        0.186,
+        0.054
+      ],
+      "surface": "Mat_PearlNecklace",
+      "double_sided": false
+    },
+    "Accessory_NonLa": {
+      "path": "res://assets/models/characters/Accessory_NonLa.glb",
+      "filename": "Accessory_NonLa.glb",
+      "attach_bone": "Head",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 392,
+      "tris": 700,
+      "bounds_min": [
+        -0.218,
+        -0.0348,
+        -0.218
+      ],
+      "bounds_max": [
+        0.218,
+        0.3372,
+        0.218
+      ],
+      "surface": "Mat_NonLa",
+      "double_sided": false
+    },
+    "Accessory_SunHat_Wide": {
+      "path": "res://assets/models/characters/Accessory_SunHat_Wide.glb",
+      "filename": "Accessory_SunHat_Wide.glb",
+      "attach_bone": "Head",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 519,
+      "tris": 898,
+      "bounds_min": [
+        -0.2466,
+        0.0992,
+        -0.255
+      ],
+      "bounds_max": [
+        0.2466,
+        0.2412,
+        0.267
+      ],
+      "surface": "Mat_SunHat",
+      "double_sided": true
+    },
+    "Accessory_StrawBag": {
+      "path": "res://assets/models/characters/Accessory_StrawBag.glb",
+      "filename": "Accessory_StrawBag.glb",
+      "attach_bone": "Chest",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 353,
+      "tris": 678,
+      "bounds_min": [
+        0.111,
+        -0.43,
+        -0.11
+      ],
+      "bounds_max": [
+        0.2846,
+        0.1822,
+        0.154
+      ],
+      "surface": "Mat_StrawBag",
+      "double_sided": false
+    },
+    "Accessory_PressCamera": {
+      "path": "res://assets/models/characters/Accessory_PressCamera.glb",
+      "filename": "Accessory_PressCamera.glb",
+      "attach_bone": "Chest",
+      "local_offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "local_rot_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "verts": 445,
+      "tris": 712,
+      "bounds_min": [
+        -0.0916,
+        -0.07,
+        -0.28
+      ],
+      "bounds_max": [
+        0.0916,
+        0.2052,
+        0.0753
+      ],
+      "surface": "Mat_PressCamera",
+      "double_sided": false
     }
   }
 }
