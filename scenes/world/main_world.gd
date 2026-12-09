@@ -207,6 +207,34 @@ var _obs_orbit_idle_t: float = 0.0
 var _obs_touches: Dictionary = {}
 var _obs_pinch_prev_dist: float = 0.0
 var _obs_mouse_dragging: bool = false
+var _maritime_sar_mgr: Node3D = null
+var _hospital_ambulance: Node3D = null
+var _sar_cam_active: bool = false
+var _sar_obs_cam: Camera3D = null
+var _sar_entered_from_interior: bool = false
+var _sar_saved_vehicle: Node = null
+var _sar_saved_prev_cam: Camera3D = null
+var _sar_saved_csb_walk: bool = false
+var _sar_saved_hq179_walk: bool = false
+var _sar_saved_chauffeur: bool = false
+var _sar_hud_layer: CanvasLayer = null
+var _sar_safe_root: Control = null
+var _sar_top_bar: HBoxContainer = null
+var _sar_ico: TextureRect = null
+var _sar_lbl_title: Label = null
+var _sar_lbl_stage: Label = null
+var _sar_btn_exit: Button = null
+var _sar_orbit_yaw: float = 0.55
+var _sar_orbit_pitch: float = -0.28
+var _sar_orbit_dist: float = 18.0
+var _sar_pivot_smooth: Vector3 = Vector3.ZERO
+var _sar_cam_initialized: bool = false
+var _sar_last_target_kind: String = ""
+var _sar_ui_accum: float = 0.0
+var _sar_idle_close_t: float = 0.0
+var _sar_touches: Dictionary = {}
+var _sar_pinch_prev_dist: float = 0.0
+var _sar_mouse_dragging: bool = false
 var _commander_drone: CommanderDrone = null
 var _drone_carrier_vehicle: Node = null
 var _drone_csb_was_walking: bool = false
@@ -379,6 +407,7 @@ func _ready() -> void:
 		_hq179.call("setup_seamless_refs", _missile_sim, _hud, _ocean_mesh)
 	_setup_airspace_c4isr_network()
 	_setup_fleet_command_and_exercise()
+	_setup_maritime_sar_and_ambulance()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
 		_atc_console_spot["pos"] = _island.get_atc_console_world_pos()
 	_register_interior_context()
@@ -450,6 +479,7 @@ func _exit_tree() -> void:
 			_exercise_director.set_exercise_camera_active(false)
 	_exercise_cam_active = false
 	_exit_aircraft_observer_mode(true)
+	_exit_sar_observer_mode(true)
 	if GameState != null:
 		GameState.aircraft_observer_open = false
 		GameState.cinematic_playing = false
@@ -459,6 +489,8 @@ func _exit_tree() -> void:
 			vp.size_changed.disconnect(_apply_observer_hud_safe_area)
 		if vp.size_changed.is_connected(_apply_exercise_cam_hud_safe_area):
 			vp.size_changed.disconnect(_apply_exercise_cam_hud_safe_area)
+		if vp.size_changed.is_connected(_apply_sar_hud_safe_area):
+			vp.size_changed.disconnect(_apply_sar_hud_safe_area)
 	if _tablet != null and is_instance_valid(_tablet):
 		if _tablet.has_signal("aircraft_observer_requested") and _tablet.aircraft_observer_requested.is_connected(_enter_aircraft_observer_mode):
 			_tablet.aircraft_observer_requested.disconnect(_enter_aircraft_observer_mode)
@@ -472,6 +504,18 @@ func _exit_tree() -> void:
 			_tablet.disconnect("sail_to_gps_requested", _on_tablet_sail_to_gps_requested)
 		if _tablet.has_signal("ship_action_requested") and _tablet.is_connected("ship_action_requested", _on_tablet_ship_action_requested):
 			_tablet.disconnect("ship_action_requested", _on_tablet_ship_action_requested)
+		if _tablet.has_signal("sar_camera_requested") and _tablet.is_connected("sar_camera_requested", _enter_sar_observer_mode):
+			_tablet.disconnect("sar_camera_requested", _enter_sar_observer_mode)
+		if _tablet.has_signal("sar_self_pilot_requested") and _tablet.is_connected("sar_self_pilot_requested", _on_tablet_sar_self_pilot_requested):
+			_tablet.disconnect("sar_self_pilot_requested", _on_tablet_sar_self_pilot_requested)
+	if _maritime_sar_mgr != null and is_instance_valid(_maritime_sar_mgr):
+		if _maritime_sar_mgr.has_signal("sar_announced") and _maritime_sar_mgr.is_connected("sar_announced", _on_sar_announced):
+			_maritime_sar_mgr.disconnect("sar_announced", _on_sar_announced)
+		if _maritime_sar_mgr.has_signal("sar_mission_completed") and _maritime_sar_mgr.is_connected("sar_mission_completed", _on_sar_mission_completed):
+			_maritime_sar_mgr.disconnect("sar_mission_completed", _on_sar_mission_completed)
+	if _hospital_ambulance != null and is_instance_valid(_hospital_ambulance):
+		if _hospital_ambulance.has_signal("ambulance_status_changed") and _hospital_ambulance.is_connected("ambulance_status_changed", _on_ambulance_status_changed):
+			_hospital_ambulance.disconnect("ambulance_status_changed", _on_ambulance_status_changed)
 	_active_vessel_info_cache.clear()
 	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
 		if _fleet_cmd_mgr.fleet_announcement.is_connected(_on_fleet_command_announced):
@@ -519,6 +563,19 @@ func _exit_tree() -> void:
 	_c295_aewc = null
 	_su30_squadron = null
 	_patrol_mgr = null
+	_maritime_sar_mgr = null
+	_hospital_ambulance = null
+	_sar_obs_cam = null
+	_sar_hud_layer = null
+	_sar_safe_root = null
+	_sar_top_bar = null
+	_sar_ico = null
+	_sar_lbl_title = null
+	_sar_lbl_stage = null
+	_sar_btn_exit = null
+	_sar_saved_vehicle = null
+	_sar_saved_prev_cam = null
+	_sar_touches.clear()
 	_c4isr_network = null
 	_fleet_cmd_mgr = null
 	_exercise_director = null
@@ -813,6 +870,10 @@ func _register_interior_context() -> void:
 		exterior_nodes.append(_kamaz_truck)
 	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
 		exterior_nodes.append(_logistics_beacon_root)
+	if _maritime_sar_mgr != null and is_instance_valid(_maritime_sar_mgr):
+		exterior_nodes.append(_maritime_sar_mgr)
+	if _hospital_ambulance != null and is_instance_valid(_hospital_ambulance):
+		exterior_nodes.append(_hospital_ambulance)
 	InteriorManager.register_world_context(
 		self,
 		_player,
@@ -1013,6 +1074,7 @@ func _open_oil_scada_overlay(source_label: String = "TRUNG TÂM SCADA") -> void:
 		or not _active_aerial_mode.is_empty()
 		or _aircraft_observer_active
 		or _exercise_cam_active
+		or _sar_cam_active
 		or _defense_live_cam_active
 		or _is_hq179_cic_live_cam_active()
 		or _is_hq_cctv_open()
@@ -1738,6 +1800,8 @@ func start_cinematic_intro(source: String = "title") -> bool:
 	_stop_any_active_minigame()
 	if _aircraft_observer_active:
 		_exit_aircraft_observer_mode(true)
+	if _sar_cam_active:
+		_exit_sar_observer_mode(true)
 	if _ocean_mesh != null and is_instance_valid(_ocean_mesh) and _ocean_mesh.has_method("set_hull_cutout"):
 		_ocean_mesh.call("set_hull_cutout", false)
 	_update_storm_spindrift(0.0)
@@ -2527,6 +2591,13 @@ func _cache_interactables() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _sar_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
+		if event is InputEventKey:
+			var ke_sar := event as InputEventKey
+			if ke_sar.pressed and not ke_sar.echo and ke_sar.keycode == KEY_ESCAPE:
+				_exit_sar_observer_mode()
+				get_viewport().set_input_as_handled()
+				return
 	if _exercise_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
 		if event is InputEventKey:
 			var ke_ex := event as InputEventKey
@@ -2550,6 +2621,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _sar_cam_active:
+		_handle_sar_observer_unhandled_input(event)
+		return
 	if not _aircraft_observer_active or _observer_cam_mode != "orbit":
 		return
 	if GameState.title_screen_open or GameState.tablet_open or GameState.modal_open or GameState.photo_mode_open:
@@ -2636,6 +2710,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if _sar_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_ESCAPE:
+				_exit_sar_observer_mode()
+				get_viewport().set_input_as_handled()
+		return
 	if _exercise_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_ESCAPE:
@@ -2758,6 +2838,8 @@ func _process(delta: float) -> void:
 
 	if _aircraft_observer_active:
 		_tick_aircraft_observer(delta)
+	if _sar_cam_active:
+		_tick_sar_observer(delta)
 
 	if _logistics_beacon_active and _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root) and _logistics_beacon_root.visible:
 		_logistics_beacon_pulse_t = fmod(_logistics_beacon_pulse_t + delta, TAU * 10.0)
@@ -2769,7 +2851,7 @@ func _process(delta: float) -> void:
 
 	if _hud != null and is_instance_valid(_hud):
 		var sprinting_now: bool = false
-		if not GameState.cinematic_playing and not GameState.title_screen_open and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
+		if not GameState.cinematic_playing and not GameState.title_screen_open and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not _sar_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
 			if _active_vehicle == null:
 				if _player != null and is_instance_valid(_player):
 					sprinting_now = _player.is_sprinting()
@@ -2781,7 +2863,7 @@ func _process(delta: float) -> void:
 				sprinting_now = _csb8005.is_sprinting()
 		_hud.set_sprint_visual_active(sprinting_now)
 
-	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
+	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not _sar_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
@@ -3113,6 +3195,10 @@ func _connect_ui_and_player() -> void:
 		_tablet.connect("sail_to_gps_requested", _on_tablet_sail_to_gps_requested)
 	if _tablet.has_signal("ship_action_requested") and not _tablet.is_connected("ship_action_requested", _on_tablet_ship_action_requested):
 		_tablet.connect("ship_action_requested", _on_tablet_ship_action_requested)
+	if _tablet.has_signal("sar_camera_requested") and not _tablet.is_connected("sar_camera_requested", _enter_sar_observer_mode):
+		_tablet.connect("sar_camera_requested", _enter_sar_observer_mode)
+	if _tablet.has_signal("sar_self_pilot_requested") and not _tablet.is_connected("sar_self_pilot_requested", _on_tablet_sar_self_pilot_requested):
+		_tablet.connect("sar_self_pilot_requested", _on_tablet_sar_self_pilot_requested)
 
 
 func _connect_world_announcements() -> void:
@@ -3350,6 +3436,8 @@ func _open_tablet_tab(tab_idx: int) -> void:
 	_stop_any_active_minigame()
 	if _aircraft_observer_active:
 		_exit_aircraft_observer_mode(true)
+	if _sar_cam_active:
+		_exit_sar_observer_mode(true)
 	if _exercise_cam_active and _exercise_director != null and is_instance_valid(_exercise_director):
 		_exercise_director.set_exercise_camera_active(false)
 	_close_hq179_cic_live_cam_if_active()
@@ -3408,6 +3496,7 @@ func _on_tablet_closed() -> void:
 		or not _active_aerial_mode.is_empty()
 		or _aircraft_observer_active
 		or _exercise_cam_active
+		or _sar_cam_active
 		or _defense_live_cam_active
 	)
 	if not blocked_by_mode and _active_vehicle != null and is_instance_valid(_active_vehicle):
@@ -3446,7 +3535,7 @@ func _set_tablet_background_cull(active: bool) -> void:
 
 
 func _sync_far_island_detail_culling() -> void:
-	if _aircraft_observer_active or _exercise_cam_active:
+	if _aircraft_observer_active or _exercise_cam_active or _sar_cam_active:
 		if _far_island_culled:
 			_far_island_culled = false
 			_apply_detail_cull_state()
@@ -4912,6 +5001,7 @@ func _command_direct_board_ship(ship_id: String) -> void:
 	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
 		_exercise_director.set_exercise_camera_active(false)
 	_exit_aircraft_observer_mode(true)
+	_exit_sar_observer_mode(true)
 	_stop_any_active_minigame()
 	_close_binoculars_if_open()
 	_close_oil_scada_if_open()
@@ -7031,6 +7121,8 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 		_setup_aircraft_observer_mode()
 	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
 		_exercise_director.set_exercise_camera_active(false)
+	if _sar_cam_active:
+		_exit_sar_observer_mode(true)
 	if not _active_aerial_mode.is_empty():
 		exit_active_aerial_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
@@ -7406,7 +7498,7 @@ func _refresh_aircraft_observer_hud() -> void:
 # ==============================================================================
 func _sync_observer_input_block_flag() -> void:
 	if GameState != null:
-		GameState.aircraft_observer_open = _aircraft_observer_active or _exercise_cam_active
+		GameState.aircraft_observer_open = _aircraft_observer_active or _exercise_cam_active or _sar_cam_active
 
 
 func _setup_exercise_cam_hud() -> void:
@@ -7605,6 +7697,8 @@ func _on_tablet_exercise_camera_toggle_requested() -> void:
 		_setup_exercise_cam_hud()
 	if _aircraft_observer_active:
 		_exit_aircraft_observer_mode(true)
+	if _sar_cam_active:
+		_exit_sar_observer_mode(true)
 	if not _active_aerial_mode.is_empty():
 		exit_active_aerial_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
@@ -8121,6 +8215,7 @@ func _on_outfit_modal_requested() -> void:
 		or not _active_aerial_mode.is_empty()
 		or _aircraft_observer_active
 		or _exercise_cam_active
+		or _sar_cam_active
 		or _defense_live_cam_active
 		or _is_hq179_cic_live_cam_active()
 		or _is_oil_scada_open()
@@ -8626,6 +8721,7 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 	if reset_world_objects:
 		_stop_exercise_silently(true)
 	_exit_aircraft_observer_mode(true)
+	_exit_sar_observer_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
 			_defense_hud.close_hud()
@@ -8648,6 +8744,8 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 			_su30_squadron.call("reset_for_new_game")
 		if _patrol_mgr != null and is_instance_valid(_patrol_mgr) and _patrol_mgr.has_method("reset_for_new_game"):
 			_patrol_mgr.call("reset_for_new_game")
+		if _maritime_sar_mgr != null and is_instance_valid(_maritime_sar_mgr) and _maritime_sar_mgr.has_method("reset_for_new_game"):
+			_maritime_sar_mgr.call("reset_for_new_game")
 		if _airfield_uav != null and is_instance_valid(_airfield_uav):
 			_airfield_uav.sync_uav01_state_immediate()
 		if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
@@ -9590,5 +9688,720 @@ func _on_binoculars_closed() -> void:
 
 func _on_binoculars_photo_requested() -> void:
 	_on_photo_capture_requested()
+
+
+# ==============================================================================
+# V11.0.0 WAVE 2 — MARITIME SAR 24/7, HOSPITAL AMBULANCE 115 & 360 SAR CAMERA
+# ==============================================================================
+func _setup_maritime_sar_and_ambulance() -> void:
+	if ResourceLoader.exists("res://scenes/vehicles/hospital_ambulance.gd"):
+		var amb_scr := load("res://scenes/vehicles/hospital_ambulance.gd") as Script
+		if amb_scr != null and amb_scr.can_instantiate():
+			var amb_inst: Variant = amb_scr.new()
+			if amb_inst is Node3D:
+				_hospital_ambulance = amb_inst as Node3D
+				_hospital_ambulance.name = "HospitalAmbulance"
+				add_child(_hospital_ambulance)
+				if _hospital_ambulance.has_signal("ambulance_status_changed") and not _hospital_ambulance.is_connected("ambulance_status_changed", _on_ambulance_status_changed):
+					_hospital_ambulance.connect("ambulance_status_changed", _on_ambulance_status_changed)
+
+	if ResourceLoader.exists("res://scenes/systems/maritime_sar_manager.gd"):
+		var sar_scr := load("res://scenes/systems/maritime_sar_manager.gd") as Script
+		if sar_scr != null and sar_scr.can_instantiate():
+			var sar_inst: Variant = sar_scr.new()
+			if sar_inst is Node3D:
+				_maritime_sar_mgr = sar_inst as Node3D
+				_maritime_sar_mgr.name = "MaritimeSarManager"
+				add_child(_maritime_sar_mgr)
+				if _maritime_sar_mgr.has_method("setup_world_refs"):
+					_maritime_sar_mgr.call(
+						"setup_world_refs",
+						_helicopter,
+						_dk1_resupply_heli,
+						_csb8002,
+						_csb8005,
+						_csb_rhib_cano,
+						_csb8005_rhib,
+						_hospital_ambulance
+					)
+				if _maritime_sar_mgr.has_signal("sar_announced") and not _maritime_sar_mgr.is_connected("sar_announced", _on_sar_announced):
+					_maritime_sar_mgr.connect("sar_announced", _on_sar_announced)
+				if _maritime_sar_mgr.has_signal("sar_mission_completed") and not _maritime_sar_mgr.is_connected("sar_mission_completed", _on_sar_mission_completed):
+					_maritime_sar_mgr.connect("sar_mission_completed", _on_sar_mission_completed)
+
+
+func get_maritime_sar_manager() -> Node3D:
+	return _maritime_sar_mgr
+
+
+func get_hospital_ambulance() -> Node3D:
+	return _hospital_ambulance
+
+
+func _on_sar_announced(msg: String) -> void:
+	if GameState.cinematic_playing or msg.is_empty():
+		return
+	if _hud != null and is_instance_valid(_hud):
+		_hud.show_toast(msg, 5.4, "sos")
+
+
+func _on_sar_mission_completed(_result: Dictionary) -> void:
+	if _sar_cam_active:
+		_sar_idle_close_t = 2.6
+
+
+func _on_ambulance_status_changed(_state_name: String, message: String) -> void:
+	if GameState.cinematic_playing or message.is_empty():
+		return
+	if _sar_cam_active:
+		_refresh_sar_observer_hud()
+
+
+func _on_tablet_sar_self_pilot_requested(target_pos: Vector3, label: String) -> void:
+	if GameState != null and GameState.has_method("set_gps_pin"):
+		GameState.set_gps_pin(label, target_pos, "sos")
+	if _active_vehicle == _helicopter or _active_vehicle == _csb8002 or _active_vehicle == _csb8005 or _active_vehicle == _csb_rhib_cano or _active_vehicle == _csb8005_rhib:
+		if _hud != null:
+			_hud.show_toast("[CỨU HỘ SAR] Đã ghim tọa độ SOS! Thủ trưởng lái thẳng ra hiện trường pháo khói cam để cứu ngư dân.", 5.0, "sos")
+		return
+
+	# Prefer boarding parked EC-225 for immediate manual SAR hoist; fallback to CSB 8002 / CSB 8005
+	var ec_busy := (_helicopter == null or not is_instance_valid(_helicopter))
+	if not ec_busy:
+		var ec_sar_busy := _helicopter.has_method("is_busy_with_sar") and bool(_helicopter.call("is_busy_with_sar"))
+		var ec_fm: Variant = _helicopter.get("_flight_mode")
+		ec_busy = ec_sar_busy or (ec_fm != null and int(ec_fm) != 0)
+
+	if not ec_busy:
+		if _defense_hud != null and is_instance_valid(_defense_hud):
+			if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
+				_defense_hud.close_hud()
+		if _defense_live_cam_active:
+			_on_defense_live_cam_exited()
+		if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
+			_exercise_director.set_exercise_camera_active(false)
+		_exit_aircraft_observer_mode(true)
+		_exit_sar_observer_mode(true)
+		_stop_any_active_minigame()
+		_close_binoculars_if_open()
+		_close_oil_scada_if_open()
+		exit_active_aerial_mode(true)
+		if _sit_chill != null and _sit_chill.is_sitting():
+			_sit_chill.stand_up(true)
+		_close_hq179_cic_live_cam_if_active()
+		if InteriorManager.is_inside_interior:
+			InteriorManager.suppress_next_exit_autosave = true
+			await InteriorManager.exit_to_island(true)
+			InteriorManager.suppress_next_exit_autosave = false
+		if _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle != _helicopter:
+			_exit_active_vehicle(true)
+		_enter_vehicle(_helicopter)
+		if _hud != null:
+			_hud.show_toast("[CỨU HỘ SAR] Thủ trưởng đã lên buồng lái EC-225! Bay tới cột khói cam, treo 10-28m (< 25 km/h) rồi bấm [H] thả cáp cứu hộ.", 5.8, "helicopter")
+		return
+
+	if _csb8002 != null and is_instance_valid(_csb8002) and not (_csb8002.has_method("is_busy_with_sar") and bool(_csb8002.call("is_busy_with_sar"))):
+		_command_direct_board_ship("csb8002")
+		return
+	if _csb8005 != null and is_instance_valid(_csb8005) and not (_csb8005.has_method("is_busy_with_sar") and bool(_csb8005.call("is_busy_with_sar"))):
+		_command_direct_board_ship("csb8005")
+		return
+	if _hud != null:
+		_hud.show_toast("[CỨU HỘ SAR] Đã ghim tọa độ SOS trên GPS! Thủ trưởng có thể ra Sân bay hoặc Cầu cảng 3 để trực tiếp lái đi cứu.", 5.0, "gps")
+
+
+func _setup_sar_observer_mode() -> void:
+	if _sar_obs_cam == null:
+		_sar_obs_cam = Camera3D.new()
+		_sar_obs_cam.name = "SarObserverCamera"
+		_sar_obs_cam.fov = 60.0
+		_sar_obs_cam.near = 0.25
+		_sar_obs_cam.far = 11000.0
+		_sar_obs_cam.current = false
+		add_child(_sar_obs_cam)
+
+	if _sar_hud_layer != null:
+		return
+
+	_sar_hud_layer = CanvasLayer.new()
+	_sar_hud_layer.name = "SarObserverHUD"
+	_sar_hud_layer.layer = 38
+	_sar_hud_layer.visible = false
+	add_child(_sar_hud_layer)
+
+	_sar_safe_root = Control.new()
+	_sar_safe_root.name = "SarObserverSafeRoot"
+	_sar_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sar_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sar_hud_layer.add_child(_sar_safe_root)
+
+	_sar_top_bar = HBoxContainer.new()
+	_sar_top_bar.name = "SarObserverTopBar"
+	_sar_top_bar.anchor_left = 0.0
+	_sar_top_bar.anchor_top = 0.0
+	_sar_top_bar.anchor_right = 1.0
+	_sar_top_bar.anchor_bottom = 0.0
+	_sar_top_bar.offset_left = 0.0
+	_sar_top_bar.offset_top = 0.0
+	_sar_top_bar.offset_right = 0.0
+	_sar_top_bar.offset_bottom = 60.0
+	_sar_top_bar.add_theme_constant_override("separation", 8)
+	_sar_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sar_safe_root.add_child(_sar_top_bar)
+
+	var pill_st := StyleBoxFlat.new()
+	pill_st.bg_color = Color(0.05, 0.09, 0.16, 0.88)
+	pill_st.border_color = Color(1.0, 0.46, 0.24, 0.86)
+	pill_st.set_border_width_all(1)
+	pill_st.set_corner_radius_all(10)
+	pill_st.content_margin_left = 12
+	pill_st.content_margin_right = 12
+	pill_st.content_margin_top = 6
+	pill_st.content_margin_bottom = 6
+
+	var info_pill := PanelContainer.new()
+	info_pill.name = "SarObserverInfoPill"
+	info_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_pill.add_theme_stylebox_override("panel", pill_st)
+	info_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sar_top_bar.add_child(info_pill)
+
+	var pill_vb := VBoxContainer.new()
+	pill_vb.add_theme_constant_override("separation", 2)
+	pill_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_pill.add_child(pill_vb)
+
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 8)
+	row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(row1)
+
+	_sar_ico = UIIcons.make_icon_rect("sos", 18, Color(1.0, 0.46, 0.24))
+	_sar_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row1.add_child(_sar_ico)
+
+	_sar_lbl_title = Label.new()
+	_sar_lbl_title.name = "LblSarCamTitle"
+	_sar_lbl_title.text = "CAMERA 360° THEO DÕI CỨU HỘ SAR"
+	_sar_lbl_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sar_lbl_title.clip_text = true
+	_sar_lbl_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_sar_lbl_title.add_theme_font_size_override("font_size", 13)
+	_sar_lbl_title.add_theme_color_override("font_color", Color(1.0, 0.90, 0.46))
+	_sar_lbl_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(_sar_lbl_title)
+
+	_sar_lbl_stage = Label.new()
+	_sar_lbl_stage.name = "LblSarCamStage"
+	_sar_lbl_stage.text = "Kéo xoay 360° · Cuộn/2 ngón thu phóng · [ESC] thoát về Thủ Trưởng"
+	_sar_lbl_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sar_lbl_stage.clip_text = true
+	_sar_lbl_stage.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_sar_lbl_stage.add_theme_font_size_override("font_size", 12)
+	_sar_lbl_stage.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
+	_sar_lbl_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(_sar_lbl_stage)
+
+	var exit_st := StyleBoxFlat.new()
+	exit_st.bg_color = Color(0.36, 0.08, 0.09, 0.94)
+	exit_st.border_color = Color(1.0, 0.46, 0.36, 0.92)
+	exit_st.set_border_width_all(1)
+	exit_st.set_corner_radius_all(10)
+	exit_st.content_margin_left = 10
+	exit_st.content_margin_right = 10
+
+	var exit_pressed := StyleBoxFlat.new()
+	exit_pressed.bg_color = Color(0.52, 0.14, 0.14, 0.98)
+	exit_pressed.border_color = Color(1.0, 0.88, 0.40, 0.98)
+	exit_pressed.set_border_width_all(2)
+	exit_pressed.set_corner_radius_all(10)
+	exit_pressed.content_margin_left = 10
+	exit_pressed.content_margin_right = 10
+
+	_sar_btn_exit = Button.new()
+	_sar_btn_exit.name = "BtnSarCamExit"
+	_sar_btn_exit.focus_mode = Control.FOCUS_NONE
+	_sar_btn_exit.text = "Thoát Camera [ESC]"
+	_sar_btn_exit.custom_minimum_size = Vector2(174, 48)
+	_sar_btn_exit.clip_text = true
+	_sar_btn_exit.add_theme_font_size_override("font_size", 13)
+	_sar_btn_exit.add_theme_color_override("font_color", Color(1.0, 0.95, 0.92))
+	_sar_btn_exit.add_theme_stylebox_override("normal", exit_st)
+	_sar_btn_exit.add_theme_stylebox_override("hover", exit_st)
+	_sar_btn_exit.add_theme_stylebox_override("pressed", exit_pressed)
+	UIIcons.apply_button_icon(_sar_btn_exit, "exit", 16, Color(1.0, 0.78, 0.72))
+	_sar_btn_exit.pressed.connect(_exit_sar_observer_mode)
+	_sar_top_bar.add_child(_sar_btn_exit)
+
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_apply_sar_hud_safe_area):
+		vp.size_changed.connect(_apply_sar_hud_safe_area)
+	_apply_sar_hud_safe_area()
+
+
+func _apply_sar_hud_safe_area() -> void:
+	var vp := get_viewport()
+	if vp == null or _sar_safe_root == null:
+		return
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	TacticalHUDWidgets.apply_ios_safe_area(_sar_safe_root, vp, 12.0)
+	var safe_w := maxf(320.0, vp_size.x - _sar_safe_root.offset_left + _sar_safe_root.offset_right)
+	var ultra := safe_w < 680.0
+	var narrow := safe_w < 880.0
+	var fs := 11 if ultra else (12 if narrow else 13)
+	if _sar_btn_exit != null:
+		_sar_btn_exit.custom_minimum_size = Vector2(104.0 if ultra else (142.0 if narrow else 174.0), 48.0)
+		_sar_btn_exit.add_theme_font_size_override("font_size", fs)
+		_sar_btn_exit.text = "Thoát" if ultra else ("Thoát Camera" if narrow else "Thoát Camera [ESC]")
+	if _sar_lbl_title != null:
+		_sar_lbl_title.add_theme_font_size_override("font_size", 12 if ultra else 13)
+	if _sar_lbl_stage != null:
+		_sar_lbl_stage.add_theme_font_size_override("font_size", 11 if ultra else 12)
+
+
+func _enter_sar_observer_mode() -> bool:
+	if _maritime_sar_mgr == null or not is_instance_valid(_maritime_sar_mgr) or not _maritime_sar_mgr.has_method("get_active_sar_camera_pose"):
+		if _hud != null:
+			_hud.show_toast("[CỨU HỘ SAR] Hệ thống cứu hộ biển chưa sẵn sàng.", 3.5, "warning")
+		return false
+	var pose_v: Variant = _maritime_sar_mgr.call("get_active_sar_camera_pose")
+	if not (pose_v is Dictionary) or not bool((pose_v as Dictionary).get("active", false)):
+		if _hud != null:
+			_hud.show_toast("[CỨU HỘ SAR] Hiện chưa có ca cứu hộ biển đang mở để theo dõi.", 3.6, "sos")
+		return false
+	if (
+		GameState.title_screen_open
+		or GameState.cinematic_playing
+		or InteriorManager.is_transitioning
+		or is_any_minigame_active()
+		or _is_hq_cctv_open()
+		or _is_family_scene_playing()
+	):
+		return false
+
+	if _sar_obs_cam == null or _sar_hud_layer == null:
+		_setup_sar_observer_mode()
+
+	if _sar_cam_active:
+		_refresh_sar_observer_hud()
+		return true
+
+	if _aircraft_observer_active:
+		_exit_aircraft_observer_mode(true)
+	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
+		_exercise_director.set_exercise_camera_active(false)
+	if not _active_aerial_mode.is_empty():
+		exit_active_aerial_mode(true)
+	if _defense_hud != null and is_instance_valid(_defense_hud):
+		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
+			_defense_hud.close_hud()
+	if _defense_live_cam_active:
+		_on_defense_live_cam_exited()
+	if _tablet != null and _tablet.is_tablet_open():
+		_tablet.close_tablet()
+	_close_hq179_cic_live_cam_if_active()
+	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	if _hud != null:
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+
+	_touch_move_cache = Vector2.ZERO
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	GameState.release_mouse_capture()
+
+	var pose := pose_v as Dictionary
+	_sar_pivot_smooth = pose.get("look_at", Vector3.ZERO) as Vector3
+	_sar_orbit_yaw = 0.55
+	_sar_orbit_pitch = -0.28
+	_sar_orbit_dist = clampf(float(pose.get("default_dist", 18.0)), 10.0, 65.0)
+	_sar_last_target_kind = str(pose.get("target_kind", ""))
+	_sar_cam_initialized = false
+	_sar_ui_accum = 0.0
+	_sar_idle_close_t = 0.0
+	_sar_touches.clear()
+	_sar_pinch_prev_dist = 0.0
+	_sar_mouse_dragging = false
+
+	_sar_entered_from_interior = InteriorManager.is_inside_interior
+	_sar_saved_vehicle = _active_vehicle
+	_sar_saved_prev_cam = get_viewport().get_camera_3d()
+	_sar_saved_csb_walk = (
+		(_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+		or (_active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.is_walking_onboard())
+	)
+	_sar_saved_hq179_walk = (_active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking())
+	_sar_saved_chauffeur = _is_active_vehicle_in_chauffeur_mode()
+
+	if _sar_entered_from_interior:
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = true
+			_player.set_player_active(false)
+		InteriorManager.set_external_uav_pilot_view(true)
+	elif _sar_saved_vehicle != null and is_instance_valid(_sar_saved_vehicle):
+		if _vehicle_hud != null:
+			_vehicle_hud.visible = false
+		if _sub_hud != null:
+			_sub_hud.visible = false
+		if _csb8002_hud != null:
+			_csb8002_hud.visible = false
+		if _hq179_hud != null:
+			_hq179_hud.visible = false
+		if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_deck_walk_prompt_layer"):
+			var hq_pl: CanvasLayer = _hq179.call("get_deck_walk_prompt_layer") as CanvasLayer
+			if hq_pl != null and is_instance_valid(hq_pl):
+				hq_pl.visible = false
+	else:
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = true
+			_player.set_player_active(false)
+			_player.visible = true
+			if _player._avatar_root != null:
+				_player._avatar_root.visible = true
+				_player._avatar_root.rotation = Vector3.ZERO
+
+	_sar_cam_active = true
+	_sync_observer_input_block_flag()
+	var was_far_culled := _far_island_culled
+	_far_island_culled = false
+	_tablet_3d_culled = false
+	if was_far_culled:
+		_restore_all_far_culled_details()
+	_apply_detail_cull_state()
+
+	_apply_sar_orbit_camera_pose(pose)
+	_sar_obs_cam.current = true
+	_sar_obs_cam.make_current()
+
+	if _hud != null:
+		_hud.set_hud_mode("uav")
+	if _sar_hud_layer != null:
+		_sar_hud_layer.visible = true
+	_apply_sar_hud_safe_area()
+	_refresh_sar_observer_hud()
+	_sync_atmosphere(true)
+	_update_rain_particles()
+	_update_storm_spindrift(0.0)
+
+	if _hud != null:
+		_hud.show_toast("[CAMERA 360° SAR] Kéo xoay 360°, cuộn/2 ngón thu phóng · Tự động bám Xe Cấp Cứu 115 khi về đảo · [ESC] thoát.", 4.6, "eye")
+	return true
+
+
+func _exit_sar_observer_mode(silent: bool = false) -> void:
+	if not _sar_cam_active:
+		return
+	_sar_cam_active = false
+	_sar_touches.clear()
+	_sar_pinch_prev_dist = 0.0
+	_sar_mouse_dragging = false
+	_sar_idle_close_t = 0.0
+	_sync_observer_input_block_flag()
+
+	if _sar_hud_layer != null and is_instance_valid(_sar_hud_layer):
+		_sar_hud_layer.visible = false
+	if _sar_obs_cam != null and is_instance_valid(_sar_obs_cam) and _sar_obs_cam.is_inside_tree():
+		_sar_obs_cam.current = false
+
+	var from_interior := _sar_entered_from_interior
+	var saved_veh := _sar_saved_vehicle
+	var saved_cam := _sar_saved_prev_cam
+	var saved_csb_walk := _sar_saved_csb_walk
+	var saved_hq179_walk := _sar_saved_hq179_walk
+	var saved_chauf := _sar_saved_chauffeur
+	_sar_entered_from_interior = false
+	_sar_saved_vehicle = null
+	_sar_saved_prev_cam = null
+	_sar_saved_csb_walk = false
+	_sar_saved_hq179_walk = false
+	_sar_saved_chauffeur = false
+	_sar_cam_initialized = false
+	_sar_last_target_kind = ""
+
+	if _exiting_tree or not is_inside_tree():
+		return
+
+	if from_interior:
+		_far_island_culled = false
+		_tablet_3d_culled = false
+		_restore_all_far_culled_details()
+		if _nav_region != null and is_instance_valid(_nav_region):
+			_nav_region.visible = true
+		InteriorManager.set_external_uav_pilot_view(false)
+		if _player != null and is_instance_valid(_player) and _player.is_inside_tree():
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+		if _hud != null and is_instance_valid(_hud) and _hud.is_inside_tree():
+			_hud.set_hud_mode("foot")
+			_hud.set_interior_mode(InteriorManager.is_inside_interior)
+			if _player != null and is_instance_valid(_player):
+				_hud.set_camera_mode_label(_player.is_third_person)
+	elif saved_veh != null and is_instance_valid(saved_veh) and _active_vehicle == saved_veh:
+		if _active_vehicle == _ssn189:
+			if _hud != null:
+				_hud.set_hud_mode("submarine")
+			if _sub_hud != null:
+				_sub_hud.visible = true
+		elif _active_vehicle == _csb8002 or _active_vehicle == _csb8005:
+			if _hud != null:
+				_hud.set_hud_mode("onboard_walk" if saved_csb_walk else "submarine")
+			if _csb8002_hud != null:
+				_csb8002_hud.visible = true
+		elif _active_vehicle == _hq179:
+			if _hud != null:
+				_hud.set_hud_mode("onboard_walk" if saved_hq179_walk else "submarine")
+			if _hq179_hud != null:
+				_hq179_hud.visible = true
+		elif saved_chauf:
+			if _hud != null:
+				_hud.set_hud_mode("chauffeur")
+		else:
+			if _hud != null:
+				_hud.set_hud_mode("vehicle")
+			if _vehicle_hud != null:
+				_vehicle_hud.visible = true
+		if saved_cam != null and is_instance_valid(saved_cam) and saved_cam.is_inside_tree():
+			saved_cam.current = true
+			saved_cam.make_current()
+	else:
+		if _player != null and is_instance_valid(_player) and _player.is_inside_tree():
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+			if _player._camera != null and is_instance_valid(_player._camera) and _player._camera.is_inside_tree():
+				_player._camera.current = true
+				_player._camera.make_current()
+		if _hud != null and is_instance_valid(_hud) and _hud.is_inside_tree():
+			_hud.set_hud_mode("foot")
+			_hud.set_interior_mode(InteriorManager.is_inside_interior)
+			if _player != null and is_instance_valid(_player):
+				_hud.set_camera_mode_label(_player.is_third_person)
+
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	if not _exiting_tree and is_inside_tree():
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		_update_storm_spindrift(0.0)
+		_sync_far_island_detail_culling()
+		if _active_vehicle == null and _player != null and is_instance_valid(_player) and _player.is_inside_tree():
+			_scan_timer = PROXIMITY_SCAN_INTERVAL
+			_scan_nearby_interactables()
+	if not silent and _hud != null and is_instance_valid(_hud) and _hud.is_inside_tree():
+		_hud.show_toast("[CAMERA 360° SAR] Đã trở về góc nhìn Thủ Trưởng.", 3.0, "eye")
+
+
+func _tick_sar_observer(delta: float) -> void:
+	if _sar_obs_cam == null or not is_instance_valid(_sar_obs_cam) or _maritime_sar_mgr == null or not is_instance_valid(_maritime_sar_mgr):
+		_exit_sar_observer_mode(true)
+		return
+
+	var dt := clampf(delta, 0.0, 0.05)
+	if _sar_mouse_dragging and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
+		_sar_mouse_dragging = false
+
+	if dt > 0.0 and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open and not GameState.photo_mode_open:
+		var kb_yaw := (float(Input.is_key_pressed(KEY_E)) + float(Input.is_key_pressed(KEY_RIGHT))) - (float(Input.is_key_pressed(KEY_Q)) + float(Input.is_key_pressed(KEY_LEFT)))
+		var kb_pitch := float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))
+		if absf(kb_yaw) > 0.01:
+			_sar_orbit_yaw = wrapf(_sar_orbit_yaw - clampf(kb_yaw, -1.0, 1.0) * 1.9 * dt, -PI, PI)
+		if absf(kb_pitch) > 0.01:
+			_sar_orbit_pitch = clampf(_sar_orbit_pitch - clampf(kb_pitch, -1.0, 1.0) * 1.2 * dt, -1.05, 0.25)
+
+	var pose_v: Variant = _maritime_sar_mgr.call("get_active_sar_camera_pose")
+	var pose: Dictionary = pose_v as Dictionary if pose_v is Dictionary else {}
+	if not bool(pose.get("active", false)):
+		if _sar_idle_close_t <= 0.0:
+			_sar_idle_close_t = 2.6
+		_sar_idle_close_t -= dt
+		if _sar_idle_close_t <= 0.0:
+			_exit_sar_observer_mode(false)
+			return
+		_apply_sar_orbit_camera_pose({"look_at": _sar_pivot_smooth, "yaw": 0.0, "default_dist": _sar_orbit_dist})
+		return
+
+	var t_kind := str(pose.get("target_kind", ""))
+	if t_kind != _sar_last_target_kind:
+		var prev_kind := _sar_last_target_kind
+		_sar_last_target_kind = t_kind
+		var target_def_d := clampf(float(pose.get("default_dist", 18.0)), 10.0, 65.0)
+		_sar_orbit_dist = target_def_d
+		if t_kind == "ambulance" and not prev_kind.is_empty() and _hud != null:
+			_hud.show_toast("[CAMERA 360° SAR] Đã tự động chuyển sang bám theo Xe Cấp Cứu 115 đưa ngư dân về Bệnh Viện!", 4.2, "clinic")
+
+	var goal_pivot: Vector3 = pose.get("look_at", _sar_pivot_smooth) as Vector3
+	if not _sar_cam_initialized:
+		_sar_pivot_smooth = goal_pivot
+		_sar_cam_initialized = true
+	else:
+		_sar_pivot_smooth = _sar_pivot_smooth.lerp(goal_pivot, clampf(dt * 6.5, 0.0, 1.0))
+
+	_apply_sar_orbit_camera_pose(pose)
+
+	_sar_ui_accum += dt
+	if _sar_ui_accum >= 0.25:
+		_sar_ui_accum = 0.0
+		_refresh_sar_observer_hud()
+
+
+func _apply_sar_orbit_camera_pose(pose: Dictionary) -> void:
+	if _sar_obs_cam == null or not is_instance_valid(_sar_obs_cam):
+		return
+	var base_yaw := float(pose.get("yaw", 0.0))
+	var total_yaw := base_yaw + _sar_orbit_yaw
+	var horiz := cos(_sar_orbit_pitch) * _sar_orbit_dist
+	var vert := -sin(_sar_orbit_pitch) * _sar_orbit_dist
+	var cam_pos := _sar_pivot_smooth + Vector3(sin(total_yaw) * horiz, vert, cos(total_yaw) * horiz)
+	var min_y := 3.2
+	if OceanPhysics != null:
+		var wy := OceanPhysics.get_wave_height(cam_pos.x, cam_pos.z)
+		min_y = maxf(min_y, wy + 2.8)
+		if OceanPhysics.is_inside_island_plateau(cam_pos.x, cam_pos.z, -0.05):
+			min_y = maxf(min_y, 4.6)
+	cam_pos.y = maxf(cam_pos.y, min_y)
+	_sar_obs_cam.global_position = cam_pos
+	if cam_pos.distance_squared_to(_sar_pivot_smooth) > 0.001:
+		_sar_obs_cam.look_at(_sar_pivot_smooth, Vector3.UP)
+
+
+func _refresh_sar_observer_hud() -> void:
+	if _maritime_sar_mgr == null or not is_instance_valid(_maritime_sar_mgr):
+		return
+	var pose_v: Variant = _maritime_sar_mgr.call("get_active_sar_camera_pose")
+	var snap_v: Variant = _maritime_sar_mgr.call("get_sar_ui_snapshot") if _maritime_sar_mgr.has_method("get_sar_ui_snapshot") else {}
+	var pose: Dictionary = pose_v as Dictionary if pose_v is Dictionary else {}
+	var snap: Dictionary = snap_v as Dictionary if snap_v is Dictionary else {}
+	var t_kind := str(pose.get("target_kind", ""))
+	if _sar_ico != null and UIIcons != null:
+		if t_kind == "ambulance":
+			UIIcons.set_icon_rect(_sar_ico, "clinic", Color(0.46, 0.96, 1.0))
+		elif t_kind == "ec225" or t_kind == "vn8618":
+			UIIcons.set_icon_rect(_sar_ico, "helicopter", Color(1.0, 0.86, 0.36))
+		elif t_kind == "csb8002" or t_kind == "csb8005":
+			UIIcons.set_icon_rect(_sar_ico, "csb", Color(0.46, 0.98, 0.78))
+		else:
+			UIIcons.set_icon_rect(_sar_ico, "sos", Color(1.0, 0.42, 0.24))
+	if _sar_lbl_title != null:
+		var lbl := str(pose.get("label", "CAMERA 360° THEO DÕI CỨU HỘ SAR"))
+		var rem_s := str(snap.get("remaining_text", ""))
+		_sar_lbl_title.text = ("SAR 360° · %s · %s" % [lbl, rem_s]) if not rem_s.is_empty() else ("SAR 360° · %s" % lbl)
+	if _sar_lbl_stage != null:
+		var step_i := int(snap.get("step_idx", 0))
+		var step_l := str(snap.get("step_label", "Đang theo dõi"))
+		var det := str(snap.get("stage_detail", str(pose.get("stage", ""))))
+		_sar_lbl_stage.text = "Bước %d/5 (%s) · %s" % [clampi(step_i + 1, 1, 5), step_l, det]
+
+
+func _is_point_over_sar_buttons(pos: Vector2) -> bool:
+	if _sar_btn_exit != null and _sar_btn_exit.is_visible_in_tree() and _sar_btn_exit.get_global_rect().grow(6.0).has_point(pos):
+		return true
+	return false
+
+
+func _compute_sar_touch_pair_dist() -> float:
+	if _sar_touches.size() < 2:
+		return 0.0
+	var p0 := Vector2.ZERO
+	var p1 := Vector2.ZERO
+	var idx := 0
+	for k: Variant in _sar_touches:
+		if idx == 0:
+			p0 = _sar_touches[k] as Vector2
+		elif idx == 1:
+			p1 = _sar_touches[k] as Vector2
+			break
+		idx += 1
+	return p0.distance_to(p1)
+
+
+func _handle_sar_observer_unhandled_input(event: InputEvent) -> void:
+	if GameState.title_screen_open or GameState.tablet_open or GameState.modal_open or GameState.photo_mode_open:
+		_sar_mouse_dragging = false
+		if not _sar_touches.is_empty():
+			_sar_touches.clear()
+			_sar_pinch_prev_dist = 0.0
+		return
+
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if st.pressed:
+			if _is_point_over_sar_buttons(st.position):
+				return
+			_sar_touches[st.index] = st.position
+			if _sar_touches.size() >= 2:
+				_sar_pinch_prev_dist = _compute_sar_touch_pair_dist()
+			get_viewport().set_input_as_handled()
+		else:
+			if _sar_touches.has(st.index):
+				_sar_touches.erase(st.index)
+				_sar_pinch_prev_dist = _compute_sar_touch_pair_dist() if _sar_touches.size() >= 2 else 0.0
+		return
+
+	if event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if not _sar_touches.has(sd.index):
+			if _is_point_over_sar_buttons(sd.position):
+				return
+			_sar_touches[sd.index] = sd.position
+		else:
+			_sar_touches[sd.index] = sd.position
+		if _sar_touches.size() == 1:
+			var t_sens := 0.0052 * (GameState.touch_sensitivity if GameState != null else 1.0)
+			_sar_orbit_yaw = wrapf(_sar_orbit_yaw - sd.relative.x * t_sens, -PI, PI)
+			_sar_orbit_pitch = clampf(_sar_orbit_pitch - sd.relative.y * t_sens, -1.05, 0.25)
+		elif _sar_touches.size() >= 2:
+			var cur_d := _compute_sar_touch_pair_dist()
+			if _sar_pinch_prev_dist > 1.0 and cur_d > 1.0:
+				_sar_orbit_dist = clampf(_sar_orbit_dist - (cur_d - _sar_pinch_prev_dist) * 0.08, 8.5, 75.0)
+			_sar_pinch_prev_dist = cur_d
+		get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed and _is_point_over_sar_buttons(mb.position):
+				return
+			_sar_mouse_dragging = mb.pressed
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			_sar_orbit_dist = clampf(_sar_orbit_dist - 2.4, 8.5, 75.0)
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			_sar_orbit_dist = clampf(_sar_orbit_dist + 2.4, 8.5, 75.0)
+			get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseMotion and _sar_mouse_dragging:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if (mm.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT)) == 0:
+			_sar_mouse_dragging = false
+			return
+		var m_sens := 0.0052 * (GameState.touch_sensitivity if GameState != null else 1.0)
+		_sar_orbit_yaw = wrapf(_sar_orbit_yaw - mm.relative.x * m_sens, -PI, PI)
+		_sar_orbit_pitch = clampf(_sar_orbit_pitch - mm.relative.y * m_sens, -1.05, 0.25)
+		get_viewport().set_input_as_handled()
+
 
 

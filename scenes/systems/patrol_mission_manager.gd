@@ -260,6 +260,7 @@ var _c295_aewc: Node = null
 var _casa212: Node = null
 var _uav01: Node = null
 var _atc_ref: Node = null
+var _maritime_sar_mgr: Node = null
 
 ## Pre-allocated zero-alloc pools & views
 var _mission_slots: Array[Dictionary] = []
@@ -314,6 +315,7 @@ func _exit_tree() -> void:
 	_casa212 = null
 	_uav01 = null
 	_atc_ref = null
+	_maritime_sar_mgr = null
 	_mission_slots.clear()
 	_active_missions_view.clear()
 	_overlay_pool.clear()
@@ -1270,7 +1272,7 @@ func _resolve_or_spawn_intercept_track(requested_id: String, allow_spawn: bool) 
 				return best_air
 			if not best_any.is_empty():
 				return best_any
-	if allow_spawn and _c4isr.has_method("trigger_adiz_drill"):
+	if allow_spawn and not is_maritime_sar_active() and _c4isr.has_method("trigger_adiz_drill"):
 		var drill_v: Variant = _c4isr.call("trigger_adiz_drill", "BOGEY-AIR", false)
 		if drill_v is Dictionary and bool((drill_v as Dictionary).get("ok", false)):
 			var tr_v: Variant = (drill_v as Dictionary).get("track", {})
@@ -1325,7 +1327,7 @@ func _dispatch_surface_assets(
 	if use_hq and _hq179 != null and is_instance_valid(_hq179) and not _is_node_player_controlled(_hq179):
 		_queue_ship_patrol_route("hq179", _hq179, checkpoints, label)
 		dispatched.append("hq179")
-	if use_csb and _csb8002 != null and is_instance_valid(_csb8002) and not _is_node_player_controlled(_csb8002):
+	if use_csb and _csb8002 != null and is_instance_valid(_csb8002) and not _is_node_player_controlled(_csb8002) and not _is_csb8002_busy_with_sar():
 		var csb_cps := PackedVector2Array()
 		for i: int in range(checkpoints.size()):
 			var off_pt := checkpoints[i] + Vector2(140.0, -90.0)
@@ -1387,7 +1389,7 @@ func _advance_surface_checkpoints(s: Dictionary) -> void:
 				var lbl := str(s["short_title"])
 				if _hq179 != null and is_instance_valid(_hq179) and not _is_node_player_controlled(_hq179) and _hq179.has_method("start_gps_autopilot"):
 					_hq179.call("start_gps_autopilot", next_cp, lbl)
-				if _csb8002 != null and is_instance_valid(_csb8002) and not _is_node_player_controlled(_csb8002) and _csb8002.has_method("start_gps_autopilot"):
+				if _csb8002 != null and is_instance_valid(_csb8002) and not _is_node_player_controlled(_csb8002) and not _is_csb8002_busy_with_sar() and _csb8002.has_method("start_gps_autopilot"):
 					_csb8002.call("start_gps_autopilot", next_cp, lbl, false)
 
 
@@ -1423,7 +1425,7 @@ func _recall_unused_assets(recall_su30: bool, recall_sea: bool) -> void:
 				_fleet_cmd.call("clear_ship_orders", "hq179")
 			if _hq179.has_method("command_return_to_harbor"):
 				_hq179.call("command_return_to_harbor")
-		if _csb8002 != null and is_instance_valid(_csb8002) and not _is_node_player_controlled(_csb8002):
+		if _csb8002 != null and is_instance_valid(_csb8002) and not _is_node_player_controlled(_csb8002) and not _is_csb8002_busy_with_sar():
 			if _fleet_cmd != null and is_instance_valid(_fleet_cmd) and _fleet_cmd.has_method("clear_ship_orders"):
 				_fleet_cmd.call("clear_ship_orders", "csb8002")
 			if _csb8002.has_method("start_autopilot_patrol"):
@@ -1690,6 +1692,22 @@ func _get_min_surface_dist_to_xz(target_xz: Vector2, include_kilo: bool) -> floa
 	return best
 
 
+func is_maritime_sar_active() -> bool:
+	if _maritime_sar_mgr == null or not is_instance_valid(_maritime_sar_mgr):
+		var tree := get_tree()
+		if tree != null:
+			_maritime_sar_mgr = tree.get_first_node_in_group("maritime_sar_manager")
+	if _maritime_sar_mgr != null and is_instance_valid(_maritime_sar_mgr) and _maritime_sar_mgr.has_method("is_mission_active"):
+		return bool(_maritime_sar_mgr.call("is_mission_active"))
+	return false
+
+
+func _is_csb8002_busy_with_sar() -> bool:
+	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("is_busy_with_sar"):
+		return bool(_csb8002.call("is_busy_with_sar"))
+	return false
+
+
 func _is_node_player_controlled(node: Node) -> bool:
 	if node == null or not is_instance_valid(node):
 		return false
@@ -1773,3 +1791,5 @@ func _resolve_missing_refs() -> void:
 		_uav01 = tree.get_first_node_in_group("uav_airfield_system")
 	if _atc_ref == null or not is_instance_valid(_atc_ref):
 		_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
+	if _maritime_sar_mgr == null or not is_instance_valid(_maritime_sar_mgr):
+		_maritime_sar_mgr = tree.get_first_node_in_group("maritime_sar_manager")
