@@ -18,7 +18,7 @@ class_name PublicServicesInterior
 const DEFAULT_VARIANT: String = "medical_clinic"
 
 const VALID_VARIANTS: Dictionary = {
-	"medical_clinic": "Trạm Y Tế Quân Dân Y",
+	"medical_clinic": "Bệnh Viện Quân Dân Y Trường Sa",
 	"school": "Trường Tiểu Học & THCS Trường Sa",
 	"library_hall": "Nhà Văn Hóa & Thư Viện Trường Sa",
 	"mainland_terminal": "Nhà Ga Cảng Khách & Bưu Cục Đất Liền",
@@ -126,7 +126,7 @@ const FONT_5X7: Dictionary = {
 
 var _building_id: String = DEFAULT_VARIANT
 var _built_variant_id: String = ""
-var _building_name: String = "Trạm Y Tế Quân Dân Y"
+var _building_name: String = "Bệnh Viện Quân Dân Y Trường Sa"
 
 var _room_root: Node3D = null
 var _spawn_point: Marker3D = null
@@ -167,6 +167,20 @@ var _ferry_led_mat: StandardMaterial3D = null
 var _ferry_led_accum: float = 0.0
 var _live_feed_paused: bool = false
 
+# V11.0.0: Live SAR Rescued Fisherman Patient on Inpatient Bed 1 (1 Hz safe IslandLifeEvents sync, 0 per-frame allocs!)
+const SAR_PATIENT_POLL_INTERVAL: float = 1.0
+var _sar_patient_root: Node3D = null
+var _sar_patient_rig: Dictionary = {}
+var _sar_iv_drop: MeshInstance3D = null
+var _sar_visit_anchor: Marker3D = null
+var _sar_visit_entry: Dictionary = {}
+var _sar_patient_active: bool = false
+var _sar_patient_info: Dictionary = {}
+var _sar_patient_visited_local: bool = false
+var _sar_patient_last_key: String = ""
+var _sar_patient_poll_accum: float = 0.0
+var _sar_patient_pose_accum: float = 0.0
+
 
 # ==============================================================================
 # LIFECYCLE & SHARED INTERIOR ROOM CONTRACT
@@ -175,6 +189,8 @@ func _ready() -> void:
 	_resolve_world_service_refs()
 	if _built_variant_id.is_empty():
 		_build_current_variant()
+	if _building_id == "medical_clinic":
+		_sync_sar_patient_state(true)
 	if _ecg_tex != null:
 		_render_ecg_live()
 	_refresh_all_viewports(true)
@@ -200,6 +216,15 @@ func _exit_tree() -> void:
 	_globe_rotor = null
 	_room_root = null
 	_spawn_point = null
+	_sar_patient_root = null
+	_sar_patient_rig.clear()
+	_sar_iv_drop = null
+	_sar_visit_anchor = null
+	_sar_visit_entry.clear()
+	_sar_patient_active = false
+	_sar_patient_info.clear()
+	_sar_patient_visited_local = false
+	_sar_patient_last_key = ""
 	_game_state = null
 	_atc_ref = null
 	_c295_ref = null
@@ -300,6 +325,23 @@ func _process(delta: float) -> void:
 			_ecg_accum = 0.0
 			_render_ecg_live()
 
+	# V11.0.0: 1 Hz SAR Inpatient sync + gentle breathing & saline drip animation on Bed 1 (0 allocs!)
+	if _building_id == "medical_clinic":
+		_sar_patient_poll_accum += delta
+		if _sar_patient_poll_accum >= SAR_PATIENT_POLL_INTERVAL:
+			_sar_patient_poll_accum = 0.0
+			_sync_sar_patient_state(false)
+		if _sar_patient_active:
+			if _sar_iv_drop != null and is_instance_valid(_sar_iv_drop):
+				var dp := fposmod(_anim_time * 0.82, 1.0)
+				_sar_iv_drop.position.y = lerpf(1.615, 1.505, dp * dp)
+			if not _sar_patient_rig.is_empty():
+				_sar_patient_pose_accum += delta
+				if _sar_patient_pose_accum >= 0.10:
+					var pdt := _sar_patient_pose_accum
+					_sar_patient_pose_accum = 0.0
+					HumanoidRigHelper.apply_pose(_sar_patient_rig, "sleep_lie", _anim_time, 0.0, 0.0, 0.0, pdt)
+
 	# Live CPU ImageTexture 512x256 Mainland Port HQ-571 & C-295M LED Board (~3 Hz, 0 SubViewport!)
 	if not _live_feed_paused and _ferry_led_tex != null and _ferry_led_img != null and _ferry_led_bg != null:
 		_ferry_led_accum += delta
@@ -360,6 +402,8 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			result["stamina_delta"] = 10.0
 		"medevac_air_transfer", "confirm_medevac_transfer":
 			return _handle_medevac_air_transfer()
+		"visit_sar_patient":
+			return _handle_visit_sar_patient()
 		"inspect_class":
 			result["toast"] = "Thăm Khối Tiểu Học (Cô giáo Nguyễn Minh Thư): 8 em nhỏ đồng thanh chào Thủ Trưởng và đọc bài 'Em yêu biển đảo quê hương'!"
 		"inspect_ms_class":
@@ -436,7 +480,7 @@ func _handle_medevac_air_transfer() -> Dictionary:
 			c295_phase = str(_c295_ref.call("get_flight_phase"))
 
 	if toast_msg.is_empty():
-		toast_msg = "[MEDEVAC] Trạm Y Tế Quân Dân Y đã xác nhận lệnh chuyển tuyến cấp cứu đường không ra Nhà Ga Hàng Không lên C-295M 8901!"
+		toast_msg = "[MEDEVAC] Bệnh Viện Quân Dân Y Trường Sa đã xác nhận lệnh chuyển tuyến cấp cứu đường không ra Nhà Ga Hàng Không lên C-295M 8901!"
 	if storm_hold:
 		toast_msg += " (ĐB 09/27 đang HOÃN BÃO -> kíp bay C-295M trực cất cánh ngay khi tâm bão giảm)"
 	elif not c295_phase.is_empty():
@@ -473,6 +517,200 @@ func _update_medevac_prompt(force: bool = false) -> void:
 		if str(item.get("id", "")) == "medevac_air_transfer":
 			item["prompt"] = next_prompt
 			break
+
+
+func _build_sar_patient_bed1(m_blanket: Material, m_glass: Material) -> void:
+	# Rescued fisherman resting on Inpatient Bed 1 (ward_bed_1 @ (6.05, 0.60, -4.15)),
+	# toggled live from IslandLifeEvents.get_active_sar_patient() (hidden cleanly when inactive!).
+	_sar_patient_root = Node3D.new()
+	_sar_patient_root.name = "SARPatientBed1"
+	_sar_patient_root.set_meta("no_batch", true)
+	_sar_patient_root.visible = false
+	_room_root.add_child(_sar_patient_root)
+
+	var holder := Node3D.new()
+	holder.name = "RescuedFishermanHolder"
+	holder.position = Vector3(6.05, 0.60, -4.15)
+	holder.rotation.y = PI * 0.5 # Head resting cleanly on East pillow (6.87, 0.655, -4.15), legs extending West
+	_sar_patient_root.add_child(holder)
+
+	_sar_patient_rig = HumanoidRigHelper.build_character_rig(holder, false, "male_adult")
+	if not _sar_patient_rig.is_empty():
+		HumanoidRigHelper.apply_appearance(_sar_patient_rig, {
+			"uniform_style": "civ_fisherman_sunshirt",
+			"skin_tone": "male_tanned",
+			"shirt": Color(0.26, 0.48, 0.68),
+			"trousers": Color(0.18, 0.24, 0.30),
+			"shoes": Color(0.16, 0.16, 0.18),
+			"hat": "none",
+		})
+		var bm := _sar_patient_rig.get("body_mesh") as MeshInstance3D
+		if bm != null:
+			bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		HumanoidRigHelper.apply_pose(_sar_patient_rig, "sleep_lie", 0.0, 0.0, 0.0, 0.0, 1.0)
+
+	# Draped teal-blue medical recovery blanket tucked gently over torso & legs
+	var blank_mesh := BoxMesh.new()
+	blank_mesh.size = Vector3(1.16, 0.17, 0.72)
+	blank_mesh.material = m_blanket
+	var blank_mi := MeshInstance3D.new()
+	blank_mi.name = "SARPatientBlanket"
+	blank_mi.mesh = blank_mesh
+	blank_mi.position = Vector3(5.84, 0.735, -4.15)
+	blank_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sar_patient_root.add_child(blank_mi)
+	_owned_screen_meshes.append(blank_mi)
+
+	# Gently dripping saline droplet inside Bed 1 IV stand drip chamber at (7.12, 1.56, -4.93)
+	var drop_mesh := SphereMesh.new()
+	drop_mesh.radius = 0.011
+	drop_mesh.height = 0.022
+	drop_mesh.radial_segments = 8
+	drop_mesh.rings = 4
+	drop_mesh.material = m_glass
+	_sar_iv_drop = MeshInstance3D.new()
+	_sar_iv_drop.name = "SARPatientIVDripDrop"
+	_sar_iv_drop.mesh = drop_mesh
+	_sar_iv_drop.position = Vector3(7.12, 1.58, -4.93)
+	_sar_iv_drop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sar_patient_root.add_child(_sar_iv_drop)
+	_owned_screen_meshes.append(_sar_iv_drop)
+
+	# Dynamic interaction anchor beside Bed 1 (added to _interactables ONLY while SAR patient is active!)
+	_sar_visit_anchor = Marker3D.new()
+	_sar_visit_anchor.name = "Interact_visit_sar_patient"
+	_sar_visit_anchor.position = Vector3(4.55, 0.95, -4.15)
+	_room_root.add_child(_sar_visit_anchor)
+	_sar_visit_entry = {
+		"id": "visit_sar_patient",
+		"prompt": "[E] Thăm hỏi ngư dân vừa cứu hộ",
+		"node": _sar_visit_anchor,
+		"radius": 2.6,
+	}
+
+
+func _fetch_active_sar_patient_safe() -> Dictionary:
+	_resolve_world_service_refs()
+	if _life_events != null and is_instance_valid(_life_events) and _life_events.has_method("get_active_sar_patient"):
+		var raw_v: Variant = _life_events.call("get_active_sar_patient")
+		if raw_v is Dictionary:
+			var d := raw_v as Dictionary
+			if bool(d.get("active", false)):
+				return d
+	return {}
+
+
+func sync_sar_patient_now() -> void:
+	_sync_sar_patient_state(true)
+
+
+func _sync_sar_patient_state(force: bool = false) -> void:
+	if _building_id != "medical_clinic":
+		return
+	var info := _fetch_active_sar_patient_safe()
+	var is_active := not info.is_empty()
+	var pname := str(info.get("name", ""))
+	var unit_id := str(info.get("rescue_unit_id", ""))
+	var is_visited := bool(info.get("visited", false)) or _sar_patient_visited_local
+	var sig_key := "%d|%s|%s|%d" % [1 if is_active else 0, pname, unit_id, 1 if is_visited else 0]
+	if not force and sig_key == _sar_patient_last_key:
+		return
+
+	var prev_case_id := str(_sar_patient_info.get("name", "")) + "|" + str(_sar_patient_info.get("rescue_unit_id", ""))
+	var next_case_id := pname + "|" + unit_id
+	if is_active and next_case_id != prev_case_id:
+		_sar_patient_visited_local = bool(info.get("visited", false))
+		is_visited = _sar_patient_visited_local
+		sig_key = "%d|%s|%s|%d" % [1, pname, unit_id, 1 if is_visited else 0]
+
+	_sar_patient_last_key = sig_key
+	_sar_patient_active = is_active
+	_sar_patient_info = info
+
+	if _sar_patient_root != null and is_instance_valid(_sar_patient_root):
+		_sar_patient_root.visible = is_active
+
+	# Add/remove Bed 1 interactable cleanly so Bed 1 stays empty & uncluttered when no patient is admitted!
+	var existing_idx := -1
+	for i in range(_interactables.size()):
+		if str(_interactables[i].get("id", "")) == "visit_sar_patient":
+			existing_idx = i
+			break
+	if is_active and _sar_visit_anchor != null and is_instance_valid(_sar_visit_anchor):
+		var display_name := pname if not pname.is_empty() else "vừa cứu hộ"
+		_sar_visit_entry["prompt"] = (
+			"[E] Thăm hỏi ngư dân %s (Đang hồi phục ổn định)" % display_name
+			if is_visited
+			else "[E] Thăm hỏi ngư dân vừa cứu hộ"
+		)
+		if existing_idx < 0:
+			_interactables.append(_sar_visit_entry)
+		else:
+			_interactables[existing_idx] = _sar_visit_entry
+	elif existing_idx >= 0:
+		_interactables.remove_at(existing_idx)
+
+	if _ecg_tex != null and _ecg_img != null and _ecg_bg != null:
+		_render_ecg_live()
+
+
+func _format_rescue_unit_label(info: Dictionary) -> String:
+	var lbl := str(info.get("rescue_unit_label", "")).strip_edges()
+	if not lbl.is_empty():
+		return lbl
+	var uid := str(info.get("rescue_unit_id", "")).strip_edges().to_lower()
+	match uid:
+		"ec225", "ec225_pad":
+			return "Trực thăng EC-225"
+		"vn8618", "vn8618_pad":
+			return "Trực thăng VN-8618"
+		"csb8002", "pier3_csb8002":
+			return "Tàu CSB 8002"
+		"csb8005", "pier3_csb8005":
+			return "Tàu CSB 8005"
+		_:
+			return "lực lượng tìm kiếm cứu nạn Trường Sa"
+
+
+func _handle_visit_sar_patient() -> Dictionary:
+	var result: Dictionary = {
+		"toast": "",
+		"modal": "",
+		"stamina_delta": 0.0,
+		"morale_delta": 0.0,
+		"buff_name": "",
+		"portal_target": "",
+	}
+	var info := _fetch_active_sar_patient_safe()
+	if info.is_empty():
+		_sync_sar_patient_state(true)
+		result["toast"] = "Giường 1 hiện đã trống — ngư dân đã bình phục xuất viện an toàn."
+		return result
+
+	var pname := str(info.get("name", "Ngư dân")).strip_edges()
+	var vessel := str(info.get("vessel_name", "")).strip_edges()
+	var province := str(info.get("province", "")).strip_edges()
+	var unit_lbl := _format_rescue_unit_label(info)
+	var suffix := ""
+	if not vessel.is_empty() and not province.is_empty():
+		suffix = " (Tàu %s · %s)" % [vessel, province]
+	elif not vessel.is_empty():
+		suffix = " (Tàu %s)" % vessel
+	elif not province.is_empty():
+		suffix = " (%s)" % province
+
+	var already_visited := bool(info.get("visited", false)) or _sar_patient_visited_local
+	if not already_visited:
+		_sar_patient_visited_local = true
+		if _life_events != null and is_instance_valid(_life_events) and _life_events.has_method("mark_sar_patient_visited"):
+			_life_events.call("mark_sar_patient_visited")
+		result["morale_delta"] = 10.0
+		result["toast"] = "[BỆNH VIỆN QUÂN DÂN Y] Ngư dân %s%s xúc động nắm tay Thủ Trưởng: 'Cảm ơn %s cùng đội ngũ quân y Trường Sa đã kịp thời cứu sống tôi giữa biển khơi!' (+10 Tình Quân Dân)" % [pname, suffix, unit_lbl]
+	else:
+		result["toast"] = "[BỆNH VIỆN QUÂN DÂN Y] Ngư dân %s%s đang nghỉ ngơi hồi phục ổn định (76 BPM) sau khi được %s đưa về cấp cứu kịp thời." % [pname, suffix, unit_lbl]
+
+	_sync_sar_patient_state(true)
+	return result
 
 
 func _build_ferry_status_toast() -> String:
@@ -525,6 +763,17 @@ func _clear_previous_room() -> void:
 	_local_mats.clear()
 	_globe_rotor = null
 	_last_medevac_stage_prompt = -1
+	_sar_patient_root = null
+	_sar_patient_rig.clear()
+	_sar_iv_drop = null
+	_sar_visit_anchor = null
+	_sar_visit_entry.clear()
+	_sar_patient_active = false
+	_sar_patient_info.clear()
+	_sar_patient_visited_local = false
+	_sar_patient_last_key = ""
+	_sar_patient_poll_accum = 0.0
+	_sar_patient_pose_accum = 0.0
 
 	if _room_root != null:
 		if _room_root.get_parent() == self:
@@ -573,6 +822,8 @@ func _build_current_variant() -> void:
 	if is_inside_tree():
 		_resolve_world_service_refs()
 		_update_medevac_prompt(true)
+		if _building_id == "medical_clinic":
+			_sync_sar_patient_state(true)
 		_refresh_all_viewports(true)
 
 
@@ -1017,6 +1268,9 @@ func _build_medical_clinic() -> void:
 		_build_hospital_bed(Vector3(6.15, 0.0, bz), m_steel, m_sheet, m_blanket, false)
 		_build_iv_drip_stand(Vector3(7.24, 0.0, bz - 0.78), m_steel, m_glass, false)
 		_register_activity_slot("ward_bed_%d" % (bi + 1), "bed_rest", Vector3(6.05, 0.60, bz), PI * 0.5)
+
+	# V11.0.0: Dynamic Rescued Fisherman SAR Patient resting on Bed 1 (shown only while active in IslandLifeEvents!)
+	_build_sar_patient_bed1(m_blanket, m_glass)
 
 	# Overhead stainless privacy curtain tracks & pleated light-green curtains separating the 3 beds (non-colliding!)
 	for cz: float in [-2.80, -0.10]:
@@ -2977,7 +3231,7 @@ func _build_ecg_template() -> Image:
 	var img := Image.create(ECG_W, ECG_H, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0.022, 0.060, 0.056, 1.0))
 	img.fill_rect(Rect2i(0, 0, ECG_W, 36), Color(0.05, 0.14, 0.16, 1.0))
-	_draw_text_5x7(img, "TRẠM Y TẾ QUÂN DÂN Y · ECG-II", 12, 14, 1, Color(0.68, 0.98, 0.88, 1.0))
+	_draw_text_5x7(img, "BỆNH VIỆN QUÂN DÂN Y · ECG-II", 12, 14, 1, Color(0.68, 0.98, 0.88, 1.0))
 
 	# Waveform dark panel & crisp 10x8 clinical grid
 	var gx0 := 14
@@ -3043,6 +3297,8 @@ func _render_ecg_live() -> void:
 
 	var bpm_val := 72 + int(round(sin(_anim_time * 0.45)))
 	var spo2_str := "99 %"
+	var badge_x := 306
+	var badge_w := 198
 	var badge_txt := "MEDEVAC: SẴN SÀNG"
 	var badge_bg := Color(0.08, 0.24, 0.30, 1.0)
 	var badge_fg := Color(0.62, 0.94, 1.0, 1.0)
@@ -3052,13 +3308,25 @@ func _render_ecg_live() -> void:
 		badge_txt = "MEDEVAC KHẨN -> C-295M"
 		badge_bg = Color(0.76, 0.14, 0.14, 1.0) if blink_on else Color(0.42, 0.10, 0.10, 1.0)
 		badge_fg = Color(1.0, 0.96, 0.72, 1.0)
+	elif _sar_patient_active:
+		bpm_val = 76
+		spo2_str = "98 %"
+		badge_x = 278
+		badge_w = 226
+		badge_txt = "BỆNH NHÂN SAR · 76 BPM · ỔN ĐỊNH"
+		badge_bg = Color(0.08, 0.36, 0.24, 1.0)
+		badge_fg = Color(0.72, 1.0, 0.84, 1.0)
 	elif m_stage == 2 or m_done:
 		badge_txt = "MEDEVAC: C-295M ĐÃ BAY"
 		badge_bg = Color(0.09, 0.36, 0.22, 1.0)
 		badge_fg = Color(0.62, 1.0, 0.78, 1.0)
 
-	_ecg_img.fill_rect(Rect2i(306, 6, 198, 24), badge_bg)
-	_draw_text_5x7(_ecg_img, badge_txt, 312, 14, 1, badge_fg)
+	_ecg_img.fill_rect(Rect2i(badge_x, 6, badge_w, 24), badge_bg)
+	_draw_text_5x7(_ecg_img, badge_txt, badge_x + 6, 14, 1, badge_fg)
+	if _sar_patient_active:
+		var pname_lbl := str(_sar_patient_info.get("name", "NGƯ DÂN CỨU HỘ")).strip_edges()
+		if not pname_lbl.is_empty():
+			_draw_text_5x7(_ecg_img, ("GIƯỜNG 1: " + pname_lbl).left(32), 22, 198, 1, Color(0.72, 1.0, 0.86, 1.0))
 
 	# Sweep ECG-II PQRST & SpO2 Pleth waveforms directly into CPU buffer (0 alloc!)
 	var gx0 := 14

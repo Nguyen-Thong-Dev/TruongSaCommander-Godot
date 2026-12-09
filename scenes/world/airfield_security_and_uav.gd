@@ -165,6 +165,8 @@ var _player_ref: Node3D = null
 var _jeep_ref: Node3D = null
 var _kamaz_ref: Node3D = null
 var _ground_vehicles: Array[Node3D] = []
+var _ambulance_nodes: Array[Node3D] = []
+var _ambulance_scan_accum: float = 0.0
 var _traffic_root: Node = null
 var _traffic_followers: Array[Node3D] = []
 var _target_scan_accum: float = 0.0
@@ -334,6 +336,7 @@ func _exit_tree() -> void:
 	_trail_right_pts.clear()
 	_traffic_followers.clear()
 	_ground_vehicles.clear()
+	_ambulance_nodes.clear()
 	_player_ref = null
 	_jeep_ref = null
 	_kamaz_ref = null
@@ -879,6 +882,13 @@ func _process(delta: float) -> void:
 				_kamaz_scan_retries += 1
 			_refresh_gate_targets()
 
+	# Lazy zero-alloc discovery (>= 1.0s) for autonomous Hospital Ambulance 115 nodes
+	if _ambulance_nodes.is_empty():
+		_ambulance_scan_accum += dt
+		if _ambulance_scan_accum >= 1.0:
+			_ambulance_scan_accum = 0.0
+			_collect_ambulance_nodes()
+
 	# 1. Automated Airfield Main Gate barriers & emissive status LED
 	_sync_gate_barriers(dt, false)
 
@@ -899,6 +909,7 @@ func _refresh_gate_targets() -> void:
 		if p is Node3D:
 			_player_ref = p as Node3D
 	_collect_ground_vehicles()
+	_collect_ambulance_nodes()
 	if _traffic_root == null or not is_instance_valid(_traffic_root):
 		var scene_root := tree.current_scene
 		if scene_root != null:
@@ -936,6 +947,19 @@ func _collect_ground_vehicles() -> void:
 					_kamaz_ref = c3
 				if not _ground_vehicles.has(c3):
 					_ground_vehicles.append(c3)
+
+
+func _collect_ambulance_nodes() -> void:
+	_ambulance_nodes.clear()
+	var tree := get_tree()
+	if tree == null:
+		return
+	var ambs := tree.get_nodes_in_group("hospital_ambulance")
+	for a in ambs:
+		if a is Node3D and is_instance_valid(a):
+			var a3 := a as Node3D
+			if not _ambulance_nodes.has(a3):
+				_ambulance_nodes.append(a3)
 
 
 func _collect_traffic_followers() -> void:
@@ -977,8 +1001,9 @@ func _apply_gate_led_state(mat: StandardMaterial3D, is_open: bool) -> void:
 
 
 func _sync_gate_barriers(dt: float, force_update: bool) -> void:
-	# 1. Military Main Gate (24.0, 2.52, -254.0), radius 10.5m (+3.0m lead for VehicleBody3D trucks) -> _barriers_mm instances 0 & 1
+	# 1. Military Main Gate (24.0, 2.52, -254.0), radius 10.5m (+3.0m lead for VehicleBody3D trucks, +5.5m = 16.0m for HospitalAmbulance) -> _barriers_mm instances 0 & 1
 	var veh_main_rad := GATE_TRIGGER_RADIUS + VEHICLE_GATE_EXTRA_RADIUS
+	var amb_main_rad := veh_main_rad + 2.5
 	var detected := (
 		_is_entity_near_point(_player_ref, GATE_CENTER, GATE_TRIGGER_RADIUS)
 		or _is_entity_near_point(_jeep_ref, GATE_CENTER, veh_main_rad)
@@ -987,6 +1012,11 @@ func _sync_gate_barriers(dt: float, force_update: bool) -> void:
 	if not detected:
 		for i in range(_ground_vehicles.size()):
 			if _is_entity_near_point(_ground_vehicles[i], GATE_CENTER, veh_main_rad):
+				detected = true
+				break
+	if not detected:
+		for i in range(_ambulance_nodes.size()):
+			if _is_entity_near_point(_ambulance_nodes[i], GATE_CENTER, amb_main_rad):
 				detected = true
 				break
 	if not detected:
@@ -1043,6 +1073,12 @@ func _sync_gate_barriers(dt: float, force_update: bool) -> void:
 	if not term_detected:
 		for i in range(_ground_vehicles.size()):
 			if _is_entity_near_point(_ground_vehicles[i], TERM_GATE_CENTER, veh_term_rad):
+				term_detected = true
+				break
+	if not term_detected:
+		var amb_term_rad := veh_term_rad + 2.5
+		for i in range(_ambulance_nodes.size()):
+			if _is_entity_near_point(_ambulance_nodes[i], TERM_GATE_CENTER, amb_term_rad):
 				term_detected = true
 				break
 	if not term_detected:

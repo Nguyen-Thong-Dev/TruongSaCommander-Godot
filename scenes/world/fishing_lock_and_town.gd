@@ -29,6 +29,8 @@ var _squid_light_mesh: ArrayMesh = null
 var _school_sign_atlas_tex: ImageTexture = null
 var _west_complex_sign_atlas_tex: ImageTexture = null
 var _west_complex_glow_mat: StandardMaterial3D = null
+var _hospital_canopy_sign_tex: ImageTexture = null
+var _hospital_canopy_sign_mat: StandardMaterial3D = null
 var _canteen_led_mat: StandardMaterial3D = null
 var _volleyball_net_tex: ImageTexture = null
 var _canteen_sittable_anchors: Array[Marker3D] = []
@@ -69,6 +71,7 @@ var _boat_speed_smooth: PackedFloat32Array = PackedFloat32Array()
 var _boat_telemetry: Array[Dictionary] = []
 var _boat_last_clock_h: float = -1.0
 var _last_west_glow_e: float = -1.0
+var _last_hosp_sign_e: float = -1.0
 var _last_canteen_led_e: float = -1.0
 
 
@@ -167,6 +170,11 @@ func _exit_tree() -> void:
 	_school_sign_atlas_tex = null
 	_west_complex_sign_atlas_tex = null
 	_west_complex_glow_mat = null
+	if _hospital_canopy_sign_mat != null:
+		_hospital_canopy_sign_mat.albedo_texture = null
+		_hospital_canopy_sign_mat.emission_texture = null
+		_hospital_canopy_sign_mat = null
+	_hospital_canopy_sign_tex = null
 	_canteen_led_mat = null
 	_volleyball_net_tex = null
 	_canteen_sittable_anchors.clear()
@@ -192,6 +200,11 @@ func _process(delta: float) -> void:
 		if absf(target_w - _last_west_glow_e) > 0.008:
 			_last_west_glow_e = target_w
 			_west_complex_glow_mat.emission_energy_multiplier = target_w
+		if _hospital_canopy_sign_mat != null:
+			var target_h := lerpf(0.08, 0.86, glow)
+			if absf(target_h - _last_hosp_sign_e) > 0.008:
+				_last_hosp_sign_e = target_h
+				_hospital_canopy_sign_mat.emission_energy_multiplier = target_h
 	if _canteen_led_mat != null and vis_in_tree:
 		var hr := GameState.time_of_day
 		var evening_active := (hr >= 16.5 or hr < 6.8)
@@ -2152,20 +2165,23 @@ func _build_hospital_emergency_canopy_and_benches(med: Node3D, g: float, ry: flo
 	WorldBuilderUtils.add_box(port, Vector3(-5.12, 3.30, 0.0), Vector3(0.06, 0.22, 4.64), m_red, false, false)
 	WorldBuilderUtils.add_box(port, Vector3( 5.12, 3.30, 0.0), Vector3(0.06, 0.22, 4.64), m_red, false, false)
 	WorldBuilderUtils.add_box(port, Vector3(0.0, 3.11, 0.0), Vector3(7.6, 0.04, 0.22), _west_complex_glow_mat, false, false)
-	# Crisp 3D red cross flanking South fascia left & right + red backing box for "CẤP CỨU · BỆNH XÁ" sign
-	WorldBuilderUtils.add_box(port, Vector3(0.0, 3.74, 2.30), Vector3(5.76, 0.88, 0.12), m_red, false, false)
-	for rx_c: float in [-3.9, 3.9]:
+	# Crisp 3D red cross flanking South fascia left & right + bold crimson signboard:
+	# "BỆNH VIỆN QUÂN DÂN Y TRƯỜNG SA · CẤP CỨU 24/7" (white text, subtle nocturnal emissive, 0 dynamic lights!)
+	WorldBuilderUtils.add_box(port, Vector3(0.0, 3.74, 2.30), Vector3(7.10, 0.94, 0.12), m_red, false, false)
+	for rx_c: float in [-4.30, 4.30]:
 		WorldBuilderUtils.add_box(port, Vector3(rx_c, 3.74, 2.26), Vector3(0.56, 0.18, 0.08), m_red, false, false)
 		WorldBuilderUtils.add_box(port, Vector3(rx_c, 3.74, 2.26), Vector3(0.18, 0.56, 0.08), m_red, false, false)
+	_build_hospital_canopy_signboard(port)
 
-	# Wheelchair & Stretcher Accessibility Ramp leading smoothly from West bay to South Emergency Door (clears NW column X=-4.39 by +9cm!)
-	WorldBuilderUtils.add_ramp(med, Vector3(-4.10, ry - g, 5.75), Vector3(-2.30, 0.14, 5.75), 1.50, m_conc, 0.14)
-	WorldBuilderUtils.add_box(med, Vector3(-1.55, 0.07, 5.75), Vector3(1.50, 0.14, 1.50), m_conc, true, false)
-	WorldBuilderUtils.add_box(med, Vector3(-3.20, 0.15, 6.46), Vector3(2.00, 0.04, 0.08), m_yellow, false, false)
-	# Stainless safety handrail along outer South edge of wheelchair ramp
+	# Compact Wheelchair & Stretcher Accessibility Ramp hugging Clinic South wall (Z_local 5.00..6.02 -> world Z -163.0..-161.98)
+	# Leaves entire center portico bay (-124.0, 2.48, -160.8) 100% unobstructed for Hospital Ambulance 115!
+	WorldBuilderUtils.add_ramp(med, Vector3(-4.10, ry - g, 5.51), Vector3(-2.30, 0.14, 5.51), 1.02, m_conc, 0.14)
+	WorldBuilderUtils.add_box(med, Vector3(-1.55, 0.07, 5.51), Vector3(1.50, 0.14, 1.02), m_conc, true, false)
+	WorldBuilderUtils.add_box(med, Vector3(-3.20, 0.15, 5.99), Vector3(2.00, 0.04, 0.08), m_yellow, false, false)
+	# Stainless safety handrail along outer South edge of wheelchair ramp (clears Ambulance North flank Z=-161.88!)
 	for px_r: float in [-4.22, -3.26, -2.30, -0.85]:
-		WorldBuilderUtils.add_cylinder(med, Vector3(px_r, 0.56, 6.46), 0.024, 0.024, 0.88, m_steel, false, false, 6)
-	var rail_top := WorldBuilderUtils.add_cylinder(med, Vector3(-2.535, 0.96, 6.46), 0.024, 0.024, 3.45, m_steel, false, false, 6)
+		WorldBuilderUtils.add_cylinder(med, Vector3(px_r, 0.56, 5.99), 0.024, 0.024, 0.88, m_steel, false, false, 6)
+	var rail_top := WorldBuilderUtils.add_cylinder(med, Vector3(-2.535, 0.96, 5.99), 0.024, 0.024, 3.45, m_steel, false, false, 6)
 	rail_top.rotation.z = PI * 0.5
 
 	# Electric MEDEVAC Cart + Stainless Wheeled Stretcher (merged SurfaceTool <= 2 DC, cast_shadow = OFF!)
@@ -2214,12 +2230,75 @@ func _build_hospital_emergency_canopy_and_benches(med: Node3D, g: float, ry: flo
 		_canteen_sittable_anchors.append(mk)
 
 
+func _build_hospital_canopy_signboard(port: Node3D) -> void:
+	_hospital_canopy_sign_tex = _generate_hospital_canopy_sign_tex()
+	_hospital_canopy_sign_mat = StandardMaterial3D.new()
+	_hospital_canopy_sign_mat.albedo_color = Color(0.98, 0.98, 0.98)
+	_hospital_canopy_sign_mat.albedo_texture = _hospital_canopy_sign_tex
+	_hospital_canopy_sign_mat.roughness = 0.58
+	_hospital_canopy_sign_mat.metallic = 0.0
+	_hospital_canopy_sign_mat.metallic_specular = 0.18
+	_hospital_canopy_sign_mat.emission_enabled = true
+	_hospital_canopy_sign_mat.emission = Color(1.0, 0.96, 0.94)
+	_hospital_canopy_sign_mat.emission_texture = _hospital_canopy_sign_tex
+	_hospital_canopy_sign_mat.emission_energy_multiplier = 0.12
+	_hospital_canopy_sign_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	var qm := QuadMesh.new()
+	qm.size = Vector2(6.92, 0.84)
+	qm.material = _hospital_canopy_sign_mat
+	var mi := MeshInstance3D.new()
+	mi.name = "HospitalEmergencySignboard"
+	mi.mesh = qm
+	mi.position = Vector3(0.0, 3.74, 2.37)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 190.0
+	mi.visibility_range_end_margin = 16.0
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	mi.set_meta("no_batch", true)
+	port.add_child(mi)
+
+
+static func _generate_hospital_canopy_sign_tex() -> ImageTexture:
+	const W := 1024
+	const H := 192
+	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+	var c_red := Color(0.76, 0.08, 0.09, 1.0)
+	var c_red_dk := Color(0.56, 0.05, 0.06, 1.0)
+	var c_white := Color(0.99, 0.99, 1.0, 1.0)
+	var c_cream := Color(0.98, 0.94, 0.80, 1.0)
+
+	img.fill(c_red)
+	img.fill_rect(Rect2i(0, 0, W, 10), c_red_dk)
+	img.fill_rect(Rect2i(0, H - 10, W, 10), c_red_dk)
+	img.fill_rect(Rect2i(10, 10, W - 20, 4), c_white)
+	img.fill_rect(Rect2i(10, H - 14, W - 20, 4), c_white)
+	img.fill_rect(Rect2i(10, 10, 4, H - 20), c_white)
+	img.fill_rect(Rect2i(W - 14, 10, 4, H - 20), c_white)
+
+	TruongSaIsland._lm_draw_text_centered(
+		img, "BỆNH VIỆN QUÂN DÂN Y TRƯỜNG SA · CẤP CỨU 24/7",
+		512.0, 38.0, 16.2, 54.0, 3.6, 4.6, c_white
+	)
+	img.fill_rect(Rect2i(136, 114, W - 272, 3), c_cream)
+	TruongSaIsland._lm_draw_text_centered(
+		img, "TRỰC CẤP CỨU 115 · HỖ TRỢ Y TẾ QUÂN DÂN & NGƯ DÂN",
+		512.0, 130.0, 11.4, 30.0, 2.8, 3.0, c_cream
+	)
+
+	img.resize(W >> 1, H >> 1, Image.INTERPOLATE_LANCZOS)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
 func _build_medevac_cart_and_stretcher(ry: float) -> void:
 	# 1 merged vertex-colored SurfaceTool mesh (Electric MEDEVAC Cart + Stainless Stretcher) = 1 DC
 	# + 1 compact emissive lightbar mesh = 2 DC total (strictly <= 2 DC, cast_shadow = OFF, 0 dynamic lights!)
+	# Relocated cleanly to SW corner (-131.5, ry, -157.4) so the entire center Emergency Canopy bay
+	# (-124.0, 2.48, -160.8) stays 100% open for the autonomous Hospital Ambulance 115!
 	var holder := Node3D.new()
 	holder.name = "HospitalMedevacVehicles"
-	holder.position = Vector3(-124.0, ry, -160.8)
+	holder.position = Vector3(-131.5, ry, -157.4)
 	holder.set_meta("no_batch", true)
 	add_child(holder)
 
@@ -2236,9 +2315,10 @@ func _build_medevac_cart_and_stretcher(ry: float) -> void:
 	var c_matt := Color(0.16, 0.56, 0.62)
 	var c_pillow := Color(0.95, 0.96, 0.97)
 
-	# --- (A) Electric MEDEVAC Cart parked at local (+2.3, 0.0, +0.2) -> world (-121.7, 2.48, -160.6), facing West (-X) ---
-	var cx := 2.30
-	var cz := 0.20
+	# --- (A) Electric MEDEVAC Cart parked neatly at local (-0.35, 0.0, +0.55) -> world (-131.85, 2.48, -156.85), facing West (-X) ---
+	# Clears SW canopy column (-128.6, -158.85), waiting bench (-133.5, -163.8) & ambulance lane (Z=-160.8)!
+	var cx := -0.35
+	var cz := 0.55
 	# Chassis deck, front cowling, red ambulance side stripes & rear patient stretcher flatbed
 	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(cx, 0.34, cz)), Vector3(2.70, 0.24, 1.24), c_white)
 	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(cx - 0.98, 0.68, cz)), Vector3(0.74, 0.46, 1.20), c_white)
@@ -2269,9 +2349,9 @@ func _build_medevac_cart_and_stretcher(ry: float) -> void:
 	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(cx + 0.45, 0.66, cz)), Vector3(1.62, 0.14, 0.72), c_matt)
 	_st_box_xf(st, Transform3D(Basis.IDENTITY, Vector3(cx - 0.18, 0.75, cz)), Vector3(0.28, 0.08, 0.54), c_pillow)
 
-	# --- (B) Stainless Wheeled Stretcher parked beside ramp at local (-2.4, 0.0, -0.1) -> world (-126.4, 2.48, -160.9) ---
-	var sx := -2.40
-	var sz := -0.10
+	# --- (B) Stainless Wheeled Stretcher parked neatly beside cart at local (-3.05, 0.0, +0.55) -> world (-134.55, 2.48, -156.85) ---
+	var sx := -3.05
+	var sz := 0.55
 	# Tubular stainless X-frame legs, lower tray & 4 caster wheels
 	for lx: float in [sx - 0.76, sx + 0.76]:
 		for lz: float in [sz - 0.28, sz + 0.28]:
@@ -2875,9 +2955,7 @@ func _build_west_complex_signboards_atlas(py: float) -> void:
 	_st_uv_quad_xf(st, Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-225.28, py + 3.16, -198.0)), 5.04, 0.78, uv_can)
 	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(-218.5, py + 3.16, -192.72)), 5.04, 0.78, uv_can)
 
-	# Bottom-right (640..1024, 256..512): "CẤP CỨU · BỆNH XÁ" on Hospital South Emergency Canopy fascia
-	var uv_med := Rect2(642.0 * INV_W, 258.0 * INV_H, 380.0 * INV_W, 252.0 * INV_H)
-	_st_uv_quad_xf(st, Transform3D(Basis.IDENTITY, Vector3(-124.0, OceanPhysics.ISLAND_GROUND_Y + 3.74, -158.42)), 5.60, 0.78, uv_med)
+	# (Hospital Emergency Canopy signboard moved to dedicated high-res emissive red sign in _build_hospital_canopy_signboard!)
 
 	var smat := StandardMaterial3D.new()
 	smat.albedo_color = Color(0.95, 0.94, 0.92)
