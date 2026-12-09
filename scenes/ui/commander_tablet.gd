@@ -5236,7 +5236,7 @@ func _build_tab_navy(parent: Control) -> Control:
 	_build_csb8005_fleet_card(_navy_right_vb)
 	_build_kilo636_fleet_card(_navy_right_vb)
 	_add_fleet_card(_navy_right_vb, "missile", "Tàu Tên Lửa Molniya 1241.8 HQ-375 (Ụ Nổi 01)", [
-		["Báo cáo trực chiến", "hq377", "status", "radio"],
+		["Báo cáo trực chiến", "hq375", "status", "radio"],
 	])
 	_add_fleet_card(_navy_right_vb, "gift", "Tàu Vận Tải & Tiếp Tế HQ-571 Trường Sa", [
 		["Gọi chuyến hàng & quà khẩn cấp từ đất liền", "hq561", "urgent_supply", "ship"],

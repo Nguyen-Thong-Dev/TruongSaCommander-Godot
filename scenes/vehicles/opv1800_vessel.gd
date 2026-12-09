@@ -324,8 +324,12 @@ func _exit_tree() -> void:
 		_bow_wave_vfx.reset_vfx()
 	if _flag_mi != null and is_instance_valid(_flag_mi):
 		_flag_mi.material_override = null
+	if _flag_mat != null:
+		_flag_mat.set_shader_parameter(&"u_flag_tex", null)
+		_flag_mat.shader = null
 	_flag_mi = null
 	_flag_mat = null
+	_mooring_rig = null
 	_curved_wake = null
 	_bow_wave_vfx = null
 	_radars.clear()
@@ -392,12 +396,12 @@ func _build_vessel_visuals() -> void:
 			if cr is Dictionary:
 				_crew_rigs.append(cr as Dictionary)
 
-	# World-anchored Pier 3 West Mooring Lines & Walkable Gangway (toggled on/off with moored state!)
-	var parent_node := get_parent()
-	var moor_parent: Node3D = (parent_node as Node3D) if parent_node is Node3D else self
-	_mooring_rig = OPV1800ModelBuilder.build_berth_mooring_and_gangway(moor_parent, BERTH_POS, 210.0, OceanPhysics.ISLAND_PIER_Y)
-	if _mooring_rig != null and moor_parent == self:
+	# World-anchored Pier 3 West Mooring Lines & Walkable Gangway parented to self with top_level=true
+	# (hides automatically with _csb8005 during InteriorManager transitions, and toggles collider off when unmoored!)
+	_mooring_rig = OPV1800ModelBuilder.build_berth_mooring_and_gangway(self, BERTH_POS, 210.0, OceanPhysics.ISLAND_PIER_Y)
+	if _mooring_rig != null:
 		_mooring_rig.top_level = true
+		_mooring_rig.global_transform = Transform3D.IDENTITY
 
 
 func _build_cameras() -> void:
@@ -620,6 +624,11 @@ func set_port_davit_deployed(deployed: bool) -> void:
 	port_davit_toggled.emit(deployed)
 
 
+func toggle_port_davit() -> void:
+	set_port_davit_deployed(not _port_davit_deployed)
+	vessel_announcement.emit("[CSB 8005] Cần cẩu xuồng RHIB CSB 8005-01: %s." % ("Vươn ra mạn ngoài" if _port_davit_deployed else "Thu về vị trí cố định"))
+
+
 func set_port_davit_cables_visible(vis: bool) -> void:
 	_port_davit_cables_active = vis
 	if _davit_cables != null and is_instance_valid(_davit_cables):
@@ -635,11 +644,19 @@ func set_rhib_hud_status(state_label: String, deployed: bool, can_hoist: bool) -
 func _apply_davit_pose(dt: float) -> void:
 	var target_t: float = 1.0 if _port_davit_deployed else 0.0
 	_port_davit_swing_t = move_toward(_port_davit_swing_t, target_t, dt * 1.15)
+	var ang: float = lerpf(0.0, -0.82, _port_davit_swing_t)
 	if _davit_pivot != null and is_instance_valid(_davit_pivot):
-		# Negative Z rotation slews arms smoothly outward toward +X (seaward West basin!)
-		_davit_pivot.rotation.z = lerpf(0.0, -0.58, _port_davit_swing_t)
+		# Negative Z rotation (-0.82 rad) slews pulley tip from (6.25, 11.75) to (9.10, 9.51) directly over RHIB_OUTBOARD_LOCAL!
+		_davit_pivot.rotation.z = ang
 	if _davit_cables != null and is_instance_valid(_davit_cables):
 		_davit_cables.visible = _port_davit_cables_active
+		if _port_davit_cables_active:
+			var ca: float = cos(ang)
+			var sa: float = sin(ang)
+			var tip_x: float = 1.15 * ca - 4.40 * sa
+			var tip_y: float = 1.15 * sa + 4.40 * ca
+			_davit_cables.position = Vector3(5.10 + tip_x, 7.35 + tip_y, 8.20)
+			_davit_cables.rotation = Vector3.ZERO
 
 
 # ==============================================================================
@@ -855,12 +872,13 @@ func command_stop_at_sea() -> void:
 	vessel_announcement.emit("[CSB 8005] Đã hủy chế độ tự lái và dừng máy giữ vị trí.")
 
 
-func command_gps_route(target_xz: Vector2, label: String = "Tọa độ GPS") -> void:
+func command_gps_route(target_xz: Vector2, label: String = "Tọa độ GPS", silent: bool = false) -> void:
 	var safe_t := target_xz
 	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
 		safe_t = _ocean_physics.call("clamp_marine_destination", target_xz, false, false)
 	_start_autopilot_to("gps", "GPS: %s" % label, [safe_t], false)
-	vessel_announcement.emit("[CSB 8005] Bắt đầu hành trình tự lái tới %s (%.0f, %.0f)." % [label, safe_t.x, safe_t.y])
+	if not silent:
+		vessel_announcement.emit("[CSB 8005] Bắt đầu hành trình tự lái tới %s (%.0f, %.0f)." % [label, safe_t.x, safe_t.y])
 
 
 func command_fleet_waypoints(wps: Array[Vector2], label: String = "Hải trình Biên đội") -> void:
@@ -883,8 +901,8 @@ func start_autopilot_patrol(mode: String) -> void:
 			command_stop_at_sea()
 
 
-func start_gps_autopilot(target_xz: Vector2, label: String = "Tọa độ GPS") -> void:
-	command_gps_route(target_xz, label)
+func start_gps_autopilot(target_xz: Vector2, label: String = "Tọa độ GPS", silent: bool = false) -> void:
+	command_gps_route(target_xz, label, silent)
 
 
 func clear_active_projectiles() -> void:
@@ -1568,21 +1586,37 @@ func _clamp_onboard_walk_pos(p: Vector3) -> Vector3:
 		z = clampf(z, -10.85, -1.75)
 		return Vector3(x, 11.40, z)
 
-	# 2. On Upper Deck & Bridge Stairs (7.2 <= Y < 10.2)
+	# 2. On Upper Deck, Port Stair 1 Landing Bridge & Open-Air Stair 2 (7.2 <= Y < 10.2)
 	if y >= 7.2:
-		if z >= -1.8 and z <= 1.75 and absf(x) <= 0.88:
-			var u := clampf((1.75 - z) / 3.55, 0.0, 1.0)
+		if z >= -1.85 and z <= 1.75 and absf(x) <= 0.88:
+			var u := clampf((1.75 - z) / 3.60, 0.0, 1.0)
 			return Vector3(clampf(x, -0.72, 0.72), lerpf(8.80, 11.40, u), z)
-		if x <= -4.75 and z >= -2.35 and z <= 2.55:
+		# Stair 1 Top Landing Bridge (Z in [-2.85..-1.65], X in [-6.05..-4.45]): seamless walk onto Upper Deck with zero X-teleport!
+		if x < -4.55 and z >= -2.85 and z <= -1.65:
+			return Vector3(clampf(x, -6.00, -4.55), 8.80, clampf(z, -2.75, -1.70))
+		if x <= -4.95 and z > -1.65 and z <= 2.55:
 			# Descending Port Exterior Stairway to Main Deck
-			var u := clampf((z + 2.35) / 4.90, 0.0, 1.0)
-			return Vector3(clampf(x, -6.05, -5.05), lerpf(8.80, 4.65, u), z)
-		return Vector3(clampf(x, -4.50, 4.50), 8.80, clampf(z, -14.2, 2.25))
+			var u := clampf((z + 1.65) / 4.20, 0.0, 1.0)
+			return Vector3(clampf(x, -6.00, -5.08), lerpf(8.80, 4.65, u), z)
+		var ux := clampf(x, -4.55, 4.55)
+		var uz := clampf(z, -16.60, 2.20)
+		# Walk cleanly around recessed Tier 2 solid cabin (X in [-3.45..+3.45], Z in [-12.85..-1.75])
+		if absf(ux) < 3.45 and uz > -12.85 and uz < -1.75:
+			var d_side := 3.45 - absf(ux)
+			var d_aft := -1.75 - uz
+			var d_fwd := uz - (-12.85)
+			if d_side <= d_aft and d_side <= d_fwd:
+				ux = -3.45 if ux < 0.0 else 3.45
+			elif d_aft <= d_fwd:
+				uz = -1.75
+			else:
+				uz = -12.85
+		return Vector3(ux, 8.80, uz)
 
 	# 3. Main Deck, Foredeck & Open Aft Helideck (Y < 7.2)
 	if x <= -4.95 and z >= -2.35 and z <= 2.55 and p.y >= 4.55 and _onboard_local_pos.z > z:
-		var u := clampf((2.55 - z) / 4.90, 0.0, 1.0)
-		return Vector3(clampf(x, -6.05, -5.05), lerpf(4.65, 8.80, u), z)
+		var u := clampf((2.55 - z) / 4.20, 0.0, 1.0)
+		return Vector3(clampf(x, -6.00, -5.08), lerpf(4.65, 8.80, u), z)
 
 	# Open Aft Helideck (Z >= 18.0): full open landing area!
 	if z >= 18.0:
@@ -1785,6 +1819,14 @@ func is_onboard_walk_active() -> bool:
 	return _is_controlling and not _drone_remote_paused and _camera_mode == 2
 
 
+func is_walking_onboard() -> bool:
+	return is_onboard_walk_active()
+
+
+func is_rth_active() -> bool:
+	return autopilot_mission and _ap_mode == "return"
+
+
 # ==============================================================================
 # HUD CONNECTION & ACTIONS (COMPATIBLE WITH CSB8002HUD)
 # ==============================================================================
@@ -1928,6 +1970,8 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 
 
 func enter_vehicle(player: Node3D, initial_cam_mode: int = 0) -> void:
+	if is_busy_with_sar():
+		abort_maritime_sar()
 	_player_ref = player
 	_is_controlling = true
 	_drone_remote_paused = false
@@ -1944,6 +1988,16 @@ func enter_vehicle(player: Node3D, initial_cam_mode: int = 0) -> void:
 	_sync_lod_visibility(true)
 	_refresh_active_camera()
 	vessel_announcement.emit("[CSB 8005] Thủ Trưởng đã lên tàu tuần tra Damen OPV 1800 CSB 8005! [V] Đổi góc nhìn/Đi bộ · [Space] Pháo mũi · [Q] Vòi rồng.")
+
+
+func board_from_rhib_hoist(player: Node3D) -> void:
+	enter_vehicle(player, 2)
+	_onboard_local_pos = Vector3(5.65, 4.65, 4.60)
+	_onboard_local_yaw = PI * 0.5
+	_onboard_local_pitch = -0.04
+	_update_cameras(0.016)
+	walk_mode_changed.emit(true)
+	vessel_announcement.emit("[CSB 8005] Đã cẩu xuồng CSB 8005-01 lên boong! Thủ Trưởng đứng cạnh bảng điều khiển cần cẩu (Chế độ Đi Bộ).")
 
 
 func exit_vehicle() -> Vector3:
@@ -2196,6 +2250,12 @@ func _set_moored_at_berth(moored: bool) -> void:
 			_curved_wake.clear_trail()
 	if _mooring_rig != null and is_instance_valid(_mooring_rig):
 		_mooring_rig.visible = moored
+		var gw_sb := _mooring_rig.get_node_or_null("OPV1800GangwayCollider") as StaticBody3D
+		if gw_sb != null:
+			gw_sb.collision_layer = 1 if moored else 0
+			for ch: Node in gw_sb.get_children():
+				if ch is CollisionShape3D:
+					(ch as CollisionShape3D).disabled = not moored
 
 
 # ==============================================================================

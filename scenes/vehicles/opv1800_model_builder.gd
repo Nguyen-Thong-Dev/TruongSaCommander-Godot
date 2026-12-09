@@ -541,6 +541,10 @@ static func _build_faceted_superstructure(st: SurfaceTool) -> void:
 	# Recessed RHIB Boat Bay Deck & Dark Inner Alcove Wall (X = +4.40, Z in [+4.8 .. +11.6])
 	_st_box(st, Vector3(5.35, MAIN_DECK_Y + 0.08, 8.20), Vector3(1.90, 0.16, 6.80), C_STEEL_DARK)
 	_st_box(st, Vector3(4.42, 6.85, 8.20), Vector3(0.14, 4.20, 6.60), C_MAST_PANEL)
+	# Fixed Twin Hydraulic RHIB Davit Pedestals baked into Hull (0 extra DC; stay vertical when arms slew!)
+	for d_dz: float in [-2.40, 2.40]:
+		_st_box(st, Vector3(5.10, MAIN_DECK_Y + 1.35, 8.20 + d_dz), Vector3(0.46, 2.70, 0.46), C_SAFETY_YELLOW)
+		_st_box(st, Vector3(5.10, MAIN_DECK_Y + 0.12, 8.20 + d_dz), Vector3(0.68, 0.24, 0.68), C_STEEL_DARK)
 	# RHIB Davit Control Console Box at (4.85, 4.65, 4.25)
 	_st_box(st, Vector3(4.85, MAIN_DECK_Y + 0.65, 4.25), Vector3(0.42, 1.30, 0.56), C_CSB_BLUE)
 	_st_box(st, Vector3(4.88, MAIN_DECK_Y + 1.18, 4.25), Vector3(0.46, 0.24, 0.48), C_SAFETY_YELLOW)
@@ -551,12 +555,13 @@ static func _build_faceted_superstructure(st: SurfaceTool) -> void:
 		_st_box(st, Vector3(0.0, 5.20 + float(slat) * 0.68, 17.61), Vector3(5.60, 0.08, 0.04), C_STEEL_MID)
 	_st_box(st, Vector3(0.0, 9.18, 17.58), Vector3(6.10, 0.22, 0.18), C_SAFETY_YELLOW)
 
-	# 3. Upper Deck Tier 2 Support (Y=8.80 .. Bridge Floor Y=11.40, Z=-13.8 .. +1.2)
+	# 3. Recessed Upper Deck Tier 2 Support (Y=8.80 .. Bridge Floor Y=11.40, X in [-3.20..+3.20], Z in [-12.60..-2.00])
+	# Leaves open 1.4m side walkways (|X| in [3.25..4.65]) & wide aft terrace (Z in [-2.00..+2.30]) for Stairs 1 & 2!
 	_st_tapered_block(
 		st,
-		Vector3(0.0, UPPER_DECK_Y, -6.30),
-		Vector2(9.20, 15.00),
-		Vector2(8.70, 13.80),
+		Vector3(0.0, UPPER_DECK_Y, -7.30),
+		Vector2(6.40, 10.60),
+		Vector2(6.20, 10.20),
 		BRIDGE_FLOOR_Y - UPPER_DECK_Y,
 		C_SUPER_WHITE,
 		C_DECK_GREY
@@ -723,7 +728,7 @@ static func _build_aft_helideck_structure(st: SurfaceTool) -> void:
 
 
 static func _build_exterior_stairs_and_rails(st: SurfaceTool) -> void:
-	# Walkable Port Exterior Stairway: Main Deck (Y=4.65, Z=2.6) -> Upper Deck (Y=8.80, Z=-2.4) at X=-5.55
+	# Walkable Port Exterior Stairway: Main Deck (Y=4.65, Z=2.40) -> Upper Deck Landing Bridge (Y=8.80, Z=-2.20) at X=-5.55
 	var s1_steps: int = 12
 	for i: int in range(s1_steps):
 		var u: float = float(i) / float(s1_steps - 1)
@@ -731,8 +736,12 @@ static func _build_exterior_stairs_and_rails(st: SurfaceTool) -> void:
 		var sz: float = lerpf(2.40, -2.20, u)
 		_st_box(st, Vector3(-5.55, sy, sz), Vector3(0.92, 0.08, 0.36), C_STEEL_MID)
 	_st_strut(st, Vector3(-6.02, MAIN_DECK_Y + 1.02, 2.50), Vector3(-6.02, UPPER_DECK_Y + 1.02, -2.30), 0.045, C_HULL_WHITE)
+	# Port Stair 1 Top Landing Bridge seamlessly joining X=-6.05 to open Upper Deck walkway X=-4.45 (Z in [-2.85..-1.65])
+	_st_box(st, Vector3(-5.25, UPPER_DECK_Y - 0.07, -2.25), Vector3(1.62, 0.14, 1.24), C_DECK_GREY)
+	_st_box(st, Vector3(-6.02, UPPER_DECK_Y + 1.00, -2.25), Vector3(0.05, 0.05, 1.24), C_HULL_WHITE)
+	_st_box(st, Vector3(-5.25, UPPER_DECK_Y + 1.00, -2.85), Vector3(1.56, 0.05, 0.05), C_HULL_WHITE)
 
-	# Walkable Upper-to-Bridge Aft Stairway: Upper Deck (Y=8.80, Z=+1.8) -> Bridge Deck (Y=11.40, Z=-1.8) at X=0.0
+	# Walkable Upper-to-Bridge Aft Stairway (100% open-air aft of recessed Tier 2 Z=-2.00): Upper Deck (Z=+1.65) -> Bridge Door (Z=-1.75)
 	var s2_steps: int = 9
 	for i: int in range(s2_steps):
 		var u: float = float(i) / float(s2_steps - 1)
@@ -742,13 +751,15 @@ static func _build_exterior_stairs_and_rails(st: SurfaceTool) -> void:
 	for sx: float in [-0.76, 0.76]:
 		_st_strut(st, Vector3(sx, UPPER_DECK_Y + 1.02, 1.70), Vector3(sx, BRIDGE_FLOOR_Y + 1.02, -1.80), 0.045, C_HULL_WHITE)
 
-	# Upper deck perimeter guardrails (Y=8.80) along port/starboard edges
-	for sx: float in [-1.0, 1.0]:
-		_st_box(st, Vector3(sx * 4.65, UPPER_DECK_Y + 1.00, -10.5), Vector3(0.05, 0.05, 11.5), C_HULL_WHITE)
-		_st_box(st, Vector3(sx * 4.65, UPPER_DECK_Y + 0.52, -10.5), Vector3(0.04, 0.04, 11.5), C_STEEL_MID)
-	# Bridge aft walkway handrail behind bridge door (Z = -2.0 .. +2.2, Y = 8.80..11.40)
-	_st_box(st, Vector3(-2.65, UPPER_DECK_Y + 1.00, 2.35), Vector3(4.10, 0.05, 0.05), C_HULL_WHITE)
-	_st_box(st, Vector3( 2.65, UPPER_DECK_Y + 1.00, 2.35), Vector3(4.10, 0.05, 0.05), C_HULL_WHITE)
+	# Upper deck perimeter guardrails (Y=8.80) along port/starboard edges (leaving Stair 1 landing entry open at Port Z=[-2.85..-1.65]!)
+	_st_box(st, Vector3(-4.65, UPPER_DECK_Y + 1.00, -9.80), Vector3(0.05, 0.05, 13.8), C_HULL_WHITE)
+	_st_box(st, Vector3(-4.65, UPPER_DECK_Y + 0.52, -9.80), Vector3(0.04, 0.04, 13.8), C_STEEL_MID)
+	_st_box(st, Vector3(-4.65, UPPER_DECK_Y + 1.00,  0.35), Vector3(0.05, 0.05,  3.9), C_HULL_WHITE)
+	_st_box(st, Vector3( 4.65, UPPER_DECK_Y + 1.00, -7.45), Vector3(0.05, 0.05, 19.4), C_HULL_WHITE)
+	_st_box(st, Vector3( 4.65, UPPER_DECK_Y + 0.52, -7.45), Vector3(0.04, 0.04, 19.4), C_STEEL_MID)
+	# Upper deck aft terrace handrail (Z = +2.32, Y = 8.80)
+	_st_box(st, Vector3(-2.65, UPPER_DECK_Y + 1.00, 2.32), Vector3(4.10, 0.05, 0.05), C_HULL_WHITE)
+	_st_box(st, Vector3( 2.65, UPPER_DECK_Y + 1.00, 2.32), Vector3(4.10, 0.05, 0.05), C_HULL_WHITE)
 
 
 # ==============================================================================
@@ -1183,14 +1194,16 @@ static func _get_or_build_radar_mesh() -> ArrayMesh:
 
 
 static func _spawn_rhib_davit(parent: Node3D) -> Dictionary:
-	# Seaward (+X) Hydraulic Slewing Davit Crane hinged at X = +5.10, Y = 7.35, Z = 8.20
-	# Pivoting around Z by negative angle (-0.68 rad) swings the davit heads cleanly outboard toward +X (+9.10)!
+	# Seaward (+X) Hydraulic Slewing Davit Crane hinged at fixed pedestal top (5.10, 7.35, 8.20):
+	# Pulley sheaves at pivot-local (1.15, 4.40, +-2.40):
+	# - Stowed (rot.z = 0.0): ship-local (6.25, 11.75, 8.20) -> directly above RHIB_STOWED_LOCAL X=6.25!
+	# - Deployed (rot.z = -0.82 rad): ship-local (9.10, 9.51, 8.20) -> directly above RHIB_OUTBOARD_LOCAL (9.10, 7.25, 8.20)!
 	var pivot := Node3D.new()
 	pivot.name = "OPV_DavitPivot"
 	pivot.position = Vector3(5.10, 7.35, 8.20)
 	parent.add_child(pivot)
 
-	# DC 12: Unified 1-DC twin hydraulic slewing davit arms + spreader beam
+	# Unified 1-DC twin hydraulic slewing davit arms + spreader beam (pedestals are baked into OPV_ExteriorHull)
 	var arms_mi := MeshInstance3D.new()
 	arms_mi.name = "OPV_DavitArms"
 	arms_mi.mesh = _get_or_build_davit_arms_mesh()
@@ -1199,15 +1212,16 @@ static func _spawn_rhib_davit(parent: Node3D) -> Dictionary:
 	arms_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	pivot.add_child(arms_mi)
 
-	# Toggleable lowering/hoisting cables (hidden when idle -> 0 DC!)
+	# Strictly vertical lowering/hoisting cables parented to model_root (repositioned to live pulley tip by vessel, hidden when idle -> 0 DC!)
 	var cables_mi := MeshInstance3D.new()
 	cables_mi.name = "OPV_DavitCables"
 	cables_mi.mesh = _get_or_build_davit_cables_mesh()
+	cables_mi.position = Vector3(6.25, 11.75, 8.20)
 	cables_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cables_mi.visibility_range_end = 280.0
 	cables_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	cables_mi.visible = false
-	pivot.add_child(cables_mi)
+	parent.add_child(cables_mi)
 
 	return {"pivot": pivot, "cables": cables_mi}
 
@@ -1217,14 +1231,14 @@ static func _get_or_build_davit_arms_mesh() -> ArrayMesh:
 		return _cached_davit_arms_mesh
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Twin hydraulic curved arms at local Z = -2.40 (fwd) and +2.40 (aft)
+	# Twin hydraulic curved arms at local Z = -2.40 (fwd) and +2.40 (aft), pulley head at exact (1.15, 4.40, dz)
 	for dz: float in [-2.40, 2.40]:
-		_st_box(st, Vector3(0.0, -1.25, dz), Vector3(0.42, 2.50, 0.42), C_SAFETY_YELLOW)
-		_st_strut(st, Vector3(0.0, 0.0, dz), Vector3(1.10, 1.35, dz), 0.14, C_SAFETY_YELLOW)
-		_st_strut(st, Vector3(1.10, 1.35, dz), Vector3(2.85, 1.15, dz), 0.13, C_SAFETY_YELLOW)
-		_st_cyl(st, Vector3(2.85, 1.05, dz), 0.16, 0.16, 0.24, C_STEEL_DARK, 8)
-	# Longitudinal spreader crossbeam connecting both davit heads
-	_st_box(st, Vector3(1.25, 1.25, 0.0), Vector3(0.18, 0.18, 4.95), C_STEEL_DARK)
+		_st_cyl(st, Vector3(0.0, 0.0, dz), 0.18, 0.18, 0.36, C_STEEL_DARK, 8, Vector3(PI * 0.5, 0.0, 0.0))
+		_st_strut(st, Vector3(0.0, 0.0, dz), Vector3(0.35, 3.05, dz), 0.14, C_SAFETY_YELLOW)
+		_st_strut(st, Vector3(0.35, 3.05, dz), Vector3(1.15, 4.40, dz), 0.13, C_SAFETY_YELLOW)
+		_st_cyl(st, Vector3(1.15, 4.40, dz), 0.18, 0.18, 0.24, C_STEEL_DARK, 8, Vector3(PI * 0.5, 0.0, 0.0))
+	# Longitudinal spreader crossbeam connecting both arms
+	_st_box(st, Vector3(0.35, 3.05, 0.0), Vector3(0.18, 0.18, 4.95), C_STEEL_DARK)
 	var mesh: ArrayMesh = st.commit()
 	if mesh != null and mesh.get_surface_count() > 0:
 		mesh.surface_set_material(0, _get_hull_mat())
@@ -1237,8 +1251,9 @@ static func _get_or_build_davit_cables_mesh() -> ArrayMesh:
 		return _cached_davit_cables_mesh
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Cables hang straight down (-Y) from top origin (0, 0, +-2.40) by 9.20m down to water surface!
 	for dz: float in [-2.40, 2.40]:
-		_st_cyl(st, Vector3(2.85, -2.55, dz), 0.035, 0.035, 7.10, C_STEEL_DARK, 6)
+		_st_cyl(st, Vector3(0.0, -4.60, dz), 0.036, 0.036, 9.20, C_STEEL_DARK, 6)
 	var mesh: ArrayMesh = st.commit()
 	if mesh != null and mesh.get_surface_count() > 0:
 		mesh.surface_set_material(0, _get_hull_mat())
@@ -1251,23 +1266,27 @@ static func _get_or_build_davit_cables_mesh() -> ArrayMesh:
 # ==============================================================================
 
 static func _spawn_hull_label3ds(parent: Node3D) -> void:
-	# Compute exact mid-forward hull flare angle at Z = -13.5 so labels hug hull smoothly
-	var s_fwd := _sample_hull_station(-18.5)
-	var s_aft := _sample_hull_station(-8.5)
-	var x_mid: float = (float(s_fwd["hb_deck"]) + float(s_aft["hb_deck"])) * 0.5 + 0.08
-	var flare_rad: float = atan2(float(s_aft["hb_deck"]) - float(s_fwd["hb_deck"]), 10.0)
+	# Sample exact stealth chine knuckle (hb_deck * 1.015) around Z = -12.0 so labels sit cleanly outside hull surface (+0.10..0.25m clear!)
+	var s_fwd := _sample_hull_station(-17.0)
+	var s_mid := _sample_hull_station(-12.0)
+	var s_aft := _sample_hull_station(-7.0)
+	var x_fwd_c: float = float(s_fwd["hb_deck"]) * 1.015
+	var x_mid_c: float = float(s_mid["hb_deck"]) * 1.015
+	var x_aft_c: float = float(s_aft["hb_deck"]) * 1.015
+	var x_label: float = maxf(x_mid_c, (x_fwd_c + x_aft_c) * 0.5) + 0.13
+	var flare_rad: float = atan2(x_aft_c - x_fwd_c, 10.0)
 
 	# 1. Port Flank (-X): "8005   VIETNAM COAST GUARD"
 	var lbl_port := _make_hull_label("8005   VIETNAM COAST GUARD", 92, 0.0115)
 	lbl_port.name = "OPV_PortHullLabel"
-	lbl_port.position = Vector3(-x_mid, 2.95, -13.5)
+	lbl_port.position = Vector3(-x_label, 2.95, -12.0)
 	lbl_port.rotation = Vector3(0.0, -PI * 0.5 + flare_rad, 0.0)
 	parent.add_child(lbl_port)
 
 	# 2. Starboard Flank (+X): "VIETNAM COAST GUARD   8005"
 	var lbl_stbd := _make_hull_label("VIETNAM COAST GUARD   8005", 92, 0.0115)
 	lbl_stbd.name = "OPV_StbdHullLabel"
-	lbl_stbd.position = Vector3(x_mid, 2.95, -13.5)
+	lbl_stbd.position = Vector3(x_label, 2.95, -12.0)
 	lbl_stbd.rotation = Vector3(0.0, PI * 0.5 - flare_rad, 0.0)
 	parent.add_child(lbl_stbd)
 
@@ -1529,8 +1548,10 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	# 4. Superstructure core solid wall collider (prevents walking through enclosed hangar/cabins)
 	_add_col_box(sb, Vector3(0.0, 7.05, 10.35), Vector3(8.80, 4.70, 14.20))
 	_add_col_box(sb, Vector3(0.0, 6.72, -7.50), Vector3(9.40, 4.10, 19.40))
-	# 5. Upper Deck platform (Y = 8.80)
-	_add_col_box(sb, Vector3(0.0, UPPER_DECK_Y - 0.20, -6.30), Vector3(9.20, 0.40, 15.00))
+	# 5. Upper Deck platform (Y = 8.80, Z in [-17.20..+2.30] covering side walkways, aft terrace & Stair 2 foot) + Port Stair 1 Top Landing Bridge + Tier 2 Core Wall
+	_add_col_box(sb, Vector3(0.0, UPPER_DECK_Y - 0.20, -7.45), Vector3(9.30, 0.40, 19.50))
+	_add_col_box(sb, Vector3(-5.25, UPPER_DECK_Y - 0.12, -2.25), Vector3(1.68, 0.24, 1.30))
+	_add_col_box(sb, Vector3(0.0, 10.10, -7.30), Vector3(6.30, 2.50, 10.50))
 	# 6. 360 Panoramic Bridge Floor + Wings (Y = 11.40)
 	_add_col_box(sb, Vector3(0.0, BRIDGE_FLOOR_Y - 0.16, -7.30), Vector3(8.50, 0.32, 10.40))
 	_add_col_box(sb, Vector3(-5.50, BRIDGE_FLOOR_Y - 0.16, -7.90), Vector3(2.55, 0.32, 3.40))
@@ -1669,7 +1690,7 @@ static func _get_or_build_occluder() -> ArrayOccluder3D:
 	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 1.20, 28.0), Vector3(10.0, 5.20, 18.0))
 	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 6.95, 10.35), Vector3(8.40, 4.40, 13.60))
 	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 6.72, -7.50), Vector3(8.80, 3.80, 18.40))
-	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 10.10, -6.30), Vector3(8.20, 2.30, 13.20))
+	WorldBuilderUtils.append_occluder_box(verts, indices, Vector3(0.0, 10.10, -7.30), Vector3(6.00, 2.30, 10.00))
 	var occ := ArrayOccluder3D.new()
 	occ.set_arrays(verts, indices)
 	_cached_occluder = occ

@@ -4626,6 +4626,8 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 
 
 func enter_vehicle(player: Node3D) -> void:
+	if is_busy_with_sar():
+		abort_maritime_sar()
 	_player_ref = player
 	_is_controlling = true
 	_is_walking_onboard = false

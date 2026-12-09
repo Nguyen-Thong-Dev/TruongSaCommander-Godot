@@ -2785,6 +2785,8 @@ func is_chauffeur_mode() -> bool:
 func enter_chauffeur_mode(player: Node3D) -> void:
 	if not is_deployed():
 		return
+	if is_sar_sortie_active():
+		abort_sar_pickup_sortie()
 	_player_ref = player
 	_is_controlling = true
 	_gps_autopilot = false
@@ -3227,6 +3229,8 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 func enter_vehicle(player: Node3D) -> void:
 	if not is_deployed():
 		return
+	if is_sar_sortie_active():
+		abort_sar_pickup_sortie()
 	_player_ref = player
 	_is_controlling = true
 	_gps_autopilot = false

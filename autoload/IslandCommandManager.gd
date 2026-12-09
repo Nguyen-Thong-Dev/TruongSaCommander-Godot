@@ -1344,13 +1344,13 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 						]
 			else:
 				msg = "[KỲ HẠM HQ-179] Kỳ Hạm HQ-179 Đinh Tiên Hoàng chưa sẵn sàng nhận lệnh."
-		"hq377":
-			# V4.0 Wave 2: Molniya 1241.8 Squadron (HQ-377, HQ-378) moored at Finger Piers 2 & 3; HQ-375 in Floating Drydock
+		"hq375", "hq377":
+			# V11.0.0: Molniya 1241.8 HQ-375 maintained on keel blocks in Floating Drydock 01 (HQ-377/378 berths reassigned to CSB 8005)
 			if mission_id == "dk1_patrol" and _ssn189 != null:
 				_ssn189.start_north_patrol()
-				msg = "[HẠM ĐỘI] Biên đội Molniya 377/378 trực chiến tại Cầu 2-3; Tàu Ngầm Kilo 636 HQ-182 xuất kích tuần tra thay thế!"
+				msg = "[HẠM ĐỘI] Tàu tên lửa Molniya HQ-375 đang bảo dưỡng kỹ thuật tại Ụ Nổi 01; Tàu Ngầm Kilo 636 HQ-182 xuất kích tuần tra thay thế!"
 			else:
-				msg = "[HẠM ĐỘI] Biên đội Molniya 1241.8 (HQ-377 Cầu 2 · HQ-378 Cầu 3 · HQ-375 Ụ Nổi) giữ vững trạng thái sẵn sàng chiến đấu!"
+				msg = "[HẠM ĐỘI] Tàu tên lửa Molniya 1241.8 HQ-375 đang bảo dưỡng chuẩn sẵn sàng chiến đấu tại Ụ Nổi 01 (Cầu cảng 3 Tây thuộc biên chế CSB 8005)!"
 		"hq561":
 			if _surface_fleet != null:
 				_surface_fleet.call_hq561_urgent_supply()
