@@ -8,6 +8,7 @@ signal day_changed(day_number: int)
 signal stamina_changed(new_stamina: float)
 signal commander_stats_changed()
 signal outfit_changed(outfit_idx: int, outfit_name: String)
+signal phuong_anh_outfit_changed(outfit_id: String)
 signal buff_changed(buff_name: String, time_left: float)
 signal radar_scan_triggered(duration: float)
 signal gps_changed(active: bool, label: String, world_pos: Vector3)
@@ -87,6 +88,20 @@ const OUTFIT_NAMES: PackedStringArray = [
 	"Quân phục Kaki Công tác",
 	"Dã chiến Rằn ri HQĐB",
 	"Thường phục Hải quân + Short",
+]
+const PHUONG_ANH_OUTFIT_IDS: PackedStringArray = [
+	"auto",
+	"pa_ao_dai",
+	"pa_island_midi",
+	"pa_home_chef",
+	"pa_evening_silk",
+]
+const PHUONG_ANH_OUTFIT_LABELS: PackedStringArray = [
+	"Tự Động Theo Lịch",
+	"Áo Dài Hoa Bàng Vuông",
+	"Đầm Midi Biển Đảo",
+	"Đồ Nấu Bếp & Tạp Dề",
+	"Bộ Lụa Mặc Nhà Tối",
 ]
 
 ## 7 Iconic Wonders of the Truong Sa Archipelago (discoverable via Camera Photo Mode!)
@@ -216,6 +231,7 @@ var morale: float = 80.0
 var family_bond: float = 82.0
 var pet_dog_bond: float = 82.0
 var current_outfit: int = 0
+var phuong_anh_outfit_override: String = "auto"
 var active_buff: String = ""
 var buff_timer: float = 0.0
 var radar_long_scan_timer: float = 0.0
@@ -382,6 +398,7 @@ func reset_session_for_new_game() -> void:
 	photo_album.clear()
 	trophies_log = _make_default_trophies_log()
 	set_outfit(0)
+	set_phuong_anh_outfit_override("auto")
 	stamina_changed.emit(stamina)
 	family_bond_changed.emit(family_bond)
 	buff_changed.emit("", 0.0)
@@ -973,6 +990,22 @@ func set_outfit(idx: int) -> String:
 	var label := OUTFIT_NAMES[clamped]
 	outfit_changed.emit(current_outfit, label)
 	return label
+
+
+func set_phuong_anh_outfit_override(outfit_id: String) -> void:
+	var clean_id := outfit_id.strip_edges()
+	if not PHUONG_ANH_OUTFIT_IDS.has(clean_id):
+		clean_id = "auto"
+	phuong_anh_outfit_override = clean_id
+	phuong_anh_outfit_changed.emit(phuong_anh_outfit_override)
+
+
+func get_phuong_anh_outfit_label(outfit_id: String = "") -> String:
+	var key := phuong_anh_outfit_override if outfit_id.is_empty() else outfit_id
+	var idx := PHUONG_ANH_OUTFIT_IDS.find(key)
+	if idx < 0:
+		idx = 0
+	return PHUONG_ANH_OUTFIT_LABELS[idx]
 
 
 func apply_buff(buff_name: String, duration_sec: float = 120.0) -> void:

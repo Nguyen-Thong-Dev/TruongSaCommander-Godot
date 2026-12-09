@@ -1,30 +1,38 @@
 extends CharacterBody3D
 class_name IslandNPC
 
-## V3.0 Wave 1 Lifelike Island NPC (`IslandNPC.tscn`):
+## V10.0.0 Lifelike Island NPC (`IslandNPC.tscn`):
 ## - CharacterBody3D on Jolt Physics Layer 4 (bit 8), colliding cleanly with World(1) + Player/Vehicles(2) + NPCs(4)
 ## - Moves via velocity + move_and_slide() with NavigationAgent3D RVO + multi-directional soft separation & Player yield
-## - Supports all 4 smooth-skinned GLB variants (male_adult, female_adult, child, monk_elder)
-## - Dynamic Student Outfit Swapping (school uniform 06:15-11:30 vs casual home clothes) & commute-only 3D backpack
+## - Supports all 5 25-bone smooth-skinned GLB variants (male_adult, female_adult, phuong_anh, child, monk_elder)
+## - Dynamic Wardrobe System (Phương Anh 4-outfit auto/override + apron/sunhat/straw bag, Red/Blue Volleyball, Kids school/casual)
 ## - Exact dynamic seat_height sitting poses (NEVER stands up inside chairs on reactions/alt_activity!)
-## - Smooth < 5m Head/Neck/Shoulder gaze look-at toward Thủ Trưởng + 3-Tier Metal 60 FPS LOD
+## - Smooth < 6m (±75°) Head Look-At, Auto-Blink & Contextual Face Expressions, v9.0.0 Wind/Rain Reactions & 3-Tier Metal iOS LOD
 
-const HERO_DIST_SQ: float = 12.0 * 12.0
-const LOD0_DIST_SQ: float = 30.0 * 30.0
-const LOD1_DIST_SQ: float = 185.0 * 185.0
-const LOD1_AERIAL_DIST_SQ: float = 240.0 * 240.0
+const LOD0_DIST_SQ: float = 22.0 * 22.0 # < 22m: 60 Hz full 25 bones + Slerp + blink/expr + <6m Look-At
+const LOD1_DIST_SQ: float = 55.0 * 55.0 # 22..55m: 15 Hz Slerp, Look-At disabled
+const LOD_CULL_DIST_SQ: float = 185.0 * 185.0 # > 185m: hidden 2 Hz logic
+const LOD_CULL_AERIAL_DIST_SQ: float = 240.0 * 240.0
 const NPC_VISIBILITY_RANGE_END: float = 240.0
 const RVO_MAX_DIST_SQ: float = 42.0 * 42.0
 const RVO_STATIONARY_DIST_SQ: float = 14.0 * 14.0
 const KINEMATIC_LOD_DIST_SQ: float = 55.0 * 55.0
 const KINEMATIC_STEP_INTERVAL: float = 1.0 / 15.0 # 15 Hz kinematic NavMesh step beyond 55m
-const LOD_FAR_POSE_DIST_SQ: float = 45.0 * 45.0
 const FRUSTUM_CULL_MIN_DIST_SQ: float = 6.0 * 6.0
 const BUBBLE_DIST_SQ: float = 22.0 * 22.0
-const GAZE_DIST_SQ: float = 8.5 * 8.5
+const GAZE_DIST_SQ: float = 6.0 * 6.0 # < 6m smooth Head Look-At toward Commander Quốc Thông
+const GAZE_MAX_CONE_RAD: float = 1.30899694 # +/-75 degrees front visual cone
 const INTERACT_RADIUS: float = 3.2
-const LOD1_ANIM_INTERVAL: float = 1.0 / 12.0 # ~12 Hz at LOD1
-const LOD2_LOGIC_INTERVAL: float = 0.50 # 2 Hz
+const LOD1_ANIM_INTERVAL: float = 1.0 / 15.0 # 15 Hz at LOD1 (22..55m)
+const LOD2_ANIM_INTERVAL: float = 1.0 / 5.0 # 5 Hz at LOD2 (> 55m visible, skips face u_blink updates)
+const LOD2_LOGIC_INTERVAL: float = 0.50 # 2 Hz when culled (> 185m)
+const BLINK_DURATION_SEC: float = 0.14
+const BLINK_INTERVAL_MIN: float = 3.2
+const BLINK_INTERVAL_MAX: float = 6.5
+const PAGODA_POS_XZ := Vector2(113.5, -190.0)
+const MONUMENT_POS_XZ := Vector2(0.0, -138.0)
+const PAGODA_RADIUS_SQ: float = 26.0 * 26.0
+const MONUMENT_RADIUS_SQ: float = 36.0 * 36.0
 const NPC_GRAVITY: float = 18.0
 const NPC_MIN_SEP_DIST: float = 0.72
 const NPC_SOFT_SEP_DIST: float = 1.08
@@ -95,9 +103,24 @@ var home_building: String = "marine_barracks"
 var work_building: String = "hq_command"
 var preferred_slot: String = ""
 var appearance_spec: Dictionary = {}
+var _base_appearance_spec: Dictionary = {}
 var school_appearance_spec: Dictionary = {}
 var casual_appearance_spec: Dictionary = {}
 var _active_outfit_mode: String = "default"
+var _active_outfit_sig: String = ""
+var _dyn_outfit_id: String = ""
+var _dyn_hat_on: bool = false
+var _dyn_bag_on: bool = false
+var _dyn_apron_on: bool = false
+var _dyn_vball_team: int = -1
+var _outfit_sync_accum: float = 0.0
+var _gait_style: String = ""
+var _blink_rng_step: int = 1
+var _blink_timer: float = 3.6
+var _blink_elapsed: float = -1.0
+var _blink_value: float = 0.0
+var _last_pushed_blink: float = -1.0
+var _last_pushed_expr: int = -1
 var dialogue_pool: PackedStringArray = PackedStringArray()
 var area_report: String = ""
 
@@ -426,32 +449,57 @@ func _ready() -> void:
 	_bubble_label.visible = false
 	_bubble_label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# Build smooth-skinned 17-bone Skeleton3D humanoid rig (cast_shadow = false for Metal 60 FPS Rule #1!)
+	# Build smooth-skinned 25-bone Skeleton3D humanoid rig (cast_shadow = false for Metal 30/60 FPS Rule #1!)
 	_npc_id_hash = absi(npc_id.hash())
-	_rig = HumanoidRigHelper.build_character_rig(_visual_root, false, body_type)
+
+	if _base_appearance_spec.is_empty() and not appearance_spec.is_empty():
+		_base_appearance_spec = appearance_spec.duplicate(true)
+
+	var rig_btype := body_type
+	if npc_id == "fam_wife" and HumanoidRigHelper.RIG_PATHS.has("phuong_anh"):
+		rig_btype = "phuong_anh"
+		body_type = "phuong_anh"
+	_rig = HumanoidRigHelper.build_character_rig(_visual_root, false, rig_btype)
+	_gait_style = _resolve_npc_gait_style()
 	if not _rig.is_empty():
 		_rig["is_military"] = is_military
 		_rig["idle_variant"] = _npc_id_hash % 5
-	# Subtle natural individual height variation (+/-3%; child GLB already has authentic 1.24m proportions!)
-	var h_var := 0.97 + float(_rng_seed % 7) * 0.010
+		_rig["is_indoors"] = false
+		if not _gait_style.is_empty():
+			HumanoidRigHelper.set_gait_style(_rig, _gait_style)
+	# Subtle natural individual height variation (+/-3%; Phuong Anh & Child GLBs preserve exact hero proportions!)
+	var h_var := 1.0 if (npc_id == "fam_wife" or body_type == "phuong_anh") else (0.97 + float(_rng_seed % 7) * 0.010)
 	_visual_root.scale = Vector3(h_var, h_var, h_var)
 
-	if not appearance_spec.is_empty():
-		HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
-	if is_student:
-		sync_student_outfit_and_backpack(GameState.time_of_day)
+	if npc_id == "fam_wife":
+		if GameState != null and GameState.has_signal("phuong_anh_outfit_changed"):
+			if not GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
+				GameState.phuong_anh_outfit_changed.connect(_on_phuong_anh_outfit_changed)
+		sync_dynamic_outfit(GameState.time_of_day if GameState != null else 6.75, _get_effective_outfit_activity(), is_physically_outdoors())
+	else:
+		if not appearance_spec.is_empty():
+			HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
+		if is_student:
+			sync_student_outfit_and_backpack(GameState.time_of_day if GameState != null else 6.75)
 
 	# V3.0 Wave 4: Pre-attach hidden 3D umbrella or military olive rain poncho once at spawn (0 runtime allocs!)
 	# Weather changes are dispatched once centrally by LivingIslandAI._on_weather_changed (no duplicate signal!).
 	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav", "airfield_guard", "uav_battalion"]
 	_umbrella_color_idx = _npc_id_hash % HumanoidRigHelper.UMBRELLA_COLORS.size()
 	HumanoidRigHelper.prebuild_weather_gear(_rig, _umbrella_color_idx, _uses_rain_poncho)
-	_apply_npc_visibility_range(_visual_root, NPC_VISIBILITY_RANGE_END)
+	_enforce_npc_visual_hygiene()
 	if GameState != null and (GameState.weather == "rain" or GameState.weather == "storm"):
 		on_weather_changed(GameState.weather, true)
 
 	_anim_phase = float(_rng_seed % 100) * 0.17
 	_anim_accum = float(_npc_id_hash % 5) * (LOD1_ANIM_INTERVAL * 0.2)
+	_outfit_sync_accum = float(_npc_id_hash % 10) * 0.1
+	_blink_rng_step = absi(_rng_seed * 9176 + _npc_id_hash + 137)
+	_blink_timer = 0.4 + fposmod(float(_rng_seed * 73 + (_npc_id_hash % 97)) * 0.11, 5.8)
+	_blink_elapsed = -1.0
+	_blink_value = 0.0
+	_last_pushed_blink = -1.0
+	_last_pushed_expr = -1
 	_micro_timer = 7.0 + float(_rng_seed % 9)
 	need_rest = 0.15 + float((_rng_seed * 13 + 7) % 51) * 0.01
 	need_social = 0.15 + float((_rng_seed * 29 + 19) % 51) * 0.01
@@ -469,6 +517,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if GameState != null and GameState.has_signal("phuong_anh_outfit_changed"):
+		if GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
+			GameState.phuong_anh_outfit_changed.disconnect(_on_phuong_anh_outfit_changed)
 	_brain_director = null
 	_player_ref = null
 	_peer_npcs.clear()
@@ -477,6 +528,44 @@ func _exit_tree() -> void:
 	_indoor_wp_list.clear()
 	_indoor_wp_count = 0
 	_indoor_wp_idx = 0
+
+
+func _enforce_npc_visual_hygiene() -> void:
+	if _visual_root == null:
+		return
+	var stack: Array[Node] = [_visual_root]
+	var use_layer2 := _staged_indoors and InteriorManager != null and InteriorManager.has_method("is_live_layer_isolation_active") and bool(InteriorManager.call("is_live_layer_isolation_active"))
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is GeometryInstance3D:
+			var gi := cur as GeometryInstance3D
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if gi.visibility_range_end <= 0.0 or gi.visibility_range_end > NPC_VISIBILITY_RANGE_END:
+				gi.visibility_range_end = NPC_VISIBILITY_RANGE_END
+			gi.visibility_range_end_margin = minf(18.0, gi.visibility_range_end * 0.25)
+			gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		if use_layer2 and cur is VisualInstance3D:
+			(cur as VisualInstance3D).layers = 2
+		for ch in cur.get_children():
+			stack.push_back(ch)
+
+
+func _resolve_npc_gait_style() -> String:
+	if body_type == "child" or is_child:
+		return "child"
+	var fstyle := str(appearance_spec.get("face_style", ""))
+	if body_type == "monk_elder" or fstyle.begins_with("elder_"):
+		return "elder"
+	if body_type == "phuong_anh" or body_type == "female_adult" or body_type == "teen_female":
+		return "female"
+	if is_military:
+		return "military"
+	return ""
+
+
+func _sync_rig_indoor_flag() -> void:
+	if not _rig.is_empty():
+		_rig["is_indoors"] = _staged_indoors or (_indoor_state == 2)
 
 
 func _apply_npc_visibility_range(node: Node, max_dist: float) -> void:
@@ -652,6 +741,8 @@ func on_weather_changed(weather_name: String, immediate: bool = false) -> void:
 		_weather_speed_mult = 1.0
 		if _nav_agent != null and not (_is_reflex_active() and _reflex_has_target):
 			_nav_agent.target_position = goal_pos
+	if npc_id == "fam_wife" and GameState != null:
+		sync_dynamic_outfit(GameState.time_of_day, _get_effective_outfit_activity(), is_physically_outdoors())
 
 
 func _set_active_weather_gear(mode: String) -> void:
@@ -1121,9 +1212,9 @@ func swap_appearance(new_spec: Dictionary) -> void:
 	appearance_spec = new_spec.duplicate(true)
 	if not _rig.is_empty():
 		HumanoidRigHelper.apply_appearance(_rig, appearance_spec)
-		_apply_npc_visibility_range(_visual_root, NPC_VISIBILITY_RANGE_END)
-		if _staged_indoors and InteriorManager != null and InteriorManager.has_method("is_live_layer_isolation_active") and bool(InteriorManager.call("is_live_layer_isolation_active")):
-			_set_visual_layer_recursive(_visual_root, 2)
+		_enforce_npc_visual_hygiene()
+		_last_pushed_blink = -1.0
+		_last_pushed_expr = -1
 
 
 func reset_personnel_runtime_state() -> void:
@@ -1172,13 +1263,17 @@ func apply_rank_update(new_rank_code: String, new_rank_label: String, new_role_t
 	if not new_role_title.is_empty():
 		role_title = new_role_title
 
-	var cur_spec_rank := str(appearance_spec.get("rank_code", ""))
-	var cur_spec_qncn := bool(appearance_spec.get("is_qncn", false))
+	var cur_spec_rank := str(_base_appearance_spec.get("rank_code", appearance_spec.get("rank_code", "")))
+	var cur_spec_qncn := bool(_base_appearance_spec.get("is_qncn", appearance_spec.get("is_qncn", false)))
 	if cur_spec_rank != new_rank_code or cur_spec_qncn != is_qncn:
-		var updated_spec: Dictionary = appearance_spec.duplicate(true)
-		updated_spec["rank_code"] = new_rank_code
-		updated_spec["is_qncn"] = is_qncn
-		swap_appearance(updated_spec)
+		if not _base_appearance_spec.is_empty():
+			_base_appearance_spec["rank_code"] = new_rank_code
+			_base_appearance_spec["is_qncn"] = is_qncn
+		if _dyn_vball_team < 0:
+			var updated_spec: Dictionary = appearance_spec.duplicate(true)
+			updated_spec["rank_code"] = new_rank_code
+			updated_spec["is_qncn"] = is_qncn
+			swap_appearance(updated_spec)
 
 	if should_add_promo_line and not clean_rank.is_empty():
 		var promo_rank_str := ("%s QNCN" % clean_rank) if (is_qncn and not clean_rank.contains("QNCN")) else clean_rank
@@ -1256,9 +1351,11 @@ func enter_family_scene_pose(world_pos: Vector3, yaw: float, pose_name: String) 
 	_set_active_weather_gear("none")
 	_set_prop_safe("none")
 	_current_anim = _family_scene_pose
+	sync_dynamic_outfit(GameState.time_of_day if GameState != null else 19.0, _family_scene_pose, not _staged_indoors)
 	if not _rig.is_empty():
 		var f_seat_h := _get_family_scene_local_seat_height(_family_scene_pose)
 		HumanoidRigHelper.apply_pose(_rig, _family_scene_pose, _anim_phase, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, f_seat_h, 0.016)
+		_update_face_expression(0.016, _family_scene_pose, true, 0.0)
 	set_physics_process(true)
 
 
@@ -1278,6 +1375,7 @@ func exit_family_scene_pose() -> void:
 	_sync_collider_enabled()
 	if _nav_agent != null:
 		_nav_agent.avoidance_enabled = (not _staged_indoors and _lod_tier == 0)
+	sync_dynamic_outfit(GameState.time_of_day if GameState != null else 19.0, _get_effective_outfit_activity(), is_physically_outdoors())
 
 
 func force_stage_indoors_for_activity(
@@ -1327,8 +1425,10 @@ func force_stage_indoors_for_activity(
 		else:
 			_set_visual_layer_recursive(self, 2)
 	_set_active_weather_gear("none")
+	_sync_rig_indoor_flag()
 	_current_anim = _sanitize_seated_anim(_indoor_slot_activity)
 	_set_prop_safe(_indoor_slot_prop)
+	sync_dynamic_outfit(GameState.time_of_day if GameState != null else 8.0, _current_anim, false)
 	if is_student:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 	if not _rig.is_empty():
@@ -1338,19 +1438,279 @@ func force_stage_indoors_for_activity(
 	return true
 
 
+func _get_effective_outfit_activity() -> String:
+	if _in_family_scene and not _family_scene_pose.is_empty():
+		return _family_scene_pose
+	if _staged_indoors and not _indoor_slot_activity.is_empty():
+		return _indoor_slot_activity
+	if not _current_anim.is_empty() and _current_anim != "idle":
+		return _current_anim
+	return goal_activity
+
+
+func _on_phuong_anh_outfit_changed(_outfit_id: String) -> void:
+	if npc_id != "fam_wife" or _rig.is_empty():
+		return
+	var hr := GameState.time_of_day if GameState != null else 8.0
+	sync_dynamic_outfit(hr, _get_effective_outfit_activity(), is_physically_outdoors())
+
+
+func _build_phuong_anh_outfit_spec(outfit_id: String, show_sun_hat: bool, show_straw_bag: bool, show_apron: bool) -> Dictionary:
+	match outfit_id:
+		"pa_ao_dai":
+			return {
+				"face_style": "phuong_anh",
+				"skin_tone": "phuong_anh",
+				"uniform_style": "pa_ao_dai",
+				"shirt": Color(0.98, 0.99, 1.0),
+				"trousers": Color(0.95, 0.97, 0.99),
+				"shoes": Color(0.86, 0.78, 0.70),
+				"hair": Color(0.08, 0.07, 0.07),
+				"accent": Color(0.92, 0.80, 0.42),
+				"short_sleeves": false,
+				"shorts": false,
+				"gear": "pa_ao_dai",
+				"hair_style": "pa_flowing_wave",
+				"hat": "none",
+				"hat_color": Color.WHITE,
+				"straw_bag": false,
+				"apron_visible": false,
+				"gait_style": "female",
+			}
+		"pa_island_midi":
+			return {
+				"face_style": "phuong_anh",
+				"skin_tone": "phuong_anh",
+				"uniform_style": "pa_island_midi",
+				"shirt": Color(0.98, 0.99, 1.0),
+				"trousers": Color(0.92, 0.95, 0.98),
+				"shoes": Color(0.74, 0.56, 0.38),
+				"hair": Color(0.08, 0.07, 0.07),
+				"accent": Color(0.90, 0.76, 0.48),
+				"short_sleeves": true,
+				"shorts": true,
+				"gear": "pa_island_midi",
+				"hair_style": "pa_flowing_wave",
+				"hat": "sun_hat_wide" if show_sun_hat else "none",
+				"hat_color": Color(0.92, 0.84, 0.66),
+				"straw_bag": show_straw_bag,
+				"apron_visible": false,
+				"gait_style": "female",
+			}
+		"pa_home_chef":
+			return {
+				"face_style": "phuong_anh",
+				"skin_tone": "phuong_anh",
+				"uniform_style": "pa_home_chef",
+				"shirt": Color(0.98, 0.98, 0.98),
+				"trousers": Color(0.30, 0.35, 0.44),
+				"shoes": Color(0.84, 0.80, 0.76),
+				"hair": Color(0.08, 0.07, 0.07),
+				"accent": Color(0.88, 0.62, 0.48),
+				"short_sleeves": true,
+				"shorts": false,
+				"gear": "pa_home_chef",
+				"hair_style": "pa_updo_bun",
+				"hat": "none",
+				"hat_color": Color.WHITE,
+				"straw_bag": false,
+				"apron_visible": show_apron,
+				"gait_style": "female",
+			}
+		_:
+			# pa_evening_silk
+			return {
+				"face_style": "phuong_anh",
+				"skin_tone": "phuong_anh",
+				"uniform_style": "pa_evening_silk",
+				"shirt": Color(0.98, 0.98, 1.0),
+				"trousers": Color(0.76, 0.70, 0.88),
+				"shoes": Color(0.86, 0.82, 0.88),
+				"hair": Color(0.08, 0.07, 0.07),
+				"accent": Color(0.86, 0.78, 0.94),
+				"short_sleeves": true,
+				"shorts": false,
+				"gear": "none",
+				"hair_style": "pa_flowing_wave",
+				"hat": "none",
+				"hat_color": Color.WHITE,
+				"straw_bag": false,
+				"apron_visible": false,
+				"gait_style": "female",
+			}
+
+
+func _build_volleyball_appearance_spec(team: int) -> Dictionary:
+	var src: Dictionary = _base_appearance_spec if not _base_appearance_spec.is_empty() else appearance_spec
+	var is_red := (team == 0)
+	var out: Dictionary = {
+		"face_style": str(src.get("face_style", "")),
+		"skin_tone": str(src.get("skin_tone", "medium")),
+		"uniform_style": "civ_volleyball_red" if is_red else "civ_volleyball_blue",
+		"shirt": Color(0.98, 0.98, 0.98),
+		"trousers": Color(0.14, 0.18, 0.28) if is_red else Color(0.10, 0.16, 0.26),
+		"shoes": Color(0.92, 0.94, 0.96),
+		"hair": src.get("hair", Color(0.08, 0.07, 0.07)),
+		"accent": Color(0.90, 0.22, 0.24) if is_red else Color(0.20, 0.48, 0.86),
+		"short_sleeves": true,
+		"shorts": true,
+		"hat": "none",
+		"hat_color": Color.WHITE,
+		"hair_style": str(src.get("hair_style", "")),
+		"gear": "none",
+		"rank_code": "",
+		"is_qncn": false,
+		"gait_style": _gait_style,
+	}
+	return out
+
+
+func sync_dynamic_outfit(hour: float, activity: String, is_outdoors: bool) -> void:
+	if _rig.is_empty():
+		return
+
+	# 1. Wife Phương Anh (4-outfit Commander override + dynamic time/activity/location + apron/sunhat/straw bag!)
+	if npc_id == "fam_wife":
+		var override_id := GameState.phuong_anh_outfit_override if GameState != null else "auto"
+		var chosen_outfit := "pa_island_midi"
+		if override_id != "auto" and GameState != null and GameState.PHUONG_ANH_OUTFIT_IDS.has(override_id):
+			chosen_outfit = override_id
+		else:
+			if activity == "sleep_lie" or activity == "sleep_cuddle_wife":
+				chosen_outfit = "pa_evening_silk"
+			else:
+				var dx_p := global_position.x - PAGODA_POS_XZ.x
+				var dz_p := global_position.z - PAGODA_POS_XZ.y
+				var near_pagoda := is_outdoors and (dx_p * dx_p + dz_p * dz_p <= PAGODA_RADIUS_SQ)
+				var dx_m := global_position.x - MONUMENT_POS_XZ.x
+				var dz_m := global_position.z - MONUMENT_POS_XZ.y
+				var near_monument := is_outdoors and (dx_m * dx_m + dz_m * dz_m <= MONUMENT_RADIUS_SQ)
+				var is_ceremony := (IslandCommandManager != null and IslandCommandManager.active_garrison_order == "flag_parade") or activity == "incense_bow"
+				if near_pagoda or near_monument or is_ceremony or (hour >= 6.0 and hour < 7.5):
+					chosen_outfit = "pa_ao_dai"
+				elif (hour >= 11.25 and hour < 13.5) or (hour >= 18.5 and hour < 21.0):
+					chosen_outfit = "pa_home_chef"
+				elif (not is_outdoors) and (activity.begins_with("cook_stir") or activity == "wife_tie_apron") and hour >= 17.5 and hour < 21.0:
+					chosen_outfit = "pa_home_chef"
+				elif hour >= 7.5 and hour < 18.5:
+					chosen_outfit = "pa_island_midi"
+				else:
+					chosen_outfit = "pa_evening_silk"
+
+		var is_sunny_calm := (GameState == null) or (GameState.weather == "calm" and GameState.rain_factor < 0.1 and GameState.storm_factor < 0.1)
+		var show_sun_hat := (chosen_outfit == "pa_island_midi") and is_outdoors and is_sunny_calm and (hour >= 9.5 and hour <= 15.0)
+		var show_straw_bag := (chosen_outfit == "pa_island_midi") and is_outdoors
+		var is_cooking_act := activity.begins_with("cook_stir") or activity == "wife_tie_apron" or (_staged_indoors and _indoor_current_slot_name == "cook" and activity != "eat_meal" and activity != "sit_talk")
+		var is_eating_or_rest := (
+			activity == "eat_meal"
+			or activity == "sit_talk"
+			or activity == "sit_watch_tv"
+			or activity == "sit_chair"
+			or activity == "drink_tea"
+			or activity == "sit_idle_relaxed"
+			or activity == "sleep_lie"
+			or activity == "sleep_cuddle_wife"
+		)
+		var show_apron := false
+		if chosen_outfit == "pa_home_chef":
+			if override_id == "pa_home_chef":
+				show_apron = is_cooking_act or (not is_eating_or_rest)
+			else:
+				show_apron = is_cooking_act and (not is_eating_or_rest)
+
+		# Fast zero-alloc early-out when outfit + accessories are unchanged!
+		if chosen_outfit == _dyn_outfit_id and show_sun_hat == _dyn_hat_on and show_straw_bag == _dyn_bag_on and show_apron == _dyn_apron_on:
+			return
+
+		var base_changed := (chosen_outfit != _dyn_outfit_id)
+		var hat_changed := (show_sun_hat != _dyn_hat_on)
+		var bag_changed := (show_straw_bag != _dyn_bag_on)
+		var apron_changed := (show_apron != _dyn_apron_on)
+		_dyn_outfit_id = chosen_outfit
+		_dyn_hat_on = show_sun_hat
+		_dyn_bag_on = show_straw_bag
+		_dyn_apron_on = show_apron
+		_active_outfit_mode = chosen_outfit
+		_active_outfit_sig = "pa_%s_%d_%d_%d" % [chosen_outfit, 1 if show_sun_hat else 0, 1 if show_straw_bag else 0, 1 if show_apron else 0]
+
+		if base_changed:
+			swap_appearance(_build_phuong_anh_outfit_spec(chosen_outfit, show_sun_hat, show_straw_bag, show_apron))
+			HumanoidRigHelper.set_apron_visible(_rig, show_apron)
+			HumanoidRigHelper.set_straw_bag_visible(_rig, show_straw_bag)
+			if show_apron or show_straw_bag:
+				_enforce_npc_visual_hygiene()
+		else:
+			# Zero-rebuild live accessory toggles on same outfit!
+			var need_hygiene := false
+			if apron_changed:
+				HumanoidRigHelper.set_apron_visible(_rig, show_apron)
+				if show_apron:
+					need_hygiene = true
+			if bag_changed:
+				HumanoidRigHelper.set_straw_bag_visible(_rig, show_straw_bag)
+				if show_straw_bag:
+					need_hygiene = true
+			if hat_changed:
+				HumanoidRigHelper.set_hat_override(_rig, "sun_hat_wide" if show_sun_hat else "none", Color(0.92, 0.84, 0.66))
+				need_hygiene = true
+			if need_hygiene:
+				_enforce_npc_visual_hygiene()
+		return
+
+	# 2. Volleyball Players (16:30-19:30 or active volleyball mode -> Red Team / Navy Blue Team jersey; includes fam_son!)
+	var in_vball_play := (
+		volleyball_team >= 0
+		and (goal_mode == "volleyball" or activity.begins_with("volleyball_"))
+		and ((hour >= 16.5 and hour < 19.5) or goal_mode == "volleyball")
+	)
+	if in_vball_play:
+		var vb_key := "vball_red" if volleyball_team == 0 else "vball_blue"
+		if _dyn_outfit_id == vb_key and _dyn_vball_team == volleyball_team:
+			return
+		_dyn_outfit_id = vb_key
+		_dyn_vball_team = volleyball_team
+		_active_outfit_mode = vb_key
+		_active_outfit_sig = vb_key
+		swap_appearance(_build_volleyball_appearance_spec(volleyball_team))
+		return
+
+	# 3. 2 Commander Kids (fam_son Quốc Minh & fam_daughter Minh Anh) + all island students
+	if is_student:
+		if not school_appearance_spec.is_empty() and not casual_appearance_spec.is_empty():
+			var in_school_hours := (hour >= 6.25 and hour < 11.50)
+			var stu_key := "school" if in_school_hours else "casual"
+			if _dyn_outfit_id == stu_key and _dyn_vball_team < 0 and _active_outfit_mode == stu_key:
+				return
+			_dyn_outfit_id = stu_key
+			_dyn_vball_team = -1
+			_active_outfit_mode = stu_key
+			_active_outfit_sig = "stu_" + stu_key
+			swap_appearance(school_appearance_spec if in_school_hours else casual_appearance_spec)
+		elif _dyn_vball_team >= 0 and not _base_appearance_spec.is_empty():
+			_dyn_outfit_id = "base"
+			_dyn_vball_team = -1
+			_active_outfit_mode = "default"
+			_active_outfit_sig = "base"
+			swap_appearance(_base_appearance_spec)
+		return
+
+	# 4. Restore original outfit for non-student volleyball players once match ends!
+	if _dyn_vball_team >= 0:
+		_dyn_vball_team = -1
+		_dyn_outfit_id = "base"
+		_active_outfit_mode = "default"
+		_active_outfit_sig = "base"
+		if not _base_appearance_spec.is_empty():
+			swap_appearance(_base_appearance_spec)
+
+
 func sync_student_outfit_and_backpack(hour: float) -> void:
 	if not is_student or _rig.is_empty():
 		return
-	# 1. School uniform strictly during 06:15 - 11:30; bright casual home outfit outside school hours!
-	if not school_appearance_spec.is_empty() and not casual_appearance_spec.is_empty():
-		var in_school_hours := (hour >= 6.25 and hour < 11.50)
-		var desired_mode := "school" if in_school_hours else "casual"
-		if _active_outfit_mode != desired_mode:
-			_active_outfit_mode = desired_mode
-			swap_appearance(school_appearance_spec if in_school_hours else casual_appearance_spec)
-
-	# 2. 3D Backpack ONLY outdoors during commute to school (06:15-07:10) or walking home (11:15-11:45)!
 	var is_outdoors_now := (not _staged_indoors) and (goal_mode != "offshore") and not (goal_mode == "indoor" and _indoor_state == 2)
+	sync_dynamic_outfit(hour, _get_effective_outfit_activity(), is_outdoors_now)
+
+	# 3D Backpack ONLY outdoors during commute to school (06:15-07:10) or walking home (11:15-11:45)!
 	var allow_bp := HumanoidRigHelper.should_child_wear_backpack(hour, is_outdoors_now)
 	HumanoidRigHelper.set_backpack_visible(_rig, allow_bp)
 
@@ -1380,12 +1740,33 @@ func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -
 	if not rank_code.is_empty():
 		appearance_spec["rank_code"] = rank_code
 		appearance_spec["is_qncn"] = is_qncn
+	_base_appearance_spec = appearance_spec.duplicate(true)
 	var raw_sch: Dictionary = profile.get("school_appearance", raw_app if is_student else {})
 	school_appearance_spec = raw_sch.duplicate(true) if not raw_sch.is_empty() else {}
 	var raw_cas: Dictionary = profile.get("casual_appearance", {})
 	casual_appearance_spec = raw_cas.duplicate(true) if not raw_cas.is_empty() else {}
+	# V10 Fresh Casual Homewear Upgrade for Commander's 2 Kids (compatible with legacy & Wave 3 profiles!)
+	if npc_id == "fam_son" and not casual_appearance_spec.is_empty():
+		var son_u := str(casual_appearance_spec.get("uniform_style", ""))
+		if son_u == "sailor_stripe" or son_u == "casual_polo" or son_u.is_empty():
+			casual_appearance_spec["uniform_style"] = "civ_coastal_stripe"
+			casual_appearance_spec["shirt"] = Color(0.96, 0.98, 1.0)
+			casual_appearance_spec["short_sleeves"] = true
+			casual_appearance_spec["shorts"] = true
+	elif npc_id == "fam_daughter" and not casual_appearance_spec.is_empty():
+		var dau_u := str(casual_appearance_spec.get("uniform_style", ""))
+		if dau_u == "casual_polo" or dau_u.is_empty():
+			casual_appearance_spec["uniform_style"] = "civ_collar_blouse"
+			casual_appearance_spec["shirt"] = Color(0.98, 0.84, 0.90)
+			casual_appearance_spec["short_sleeves"] = true
+			casual_appearance_spec["shorts"] = true
 	_active_outfit_mode = "default"
+	_active_outfit_sig = ""
+	_dyn_outfit_id = ""
+	_dyn_vball_team = -1
 	body_type = str(profile.get("body_type", appearance_spec.get("body_type", "child" if is_child else "male_adult")))
+	if npc_id == "fam_wife":
+		body_type = "phuong_anh"
 	dialogue_pool = profile.get("dialogues", PackedStringArray())
 	area_report = str(profile.get("area_report", ""))
 	_player_ref = player_ref
@@ -1504,6 +1885,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 				if not farewell.is_empty():
 					show_speech_bubble(farewell, 2.5)
 		duty_lock = compute_duty_lock()
+		_sync_rig_indoor_flag()
+		sync_dynamic_outfit(GameState.time_of_day if GameState != null else 8.0, _get_effective_outfit_activity(), is_physically_outdoors())
 		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
@@ -1533,6 +1916,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
 		duty_lock = compute_duty_lock()
+		_sync_rig_indoor_flag()
+		sync_dynamic_outfit(GameState.time_of_day if GameState != null else 8.0, goal_activity, is_physically_outdoors())
 		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
@@ -1587,6 +1972,8 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		if _nav_agent != null and _indoor_state == 0 and not (_is_reflex_active() and _reflex_has_target):
 			_nav_agent.target_position = goal_pos
 	duty_lock = compute_duty_lock()
+	_sync_rig_indoor_flag()
+	sync_dynamic_outfit(GameState.time_of_day if GameState != null else 8.0, goal_activity, is_physically_outdoors())
 	if is_student:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 
@@ -1663,6 +2050,8 @@ func _finish_indoor_departure() -> void:
 		_set_visual_layer_recursive(self, 1)
 	_apply_context_visibility(false)
 	duty_lock = compute_duty_lock()
+	_sync_rig_indoor_flag()
+	sync_dynamic_outfit(GameState.time_of_day if GameState != null else 8.0, _get_effective_outfit_activity(), is_physically_outdoors())
 	if is_student:
 		sync_student_outfit_and_backpack(GameState.time_of_day)
 
@@ -1725,6 +2114,8 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
 		duty_lock = compute_duty_lock()
+		_sync_rig_indoor_flag()
+		sync_dynamic_outfit(GameState.time_of_day if GameState != null else 8.0, _get_effective_outfit_activity(), is_physically_outdoors())
 		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		return
@@ -1777,8 +2168,10 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			else:
 				_set_visual_layer_recursive(self, 2)
 		_set_active_weather_gear("none")
+		_sync_rig_indoor_flag()
 		_current_anim = _sanitize_seated_anim(_indoor_slot_activity)
 		_set_prop_safe(_indoor_slot_prop)
+		sync_dynamic_outfit(GameState.time_of_day if GameState != null else 8.0, _current_anim, false)
 		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 		var eff_seat_h := _get_local_seat_height()
@@ -1802,6 +2195,8 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 				_nav_agent.max_speed = maxf(goal_move_speed, 2.0)
 				_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
+		_sync_rig_indoor_flag()
+		sync_dynamic_outfit(GameState.time_of_day if GameState != null else 8.0, _get_effective_outfit_activity(), is_physically_outdoors())
 		if is_student:
 			sync_student_outfit_and_backpack(GameState.time_of_day)
 
@@ -1979,6 +2374,7 @@ func _sync_collider_enabled() -> void:
 
 
 func _apply_context_visibility(staged_in_active_room: bool) -> void:
+	_sync_rig_indoor_flag()
 	if staged_in_active_room:
 		_is_visible_context = true
 		_lod_tier = 0
@@ -1996,7 +2392,7 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 		if get_reflex_priority() > 0 and get_reflex_priority() <= 50:
 			clear_brain_reflex()
 		_is_visible_context = false
-		_lod_tier = 2
+		_lod_tier = 3
 		if _visual_root != null:
 			_visual_root.visible = false
 		if _bubble_label != null:
@@ -2013,7 +2409,7 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 	if not outdoors_now:
 		if get_reflex_priority() > 0 and get_reflex_priority() <= 50:
 			clear_brain_reflex()
-		_lod_tier = 2
+		_lod_tier = 3
 		if _visual_root != null:
 			_visual_root.visible = false
 		if _bubble_label != null:
@@ -2042,6 +2438,17 @@ func _on_velocity_computed(safe_vel: Vector3) -> void:
 	_has_safe_vel = true
 
 
+func _tick_dynamic_outfit(delta: float) -> void:
+	if npc_id != "fam_wife" and (not is_student) and volleyball_team < 0 and _dyn_vball_team < 0:
+		return
+	_outfit_sync_accum += delta
+	if _outfit_sync_accum < 1.0:
+		return
+	_outfit_sync_accum = 0.0
+	if GameState != null:
+		sync_dynamic_outfit(GameState.time_of_day, _get_effective_outfit_activity(), is_physically_outdoors())
+
+
 func _physics_process(delta: float) -> void:
 	if _in_family_scene:
 		_moving_speed = 0.0
@@ -2064,6 +2471,7 @@ func _physics_process(delta: float) -> void:
 				f_seat_h,
 				delta
 			)
+			_update_face_expression(delta, _family_scene_pose, true, 0.0)
 		return
 
 	if _bubble_timer > 0.0:
@@ -2103,6 +2511,7 @@ func _physics_process(delta: float) -> void:
 			_set_active_weather_gear("none")
 		_cached_horiz_vel = Vector2.ZERO
 		_is_phys_stationary = true
+		_tick_dynamic_outfit(delta)
 		_update_staged_indoor(delta)
 		return
 
@@ -2118,7 +2527,7 @@ func _physics_process(delta: float) -> void:
 	if hide_for_interior or goal_mode == "offshore" or (goal_mode == "indoor" and _indoor_state == 2):
 		if get_reflex_priority() > 0 and get_reflex_priority() <= 50:
 			clear_brain_reflex()
-		_lod_tier = 2
+		_lod_tier = 3
 		_is_visible_context = false
 		_cached_horiz_vel = Vector2.ZERO
 		_is_phys_stationary = true
@@ -2133,7 +2542,7 @@ func _physics_process(delta: float) -> void:
 		set_physics_process(false)
 		return
 
-	# Case 3: Active camera (or Live CCTV outdoor camera) & NPC are outdoors -> Camera3D-relative 3-Tier Metal LOD (185m / 240m aerial!)
+	# Case 3: Active camera (or Live CCTV outdoor camera) & NPC are outdoors -> 3-Tier Metal iOS LOD (<22m / 22..55m / >55m; culled >185m / 240m aerial!)
 	_is_visible_context = true
 	var has_player := _player_ref != null and is_instance_valid(_player_ref)
 	var ref_pos: Vector3
@@ -2161,9 +2570,11 @@ func _physics_process(delta: float) -> void:
 	var dist_sq := global_position.distance_squared_to(ref_pos)
 	var player_dist_sq := global_position.distance_squared_to(_player_ref.global_position) if has_player else dist_sq
 
-	var lod1_limit_sq := LOD1_AERIAL_DIST_SQ if is_aerial else LOD1_DIST_SQ
+	var cull_limit_sq := LOD_CULL_AERIAL_DIST_SQ if is_aerial else LOD_CULL_DIST_SQ
 	var new_tier := 0
-	if dist_sq > lod1_limit_sq:
+	if dist_sq > cull_limit_sq:
+		new_tier = 3
+	elif dist_sq > LOD1_DIST_SQ:
 		new_tier = 2
 	elif dist_sq > LOD0_DIST_SQ:
 		new_tier = 1
@@ -2172,23 +2583,27 @@ func _physics_process(delta: float) -> void:
 
 	var became_visible := false
 	if new_tier != _lod_tier:
-		became_visible = (_lod_tier == 2 and new_tier < 2)
+		became_visible = (_lod_tier == 3 and new_tier < 3)
 		_lod_tier = new_tier
 		_move_accum = 0.0
 		_lod0_pose_accum = 0.0
+		_anim_accum = 0.0
+		if _lod_tier >= 1:
+			_look_yaw_cur = 0.0
+			_look_pitch_cur = 0.0
 		if _visual_root != null:
-			_visual_root.visible = (_lod_tier < 2)
+			_visual_root.visible = (_lod_tier < 3)
 		_sync_rvo_avoidance(dist_sq)
 		if _bubble_label != null and _lod_tier > 0:
 			_bubble_label.visible = false
 		_sync_collider_enabled()
-	elif _lod_tier < 2 and _visual_root != null and not _visual_root.visible:
+	elif _lod_tier < 3 and _visual_root != null and not _visual_root.visible:
 		became_visible = true
 		_visual_root.visible = true
 		_sync_rvo_avoidance(dist_sq)
 		_sync_collider_enabled()
 
-	if _lod_tier == 2:
+	if _lod_tier == 3:
 		_cached_horiz_vel = Vector2.ZERO
 		_is_phys_stationary = true
 		_logic_accum += delta
@@ -2199,8 +2614,9 @@ func _physics_process(delta: float) -> void:
 		_tick_outdoor_movement(step_dt, false, delta)
 		return
 
-	# Weather gear only needed for visible outdoor NPCs (skip at LOD2 > 185m)
+	# Weather gear & dynamic wardrobe sync for visible outdoor NPCs (skip when culled > 185m)
 	_tick_weather_gear(delta)
+	_tick_dynamic_outfit(delta)
 
 	if _bubble_label != null and _bubble_timer > 0.0:
 		var suppress_bubble := GameState != null and (GameState.cinematic_playing or GameState.title_screen_open)
@@ -2208,17 +2624,14 @@ func _physics_process(delta: float) -> void:
 
 	var is_behind_cam := (not became_visible) and (dist_sq > FRUSTUM_CULL_MIN_DIST_SQ) and (cam_fwd.length_squared() > 0.5) and ((global_position - ref_pos).dot(cam_fwd) < -2.5)
 
-	# Decoupled Hero 60 Hz (< 12m) + 30 Hz (LOD0 12..30m) + 12 Hz (LOD1 30..55m) + 15 Hz Kinematic (> 55m) NavMesh/RVO/Pose!
-	# Stationary NPCs skip move_and_slide() completely for zero Jolt overhead while moving NPCs achieve exact 100% speed & 0 foot sliding!
+	# 3-Tier Metal iOS LOD:
+	# - LOD0 (< 22m): 60 Hz full 25 bones + Slerp + auto-blink + expressions + <6m (±75°) Head Look-At
+	# - LOD1 (22m..55m): 15 Hz Slerp, Look-At disabled
+	# - LOD2 (> 55m visible): 5 Hz pose, skip face shader u_blink updates, 15 Hz kinematic NavMesh step
 	var moving_reflex := _is_reflex_active() and _reflex_has_target and not _reflex_arrived
 	_move_accum += delta
 	if _lod_tier == 0:
 		_lod0_pose_accum += delta
-		var is_hero_60hz := player_dist_sq < HERO_DIST_SQ
-		if not became_visible and not is_hero_60hz and ((_npc_id_hash + Engine.get_physics_frames()) % 2) != 0:
-			if not _is_phys_stationary and (moving_reflex or (_reaction_timer <= 0.0 and _pair_timer <= 0.0)):
-				_apply_character_slide(_cached_horiz_vel, delta)
-			return
 		var step_dt0 := minf(_move_accum, 0.10)
 		var pose_dt0 := minf(_lod0_pose_accum, 0.10)
 		_move_accum = 0.0
@@ -2229,37 +2642,37 @@ func _physics_process(delta: float) -> void:
 			_tick_micro_actions(step_dt0)
 		if not is_behind_cam:
 			_advance_and_apply_pose(pose_dt0, player_dist_sq, false)
-	else:
+	elif _lod_tier == 1:
 		_anim_accum += delta
-		if dist_sq > KINEMATIC_LOD_DIST_SQ:
-			# Beyond 55.0m: replace 60 Hz Jolt move_and_slide() with throttled 15 Hz kinematic NavMesh step + terrain Y
-			if became_visible or _move_accum >= KINEMATIC_STEP_INTERVAL:
-				var step_dt_far := minf(_move_accum, 0.14)
-				_move_accum = 0.0
-				_tick_outdoor_movement(step_dt_far, false, -1.0)
-				_sync_rvo_avoidance(dist_sq)
-				if _indoor_state == 0:
-					_tick_micro_actions(step_dt_far)
-			if became_visible or _anim_accum >= LOD1_ANIM_INTERVAL:
-				var pose_dt_far := minf(_anim_accum, 0.14)
-				_anim_accum = 0.0
-				if not is_behind_cam:
-					_advance_and_apply_pose(pose_dt_far, player_dist_sq, true)
-		else:
-			if not became_visible and _anim_accum < LOD1_ANIM_INTERVAL:
-				if not _is_phys_stationary and (moving_reflex or (_reaction_timer <= 0.0 and _pair_timer <= 0.0)):
-					_apply_character_slide(_cached_horiz_vel, delta)
-				return
-			var step_dt1 := minf(_move_accum, 0.14)
-			var pose_dt1 := minf(_anim_accum, 0.14)
+		if not became_visible and _anim_accum < LOD1_ANIM_INTERVAL:
+			if not _is_phys_stationary and (moving_reflex or (_reaction_timer <= 0.0 and _pair_timer <= 0.0)):
+				_apply_character_slide(_cached_horiz_vel, delta)
+			return
+		var step_dt1 := minf(_move_accum, 0.14)
+		var pose_dt1 := minf(_anim_accum, 0.14)
+		_move_accum = 0.0
+		_anim_accum = 0.0
+		_tick_outdoor_movement(step_dt1, true, delta)
+		_sync_rvo_avoidance(dist_sq)
+		if _indoor_state == 0:
+			_tick_micro_actions(step_dt1)
+		if not is_behind_cam:
+			_advance_and_apply_pose(pose_dt1, player_dist_sq, false)
+	else:
+		# LOD2 (> 55m..185m visible): 15 Hz kinematic NavMesh step + 5 Hz pose (skip face u_blink updates!)
+		_anim_accum += delta
+		if became_visible or _move_accum >= KINEMATIC_STEP_INTERVAL:
+			var step_dt_far := minf(_move_accum, 0.14)
 			_move_accum = 0.0
-			_anim_accum = 0.0
-			_tick_outdoor_movement(step_dt1, true, delta)
+			_tick_outdoor_movement(step_dt_far, false, -1.0)
 			_sync_rvo_avoidance(dist_sq)
 			if _indoor_state == 0:
-				_tick_micro_actions(step_dt1)
+				_tick_micro_actions(step_dt_far)
+		if became_visible or _anim_accum >= LOD2_ANIM_INTERVAL:
+			var pose_dt_far := minf(_anim_accum, 0.25)
+			_anim_accum = 0.0
 			if not is_behind_cam:
-				_advance_and_apply_pose(pose_dt1, player_dist_sq, dist_sq > LOD_FAR_POSE_DIST_SQ)
+				_advance_and_apply_pose(pose_dt_far, player_dist_sq, true)
 
 
 func _update_staged_indoor(delta: float) -> void:
@@ -2350,6 +2763,8 @@ func _update_staged_indoor(delta: float) -> void:
 					_moving_speed = 0.0
 					_indoor_cycle_count += 1
 					_indoor_dwell_timer = 18.0 + float((_rng_seed * 13 + _indoor_cycle_count * 7) % 15)
+					if npc_id == "fam_wife" and GameState != null:
+						sync_dynamic_outfit(GameState.time_of_day, _indoor_slot_activity, false)
 		if _bubble_label != null:
 			_bubble_label.visible = (_bubble_timer > 0.0) and not suppress_in_bubble
 		_advance_and_apply_pose(delta, dist_sq)
@@ -3518,10 +3933,13 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 				_indoor_state = 2
 				global_position = goal_pos
 				_set_active_weather_gear("none")
+				_sync_rig_indoor_flag()
 				if InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == goal_building_id and InteriorManager.current_room != null:
 					on_interior_context_changed(InteriorManager.current_building_id, [], InteriorManager.current_room)
 				else:
 					_apply_context_visibility(false)
+					if GameState != null:
+						sync_dynamic_outfit(GameState.time_of_day, goal_activity, false)
 				if is_student:
 					sync_student_outfit_and_backpack(GameState.time_of_day)
 			return
@@ -3655,7 +4073,16 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 		step_vec = Vector3(dx_t, 0.0, dz_t)
 
 	var desired_dir := step_vec.normalized()
-	var eff_move_spd := goal_move_speed * _weather_speed_mult
+	var rain_dash_boost := 1.0
+	if (
+		GameState != null
+		and (GameState.weather == "rain" or GameState.weather == "storm" or GameState.rain_factor > 0.35)
+		and _weather_active_gear != "umbrella"
+		and not is_fixed_guard_post()
+		and goal_mode != "volleyball"
+	):
+		rain_dash_boost = 1.35
+	var eff_move_spd := goal_move_speed * maxf(_weather_speed_mult, rain_dash_boost)
 	var spd := minf(eff_move_spd, dist_t / maxf(delta, 0.016))
 	var desired_vel := desired_dir * spd
 
@@ -3797,10 +4224,13 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 				_is_phys_stationary = true
 				_wall_stuck_count = 0
 				_set_active_weather_gear("none")
+				_sync_rig_indoor_flag()
 				if InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == goal_building_id and InteriorManager.current_room != null:
 					on_interior_context_changed(InteriorManager.current_building_id, [], InteriorManager.current_room)
 				else:
 					_apply_context_visibility(false)
+					if GameState != null:
+						sync_dynamic_outfit(GameState.time_of_day, goal_activity, false)
 				if is_student:
 					sync_student_outfit_and_backpack(GameState.time_of_day)
 				return
@@ -3852,11 +4282,93 @@ func _tick_micro_actions(delta: float) -> void:
 				_nav_agent.target_position = snapped
 
 
+func _next_blink_interval() -> float:
+	_blink_rng_step = (_blink_rng_step * 1103515245 + 12345 + _rng_seed) & 0x7fffffff
+	return lerpf(BLINK_INTERVAL_MIN, BLINK_INTERVAL_MAX, float(_blink_rng_step % 1000) * 0.001)
+
+
+func _is_eyes_closed_pose(anim_name: String) -> bool:
+	return (
+		anim_name == "sleep_lie"
+		or anim_name == "sleep_cuddle_wife"
+		or anim_name == "sleep_cuddle_husband"
+		or anim_name == "meditate_pray"
+	)
+
+
+func _compute_expression_mode(anim_name: String, player_dist_sq: float) -> int:
+	if _in_family_scene:
+		return 1
+	var is_combat_alert := (
+		(_brain_director != null and _brain_director._combat_alert_active)
+		or (IslandCommandManager != null and IslandCommandManager.active_garrison_order == "combat_alert")
+		or _reflex_mode == "combat_shelter"
+	)
+	var is_severe_storm := (GameState != null and GameState.wind_beaufort_level >= 9)
+	if is_combat_alert or is_severe_storm:
+		return 2
+	if (
+		_reaction_timer > 0.0
+		or _pair_timer > 0.0
+		or _bubble_timer > 0.0
+		or anim_name == "wave"
+		or anim_name == "talk_pair"
+		or anim_name == "listen_nod"
+		or anim_name == "sit_talk"
+		or anim_name == "wife_greet_warm"
+		or anim_name == "canteen_laugh_pat"
+		or anim_name == "cheer_clap"
+		or anim_name == "photo_pose"
+		or anim_name == "monument_selfie"
+		or anim_name == "market_bargain"
+		or anim_name == "hand_over_bag"
+		or anim_name == "hug_wife_receiver"
+		or anim_name == "kiss_forehead_receiver"
+		or anim_name == "pat_head_receive"
+		or anim_name == "hug_kid_receiver"
+	):
+		return 1
+	if npc_id == "fam_wife" or npc_id == "fam_son" or npc_id == "fam_daughter":
+		if player_dist_sq <= 64.0 or anim_name == "eat_meal" or anim_name == "drink_tea" or anim_name == "sit_watch_tv" or anim_name == "wife_tie_apron":
+			return 1
+	return 0
+
+
+func _update_face_expression(delta: float, anim_name: String, allow_blink_update: bool, player_dist_sq: float) -> void:
+	if not allow_blink_update or _rig.is_empty():
+		return
+	if _is_eyes_closed_pose(anim_name):
+		_blink_value = 1.0
+		_blink_elapsed = -1.0
+	else:
+		if _blink_elapsed >= 0.0:
+			_blink_elapsed += delta
+			if _blink_elapsed >= BLINK_DURATION_SEC:
+				_blink_elapsed = -1.0
+				_blink_value = 0.0
+				_blink_timer = _next_blink_interval()
+			else:
+				var half_dur := BLINK_DURATION_SEC * 0.5
+				var u := 1.0 - absf(_blink_elapsed - half_dur) / half_dur
+				_blink_value = clampf(u * u * (3.0 - 2.0 * u), 0.0, 1.0)
+		else:
+			_blink_value = 0.0
+			_blink_timer -= delta
+			if _blink_timer <= 0.0:
+				_blink_elapsed = 0.0
+
+	var expr_mode := _compute_expression_mode(anim_name, player_dist_sq)
+	if absf(_blink_value - _last_pushed_blink) > 0.005 or expr_mode != _last_pushed_expr:
+		_last_pushed_blink = _blink_value
+		_last_pushed_expr = expr_mode
+		HumanoidRigHelper.set_face_expression(_rig, _blink_value, expr_mode)
+
+
 func _compute_dynamic_gaze(delta: float, dist_sq: float) -> void:
 	var target_yaw := 0.0
 	var target_pitch := 0.0
-	if _current_anim != "sleep_lie" and not _is_exact_exercise_station(_current_anim):
-		var eye_h := 1.10 if body_type == "child" else (1.38 if (body_type == "teen_male" or body_type == "teen_female") else 1.58)
+	if not _is_eyes_closed_pose(_current_anim) and not _is_exact_exercise_station(_current_anim):
+		var eye_h := 1.10 if body_type == "child" else (1.38 if (body_type == "teen_male" or body_type == "teen_female") else (1.47 if body_type == "phuong_anh" else 1.58))
 		var use_override := false
 		var use_reflex_look := _is_reflex_active() and _reflex_has_look and not (_reflex_seated and _gaze_override_timer <= 0.0)
 		var look_tgt := Vector3.ZERO
@@ -3879,7 +4391,7 @@ func _compute_dynamic_gaze(delta: float, dist_sq: float) -> void:
 				var world_yaw := atan2(-dx, -dz)
 				var rel_yaw := wrapf(world_yaw - rotation.y, -PI, PI)
 				if use_reflex_look or absf(rel_yaw) <= 2.1 or dy > 8.0:
-					target_yaw = clampf(rel_yaw, -0.85, 0.85)
+					target_yaw = clampf(rel_yaw, -0.733, 0.733)
 					target_pitch = clampf(atan2(dy, maxf(horiz, 0.25)), -0.35, 0.65)
 		elif dist_sq <= GAZE_DIST_SQ and _player_ref != null and is_instance_valid(_player_ref):
 			var dx_p := _player_ref.global_position.x - global_position.x
@@ -3889,9 +4401,9 @@ func _compute_dynamic_gaze(delta: float, dist_sq: float) -> void:
 			if horiz_p > 0.35:
 				var world_yaw_p := atan2(-dx_p, -dz_p)
 				var rel_yaw_p := wrapf(world_yaw_p - rotation.y, -PI, PI)
-				# Only glance smoothly if player is within natural front 130-degree visual cone!
-				if absf(rel_yaw_p) <= 1.15:
-					target_yaw = clampf(rel_yaw_p, -0.78, 0.78)
+				# Smooth Head Look-At toward Commander Quốc Thông strictly within front +/-75 degrees (< 6m)!
+				if absf(rel_yaw_p) <= GAZE_MAX_CONE_RAD:
+					target_yaw = clampf(rel_yaw_p, -0.733, 0.733)
 					target_pitch = clampf(atan2(dy_p, horiz_p), -0.26, 0.26)
 	_look_yaw_cur = lerpf(_look_yaw_cur, target_yaw, clampf(delta * 6.5, 0.0, 1.0))
 	_look_pitch_cur = lerpf(_look_pitch_cur, target_pitch, clampf(delta * 6.5, 0.0, 1.0))
@@ -4004,6 +4516,38 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 	elif not _reflex_seated and not stride_coupled and HumanoidRigHelper.is_seated_activity(target_anim):
 		target_anim = "patrol_talk"
 
+	# v9.0.0 Wind (>= Beaufort 6 -> wind_hold_hat) & Rain (walking without umbrella -> rain_dash_cover)
+	# Strictly outdoors on free walk/idle only (NEVER overrides volleyball/sitting/sleeping/guards/exercises/reflexes!)
+	var is_outdoors_free := (
+		not _staged_indoors
+		and _indoor_state != 2
+		and goal_mode != "offshore"
+		and goal_mode != "volleyball"
+		and not _in_family_scene
+		and not seated_now
+		and not _reflex_seated
+		and not _is_reflex_active()
+		and _reaction_timer <= 0.0
+		and _pair_timer <= 0.0
+		and not is_fixed_guard_post()
+		and not _is_exact_podium_post(goal_pos)
+		and not _is_exact_exercise_station(target_anim)
+		and not _is_bar_exercise_anim(target_anim)
+		and not _is_eyes_closed_pose(target_anim)
+		and target_prop != "rifle"
+		and target_prop != "fish_tray"
+	)
+	if is_outdoors_free and GameState != null:
+		var is_raining_now := (GameState.weather == "rain" or GameState.weather == "storm" or GameState.rain_factor > 0.35)
+		if is_raining_now and _weather_active_gear != "umbrella" and _moving_speed > 0.25 and (target_anim == "walk" or target_anim == "jog" or target_anim == "run"):
+			target_anim = "rain_dash_cover"
+			stride_coupled = true
+		elif GameState.wind_beaufort_level >= 6 and _weather_active_gear != "umbrella" and (target_anim == "idle" or target_anim == "walk"):
+			target_anim = "wind_hold_hat"
+			stride_coupled = (_moving_speed > 0.22)
+			if not stride_coupled:
+				move_ratio = 0.0
+
 	if appearance_spec.get("gear", "") == "vendor_apron":
 		var gear_h := _rig.get("uniform_gear_holder") as Node3D
 		if gear_h != null:
@@ -4016,10 +4560,11 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 	_set_prop_safe(target_prop)
 
 	if stride_coupled:
-		var is_run := (target_anim == "run" or target_anim == "jog")
+		var is_run := (target_anim == "run" or target_anim == "jog" or target_anim == "squad_morning_jog")
+		var is_rain_dash := (target_anim == "rain_dash_cover")
 		var is_dodge := (target_anim == "dodge_sidestep")
 		var is_march := (target_anim == "march")
-		var base_stride := 1.04 if is_run else (0.85 if is_dodge else (0.76 if is_march else 0.68))
+		var base_stride := 1.04 if is_run else (0.94 if is_rain_dash else (0.85 if is_dodge else (0.76 if is_march else 0.68)))
 		if body_type == "child":
 			base_stride *= 0.72
 		elif body_type == "teen_male" or body_type == "teen_female":
@@ -4039,22 +4584,32 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 			"kid_play_bounce": phase_speed = 2.9
 			"play_guitar": phase_speed = 2.6
 			"repair_weld": phase_speed = 3.0
-			"cook_stir", "cook_stir_2hand", "sort_fish", "sort_mail", "sweep_broom": phase_speed = 2.4
+			"cook_stir", "cook_stir_2hand", "sort_fish", "sort_mail", "sweep_broom", "mend_fishing_net", "crouch_sort_produce", "laundry_hang", "pull_mooring_line": phase_speed = 2.4
 			"type_radar", "type_console", "study_class", "study_write": phase_speed = 2.8
 			"chalk_teach": phase_speed = 2.2
-			"doctor_exam", "inspect_cargo", "inspect_sandtable", "binoculars_look", "fish_cast_reel": phase_speed = 1.65
-			"sit_talk", "listen_nod", "sit_phone", "read_book_2hand": phase_speed = 1.8
-			"sit_watch_tv": phase_speed = 1.25
-			"cheer_clap": phase_speed = 3.4
-			"dodge_sidestep": phase_speed = 3.2
-			"photo_pose", "check_phone", "stretch_relax", "shelter_huddle": phase_speed = 1.8
-			"watch_sky", "point_sky": phase_speed = 1.6
+			"doctor_exam", "inspect_cargo", "inspect_sandtable", "binoculars_look", "binocular_sweep", "fish_cast_reel", "read_tactical_map", "radio_shoulder_check": phase_speed = 1.65
+			"sit_talk", "listen_nod", "sit_phone", "read_book_2hand", "market_bargain", "hand_over_bag", "canteen_laugh_pat", "wife_greet_warm", "wife_tie_apron": phase_speed = 1.8
+			"sit_watch_tv", "sit_idle_relaxed", "elder_taichi", "incense_bow": phase_speed = 1.25
+			"cheer_clap", "hand_fan_heat": phase_speed = 3.4
+			"dodge_sidestep", "rain_dash_cover": phase_speed = 3.2
+			"photo_pose", "monument_selfie", "check_phone", "stretch_relax", "shelter_huddle", "wind_hold_hat": phase_speed = 1.8
+			"watch_sky", "point_sky", "arms_crossed_brief", "salute_relax", "rifle_guard_shift", "carry_meal_tray", "hold_child_hand": phase_speed = 1.6
 			"meditate_pray", "sleep_lie": phase_speed = 1.0
 			_: phase_speed = 1.6
 		_anim_phase += delta * phase_speed
 
-	if not is_lod_far:
+	# LOD0 (< 22m) & staged indoors: full smooth Head Look-At (< 6m, +/-75 deg); LOD1/LOD2: Look-At disabled!
+	var allow_look_at := _staged_indoors or (_lod_tier == 0 and not is_lod_far)
+	if allow_look_at:
 		_compute_dynamic_gaze(delta, dist_sq)
+	else:
+		_look_yaw_cur = 0.0
+		_look_pitch_cur = 0.0
+
+	# Auto-blink & expressions active at LOD0/LOD1/indoors; skipped completely at LOD2 (> 55m) for Metal GPU savings!
+	var allow_face_update := _staged_indoors or (_lod_tier < 2 and not is_lod_far)
+	_update_face_expression(delta, _current_anim, allow_face_update, dist_sq)
+
 	var jt := _vball_jump_t if _vball_jumping else 0.0
 	var eff_seat_h := _get_local_seat_height()
 	if _is_bar_exercise_anim(_current_anim):

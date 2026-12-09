@@ -1,6 +1,6 @@
 extends Node
 
-## Wave 6 / V8.9.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v10)
+## Wave 6 / V10.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v11)
 ## Saves and restores complete island world state at `user://truongsa_save.json`:
 ## - Clock, Day, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
 ## - Player exterior position & yaw (safe even if saved indoors or on Oil Rig DAI HUNG-TS!)
@@ -17,7 +17,7 @@ signal load_completed(ok: bool)
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_TMP_PATH: String = "user://truongsa_save.json.tmp"
 const SAVE_BAK_PATH: String = "user://truongsa_save.json.bak"
-const SAVE_SCHEMA_VERSION: int = 10
+const SAVE_SCHEMA_VERSION: int = 11
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -523,6 +523,7 @@ func save_game(reason: String = "manual") -> bool:
 		"family_bond": GameState.family_bond,
 		"pet_dog_bond": GameState.pet_dog_bond,
 		"current_outfit": GameState.current_outfit,
+		"phuong_anh_outfit_override": GameState.phuong_anh_outfit_override,
 		"inventory": GameState.inventory,
 		"warehouse_stock": GameState.get_warehouse_stock_snapshot(),
 		"gps": {
@@ -713,6 +714,7 @@ func load_game() -> bool:
 	if GameState.has_signal("family_bond_changed"):
 		GameState.family_bond_changed.emit(GameState.family_bond)
 	GameState.set_outfit(int(d.get("current_outfit", 0)))
+	GameState.set_phuong_anh_outfit_override(str(d.get("phuong_anh_outfit_override", "auto")))
 	if d.get("inventory") is Dictionary:
 		GameState.inventory = (d["inventory"] as Dictionary).duplicate()
 	else:

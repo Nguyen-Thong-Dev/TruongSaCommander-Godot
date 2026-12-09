@@ -1,11 +1,14 @@
 extends CharacterBody3D
 class_name PlayerCommander
 
-## Wave 4 Articulated Island Commander (`PlayerCommander.tscn`):
-## - 17-bone Skeleton3D humanoid rig (`HumanoidRig.glb`) with instant 4-outfit switching:
+## V10.0.0 Articulated 25-Bone Island Commander (`PlayerCommander.tscn`):
+## - 25-bone Skeleton3D humanoid rig (`HumanoidRig.glb`) with crisp "military" gait (ToeL/R, ShoulderL/R, FingerGripL/R)
+## - Smooth Crossfade Slerp across idle <-> walk <-> run <-> swim <-> steer <-> sit
+## - Natural auto-blink & contextual face expressions (smile near family / alert on patrol, storm or SSCĐ)
+## - Instant 4-outfit switching at 512x512:
 ##   0: ceremonial_white | 1: tactical_khaki | 2: marine_camo | 3: casual_island
 ## - Smooth wall-safe FPP <-> TPP SpringArm3D (auto-retracts cleanly indoors!)
-## - Walk, Sprint, Jump, Military Salute (`F`), Sit/Tea pose, and seamless Wave 2/3 vehicle & interior handoff.
+## - Walk, Sprint, Jump, Military Salute (`F`), Sit/Tea pose, and seamless vehicle & interior handoff.
 
 signal camera_mode_changed(is_tpp: bool)
 signal commander_saluted(world_pos: Vector3)
@@ -30,6 +33,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"shorts": false,
 		"hat": "peaked_cap",
 		"hat_color": Color(0.96, 0.97, 0.99),
+		"gait_style": "military",
 	},
 	{
 		# 1: tactical_khaki — Quân phục Công tác Hải quân K82
@@ -49,6 +53,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"shorts": false,
 		"hat": "field_cap",
 		"hat_color": Color(0.10, 0.18, 0.32),
+		"gait_style": "military",
 	},
 	{
 		# 2: marine_camo — Quân phục Dã chiến Rằn ri HQĐB K20
@@ -68,6 +73,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"shorts": false,
 		"hat": "helmet",
 		"hat_color": Color(0.22, 0.32, 0.18),
+		"gait_style": "military",
 	},
 	{
 		# 3: casual_island — Thường phục Gia đình Áo Polo + Quần short
@@ -86,6 +92,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"shorts": true,
 		"hat": "none",
 		"hat_color": Color.WHITE,
+		"gait_style": "military",
 	},
 ]
 
@@ -118,6 +125,10 @@ const SWIM_PARAM_DAY_FACTOR: StringName = &"u_day_factor"
 const SWIM_PARAM_SUN_COLOR: StringName = &"u_sun_color"
 const SWIM_PARAM_HORIZON_COLOR: StringName = &"u_horizon_color"
 const SWIM_PARAM_STORM_FACTOR: StringName = &"u_storm_factor"
+const BLINK_DURATION_SEC: float = 0.14
+const BLINK_INTERVAL_MIN: float = 3.2
+const BLINK_INTERVAL_MAX: float = 6.5
+const FAMILY_PROX_DIST_SQ: float = 7.0 * 7.0
 
 @export var walk_speed: float = WALK_SPEED
 @export var sprint_speed: float = SPRINT_SPEED
@@ -162,6 +173,7 @@ var _emote_timer: float = 0.0
 var _sit_anim: String = "sit_chair"
 var _sit_prop: String = "none"
 var _sit_seat_height: float = 0.49
+var _sit_steer_angle: float = 0.0
 var _saved_tpp_before_sit: bool = false
 var _family_scene_anim: String = "idle"
 var _family_scene_prop: String = "none"
@@ -170,6 +182,16 @@ var _pre_scene_tpp: bool = false
 var _pre_scene_pos: Vector3 = Vector3.ZERO
 var _pre_scene_yaw: float = 0.0
 var _rig: Dictionary = {}
+var _blink_rng_step: int = 18973
+var _blink_timer: float = 3.8
+var _blink_elapsed: float = -1.0
+var _blink_value: float = 0.0
+var _last_pushed_blink: float = -1.0
+var _last_pushed_expr: int = -1
+var _family_npc_refs: Array[IslandNPC] = []
+var _family_cache_ready: bool = false
+var _family_prox_accum: float = 0.0
+var _near_family_cached: bool = false
 var _rmb_looking: bool = false
 var _step_dist_accum: float = 0.0
 var _restore_tpp_after_sub: bool = false
@@ -223,7 +245,12 @@ func _ready() -> void:
 	rotation.y = respawn_yaw_rad
 	_camera_pivot.rotation.x = _pitch_rad
 
-	_rig = HumanoidRigHelper.build_character_rig(_avatar_root, true)
+	_rig = HumanoidRigHelper.build_character_rig(_avatar_root, true, "male_adult")
+	if not _rig.is_empty():
+		_rig["is_military"] = true
+		_rig["gait_style"] = "military"
+		_rig["is_indoors"] = false
+		HumanoidRigHelper.set_gait_style(_rig, "military")
 
 	if not GameState.outfit_changed.is_connected(_on_outfit_changed):
 		GameState.outfit_changed.connect(_on_outfit_changed)
@@ -266,6 +293,8 @@ func _exit_tree() -> void:
 	_splash_sfx_player = null
 	_wav_water_splash = null
 	_deck_ray_query = null
+	_family_npc_refs.clear()
+	_family_cache_ready = false
 
 
 func _build_swim_ripple_ring() -> void:
@@ -539,6 +568,8 @@ func _set_swimming(active: bool) -> void:
 
 
 func _on_interior_entered_cam(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	if not _rig.is_empty():
+		_rig["is_indoors"] = true
 	if _binoculars_active:
 		set_binoculars_view(false)
 	_touch_sprint_active = false
@@ -553,6 +584,8 @@ func _on_interior_entered_cam(building_id: String, _room_node: Node3D, _slots: A
 
 
 func _on_interior_exited_cam(building_id: String) -> void:
+	if not _rig.is_empty():
+		_rig["is_indoors"] = false
 	if building_id == "submarine_interior" and _restore_tpp_after_sub:
 		_restore_tpp_after_sub = false
 		set_camera_mode(true)
@@ -569,6 +602,15 @@ func apply_outfit(outfit_idx: int) -> void:
 		return
 	var idx := clampi(outfit_idx, 0, OUTFIT_SPECS.size() - 1)
 	HumanoidRigHelper.apply_appearance(_rig, OUTFIT_SPECS[idx])
+	_rig["is_military"] = true
+	_rig["gait_style"] = "military"
+	HumanoidRigHelper.set_gait_style(_rig, "military")
+	_last_pushed_blink = -1.0
+	_last_pushed_expr = -1
+
+
+func set_steer_angle(angle_rad: float) -> void:
+	_sit_steer_angle = clampf(angle_rad, -0.75, 0.75)
 
 
 func apply_outfit_by_id(outfit_id: String) -> void:
@@ -640,13 +682,15 @@ func enter_sit_chill(
 	_apply_handheld_prop(_sit_prop)
 	if not _rig.is_empty():
 		var eff_seat_h := _get_scale_compensated_seat_height(_sit_seat_height)
-		HumanoidRigHelper.apply_pose(_rig, _sit_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_seat_h)
+		HumanoidRigHelper.apply_pose(_rig, _sit_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, _sit_steer_angle, eff_seat_h, 0.016)
+		_update_commander_face_expression(0.016, _sit_anim)
 
 
 func exit_sit_chill(stand_pos: Vector3, stand_yaw: float = NAN) -> void:
 	is_sitting_chill = false
 	_sit_anim = "sit_chair"
 	_sit_prop = "none"
+	_sit_steer_angle = 0.0
 	_apply_handheld_prop("none")
 
 	global_position = stand_pos
@@ -659,7 +703,7 @@ func exit_sit_chill(stand_pos: Vector3, stand_yaw: float = NAN) -> void:
 		_nav_obstacle.avoidance_enabled = _is_active and not InteriorManager.is_inside_interior
 		_nav_obstacle.velocity = Vector3.ZERO
 	if not _rig.is_empty():
-		HumanoidRigHelper.apply_pose(_rig, "idle", _anim_phase, 1.0, 1.0)
+		HumanoidRigHelper.apply_pose(_rig, "idle", _anim_phase, 1.0, 0.35, 0.0, 0.0, 0.0, 0.0, 0.46, 0.016)
 
 	is_third_person = _saved_tpp_before_sit
 	_apply_camera_mode(true)
@@ -725,7 +769,8 @@ func enter_family_scene(
 	_apply_handheld_prop(_family_scene_prop)
 	if not _rig.is_empty():
 		var eff_scene_h := _get_scale_compensated_seat_height(_family_scene_seat_h)
-		HumanoidRigHelper.apply_pose(_rig, _family_scene_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_scene_h)
+		HumanoidRigHelper.apply_pose(_rig, _family_scene_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_scene_h, 0.016)
+		_update_commander_face_expression(0.016, _family_scene_anim)
 
 
 func update_family_scene_pose(pose_name: String, prop_name: String = "") -> void:
@@ -758,7 +803,7 @@ func exit_family_scene(return_pos: Vector3 = Vector3.INF, return_yaw: float = NA
 		_nav_obstacle.avoidance_enabled = _is_active and not InteriorManager.is_inside_interior
 		_nav_obstacle.velocity = Vector3.ZERO
 	if not _rig.is_empty():
-		HumanoidRigHelper.apply_pose(_rig, "idle", _anim_phase, 1.0, 1.0)
+		HumanoidRigHelper.apply_pose(_rig, "idle", _anim_phase, 1.0, 0.35, 0.0, 0.0, 0.0, 0.0, 0.46, 0.016)
 
 	is_third_person = _pre_scene_tpp
 	_apply_camera_mode(true)
@@ -1095,7 +1140,7 @@ func _physics_process(delta: float) -> void:
 				_family_scene_anim,
 				_anim_phase,
 				1.0,
-				0.24,
+				clampf(delta * 12.0, 0.0, 1.0),
 				0.0,
 				0.0,
 				0.0,
@@ -1103,6 +1148,7 @@ func _physics_process(delta: float) -> void:
 				eff_scene_h,
 				delta
 			)
+			_update_commander_face_expression(delta, _family_scene_anim)
 		return
 
 	if is_sitting_chill:
@@ -1121,14 +1167,16 @@ func _physics_process(delta: float) -> void:
 				_sit_anim,
 				_anim_phase,
 				1.0,
-				clampf(delta * 10.0, 0.0, 1.0),
+				clampf(delta * 12.0, 0.0, 1.0),
 				0.0,
 				0.0,
 				0.0,
-				0.0,
+				_sit_steer_angle,
 				eff_seat_h,
 				delta
 			)
+			_refresh_family_proximity(delta)
+			_update_commander_face_expression(delta, _sit_anim)
 		return
 
 	var in_interior := InteriorManager != null and InteriorManager.is_inside_interior
@@ -1172,7 +1220,8 @@ func _physics_process(delta: float) -> void:
 				_update_swim_ripple_ring(delta, b_wave_y, 0.0)
 				if is_third_person and not _rig.is_empty():
 					_anim_phase += delta * 2.2
-					HumanoidRigHelper.apply_pose(_rig, "swim_tread", _anim_phase, 1.0, clampf(delta * 14.0, 0.0, 1.0), 0.0, 0.0, 0.0, 0.0, 0.46, delta)
+					HumanoidRigHelper.apply_pose(_rig, "swim_tread", _anim_phase, 1.0, clampf(delta * 12.0, 0.0, 1.0), 0.0, 0.0, 0.0, 0.0, 0.46, delta)
+					_update_commander_face_expression(delta, "swim_tread")
 				if _nav_obstacle != null:
 					_nav_obstacle.velocity = Vector3.ZERO
 				return
@@ -1368,7 +1417,7 @@ func _physics_process(delta: float) -> void:
 			_emote_anim = ""
 			HumanoidRigHelper.set_hand_prop(_rig, "none")
 
-	# Update articulated 17-bone Skeleton3D animation & smooth movement facing when visible in TPP
+	# Update articulated 25-bone Skeleton3D animation (military gait, ToeL/R, ShoulderL/R, Slerp) & face expressions in TPP
 	if is_third_person and not _rig.is_empty():
 		var anim_name := "idle"
 		var move_ratio := 1.0
@@ -1407,9 +1456,103 @@ func _physics_process(delta: float) -> void:
 				var desired_avatar_yaw := atan2(-local_vel.x, -local_vel.z)
 				_avatar_root.rotation.y = lerp_angle(_avatar_root.rotation.y, desired_avatar_yaw, clampf(delta * 11.0, 0.0, 1.0))
 
-		HumanoidRigHelper.apply_pose(_rig, anim_name, _anim_phase, move_ratio, clampf(delta * 14.0, 0.0, 1.0), 0.0, 0.0, 0.0, 0.0, 0.46, delta)
+		HumanoidRigHelper.apply_pose(_rig, anim_name, _anim_phase, move_ratio, clampf(delta * 12.0, 0.0, 1.0), 0.0, 0.0, 0.0, 0.0, 0.46, delta)
+		_refresh_family_proximity(delta)
+		_update_commander_face_expression(delta, anim_name)
 	elif _avatar_root != null:
 		_avatar_root.rotation.y = 0.0
+
+
+func _refresh_family_proximity(delta: float) -> void:
+	_family_prox_accum += delta
+	if _family_prox_accum < 0.40:
+		return
+	_family_prox_accum = 0.0
+	if not _family_cache_ready:
+		var tree := get_tree()
+		if tree != null:
+			var npcs := tree.get_nodes_in_group("island_npcs")
+			if not npcs.is_empty():
+				_family_npc_refs.clear()
+				for n in npcs:
+					if n is IslandNPC and is_instance_valid(n) and (n as IslandNPC).faction_group == "commander_family":
+						_family_npc_refs.append(n as IslandNPC)
+				if not _family_npc_refs.is_empty():
+					_family_cache_ready = true
+	var near_any := false
+	var my_pos := global_position
+	var in_int := InteriorManager != null and InteriorManager.is_inside_interior
+	for i in range(_family_npc_refs.size()):
+		var fnode := _family_npc_refs[i]
+		if fnode == null or not is_instance_valid(fnode):
+			continue
+		if in_int and not fnode._staged_indoors:
+			continue
+		if (not in_int) and fnode._staged_indoors:
+			continue
+		var dx := fnode.global_position.x - my_pos.x
+		var dz := fnode.global_position.z - my_pos.z
+		var dy := fnode.global_position.y - my_pos.y
+		if absf(dy) < 2.2 and (dx * dx + dz * dz) <= FAMILY_PROX_DIST_SQ:
+			near_any = true
+			break
+	_near_family_cached = near_any
+
+
+func _next_commander_blink_interval() -> float:
+	_blink_rng_step = (_blink_rng_step * 1103515245 + 12345) & 0x7fffffff
+	return lerpf(BLINK_INTERVAL_MIN, BLINK_INTERVAL_MAX, float(_blink_rng_step % 1000) * 0.001)
+
+
+func _is_commander_eyes_closed(anim_name: String) -> bool:
+	return anim_name == "sleep_lie" or anim_name == "sleep_cuddle_husband" or anim_name == "sleep_cuddle_wife"
+
+
+func _compute_commander_expr_mode(anim_name: String) -> int:
+	if is_in_family_scene:
+		return 1
+	var is_combat_alert := IslandCommandManager != null and IslandCommandManager.active_garrison_order == "combat_alert"
+	var is_storm := GameState != null and (GameState.weather == "storm" or GameState.wind_beaufort_level >= 9)
+	if is_combat_alert or is_storm:
+		return 2
+	if _near_family_cached or _emote_anim == "drink_tea" or (is_sitting_chill and _sit_anim != "steer_wheel"):
+		return 1
+	var in_int := InteriorManager != null and InteriorManager.is_inside_interior
+	if _emote_anim == "salute" or _is_sprinting_now or (is_sitting_chill and _sit_anim == "steer_wheel"):
+		return 2
+	if (not in_int) and GameState != null and GameState.current_outfit == 2:
+		return 2
+	return 0
+
+
+func _update_commander_face_expression(delta: float, anim_name: String) -> void:
+	if _rig.is_empty():
+		return
+	if _is_commander_eyes_closed(anim_name):
+		_blink_value = 1.0
+		_blink_elapsed = -1.0
+	else:
+		if _blink_elapsed >= 0.0:
+			_blink_elapsed += delta
+			if _blink_elapsed >= BLINK_DURATION_SEC:
+				_blink_elapsed = -1.0
+				_blink_value = 0.0
+				_blink_timer = _next_commander_blink_interval()
+			else:
+				var half_d := BLINK_DURATION_SEC * 0.5
+				var u := 1.0 - absf(_blink_elapsed - half_d) / half_d
+				_blink_value = clampf(u * u * (3.0 - 2.0 * u), 0.0, 1.0)
+		else:
+			_blink_value = 0.0
+			_blink_timer -= delta
+			if _blink_timer <= 0.0:
+				_blink_elapsed = 0.0
+
+	var expr_mode := _compute_commander_expr_mode(anim_name)
+	if absf(_blink_value - _last_pushed_blink) > 0.005 or expr_mode != _last_pushed_expr:
+		_last_pushed_blink = _blink_value
+		_last_pushed_expr = expr_mode
+		HumanoidRigHelper.set_face_expression(_rig, _blink_value, expr_mode)
 
 
 func _process(_delta: float) -> void:

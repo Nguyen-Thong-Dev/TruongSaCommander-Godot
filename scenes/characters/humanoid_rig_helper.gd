@@ -1,21 +1,23 @@
 extends RefCounted
 class_name HumanoidRigHelper
 
-## V8.1.0 Smooth-Skinned 4-Variant Character Rig, 1-DC 3D Uniform Gear, STV-380 & 17-Bone Procedural Animation Helper
-## - Loads 4 smooth multi-bone skinned GLB variants:
-##     "male_adult"   -> res://assets/models/HumanoidRig.glb    (~1.76m, broad balanced shoulders, neat short hair)
-##     "female_adult" -> res://assets/models/HumanoidFemale.glb (~1.65m, slimmer silhouette, sleek base hair cap)
-##     "child"        -> res://assets/models/HumanoidChild.glb  (~1.24m, school child proportions + toggleable backpack)
-##     "monk_elder"   -> res://assets/models/HumanoidMonk.glb   (~1.71m, clean bald head + flowing monk robe & sash)
-## - Binds PBR materials by GLB surface name (Mat_SkinFace, Mat_Shirt, Mat_Forearm, Mat_Trousers, Mat_Shin, Mat_Shoes,
-##   Mat_Hair, Mat_Accent, Mat_Extra) with Vertex-AO (vertex_color_use_as_albedo = true) and 3x3 cloth normal tiling.
-## - Supports 12 Vietnamese face textures, 15 faction uniform styles, 10 cached 1-DC 3D uniform gear pieces,
-##   upgraded 1-DC hats (incl. offshore hard hats) + 5 non-clipping female hairstyles, modern STV-380 with 3 FK carry modes, 30 calibrated props,
-##   and zero-allocation FPS-independent 17-bone procedural animation.
+## V10.0 Smooth-Skinned 5-Variant 25-Bone Character Rig, 10 Detached 1-DC GLB Accessories, Blink/Expression Shader & Procedural Animation Engine
+## - Loads 5 smooth multi-bone skinned 25-bone GLB variants:
+##     "male_adult"   -> res://assets/models/HumanoidRig.glb        (~1.72m, broad balanced shoulders, neat short hair)
+##     "female_adult" -> res://assets/models/HumanoidFemale.glb     (~1.61m, slimmer silhouette, sleek base hair cap)
+##     "phuong_anh"   -> res://assets/models/HumanoidPhuongAnh.glb  (~1.58m, hero sculpted silhouette + pearl jewelry)
+##     "child"        -> res://assets/models/HumanoidChild.glb      (~1.22m, school child proportions + toggleable backpack)
+##     "monk_elder"   -> res://assets/models/HumanoidMonk.glb       (~1.65m, clean bald head + flowing monk robe & sash)
+## - Binds PBR materials by GLB surface name (Mat_SkinFace uses character_face_expr.gdshader +0 DC for blink & expressions;
+##   Mat_Shirt, Mat_Forearm, Mat_Trousers, Mat_Shin, Mat_Shoes, Mat_Hair, Mat_Accent, Mat_Extra use Vertex-AO + 3x3 cloth normal).
+## - Supports 13 Vietnamese face textures, 33+ faction/Phuong Anh/civilian uniform styles, 10 detached 1-DC GLB accessories
+##   (HairFlow wind tail, SkirtFlow Ao Dai/Midi, Apron, Non La, SunHat, StrawBag, PressCamera), 4 gait profiles,
+##   zero-allocation 25-bone Crossfade Slerp (~0.25-0.38s), Look-At (±42°), v9.0.0 global wind sway, and ~88 poses.
 
 const RIG_PATHS: Dictionary = {
 	"male_adult": "res://assets/models/HumanoidRig.glb",
 	"female_adult": "res://assets/models/HumanoidFemale.glb",
+	"phuong_anh": "res://assets/models/HumanoidPhuongAnh.glb",
 	"child": "res://assets/models/HumanoidChild.glb",
 	"monk_elder": "res://assets/models/HumanoidMonk.glb",
 	"teen_male": "res://assets/models/HumanoidRig.glb",
@@ -28,11 +30,33 @@ const RIG_SCALES: Dictionary = {
 }
 
 const CHAR_TEX_DIR: String = "res://assets/textures/characters/"
+const CHAR_ACC_DIR: String = "res://assets/models/characters/"
+const FACE_SHADER_PATH: String = "res://shaders/character_face_expr.gdshader"
 const GEAR_VISIBILITY_RANGE_END: float = 68.0
 const PALM_CENTER_R := Vector3(0.042, 0.058, 0.012)
 const PALM_CENTER_L := Vector3(-0.042, 0.058, 0.012)
 
+const ACC_GLB_PATHS: Dictionary = {
+	"Hair_PhuongAnh_Flowing": "res://assets/models/characters/Hair_PhuongAnh_Flowing.glb",
+	"Hair_PhuongAnh_FlowTail": "res://assets/models/characters/Hair_PhuongAnh_FlowTail.glb",
+	"Hair_PhuongAnh_UpdoBun": "res://assets/models/characters/Hair_PhuongAnh_UpdoBun.glb",
+	"Gear_AoDai_PhuongAnh": "res://assets/models/characters/Gear_AoDai_PhuongAnh.glb",
+	"Gear_MidiDress_PhuongAnh": "res://assets/models/characters/Gear_MidiDress_PhuongAnh.glb",
+	"Gear_KitchenApron_PhuongAnh": "res://assets/models/characters/Gear_KitchenApron_PhuongAnh.glb",
+	"Accessory_NonLa": "res://assets/models/characters/Accessory_NonLa.glb",
+	"Accessory_SunHat_Wide": "res://assets/models/characters/Accessory_SunHat_Wide.glb",
+	"Accessory_StrawBag": "res://assets/models/characters/Accessory_StrawBag.glb",
+	"Accessory_PressCamera": "res://assets/models/characters/Accessory_PressCamera.glb",
+}
+
+const PARAM_FACE_TEX: StringName = &"u_face_tex"
+const PARAM_BLINK: StringName = &"u_blink"
+const PARAM_EXPR_MODE: StringName = &"u_expr_mode"
+const PROP_WIND_STRENGTH: StringName = &"wind_strength"
+const PROP_WIND_DIR_XZ: StringName = &"wind_dir_xz"
+
 const FACE_KEYS: PackedStringArray = [
+	"phuong_anh",
 	"male_fair", "male_medium", "male_tanned", "male_deep",
 	"female_fair", "female_medium",
 	"teen_male", "teen_female",
@@ -42,10 +66,12 @@ const FACE_KEYS: PackedStringArray = [
 
 const HAIR_STYLE_KEYS: PackedStringArray = [
 	"ponytail", "hair_bun", "long_flowing", "bob_cut", "pigtails",
+	"pa_flowing_wave", "pa_updo_bun",
 ]
 
-## 12 Natural Vietnamese Skin Tone Palettes (synced 1:1 with face_<key>.png base RGB + legacy aliases!)
+## 13 Natural Vietnamese Skin Tone Palettes (synced 1:1 with v10_face_uv_contract.json + legacy aliases!)
 const SKIN_TONES: Dictionary = {
+	"phuong_anh": Color(0.925, 0.768, 0.655),
 	"fair": Color(0.894, 0.722, 0.596),
 	"medium": Color(0.831, 0.635, 0.494),
 	"tanned": Color(0.753, 0.541, 0.400),
@@ -56,12 +82,12 @@ const SKIN_TONES: Dictionary = {
 	"male_deep": Color(0.659, 0.447, 0.322),
 	"female_fair": Color(0.918, 0.753, 0.635),
 	"female_medium": Color(0.847, 0.659, 0.525),
-	"teen_male": Color(0.855, 0.667, 0.529),
-	"teen_female": Color(0.902, 0.733, 0.608),
+	"teen_male": Color(0.855, 0.667, 0.533),
+	"teen_female": Color(0.902, 0.729, 0.604),
 	"child": Color(0.886, 0.698, 0.565),
 	"monk": Color(0.800, 0.604, 0.463),
-	"elder_male": Color(0.788, 0.588, 0.451),
-	"elder_female": Color(0.835, 0.651, 0.522),
+	"elder_male": Color(0.769, 0.573, 0.439),
+	"elder_female": Color(0.839, 0.659, 0.533),
 }
 
 const BONE_NAMES: PackedStringArray = [
@@ -70,6 +96,10 @@ const BONE_NAMES: PackedStringArray = [
 	"UpperArmR", "ForearmR", "HandR",
 	"ThighL", "ShinL", "FootL",
 	"ThighR", "ShinR", "FootR",
+	"ShoulderL", "ShoulderR",
+	"FingerGripL", "FingerGripR",
+	"ToeL", "ToeR",
+	"HairFlow", "SkirtFlow",
 ]
 
 enum BoneSlot {
@@ -90,7 +120,15 @@ enum BoneSlot {
 	THIGH_R = 14,
 	SHIN_R = 15,
 	FOOT_R = 16,
-	COUNT = 17,
+	SHOULDER_L = 17,
+	SHOULDER_R = 18,
+	FINGER_GRIP_L = 19,
+	FINGER_GRIP_R = 20,
+	TOE_L = 21,
+	TOE_R = 22,
+	HAIR_FLOW = 23,
+	SKIRT_FLOW = 24,
+	COUNT = 25,
 }
 
 static var _rig_scene_cache: Dictionary = {}
@@ -102,6 +140,9 @@ static var _backpack_mesh_cache: Dictionary = {}
 static var _umbrella_mesh_cache: Dictionary = {}
 static var _poncho_cape_mesh_cache: ArrayMesh = null
 static var _poncho_hood_mesh_cache: ArrayMesh = null
+static var _acc_mesh_cache: Dictionary = {}
+static var _face_shader_cache: Shader = null
+static var _cached_game_state: Node = null
 
 const UMBRELLA_COLORS: Array[Color] = [
 	Color(0.14, 0.48, 0.90), # 0: Ocean Cobalt Blue
@@ -123,7 +164,49 @@ static func clear_caches() -> void:
 	_umbrella_mesh_cache.clear()
 	_poncho_cape_mesh_cache = null
 	_poncho_hood_mesh_cache = null
+	_acc_mesh_cache.clear()
+	_face_shader_cache = null
+	_cached_game_state = null
 	_shared_mat_cache.clear()
+
+
+static func _get_game_state() -> Node:
+	if _cached_game_state != null and is_instance_valid(_cached_game_state):
+		return _cached_game_state
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null:
+		_cached_game_state = tree.root.get_node_or_null("GameState")
+	else:
+		_cached_game_state = null
+	return _cached_game_state
+
+
+static func _get_face_shader() -> Shader:
+	if _face_shader_cache != null:
+		return _face_shader_cache
+	if ResourceLoader.exists(FACE_SHADER_PATH):
+		_face_shader_cache = ResourceLoader.load(FACE_SHADER_PATH) as Shader
+	return _face_shader_cache
+
+
+static func _get_acc_mesh(acc_key: String) -> Mesh:
+	if _acc_mesh_cache.has(acc_key):
+		return _acc_mesh_cache[acc_key] as Mesh
+	var path: String = str(ACC_GLB_PATHS.get(acc_key, ""))
+	if path.is_empty() or not ResourceLoader.exists(path):
+		_acc_mesh_cache[acc_key] = null
+		return null
+	var sc := ResourceLoader.load(path) as PackedScene
+	if sc == null:
+		_acc_mesh_cache[acc_key] = null
+		return null
+	var inst := sc.instantiate()
+	var found_mi := _find_first_mesh_instance(inst)
+	var mesh_res: Mesh = found_mi.mesh if found_mi != null else null
+	if inst != null:
+		inst.free()
+	_acc_mesh_cache[acc_key] = mesh_res
+	return mesh_res
 
 
 static func _load_char_tex(filename: String) -> Texture2D:
@@ -216,6 +299,9 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"child":
 			thigh_r = 0.060
 			foot_sole_h = 0.06
+		"phuong_anh":
+			thigh_r = 0.064
+			foot_sole_h = 0.078
 		"female_adult", "teen_female":
 			thigh_r = 0.066
 			foot_sole_h = 0.08
@@ -229,6 +315,26 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 	thigh_r *= rig_scale
 	foot_sole_h *= rig_scale
 
+	# Pre-allocate 25-bone pose buffers (ZERO heap allocations per frame in apply_pose()!)
+	var pose_curr: Array[Quaternion] = []
+	pose_curr.resize(BoneSlot.COUNT)
+	var pose_target: Array[Quaternion] = []
+	pose_target.resize(BoneSlot.COUNT)
+	for bi in range(BoneSlot.COUNT):
+		pose_curr[bi] = rest_rots[bi]
+		pose_target[bi] = rest_rots[bi]
+
+	var default_gait: String = "military"
+	match btype:
+		"child":
+			default_gait = "child"
+		"female_adult", "teen_female", "phuong_anh":
+			default_gait = "female"
+		"monk_elder":
+			default_gait = "elder"
+		_:
+			default_gait = "military"
+
 	# Cache GLB surface names once for zero-index-brittleness surface-by-name material binding!
 	var surface_names := PackedStringArray()
 	if body_mesh.mesh != null:
@@ -237,7 +343,7 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		for si in range(m_scount):
 			surface_names[si] = body_mesh.mesh.surface_get_name(si)
 
-	# BoneAttachment3D slots: Head (hats/hair), HandR/L (props), Chest (gear/guitar/rifle), Hips (skirts/ao dai)
+	# BoneAttachment3D slots: Head (hats/hair), HairFlow (wind tail), HandR/L (props), Chest (gear/apron/bag/camera/rifle), Hips/SkirtFlow (skirts/ao dai)
 	var head_attach := BoneAttachment3D.new()
 	head_attach.name = "HeadAttach"
 	head_attach.bone_name = "Head"
@@ -246,6 +352,19 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 	var hat_holder := Node3D.new()
 	hat_holder.name = "HatHolder"
 	head_attach.add_child(hat_holder)
+
+	var head_glb_hair_holder := Node3D.new()
+	head_glb_hair_holder.name = "HeadGLBHairHolder"
+	head_attach.add_child(head_glb_hair_holder)
+
+	var hair_flow_attach := BoneAttachment3D.new()
+	hair_flow_attach.name = "HairFlowAttach"
+	hair_flow_attach.bone_name = "HairFlow" if bone_ids[BoneSlot.HAIR_FLOW] >= 0 else "Head"
+	skel.add_child(hair_flow_attach)
+
+	var hair_flow_holder := Node3D.new()
+	hair_flow_holder.name = "HairFlowHolder"
+	hair_flow_attach.add_child(hair_flow_holder)
 
 	var hand_r_attach := BoneAttachment3D.new()
 	hand_r_attach.name = "HandRAttach"
@@ -288,6 +407,20 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 	uniform_gear_holder.name = "UniformGearHolder"
 	chest_attach.add_child(uniform_gear_holder)
 
+	var apron_holder := Node3D.new()
+	apron_holder.name = "ApronHolder"
+	apron_holder.visible = false
+	chest_attach.add_child(apron_holder)
+
+	var straw_bag_holder := Node3D.new()
+	straw_bag_holder.name = "StrawBagHolder"
+	straw_bag_holder.visible = false
+	chest_attach.add_child(straw_bag_holder)
+
+	var chest_glb_acc_holder := Node3D.new()
+	chest_glb_acc_holder.name = "ChestGLBAccHolder"
+	chest_attach.add_child(chest_glb_acc_holder)
+
 	var backpack_holder := Node3D.new()
 	backpack_holder.name = "BackpackHolder"
 	backpack_holder.visible = false
@@ -301,6 +434,15 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 	var hips_gear_holder := Node3D.new()
 	hips_gear_holder.name = "HipsGearHolder"
 	hips_attach.add_child(hips_gear_holder)
+
+	var skirt_flow_attach := BoneAttachment3D.new()
+	skirt_flow_attach.name = "SkirtFlowAttach"
+	skirt_flow_attach.bone_name = "SkirtFlow" if bone_ids[BoneSlot.SKIRT_FLOW] >= 0 else "Hips"
+	skel.add_child(skirt_flow_attach)
+
+	var skirt_flow_holder := Node3D.new()
+	skirt_flow_holder.name = "SkirtFlowHolder"
+	skirt_flow_attach.add_child(skirt_flow_holder)
 
 	# V3.0 Wave 4: Pre-attached weather gear holders (hidden by default -> 0 runtime allocations!)
 	var umbrella_holder := Node3D.new()
@@ -331,6 +473,13 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"bone_ids": bone_ids,
 		"rest_rots": rest_rots,
 		"rest_positions": rest_positions,
+		"pose_curr": pose_curr,
+		"pose_target": pose_target,
+		"pose_initialized": false,
+		"hips_pos_curr": rest_positions[BoneSlot.HIPS],
+		"gait_style": default_gait,
+		"last_anim": "",
+		"is_indoors": false,
 		"hips_rest_y": hips_rest_y,
 		"thigh_dy": thigh_dy,
 		"thigh_r": thigh_r,
@@ -338,14 +487,22 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"shin_len": shin_len,
 		"foot_sole_h": foot_sole_h,
 		"hat_holder": hat_holder,
+		"head_glb_hair_holder": head_glb_hair_holder,
+		"hair_flow_attach": hair_flow_attach,
+		"hair_flow_holder": hair_flow_holder,
 		"prop_holder": prop_holder,
 		"prop_l_holder": prop_l_holder,
 		"chest_prop_holder": chest_prop_holder,
 		"rifle_guard_holder": rifle_guard_holder,
 		"rifle_sling_holder": rifle_sling_holder,
 		"uniform_gear_holder": uniform_gear_holder,
+		"apron_holder": apron_holder,
+		"straw_bag_holder": straw_bag_holder,
+		"chest_glb_acc_holder": chest_glb_acc_holder,
 		"hips_attach": hips_attach,
 		"hips_gear_holder": hips_gear_holder,
+		"skirt_flow_attach": skirt_flow_attach,
+		"skirt_flow_holder": skirt_flow_holder,
 		"backpack_holder": backpack_holder,
 		"umbrella_holder": umbrella_holder,
 		"poncho_cape_holder": poncho_cape_holder,
@@ -360,6 +517,20 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"active_hat": "none",
 		"wearing_hat": false,
 		"active_gear": "",
+		"active_glb_hair": "",
+		"active_skirt_glb": "",
+		"active_chest_glb": "",
+		"apron_built": false,
+		"apron_visible": false,
+		"straw_bag_built": false,
+		"straw_bag_visible": false,
+		"cached_hat_col": Color(0.95, 0.96, 0.98),
+		"cached_hair_col": Color(0.08, 0.07, 0.07),
+		"cached_hair_style": "",
+		"face_mat": null,
+		"face_tex_name": "",
+		"face_blink": 0.0,
+		"face_expr_mode": 0,
 		"active_backpack": "",
 		"rifle_slung": false,
 		"rifle_mode": 0,
@@ -370,6 +541,10 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"is_military": false,
 		"look_yaw_smooth": 0.0,
 		"look_pitch_smooth": 0.0,
+		"hair_sway_x": 0.0,
+		"hair_sway_z": 0.0,
+		"skirt_sway_x": 0.0,
+		"skirt_sway_z": 0.0,
 	}
 
 
@@ -406,6 +581,8 @@ static func _resolve_face_key(body_type: String, face_style: String, skin_tone: 
 		return face_style
 	if not skin_tone.is_empty() and FACE_KEYS.has(skin_tone):
 		return skin_tone
+	if body_type == "phuong_anh":
+		return "phuong_anh"
 	if body_type == "child":
 		return "child"
 	if body_type == "monk_elder":
@@ -445,8 +622,52 @@ static func _resolve_skin_color(body_type: String, skin_tone: String, explicit_s
 
 
 static func _get_uniform_tex_info(uniform_style: String, base_col: Color) -> Dictionary:
-	# Returns {tex: filename, tint: Color, rough: float} for all 15 uniform styles + legacy aliases
-	match uniform_style:
+	# Returns {tex: filename, tint: Color, rough: float} for all 33+ V10 uniform/Phuong Anh/civilian styles
+	var style_key := uniform_style
+	if style_key.ends_with(".png"):
+		style_key = style_key.substr(0, style_key.length() - 4)
+	match style_key:
+		# --- V10.0 Exclusive Phuong Anh 4-Outfit Wardrobe + Apron ---
+		"outfit_pa_ao_dai", "pa_ao_dai":
+			return {"tex": "outfit_pa_ao_dai.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.64}
+		"outfit_pa_island_midi", "pa_island_midi":
+			return {"tex": "outfit_pa_island_midi.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.72}
+		"outfit_pa_home_chef", "pa_home_chef":
+			return {"tex": "outfit_pa_home_chef.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.78}
+		"outfit_pa_evening_silk", "pa_evening_silk":
+			return {"tex": "outfit_pa_evening_silk.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.58}
+		"prop_pa_apron_tex", "pa_apron":
+			return {"tex": "prop_pa_apron_tex.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.78}
+		# --- V10.0 14 Coastal Vietnamese Civilian & Volleyball Styles ---
+		"civ_ao_ba_ba_pastel":
+			return {"tex": "civ_ao_ba_ba_pastel.png", "tint": base_col.lerp(Color.WHITE, 0.16), "rough": 0.68}
+		"civ_floral_midi":
+			return {"tex": "civ_floral_midi.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.72}
+		"civ_collar_blouse":
+			return {"tex": "civ_collar_blouse.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.74}
+		"civ_home_linen":
+			return {"tex": "civ_home_linen.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.80}
+		"civ_plaid_shirt":
+			return {"tex": "civ_plaid_shirt.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.78}
+		"civ_coastal_stripe":
+			return {"tex": "civ_coastal_stripe.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.78}
+		"civ_fisherman_sunshirt":
+			return {"tex": "civ_fisherman_sunshirt.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.82}
+		"civ_elder_linen_male":
+			return {"tex": "civ_elder_linen_male.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.84}
+		"civ_elder_baba_female":
+			return {"tex": "civ_elder_baba_female.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.72}
+		"civ_artist_aodai_red":
+			return {"tex": "civ_artist_aodai_red.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.64}
+		"civ_press_vest":
+			return {"tex": "civ_press_vest.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.82}
+		"civ_vendor_pattern":
+			return {"tex": "civ_vendor_pattern.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.78}
+		"civ_volleyball_red":
+			return {"tex": "civ_volleyball_red.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.76}
+		"civ_volleyball_blue":
+			return {"tex": "civ_volleyball_blue.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.76}
+		# --- Military, Service & Classic Uniform Styles ---
 		"ceremonial_white":
 			return {"tex": "uniform_ceremonial_white.png", "tint": Color(1.0, 1.0, 1.0), "rough": 0.72}
 		"navy_k82", "navy":
@@ -522,6 +743,82 @@ static func _col_key(c: Color) -> String:
 	return "%02x%02x%02x" % [int(clampf(c.r, 0.0, 1.0) * 255.0), int(clampf(c.g, 0.0, 1.0) * 255.0), int(clampf(c.b, 0.0, 1.0) * 255.0)]
 
 
+static func _get_or_update_face_material(rig: Dictionary, face_tex: String) -> Material:
+	var sh := _get_face_shader()
+	if sh == null:
+		var m_fb := _make_cached_mat("face_ao_" + face_tex, Color.WHITE, face_tex, false, 0.62, 0.0, true)
+		m_fb.backlight_enabled = true
+		m_fb.backlight = Color(0.28, 0.18, 0.13)
+		return m_fb
+	var fmat: ShaderMaterial = rig.get("face_mat") as ShaderMaterial
+	if fmat == null or fmat.shader != sh:
+		fmat = ShaderMaterial.new()
+		fmat.shader = sh
+		fmat.set_shader_parameter(PARAM_BLINK, float(rig.get("face_blink", 0.0)))
+		fmat.set_shader_parameter(PARAM_EXPR_MODE, int(rig.get("face_expr_mode", 0)))
+		rig["face_mat"] = fmat
+		rig["face_tex_name"] = ""
+	if str(rig.get("face_tex_name", "")) != face_tex:
+		var tex := _load_char_tex(face_tex)
+		if tex != null:
+			fmat.set_shader_parameter(PARAM_FACE_TEX, tex)
+		rig["face_tex_name"] = face_tex
+	return fmat
+
+
+static func _attach_glb_accessory(
+	holder: Node3D,
+	acc_key: String,
+	rig_layers: int,
+	tex_name: String = "",
+	rough: float = 0.72,
+	metal: float = 0.0,
+	specular: float = 0.28,
+	pos: Vector3 = Vector3.ZERO,
+	scale_v: Vector3 = Vector3.ONE
+) -> MeshInstance3D:
+	if holder == null:
+		return null
+	for c in holder.get_children():
+		c.queue_free()
+	var mres := _get_acc_mesh(acc_key)
+	if mres == null:
+		return null
+	var mat_key := "glb_acc_%s_%s_%d_%d" % [acc_key, tex_name, int(roundf(rough * 100.0)), int(roundf(metal * 100.0))]
+	var mat := _make_cached_mat(mat_key, Color.WHITE, tex_name, not tex_name.is_empty(), rough, metal, true, Vector3.ONE)
+	mat.metallic_specular = specular
+	var mi := MeshInstance3D.new()
+	mi.name = "GLBAcc_" + acc_key
+	mi.layers = rig_layers
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
+	mi.mesh = mres
+	mi.material_override = mat
+	mi.position = pos
+	mi.scale = scale_v
+	holder.add_child(mi)
+	return mi
+
+
+static func _clear_holder_children(holder: Node3D) -> void:
+	if holder == null:
+		return
+	for c in holder.get_children():
+		c.queue_free()
+
+
+static func _get_head_glb_fit(btype: String) -> Dictionary:
+	match btype:
+		"phuong_anh":
+			return {"pos": Vector3.ZERO, "scale": Vector3.ONE}
+		"female_adult", "teen_female":
+			return {"pos": Vector3(0.0, 0.002, 0.0), "scale": Vector3(1.01, 1.01, 1.01)}
+		"child":
+			return {"pos": Vector3(0.0, -0.004, 0.0), "scale": Vector3(1.02, 1.00, 1.02)}
+		_:
+			return {"pos": Vector3(0.0, 0.008, 0.0), "scale": Vector3(1.07, 1.05, 1.07)}
+
+
 static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 	if rig.is_empty():
 		return
@@ -536,7 +833,7 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 	var trousers_col: Color = spec.get("trousers", Color(0.18, 0.24, 0.34))
 	var shoes_col: Color = spec.get("shoes", Color(0.12, 0.12, 0.13))
 	var hair_col: Color = spec.get("hair", Color(0.08, 0.07, 0.07))
-	var accent_col: Color = spec.get("accent", Color(0.22, 0.16, 0.10))
+	var accent_col: Color = spec.get("accent", Color(0.98, 0.95, 0.88) if btype == "phuong_anh" else Color(0.22, 0.16, 0.10))
 	var short_sleeves: bool = bool(spec.get("short_sleeves", spec.get("short_sleeve", false)))
 	var shorts: bool = bool(spec.get("shorts", false))
 	var uniform_style: String = str(spec.get("uniform_style", ""))
@@ -548,7 +845,15 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 	var gear_type: String = str(spec.get("gear", "none"))
 	if (gear_type.is_empty() or gear_type == "none") and spec.has("apron_color"):
 		gear_type = "vendor_apron"
+	var use_rubber_boots: bool = (gear_type == "rubber_boots") or bool(spec.get("rubber_boots", false))
 	var legacy_pat: String = str(spec.get("pattern", ""))
+
+	# Optional explicit gait_style override (or auto-detect elder gait from elder face_style!)
+	var spec_gait: String = str(spec.get("gait_style", ""))
+	if not spec_gait.is_empty():
+		set_gait_style(rig, spec_gait)
+	elif face_style == "elder_male" or face_style == "elder_female" or btype == "monk_elder":
+		rig["gait_style"] = "elder"
 
 	# Normalize legacy uniform aliases & smart auto-inference for callers passing only colors/pattern
 	if uniform_style == "navy":
@@ -556,7 +861,9 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 	elif uniform_style == "civilian":
 		uniform_style = "civilian_shirt"
 	elif uniform_style.is_empty():
-		if btype == "monk_elder":
+		if btype == "phuong_anh":
+			uniform_style = "outfit_pa_ao_dai"
+		elif btype == "monk_elder":
 			uniform_style = "monk_robe"
 		elif btype == "child" or btype == "teen_male" or btype == "teen_female":
 			uniform_style = "school_student"
@@ -594,13 +901,11 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 
 	# All character body materials enable Vertex-AO (vertex_color_use_as_albedo = true)!
 	# Bare skin for short-sleeve Forearm / shorts Shin (solid tone matching face_<key>.png)
-	var m_bare_skin := _make_cached_mat("bskin_ao_" + _col_key(skin_col), skin_col, "", false, 0.68, 0.0, true)
+	var m_bare_skin := _make_cached_mat("bskin_ao_" + _col_key(skin_col), skin_col, "", false, 0.64, 0.0, true)
 	m_bare_skin.backlight_enabled = true
-	m_bare_skin.backlight = Color(0.28, 0.18, 0.13)
-	# Mat_SkinFace (merged face + neck + ears + hands using face_<key>.png + Vertex-AO!)
-	var m_face := _make_cached_mat("face_ao_" + face_tex, Color.WHITE, face_tex, false, 0.66, 0.0, true)
-	m_face.backlight_enabled = true
-	m_face.backlight = Color(0.28, 0.18, 0.13)
+	m_bare_skin.backlight = Color(0.26, 0.16, 0.11)
+	# Mat_SkinFace (V10 Blink & Expression ShaderMaterial +0 DC + Vertex-AO!)
+	var m_face: Material = _get_or_update_face_material(rig, face_tex)
 	# Mat_Shirt (UV-mapped garment sheet stays uv1_scale=(1,1,1) + cloth micro-weave normal + Vertex-AO)
 	var m_shirt := _make_cached_mat("shirt_ao_%s_%s" % [uniform_style, _col_key(u_tint)], u_tint, u_tex, true, u_rough, 0.0, true, Vector3.ONE)
 	# Mat_Forearm (bare skin for short sleeves OR matching uniform sleeve fabric)
@@ -617,14 +922,25 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 		m_trousers = _make_cached_mat("tr_ao_monk", Color(0.55, 0.38, 0.22), "trousers_fabric.png", true, 0.90, 0.0, true, cloth_uv3)
 	else:
 		m_trousers = _make_cached_mat("tr_ao_" + _col_key(trousers_col), trousers_col.lerp(Color.WHITE, 0.14), "trousers_fabric.png", true, 0.82, 0.0, true, cloth_uv3)
-	# Mat_Shin (bare calf for shorts / monk ankle OR matching trousers)
-	var m_shin: StandardMaterial3D = m_bare_skin if (shorts or btype == "monk_elder") else m_trousers
-	# Mat_Shoes (leather shoes / combat boots / sandals + Vertex-AO)
-	var m_shoes := _make_cached_mat("shoe_ao_" + _col_key(shoes_col), shoes_col, "", false, 0.36, 0.10, true)
-	# Mat_Hair (natural sheen + Vertex-AO)
-	var m_hair := _make_cached_mat("hair_ao_" + _col_key(hair_col), hair_col, "", false, 0.56, 0.06, true)
-	# Mat_Accent (belt / straps / hair tie / accent + Vertex-AO)
-	var m_accent := _make_cached_mat("acc_ao_" + _col_key(accent_col), accent_col, "", false, 0.42, 0.24, true)
+	# Mat_Shin & Mat_Shoes (supports waterproof fisherman rubber_boots styling!)
+	var m_shoes: StandardMaterial3D
+	var m_shin: StandardMaterial3D
+	if use_rubber_boots:
+		var boot_col: Color = spec.get("boot_color", Color(0.11, 0.22, 0.28))
+		var m_rboot := _make_cached_mat("rboot_ao_" + _col_key(boot_col), boot_col, "", false, 0.26, 0.08, true)
+		m_rboot.metallic_specular = 0.55
+		m_shoes = m_rboot
+		m_shin = m_rboot
+	else:
+		m_shin = m_bare_skin if (shorts or btype == "monk_elder") else m_trousers
+		m_shoes = _make_cached_mat("shoe_ao_" + _col_key(shoes_col), shoes_col, "", false, 0.36, 0.10, true)
+	# Mat_Hair (natural matte hair sheen + Vertex-AO)
+	var m_hair := _make_cached_mat("hair_ao_" + _col_key(hair_col), hair_col, "", false, 0.72, 0.02, true)
+	m_hair.metallic_specular = 0.18
+	# Mat_Accent (belt / straps / pearl jewelry on Phuong Anh + Vertex-AO)
+	var acc_rough: float = 0.18 if btype == "phuong_anh" else 0.42
+	var acc_metal: float = 0.15 if btype == "phuong_anh" else 0.24
+	var m_accent := _make_cached_mat("acc_ao_%s_%d" % [_col_key(accent_col), int(roundf(acc_rough * 100.0))], accent_col, "", false, acc_rough, acc_metal, true)
 	# Mat_Extra (Monk saffron kasaya sash / extra woven cloth + 3x3 cloth normal + Vertex-AO)
 	var extra_col: Color = spec.get("backpack_color", Color(0.84, 0.56, 0.15) if btype == "monk_elder" else Color(0.20, 0.44, 0.78))
 	var m_extra := _make_cached_mat("ext_ao_" + _col_key(extra_col), extra_col, "trousers_fabric.png", true, 0.78, 0.0, true, cloth_uv3)
@@ -633,13 +949,13 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 	var mesh_res: Mesh = mesh_inst.mesh
 	var s_names: PackedStringArray = rig.get("surface_names", PackedStringArray())
 	var scount: int = mesh_res.get_surface_count() if mesh_res != null else mesh_inst.get_surface_override_material_count()
-	var legacy_fallback: Array[StandardMaterial3D] = [
+	var legacy_fallback: Array[Material] = [
 		m_face, m_shirt, m_forearm, m_trousers, m_shin,
 		m_shoes, m_hair, m_accent, m_face, m_extra,
 	]
 	for i in range(scount):
 		var sname: String = s_names[i] if i < s_names.size() else (mesh_res.surface_get_name(i) if mesh_res != null else "")
-		var chosen: StandardMaterial3D = null
+		var chosen: Material = null
 		if sname == "Mat_SkinFace" or sname == "Mat_Face" or sname == "Mat_Skin" or sname.begins_with("Mat_Skin"):
 			chosen = m_face
 		elif sname == "Mat_Shirt" or sname.begins_with("Mat_Shirt"):
@@ -663,7 +979,7 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 		if chosen != null:
 			mesh_inst.set_surface_override_material(i, chosen)
 
-	# 1-DC 3D Uniform Gear (Chest UniformGearHolder or Hips HipsGearHolder) + 3D VPA Rank Insignia
+	# 1-DC 3D Uniform Gear (Procedural Chest/Hips OR V10 Detached GLB Accessories on SkirtFlow/Chest!)
 	var gear_col: Color = trousers_col
 	if gear_type == "ao_dai_panels":
 		gear_col = shirt_col
@@ -675,12 +991,17 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 		gear_col = spec.get("skirt_color", trousers_col)
 	var rank_code: String = str(spec.get("rank_code", ""))
 	var is_qncn: bool = bool(spec.get("is_qncn", false))
-	_set_uniform_gear(rig, gear_type, gear_col, accent_col, uniform_style, rank_code, is_qncn)
+	_set_v10_body_accessories(rig, gear_type, spec)
+	var proc_gear_type: String = "none" if _is_v10_glb_gear(gear_type) or gear_type == "rubber_boots" else gear_type
+	_set_uniform_gear(rig, proc_gear_type, gear_col, accent_col, uniform_style, rank_code, is_qncn)
 
-	# Headgear / Hair Accessories (1-DC combined hat + hairstyle mesh!)
+	# Headgear / Hair Accessories (1-DC GLB hats/hair OR combined procedural hat+hairstyle!)
 	if btype == "monk_elder":
 		hat_type = "none"
 		hair_style = ""
+	rig["cached_hat_col"] = hat_col
+	rig["cached_hair_col"] = hair_col
+	rig["cached_hair_style"] = hair_style
 	_set_hat(rig, hat_type, hat_col, hair_col, hair_style)
 
 	# Dynamic toggleable 3D school backpack for child & teen students (hidden automatically during eat_meal/sleep_lie!)
@@ -688,6 +1009,132 @@ static func apply_appearance(rig: Dictionary, spec: Dictionary) -> void:
 		_set_child_backpack(rig, extra_col, accent_col)
 	elif rig.has("backpack_holder"):
 		(rig["backpack_holder"] as Node3D).visible = false
+
+
+static func _is_v10_glb_gear(gear_type: String) -> bool:
+	return (
+		gear_type == "pa_ao_dai"
+		or gear_type == "pa_island_midi"
+		or gear_type == "pa_home_chef"
+		or gear_type == "press_camera"
+		or gear_type == "straw_bag"
+	)
+
+
+static func _set_v10_body_accessories(rig: Dictionary, gear_type: String, spec: Dictionary) -> void:
+	var rig_layers := _get_rig_layers(rig)
+	var skirt_h: Node3D = rig.get("skirt_flow_holder") as Node3D
+	var chest_acc_h: Node3D = rig.get("chest_glb_acc_holder") as Node3D
+	var use_poncho := (str(rig.get("weather_gear", "none")) == "poncho")
+
+	# 1. SkirtFlow detached GLB garments (Gear_AoDai_PhuongAnh / Gear_MidiDress_PhuongAnh)
+	var want_skirt_glb: String = ""
+	if gear_type == "pa_ao_dai":
+		want_skirt_glb = "Gear_AoDai_PhuongAnh"
+	elif gear_type == "pa_island_midi":
+		want_skirt_glb = "Gear_MidiDress_PhuongAnh"
+	if str(rig.get("active_skirt_glb", "")) != want_skirt_glb:
+		rig["active_skirt_glb"] = want_skirt_glb
+		if want_skirt_glb == "Gear_AoDai_PhuongAnh":
+			_attach_glb_accessory(skirt_h, "Gear_AoDai_PhuongAnh", rig_layers, "outfit_pa_ao_dai.png", 0.62, 0.02, 0.28)
+		elif want_skirt_glb == "Gear_MidiDress_PhuongAnh":
+			_attach_glb_accessory(skirt_h, "Gear_MidiDress_PhuongAnh", rig_layers, "outfit_pa_island_midi.png", 0.70, 0.0, 0.24)
+		else:
+			_clear_holder_children(skirt_h)
+	if skirt_h != null:
+		skirt_h.visible = not want_skirt_glb.is_empty()
+
+	# 2. Chest detached GLB camera (Accessory_PressCamera)
+	var want_chest_glb: String = "Accessory_PressCamera" if gear_type == "press_camera" else ""
+	if str(rig.get("active_chest_glb", "")) != want_chest_glb:
+		rig["active_chest_glb"] = want_chest_glb
+		if want_chest_glb == "Accessory_PressCamera":
+			_attach_glb_accessory(chest_acc_h, "Accessory_PressCamera", rig_layers, "", 0.36, 0.32, 0.42)
+		else:
+			_clear_holder_children(chest_acc_h)
+	if chest_acc_h != null:
+		chest_acc_h.visible = (not want_chest_glb.is_empty()) and (not use_poncho)
+
+	# 3. Kitchen Apron (Gear_KitchenApron_PhuongAnh) toggled cleanly via set_apron_visible()
+	var want_apron: bool = false
+	if gear_type == "pa_home_chef":
+		want_apron = bool(spec.get("apron_visible", true))
+	elif spec.has("apron_visible"):
+		want_apron = bool(spec.get("apron_visible", false))
+	set_apron_visible(rig, want_apron)
+
+	# 4. Straw Bag (Accessory_StrawBag) — paired with pa_island_midi unless explicitly hidden, or standalone!
+	var want_bag: bool = false
+	if gear_type == "pa_island_midi":
+		want_bag = bool(spec.get("straw_bag", true))
+	elif gear_type == "straw_bag":
+		want_bag = true
+	elif spec.has("straw_bag"):
+		want_bag = bool(spec.get("straw_bag", false))
+	set_straw_bag_visible(rig, want_bag)
+
+
+static func set_face_expression(rig: Dictionary, blink: float, expr_mode: int = 0) -> void:
+	if rig.is_empty():
+		return
+	var fmat: ShaderMaterial = rig.get("face_mat") as ShaderMaterial
+	if fmat == null:
+		return
+	var b := clampf(blink, 0.0, 1.0)
+	var em := clampi(expr_mode, 0, 2)
+	if absf(b - float(rig["face_blink"])) > 0.004:
+		rig["face_blink"] = b
+		fmat.set_shader_parameter(PARAM_BLINK, b)
+	if em != int(rig["face_expr_mode"]):
+		rig["face_expr_mode"] = em
+		fmat.set_shader_parameter(PARAM_EXPR_MODE, em)
+
+
+static func set_apron_visible(rig: Dictionary, visible: bool) -> void:
+	if rig.is_empty():
+		return
+	var apron_h: Node3D = rig.get("apron_holder") as Node3D
+	if apron_h == null:
+		return
+	rig["apron_visible"] = visible
+	if visible and not bool(rig.get("apron_built", false)):
+		rig["apron_built"] = true
+		_attach_glb_accessory(apron_h, "Gear_KitchenApron_PhuongAnh", _get_rig_layers(rig), "prop_pa_apron_tex.png", 0.78, 0.0, 0.22)
+	var use_poncho := (str(rig.get("weather_gear", "none")) == "poncho")
+	apron_h.visible = visible and (not use_poncho)
+
+
+static func set_straw_bag_visible(rig: Dictionary, visible: bool) -> void:
+	if rig.is_empty():
+		return
+	var bag_h: Node3D = rig.get("straw_bag_holder") as Node3D
+	if bag_h == null:
+		return
+	rig["straw_bag_visible"] = visible
+	if visible and not bool(rig.get("straw_bag_built", false)):
+		rig["straw_bag_built"] = true
+		_attach_glb_accessory(bag_h, "Accessory_StrawBag", _get_rig_layers(rig), "", 0.80, 0.0, 0.22)
+	var use_poncho := (str(rig.get("weather_gear", "none")) == "poncho")
+	bag_h.visible = visible and (not use_poncho)
+
+
+static func set_hat_override(rig: Dictionary, hat_type: String, hat_col: Color = Color(0.95, 0.96, 0.98)) -> void:
+	if rig.is_empty():
+		return
+	rig["cached_hat_col"] = hat_col
+	var hair_col: Color = rig.get("cached_hair_col", Color(0.08, 0.07, 0.07))
+	var hair_style: String = str(rig.get("cached_hair_style", ""))
+	_set_hat(rig, hat_type, hat_col, hair_col, hair_style)
+
+
+static func set_gait_style(rig: Dictionary, gait_style: String) -> void:
+	if rig.is_empty():
+		return
+	match gait_style:
+		"military", "female", "elder", "child":
+			rig["gait_style"] = gait_style
+		_:
+			rig["gait_style"] = "military"
 
 
 static func should_child_wear_backpack(hour: float, is_outdoors: bool) -> bool:
@@ -771,6 +1218,9 @@ static func set_weather_gear(rig: Dictionary, mode: String) -> void:
 	var prop_h: Node3D = rig.get("prop_holder") as Node3D
 	var hat_h: Node3D = rig.get("hat_holder") as Node3D
 	var gear_h: Node3D = rig.get("uniform_gear_holder") as Node3D
+	var apron_h: Node3D = rig.get("apron_holder") as Node3D
+	var bag_h: Node3D = rig.get("straw_bag_holder") as Node3D
+	var chest_acc_h: Node3D = rig.get("chest_glb_acc_holder") as Node3D
 	var use_umb := (m == "umbrella")
 	var use_poncho := (m == "poncho")
 	if umb_h != null:
@@ -806,6 +1256,12 @@ static func set_weather_gear(rig: Dictionary, mode: String) -> void:
 		hat_h.visible = not use_poncho
 	if gear_h != null:
 		gear_h.visible = not use_poncho
+	if apron_h != null:
+		apron_h.visible = bool(rig.get("apron_visible", false)) and (not use_poncho)
+	if bag_h != null:
+		bag_h.visible = bool(rig.get("straw_bag_visible", false)) and (not use_poncho)
+	if chest_acc_h != null:
+		chest_acc_h.visible = (not str(rig.get("active_chest_glb", "")).is_empty()) and (not use_poncho)
 
 
 static func _get_or_build_umbrella_mesh(color_idx: int) -> ArrayMesh:
@@ -992,6 +1448,7 @@ static func is_seated_activity(activity: String) -> bool:
 		or activity == "sit_talk"
 		or activity == "sit_phone"
 		or activity == "sit_watch_tv"
+		or activity == "sit_idle_relaxed"
 		or activity == "drink_tea"
 		or activity == "read_book"
 		or activity == "read_book_2hand"
@@ -1118,7 +1575,7 @@ static func _set_uniform_gear(
 		return
 	var gtype := gear_type if not gear_type.is_empty() else "none"
 	var btype: String = str(rig.get("body_type", "male_adult"))
-	var body_key := "child" if btype == "child" else ("female" if (btype == "female_adult" or btype == "teen_female") else "male")
+	var body_key := "child" if btype == "child" else ("female" if (btype == "female_adult" or btype == "teen_female" or btype == "phuong_anh") else "male")
 	var rcode := rank_code.strip_edges().to_lower()
 	var board_style := _resolve_rank_board_style(uniform_style, gtype)
 	var rank_key := rcode if not rcode.is_empty() else "std"
@@ -1905,20 +2362,65 @@ static func _set_hat(
 	hair_style: String = ""
 ) -> void:
 	var holder: Node3D = rig["hat_holder"]
+	var head_hair_h: Node3D = rig.get("head_glb_hair_holder") as Node3D
+	var flow_hair_h: Node3D = rig.get("hair_flow_holder") as Node3D
 	var btype: String = str(rig.get("body_type", "male_adult"))
 	var htype := hat_type if not hat_type.is_empty() else "none"
 	if htype == "cap":
 		htype = "field_cap"
 	var hstyle := hair_style if (not hair_style.is_empty() and hair_style != "none") else ""
-	# Support legacy callers passing hairstyle directly in `hat` (e.g. hat="pigtails" or hat="hair_bun")
+	# Support legacy callers passing hairstyle directly in `hat` (e.g. hat="pigtails" or hat="pa_flowing_wave")
 	if hstyle.is_empty() and HAIR_STYLE_KEYS.has(htype):
 		hstyle = htype
 		htype = "none"
 	# Female nurse wearing nurse_cap automatically gets neat low hair_bun baked into the same 1-DC mesh!
-	if htype == "nurse_cap" and hstyle.is_empty() and (btype == "female_adult" or btype == "teen_female"):
+	if htype == "nurse_cap" and hstyle.is_empty() and (btype == "female_adult" or btype == "teen_female" or btype == "phuong_anh"):
 		hstyle = "hair_bun"
 
-	var cache_key := "%s_%s_%s_%s_%s" % [btype, htype, hstyle, _col_key(hat_col), _col_key(hair_col)]
+	var is_glb_hair := (hstyle == "pa_flowing_wave" or hstyle == "pa_updo_bun")
+	var is_glb_hat := (htype == "non_la" or htype == "sun_hat_wide")
+	var rig_layers := _get_rig_layers(rig)
+	var head_fit := _get_head_glb_fit(btype)
+	var fit_pos: Vector3 = head_fit["pos"] as Vector3
+	var fit_scale: Vector3 = head_fit["scale"] as Vector3
+
+	# 1. Detached GLB Hair (Head crown + HairFlow wind-swaying tail!) kept independent of HatHolder
+	#    so Phuong Anh can simultaneously wear pa_flowing_wave hair + sun_hat_wide & sleep without losing hair!
+	var want_glb_hair_key := (btype + "_" + hstyle) if is_glb_hair else ""
+	if is_glb_hat and (not hstyle.is_empty()) and (not is_glb_hair):
+		# Procedural hair paired with a GLB hat (e.g., long_flowing + non_la) lives on head_glb_hair_holder!
+		want_glb_hair_key = "proc_%s_%s_%s" % [btype, hstyle, _col_key(hair_col)]
+	if str(rig.get("active_glb_hair", "")) != want_glb_hair_key:
+		rig["active_glb_hair"] = want_glb_hair_key
+		_clear_holder_children(head_hair_h)
+		_clear_holder_children(flow_hair_h)
+		if hstyle == "pa_flowing_wave":
+			_attach_glb_accessory(head_hair_h, "Hair_PhuongAnh_Flowing", rig_layers, "", 0.72, 0.02, 0.16, fit_pos, fit_scale)
+			_attach_glb_accessory(flow_hair_h, "Hair_PhuongAnh_FlowTail", rig_layers, "", 0.72, 0.02, 0.16, Vector3.ZERO, fit_scale)
+		elif hstyle == "pa_updo_bun":
+			_attach_glb_accessory(head_hair_h, "Hair_PhuongAnh_UpdoBun", rig_layers, "", 0.72, 0.02, 0.16, fit_pos, fit_scale)
+		elif want_glb_hair_key.begins_with("proc_") and head_hair_h != null:
+			var proc_h_key := "%s_none_%s_000000_%s" % [btype, hstyle, _col_key(hair_col)]
+			var mi_ph := MeshInstance3D.new()
+			mi_ph.name = "ProcHairMesh"
+			mi_ph.layers = rig_layers
+			mi_ph.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi_ph.visibility_range_end = GEAR_VISIBILITY_RANGE_END
+			mi_ph.mesh = _get_or_build_hat_mesh(proc_h_key, "none", hat_col, hair_col, hstyle)
+			match btype:
+				"female_adult", "teen_female", "phuong_anh":
+					mi_ph.position = Vector3(0.0, 0.140, 0.0)
+					mi_ph.scale = Vector3(0.95, 0.95, 0.95)
+				"child":
+					mi_ph.position = Vector3(0.0, 0.130, 0.0)
+					mi_ph.scale = Vector3(0.94, 0.94, 0.94)
+				_:
+					mi_ph.position = Vector3(0.0, 0.148, 0.0)
+			head_hair_h.add_child(mi_ph)
+
+	# 2. HatHolder (GLB hats Accessory_NonLa / Accessory_SunHat_Wide OR 1-DC procedural hat+hair combo)
+	var proc_hstyle_in_hat := "" if (is_glb_hair or is_glb_hat) else hstyle
+	var cache_key := "%s_%s_%s_%s_%s" % [btype, htype, proc_hstyle_in_hat, _col_key(hat_col), _col_key(hair_col)]
 	rig["wearing_hat"] = (htype != "none")
 	if rig.get("active_hat", "") == cache_key:
 		return
@@ -1927,18 +2429,25 @@ static func _set_hat(
 	for c in holder.get_children():
 		c.queue_free()
 
-	if htype == "none" and hstyle.is_empty():
+	if htype == "none" and proc_hstyle_in_hat.is_empty():
+		return
+
+	if htype == "non_la":
+		_attach_glb_accessory(holder, "Accessory_NonLa", rig_layers, "", 0.84, 0.0, 0.22, fit_pos, fit_scale)
+		return
+	if htype == "sun_hat_wide":
+		_attach_glb_accessory(holder, "Accessory_SunHat_Wide", rig_layers, "", 0.80, 0.0, 0.22, fit_pos, fit_scale)
 		return
 
 	var mi := MeshInstance3D.new()
 	mi.name = "HatMesh"
-	mi.layers = _get_rig_layers(rig)
+	mi.layers = rig_layers
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
-	mi.mesh = _get_or_build_hat_mesh(cache_key, htype, hat_col, hair_col, hstyle)
+	mi.mesh = _get_or_build_hat_mesh(cache_key, htype, hat_col, hair_col, proc_hstyle_in_hat)
 	# Scale & seat headgear/hair cleanly onto each body variant's head dimensions!
 	match btype:
-		"female_adult", "teen_female":
+		"female_adult", "teen_female", "phuong_anh":
 			mi.position = Vector3(0.0, 0.140, 0.0)
 			mi.scale = Vector3(0.95, 0.95, 0.95)
 		"child":
@@ -3120,7 +3629,7 @@ static func _append_prim_colored(st: SurfaceTool, prim: PrimitiveMesh, xform: Tr
 
 
 # ==============================================================================
-# FULL 17-BONE PROCEDURAL POSE ENGINE (ZERO-ALLOCATION, FPS-INDEPENDENT SMOOTHING)
+# FULL 25-BONE PROCEDURAL POSE ENGINE (ZERO-ALLOCATION CROSSFADE SLERP + 4 GAITS + WIND)
 # ==============================================================================
 static func apply_pose(
 	rig: Dictionary,
@@ -3134,7 +3643,8 @@ static func apply_pose(
 	steer_angle: float = 0.0,
 	seat_height: float = 0.46,
 	pose_dt: float = -1.0,
-	is_lod_far: bool = false
+	is_lod_far: bool = false,
+	gait_style_override: String = ""
 ) -> void:
 	if rig.is_empty():
 		return
@@ -3142,6 +3652,8 @@ static func apply_pose(
 	var bone_ids: PackedInt32Array = rig["bone_ids"]
 	var rest_rots: Array[Quaternion] = rig["rest_rots"]
 	var rest_positions: PackedVector3Array = rig["rest_positions"]
+	var pose_curr: Array[Quaternion] = rig["pose_curr"]
+	var pose_target: Array[Quaternion] = rig["pose_target"]
 	var thigh_len: float = float(rig["thigh_len"])
 	var shin_len: float = float(rig["shin_len"])
 	var rig_scale: float = float(rig["rig_scale"])
@@ -3149,6 +3661,7 @@ static func apply_pose(
 	var leg_ratio: float = clampf((thigh_len + shin_len) * inv_scale / 0.83, 0.55, 1.05)
 
 	var active_prop_name: String = rig["active_prop"]
+	var gait_style: String = gait_style_override if not gait_style_override.is_empty() else rig["gait_style"]
 	var is_seated_act := is_seated_activity(activity)
 	var is_bar_exercise := (activity == "pull_up" or activity == "pull_up_high" or activity == "parallel_dips")
 	var is_swimming_act := (activity == "swim_tread" or activity == "swim_stroke")
@@ -3166,7 +3679,7 @@ static func apply_pose(
 		or activity == "pet_dog_crouch"
 	)
 	var is_mil_rig := bool(rig["is_military"])
-	var is_salute_like := (activity == "salute") or (activity == "photo_pose" and is_mil_rig)
+	var is_salute_like := (activity == "salute") or (activity == "salute_relax") or (activity == "photo_pose" and is_mil_rig)
 
 	var umb_node: Node3D = rig["umbrella_holder"]
 	var weather_gear_str: String = rig["weather_gear"]
@@ -3174,49 +3687,12 @@ static func apply_pose(
 
 	# 1. STV-380 3-Mode Carry Switcher (0 = HandR Patrol, 1 = Chest Guard Cross, 2 = Back Sling; ONLY 1 DC visible!)
 	if active_prop_name == "rifle":
-		var target_rmode: int = 1
-		if (
-			umb_vis
-			or is_seated_act
-			or is_salute_like
-			or is_bar_exercise
-			or is_swimming_act
-			or is_sleep_act
-			or is_affection_act
-			or activity == "wave"
-			or activity == "meditate_pray"
-			or activity == "talk_pair"
-			or activity == "patrol_talk"
-			or activity == "listen_nod"
-			or activity == "pushup"
-			or activity == "watch_sky"
-			or activity == "point_sky"
-			or activity == "dodge_sidestep"
-			or activity == "photo_pose"
-			or activity == "check_phone"
-			or activity == "stretch_relax"
-			or activity == "shelter_huddle"
-			or activity == "cheer_clap"
-			or activity == "binoculars_look"
-			or activity == "inspect_cargo"
-			or activity == "inspect_sandtable"
-			or activity == "sweep_broom"
-			or activity == "fish_cast_reel"
-			or activity == "cook_stir"
-			or activity == "cook_stir_2hand"
-			or activity == "volleyball_play"
-			or activity == "volleyball_dig"
-			or activity == "volleyball_set"
-			or activity == "kid_play_bounce"
-			or activity == "doctor_exam"
-			or activity == "chalk_teach"
-			or activity == "marshall_dual_wave"
-		):
-			target_rmode = 2
-		elif activity == "walk" or activity == "run" or activity == "jog" or activity == "march":
-			target_rmode = 0
-		else:
-			target_rmode = 1
+		var target_rmode: int = 2
+		if not umb_vis:
+			if activity == "walk" or activity == "run" or activity == "jog" or activity == "march" or activity == "squad_morning_jog":
+				target_rmode = 0
+			elif activity == "idle" or activity == "guard_stand" or activity == "rifle_guard_shift" or activity == "stand" or activity.is_empty():
+				target_rmode = 1
 
 		if int(rig["rifle_mode"]) != target_rmode:
 			rig["rifle_mode"] = target_rmode
@@ -3266,7 +3742,7 @@ static func apply_pose(
 		if bp_h.visible != show_bp:
 			bp_h.visible = show_bp
 
-	# 3b. Hide actual hats/helmets during sleep & family affection poses (preserve pure hairstyles like long_flowing/pigtails!)
+	# 3b. Hide actual hats/helmets during sleep & family affection poses (preserve GLB hair & pure hairstyles!)
 	var hat_h: Node3D = rig["hat_holder"]
 	if hat_h != null:
 		var show_hat := (weather_gear_str != "poncho") and not (bool(rig["wearing_hat"]) and (is_sleep_act or is_affection_act))
@@ -3283,6 +3759,20 @@ static func apply_pose(
 	var chest_e := Vector3(breath * 0.022, 0.0, 0.0)
 	var neck_e := Vector3.ZERO
 	var head_e := Vector3(breath * 0.015, 0.0, 0.0)
+
+	# 8 new V10 anatomical bones: Clavicle/ShoulderL-R, FingerGripL-R, ToeL-R, HairFlow, SkirtFlow
+	# ShoulderL lifts with -Z, ShoulderR lifts with +Z -> natural rhythmic breathing!
+	var shld_l_e := Vector3(0.0, 0.0, -breath * 0.020)
+	var shld_r_e := Vector3(0.0, 0.0, breath * 0.020)
+	var finger_l_e := Vector3(0.04, 0.0, -0.16)
+	var finger_r_e := Vector3(0.04, 0.0, 0.16)
+	var toe_l_e := Vector3.ZERO
+	var toe_r_e := Vector3.ZERO
+	var hair_flow_e := Vector3.ZERO
+	var skirt_flow_e := Vector3.ZERO
+	var stride_move_amp: float = 0.0
+	var stride_sin_val: float = 0.0
+	var stride_is_fast: bool = false
 
 	# Natural relaxed arm rest posture (slight elbow flexion & wrist ease -- NEVER mannequin stiff!)
 	var arm_l_e := Vector3(0.05, 0.0, 0.05)
@@ -3324,33 +3814,102 @@ static func apply_pose(
 			var is_run := (activity == "run" or activity == "jog")
 			var is_march := (activity == "march")
 			var amp := clampf(move_ratio, 0.25, 1.0)
-			var swing_leg := (0.92 if is_run else (0.72 if is_march else 0.56)) * amp
-			var swing_arm := (0.98 if is_run else (0.86 if is_march else 0.48)) * amp
 			var s := sin(t)
 			var c := cos(t)
+			stride_move_amp = amp
+			stride_sin_val = s
+			stride_is_fast = is_run
 
-			# Proportioned hip bounce scaled by leg_ratio so children/teens never bounce excessively!
-			hips_off.y = ((0.038 if is_run else 0.020) * absf(c) - (0.024 if is_run else 0.009)) * amp * leg_ratio
-			hips_off.x = -s * 0.013 * amp * leg_ratio
-			hips_e.y = s * (0.14 if is_run else 0.08) * amp
-			hips_e.z = s * 0.032 * amp
+			# 4 Distinct Gait Profiles ("military" | "female" | "elder" | "child")
+			var leg_mul := 1.0
+			var arm_mul := 1.0
+			var hip_sway_mul := 1.0
+			var hip_roll_mul := 1.0
+			var bounce_mul := 1.0
+			var spine_bias := 0.0
+			var knee_bias := 0.06
+			var knee_lift_mul := 1.0
+			var arm_out_z := 0.06
+			var elbow_base := 1.15 if is_run else 0.28
+			if gait_style == "female":
+				leg_mul = 0.88
+				arm_mul = 0.78
+				hip_sway_mul = 1.42
+				hip_roll_mul = 1.48
+				bounce_mul = 0.88
+				spine_bias = 0.025
+				arm_out_z = 0.045
+				elbow_base = 1.08 if is_run else 0.36
+			elif gait_style == "elder":
+				leg_mul = 0.66
+				arm_mul = 0.56
+				hip_sway_mul = 1.38
+				hip_roll_mul = 1.15
+				bounce_mul = 0.52
+				spine_bias = -0.14
+				knee_bias = 0.18
+				knee_lift_mul = 0.68
+				arm_out_z = 0.08
+				elbow_base = 0.82 if is_run else 0.34
+			elif gait_style == "child":
+				leg_mul = 1.04
+				arm_mul = 1.28
+				hip_sway_mul = 1.12
+				hip_roll_mul = 1.10
+				bounce_mul = 1.45
+				spine_bias = -0.05
+				knee_lift_mul = 1.18
+				arm_out_z = 0.11
+				elbow_base = 1.22 if is_run else 0.34
+			else:
+				# "military": crisp upright bearing, squared shoulders, disciplined stride
+				leg_mul = 1.06
+				arm_mul = 1.12
+				hip_sway_mul = 0.70
+				hip_roll_mul = 0.65
+				bounce_mul = 0.96
+				spine_bias = 0.015
+
+			var swing_leg := (0.92 if is_run else (0.72 if is_march else 0.56)) * amp * leg_mul
+			var swing_arm := (0.98 if is_run else (0.86 if is_march else 0.48)) * amp * arm_mul
+
+			# Proportioned hip bounce scaled by leg_ratio + gait profile
+			var elder_crouch := -0.024 * leg_ratio if gait_style == "elder" else 0.0
+			hips_off.y = (((0.038 if is_run else 0.020) * absf(c) - (0.024 if is_run else 0.009)) * bounce_mul) * amp * leg_ratio + elder_crouch
+			hips_off.x = -s * 0.013 * hip_sway_mul * amp * leg_ratio
+			hips_e.y = s * (0.14 if is_run else 0.08) * (1.22 if gait_style == "female" else 1.0) * amp
+			hips_e.z = s * 0.032 * hip_roll_mul * amp
 			# NEGATIVE spine_e.x leans forward into stride (-Z)!
-			spine_e.x = -(0.14 if is_run else 0.04) * amp
+			spine_e.x = -(0.14 if is_run else 0.04) * amp + spine_bias
+			spine_e.z = s * (0.028 if gait_style == "elder" else (0.014 if gait_style == "child" else 0.008)) * amp
 			chest_e.y = -s * (0.20 if is_run else 0.12) * amp
+			if gait_style == "elder":
+				chest_e.x -= 0.05
+				neck_e.x += 0.10
+			elif gait_style == "child":
+				head_e.z = s * 0.045 * amp
 			neck_e.y = s * 0.06 * amp
+			# Natural clavicle counter-swing with arm stride
+			shld_l_e = Vector3(0.0, s * 0.075 * amp, -breath * 0.018 - maxf(0.0, -s) * 0.025 * amp)
+			shld_r_e = Vector3(0.0, -s * 0.075 * amp, breath * 0.018 + maxf(0.0, s) * 0.025 * amp)
 
-			# Left & Right leg swing with realistic knee bend + flat mid-stance ankle pitch (0 toe-lift mid-stance!)
+			# Left & Right leg swing with realistic knee bend + flat mid-stance ankle pitch + ToeL/R push-off flex!
 			thigh_l_e.x = s * swing_leg
 			thigh_r_e.x = -s * swing_leg
-			shin_l_e.x = -(0.06 + maxf(0.0, -s * 0.45 + c * 0.72) * (1.25 if is_run else 0.78)) * amp
-			shin_r_e.x = -(0.06 + maxf(0.0,  s * 0.45 - c * 0.72) * (1.25 if is_run else 0.78)) * amp
+			shin_l_e.x = -(knee_bias + maxf(0.0, -s * 0.45 + c * 0.72) * (1.25 if is_run else 0.78) * knee_lift_mul) * amp
+			shin_r_e.x = -(knee_bias + maxf(0.0,  s * 0.45 - c * 0.72) * (1.25 if is_run else 0.78) * knee_lift_mul) * amp
 			foot_l_e.x = clampf(maxf(0.0, s) * 0.20 - maxf(0.0, -s) * 0.28 + maxf(0.0, c) * 0.06, -0.34, 0.24) * amp
 			foot_r_e.x = clampf(maxf(0.0, -s) * 0.20 - maxf(0.0, s) * 0.28 + maxf(0.0, -c) * 0.06, -0.34, 0.24) * amp
+			var toe_push_gain := (0.48 if is_run else 0.32) * (0.65 if gait_style == "elder" else 1.0)
+			toe_l_e.x = maxf(0.0, -s * 0.65 - c * 0.35) * toe_push_gain * amp
+			toe_r_e.x = maxf(0.0,  s * 0.65 + c * 0.35) * toe_push_gain * amp
 
 			# Walking Prop-Carry Layer: natural grip for rifle, cup, tray, clipboard/book, watering_can, volleyball, fishing_rod, broom!
 			if active_prop_name == "rifle":
 				# Modern STV-380 2-Hand Patrol Walk Carry (exact FK: +Z rail/optics UP & gently forward, never rolled into chest!)
 				var bob := s * 0.04 * amp
+				shld_l_e = Vector3(0.0, 0.0, -breath * 0.012)
+				shld_r_e = Vector3(0.0, 0.0, breath * 0.012)
 				arm_r_e = Vector3(0.28 + bob, 0.0, 0.04)
 				fore_r_e = Vector3(1.16, 0.0, 0.16)
 				hand_r_e = Vector3(-0.12, -0.18, -0.15)
@@ -3368,8 +3927,8 @@ static func apply_pose(
 				hand_r_e = Vector3(0.08, 0.0, 0.0)
 			elif active_prop_name == "tea_cup" or active_prop_name == "coffee_cup":
 				# Right hand holds cup strictly upright (+-3 deg) at waist-chest height; left arm swings naturally!
-				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
-				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
+				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, arm_out_z)
+				fore_l_e = Vector3(elbow_base + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
 				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
 				var cb := s * 0.02 * amp
 				arm_r_e = Vector3(0.34 + cb, 0.0, -0.08)
@@ -3377,16 +3936,16 @@ static func apply_pose(
 				hand_r_e = Vector3(0.07, 0.0, 0.04)
 			elif active_prop_name == "clipboard" or active_prop_name == "rugged_tablet" or active_prop_name == "book":
 				# Tucked neatly at right hip/side while walking; left arm swings naturally!
-				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
-				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
+				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, arm_out_z)
+				fore_l_e = Vector3(elbow_base + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
 				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
 				arm_r_e = Vector3(0.14 + s * 0.08 * amp, 0.0, -0.12)
 				fore_r_e = Vector3(0.56, 0.0, 0.18)
 				hand_r_e = Vector3(-0.10, 0.0, 0.08)
 			elif active_prop_name == "walkie_talkie":
 				# Held naturally upright at waist-chest height (antenna vertical); left arm swings freely!
-				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
-				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
+				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, arm_out_z)
+				fore_l_e = Vector3(elbow_base + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
 				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
 				var wb := s * 0.03 * amp
 				arm_r_e = Vector3(0.28 + wb, 0.0, -0.10)
@@ -3402,7 +3961,7 @@ static func apply_pose(
 				hand_r_e = Vector3(0.97 - s * 0.05 * amp, 0.0, 0.0)
 			elif active_prop_name == "volleyball":
 				# Cradled naturally under right arm/hip while walking!
-				arm_l_e = Vector3(-s * swing_arm + 0.04, 0.0, 0.06)
+				arm_l_e = Vector3(-s * swing_arm + 0.04, 0.0, arm_out_z)
 				fore_l_e = Vector3(0.32 + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
 				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
 				arm_r_e = Vector3(0.18 + s * 0.06 * amp, 0.0, -0.16)
@@ -3410,8 +3969,8 @@ static func apply_pose(
 				hand_r_e = Vector3(0.12, 0.0, 0.0)
 			elif active_prop_name == "fishing_rod":
 				# Carried sloped over right shoulder with rod tip pointing high into sky (+Y/+Z, zero ground stab!)
-				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
-				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
+				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, arm_out_z)
+				fore_l_e = Vector3(elbow_base + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
 				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
 				var rb := s * 0.03 * amp
 				arm_r_e = Vector3(0.46 + rb, 0.0, -0.22)
@@ -3419,20 +3978,23 @@ static func apply_pose(
 				hand_r_e = Vector3(0.92, 0.0, -0.36)
 			elif active_prop_name == "broom":
 				# Held neatly upright at right side (zero hip clipping, bristles cleanly above pavement!)
-				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, 0.06)
-				fore_l_e = Vector3((1.05 if is_run else 0.28) + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
+				arm_l_e = Vector3(-s * swing_arm + (0.10 if is_run else 0.02), 0.0, arm_out_z)
+				fore_l_e = Vector3(elbow_base + maxf(0.0, -s) * 0.26 * amp, 0.0, 0.0)
 				hand_l_e = Vector3(-s * 0.12 * amp, 0.0, 0.05)
 				var bb := s * 0.04 * amp
 				arm_r_e = Vector3(0.38 + bb, 0.0, -0.15)
 				fore_r_e = Vector3(1.68 - bb * 0.5, 0.0, -0.35)
 				hand_r_e = Vector3(-0.160, 0.826, -0.884)
 			else:
-				arm_l_e = Vector3(-s * swing_arm + (0.12 if is_run else 0.02), 0.0, 0.06)
-				arm_r_e = Vector3( s * swing_arm + (0.12 if is_run else 0.02), 0.0, -0.06)
-				fore_l_e = Vector3((1.15 if is_run else 0.28) + maxf(0.0, -s) * (0.45 if is_run else 0.26) * amp, 0.0, 0.0)
-				fore_r_e = Vector3((1.15 if is_run else 0.28) + maxf(0.0,  s) * (0.45 if is_run else 0.26) * amp, 0.0, 0.0)
+				arm_l_e = Vector3(-s * swing_arm + (0.12 if is_run else 0.02), 0.0, arm_out_z)
+				arm_r_e = Vector3( s * swing_arm + (0.12 if is_run else 0.02), 0.0, -arm_out_z)
+				fore_l_e = Vector3(elbow_base + maxf(0.0, -s) * (0.45 if is_run else 0.26) * amp, 0.0, 0.0)
+				fore_r_e = Vector3(elbow_base + maxf(0.0,  s) * (0.45 if is_run else 0.26) * amp, 0.0, 0.0)
 				hand_l_e = Vector3(-s * 0.14 * amp, 0.0, 0.06)
 				hand_r_e = Vector3( s * 0.14 * amp, 0.0, -0.06)
+				if is_run:
+					finger_l_e = Vector3(0.18, 0.0, -0.68)
+					finger_r_e = Vector3(0.18, 0.0, 0.68)
 
 		"jump", "fall":
 			# Athletic airborne pose for PlayerCommander TPP!
@@ -4217,7 +4779,11 @@ static func apply_pose(
 			arm_l_e = Vector3(arm_x, 0.0, -arm_z)
 			fore_l_e = Vector3(fore_x, 0.0, -fore_z)
 			hand_l_e = Vector3(0.35, 0.0, 0.0)
-			var palm_pos_pu := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			shld_l_e = Vector3.ZERO
+			shld_r_e = Vector3.ZERO
+			finger_l_e = Vector3(0.22, 0.0, -0.90)
+			finger_r_e = Vector3(0.22, 0.0, 0.90)
+			var palm_pos_pu := _compute_right_palm_fk(bone_ids, rest_positions, rest_rots, hips_e, spine_e, chest_e, shld_r_e, arm_r_e, fore_r_e, hand_r_e)
 			hips_off = Vector3(0.0, bar_h * inv_scale - palm_pos_pu.y, -palm_pos_pu.z)
 			thigh_l_e = Vector3(-0.14, 0.0, 0.05)
 			shin_l_e = Vector3(-1.42, 0.0, 0.0)
@@ -4244,7 +4810,11 @@ static func apply_pose(
 			arm_l_e = Vector3(d_arm_x, 0.0, -d_arm_z)
 			fore_l_e = Vector3(d_fore_x, 0.0, -d_fore_z)
 			hand_l_e = Vector3(-0.30, 0.0, 0.0)
-			var palm_pos_dip := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			shld_l_e = Vector3.ZERO
+			shld_r_e = Vector3.ZERO
+			finger_l_e = Vector3(0.22, 0.0, -0.90)
+			finger_r_e = Vector3(0.22, 0.0, 0.90)
+			var palm_pos_dip := _compute_right_palm_fk(bone_ids, rest_positions, rest_rots, hips_e, spine_e, chest_e, shld_r_e, arm_r_e, fore_r_e, hand_r_e)
 			hips_off = Vector3(0.0, dip_bar_h * inv_scale - palm_pos_dip.y, -palm_pos_dip.z)
 			thigh_l_e = Vector3(-0.12, 0.0, 0.04)
 			shin_l_e = Vector3(-1.40, 0.0, 0.0)
@@ -4271,7 +4841,11 @@ static func apply_pose(
 			arm_l_e = Vector3(p_arm_x, 0.0, -p_arm_z)
 			fore_l_e = Vector3(p_fore_x, 0.0, -p_fore_z)
 			hand_l_e = Vector3(-1.15, 0.0, 0.0)
-			var palm_pu := _compute_right_palm_fk(rest_positions, rest_rots, hips_e, spine_e, chest_e, arm_r_e, fore_r_e, hand_r_e)
+			shld_l_e = Vector3.ZERO
+			shld_r_e = Vector3.ZERO
+			toe_l_e = Vector3(0.48, 0.0, 0.0)
+			toe_r_e = Vector3(0.48, 0.0, 0.0)
+			var palm_pu := _compute_right_palm_fk(bone_ids, rest_positions, rest_rots, hips_e, spine_e, chest_e, shld_r_e, arm_r_e, fore_r_e, hand_r_e)
 			hips_off = Vector3(0.0, 0.03 * inv_scale - palm_pu.y, -0.45 - palm_pu.z)
 			thigh_l_e = Vector3(0.0, 0.0, 0.04)
 			thigh_r_e = Vector3(0.0, 0.0, -0.04)
@@ -4597,14 +5171,622 @@ static func apply_pose(
 			thigh_l_e = Vector3(0.03, 0.0, 0.04)
 			thigh_r_e = Vector3(0.03, 0.0, -0.04)
 
+		# ======================================================================
+		# V10.0 +25 NEW PROCEDURAL ANIMATIONS (CIVILIAN 12 + MILITARY 8 + FAMILY/WEATHER 5)
+		# ======================================================================
+		"market_bargain":
+			# Animated lively Vietnamese market bargaining: expressive hand gestures, gentle lean & friendly nods!
+			var bg1 := sin(t * 3.8)
+			var bg2 := sin(t * 2.4 + 0.7)
+			hips_off = Vector3(bg2 * 0.014 * leg_ratio, breath * 0.004, 0.0)
+			spine_e = Vector3(-0.08 + breath * 0.010, bg2 * 0.06, bg2 * 0.025)
+			chest_e = Vector3(-0.03 + breath * 0.014, bg1 * 0.05, 0.0)
+			arm_r_e = Vector3(0.68 + maxf(0.0, bg1) * 0.32, 0.0, -0.18 - bg1 * 0.12)
+			fore_r_e = Vector3(1.12 + bg1 * 0.28, 0.0, 0.24 + bg2 * 0.12)
+			hand_r_e = Vector3(bg1 * 0.26, 0.0, -bg1 * 0.22)
+			arm_l_e = Vector3(-0.12 + maxf(0.0, -bg2) * 0.26, 0.0, 0.34)
+			fore_l_e = Vector3(0.76 + maxf(0.0, -bg2) * 0.32, 0.0, -0.46)
+			hand_l_e = Vector3(0.08, 0.0, -0.08)
+			neck_e = Vector3(-0.04 + sin(t * 3.1) * 0.05, bg2 * 0.06, 0.0)
+			head_e = Vector3(-0.05 + sin(t * 3.1) * 0.08, bg2 * 0.10, bg1 * 0.04)
+			thigh_l_e = Vector3(0.04, 0.0, 0.05)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+
+		"hand_over_bag":
+			# Warm polite forward reach handing over a market bag or parcel with a gentle courteous nod!
+			var pass_t := 0.5 + 0.5 * sin(t * 1.45)
+			hips_off = Vector3(0.0, breath * 0.004, 0.0)
+			spine_e = Vector3(-0.06 - pass_t * 0.08, 0.0, 0.0)
+			chest_e = Vector3(-0.04 - pass_t * 0.04, -0.04 * pass_t, 0.0)
+			shld_r_e = Vector3(0.0, pass_t * 0.09, breath * 0.015)
+			arm_r_e = Vector3(lerpf(0.32, 0.94, pass_t), 0.0, lerpf(-0.10, -0.08, pass_t))
+			fore_r_e = Vector3(lerpf(0.86, 0.42, pass_t), 0.0, lerpf(0.14, 0.18, pass_t))
+			hand_r_e = Vector3(lerpf(0.14, 0.32, pass_t), 0.0, 0.0)
+			arm_l_e = Vector3(lerpf(0.24, 0.68, pass_t), 0.0, 0.10)
+			fore_l_e = Vector3(lerpf(0.72, 0.64, pass_t), 0.0, -0.18)
+			hand_l_e = Vector3(0.14, 0.0, 0.0)
+			finger_r_e = Vector3(0.20, 0.0, 0.78)
+			finger_l_e = Vector3(0.16, 0.0, -0.52)
+			neck_e = Vector3(-0.04 - pass_t * 0.06, 0.0, 0.0)
+			head_e = Vector3(-0.05 - pass_t * 0.08, sin(t * 0.9) * 0.06, 0.0)
+			thigh_l_e = Vector3(0.06, 0.0, 0.05)
+			thigh_r_e = Vector3(-0.04, 0.0, -0.05)
+
+		"crouch_sort_produce":
+			# Balanced low market squat sorting fresh greens & seafood in baskets on the ground!
+			var srt := sin(t * 3.4)
+			hips_off = Vector3(srt * 0.014 * leg_ratio, -0.34 * leg_ratio, 0.0)
+			spine_e = Vector3(-0.24, srt * 0.06, 0.0)
+			chest_e = Vector3(-0.12 + breath * 0.015, srt * 0.05, 0.0)
+			thigh_l_e = Vector3(0.94, 0.0, 0.15)
+			shin_l_e = Vector3(-1.88, 0.0, 0.0)
+			foot_l_e = Vector3(0.94, 0.0, 0.0)
+			toe_l_e = Vector3(0.36, 0.0, 0.0)
+			thigh_r_e = Vector3(0.94, 0.0, -0.15)
+			shin_r_e = Vector3(-1.88, 0.0, 0.0)
+			foot_r_e = Vector3(0.94, 0.0, 0.0)
+			toe_r_e = Vector3(0.36, 0.0, 0.0)
+			arm_l_e = Vector3(0.86 + srt * 0.14, 0.0, 0.14)
+			fore_l_e = Vector3(0.56 - srt * 0.18, 0.0, -0.22)
+			hand_l_e = Vector3(0.24, 0.0, 0.0)
+			arm_r_e = Vector3(0.86 - srt * 0.14, 0.0, -0.14)
+			fore_r_e = Vector3(0.56 + srt * 0.18, 0.0, 0.22)
+			hand_r_e = Vector3(0.24, 0.0, 0.0)
+			finger_l_e = Vector3(0.18, 0.0, -0.62)
+			finger_r_e = Vector3(0.18, 0.0, 0.62)
+			neck_e = Vector3(-0.14, 0.0, 0.0)
+			head_e = Vector3(-0.22, srt * 0.09, 0.0)
+
+		"mend_fishing_net":
+			# Coastal fisherman low braced stance weaving shuttle needle rhythmically through fishing net!
+			var wv_x := sin(t * 4.2)
+			var wv_y := cos(t * 2.1)
+			hips_off = Vector3(0.0, -0.18 * leg_ratio, 0.0)
+			spine_e = Vector3(-0.22, wv_y * 0.05, 0.0)
+			chest_e = Vector3(-0.08 + breath * 0.014, 0.0, 0.0)
+			thigh_l_e = Vector3(0.52, 0.0, 0.12)
+			shin_l_e = Vector3(-0.92, 0.0, 0.0)
+			foot_l_e = Vector3(0.40, 0.0, 0.0)
+			thigh_r_e = Vector3(0.46, 0.0, -0.12)
+			shin_r_e = Vector3(-0.84, 0.0, 0.0)
+			foot_r_e = Vector3(0.38, 0.0, 0.0)
+			# Left hand holds mesh taut; right hand loops netting needle in figure-8
+			arm_l_e = Vector3(0.68, 0.0, 0.10)
+			fore_l_e = Vector3(0.92, 0.0, -0.28)
+			hand_l_e = Vector3(0.18, 0.0, 0.08)
+			arm_r_e = Vector3(0.72 + wv_y * 0.14, 0.0, -0.12 + wv_x * 0.12)
+			fore_r_e = Vector3(0.98 - wv_y * 0.22, 0.0, 0.30 + wv_x * 0.18)
+			hand_r_e = Vector3(0.20 + wv_x * 0.24, 0.0, wv_y * 0.16)
+			finger_l_e = Vector3(0.20, 0.0, -0.75)
+			finger_r_e = Vector3(0.22, 0.0, 0.80)
+			neck_e = Vector3(-0.14, 0.0, 0.0)
+			head_e = Vector3(-0.22, wv_x * 0.06, 0.0)
+
+		"carry_meal_tray":
+			# Steady two-handed canteen meal tray carry (automatically couples gentle stride when moving!)
+			var mt_amp := clampf(move_ratio, 0.0, 1.0)
+			var mt_s := sin(t) if mt_amp > 0.10 else 0.0
+			var mt_c := cos(t) if mt_amp > 0.10 else 1.0
+			stride_move_amp = mt_amp if mt_amp > 0.10 else 0.0
+			stride_sin_val = mt_s
+			hips_off.y = (0.016 * absf(mt_c) - 0.008) * mt_amp * leg_ratio
+			hips_off.x = -mt_s * 0.010 * mt_amp * leg_ratio
+			spine_e = Vector3(-0.03 + breath * 0.010, 0.0, slow_sway * 0.008)
+			thigh_l_e.x = mt_s * 0.48 * mt_amp
+			thigh_r_e.x = -mt_s * 0.48 * mt_amp
+			shin_l_e.x = -(0.04 + maxf(0.0, -mt_s * 0.45 + mt_c * 0.72) * 0.68) * mt_amp
+			shin_r_e.x = -(0.04 + maxf(0.0,  mt_s * 0.45 - mt_c * 0.72) * 0.68) * mt_amp
+			foot_l_e.x = clampf(maxf(0.0, mt_s) * 0.18 - maxf(0.0, -mt_s) * 0.24, -0.28, 0.20) * mt_amp
+			foot_r_e.x = clampf(maxf(0.0, -mt_s) * 0.18 - maxf(0.0, mt_s) * 0.24, -0.28, 0.20) * mt_amp
+			toe_l_e.x = maxf(0.0, -mt_s * 0.65 - mt_c * 0.35) * 0.28 * mt_amp
+			toe_r_e.x = maxf(0.0,  mt_s * 0.65 + mt_c * 0.35) * 0.28 * mt_amp
+			var tb_m := mt_s * 0.022 * mt_amp
+			arm_l_e = Vector3(0.34 + tb_m, 0.0, 0.08)
+			fore_l_e = Vector3(1.24 - tb_m, 0.0, -0.14)
+			hand_l_e = Vector3(0.08, 0.0, 0.0)
+			arm_r_e = Vector3(0.34 - tb_m, 0.0, -0.08)
+			fore_r_e = Vector3(1.24 + tb_m, 0.0, 0.14)
+			hand_r_e = Vector3(0.08, 0.0, 0.0)
+			finger_l_e = Vector3(0.14, 0.0, -0.58)
+			finger_r_e = Vector3(0.14, 0.0, 0.58)
+
+		"canteen_laugh_pat":
+			# Jovial hearty laugh + friendly right-hand shoulder pat toward companion!
+			var chk := sin(t * 6.8)
+			var pat := 0.5 + 0.5 * sin(t * 3.4)
+			hips_off = Vector3(sin(t * 1.7) * 0.012, absf(chk) * 0.005, 0.0)
+			spine_e = Vector3(0.05 + chk * 0.025, -0.05, sin(t * 1.7) * 0.025)
+			chest_e = Vector3(0.05 + chk * 0.032, -0.06, 0.0)
+			shld_l_e = Vector3(0.0, 0.0, -0.03 - absf(chk) * 0.03)
+			shld_r_e = Vector3(0.0, 0.06, 0.04 + absf(chk) * 0.03)
+			arm_r_e = Vector3(0.96 + pat * 0.20, 0.0, -0.16)
+			fore_r_e = Vector3(0.68 - pat * 0.22, 0.0, 0.28)
+			hand_r_e = Vector3(-0.18 + pat * 0.26, 0.0, 0.0)
+			arm_l_e = Vector3(0.24, 0.0, 0.12)
+			fore_l_e = Vector3(1.18 + chk * 0.05, 0.0, -0.46)
+			hand_l_e = Vector3(0.10, 0.0, 0.0)
+			neck_e = Vector3(0.06 + chk * 0.03, 0.04, 0.0)
+			head_e = Vector3(0.10 + chk * 0.05, 0.08, sin(t * 1.7) * 0.06)
+			thigh_l_e = Vector3(0.03, 0.0, 0.06)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.06)
+
+		"hand_fan_heat":
+			# Classic Truong Sa sunny afternoon fanning beside cheek with brisk wrist wave!
+			var fan_s := sin(t * 8.2)
+			hips_off = Vector3(slow_sway * 0.012, breath * 0.005, 0.0)
+			spine_e = Vector3(0.02 + breath * 0.016, 0.0, slow_sway * 0.015)
+			chest_e = Vector3(0.02 + breath * 0.020, 0.0, 0.0)
+			arm_r_e = Vector3(0.84, 0.0, -0.26 + fan_s * 0.04)
+			fore_r_e = Vector3(1.72 + fan_s * 0.12, 0.0, 0.34 + fan_s * 0.16)
+			hand_r_e = Vector3(0.10 + fan_s * 0.36, 0.0, fan_s * 0.24)
+			finger_r_e = Vector3(0.16, 0.0, 0.68)
+			arm_l_e = Vector3(-0.14, 0.0, 0.36)
+			fore_l_e = Vector3(0.74, 0.0, -0.50)
+			hand_l_e = Vector3(0.06, 0.0, -0.08)
+			neck_e = Vector3(0.03, -0.04, 0.0)
+			head_e = Vector3(0.04 + breath * 0.018, sin(t * 0.7) * 0.08, -0.04)
+
+		"hold_child_hand":
+			# Warm parent/child hand-holding pose (supports gentle strolling stride when move_ratio > 0.1!)
+			var hc_amp := clampf(move_ratio, 0.0, 1.0)
+			var hc_s := sin(t) if hc_amp > 0.10 else 0.0
+			var hc_c := cos(t) if hc_amp > 0.10 else 1.0
+			stride_move_amp = hc_amp if hc_amp > 0.10 else 0.0
+			stride_sin_val = hc_s
+			var is_child_h := (gait_style == "child" or rig_btype == "child")
+			hips_off.y = (0.016 * absf(hc_c) - 0.008) * hc_amp * leg_ratio
+			hips_off.x = -hc_s * 0.010 * hc_amp * leg_ratio
+			spine_e = Vector3(-0.02 + breath * 0.012, 0.0, -0.04 if not is_child_h else 0.04)
+			thigh_l_e.x = hc_s * 0.46 * hc_amp
+			thigh_r_e.x = -hc_s * 0.46 * hc_amp
+			shin_l_e.x = -(0.04 + maxf(0.0, -hc_s * 0.45 + hc_c * 0.72) * 0.66) * hc_amp
+			shin_r_e.x = -(0.04 + maxf(0.0,  hc_s * 0.45 - hc_c * 0.72) * 0.66) * hc_amp
+			foot_l_e.x = clampf(maxf(0.0, hc_s) * 0.16 - maxf(0.0, -hc_s) * 0.22, -0.26, 0.18) * hc_amp
+			foot_r_e.x = clampf(maxf(0.0, -hc_s) * 0.16 - maxf(0.0, hc_s) * 0.22, -0.26, 0.18) * hc_amp
+			toe_l_e.x = maxf(0.0, -hc_s * 0.65 - hc_c * 0.35) * 0.28 * hc_amp
+			toe_r_e.x = maxf(0.0,  hc_s * 0.65 + hc_c * 0.35) * 0.28 * hc_amp
+			if is_child_h:
+				# Child lifts left hand upward-outward to hold parent's hand!
+				arm_l_e = Vector3(0.42 + hc_s * 0.10 * hc_amp, 0.0, 0.72)
+				fore_l_e = Vector3(0.26, 0.0, -0.10)
+				hand_l_e = Vector3(-0.12, 0.0, 0.08)
+				finger_l_e = Vector3(0.18, 0.0, -0.68)
+				arm_r_e = Vector3(hc_s * 0.42 * hc_amp + 0.04, 0.0, -0.08)
+				fore_r_e = Vector3(0.28 + maxf(0.0, hc_s) * 0.20 * hc_amp, 0.0, 0.0)
+				head_e = Vector3(0.10, -0.18, 0.05)
+			else:
+				# Parent lowers right hand gently outward-down to clasp child's hand!
+				arm_r_e = Vector3(0.18 + hc_s * 0.08 * hc_amp, 0.0, -0.36)
+				fore_r_e = Vector3(0.18, 0.0, 0.08)
+				hand_r_e = Vector3(0.14, 0.0, -0.10)
+				finger_r_e = Vector3(0.18, 0.0, 0.68)
+				arm_l_e = Vector3(-hc_s * 0.40 * hc_amp + 0.04, 0.0, 0.06)
+				fore_l_e = Vector3(0.24 + maxf(0.0, -hc_s) * 0.20 * hc_amp, 0.0, 0.0)
+				head_e = Vector3(-0.10, 0.16, -0.04)
+
+		"monument_selfie":
+			# Cheerful souvenir selfie at Cot Moc Chu Quyen: extended phone arm + playful V-sign cheek tilt!
+			var sf_b := sin(t * 2.2)
+			hips_off = Vector3(0.016 + slow_sway * 0.010, breath * 0.005, 0.0)
+			hips_e = Vector3(0.0, 0.08, 0.03)
+			spine_e = Vector3(0.02 + breath * 0.012, 0.06, 0.04)
+			chest_e = Vector3(0.03 + breath * 0.014, 0.05, 0.03)
+			shld_r_e = Vector3(0.0, 0.08, 0.08)
+			arm_r_e = Vector3(1.56 + sf_b * 0.03, 0.14, -0.24)
+			fore_r_e = Vector3(0.32, 0.0, 0.10)
+			hand_r_e = Vector3(-0.22, 0.0, 0.08)
+			finger_r_e = Vector3(0.18, 0.0, 0.65)
+			arm_l_e = Vector3(1.16 + sf_b * 0.04, 0.0, 0.46)
+			fore_l_e = Vector3(1.66, 0.0, -0.28 + sf_b * 0.08)
+			hand_l_e = Vector3(-0.16, 0.0, -0.10 + sf_b * 0.10)
+			neck_e = Vector3(0.02, -0.06, 0.06)
+			head_e = Vector3(0.04, -0.08 + sin(t * 1.3) * 0.05, 0.14 + sf_b * 0.03)
+			thigh_l_e = Vector3(0.05, 0.0, 0.06)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+
+		"elder_taichi":
+			# Serene sunrise Tai Chi ("Thai Cuc Quyen"): slow flowing weight transfer & synchronized curved palms!
+			var tc := sin(t * 0.85)
+			var tc_c := cos(t * 0.85)
+			var tc_y := 0.5 + 0.5 * sin(t * 0.425)
+			hips_off = Vector3(tc * 0.065 * leg_ratio, (-0.11 - 0.025 * tc_y) * leg_ratio, 0.0)
+			hips_e = Vector3(0.0, tc * 0.14, tc * 0.02)
+			spine_e = Vector3(-0.03 + breath * 0.015, tc * 0.16, -tc * 0.03)
+			chest_e = Vector3(breath * 0.020, tc * 0.14, 0.0)
+			shld_l_e = Vector3(0.0, -tc * 0.05, -0.02)
+			shld_r_e = Vector3(0.0, tc * 0.05, 0.02)
+			thigh_l_e = Vector3(0.32 + maxf(0.0, tc) * 0.14, 0.0, 0.22)
+			shin_l_e = Vector3(-0.56 - maxf(0.0, tc) * 0.18, 0.0, 0.0)
+			foot_l_e = Vector3(0.24, 0.0, -0.08)
+			thigh_r_e = Vector3(0.32 + maxf(0.0, -tc) * 0.14, 0.0, -0.22)
+			shin_r_e = Vector3(-0.56 - maxf(0.0, -tc) * 0.18, 0.0, 0.0)
+			foot_r_e = Vector3(0.24, 0.0, 0.08)
+			arm_l_e = Vector3(0.92 + tc_c * 0.34, 0.0, 0.32 + tc * 0.24)
+			fore_l_e = Vector3(0.86 - tc_c * 0.26, 0.0, -0.44 + tc * 0.16)
+			hand_l_e = Vector3(-0.24 + tc_c * 0.16, 0.0, 0.12)
+			arm_r_e = Vector3(0.92 - tc_c * 0.34, 0.0, -0.32 + tc * 0.24)
+			fore_r_e = Vector3(0.86 + tc_c * 0.26, 0.0, 0.44 + tc * 0.16)
+			hand_r_e = Vector3(-0.24 - tc_c * 0.16, 0.0, -0.12)
+			finger_l_e = Vector3(0.02, 0.0, -0.08)
+			finger_r_e = Vector3(0.02, 0.0, 0.08)
+			neck_e = Vector3(0.0, tc * 0.08, 0.0)
+			head_e = Vector3(0.02, tc * 0.12, 0.0)
+
+		"incense_bow":
+			# Reverent Vietnamese pagoda / memorial incense bow: clasped hands raised near brow & slow respectful bow!
+			var bow_raw := clampf(sin(t * 0.95) * 1.45 - 0.15, 0.0, 1.0)
+			var bow_s := bow_raw * bow_raw * (3.0 - 2.0 * bow_raw)
+			hips_off = Vector3(0.0, -bow_s * 0.02 * leg_ratio, 0.0)
+			spine_e = Vector3(-0.04 - bow_s * 0.24, 0.0, 0.0)
+			chest_e = Vector3(-0.03 - bow_s * 0.12 + breath * 0.012, 0.0, 0.0)
+			neck_e = Vector3(-0.05 - bow_s * 0.12, 0.0, 0.0)
+			head_e = Vector3(-0.08 - bow_s * 0.16, 0.0, 0.0)
+			arm_l_e = Vector3(0.46 + bow_s * 0.22, 0.0, 0.12)
+			fore_l_e = Vector3(2.08, 0.0, -0.74)
+			hand_l_e = Vector3(0.12, 0.0, -0.22)
+			arm_r_e = Vector3(0.46 + bow_s * 0.22, 0.0, -0.12)
+			fore_r_e = Vector3(2.08, 0.0, 0.74)
+			hand_r_e = Vector3(0.12, 0.0, 0.22)
+			finger_l_e = Vector3(0.08, 0.0, -0.45)
+			finger_r_e = Vector3(0.08, 0.0, 0.45)
+			thigh_l_e = Vector3(0.03 * bow_s, 0.0, 0.02)
+			thigh_r_e = Vector3(0.03 * bow_s, 0.0, -0.02)
+
+		"laundry_hang":
+			# Domestic island life reaching overhead to pin freshly washed laundry on a line!
+			var lr := sin(t * 1.65)
+			var clip_t := 0.5 + 0.5 * sin(t * 3.3)
+			hips_off = Vector3(lr * 0.018 * leg_ratio, (0.018 + clip_t * 0.014) * leg_ratio, 0.0)
+			spine_e = Vector3(0.04 + clip_t * 0.04, lr * 0.08, lr * 0.03)
+			chest_e = Vector3(0.04 + breath * 0.016, lr * 0.06, 0.0)
+			shld_l_e = Vector3(0.0, 0.0, -0.12 - clip_t * 0.04)
+			shld_r_e = Vector3(0.0, 0.0, 0.12 + clip_t * 0.04)
+			arm_l_e = Vector3(2.08 + clip_t * 0.22, 0.0, 0.30 + lr * 0.08)
+			fore_l_e = Vector3(0.76 - clip_t * 0.18, 0.0, -0.22)
+			hand_l_e = Vector3(-0.16, 0.0, 0.0)
+			arm_r_e = Vector3(2.14 + clip_t * 0.24, 0.0, -0.28 + lr * 0.08)
+			fore_r_e = Vector3(0.72 - clip_t * 0.20, 0.0, 0.24)
+			hand_r_e = Vector3(-0.18 + sin(t * 5.2) * 0.12, 0.0, 0.0)
+			finger_l_e = Vector3(0.18, 0.0, -0.72)
+			finger_r_e = Vector3(0.18, 0.0, 0.72)
+			foot_l_e = Vector3(-0.14 * clip_t, 0.0, 0.0)
+			foot_r_e = Vector3(-0.14 * clip_t, 0.0, 0.0)
+			toe_l_e = Vector3(0.18 * clip_t, 0.0, 0.0)
+			toe_r_e = Vector3(0.18 * clip_t, 0.0, 0.0)
+			neck_e = Vector3(0.08, lr * 0.06, 0.0)
+			head_e = Vector3(0.14, lr * 0.10, 0.0)
+
+		"radio_shoulder_check":
+			# Tactical officer pressing left-shoulder PTT radio mic & listening intently!
+			var ptt := clampf(sin(t * 0.85) * 1.9 - 0.3, 0.0, 1.0)
+			hips_off = Vector3(slow_sway * 0.008, breath * 0.004, 0.0)
+			spine_e = Vector3(-0.02 + breath * 0.010, 0.0, 0.02 * ptt)
+			chest_e = Vector3(0.01 + breath * 0.014, 0.04 * ptt, 0.0)
+			shld_l_e = Vector3(0.0, 0.0, -0.05 * ptt)
+			arm_l_e = Vector3(lerpf(0.18, 0.96, ptt), 0.0, lerpf(0.08, 0.18, ptt))
+			fore_l_e = Vector3(lerpf(0.48, 2.02, ptt), 0.0, lerpf(-0.12, -0.64, ptt))
+			hand_l_e = Vector3(lerpf(0.06, -0.18, ptt), 0.0, 0.10)
+			finger_l_e = Vector3(0.20, 0.0, -0.72 * ptt - 0.16)
+			arm_r_e = Vector3(-0.10, 0.0, -0.32)
+			fore_r_e = Vector3(0.66, 0.0, 0.44)
+			hand_r_e = Vector3(0.06, 0.0, 0.08)
+			neck_e = Vector3(-0.04 * ptt, -0.10 * ptt, -0.08 * ptt)
+			head_e = Vector3(-0.06 * ptt, -0.14 * ptt + sin(t * 0.6) * 0.06, -0.10 * ptt)
+			thigh_l_e = Vector3(0.02, 0.0, 0.06)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.06)
+
+		"read_tactical_map":
+			# Holding unfolded tactical sea chart with both hands while tracing coordinates!
+			var trc := sin(t * 1.8)
+			hips_off = Vector3(slow_sway * 0.008, breath * 0.004, 0.0)
+			spine_e = Vector3(-0.09 + breath * 0.010, trc * 0.03, 0.0)
+			chest_e = Vector3(-0.04 + breath * 0.014, 0.0, 0.0)
+			arm_l_e = Vector3(0.56, 0.0, 0.14)
+			fore_l_e = Vector3(1.18, 0.0, -0.28)
+			hand_l_e = Vector3(0.20, 0.0, 0.04)
+			arm_r_e = Vector3(0.58 + trc * 0.08, 0.0, -0.14 + trc * 0.06)
+			fore_r_e = Vector3(1.16 - trc * 0.08, 0.0, 0.32 + trc * 0.12)
+			hand_r_e = Vector3(0.22, 0.0, -0.06)
+			finger_l_e = Vector3(0.14, 0.0, -0.52)
+			finger_r_e = Vector3(0.14, 0.0, 0.48)
+			neck_e = Vector3(-0.14, trc * 0.06, 0.0)
+			head_e = Vector3(-0.22, trc * 0.12, 0.0)
+			thigh_l_e = Vector3(0.03, 0.0, 0.06)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.06)
+
+		"squad_morning_jog":
+			# Synchronized disciplined military PT morning jog: tight elbows, crisp fist pump, rhythmic stride!
+			var mj_amp := clampf(move_ratio, 0.35, 1.0)
+			var mj_s := sin(t)
+			var mj_c := cos(t)
+			stride_move_amp = mj_amp
+			stride_sin_val = mj_s
+			stride_is_fast = true
+			hips_off.y = (0.036 * absf(mj_c) - 0.022) * mj_amp * leg_ratio
+			hips_off.x = -mj_s * 0.009 * mj_amp * leg_ratio
+			hips_e.y = mj_s * 0.11 * mj_amp
+			hips_e.z = mj_s * 0.022 * mj_amp
+			spine_e.x = -0.12 * mj_amp
+			chest_e.y = -mj_s * 0.16 * mj_amp
+			neck_e.y = mj_s * 0.05 * mj_amp
+			shld_l_e = Vector3(0.0, mj_s * 0.065 * mj_amp, -breath * 0.015)
+			shld_r_e = Vector3(0.0, -mj_s * 0.065 * mj_amp, breath * 0.015)
+			thigh_l_e.x = mj_s * 0.84 * mj_amp
+			thigh_r_e.x = -mj_s * 0.84 * mj_amp
+			shin_l_e.x = -(0.08 + maxf(0.0, -mj_s * 0.45 + mj_c * 0.72) * 1.18) * mj_amp
+			shin_r_e.x = -(0.08 + maxf(0.0,  mj_s * 0.45 - mj_c * 0.72) * 1.18) * mj_amp
+			foot_l_e.x = clampf(maxf(0.0, mj_s) * 0.18 - maxf(0.0, -mj_s) * 0.26, -0.32, 0.22) * mj_amp
+			foot_r_e.x = clampf(maxf(0.0, -mj_s) * 0.18 - maxf(0.0, mj_s) * 0.26, -0.32, 0.22) * mj_amp
+			toe_l_e.x = maxf(0.0, -mj_s * 0.65 - mj_c * 0.35) * 0.46 * mj_amp
+			toe_r_e.x = maxf(0.0,  mj_s * 0.65 + mj_c * 0.35) * 0.46 * mj_amp
+			arm_l_e = Vector3(-mj_s * 0.78 * mj_amp + 0.14, 0.0, 0.06)
+			arm_r_e = Vector3( mj_s * 0.78 * mj_amp + 0.14, 0.0, -0.06)
+			fore_l_e = Vector3(1.52 + maxf(0.0, -mj_s) * 0.24 * mj_amp, 0.0, -0.12)
+			fore_r_e = Vector3(1.52 + maxf(0.0,  mj_s) * 0.24 * mj_amp, 0.0, 0.12)
+			hand_l_e = Vector3(0.04, 0.0, 0.08)
+			hand_r_e = Vector3(0.04, 0.0, -0.08)
+			finger_l_e = Vector3(0.20, 0.0, -0.82)
+			finger_r_e = Vector3(0.20, 0.0, 0.82)
+
+		"pull_mooring_line":
+			# Sailor hauling heavy ship mooring hawser on the pier: wide braced stance + rhythmic hand-over-hand heave!
+			var hve := sin(t * 2.6)
+			var hve_c := cos(t * 2.6)
+			hips_off = Vector3(0.0, (-0.14 + hve * 0.025) * leg_ratio, hve * 0.04)
+			hips_e = Vector3(0.0, -0.18 + hve * 0.08, 0.0)
+			spine_e = Vector3(0.04 + hve * 0.20, -0.12 + hve * 0.10, 0.0)
+			chest_e = Vector3(0.04 + hve * 0.10, -0.10, 0.0)
+			shld_l_e = Vector3(0.0, -0.08 * hve, -0.04)
+			shld_r_e = Vector3(0.0, 0.08 * hve, 0.04)
+			thigh_l_e = Vector3(0.46 - hve * 0.10, 0.0, 0.12)
+			shin_l_e = Vector3(-0.76 + hve * 0.14, 0.0, 0.0)
+			foot_l_e = Vector3(0.30, 0.0, 0.0)
+			thigh_r_e = Vector3(-0.18 - hve * 0.08, 0.0, -0.14)
+			shin_r_e = Vector3(-0.34, 0.0, 0.0)
+			foot_r_e = Vector3(0.28, 0.0, 0.0)
+			toe_r_e = Vector3(0.26, 0.0, 0.0)
+			arm_l_e = Vector3(0.94 - hve * 0.42, 0.0, 0.10)
+			fore_l_e = Vector3(0.56 + hve * 0.56 + maxf(0.0, hve_c) * 0.22, 0.0, -0.34)
+			hand_l_e = Vector3(0.18, 0.0, 0.0)
+			arm_r_e = Vector3(0.94 + hve * 0.42, 0.0, -0.10)
+			fore_r_e = Vector3(0.56 - hve * 0.56 + maxf(0.0, -hve_c) * 0.22, 0.0, 0.34)
+			hand_r_e = Vector3(0.18, 0.0, 0.0)
+			finger_l_e = Vector3(0.24, 0.0, -0.92)
+			finger_r_e = Vector3(0.24, 0.0, 0.92)
+			head_e = Vector3(-0.08 - hve * 0.08, 0.14, 0.0)
+
+		"rifle_guard_shift":
+			# Vigilant sentry shifting stance weight & performing slow perimeter scan with STV-380 at chest cross!
+			var shf := sin(t * 0.72)
+			var scn := sin(t * 0.48)
+			hips_off = Vector3(shf * 0.016, breath * 0.003, 0.0)
+			hips_e = Vector3(0.0, scn * 0.04, shf * 0.018)
+			spine_e = Vector3(breath * 0.008, scn * 0.04, -shf * 0.012)
+			chest_e = Vector3(breath * 0.012, scn * 0.06, 0.0)
+			shld_l_e = Vector3(0.0, 0.0, -breath * 0.014)
+			shld_r_e = Vector3(0.0, 0.0, breath * 0.014)
+			arm_r_e = Vector3(0.300, 0.0, -0.260)
+			fore_r_e = Vector3(2.310, 0.0, 0.600)
+			hand_r_e = Vector3.ZERO
+			arm_l_e = Vector3(0.095, 0.0, 0.480)
+			fore_l_e = Vector3(1.556, 0.0, -1.080)
+			hand_l_e = Vector3.ZERO
+			finger_l_e = Vector3(0.22, 0.0, -0.84)
+			finger_r_e = Vector3(0.22, 0.0, 0.84)
+			thigh_l_e = Vector3(0.03 + maxf(0.0, shf) * 0.04, 0.0, 0.07)
+			shin_l_e = Vector3(-maxf(0.0, shf) * 0.06, 0.0, 0.0)
+			thigh_r_e = Vector3(0.03 + maxf(0.0, -shf) * 0.04, 0.0, -0.07)
+			shin_r_e = Vector3(-maxf(0.0, -shf) * 0.06, 0.0, 0.0)
+			neck_e = Vector3(0.0, scn * 0.14, 0.0)
+			head_e = Vector3(breath * 0.014, scn * 0.24, 0.0)
+
+		"arms_crossed_brief":
+			# Authoritative officer listening during tactical briefing: arms crossed firmly + deliberate nods!
+			var bnod := clampf(sin(t * 1.15) * 2.2 - 1.1, 0.0, 1.0) * sin(t * 3.8)
+			hips_off = Vector3(slow_sway * 0.008, breath * 0.004, 0.0)
+			spine_e = Vector3(-0.03 + breath * 0.010, slow_sway * 0.02, 0.0)
+			chest_e = Vector3(0.02 + breath * 0.015, 0.0, 0.0)
+			arm_l_e = Vector3(0.42, 0.0, 0.08)
+			fore_l_e = Vector3(1.72, 0.0, -1.36)
+			hand_l_e = Vector3.ZERO
+			arm_r_e = Vector3(0.52, 0.0, -0.08)
+			fore_r_e = Vector3(1.88, 0.0, 1.36)
+			hand_r_e = Vector3.ZERO
+			thigh_l_e = Vector3(0.02, 0.0, 0.07)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.07)
+			neck_e = Vector3(-0.02 + bnod * 0.06, 0.0, 0.0)
+			head_e = Vector3(-0.03 + bnod * 0.10, sin(t * 0.65) * 0.09, 0.0)
+
+		"binocular_sweep":
+			# Wide panoramic 180-deg lookout horizon sweep with field binoculars (pauses gently at flanks!)
+			var sw_raw := sin(t * 0.52)
+			var sw_pan := clampf(sw_raw * 1.25, -1.0, 1.0) * 0.56
+			hips_e = Vector3(0.0, sw_pan * 0.18, 0.0)
+			spine_e = Vector3(-0.03 + breath * 0.010, sw_pan * 0.30, 0.0)
+			chest_e = Vector3(breath * 0.014, sw_pan * 0.34, 0.0)
+			neck_e = Vector3(0.02, sw_pan * 0.10, 0.0)
+			head_e = Vector3(0.03, sw_pan * 0.08, 0.0)
+			arm_r_e = Vector3(1.34, 0.0, -0.235)
+			fore_r_e = Vector3(2.18, 0.0, 0.66)
+			hand_r_e = Vector3(-0.30, 0.0, 0.0)
+			arm_l_e = Vector3(1.34, 0.0, 0.235)
+			fore_l_e = Vector3(2.18, 0.0, -0.66)
+			hand_l_e = Vector3(-0.30, 0.0, 0.0)
+			finger_l_e = Vector3(0.20, 0.0, -0.78)
+			finger_r_e = Vector3(0.20, 0.0, 0.78)
+			thigh_l_e = Vector3(0.04, 0.0, 0.08)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.08)
+
+		"salute_relax":
+			# Natural cyclic military greeting: crisp Vietnamese naval salute transitioning smoothly to parade rest!
+			var cyc := fposmod(t * 0.45, 1.0)
+			var sal_w: float = 1.0
+			if cyc > 0.65:
+				var dt_s := (cyc - 0.65) / 0.14
+				sal_w = 1.0 - clampf(dt_s, 0.0, 1.0)
+				if cyc > 0.88:
+					sal_w = clampf((cyc - 0.88) / 0.12, 0.0, 1.0)
+			sal_w = sal_w * sal_w * (3.0 - 2.0 * sal_w)
+			spine_e = Vector3(-0.02 + breath * 0.008, 0.0, 0.0)
+			chest_e = Vector3(lerpf(0.02, -0.02, sal_w) + breath * 0.012, 0.0, 0.0)
+			arm_r_e = Vector3(lerpf(0.04, 1.90, sal_w), lerpf(0.0, 0.80, sal_w), lerpf(-0.05, -0.10, sal_w))
+			fore_r_e = Vector3(lerpf(0.14, 2.20, sal_w), 0.0, lerpf(0.0, 0.40, sal_w))
+			hand_r_e = Vector3(lerpf(0.05, 0.02, sal_w), 0.0, lerpf(-0.03, 0.02, sal_w))
+			finger_r_e = Vector3(0.02, 0.0, lerpf(0.16, 0.02, sal_w))
+			arm_l_e = Vector3(0.02, 0.0, 0.04)
+			fore_l_e = Vector3(0.08, 0.0, 0.0)
+			hand_l_e = Vector3.ZERO
+			thigh_l_e = Vector3(0.0, 0.0, 0.05)
+			thigh_r_e = Vector3(0.0, 0.0, -0.05)
+
+		"wind_hold_hat":
+			# V9.0.0 Beaufort 7+ gale reaction: leaning into strong sea wind while right hand holds hat brim steady!
+			var wh_amp := clampf(move_ratio, 0.0, 1.0)
+			var wh_s := sin(t) if wh_amp > 0.10 else 0.0
+			var wh_c := cos(t) if wh_amp > 0.10 else 1.0
+			var gust_b := sin(t * 4.6) * 0.03
+			stride_move_amp = wh_amp if wh_amp > 0.10 else 0.0
+			stride_sin_val = wh_s
+			hips_off.y = ((0.016 * absf(wh_c) - 0.010) * wh_amp - 0.02) * leg_ratio
+			spine_e = Vector3(-0.18 + gust_b, 0.0, gust_b * 0.8)
+			chest_e = Vector3(-0.08 + breath * 0.016, 0.0, 0.0)
+			shld_r_e = Vector3(0.0, 0.0, 0.08)
+			# Right hand firmly holding hat brim against gale!
+			arm_r_e = Vector3(1.88 + gust_b, 0.24, -0.34)
+			fore_r_e = Vector3(1.92, 0.0, 0.52)
+			hand_r_e = Vector3(-0.14, 0.0, 0.14)
+			finger_r_e = Vector3(0.18, 0.0, 0.65)
+			# Left arm braces coat/skirt or swings against wind when walking
+			arm_l_e = Vector3(0.26 - wh_s * 0.34 * wh_amp, 0.0, 0.14)
+			fore_l_e = Vector3(0.86 + maxf(0.0, -wh_s) * 0.20 * wh_amp, 0.0, -0.34)
+			hand_l_e = Vector3(0.10, 0.0, -0.06)
+			if wh_amp > 0.10:
+				thigh_l_e.x = wh_s * 0.52 * wh_amp
+				thigh_r_e.x = -wh_s * 0.52 * wh_amp
+				shin_l_e.x = -(0.08 + maxf(0.0, -wh_s * 0.45 + wh_c * 0.72) * 0.72) * wh_amp
+				shin_r_e.x = -(0.08 + maxf(0.0,  wh_s * 0.45 - wh_c * 0.72) * 0.72) * wh_amp
+				foot_l_e.x = clampf(maxf(0.0, wh_s) * 0.18 - maxf(0.0, -wh_s) * 0.24, -0.28, 0.20) * wh_amp
+				foot_r_e.x = clampf(maxf(0.0, -wh_s) * 0.18 - maxf(0.0, wh_s) * 0.24, -0.28, 0.20) * wh_amp
+				toe_l_e.x = maxf(0.0, -wh_s * 0.65 - wh_c * 0.35) * 0.32 * wh_amp
+				toe_r_e.x = maxf(0.0,  wh_s * 0.65 + wh_c * 0.35) * 0.32 * wh_amp
+			else:
+				thigh_l_e = Vector3(0.14, 0.0, 0.07)
+				shin_l_e = Vector3(-0.20, 0.0, 0.0)
+				foot_l_e = Vector3(0.06, 0.0, 0.0)
+				thigh_r_e = Vector3(-0.08, 0.0, -0.07)
+				shin_r_e = Vector3(-0.14, 0.0, 0.0)
+				foot_r_e = Vector3(0.12, 0.0, 0.0)
+			neck_e = Vector3(-0.10, 0.0, 0.0)
+			head_e = Vector3(-0.12, sin(t * 1.1) * 0.06, 0.0)
+
+		"rain_dash_cover":
+			# Hurried sprint through tropical downpour with right forearm shielding head/eyes!
+			var rd_amp := clampf(move_ratio, 0.25, 1.0)
+			var rd_s := sin(t)
+			var rd_c := cos(t)
+			stride_move_amp = rd_amp
+			stride_sin_val = rd_s
+			stride_is_fast = true
+			hips_off.y = (0.032 * absf(rd_c) - 0.042) * rd_amp * leg_ratio
+			hips_off.x = -rd_s * 0.014 * rd_amp * leg_ratio
+			hips_e.y = rd_s * 0.12 * rd_amp
+			spine_e = Vector3(-0.28 * rd_amp - 0.06, 0.0, rd_s * 0.03)
+			chest_e = Vector3(-0.10 + breath * 0.018, -rd_s * 0.14 * rd_amp, 0.0)
+			shld_r_e = Vector3(0.0, 0.0, 0.10)
+			# Right forearm shields forehead & eyes from driving rain!
+			arm_r_e = Vector3(1.94 + rd_s * 0.06, 0.26, -0.34)
+			fore_r_e = Vector3(1.76, 0.0, 0.56)
+			hand_r_e = Vector3(0.06, 0.0, 0.12)
+			# Left arm pumps briskly while dashing
+			arm_l_e = Vector3(-rd_s * 0.82 * rd_amp + 0.18, 0.0, 0.08)
+			fore_l_e = Vector3(1.38 + maxf(0.0, -rd_s) * 0.30 * rd_amp, 0.0, -0.16)
+			hand_l_e = Vector3(0.08, 0.0, 0.06)
+			finger_l_e = Vector3(0.18, 0.0, -0.72)
+			thigh_l_e.x = rd_s * 0.86 * rd_amp
+			thigh_r_e.x = -rd_s * 0.86 * rd_amp
+			shin_l_e.x = -(0.10 + maxf(0.0, -rd_s * 0.45 + rd_c * 0.72) * 1.18) * rd_amp
+			shin_r_e.x = -(0.10 + maxf(0.0,  rd_s * 0.45 - rd_c * 0.72) * 1.18) * rd_amp
+			foot_l_e.x = clampf(maxf(0.0, rd_s) * 0.18 - maxf(0.0, -rd_s) * 0.26, -0.32, 0.22) * rd_amp
+			foot_r_e.x = clampf(maxf(0.0, -rd_s) * 0.18 - maxf(0.0, rd_s) * 0.26, -0.32, 0.22) * rd_amp
+			toe_l_e.x = maxf(0.0, -rd_s * 0.65 - rd_c * 0.35) * 0.46 * rd_amp
+			toe_r_e.x = maxf(0.0,  rd_s * 0.65 + rd_c * 0.35) * 0.46 * rd_amp
+			neck_e = Vector3(-0.08, 0.0, 0.0)
+			head_e = Vector3(-0.10, sin(t * 1.4) * 0.05, 0.0)
+
+		"wife_greet_warm":
+			# Phuong Anh's signature warm affectionate greeting when Quoc Thong returns home!
+			var wg_s := sin(t * 2.6)
+			var wg_w := sin(t * 5.2)
+			hips_off = Vector3(slow_sway * 0.014, breath * 0.005, 0.0)
+			hips_e = Vector3(0.0, slow_sway * 0.03, slow_sway * 0.02)
+			spine_e = Vector3(0.02 + breath * 0.012, wg_s * 0.04, slow_sway * 0.02)
+			chest_e = Vector3(0.04 + breath * 0.016, wg_s * 0.03, 0.0)
+			shld_r_e = Vector3(0.0, 0.0, 0.06)
+			# Right hand offers a soft warm wave; left hand gently rests/welcomes near heart!
+			arm_r_e = Vector3(1.52 + wg_s * 0.08, 0.16, -0.44 + wg_w * 0.08)
+			fore_r_e = Vector3(0.92, 0.0, 0.28 + wg_w * 0.16)
+			hand_r_e = Vector3(-0.08, 0.0, wg_w * 0.22)
+			arm_l_e = Vector3(0.56 + wg_s * 0.05, 0.0, 0.16)
+			fore_l_e = Vector3(1.36, 0.0, -0.58)
+			hand_l_e = Vector3(0.10, 0.0, -0.10)
+			neck_e = Vector3(0.02, 0.0, 0.04)
+			head_e = Vector3(0.04, sin(t * 1.2) * 0.07, 0.09 + wg_s * 0.03)
+			thigh_l_e = Vector3(0.03, 0.0, 0.04)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+
+		"wife_tie_apron":
+			# Phuong Anh gracefully tying kitchen apron strings behind waist before cooking!
+			var tie := sin(t * 4.4)
+			var tie_c := cos(t * 2.2)
+			hips_off = Vector3(tie_c * 0.010, breath * 0.004, 0.0)
+			spine_e = Vector3(0.02 + breath * 0.012, tie_c * 0.05, 0.0)
+			chest_e = Vector3(0.04 + breath * 0.016, tie_c * 0.04, 0.0)
+			shld_l_e = Vector3(0.0, -0.06, -0.03)
+			shld_r_e = Vector3(0.0, 0.06, 0.03)
+			# Both arms reach smoothly behind waist tying the back bow!
+			arm_l_e = Vector3(-0.42 + tie * 0.05, 0.0, 0.42)
+			fore_l_e = Vector3(1.16 - tie * 0.08, 0.0, -1.04 + tie * 0.06)
+			hand_l_e = Vector3(0.14, 0.0, -0.12 + tie * 0.14)
+			arm_r_e = Vector3(-0.42 - tie * 0.05, 0.0, -0.42)
+			fore_r_e = Vector3(1.16 + tie * 0.08, 0.0, 1.04 - tie * 0.06)
+			hand_r_e = Vector3(0.14, 0.0, 0.12 - tie * 0.14)
+			finger_l_e = Vector3(0.18, 0.0, -0.68)
+			finger_r_e = Vector3(0.18, 0.0, 0.68)
+			neck_e = Vector3(-0.04, 0.08, 0.0)
+			head_e = Vector3(-0.06, 0.14 + tie_c * 0.08, 0.05)
+			thigh_l_e = Vector3(0.02, 0.0, 0.04)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+
+		"sit_idle_relaxed":
+			# Comfortable relaxed seated idle on porch bench, living room sofa, or outdoor canteen!
+			hips_off = Vector3(0.0, seat_drop, 0.02)
+			spine_e = Vector3(0.07 + breath * 0.012, slow_sway * 0.025, slow_sway * 0.015)
+			chest_e = Vector3(0.03 + breath * 0.016, 0.0, 0.0)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.07)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.07)
+			shin_l_e = Vector3(sit_shin_x + 0.08, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x - 0.04, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x - 0.06, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x + 0.04, 0.0, 0.0)
+			arm_l_e = Vector3(0.24, 0.0, 0.18)
+			fore_l_e = Vector3(0.96, 0.0, -0.26)
+			hand_l_e = Vector3(0.10, 0.0, 0.04)
+			arm_r_e = Vector3(0.32, 0.0, -0.14)
+			fore_r_e = Vector3(0.84, 0.0, 0.22)
+			hand_r_e = Vector3(0.12, 0.0, -0.04)
+			neck_e = Vector3(0.02, sin(t * 0.55) * 0.06, 0.0)
+			head_e = Vector3(0.04 + breath * 0.014, sin(t * 0.55) * 0.12, slow_sway * 0.03)
+
 		_:
-			# Guard Stand / Alive 5-Variant Idle!
+			# Guard Stand / Alive 5-Variant Idle + V10 Rich Micro-Idle (breathing, weight shift, hair tuck / cap adjust)!
 			if active_prop_name == "rifle":
 				# Modern STV-380 2-Hand Chest-Cross Guard Stance (left hip -> right shoulder, exact FK!)
 				hips_off = Vector3(0.0, breath * 0.003, 0.0)
 				hips_e = Vector3.ZERO
 				spine_e = Vector3(breath * 0.008, 0.0, 0.0)
 				chest_e = Vector3(breath * 0.012, 0.0, 0.0)
+				shld_l_e = Vector3(0.0, 0.0, -breath * 0.014)
+				shld_r_e = Vector3(0.0, 0.0, breath * 0.014)
 				arm_r_e = Vector3(0.300, 0.0, -0.260)
 				fore_r_e = Vector3(2.310, 0.0, 0.600)
 				hand_r_e = Vector3.ZERO
@@ -4647,43 +5829,50 @@ static func apply_pose(
 				thigh_l_e = Vector3(0.03, 0.0, 0.05)
 				thigh_r_e = Vector3(-0.02, 0.0, -0.05)
 			else:
-				# 5 Varied Idle Styles driven deterministically by rig["idle_variant"] (0..4)
+				# 5 Varied Idle Styles driven deterministically by rig["idle_variant"] (0..4) + rich Micro-Idle!
 				var ivar: int = int(rig["idle_variant"])
 				if ivar < 0:
 					ivar = 0
 				if activity == "guard_stand":
 					ivar = 0
+				var wt_shift := sin(t * 0.44 + float(ivar) * 1.1)
+				shld_l_e = Vector3(0.0, 0.0, -breath * 0.028)
+				shld_r_e = Vector3(0.0, 0.0, breath * 0.028)
 				match ivar % 5:
 					0:
 						# Style 0: Military Parade Rest (hands clasped cleanly behind lower back, wide proud stance!)
-						hips_off = Vector3(slow_sway * 0.006, breath * 0.004, 0.0)
-						spine_e = Vector3(-0.01 + breath * 0.010, 0.0, slow_sway * 0.008)
-						chest_e = Vector3(0.02 + breath * 0.014, 0.0, 0.0)
+						hips_off = Vector3(slow_sway * 0.007 + wt_shift * 0.008, breath * 0.004, 0.0)
+						spine_e = Vector3(-0.01 + breath * 0.012, 0.0, slow_sway * 0.008)
+						chest_e = Vector3(0.02 + breath * 0.016, 0.0, 0.0)
 						arm_l_e = Vector3(-0.62, 0.0, 0.28)
 						fore_l_e = Vector3(0.74, 0.0, -1.18)
 						hand_l_e = Vector3.ZERO
 						arm_r_e = Vector3(-0.62, 0.0, -0.28)
 						fore_r_e = Vector3(0.74, 0.0, 1.18)
 						hand_r_e = Vector3.ZERO
-						thigh_l_e = Vector3(0.0, 0.0, 0.06)
-						thigh_r_e = Vector3(0.0, 0.0, -0.06)
+						thigh_l_e = Vector3(0.02 * maxf(0.0, wt_shift), 0.0, 0.06)
+						shin_l_e = Vector3(-0.04 * maxf(0.0, wt_shift), 0.0, 0.0)
+						thigh_r_e = Vector3(0.02 * maxf(0.0, -wt_shift), 0.0, -0.06)
+						shin_r_e = Vector3(-0.04 * maxf(0.0, -wt_shift), 0.0, 0.0)
 						head_e = Vector3(breath * 0.015, sin(t * 0.48) * 0.12, 0.0)
 					1:
 						# Style 1: Crossed Arms Relaxed Watch
-						hips_off = Vector3(slow_sway * 0.012, breath * 0.005, 0.0)
-						hips_e = Vector3(0.0, slow_sway * 0.020, slow_sway * 0.016)
+						hips_off = Vector3(slow_sway * 0.012 + wt_shift * 0.010, breath * 0.005, 0.0)
+						hips_e = Vector3(0.0, slow_sway * 0.020, slow_sway * 0.016 + wt_shift * 0.015)
 						arm_l_e = Vector3(0.40, 0.0, 0.08)
 						fore_l_e = Vector3(1.70, 0.0, -1.36)
 						hand_l_e = Vector3.ZERO
 						arm_r_e = Vector3(0.50, 0.0, -0.08)
 						fore_r_e = Vector3(1.86, 0.0, 1.36)
 						hand_r_e = Vector3.ZERO
-						thigh_l_e = Vector3(0.03, 0.0, 0.04)
-						thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+						thigh_l_e = Vector3(0.03 + maxf(0.0, wt_shift) * 0.03, 0.0, 0.04)
+						shin_l_e = Vector3(-maxf(0.0, wt_shift) * 0.05, 0.0, 0.0)
+						thigh_r_e = Vector3(-0.02 + maxf(0.0, -wt_shift) * 0.03, 0.0, -0.04)
+						shin_r_e = Vector3(-maxf(0.0, -wt_shift) * 0.05, 0.0, 0.0)
 						head_e = Vector3(breath * 0.016, sin(t * 0.52) * 0.14, slow_sway * 0.02)
 					2:
 						# Style 2: Hip Weight-Shift Relaxed (left hand resting comfortably on hip)
-						hips_off = Vector3(0.014 + slow_sway * 0.012, breath * 0.005, 0.0)
+						hips_off = Vector3(0.014 + slow_sway * 0.012 + wt_shift * 0.008, breath * 0.005, 0.0)
 						hips_e = Vector3(0.0, 0.03 + slow_sway * 0.025, 0.025 + slow_sway * 0.015)
 						arm_l_e = Vector3(-0.14, 0.0, 0.36)
 						fore_l_e = Vector3(0.74, 0.0, -0.50)
@@ -4691,6 +5880,7 @@ static func apply_pose(
 						arm_r_e = Vector3(0.06 - breath * 0.02, 0.0, -0.06)
 						fore_r_e = Vector3(0.22 + breath * 0.03, 0.0, 0.0)
 						thigh_l_e = Vector3(0.04, 0.0, 0.05)
+						shin_l_e = Vector3(-0.05, 0.0, 0.0)
 						thigh_r_e = Vector3(-0.02, 0.0, -0.03)
 						head_e = Vector3(breath * 0.018, sin(t * 0.56) * 0.15, slow_sway * 0.025)
 					3:
@@ -4717,42 +5907,106 @@ static func apply_pose(
 						fore_l_e = Vector3(0.22 + breath * 0.02, 0.0, 0.0)
 						head_e = Vector3(lerpf(breath * 0.018, 0.05, sh), sin(t * 0.55) * 0.16, 0.0)
 
-	# Additive Multi-Target Gaze Look-At split naturally across Chest (18% yaw + skyward lean-back) + Neck + Head when awake!
-	if not is_lod_far and not is_sleep_act and not is_affection_act and activity != "pushup" and activity != "binoculars_look" and not is_bar_exercise and not is_swimming_act:
-		var clamped_yaw := clampf(look_yaw, -0.88, 0.88)
-		var clamped_pitch := clampf(look_pitch, -0.35, 0.65)
-		var turn_shoulders := (
-			is_seated_act
-			or activity == "idle"
-			or activity == "guard_stand"
-			or activity == "salute"
-			or activity == "wave"
-			or activity == "talk_pair"
-			or activity == "patrol_talk"
-			or activity == "listen_nod"
-			or activity == "watch_sky"
-			or activity == "point_sky"
-			or activity == "photo_pose"
-			or activity == "cheer_clap"
-			or activity == "inspect_cargo"
-			or activity == "inspect_sandtable"
-			or activity == "doctor_exam"
-		)
-		if turn_shoulders:
-			chest_e.y += clamped_yaw * 0.18
-			neck_e.y += clamped_yaw * 0.28
-			head_e.y += clamped_yaw * 0.54
-		else:
-			neck_e.y += clamped_yaw * 0.35
-			head_e.y += clamped_yaw * 0.65
-		if clamped_pitch > 0.25:
-			var sky_t := (clamped_pitch - 0.25) / 0.40
-			var sky_smooth := sky_t * sky_t * (3.0 - 2.0 * sky_t)
-			chest_e.x += sky_smooth * 0.12
-		neck_e.x += clamped_pitch * 0.35
-		head_e.x += clamped_pitch * 0.65
+				# Subtle periodic human micro-gestures when standing idle with empty right hand!
+				if active_prop_name == "none" and not is_lod_far and activity != "guard_stand":
+					if gait_style == "female" or rig_btype == "phuong_anh":
+						# Gentle periodic hair tuck behind right ear (~every 18s)
+						var tuck := clampf(sin(t * 0.34 + 1.2) * 5.2 - 4.2, 0.0, 1.0)
+						if tuck > 0.005:
+							var ts := tuck * tuck * (3.0 - 2.0 * tuck)
+							arm_r_e = arm_r_e.lerp(Vector3(1.48, 0.12, -0.34), ts)
+							fore_r_e = fore_r_e.lerp(Vector3(1.96, 0.0, 0.44), ts)
+							hand_r_e = hand_r_e.lerp(Vector3(-0.12, 0.0, 0.12), ts)
+							head_e.z += ts * 0.08
+							shld_r_e.z += ts * 0.05
+					elif is_mil_rig and bool(rig["wearing_hat"]):
+						# Crisp periodic cap brim adjustment (~every 20s)
+						var cap_t := clampf(sin(t * 0.31 + 0.5) * 5.5 - 4.5, 0.0, 1.0)
+						if cap_t > 0.005:
+							var cs := cap_t * cap_t * (3.0 - 2.0 * cap_t)
+							arm_r_e = arm_r_e.lerp(Vector3(1.78, 0.26, -0.30), cs)
+							fore_r_e = fore_r_e.lerp(Vector3(1.88, 0.0, 0.54), cs)
+							hand_r_e = hand_r_e.lerp(Vector3(-0.14, 0.0, 0.12), cs)
+							finger_r_e = finger_r_e.lerp(Vector3(0.18, 0.0, 0.62), cs)
+							shld_r_e.z += cs * 0.05
 
-	# V3.0 Wave 4: Natural shoulder-level right-arm umbrella grip pose (NEVER open while seated/sleeping/affection/volleyball/bars/huddling!)
+	# Natural FingerGripL/R curl for held props/weapons/helm/salute (zero alloc!)
+	if is_salute_like:
+		finger_r_e = Vector3(0.02, 0.0, 0.02)
+	elif active_prop_name == "rifle":
+		if int(rig["rifle_mode"]) != 2:
+			finger_r_e = Vector3(0.22, 0.0, 0.88)
+			finger_l_e = Vector3(0.20, 0.0, -0.82)
+	elif active_prop_name != "none" and not bool(rig["salute_hiding_prop"]):
+		if active_prop_name == "clipboard" or active_prop_name == "rugged_tablet" or active_prop_name == "smartphone" or active_prop_name == "book":
+			finger_r_e = Vector3(0.12, 0.0, 0.48)
+		else:
+			finger_r_e = Vector3(0.22, 0.0, 0.84)
+	if activity == "steer_wheel":
+		finger_l_e = Vector3(0.22, 0.0, -0.86)
+		finger_r_e = Vector3(0.22, 0.0, 0.86)
+	else:
+		var active_offhand_str: String = rig["active_offhand_prop"]
+		if active_offhand_str != "none":
+			finger_l_e = Vector3(0.18, 0.0, -0.70)
+
+	# FPS-Independent Smooth Exponential Blend + 0.25-0.38s Crossfade Window (ZERO heap allocations!)
+	var act_hash: int = activity.hash()
+	var prev_hash: int = int(rig["prev_act_hash"])
+	var act_changed := (prev_hash != 0 and prev_hash != act_hash)
+	var trans_t: float = float(rig["trans_t"])
+	var eff_dt: float
+	var b_a: float
+	if pose_dt > 0.0:
+		eff_dt = pose_dt
+		if act_changed:
+			trans_t = 0.34
+			rig["last_anim"] = activity
+		else:
+			trans_t = maxf(0.0, trans_t - pose_dt)
+		rig["prev_act_hash"] = act_hash
+		rig["trans_t"] = trans_t
+		var k_stiff: float = 10.5 if trans_t > 0.0 else (16.0 if is_bar_exercise else 13.5)
+		b_a = clampf(1.0 - exp(-k_stiff * pose_dt), 0.02, 1.0)
+	elif blend_alpha >= 0.99:
+		eff_dt = 0.033
+		rig["prev_act_hash"] = act_hash
+		var prev_last_anim: String = rig["last_anim"]
+		if act_changed or prev_last_anim.is_empty():
+			rig["last_anim"] = activity
+		rig["trans_t"] = 0.0
+		b_a = 1.0
+	else:
+		eff_dt = clampf(blend_alpha / 12.0, 0.008, 0.25)
+		if act_changed:
+			trans_t = 0.34
+			rig["last_anim"] = activity
+		else:
+			trans_t = maxf(0.0, trans_t - eff_dt)
+		rig["prev_act_hash"] = act_hash
+		rig["trans_t"] = trans_t
+		var k_stiff: float = 10.5 if trans_t > 0.0 else (16.0 if is_bar_exercise else 13.5)
+		b_a = clampf(1.0 - exp(-k_stiff * eff_dt), 0.02, 1.0)
+
+	# Smooth Head Look-At (clamped safely to ±42° = ±0.7330 rad, split 35% Neck + 65% Head!)
+	if not is_lod_far and not is_sleep_act and not is_affection_act and activity != "pushup" and activity != "binoculars_look" and activity != "binocular_sweep" and not is_bar_exercise and not is_swimming_act:
+		var clamped_yaw := clampf(look_yaw, -0.7330, 0.7330)
+		var clamped_pitch := clampf(look_pitch, -0.52, 0.65)
+		var look_a := 1.0 if b_a >= 0.99 else clampf(1.0 - exp(-8.5 * eff_dt), 0.05, 1.0)
+		var sm_yaw: float = lerpf(float(rig["look_yaw_smooth"]), clamped_yaw, look_a)
+		var sm_pitch: float = lerpf(float(rig["look_pitch_smooth"]), clamped_pitch, look_a)
+		rig["look_yaw_smooth"] = sm_yaw
+		rig["look_pitch_smooth"] = sm_pitch
+		neck_e.y += sm_yaw * 0.35
+		head_e.y += sm_yaw * 0.65
+		if sm_pitch > 0.25:
+			var sky_t := (sm_pitch - 0.25) / 0.40
+			var sky_smooth := sky_t * sky_t * (3.0 - 2.0 * sky_t)
+			chest_e.x += sky_smooth * 0.10
+		neck_e.x += sm_pitch * 0.35
+		head_e.x += sm_pitch * 0.65
+
+	# V3.0 Wave 4: Natural shoulder-level right-arm umbrella grip pose (NEVER open while seated/sleeping/affection/volleyball/bars/weather-dash!)
 	if weather_gear_str == "umbrella":
 		var allow_open := (
 			(not is_seated_act)
@@ -4764,6 +6018,16 @@ static func apply_pose(
 			and activity != "kid_play_bounce"
 			and activity != "pushup"
 			and activity != "shelter_huddle"
+			and activity != "wind_hold_hat"
+			and activity != "rain_dash_cover"
+			and activity != "pull_mooring_line"
+			and activity != "laundry_hang"
+			and activity != "elder_taichi"
+			and activity != "monument_selfie"
+			and activity != "crouch_sort_produce"
+			and activity != "mend_fishing_net"
+			and activity != "wife_tie_apron"
+			and activity != "binocular_sweep"
 			and not is_bar_exercise
 			and not is_swimming_act
 		)
@@ -4779,109 +6043,196 @@ static func apply_pose(
 			arm_r_e = Vector3(0.44 + u_sway, 0.0, -0.10)
 			fore_r_e = Vector3(1.12 - u_sway * 0.5, 0.0, 0.08)
 			hand_r_e = Vector3.ZERO
+			finger_r_e = Vector3(0.22, 0.0, 0.86)
 
-	# FPS-Independent Smooth Exponential Blend (ZERO heap allocations, eliminates LOD1 snapping & bar snaps!)
-	var act_hash: int = activity.hash()
-	var prev_hash: int = int(rig["prev_act_hash"])
-	var trans_t: float = float(rig["trans_t"])
-	var b_a: float
-	if pose_dt > 0.0:
-		if prev_hash != 0 and prev_hash != act_hash:
-			trans_t = 0.35
-		else:
-			trans_t = maxf(0.0, trans_t - pose_dt)
-		rig["prev_act_hash"] = act_hash
-		rig["trans_t"] = trans_t
-		var k_stiff: float = 5.5 if trans_t > 0.0 else (16.0 if is_bar_exercise else 10.5)
-		b_a = clampf(1.0 - exp(-k_stiff * pose_dt), 0.02, 1.0)
-	elif blend_alpha >= 0.99:
-		rig["prev_act_hash"] = act_hash
-		rig["trans_t"] = 0.0
-		b_a = 1.0
-	else:
-		var eff_dt: float = clampf(blend_alpha / 12.0, 0.008, 0.25)
-		if prev_hash != 0 and prev_hash != act_hash:
-			trans_t = 0.35
-		else:
-			trans_t = maxf(0.0, trans_t - eff_dt)
-		rig["prev_act_hash"] = act_hash
-		rig["trans_t"] = trans_t
-		var k_stiff: float = 5.5 if trans_t > 0.0 else (16.0 if is_bar_exercise else 10.5)
-		b_a = clampf(1.0 - exp(-k_stiff * eff_dt), 0.02, 1.0)
+	# V10.0 HairFlow & SkirtFlow Secondary Motion: v9.0.0 Global Wind (GameState.wind_dir_xz / wind_strength) + Stride Inertia!
+	if is_seated_act:
+		skirt_flow_e = Vector3(1.36, 0.0, 0.0)
+	elif is_sleep_act:
+		skirt_flow_e = Vector3(0.04, 0.0, 0.0)
+		hair_flow_e = Vector3(-0.08, 0.0, 0.0)
+	elif not is_lod_far:
+		var root_n: Node3D = rig["root"]
+		var is_indoors_now: bool = bool(rig["is_indoors"]) or (root_n != null and root_n.is_inside_tree() and root_n.global_position.y < -50.0)
+		var local_wx: float = 0.0
+		var local_wz: float = 0.0
+		var w_norm: float = 0.0
+		if not is_indoors_now and not is_swimming_act and root_n != null and root_n.is_inside_tree():
+			var gs: Node = _get_game_state()
+			if gs != null:
+				var ws_v: Variant = gs.get(PROP_WIND_STRENGTH)
+				var wd_v: Variant = gs.get(PROP_WIND_DIR_XZ)
+				if ws_v != null and wd_v is Vector2:
+					var w_str: float = clampf(float(ws_v), 0.0, 2.4)
+					w_norm = clampf((w_str - 0.05) / 1.95, 0.0, 1.0)
+					var w_dir: Vector2 = wd_v as Vector2
+					var r_basis: Basis = root_n.global_transform.basis
+					local_wx = (r_basis.x.x * w_dir.x + r_basis.x.z * w_dir.y) * inv_scale
+					local_wz = (r_basis.z.x * w_dir.x + r_basis.z.z * w_dir.y) * inv_scale
+		var phase_seed: float = float(int(rig["idle_variant"])) * 1.37
+		var gust_f: float = 1.0 + 0.34 * sin(t * (2.6 + w_norm * 4.4) + phase_seed) + 0.16 * sin(t * (5.2 + w_norm * 5.8))
+		var hair_trail: float = stride_move_amp * (0.14 if stride_is_fast else 0.06)
+		var hair_side_step: float = -stride_sin_val * 0.045 * stride_move_amp
+		# HairFlow (+Z is behind back; rot_x < 0 trails hair cleanly backward, clamp rot_x <= +0.06 so hair never clips neck!)
+		var target_hx: float = clampf(-maxf(0.0, local_wz) * w_norm * 0.36 * gust_f + maxf(0.0, -local_wz) * w_norm * 0.04 - hair_trail, -0.44, 0.06)
+		var target_hz: float = clampf(local_wx * w_norm * 0.30 * gust_f + hair_side_step, -0.34, 0.34)
+		var target_hy: float = clampf(-local_wx * w_norm * 0.14 * gust_f, -0.20, 0.20)
+		var sway_a: float = 1.0 if b_a >= 0.99 else clampf(1.0 - exp(-7.5 * eff_dt), 0.04, 1.0)
+		var sm_hx: float = lerpf(float(rig["hair_sway_x"]), target_hx, sway_a)
+		var sm_hz: float = lerpf(float(rig["hair_sway_z"]), target_hz, sway_a)
+		rig["hair_sway_x"] = sm_hx
+		rig["hair_sway_z"] = sm_hz
+		hair_flow_e = Vector3(sm_hx, target_hy, sm_hz)
 
-	# Smoothly pitch & shift HipsGearHolder (school_skirt / female_skirt / ao_dai_panels) over thighs when seated!
+		# SkirtFlow: Ao Dai flaps & Midi skirt flutter smoothly with world wind + walking stride!
+		var target_sx: float = clampf(-local_wz * w_norm * 0.28 * gust_f - absf(stride_sin_val) * 0.08 * stride_move_amp, -0.36, 0.24)
+		var target_sz: float = clampf(local_wx * w_norm * 0.24 * gust_f + stride_sin_val * 0.05 * stride_move_amp, -0.28, 0.28)
+		var sm_sx: float = lerpf(float(rig["skirt_sway_x"]), target_sx, sway_a)
+		var sm_sz: float = lerpf(float(rig["skirt_sway_z"]), target_sz, sway_a)
+		rig["skirt_sway_x"] = sm_sx
+		rig["skirt_sway_z"] = sm_sz
+		skirt_flow_e = Vector3(sm_sx, 0.0, sm_sz)
+
+	# Smoothly pitch & shift procedural HipsGearHolder (school_skirt / female_skirt / ao_dai_panels) over thighs when seated!
 	var hips_gh: Node3D = rig["hips_gear_holder"]
 	if hips_gh != null and hips_gh.visible:
-		var target_skirt_x: float = 1.36 if is_seated_act else 0.0
+		var target_skirt_x: float = 1.36 if is_seated_act else skirt_flow_e.x
 		var target_skirt_pos: Vector3 = Vector3(0.0, 0.010, -0.028) if is_seated_act else Vector3.ZERO
 		hips_gh.rotation.x = lerpf(hips_gh.rotation.x, target_skirt_x, b_a)
+		hips_gh.rotation.z = lerpf(hips_gh.rotation.z, 0.0 if is_seated_act else skirt_flow_e.z, b_a)
 		hips_gh.position = hips_gh.position.lerp(target_skirt_pos, b_a)
 
-	# Apply ALL 17 BONES cleanly with cached bone-index array (zero Dictionary string lookups!)
-	var act_changed := (prev_hash != 0 and prev_hash != act_hash)
-	_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HIPS, hips_e, b_a)
+	# Write ALL 25 Target Bone Rotations IN-PLACE into pre-allocated pose_target[0..24] (ZERO heap allocations!)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.HIPS, hips_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.SPINE, spine_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.CHEST, chest_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.NECK, neck_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.HEAD, head_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.UPPER_ARM_L, arm_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.FOREARM_L, fore_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.HAND_L, hand_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.UPPER_ARM_R, arm_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.FOREARM_R, fore_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.HAND_R, hand_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.THIGH_L, thigh_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.SHIN_L, shin_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.FOOT_L, foot_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.THIGH_R, thigh_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.SHIN_R, shin_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.FOOT_R, foot_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.SHOULDER_L, shld_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.SHOULDER_R, shld_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.FINGER_GRIP_L, finger_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.FINGER_GRIP_R, finger_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.TOE_L, toe_l_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.TOE_R, toe_r_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.HAIR_FLOW, hair_flow_e)
+	_set_target_quat(rest_rots, pose_target, BoneSlot.SKIRT_FLOW, skirt_flow_e)
+
+	# Hips root position interpolation (0-alloc cached hips_pos_curr)
+	var snap_now: bool = (b_a >= 0.99) or (not bool(rig["pose_initialized"]))
 	var hips_idx: int = bone_ids[BoneSlot.HIPS]
 	if hips_idx >= 0:
-		var base_p: Vector3 = rest_positions[BoneSlot.HIPS]
-		var target_p := base_p + hips_off
-		if b_a >= 0.99:
-			skel.set_bone_pose_position(hips_idx, target_p)
-		else:
-			var cur_p := skel.get_bone_pose_position(hips_idx)
-			skel.set_bone_pose_position(hips_idx, cur_p.lerp(target_p, b_a))
+		var target_p: Vector3 = rest_positions[BoneSlot.HIPS] + hips_off
+		var next_p: Vector3 = target_p if snap_now else (rig["hips_pos_curr"] as Vector3).lerp(target_p, b_a)
+		rig["hips_pos_curr"] = next_p
+		skel.set_bone_pose_position(hips_idx, next_p)
 
-	if is_lod_far and not act_changed and trans_t <= 0.0:
-		# Distant LOD (> 45m): pose primary silhouette limbs & skip subtle neck/wrist/ankle/spine micro-slerps
+	# Apply 25-Bone Crossfade Slerp from pose_curr[i] -> pose_target[i] to Skeleton3D!
+	if snap_now:
+		rig["pose_initialized"] = true
+		for bi in range(BoneSlot.COUNT):
+			var idx: int = bone_ids[bi]
+			if idx < 0:
+				continue
+			var tq: Quaternion = pose_target[bi]
+			pose_curr[bi] = tq
+			skel.set_bone_pose_rotation(idx, tq)
+	elif is_lod_far and not act_changed and trans_t <= 0.0:
+		# Distant LOD (> 45m): slerp primary silhouette bones & skip subtle toes/fingers/hair/clavicles
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.HIPS, b_a)
 		if spine_e.length_squared() > 0.04:
-			_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SPINE, spine_e, b_a)
+			_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.SPINE, b_a)
 		if chest_e.length_squared() > 0.04:
-			_pose_bone(skel, bone_ids, rest_rots, BoneSlot.CHEST, chest_e, b_a)
+			_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.CHEST, b_a)
 		if head_e.length_squared() > 0.04:
-			_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HEAD, head_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_L, arm_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_L, fore_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_R, arm_r_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_R, fore_r_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_L, thigh_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_L, shin_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_R, thigh_r_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_R, shin_r_e, b_a)
+			_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.HEAD, b_a)
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.UPPER_ARM_L, b_a)
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.FOREARM_L, b_a)
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.UPPER_ARM_R, b_a)
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.FOREARM_R, b_a)
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.THIGH_L, b_a)
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.SHIN_L, b_a)
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.THIGH_R, b_a)
+		_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.SHIN_R, b_a)
+		if is_seated_act:
+			_slerp_and_apply_slot(skel, bone_ids, pose_curr, pose_target, BoneSlot.SKIRT_FLOW, b_a)
 	else:
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SPINE, spine_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.CHEST, chest_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.NECK, neck_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HEAD, head_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_L, arm_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_L, fore_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HAND_L, hand_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.UPPER_ARM_R, arm_r_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOREARM_R, fore_r_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.HAND_R, hand_r_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_L, thigh_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_L, shin_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOOT_L, foot_l_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.THIGH_R, thigh_r_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.SHIN_R, shin_r_e, b_a)
-		_pose_bone(skel, bone_ids, rest_rots, BoneSlot.FOOT_R, foot_r_e, b_a)
+		for bi in range(BoneSlot.COUNT):
+			var idx: int = bone_ids[bi]
+			if idx < 0:
+				continue
+			var cq: Quaternion = pose_curr[bi]
+			var tq: Quaternion = pose_target[bi]
+			if absf(cq.dot(tq)) > 0.99999:
+				continue
+			var nq: Quaternion = cq.slerp(tq, b_a)
+			pose_curr[bi] = nq
+			skel.set_bone_pose_rotation(idx, nq)
+
+
+static func _set_target_quat(
+	rest_rots: Array[Quaternion],
+	pose_target: Array[Quaternion],
+	slot: int,
+	euler: Vector3
+) -> void:
+	var r: Quaternion = rest_rots[slot]
+	pose_target[slot] = r if euler == Vector3.ZERO else (r * Quaternion.from_euler(euler))
+
+
+static func _slerp_and_apply_slot(
+	skel: Skeleton3D,
+	bone_ids: PackedInt32Array,
+	pose_curr: Array[Quaternion],
+	pose_target: Array[Quaternion],
+	slot: int,
+	blend_a: float
+) -> void:
+	var idx: int = bone_ids[slot]
+	if idx < 0:
+		return
+	var cq: Quaternion = pose_curr[slot]
+	var tq: Quaternion = pose_target[slot]
+	if absf(cq.dot(tq)) > 0.99999:
+		return
+	var nq: Quaternion = cq.slerp(tq, blend_a)
+	pose_curr[slot] = nq
+	skel.set_bone_pose_rotation(idx, nq)
 
 
 static func _compute_right_palm_fk(
+	bone_ids: PackedInt32Array,
 	rest_positions: PackedVector3Array,
 	rest_rots: Array[Quaternion],
 	hips_e: Vector3,
 	spine_e: Vector3,
 	chest_e: Vector3,
+	shld_r_e: Vector3,
 	arm_r_e: Vector3,
 	fore_r_e: Vector3,
 	hand_r_e: Vector3
 ) -> Vector3:
-	# Zero-allocation Forward Kinematics from Hips (at rest origin) to right palm grip center (0, 0.065, 0) in HandR!
+	# Zero-allocation 25-bone Forward Kinematics from Hips to right palm grip center (0, 0.065, 0) in HandR!
 	var p: Vector3 = rest_positions[BoneSlot.HIPS]
 	var q: Quaternion = rest_rots[BoneSlot.HIPS] * Quaternion.from_euler(hips_e)
 	p += q * rest_positions[BoneSlot.SPINE]
 	q = q * rest_rots[BoneSlot.SPINE] * Quaternion.from_euler(spine_e)
 	p += q * rest_positions[BoneSlot.CHEST]
 	q = q * rest_rots[BoneSlot.CHEST] * Quaternion.from_euler(chest_e)
+	if bone_ids[BoneSlot.SHOULDER_R] >= 0:
+		p += q * rest_positions[BoneSlot.SHOULDER_R]
+		q = q * rest_rots[BoneSlot.SHOULDER_R] * Quaternion.from_euler(shld_r_e)
 	p += q * rest_positions[BoneSlot.UPPER_ARM_R]
 	q = q * rest_rots[BoneSlot.UPPER_ARM_R] * Quaternion.from_euler(arm_r_e)
 	p += q * rest_positions[BoneSlot.FOREARM_R]
