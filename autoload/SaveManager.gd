@@ -531,6 +531,18 @@ func save_game(reason: String = "manual") -> bool:
 				if pm_ser_v is Dictionary:
 					patrol_missions_dict = pm_ser_v as Dictionary
 
+	var sar_completed_count: int = 0
+	var sar_mission_seq: int = 0
+	var sar_tree := get_tree()
+	if sar_tree != null:
+		var sar_node := sar_tree.get_first_node_in_group("maritime_sar_manager")
+		if sar_node != null and is_instance_valid(sar_node) and sar_node.has_method("get_save_state"):
+			var sar_st_v: Variant = sar_node.call("get_save_state")
+			if sar_st_v is Dictionary:
+				var sar_st := sar_st_v as Dictionary
+				sar_completed_count = maxi(0, int(sar_st.get("completed_count", 0)))
+				sar_mission_seq = maxi(0, int(sar_st.get("mission_seq", 0)))
+
 	var data := {
 		"version": SAVE_SCHEMA_VERSION,
 		"saved_at_unix": Time.get_unix_time_from_system(),
@@ -586,6 +598,8 @@ func save_game(reason: String = "manual") -> bool:
 		"oil_gas": OilGasManager.serialize_state() if (OilGasManager != null and OilGasManager.has_method("serialize_state")) else {},
 		"command_mgr": cmd_mgr_dict,
 		"patrol_missions": patrol_missions_dict,
+		"sar_completed_count": sar_completed_count,
+		"sar_mission_seq": sar_mission_seq,
 		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
 	}
 
@@ -648,8 +662,16 @@ func load_game() -> bool:
 	last_loaded_active_vehicle = str(d.get("active_vehicle", ""))
 
 	# Wave 6 Hygiene: Clean up any active Live-Fire Exercise (targets, smoke, C4ISR tracks, Exercise Camera)
-	# and reset FleetCommandManager BEFORE exiting interiors or restoring saved vessel positions/ammo!
+	# and reset FleetCommandManager + Maritime SAR + Hospital Ambulance BEFORE restoring saved state!
 	_cleanup_active_exercise_and_fleet()
+	var sar_reset_tree := get_tree()
+	if sar_reset_tree != null:
+		for sar_n: Node in sar_reset_tree.get_nodes_in_group("maritime_sar_manager"):
+			if sar_n != null and is_instance_valid(sar_n) and sar_n.has_method("reset_for_new_game"):
+				sar_n.call("reset_for_new_game")
+		for amb_n: Node in sar_reset_tree.get_nodes_in_group("hospital_ambulance"):
+			if amb_n != null and is_instance_valid(amb_n) and amb_n.has_method("reset_for_new_game"):
+				amb_n.call("reset_for_new_game")
 
 	# Exit interior cleanly before restoring exterior positions without overwriting the save file!
 	var kmz := _resolve_kamaz_node()
@@ -1060,7 +1082,7 @@ func load_game() -> bool:
 			_surface_fleet.set("_hq561_urgent_timer", float(sf.get("hq561_urgent", 0.0)))
 
 		if is_instance_valid(_helicopter):
-			var pad_i := clampi(int(vd.get("ec225_pad", 0)), 0, 2) if vd.has("ec225_pad") else 0
+			var pad_i := clampi(int(vd.get("ec225_pad", 0)), 0, 3) if vd.has("ec225_pad") else 0
 			if _helicopter.has_method("restore_to_pad"):
 				_helicopter.call("restore_to_pad", pad_i)
 			else:
@@ -1170,6 +1192,15 @@ func load_game() -> bool:
 		_marine_base.set("_manual_alert_remaining", 0.0)
 	if is_instance_valid(_living_ai) and _living_ai.has_method("reset_for_session"):
 		_living_ai.call("reset_for_session")
+
+	var sar_restore_tree := get_tree()
+	if sar_restore_tree != null:
+		var sar_restore_node := sar_restore_tree.get_first_node_in_group("maritime_sar_manager")
+		if sar_restore_node != null and is_instance_valid(sar_restore_node) and sar_restore_node.has_method("restore_save_state"):
+			sar_restore_node.call("restore_save_state", {
+				"completed_count": maxi(0, int(d.get("sar_completed_count", 0))),
+				"mission_seq": maxi(0, int(d.get("sar_mission_seq", 0))),
+			})
 
 	# 5. IslandCommandManager (restore garrison order, civic tasks, logistics routes, approvals, personnel & v9 patrol missions!)
 	var cm_v: Variant = d.get("command_mgr")

@@ -167,10 +167,10 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v10.0.0)
+	# Subtitle + Release Version Badge (v11.0.0)
 	var sub := Label.new()
-	sub.text = "v10.0.0 - Đảo Sống Động · Nhân Vật 25 Khớp & Phương Anh"
-	sub.add_theme_font_size_override("font_size", 13)
+	sub.text = "v11.0.0 - Hải Trình Cứu Hộ · Damen OPV 1800, Cáp Tời SAR & Xe Cấp Cứu 115"
+	sub.add_theme_font_size_override("font_size", 12)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(sub)
@@ -228,10 +228,10 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v10.0.0 — strictly 1 single line even at 740x360!)
+	# Footer badge (v11.0.0 — strictly 1 single line even at 667x375!)
 	var footer := Label.new()
 	footer.name = "LblTitleFooter"
-	footer.text = "v10.0.0 · Metal 30/60 FPS · Gió Biển, ATC & Đảo Sống Động"
+	footer.text = "v11.0.0 · Metal 30/60 FPS · OPV 1800, Cáp Tời SAR & Cấp Cứu 115"
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -307,7 +307,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v10.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v11.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -388,12 +388,12 @@ func _build_modals() -> void:
 		[
 			"submarine",
 			"4. Tàu Ngầm Kilo 636 HQ-182, Phương Tiện & Phím Tắt PC",
-			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng (5 Tầng 15 Khoang Đi Bộ Liền Mạch): nhấn [E] tại Cầu Lên Tàu hoặc khi bơi để lên Boong 2 Tầng với HUD Đi Boong thoáng, hoặc nhấn [G] Cầm Lái Ngay; mở 3 cửa kín nước ngoại thất (Sau Đài Chỉ Huy, Mạn Phải Boong Chính, Vách Trước Hầm Ka-27PL) bước thẳng không màn hình tải qua 8 cầu thang bộ xuống trọn 5 tầng 15 khoang (Tầng 02 CIC/Thông Tin/Sonar Zarya-M, Tầng 01 (Hạm Trưởng, Bếp-Phòng Ăn, Quân Y, Khoang Nghỉ), Tầng -01 (Hầm Đạn 130mm, 48 VLS, Trạm Chống Chìm, Ngư Lôi Paket-NK, Kho Lương Thực-Lạnh -18 C), Tầng -02 Phòng Máy CODAG/Máy Phụ/Kho Dầu JP-5) với Bảng Hỏa Lực CIC & Cam VLS Trực Tiếp; mở/đóng cửa hầm Ka-27PL [E], chạm 'Đẩy Ka-27' / 'Bay Ka-27' & phóng Flycam Hạm Đội HQ-179 ([F6]).\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift (hoặc giữ nút Chạy Nhanh đa chạm) · Nhảy: Space · Ống Nhòm Quân Sự 2x/4x: [B] · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái Xuồng / Cầm Lái Ngay HQ-179 & Kilo 636: [G].\n- Xe Vận Tải KamAZ-65224 6x6 (Lữ Đoàn 147 Bay 1): lái trực tiếp trên toàn đảo & cầu cảng, nhận 9 tuyến vận tải Kho Hậu Cần (#30) & Trạm Dầu Khí từ Tablet hoặc bàn điều vận và nhấn [E] tại điểm bốc/dỡ hàng.\n- Tablet Thủ Trưởng Quốc Thông (7 Tab chuẩn hóa v10.0.0): [M] 0 Bản Đồ ECDIS 100% Hệ Mét (ngăn kéo Lớp | Tuyến | Hoạt Động, chọn Cá Nhân / HQ-179 / CSB 8002 / Kilo 636 / Biên Đội chấm tới 4 điểm GPS, theo dõi sống UAZ-469 & KamAZ-65224) · [Tab] 1 Hải Quân (Biên Đội & Tàu + 4 kịch bản Tập Trận BDA) · 2 Không Quân (Phi Đội & Bay + Điều Phối ATC 2 luồng cho đủ 10 máy bay) · 3 Quản Lý Đảo (Đảo & 9 tuyến Hậu Cần + Dầu Khí + Dân Vận & Bão + Quân Lực 48) · 4 Nhiệm Vụ (6 nhiệm vụ Tuần Tra + Phê Duyệt 2 Cấp + Sự Kiện) · 5 Hồ Sơ (Gia Đình Quốc Thông + Tủ Đồ 4 Bộ Phương Anh + 7 Kỳ Quan Ghim GPS) · 6 Cài Đặt (Gió, 13 cấp Beaufort, tách Cấp Sóng & Nhịp Sự Kiện).\n- Flycam Cá Nhân & Hạm Đội (CSB 8002 / HQ-179): [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
+			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng (5 Tầng 15 Khoang Đi Bộ Liền Mạch): nhấn [E] tại Cầu Lên Tàu hoặc khi bơi để lên Boong 2 Tầng với HUD Đi Boong thoáng, hoặc nhấn [G] Cầm Lái Ngay; mở 3 cửa kín nước ngoại thất (Sau Đài Chỉ Huy, Mạn Phải Boong Chính, Vách Trước Hầm Ka-27PL) bước thẳng không màn hình tải qua 8 cầu thang bộ xuống trọn 5 tầng 15 khoang (Tầng 02 CIC/Thông Tin/Sonar Zarya-M, Tầng 01 (Hạm Trưởng, Bếp-Phòng Ăn, Quân Y, Khoang Nghỉ), Tầng -01 (Hầm Đạn 130mm, 48 VLS, Trạm Chống Chìm, Ngư Lôi Paket-NK, Kho Lương Thực-Lạnh -18 C), Tầng -02 Phòng Máy CODAG/Máy Phụ/Kho Dầu JP-5) với Bảng Hỏa Lực CIC & Cam VLS Trực Tiếp; mở/đóng cửa hầm Ka-27PL [E], chạm 'Đẩy Ka-27' / 'Bay Ka-27' & phóng Flycam Hạm Đội HQ-179 ([F6]).\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift (hoặc giữ nút Chạy Nhanh đa chạm) · Nhảy: Space · Ống Nhòm Quân Sự 2x/4x: [B] · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái Xuồng / Cầm Lái Ngay HQ-179 & Kilo 636: [G].\n- Xe Vận Tải KamAZ-65224 6x6 (Lữ Đoàn 147 Bay 1): lái trực tiếp trên toàn đảo & cầu cảng, nhận 9 tuyến vận tải Kho Hậu Cần (#30) & Trạm Dầu Khí từ Tablet hoặc bàn điều vận và nhấn [E] tại điểm bốc/dỡ hàng.\n- Tablet Thủ Trưởng Quốc Thông (7 Tab chuẩn hóa v11.0.0): [M] 0 Bản Đồ ECDIS 100% Hệ Mét (ngăn kéo Lớp | Tuyến | Hoạt Động, chọn Cá Nhân / HQ-179 / CSB 8002 / CSB 8005 / Kilo 636 / Biên Đội chấm tới 4 điểm GPS, theo dõi sống UAZ-469, KamAZ-65224 & Xe Cấp Cứu 115) · [Tab] 1 Hải Quân (Biên Đội & Tàu + 4 kịch bản Tập Trận BDA) · 2 Không Quân (Phi Đội & Bay + Điều Phối ATC 2 luồng cho đủ 10 máy bay) · 3 Quản Lý Đảo (Đảo & 9 tuyến Hậu Cần + Dầu Khí + Dân Vận & Bão + Quân Lực 48) · 4 Nhiệm Vụ (Tuần Tra + Phê Duyệt 2 Cấp + Sự Kiện SAR 24/7) · 5 Hồ Sơ (Gia Đình Quốc Thông + Tủ Đồ 4 Bộ Phương Anh + 7 Kỳ Quan Ghim GPS) · 6 Cài Đặt (Gió, 13 cấp Beaufort, tách Cấp Sóng & Nhịp Sự Kiện).\n- Flycam Cá Nhân & Hạm Đội (CSB 8002 / HQ-179): [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
 		],
 		[
-			"heart",
-			"5. Điểm Mới v10.0.0: Đảo Sống Động, Nhân Vật 25 Khớp & Phương Anh",
-			"- Điểm mới v10.0.0: Đại tu toàn bộ 5 khung nhân vật 25 khớp Blender 5.3 (gồm hình mẫu riêng cho Vợ Phương Anh) cùng 10 phụ kiện rời 1-DC (tóc bồng bềnh đung đưa theo gió biển, áo dài hoa bàng vuông, đầm biển, tạp dề bếp, nón lá, mũ rộng vành, túi cói, máy ảnh báo chí), shader chớp mắt & biểu cảm 0-DC (neutral/mỉm cười/cảnh giác), ~88 hoạt ảnh hòa trộn mượt Crossfade Slerp 4 dáng đi & hướng mắt nhìn theo Thủ Trưởng; Tủ Đồ 4 Bộ cho Vợ Phương Anh (Tự Động / Áo Dài / Đầm Biển / Đồ Bếp / Lụa Tối) đồng bộ 2 chiều ngay trong Hộp Thoại & Tablet Tab 5 Hồ Sơ; 14 phong cách trang phục dân sự ven biển (ngư dân, tiểu thương, người cao tuổi tập thái cực quyền, học sinh đổi đồ sau giờ học, đội bóng chuyền Đỏ/Xanh) cùng phản ứng giữ mũ/trú mưa theo gió thực & Save Schema v11.\n- Kế thừa trọn vẹn v9.0.0 (Gió Toàn Cầu 0..360 độ, 13 cấp Beaufort, Biển Động 6 sóng pha liên tục, thủy động gió/sóng 3-DOF, ATC 2 luồng 10 máy bay, phi công tĩnh, Nhịp Sự Kiện & 100% Hệ Mét km/h, m / km), Biên đội QRA Su-30MK2 8581/8582, Hải Đồ ECDIS & tổ hợp Dầu Khí ĐẠI HÙNG-TS.",
+			"sos",
+			"5. Điểm Mới v11.0.0: Hải Trình Cứu Hộ · Damen OPV 1800, Cáp Tời SAR & Xe Cấp Cứu 115",
+			"- Điểm mới v11.0.0: (1) Tàu Cảnh Sát Biển CSB 8005 (Damen OPV 1800) neo Cầu Cảng 3 Tây với Sân Đáp Mở cho EC-225 (đáp/rời thẳng ra boong ngay cả khi tàu đang chạy!), pháo 76mm & 30mm cùng Xuồng RHIB CSB 8005-01; (2) Hệ thống Cứu Hộ Biển Ngẫu Nhiên SAR 24/7 tại Tablet Tab 4 (Sự Kiện) gồm 8 tình huống ngư dân trên biển mở kèm khói SOS mềm, 5 bước theo dõi trực tiếp, điều phối 4 lực lượng (EC-225, VN-8618, CSB 8002, CSB 8005) & Camera Quan Sát SAR 360°; (3) Cáp Tời Cứu Hộ SAR trực thăng (Auto-Hover Lock, bụi nước downwash, đèn rọi đêm) & tự lái EC-225 trên iPhone có nút độ cao LÊN / XUỐNG cùng hỗ trợ hạ cánh mượt; (4) Xe Cấp Cứu 115 tự hành đón nạn nhân từ Sân bay / Cầu Cảng 3 về Bệnh Viện Quân Dân Y cùng băng ca & 2 quân y; (5) Bệnh nhân SAR nằm điều trị trực tiếp trên Giường 1 Bệnh Viện Quân Dân Y để Thủ Trưởng vào thăm hỏi.\n- Kế thừa trọn vẹn v10.0.0 (5 Nhân Vật 25 Khớp Blender 5.3, Tủ Đồ 4 Bộ Phương Anh, 14 phong cách dân sự ven biển), v9.0.0 (Gió Toàn Cầu 13 cấp Beaufort, Biển Động 6 sóng pha liên tục, ATC 2 luồng 10 máy bay, 100% Hệ Mét), QRA Su-30MK2 8581/8582, Hải Đồ ECDIS & tổ hợp Dầu Khí ĐẠI HÙNG-TS.",
 		],
 	]
 	for sec: Array in guide_sections:

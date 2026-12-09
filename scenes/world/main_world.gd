@@ -516,6 +516,9 @@ func _exit_tree() -> void:
 	if _hospital_ambulance != null and is_instance_valid(_hospital_ambulance):
 		if _hospital_ambulance.has_signal("ambulance_status_changed") and _hospital_ambulance.is_connected("ambulance_status_changed", _on_ambulance_status_changed):
 			_hospital_ambulance.disconnect("ambulance_status_changed", _on_ambulance_status_changed)
+	if _helicopter != null and is_instance_valid(_helicopter):
+		if _helicopter.has_signal("action_buttons_changed") and _helicopter.is_connected("action_buttons_changed", _on_heli_action_buttons_changed):
+			_helicopter.disconnect("action_buttons_changed", _on_heli_action_buttons_changed)
 	_active_vessel_info_cache.clear()
 	if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr):
 		if _fleet_cmd_mgr.fleet_announcement.is_connected(_on_fleet_command_announced):
@@ -3283,6 +3286,8 @@ func _connect_world_announcements() -> void:
 	if _helicopter != null:
 		_helicopter.flight_announcement.connect(_hud.show_toast)
 		_helicopter.flight_completed.connect(_on_heli_flight_completed)
+		if _helicopter.has_signal("action_buttons_changed") and not _helicopter.is_connected("action_buttons_changed", _on_heli_action_buttons_changed):
+			_helicopter.connect("action_buttons_changed", _on_heli_action_buttons_changed)
 	if _dk1_resupply_heli != null:
 		_dk1_resupply_heli.radio_announced.connect(func(msg: String) -> void:
 			if _hud != null:
@@ -3909,6 +3914,11 @@ func _on_combat_alert_changed(active: bool, source_name: String) -> void:
 		_hud.show_toast("[CHỈ HUY] BÁO ĐỘNG SSCĐ (%s): Nâng bệ phóng S-400 & Bastion-P 90° · %s" % [source_name, aewc_note], 5.2, "warning", "urgent_alert")
 	else:
 		_hud.show_toast("Kết thúc báo động SSCĐ · Các trận địa trở về trực ban.")
+
+
+func _on_heli_action_buttons_changed() -> void:
+	if _active_vehicle == _helicopter and _helicopter != null and is_instance_valid(_helicopter) and _vehicle_hud != null:
+		_vehicle_hud.set_actions(_helicopter.get_action_buttons())
 
 
 func _on_heli_flight_completed(_pad_name: String) -> void:
@@ -4834,6 +4844,14 @@ func _enter_vehicle(vehicle: Node, board_mode: String = "") -> void:
 		_hq179.enter_vehicle(_player, hq_mode)
 	else:
 		_active_vehicle.call("enter_vehicle", _player)
+
+	if _active_vehicle == _helicopter and _helicopter != null:
+		if _helicopter.has_method("is_player_controlling") and not bool(_helicopter.call("is_player_controlling")):
+			_active_vehicle = null
+			_player.set_player_active(true)
+			return
+		if _helicopter.has_signal("action_buttons_changed") and not _helicopter.is_connected("action_buttons_changed", _on_heli_action_buttons_changed):
+			_helicopter.connect("action_buttons_changed", _on_heli_action_buttons_changed)
 
 	# STRICT HUD SEPARATION: SubmarineHUD for SSN-189; CSB8002HUD for CSB 8002 & CSB 8005; HQ179HUD for HQ-179; VehicleHUD for Jeep/CQ-01/RHIB/HQ179Boat/EC-225!
 	if _active_vehicle == _ssn189:
@@ -5916,6 +5934,30 @@ func _exit_active_vehicle(force: bool = false) -> bool:
 			exit_pos = Vector3.INF
 	elif _active_vehicle == _helicopter:
 		exit_pos = _helicopter.exit_vehicle(force)
+		if not force and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("is_player_controlling") and bool(_csb8005.call("is_player_controlling")):
+			_active_vehicle = _csb8005
+			_modal_saved_vehicle_hud = false
+			_modal_saved_sub_hud = false
+			_modal_saved_csb_hud = false
+			_modal_saved_hq179_hud = false
+			_player.suppress_weather_hotkey_g = false
+			_vehicle_hud.hide_hud()
+			_sub_hud.hide_hud()
+			if _hq179_hud != null:
+				_hq179_hud.hide_hud()
+			if _csb8002 != null and is_instance_valid(_csb8002):
+				_csb8002.set_hud(null)
+			if _csb8002_hud != null:
+				_csb8005.set_hud(_csb8002_hud)
+				_csb8002_hud.show_for_vessel(_csb8005)
+			_sync_csb8002_rhib_hud_state()
+			_hud.set_hud_mode("onboard_walk")
+			_last_prompt_visible = false
+			_last_prompt_text = ""
+			GameState.has_interact_prompt = false
+			_hud.set_interact_prompt("", false)
+			_sync_atmosphere(true)
+			return true
 	else:
 		exit_pos = _active_vehicle.call("exit_vehicle")
 	if not exit_pos.is_finite():
@@ -8746,6 +8788,8 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 			_patrol_mgr.call("reset_for_new_game")
 		if _maritime_sar_mgr != null and is_instance_valid(_maritime_sar_mgr) and _maritime_sar_mgr.has_method("reset_for_new_game"):
 			_maritime_sar_mgr.call("reset_for_new_game")
+		if _hospital_ambulance != null and is_instance_valid(_hospital_ambulance) and _hospital_ambulance.has_method("reset_for_new_game"):
+			_hospital_ambulance.call("reset_for_new_game")
 		if _airfield_uav != null and is_instance_valid(_airfield_uav):
 			_airfield_uav.sync_uav01_state_immediate()
 		if _airfield_expansion != null and is_instance_valid(_airfield_expansion):

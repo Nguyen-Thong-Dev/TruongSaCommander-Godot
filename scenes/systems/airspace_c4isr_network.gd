@@ -75,6 +75,7 @@ var _airfield_uav_ref: Node = null
 var _ec225_ref: Node = null
 var _dk1_heli_ref: Node = null
 var _csb8002_ref: Node = null
+var _csb8005_ref: Node = null
 var _ssn189_ref: Node = null
 var _surface_fleet_ref: Node = null
 var _missile_sim_ref: MissileDefenseSimulator = null
@@ -167,6 +168,7 @@ func _exit_tree() -> void:
 	_ec225_ref = null
 	_dk1_heli_ref = null
 	_csb8002_ref = null
+	_csb8005_ref = null
 	_ssn189_ref = null
 	_surface_fleet_ref = null
 	_missile_sim_ref = null
@@ -303,8 +305,7 @@ func _init_preallocated_pools() -> void:
 		["csb8002", "CSB 8002", "CSB 8002", "SEA", Vector3(236.5, 0.0, 58.0)],
 		["kilo636", "Kilo 636 HQ-182", "HQ-182", "SUB", Vector3(68.0, 0.0, 16.5)],
 		["hq571", "HQ-571", "HQ-571", "SEA", Vector3(-66.0, 0.0, 560.0)],
-		["hq377", "Molniya 377", "HQ-377", "SEA", Vector3(166.5, 0.0, 52.0)],
-		["hq378", "Molniya 378", "HQ-378", "SEA", Vector3(201.5, 0.0, 52.0)],
+		["csb8005", "CSB 8005 · OPV 1800", "CSB 8005", "SEA", Vector3(199.5, 0.0, 58.0)],
 		["hq375", "Molniya 375", "HQ-375", "SEA", Vector3(303.0, 0.0, 58.0)],
 		["hq179", "HQ-179 Đinh Tiên Hoàng", "HQ-179", "SEA", Vector3(433.0, 0.0, 65.0)],
 		["ka27pl", "Ka-27PL Săn Ngầm", "Ka-27PL", "AIR", Vector3(433.0, 5.44, 24.5)],
@@ -1023,10 +1024,10 @@ func _refresh_c4isr_snapshot(step_dt: float) -> void:
 	_snapshot["aewc_link_status"] = aewc_link
 	_snapshot["sensor_range_m"] = eff_rng
 	_snapshot["ground_radar_range_m"] = ground_rng
-	var su1_air := bool(_friendly_units[14]["active"]) if _friendly_units.size() > 14 else false
-	var su2_air := bool(_friendly_units[15]["active"]) if _friendly_units.size() > 15 else false
-	var su1_pos_v: Vector3 = _friendly_units[14]["pos"] as Vector3 if _friendly_units.size() > 14 else SU30_1_BAY_POS
-	var su2_pos_v: Vector3 = _friendly_units[15]["pos"] as Vector3 if _friendly_units.size() > 15 else SU30_2_BAY_POS
+	var su1_air := bool(_friendly_units[13]["active"]) if _friendly_units.size() > 13 else false
+	var su2_air := bool(_friendly_units[14]["active"]) if _friendly_units.size() > 14 else false
+	var su1_pos_v: Vector3 = _friendly_units[13]["pos"] as Vector3 if _friendly_units.size() > 13 else SU30_1_BAY_POS
+	var su2_pos_v: Vector3 = _friendly_units[14]["pos"] as Vector3 if _friendly_units.size() > 14 else SU30_2_BAY_POS
 
 	_snapshot["poliment_aesa_active"] = poliment_active
 	_snapshot["poliment_aesa_pos"] = Vector3(hq179_xz.x, 0.0, hq179_xz.y)
@@ -2806,15 +2807,13 @@ func _poll_friendly_units_in_place() -> void:
 		var s2 := _game_state.get("sub_pos") as Vector2
 		_friendly_units[7]["pos"] = Vector3(s2.x, 0.0, s2.y)
 		_friendly_units[7]["active"] = true
-	# 8..11: HQ-571, Molniya 377/378/375 (zero-alloc direct getter!)
+	# 8 & 10: HQ-571 & Molniya 375 (Floating Drydock 01, zero-alloc direct getter!)
 	if _surface_fleet_ref != null and is_instance_valid(_surface_fleet_ref):
 		if _surface_fleet_ref.has_method("get_hq561_pos_xz"):
 			var p571 := _surface_fleet_ref.call("get_hq561_pos_xz") as Vector2
 			_friendly_units[8]["pos"] = Vector3(p571.x, 0.0, p571.y)
 			_friendly_units[8]["active"] = true
-			_friendly_units[9]["active"] = true
 			_friendly_units[10]["active"] = true
-			_friendly_units[11]["active"] = true
 		elif _surface_fleet_ref.has_method("get_fleet_world_positions"):
 			var fp_v: Variant = _surface_fleet_ref.call("get_fleet_world_positions")
 			if fp_v is Dictionary:
@@ -2823,29 +2822,40 @@ func _poll_friendly_units_in_place() -> void:
 					var p571_fb := fp["hq561"] as Vector2
 					_friendly_units[8]["pos"] = Vector3(p571_fb.x, 0.0, p571_fb.y)
 					_friendly_units[8]["active"] = true
-				if fp.has("hq377") and fp["hq377"] is Vector2:
-					var p377 := fp["hq377"] as Vector2
-					_friendly_units[9]["pos"] = Vector3(p377.x, 0.0, p377.y)
-					_friendly_units[9]["active"] = true
-				if fp.has("hq378") and fp["hq378"] is Vector2:
-					var p378 := fp["hq378"] as Vector2
-					_friendly_units[10]["pos"] = Vector3(p378.x, 0.0, p378.y)
-					_friendly_units[10]["active"] = true
 				if fp.has("hq375") and fp["hq375"] is Vector2:
 					var p375 := fp["hq375"] as Vector2
-					_friendly_units[11]["pos"] = Vector3(p375.x, 0.0, p375.y)
-					_friendly_units[11]["active"] = true
-	# 12: HQ-179 Đinh Tiên Hoàng (Project 22350 Guided-Missile Frigate + 5P-20K Poliment AESA!)
-	if _friendly_units.size() > 12:
+					_friendly_units[10]["pos"] = Vector3(p375.x, 0.0, p375.y)
+					_friendly_units[10]["active"] = true
+	# 9: CSB 8005 Damen OPV 1800 (live world node tracked via group "csb8005_vessel")
+	if (_csb8005_ref == null or not is_instance_valid(_csb8005_ref)) and is_inside_tree():
+		var c5_tree := get_tree()
+		if c5_tree != null:
+			_csb8005_ref = c5_tree.get_first_node_in_group("csb8005_vessel")
+	if _csb8005_ref != null and is_instance_valid(_csb8005_ref) and _csb8005_ref is Node3D:
+		var c5_node := _csb8005_ref as Node3D
+		var c5p := c5_node.global_position
+		var c5fwd := -c5_node.global_transform.basis.z
+		var c5_hdg := fposmod(rad_to_deg(atan2(c5fwd.x, -c5fwd.z)), 360.0)
+		var c5_spd_mps := absf(float(_csb8005_ref.get("_speed_mps")))
+		var c5_kmh := c5_spd_mps * GameState.MPS_TO_KMH
+		_friendly_units[9]["pos"] = Vector3(c5p.x, 0.0, c5p.z)
+		_friendly_units[9]["heading_deg"] = c5_hdg
+		_friendly_units[9]["alt_m"] = 0.0
+		_friendly_units[9]["speed_kmh"] = c5_kmh
+		_friendly_units[9]["knots"] = c5_kmh / KNOTS_TO_KMH
+		_friendly_units[9]["active"] = true
+		_friendly_units[9]["status"] = str(_csb8005_ref.call("get_vessel_state_label")) if _csb8005_ref.has_method("get_vessel_state_label") else "OPV 1800"
+	# 11: HQ-179 Đinh Tiên Hoàng (Project 22350 Guided-Missile Frigate + 5P-20K Poliment AESA!)
+	if _friendly_units.size() > 11:
 		if _hq179_ref != null and is_instance_valid(_hq179_ref) and _hq179_ref is Node3D:
 			var h_node := _hq179_ref as Node3D
 			var hp := h_node.global_position
 			var hfwd := -h_node.global_transform.basis.z
 			var h_hdg := fposmod(rad_to_deg(atan2(hfwd.x, -hfwd.z)), 360.0)
-			_friendly_units[12]["pos"] = Vector3(hp.x, 0.0, hp.z)
-			_friendly_units[12]["heading_deg"] = h_hdg
-			_friendly_units[12]["alt_m"] = 0.0
-			_friendly_units[12]["active"] = true
+			_friendly_units[11]["pos"] = Vector3(hp.x, 0.0, hp.z)
+			_friendly_units[11]["heading_deg"] = h_hdg
+			_friendly_units[11]["alt_m"] = 0.0
+			_friendly_units[11]["active"] = true
 			var h_kts := 0.0
 			var h_kmh := 0.0
 			var h_st := "Poliment AESA 3.6km"
@@ -2868,16 +2878,16 @@ func _poll_friendly_units_in_place() -> void:
 					var ap_m := str(ht.get("autopilot_mode", ""))
 					if not ap_m.is_empty() and ap_m != "manual" and ap_m != "none":
 						h_st = "Poliment AESA · " + ap_m
-			_friendly_units[12]["knots"] = h_kts
-			_friendly_units[12]["speed_kmh"] = h_kmh
-			_friendly_units[12]["status"] = h_st
+			_friendly_units[11]["knots"] = h_kts
+			_friendly_units[11]["speed_kmh"] = h_kmh
+			_friendly_units[11]["status"] = h_st
 		else:
-			_friendly_units[12]["active"] = false
-			_friendly_units[12]["knots"] = 0.0
-			_friendly_units[12]["speed_kmh"] = 0.0
-			_friendly_units[12]["status"] = "Chưa biên chế"
-	# 13: Ka-27PL Săn Ngầm (HQ-179 Shipborne ASW Helicopter)
-	if _friendly_units.size() > 13:
+			_friendly_units[11]["active"] = false
+			_friendly_units[11]["knots"] = 0.0
+			_friendly_units[11]["speed_kmh"] = 0.0
+			_friendly_units[11]["status"] = "Chưa biên chế"
+	# 12: Ka-27PL Săn Ngầm (HQ-179 Shipborne ASW Helicopter)
+	if _friendly_units.size() > 12:
 		if _ka27pl_ref != null and is_instance_valid(_ka27pl_ref) and _ka27pl_ref is Node3D:
 			var k_node := _ka27pl_ref as Node3D
 			var kp := k_node.global_position
@@ -2909,35 +2919,35 @@ func _poll_friendly_units_in_place() -> void:
 			var k_status := str(_ka27pl_ref.call("get_status_label")) if _ka27pl_ref.has_method("get_status_label") else ("Đậu Sân Đáp H" if k_state == "deck_spotted_ready" else ("Trong hầm chứa" if not k_air else k_state))
 			var k_vel_v: Variant = _ka27pl_ref.get("_vel")
 			var k_kmh := ((k_vel_v as Vector3).length() * GameState.MPS_TO_KMH) if (k_air and k_vel_v is Vector3) else 0.0
-			_friendly_units[13]["pos"] = kp
-			_friendly_units[13]["heading_deg"] = k_hdg
-			_friendly_units[13]["alt_m"] = maxf(kp.y, 0.0) if k_air else 0.0
-			_friendly_units[13]["speed_kmh"] = k_kmh
-			_friendly_units[13]["knots"] = k_kmh / KNOTS_TO_KMH
-			_friendly_units[13]["active"] = k_air
-			_friendly_units[13]["status"] = k_status
-			_friendly_units[13]["sortie_state"] = k_state
+			_friendly_units[12]["pos"] = kp
+			_friendly_units[12]["heading_deg"] = k_hdg
+			_friendly_units[12]["alt_m"] = maxf(kp.y, 0.0) if k_air else 0.0
+			_friendly_units[12]["speed_kmh"] = k_kmh
+			_friendly_units[12]["knots"] = k_kmh / KNOTS_TO_KMH
+			_friendly_units[12]["active"] = k_air
+			_friendly_units[12]["status"] = k_status
+			_friendly_units[12]["sortie_state"] = k_state
 		elif _hq179_ref != null and is_instance_valid(_hq179_ref) and _hq179_ref is Node3D:
 			var hp2 := (_hq179_ref as Node3D).global_position
-			_friendly_units[13]["pos"] = Vector3(hp2.x, 5.44, hp2.z)
-			_friendly_units[13]["alt_m"] = 0.0
-			_friendly_units[13]["speed_kmh"] = 0.0
-			_friendly_units[13]["knots"] = 0.0
-			_friendly_units[13]["active"] = false
-			_friendly_units[13]["status"] = "Trong hầm chứa"
-			_friendly_units[13]["sortie_state"] = "hangar_stowed"
+			_friendly_units[12]["pos"] = Vector3(hp2.x, 5.44, hp2.z)
+			_friendly_units[12]["alt_m"] = 0.0
+			_friendly_units[12]["speed_kmh"] = 0.0
+			_friendly_units[12]["knots"] = 0.0
+			_friendly_units[12]["active"] = false
+			_friendly_units[12]["status"] = "Trong hầm chứa"
+			_friendly_units[12]["sortie_state"] = "hangar_stowed"
 		else:
-			_friendly_units[13]["active"] = false
-			_friendly_units[13]["alt_m"] = 0.0
-			_friendly_units[13]["speed_kmh"] = 0.0
-			_friendly_units[13]["knots"] = 0.0
-			_friendly_units[13]["status"] = "Trong hầm chứa"
-			_friendly_units[13]["sortie_state"] = "hangar_stowed"
-	# 14 & 15: Su-30MK2 8581 & 8582 QRA Fighter Pair (Bars N011M 4,000m mobile airborne radar!)
+			_friendly_units[12]["active"] = false
+			_friendly_units[12]["alt_m"] = 0.0
+			_friendly_units[12]["speed_kmh"] = 0.0
+			_friendly_units[12]["knots"] = 0.0
+			_friendly_units[12]["status"] = "Trong hầm chứa"
+			_friendly_units[12]["sortie_state"] = "hangar_stowed"
+	# 13 & 14: Su-30MK2 8581 & 8582 QRA Fighter Pair (Bars N011M 4,000m mobile airborne radar!)
+	if _friendly_units.size() > 13:
+		_update_su30_unit_slot(_friendly_units[13], _get_su30_jet(0), SU30_1_BAY_POS, SU30_1_DEFAULT_HDG, "Trực QRA Sân Đỗ F1")
 	if _friendly_units.size() > 14:
-		_update_su30_unit_slot(_friendly_units[14], _get_su30_jet(0), SU30_1_BAY_POS, SU30_1_DEFAULT_HDG, "Trực QRA Sân Đỗ F1")
-	if _friendly_units.size() > 15:
-		_update_su30_unit_slot(_friendly_units[15], _get_su30_jet(1), SU30_2_BAY_POS, SU30_2_DEFAULT_HDG, "Trực QRA Sân Đỗ F2")
+		_update_su30_unit_slot(_friendly_units[14], _get_su30_jet(1), SU30_2_BAY_POS, SU30_2_DEFAULT_HDG, "Trực QRA Sân Đỗ F2")
 
 
 func _update_su30_unit_slot(unit_slot: Dictionary, jet: Node, bay_pos: Vector3, default_hdg: float, default_status: String) -> void:

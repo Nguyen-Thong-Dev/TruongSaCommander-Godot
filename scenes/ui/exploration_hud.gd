@@ -1,7 +1,7 @@
 extends CanvasLayer
 class_name ExplorationHUD
 
-## Wave 5 Minimalist GTA-Style Exploration HUD (`ExplorationHUD.tscn`):
+## v11.0.0 Minimalist GTA-Style Exploration HUD (`ExplorationHUD.tscn`):
 ## - >90% clean unobstructed 3D viewport on iPhone Landscape Safe-Area (min 44x44pt touch buttons!)
 ## - Top-Left: Single sleek pill (Time + Vector Weather Icon + Location + Stamina/Prestige/Morale)
 ## - Top-Right: 4 compact vector icon buttons (Tablet, Photo, View, Settings) + Rotating Circular Minimap (tap -> Map!)
@@ -3890,6 +3890,8 @@ func _get_short_location_vi() -> String:
 		return "Khu Văn Hóa · Bóng Chuyền"
 	if p.z > -142.0 and p.x <= -140.0:
 		return "Âu Tàu Ngư Dân"
+	if p.x >= -138.0 and p.x <= -114.0 and p.z >= -175.0 and p.z <= -154.0:
+		return "Bệnh Viện Quân Dân Y"
 	if (p.x < -65.0 and p.z <= -142.0) or (p.x > -140.0 and p.x <= -94.0 and p.z > -142.0 and p.z <= -118.0):
 		return "Thị Trấn Trường Sa"
 	if p.x >= 55.0 and p.x <= 100.0 and p.z >= -278.0 and p.z <= -235.0:

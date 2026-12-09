@@ -210,8 +210,8 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	},
 	{
 		"id": "medical_clinic",
-		"name": "Trạm Y Tế Quân Dân Y",
-		"prompt": "[E] Vào Trạm Y Tế Quân Dân Y",
+		"name": "Bệnh Viện Quân Dân Y",
+		"prompt": "[E] Vào Bệnh Viện Quân Dân Y",
 		"door_pos": Vector3(-132.0, 2.48, -168.0),
 		"return_pos": Vector3(-134.8, 2.62, -168.0),
 		"return_yaw": PI * 0.5,

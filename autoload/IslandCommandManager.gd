@@ -120,12 +120,12 @@ const LOGISTICS_MISSIONS: Array[Dictionary] = [
 	},
 	{
 		"id": "haul_wh_to_clinic",
-		"title": "Cấp Phát Thuốc Men & Vật Tư Y Tế: Kho Hậu Cần -> Trạm Y Tế",
-		"short_title": "Kho Hậu Cần -> Bệnh Xá Quân Dân Y",
+		"title": "Cấp Phát Thuốc Men & Vật Tư Y Tế: Kho Hậu Cần -> Bệnh Viện Quân Dân Y",
+		"short_title": "Kho Hậu Cần -> Bệnh Viện Quân Dân Y",
 		"cargo_label": "Thuốc men & Vật tư y tế quân dân",
 		"pickup_name": "Kho Hậu Cần Trường Sa",
 		"pickup_pos": Vector3(44.8, 2.52, -124.0),
-		"dropoff_name": "Sân Cấp Cứu Trạm Y Tế Quân Dân Y",
+		"dropoff_name": "Sân Cấp Cứu Bệnh Viện Quân Dân Y",
 		"dropoff_pos": Vector3(-124.0, 2.52, -158.8),
 		"radius": 12.0,
 		"stock_key": "med_supplies",
@@ -306,7 +306,7 @@ const ROUTINE_DOSSIER_TEMPLATES: Array[Dictionary] = [
 		"icon": "clinic",
 		"badge": "THƯỜNG KỲ · QUÂN DÂN Y",
 		"title": "Kế Hoạch Khám Bệnh & Phát Thuốc Lưu Động Thị Trấn",
-		"sender": "Bác sĩ Phước · Trạm Y Tế Quân Dân Y",
+		"sender": "Bác sĩ Phước · Bệnh Viện Quân Dân Y",
 		"summary": "Đề nghị phê duyệt tổ quân y lưu động khám sức khỏe định kỳ cho bà con 11 hộ dân Thị trấn, ngư dân Âu Tàu và học sinh Trường Tiểu - Trung Học.",
 		"approve_label": "Duyệt Khám Lưu Động",
 		"defer_label": "Để Sau",
@@ -471,9 +471,9 @@ var civic_tasks: Array[Dictionary] = [
 	{
 		"id": "visit_school_clinic",
 		"icon": "school",
-		"title": "Thăm Trường Tiểu - Trung Học & Trạm Y Tế Quân Dân Y",
+		"title": "Thăm Trường Tiểu - Trung Học & Bệnh Viện Quân Dân Y",
 		"giver": "Cô giáo Nguyễn Minh Thư & Bác sĩ Phước",
-		"desc": "Ghé thăm lớp học các em nhỏ Trường Tiểu - Trung Học Trường Sa (-142, -230) và kiểm tra thuốc men tại Trạm Y tế.",
+		"desc": "Ghé thăm lớp học các em nhỏ Trường Tiểu - Trung Học Trường Sa (-142, -230) và kiểm tra thuốc men tại Bệnh Viện Quân Dân Y.",
 		"pos": Vector3(-142.0, 2.65, -230.0),
 		"reward": "+4 Uy tín · +6 QĐ",
 		"status": "active",
@@ -920,6 +920,7 @@ func register_hq179_vessel(hq179_node: Node, hq179_boat: Node = null) -> void:
 	_hq179 = hq179_node
 	_hq179_boat = hq179_boat
 	invalidate_fleet_snapshot()
+	fleet_status_changed.emit()
 
 
 func register_csb8005_vessel(csb8005_node: Node, csb8005_rhib: Node = null) -> void:
@@ -2057,8 +2058,6 @@ func get_fleet_snapshot() -> Dictionary:
 	_fleet_snapshot["cq01_speed_kmh"] = cq01_speed_kmh
 	_fleet_snapshot["express_pos"] = express_pos
 	_fleet_snapshot["express_status"] = express_status
-	_fleet_snapshot["hq377_pos"] = fleet_pos.get("hq377", Vector2(166.5, 52.0))
-	_fleet_snapshot["hq378_pos"] = fleet_pos.get("hq378", Vector2(201.5, 52.0))
 	_fleet_snapshot["hq375_pos"] = fleet_pos.get("hq375", Vector2(303.0, 58.0))
 	_fleet_snapshot["hq561_status"] = _surface_fleet.get_hq561_status() if _surface_fleet != null else "Đang hải trình"
 	_fleet_snapshot["hq561_pos"] = fleet_pos.get("hq561", Vector2(-66.0, 760.0))
@@ -2694,7 +2693,7 @@ func get_pending_approvals() -> Array[Dictionary]:
 					"icon": "sos",
 					"badge": "KHẨN CẤP · MEDEVAC",
 					"title": "Duyệt Bay Cấp Cứu Đường Không C-295M",
-					"sender": "Trạm Y Tế Quân Dân Y & Nhà Ga Hàng Không",
+					"sender": "Bệnh Viện Quân Dân Y & Nhà Ga Hàng Không",
 					"summary": "Bệnh nhân: %s. Đề nghị Thủ Trưởng Quốc Thông ký lệnh chuyển tuyến khẩn lên phi cơ C-295M 8901 bay về đất liền!" % patient,
 					"approve_label": "Duyệt Bay MEDEVAC",
 					"defer_label": "Tạm Hoãn",

@@ -1,7 +1,7 @@
 extends CanvasLayer
 class_name CommanderTablet
 
-## v10.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Unified Tactical Apps):
+## v11.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Unified Tactical Apps):
 ## - Tab 0 (`TAB_MAP`): Bản Đồ (100% Metric ECDIS + 3-Tab Right Drawer: Lớp (7) | Tuyến | Hoạt Động)
 ## - Tab 1 (`TAB_NAVY`): Hải Quân (2 Sub-Modes: Biên Đội & Tàu [0 duplicate buttons] | Tập Trận)
 ## - Tab 2 (`TAB_AIR`): Không Quân (2 Sub-Modes: Phi Đội & Bay [Su-30MK2, Fixed-Wing, Helis & Flycam] | Điều Phối ATC)
@@ -99,7 +99,7 @@ const PERSONNEL_UNIT_FILTER_DEFS: Array[Dictionary] = [
 const KAMAZ_ISLAND_ROUTES: Array[Dictionary] = [
 	{"id": "haul_port_to_wh", "label": "Cảng Đất Liền -> Kho", "icon": "port", "tint": Color(0.42, 0.94, 1.0)},
 	{"id": "haul_dock_to_b147", "label": "Quân Cảng -> HQĐB 147", "icon": "anchor", "tint": Color(0.54, 0.96, 0.68)},
-	{"id": "haul_wh_to_clinic", "label": "Kho -> Bệnh Xá", "icon": "clinic", "tint": Color(0.52, 1.0, 0.80)},
+	{"id": "haul_wh_to_clinic", "label": "Kho -> Bệnh Viện", "icon": "clinic", "tint": Color(0.52, 1.0, 0.80)},
 	{"id": "haul_wh_to_school", "label": "Kho -> Trường Học", "icon": "school", "tint": Color(0.84, 0.80, 1.0)},
 	{"id": "haul_wh_to_cultural", "label": "Kho -> Nhà Văn Hóa", "icon": "book", "tint": Color(0.96, 0.78, 0.98)},
 	{"id": "haul_airlift_to_wh", "label": "Sân Đỗ C-295M -> Kho", "icon": "plane", "tint": Color(0.46, 0.92, 1.0)},
@@ -235,7 +235,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "s400_site_ne", "icon": "radar", "name": "Trận Địa S-400 Đông Bắc", "pos": Vector3(198.0, 2.65, -278.0), "yaw": 0.0, "col": Color(0.32, 0.88, 1.0), "tp": true},
 	{"id": "aewc_bunker", "icon": "radar", "name": "Hầm Chỉ Huy Cảnh Báo Sớm AEW&C", "pos": Vector3(-20.0, 2.65, -361.0), "yaw": 0.0, "col": Color(0.24, 0.94, 0.88), "tp": true},
 	{"id": "town", "icon": "school", "name": "Trường Tiểu - Trung Học Trường Sa", "pos": Vector3(-142.0, 2.65, -224.5), "yaw": 0.0, "col": Color(0.86, 0.78, 0.98), "tp": true},
-	{"id": "clinic", "icon": "clinic", "name": "Trạm Y Tế Quân Dân Y", "pos": Vector3(-134.8, 2.62, -168.0), "yaw": -PI * 0.5, "col": Color(0.46, 0.96, 0.78), "tp": true},
+	{"id": "clinic", "icon": "clinic", "name": "Bệnh Viện Quân Dân Y", "pos": Vector3(-134.8, 2.62, -168.0), "yaw": -PI * 0.5, "col": Color(0.46, 0.96, 0.78), "tp": true},
 	{"id": "library_hall", "icon": "book", "name": "Nhà Văn Hóa & Thư Viện Trường Sa", "pos": Vector3(-219.0, 2.65, -212.6), "yaw": 0.0, "col": Color(0.92, 0.74, 0.98), "tp": true},
 	{"id": "veg_garden", "icon": "leaf", "name": "Vườn Tăng Gia", "pos": Vector3(-187.0, 2.46, -234.0), "tp_pos": Vector3(-187.0, 2.58, -228.5), "yaw": 0.0, "col": Color(0.42, 0.94, 0.46), "tp": true},
 	{"id": "volleyball", "icon": "volleyball", "name": "Sân Bóng Chuyền 3v3 Ven Biển", "pos": Vector3(-240.0, 2.62, -203.0), "yaw": 0.0, "col": Color(0.98, 0.78, 0.28), "tp": true},
@@ -1260,20 +1260,6 @@ class ArchipelagoMapCanvas extends Control:
 				out["short_name"] = "PSV-09"; out["pos"] = Vector3(p2.x, 0.0, p2.y); out["speed_kmh"] = kmh
 				out["heading"] = int(_estimate_heading("psv09", p2, 180.0)); out["depth"] = 0.0
 				out["status"] = psv_st; out["mode"] = "psv"; out["icon"] = "fuel"; out["col"] = Color(1.0, 0.66, 0.24); out["scale_px"] = 7.8
-				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
-				return true
-			"hq377":
-				var p := _to_xz(snap.get("hq377_pos"), Vector2(166.5, 52.0))
-				out["kind"] = "vessel"; out["id"] = "hq377"; out["name"] = "Tàu Tên Lửa Molniya HQ-377"; out["short_name"] = "HQ-377"
-				out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
-				out["status"] = "Trực chiến Cầu Cảng 2"; out["mode"] = "standby"; out["icon"] = "ship"; out["col"] = Color(0.45, 1.0, 0.65); out["scale_px"] = 6.8
-				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
-				return true
-			"hq378":
-				var p := _to_xz(snap.get("hq378_pos"), Vector2(201.5, 52.0))
-				out["kind"] = "vessel"; out["id"] = "hq378"; out["name"] = "Tàu Tên Lửa Molniya HQ-378"; out["short_name"] = "HQ-378"
-				out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = 0.0; out["heading"] = 180; out["depth"] = 0.0
-				out["status"] = "Trực chiến Cầu Cảng 3"; out["mode"] = "standby"; out["icon"] = "ship"; out["col"] = Color(0.45, 1.0, 0.65); out["scale_px"] = 6.8
 				out["can_rth"] = false; out["can_patrol"] = false; out["can_board"] = false; out["can_follow"] = true; out["tp"] = false
 				return true
 			"hq375":
@@ -3943,9 +3929,13 @@ func _build_tablet_ui() -> void:
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.clip_text = true
 		tb.pressed.connect(func() -> void:
-			if ti == TAB_MISSIONS and _approval_urgent_count > 0:
-				_missions_mode = "approvals"
-				_sync_missions_mode_visuals()
+			if ti == TAB_MISSIONS:
+				if _is_maritime_sar_waiting_dispatch():
+					_missions_mode = "events"
+					_sync_missions_mode_visuals()
+				elif _approval_urgent_count > 0:
+					_missions_mode = "approvals"
+					_sync_missions_mode_visuals()
 			select_tab(ti)
 		)
 		_top_bar.add_child(tb)
@@ -7914,9 +7904,10 @@ func _refresh_navy_fleet_tab() -> void:
 	var s := IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
 	_refresh_fleet_command_card(s)
 	if _lbl_fleet_status != null:
-		_lbl_fleet_status.text = "HQ-179: %s  |  CSB 8002: %s\nKilo 636 HQ-182: %s  |  HQ-571: %s" % [
+		_lbl_fleet_status.text = "HQ-179: %s  |  CSB 8002: %s  |  CSB 8005: %s\nKilo 636 HQ-182: %s  |  HQ-571: %s" % [
 			str(s.get("hq179_state", "Neo Cầu Cảng HQ-179")),
 			str(s.get("csb8002_state", "Neo Cầu Cảng 3")),
+			str(s.get("csb8005_state", "Neo Cầu Cảng 3 Tây")),
 			str(s.get("ssn189_status", "Neo Cầu Cảng 1")),
 			str(s.get("hq561_status", "Đang hải trình")),
 		]
@@ -9826,6 +9817,8 @@ func _sync_missions_mode_visuals() -> void:
 		_btn_missions_mode_approvals.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if (is_app or _approval_pending_count > 0) else Color(0.86, 0.94, 1.0))
 	if _btn_missions_mode_events != null:
 		var sar_urg_e := _is_maritime_sar_waiting_dispatch()
+		var sar_act_e := _is_maritime_sar_active()
+		_btn_missions_mode_events.text = "Sự Kiện (1)" if sar_act_e else "Sự Kiện"
 		var st_e := _style_btn_compact_danger if (sar_urg_e and is_evt) else (_style_btn_compact_emerald if is_evt else (_style_tab_compact_urgent if sar_urg_e else _style_btn_compact))
 		_btn_missions_mode_events.add_theme_stylebox_override("normal", st_e)
 		_btn_missions_mode_events.add_theme_stylebox_override("hover", st_e)
@@ -10029,11 +10022,17 @@ func _refresh_events_subpanel() -> void:
 			b_to_app.pressed.connect(func() -> void: set_missions_mode("approvals"))
 			ubtns.add_child(b_to_app)
 
-	if urgent_count_shown == 0:
+	var sar_active_now := _is_maritime_sar_active()
+	if urgent_count_shown == 0 and not sar_active_now:
 		var calm_card := PanelContainer.new()
 		calm_card.add_theme_stylebox_override("panel", _style_card)
 		_events_list_vb.add_child(calm_card)
 		calm_card.add_child(_wrap_icon_label(UIIcons.make_icon_label("check", "Hiện không có tình huống khẩn cấp nào trên đảo. Vùng trời và vùng biển Trường Sa đang yên bình!", 12, Color(0.56, 0.98, 0.76), Color(0.46, 0.98, 0.72), 16)))
+	elif urgent_count_shown == 0 and sar_active_now:
+		var sar_note := PanelContainer.new()
+		sar_note.add_theme_stylebox_override("panel", _style_card)
+		_events_list_vb.add_child(sar_note)
+		sar_note.add_child(_wrap_icon_label(UIIcons.make_icon_label("sos", "Các khu vực trên đảo ổn định — toàn đảo đang tập trung xử lý ca Cứu Hộ Biển SOS khẩn cấp ở trên!", 12, Color(1.0, 0.88, 0.56), Color(1.0, 0.54, 0.28), 16)))
 
 	# Section 2: Expanded Civic Petitions (6 IslandCommandManager.civic_tasks)
 	var pet_hdr := _wrap_icon_label(UIIcons.make_icon_label("clipboard", "THỈNH NGUYỆN MỞ RỘNG (Tự do chọn Ghim GPS hoặc Bỏ qua)", 13, Color(0.76, 0.92, 0.98), Color(0.76, 0.92, 0.98), 16))
@@ -10097,6 +10096,13 @@ func _refresh_events_subpanel() -> void:
 	_apply_scroll_pass_filters(_events_list_vb)
 	if _events_sc != null:
 		TouchScrollGuard.refresh_children(_events_sc)
+
+
+func _is_maritime_sar_active() -> bool:
+	var sar_mgr := _get_sar_manager()
+	if sar_mgr != null and sar_mgr.has_method("is_mission_active"):
+		return bool(sar_mgr.call("is_mission_active"))
+	return false
 
 
 func _is_maritime_sar_waiting_dispatch() -> bool:
@@ -10515,7 +10521,7 @@ func _resolve_dossier_gps_target(d: Dictionary) -> Dictionary:
 		"b147_drill_recon", "defense":
 			return {"has_pos": true, "pos": Vector3(196.0, 2.65, -214.0), "label": "Căn Cứ Lữ Đoàn HQĐB 147", "icon": "radar"}
 		"clinic_outreach", "clinic":
-			return {"has_pos": true, "pos": Vector3(-134.8, 2.62, -168.0), "label": "Trạm Y Tế Quân Dân Y", "icon": "clinic"}
+			return {"has_pos": true, "pos": Vector3(-134.8, 2.62, -168.0), "label": "Bệnh Viện Quân Dân Y", "icon": "clinic"}
 		"infra_maintenance", "infra":
 			return {"has_pos": true, "pos": Vector3(216.0, 2.65, -130.6), "label": "Hải Đăng Trường Sa 30m", "icon": "lighthouse"}
 		"oil_hq", "oil_gas", "oil_fuel_subsidy_transfer":
@@ -10529,16 +10535,18 @@ func _resolve_dossier_gps_target(d: Dictionary) -> Dictionary:
 
 
 func _update_approval_tab_badge() -> void:
+	var sar_wait := _is_maritime_sar_waiting_dispatch()
+	var total_tab_badge := _approval_pending_count + (1 if sar_wait else 0)
 	if _tab_buttons.size() > TAB_MISSIONS:
 		var tb := _tab_buttons[TAB_MISSIONS]
 		if tb != null:
-			if _approval_pending_count > 0:
-				tb.text = ("N.Vụ (%d)" if _is_ultra_compact else "Nhiệm Vụ (%d)") % _approval_pending_count
+			if total_tab_badge > 0:
+				tb.text = ("N.Vụ (%d)" if _is_ultra_compact else "Nhiệm Vụ (%d)") % total_tab_badge
 			else:
 				tb.text = "Nhiệm Vụ"
 			if not _hide_tab_icons:
 				var ico_sz := 12 if (_is_ultra_compact or _is_compact_tabs) else 17
-				if _approval_urgent_count > 0:
+				if _approval_urgent_count > 0 or sar_wait:
 					UIIcons.apply_button_icon(tb, "warning", ico_sz, Color(1.0, 0.44, 0.36))
 				else:
 					UIIcons.apply_button_icon(tb, "clipboard", ico_sz, Color(1.0, 0.76, 0.34))
@@ -10950,6 +10958,8 @@ func open_tablet(tab_idx: int = 0) -> void:
 	_map_redraw_accum = 0.0
 	_urgent_pulse_accum = 0.0
 	_sync_approval_counts_from_manager()
+	if tab_idx == TAB_MISSIONS and _is_maritime_sar_waiting_dispatch():
+		_missions_mode = "events"
 	select_tab(tab_idx)
 
 
@@ -10995,7 +11005,10 @@ func _update_tab_button_styles() -> void:
 
 
 func select_tab(idx: int) -> void:
+	var prev_tab := _active_tab
 	_active_tab = clampi(idx, 0, _tab_pages.size() - 1)
+	if _active_tab == TAB_MISSIONS and prev_tab != TAB_MISSIONS and _is_maritime_sar_waiting_dispatch():
+		_missions_mode = "events"
 	for i in range(_tab_pages.size()):
 		_tab_pages[i].visible = (i == _active_tab)
 	_update_tab_button_styles()
@@ -11458,7 +11471,7 @@ func _apply_safe_area() -> void:
 		_btn_missions_mode_approvals.custom_minimum_size = Vector2(0, mode_h)
 		_btn_missions_mode_approvals.add_theme_font_size_override("font_size", mode_fs)
 	if _btn_missions_mode_events != null:
-		_btn_missions_mode_events.text = "Sự Kiện"
+		_btn_missions_mode_events.text = "Sự Kiện (1)" if _is_maritime_sar_active() else "Sự Kiện"
 		_btn_missions_mode_events.custom_minimum_size = Vector2(0, mode_h)
 		_btn_missions_mode_events.add_theme_font_size_override("font_size", mode_fs)
 	if _patrol_kpi_grid != null:
