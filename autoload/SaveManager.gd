@@ -31,6 +31,8 @@ var _surface_fleet: Node3D = null
 var _helicopter: Node3D = null
 var _csb8002: Node = null
 var _csb_rhib_cano: Node = null
+var _csb8005: Node = null
+var _csb8005_rhib: Node = null
 var _hq179: Node = null
 var _hq179_boat: Node = null
 var _fishing_town: Node = null
@@ -54,6 +56,8 @@ func _exit_tree() -> void:
 	_helicopter = null
 	_csb8002 = null
 	_csb_rhib_cano = null
+	_csb8005 = null
+	_csb8005_rhib = null
 	_hq179 = null
 	_hq179_boat = null
 	_fishing_town = null
@@ -125,6 +129,11 @@ func _resolve_kamaz_node() -> Node3D:
 func register_hq179_refs(hq179: Node, hq179_boat: Node = null) -> void:
 	_hq179 = hq179
 	_hq179_boat = hq179_boat
+
+
+func register_csb8005_refs(csb8005: Node = null, csb8005_rhib: Node = null) -> void:
+	_csb8005 = csb8005
+	_csb8005_rhib = csb8005_rhib
 
 
 func register_wave6_fleet_refs(fleet_cmd_mgr: Node, exercise_director: Node) -> void:
@@ -306,6 +315,17 @@ func save_game(reason: String = "manual") -> bool:
 		active_vehicle_id = "csb8002"
 		p_pos = Vector3(224.8, 2.95, 56.2)
 		p_yaw = -PI * 0.5
+	elif is_instance_valid(_csb8005) and _csb8005.has_method("is_player_controlling") and bool(_csb8005.call("is_player_controlling")):
+		active_vehicle_id = "csb8005"
+		p_pos = Vector3(211.4, 2.95, 56.2)
+		p_yaw = PI * 0.5
+	elif is_instance_valid(_csb8005_rhib) and (
+		(_csb8005_rhib.has_method("is_player_controlling") and bool(_csb8005_rhib.call("is_player_controlling")))
+		or (_csb8005_rhib.has_method("is_chauffeur_mode") and bool(_csb8005_rhib.call("is_chauffeur_mode")))
+	):
+		var rhib5_pos: Vector3 = (_csb8005_rhib as Node3D).global_position if _csb8005_rhib is Node3D else Vector3(211.4, 2.95, 56.2)
+		p_pos = _resolve_safe_exterior_pos(rhib5_pos)
+		p_yaw = PI * 0.5
 	elif is_instance_valid(_csb_rhib_cano) and (
 		(_csb_rhib_cano.has_method("is_player_controlling") and bool(_csb_rhib_cano.call("is_player_controlling")))
 		or (_csb_rhib_cano.has_method("is_chauffeur_mode") and bool(_csb_rhib_cano.call("is_chauffeur_mode")))
@@ -454,6 +474,14 @@ func save_game(reason: String = "manual") -> bool:
 		var rhib_st: Variant = _csb_rhib_cano.call("get_save_state")
 		if rhib_st is Dictionary:
 			vessels_dict["csb_rhib"] = rhib_st
+	if is_instance_valid(_csb8005) and _csb8005.has_method("get_save_state"):
+		var csb5_st: Variant = _csb8005.call("get_save_state")
+		if csb5_st is Dictionary:
+			vessels_dict["csb8005"] = csb5_st
+	if is_instance_valid(_csb8005_rhib) and _csb8005_rhib.has_method("get_save_state"):
+		var rhib5_st: Variant = _csb8005_rhib.call("get_save_state")
+		if rhib5_st is Dictionary:
+			vessels_dict["csb8005_rhib"] = rhib5_st
 	if is_instance_valid(_hq179) and _hq179.has_method("export_save_dict"):
 		var hq179_st: Variant = _hq179.call("export_save_dict")
 		if hq179_st is Dictionary:
@@ -1080,6 +1108,28 @@ func load_game() -> bool:
 		if vv is Dictionary and (vv as Dictionary).get("csb_rhib") is Dictionary:
 			rhib_data = (vv as Dictionary)["csb_rhib"] as Dictionary
 		_csb_rhib_cano.call("restore_save_state", rhib_data)
+
+	if is_instance_valid(_csb8005) and _csb8005.has_method("restore_save_state"):
+		var csb5_data: Dictionary = {}
+		if vv is Dictionary and (vv as Dictionary).get("csb8005") is Dictionary:
+			csb5_data = (vv as Dictionary)["csb8005"] as Dictionary
+		elif d.get("csb8005") is Dictionary:
+			csb5_data = d["csb8005"] as Dictionary
+		if csb5_data.is_empty():
+			# 100% backward compatible with legacy saves lacking "csb8005": berth cleanly at Finger Pier 3 West!
+			csb5_data = {
+				"moored": true,
+				"autopilot": false,
+				"ap_mode": "",
+				"ap_label": "Neo Cầu Cảng 3 Tây",
+			}
+		_csb8005.call("restore_save_state", csb5_data)
+
+	if is_instance_valid(_csb8005_rhib) and _csb8005_rhib.has_method("restore_save_state"):
+		var rhib5_data: Dictionary = {}
+		if vv is Dictionary and (vv as Dictionary).get("csb8005_rhib") is Dictionary:
+			rhib5_data = (vv as Dictionary)["csb8005_rhib"] as Dictionary
+		_csb8005_rhib.call("restore_save_state", rhib5_data)
 
 	if is_instance_valid(_hq179):
 		if _hq179.has_method("exit_cic_live_cam"):

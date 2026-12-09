@@ -282,6 +282,12 @@ func _build_zone_a_piers_and_gates() -> void:
 	# Waiting movable boarding gangway platform neatly parked on Finger Pier 3 East apron for CSB 8002
 	WorldBuilderUtils.add_box(self, Vector3(222.8, py + 0.36, 46.0), Vector3(2.2, 0.72, 6.2), m_blue, true, false)
 	WorldBuilderUtils.add_box(self, Vector3(222.8, py + 1.15, 46.0), Vector3(2.3, 0.08, 6.3), m_white, false, false)
+	# Finger Pier 3 West (CSB 8005 Damen OPV 1800 v11.0.0 berth at x=199.5, z=58.0; symmetric with CSB 8002)
+	WorldBuilderUtils.add_cylinder(self, Vector3(212.2, py + 1.12, 58.0), 0.09, 0.09, 2.24, m_steel, false, false, 8)
+	_add_text_signboard(self, Vector3(212.2, py + 2.85, 58.0), Vector2(5.8, 1.08), "BẾN TÀU CSB 8005 · DAMEN OPV 1800", -PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 72, 0.0046, true, 0.12, 135.0)
+	# Waiting movable boarding gangway platform neatly parked on Finger Pier 3 West apron for CSB 8005
+	WorldBuilderUtils.add_box(self, Vector3(213.2, py + 0.36, 46.0), Vector3(2.2, 0.72, 6.2), m_blue, true, false)
+	WorldBuilderUtils.add_box(self, Vector3(213.2, py + 1.15, 46.0), Vector3(2.3, 0.08, 6.3), m_white, false, false)
 
 	# --------------------------------------------------------------------------
 	# Naval Port Security Control Gate at (14.0, 2.85, -14.0) (straddles South Causeway!)
@@ -2029,26 +2035,13 @@ func _build_outer_frigate_pier() -> void:
 
 
 # ==============================================================================
-# 3 MOLNIYA 1241.8 DISPLAY CORVETTES (375 DRYDOCK, 377 PIER 2, 378 PIER 3)
+# MOLNIYA 1241.8 DISPLAY CORVETTE (HQ-375 IN FLOATING DRYDOCK; 377/378 REMOVED V11)
 # ==============================================================================
 func _spawn_molniya_squadron() -> void:
-	var py := OceanPhysics.ISLAND_PIER_Y
 	_molniya_radars.clear()
 
-	# 1. Molniya 375 — Cradled on Keel Blocks inside Floating Drydock (303.0, 2.12, 58.0 -> keel at Y=1.32m, yaw=PI)
+	# Molniya 375 — Cradled on Keel Blocks inside Floating Drydock (303.0, 2.12, 58.0 -> keel at Y=1.32m, yaw=PI)
 	Molniya12418Builder.spawn_corvette(self, "375", Vector3(303.0, 2.12, 58.0), PI, true)
-
-	# 2. Molniya 377 — Moored rigidly at Finger Pier 2 East (166.5, 0.0, 52.0, yaw=PI) + 4 ropes + walkable gangway!
-	var res377 := Molniya12418Builder.spawn_corvette(self, "377", Vector3(166.5, 0.0, 52.0), PI, false)
-	if res377.get("radar") is Node3D:
-		_molniya_radars.append(res377["radar"] as Node3D)
-	Molniya12418Builder.add_berth_mooring_and_gangway(self, Vector3(166.5, 0.0, 52.0), 158.0, py, "HQ377")
-
-	# 3. Molniya 378 — Moored rigidly at Finger Pier 3 West (201.5, 0.0, 52.0, yaw=PI) + 4 ropes + walkable gangway!
-	var res378 := Molniya12418Builder.spawn_corvette(self, "378", Vector3(201.5, 0.0, 52.0), PI, false)
-	if res378.get("radar") is Node3D:
-		_molniya_radars.append(res378["radar"] as Node3D)
-	Molniya12418Builder.add_berth_mooring_and_gangway(self, Vector3(201.5, 0.0, 52.0), 210.0, py, "HQ378")
 
 
 # ==============================================================================

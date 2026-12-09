@@ -728,12 +728,17 @@ func _refresh_live_target_cache() -> void:
 		var lbl: String = ""
 		var rad: float = 12.0
 		var y_off: float = 2.0
-		if n_lo.contains("csb8002"):
+		if n_lo.contains("csb8005") or n_lo.contains("opv1800"):
+			lbl = "Tàu CSB 8005 · Damen OPV 1800"
+			rad = 34.0
+			y_off = 5.8
+		elif n_lo.contains("csb8002"):
 			lbl = "Tàu CSB 8002 · DN-2000"
 			rad = 32.0
 			y_off = 5.5
 		elif n_lo.contains("rhib"):
-			lbl = "Canô RHIB CSB 8002-01"
+			var r_cs: Variant = v.get("rhib_callsign")
+			lbl = "Canô RHIB %s" % (str(r_cs) if r_cs != null and not str(r_cs).is_empty() else "CSB 8002-01")
 			rad = 6.0
 			y_off = 1.0
 		elif n_lo.contains("cq"):
@@ -903,6 +908,8 @@ static func _classify_hit_node(node: Node) -> String:
 		var lo: String = cur.name.to_lower()
 		if lo.contains("hq179"):
 			return "Kỳ Hạm HQ-179 Đinh Tiên Hoàng"
+		if lo.contains("csb8005") or lo.contains("opv1800"):
+			return "Tàu CSB 8005 · Damen OPV 1800"
 		if lo.contains("csb8002"):
 			return "Tàu CSB 8002 · DN-2000"
 		if lo.contains("ssn189") or lo.contains("kilo"):

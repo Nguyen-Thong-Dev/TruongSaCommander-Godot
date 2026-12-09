@@ -73,6 +73,8 @@ var _nav_vb: VBoxContainer = null
 var _nav_hb: HBoxContainer = null
 var _heli_row1: HBoxContainer = null
 var _heli_row2: HBoxContainer = null
+var _has_ship_heli: bool = true
+var _pack_heli_1row_cached: bool = false
 
 # CIC Combat Station Reticle Overlay & Action Bar
 var _cic_reticle: _CICReticleOverlay = null
@@ -855,12 +857,17 @@ func update_telemetry(tel: Dictionary) -> void:
 	var wpos_v: Variant = tel.get("world_pos", Vector2(236.5, 58.0))
 	var wpos2: Vector2 = wpos_v as Vector2 if wpos_v is Vector2 else Vector2(236.5, 58.0)
 
+	var v_title := str(tel.get("vessel_title", "CSB 8002"))
+	var v_sub := str(tel.get("vessel_subtitle", "DN-2000"))
+	var has_heli := bool(tel.get("has_ship_heli", true))
+	_has_ship_heli = has_heli
+
 	if _lbl_speed != null:
 		var ap_tag := " · TỰ LÁI" if ap_active else ""
 		if _is_ultra_narrow:
-			_lbl_speed.text = "CSB · %.1f KM/H" % kmh
+			_lbl_speed.text = "%s · %.1f KM/H" % [v_title, kmh]
 		else:
-			_lbl_speed.text = "CSB 8002 · %.1f KM/H%s" % [kmh, ap_tag]
+			_lbl_speed.text = "%s · %.1f KM/H%s" % [v_title, kmh, ap_tag]
 	if _lbl_substatus != null:
 		if in_cic:
 			var cic_lbl := "CIC: Pháo 76mm" if cic_st == "gun_76mm" else ("CIC: Pháo 23mm" if cic_st == "gun_23mm" else "CIC: Vòi Rồng L/R")
@@ -868,9 +875,13 @@ func update_telemetry(tel: Dictionary) -> void:
 		elif in_eng:
 			_lbl_substatus.text = "Phòng Máy · %d RPM · %d%%" % [int(tel.get("engine_rpm", 520)), int(tel.get("engine_load_pct", 12))]
 		elif ap_active:
-			_lbl_substatus.text = "%s | SAR: %s" % [str(tel.get("mission_label", "Tuần tra")), heli_lbl]
+			_lbl_substatus.text = ("%s | SAR: %s" % [str(tel.get("mission_label", "Tuần tra")), heli_lbl]) if has_heli else ("%s · %s" % [v_sub, str(tel.get("mission_label", "Tuần tra"))])
 		else:
-			_lbl_substatus.text = "DN-2000 | SAR: %s" % heli_lbl
+			_lbl_substatus.text = ("%s | SAR: %s" % [v_sub, heli_lbl]) if has_heli else ("%s · %s" % [v_sub, heli_lbl])
+	if _heli_row1 != null:
+		_heli_row1.visible = has_heli
+	if _heli_row2 != null:
+		_heli_row2.visible = has_heli and not _pack_heli_1row_cached
 	_update_depth_ukc_labels(water_depth_m, ukc_m)
 
 	if _heading_tape != null:
@@ -1312,11 +1323,13 @@ func _apply_responsive_layout() -> void:
 		_btn_dock_port.custom_minimum_size = Vector2(nav_w, nav_h)
 		_btn_dock_port.add_theme_font_size_override("font_size", btn_fs)
 
+	_pack_heli_1row_cached = pack_heli_1row
 	if _btn_heli_recall != null and _heli_row1 != null and _heli_row2 != null:
 		var target_row := _heli_row1 if pack_heli_1row else _heli_row2
 		if _btn_heli_recall.get_parent() != target_row:
 			_btn_heli_recall.reparent(target_row, false)
-		_heli_row2.visible = not pack_heli_1row
+		_heli_row1.visible = _has_ship_heli
+		_heli_row2.visible = _has_ship_heli and not pack_heli_1row
 	var heli_h := 48.0 if _is_compact_h else 50.0
 	if _btn_heli_patrol != null:
 		_btn_heli_patrol.custom_minimum_size = Vector2(74.0 if pack_heli_1row else 108.0, heli_h)

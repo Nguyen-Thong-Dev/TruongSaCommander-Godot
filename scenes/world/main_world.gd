@@ -134,6 +134,8 @@ var _bino_saved_hud_vis: bool = false
 var _bino_saved_csb_hud_vis: bool = false
 var _bino_saved_hq179_hud_vis: bool = false
 var _csb_rhib_cano: CSBRhibCano = null
+var _csb8005: OPV1800Vessel = null
+var _csb8005_rhib: CSBRhibCano = null
 var _hq179: HQ179Vessel = null
 var _hq179_boat: HQ179Boat = null
 var _hq179_hud: HQ179HUD = null
@@ -624,6 +626,29 @@ func _exit_tree() -> void:
 	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
 		if _csb8002_hud.has_signal("binoculars_requested") and _csb8002_hud.is_connected("binoculars_requested", _toggle_binoculars):
 			_csb8002_hud.disconnect("binoculars_requested", _toggle_binoculars)
+	if _csb8005 != null and is_instance_valid(_csb8005):
+		_csb8005.set_hud(null)
+		if hud_valid and _csb8005.vessel_announcement.is_connected(_hud.show_toast):
+			_csb8005.vessel_announcement.disconnect(_hud.show_toast)
+		if _csb8005.disembark_requested.is_connected(_exit_active_vehicle):
+			_csb8005.disembark_requested.disconnect(_exit_active_vehicle)
+		if _csb8005.walk_mode_changed.is_connected(_on_csb8002_walk_mode_changed):
+			_csb8005.walk_mode_changed.disconnect(_on_csb8002_walk_mode_changed)
+		if _csb8005.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+			_csb8005.gps_pin_needed.disconnect(_on_marine_gps_pin_needed)
+		if _csb8005.port_davit_panel_requested.is_connected(_on_csb_davit_toggle_requested):
+			_csb8005.port_davit_panel_requested.disconnect(_on_csb_davit_toggle_requested)
+	if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
+		if hud_valid and _csb8005_rhib.rhib_announcement.is_connected(_hud.show_toast):
+			_csb8005_rhib.rhib_announcement.disconnect(_hud.show_toast)
+		if _csb8005_rhib.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+			_csb8005_rhib.gps_pin_needed.disconnect(_on_marine_gps_pin_needed)
+		if _csb8005_rhib.hoist_requested.is_connected(_on_csb8005_rhib_hoist_requested):
+			_csb8005_rhib.hoist_requested.disconnect(_on_csb8005_rhib_hoist_requested)
+		if _csb8005_rhib.davit_state_changed.is_connected(_on_rhib_davit_state_changed):
+			_csb8005_rhib.davit_state_changed.disconnect(_on_rhib_davit_state_changed)
+		if _csb8005_rhib.chauffeur_arrived.is_connected(_on_csb8005_rhib_chauffeur_arrived):
+			_csb8005_rhib.chauffeur_arrived.disconnect(_on_csb8005_rhib_chauffeur_arrived)
 	if _logistics_beacon_pillar != null and is_instance_valid(_logistics_beacon_pillar):
 		_logistics_beacon_pillar.mesh = null
 		_logistics_beacon_pillar.material_override = null
@@ -687,6 +712,8 @@ func _exit_tree() -> void:
 	_hq179_boat = null
 	_hq179_hud = null
 	_csb_rhib_cano = null
+	_csb8005 = null
+	_csb8005_rhib = null
 	_rainbow_mesh = null
 	if _storm_spindrift != null and is_instance_valid(_storm_spindrift):
 		_storm_spindrift.emitting = false
@@ -737,6 +764,8 @@ func _exit_tree() -> void:
 	Ka27PLModelBuilder.clear_caches()
 	ShipBowWaveVFX.clear_caches()
 	CurvedWakeTrail.clear_caches()
+	OPV1800ModelBuilder.clear_caches()
+	CSBRhibCano.clear_caches()
 
 
 func _register_interior_context() -> void:
@@ -756,6 +785,8 @@ func _register_interior_context() -> void:
 		_surface_fleet,
 		_csb8002,
 		_csb_rhib_cano,
+		_csb8005,
+		_csb8005_rhib,
 		_hq179,
 		_hq179_boat,
 		_missile_sim,
@@ -819,6 +850,8 @@ func _register_command_manager() -> void:
 		IslandCommandManager.call("register_patrol_manager", _patrol_mgr)
 	if IslandCommandManager.has_method("register_hq179_vessel"):
 		IslandCommandManager.register_hq179_vessel(_hq179, _hq179_boat)
+	if IslandCommandManager.has_method("register_csb8005_vessel"):
+		IslandCommandManager.register_csb8005_vessel(_csb8005, _csb8005_rhib)
 	if IslandCommandManager.has_method("register_auxiliary_units"):
 		IslandCommandManager.call("register_auxiliary_units", _cq_boat, _csb_rhib_cano, _airfield_uav)
 	if _fleet_cmd_mgr != null and IslandCommandManager.has_method("register_fleet_command_manager"):
@@ -852,6 +885,8 @@ func _register_wave6_systems() -> void:
 			AudioManager.call("set_kamaz_ref", _kamaz_truck)
 	if SaveManager != null:
 		SaveManager.register_world_refs(_player, _commander_jeep, _cq_boat, _ssn189, _surface_fleet, _helicopter, _csb8002, _csb_rhib_cano, _fishing_town, _living_ai, _marine_base, _hq179, _hq179_boat, _kamaz_truck)
+		if SaveManager.has_method("register_csb8005_refs"):
+			SaveManager.call("register_csb8005_refs", _csb8005, _csb8005_rhib)
 		if _kamaz_truck != null and is_instance_valid(_kamaz_truck) and SaveManager.has_method("register_kamaz"):
 			SaveManager.call("register_kamaz", _kamaz_truck)
 		if SaveManager.has_method("register_wave6_fleet_refs"):
@@ -1039,7 +1074,7 @@ func _on_oil_scada_closed() -> void:
 	)
 	if _scada_saved_vehicle_hud:
 		_scada_saved_vehicle_hud = false
-		if can_restore_hud and _active_vehicle != null and _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _hq179 and _vehicle_hud != null and is_instance_valid(_vehicle_hud):
+		if can_restore_hud and _active_vehicle != null and _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _csb8005 and _active_vehicle != _hq179 and _vehicle_hud != null and is_instance_valid(_vehicle_hud):
 			_vehicle_hud.visible = true
 	if _scada_saved_sub_hud:
 		_scada_saved_sub_hud = false
@@ -1047,7 +1082,7 @@ func _on_oil_scada_closed() -> void:
 			_sub_hud.visible = true
 	if _scada_saved_csb_hud:
 		_scada_saved_csb_hud = false
-		if can_restore_hud and _active_vehicle == _csb8002 and _csb8002_hud != null and is_instance_valid(_csb8002_hud):
+		if can_restore_hud and (_active_vehicle == _csb8002 or _active_vehicle == _csb8005) and _csb8002_hud != null and is_instance_valid(_csb8002_hud):
 			_csb8002_hud.visible = true
 	if _scada_saved_hq179_hud:
 		_scada_saved_hq179_hud = false
@@ -1206,6 +1241,26 @@ func _setup_csb_rhib_cano() -> void:
 	add_child(_csb_rhib_cano)
 	if _csb8002 != null and is_instance_valid(_csb8002):
 		_csb_rhib_cano.bind_carrier(_csb8002)
+		if _csb8002.has_method("bind_rhib_cano"):
+			_csb8002.bind_rhib_cano(_csb_rhib_cano)
+
+	_csb8005 = OPV1800Vessel.new()
+	_csb8005.name = "OPV1800Vessel"
+	add_child(_csb8005)
+
+	_csb8005_rhib = CSBRhibCano.new()
+	_csb8005_rhib.name = "CSB8005RhibCano"
+	add_child(_csb8005_rhib)
+	_csb8005_rhib.configure_carrier(
+		_csb8005,
+		"CSB 8005-01",
+		"CSB 8005",
+		OPV1800Vessel.RHIB_STOWED_LOCAL,
+		OPV1800Vessel.RHIB_OUTBOARD_LOCAL,
+		OPV1800Vessel.RHIB_PICKUP_LOCAL,
+		"csb8005_rhib"
+	)
+	_csb8005.bind_rhib_cano(_csb8005_rhib)
 
 
 func _setup_hq179_flagship() -> void:
@@ -1310,7 +1365,7 @@ func _setup_fleet_command_and_exercise() -> void:
 	_exercise_director.name = "LiveFireExerciseDirector"
 	add_child(_exercise_director)
 
-	_fleet_cmd_mgr.bind_fleet_systems(_hq179, _csb8002, _ssn189, _c4isr_network, _exercise_director)
+	_fleet_cmd_mgr.bind_fleet_systems(_hq179, _csb8002, _ssn189, _c4isr_network, _exercise_director, _csb8005)
 	_exercise_director.bind_world_systems(
 		_open_ocean,
 		_missile_sim,
@@ -1590,6 +1645,7 @@ func _setup_cinematic_intro_system() -> void:
 		"missile_sim": _missile_sim,
 		"marine_base": _marine_base,
 		"csb8002": _csb8002,
+		"csb8005": _csb8005,
 		"hq179": _hq179,
 		"ssn189": _ssn189,
 		"dk1_platform": _dk1_platform,
@@ -1697,6 +1753,8 @@ func start_cinematic_intro(source: String = "title") -> bool:
 		_hq179.call("clear_active_projectiles")
 	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("clear_active_projectiles"):
 		_csb8002.call("clear_active_projectiles")
+	if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("clear_active_projectiles"):
+		_csb8005.call("clear_active_projectiles")
 	if _ssn189 != null and is_instance_valid(_ssn189) and _ssn189.has_method("clear_active_projectiles"):
 		_ssn189.call("clear_active_projectiles")
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
@@ -2070,6 +2128,17 @@ func _reset_world_for_new_game() -> void:
 				"ap_phase": 0,
 				"ap_label": "Neo Cầu Cảng 3",
 			})
+	if _csb8005 != null and is_instance_valid(_csb8005):
+		if _csb8005.has_method("clear_active_projectiles"):
+			_csb8005.call("clear_active_projectiles")
+		if _csb8005.has_method("restore_save_state"):
+			_csb8005.call("restore_save_state", {
+				"moored": true,
+				"autopilot": false,
+				"ap_mode": "",
+				"ap_phase": 0,
+				"ap_label": "Neo Cầu Cảng 3 Tây",
+			})
 	if _hq179 != null and is_instance_valid(_hq179):
 		if _hq179.has_method("reset_for_session"):
 			_hq179.call("reset_for_session")
@@ -2442,6 +2511,10 @@ func _cache_interactables() -> void:
 		_interactable_vehicles.append(_csb8002)
 	if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and not _interactable_vehicles.has(_csb_rhib_cano):
 		_interactable_vehicles.append(_csb_rhib_cano)
+	if _csb8005 != null and is_instance_valid(_csb8005) and not _interactable_vehicles.has(_csb8005):
+		_interactable_vehicles.append(_csb8005)
+	if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib) and not _interactable_vehicles.has(_csb8005_rhib):
+		_interactable_vehicles.append(_csb8005_rhib)
 	if _hq179 != null and is_instance_valid(_hq179) and not _interactable_vehicles.has(_hq179):
 		_interactable_vehicles.append(_hq179)
 	if _hq179_boat != null and is_instance_valid(_hq179_boat) and not _interactable_vehicles.has(_hq179_boat):
@@ -2611,7 +2684,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			return
 		if event.keycode == KEY_F6:
-			if (_active_vehicle == null or _active_vehicle == _csb8002 or _active_vehicle == _hq179) and not InteriorManager.is_inside_interior and not _defense_live_cam_active and not (_sit_chill != null and _sit_chill.is_sitting()):
+			if (_active_vehicle == null or _active_vehicle == _csb8002 or _active_vehicle == _csb8005 or _active_vehicle == _hq179) and not InteriorManager.is_inside_interior and not _defense_live_cam_active and not (_sit_chill != null and _sit_chill.is_sitting()):
 				_deploy_commander_drone()
 				get_viewport().set_input_as_handled()
 			return
@@ -2646,6 +2719,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			elif _nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed():
 				_enter_vehicle_as_chauffeur(_csb_rhib_cano)
+				get_viewport().set_input_as_handled()
+			elif _nearby_target == _csb8005_rhib and _csb8005_rhib != null and _csb8005_rhib.is_deployed():
+				_enter_vehicle_as_chauffeur(_csb8005_rhib)
 				get_viewport().set_input_as_handled()
 			elif _nearby_target == _hq179_boat and _hq179_boat != null and _hq179_boat.is_deployed():
 				_enter_vehicle_as_chauffeur(_hq179_boat)
@@ -2701,6 +2777,8 @@ func _process(delta: float) -> void:
 				sprinting_now = _hq179.is_sprinting()
 			elif _active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002):
 				sprinting_now = _csb8002.is_sprinting()
+			elif _active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005):
+				sprinting_now = _csb8005.is_sprinting()
 		_hud.set_sprint_visual_active(sprinting_now)
 
 	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
@@ -2709,8 +2787,8 @@ func _process(delta: float) -> void:
 			_scan_timer = 0.0
 			_scan_nearby_interactables()
 	elif not GameState.cinematic_playing and _active_vehicle != null:
-		# Keep player world position live while controlling ANY vehicle (except _helicopter & _csb8002 which sync _player_ref onboard!)
-		if _player != null and is_instance_valid(_player) and is_instance_valid(_active_vehicle) and _active_vehicle is Node3D and _active_vehicle != _helicopter and _active_vehicle != _csb8002:
+		# Keep player world position live while controlling ANY vehicle (except _helicopter, _csb8002 & _csb8005 which sync _player_ref onboard!)
+		if _player != null and is_instance_valid(_player) and is_instance_valid(_active_vehicle) and _active_vehicle is Node3D and _active_vehicle != _helicopter and _active_vehicle != _csb8002 and _active_vehicle != _csb8005:
 			_player.global_position = (_active_vehicle as Node3D).global_position
 		# Keep player position & Chauffeur HUD telemetry live while Orderly / Coxswain drives Thủ Trưởng!
 		if _is_active_vehicle_in_chauffeur_mode():
@@ -2730,6 +2808,12 @@ func _process(delta: float) -> void:
 							and _csb_rhib_cano.can_hoist_now()
 						)
 						or (
+							_active_vehicle == _csb8005_rhib
+							and _csb8005_rhib != null
+							and is_instance_valid(_csb8005_rhib)
+							and _csb8005_rhib.can_hoist_now()
+						)
+						or (
 							_active_vehicle == _hq179_boat
 							and _hq179_boat != null
 							and is_instance_valid(_hq179_boat)
@@ -2737,7 +2821,7 @@ func _process(delta: float) -> void:
 						)
 					)
 					_hud.call("set_chauffeur_hoist_visible", show_hoist)
-		elif _active_vehicle == _csb8002 and _active_aerial_mode.is_empty():
+		elif (_active_vehicle == _csb8002 or _active_vehicle == _csb8005) and _active_aerial_mode.is_empty():
 			_rhib_hud_sync_accum += delta
 			if _rhib_hud_sync_accum >= 0.22:
 				_rhib_hud_sync_accum = 0.0
@@ -2745,7 +2829,7 @@ func _process(delta: float) -> void:
 
 		# Check Personal Offshore Boat Rescue & Abyssal Shipwreck Discovery when sailing!
 		var vpos := (_active_vehicle as Node3D).global_position if _active_vehicle is Node3D else _player.global_position
-		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189 or _active_vehicle == _csb8002 or _active_vehicle == _csb_rhib_cano or _active_vehicle == _hq179 or _active_vehicle == _hq179_boat) and IslandLifeEvents != null:
+		if (_active_vehicle == _cq_boat or _active_vehicle == _ssn189 or _active_vehicle == _csb8002 or _active_vehicle == _csb_rhib_cano or _active_vehicle == _csb8005 or _active_vehicle == _csb8005_rhib or _active_vehicle == _hq179 or _active_vehicle == _hq179_boat) and IslandLifeEvents != null:
 			if vpos.distance_to(Vector3(-480.0, 0.0, 140.0)) < 115.0:
 				for sit in IslandLifeEvents.civic_situations:
 					if str(sit["id"]) == "boat_rescue_choice" and not bool(sit["done"]):
@@ -2856,21 +2940,10 @@ func _connect_ui_and_player() -> void:
 	if _ssn189 != null and _ssn189.has_signal("interior_walk_requested") and not _ssn189.interior_walk_requested.is_connected(_enter_kilo636_interior_walk):
 		_ssn189.interior_walk_requested.connect(_enter_kilo636_interior_walk)
 
-	# CSB8002HUD signals (Tàu CSB 8002 · DN-2000 ONLY!)
-	if _csb8002 != null and _csb8002_hud != null:
-		_csb8002.set_hud(_csb8002_hud)
+	# CSB8002HUD shared signals (dynamically bound via set_hud() to active CSB 8002 OR CSB 8005!)
+	if _csb8002_hud != null:
 		if _csb8002_hud.has_method("set_exploration_hud"):
 			_csb8002_hud.set_exploration_hud(_hud)
-		if not _csb8002_hud.action_pressed.is_connected(_csb8002.trigger_action):
-			_csb8002_hud.action_pressed.connect(_csb8002.trigger_action)
-		if not _csb8002_hud.throttle_selected.is_connected(_csb8002.set_throttle_override):
-			_csb8002_hud.throttle_selected.connect(_csb8002.set_throttle_override)
-		if _csb8002_hud.has_signal("rudder_changed") and not _csb8002_hud.rudder_changed.is_connected(_csb8002.set_touch_rudder):
-			_csb8002_hud.rudder_changed.connect(_csb8002.set_touch_rudder)
-		if _csb8002.has_signal("walk_mode_changed") and not _csb8002.walk_mode_changed.is_connected(_on_csb8002_walk_mode_changed):
-			_csb8002.walk_mode_changed.connect(_on_csb8002_walk_mode_changed)
-		if _csb8002.has_signal("gps_pin_needed") and not _csb8002.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
-			_csb8002.gps_pin_needed.connect(_on_marine_gps_pin_needed)
 		if not _csb8002_hud.tablet_requested.is_connected(_open_tablet_tab):
 			_csb8002_hud.tablet_requested.connect(_open_tablet_tab)
 		if not _csb8002_hud.photo_mode_requested.is_connected(_hud.open_photo_mode):
@@ -2883,8 +2956,22 @@ func _connect_ui_and_player() -> void:
 			_csb8002_hud.deploy_drone_requested.connect(_deploy_commander_drone)
 		if _csb8002_hud.has_signal("davit_toggle_requested") and not _csb8002_hud.davit_toggle_requested.is_connected(_on_csb_davit_toggle_requested):
 			_csb8002_hud.davit_toggle_requested.connect(_on_csb_davit_toggle_requested)
+	if _csb8002 != null:
+		_csb8002.set_hud(null)
+		if _csb8002.has_signal("walk_mode_changed") and not _csb8002.walk_mode_changed.is_connected(_on_csb8002_walk_mode_changed):
+			_csb8002.walk_mode_changed.connect(_on_csb8002_walk_mode_changed)
+		if _csb8002.has_signal("gps_pin_needed") and not _csb8002.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+			_csb8002.gps_pin_needed.connect(_on_marine_gps_pin_needed)
 		if _csb8002.has_signal("port_davit_panel_requested") and not _csb8002.port_davit_panel_requested.is_connected(_on_csb_davit_toggle_requested):
 			_csb8002.port_davit_panel_requested.connect(_on_csb_davit_toggle_requested)
+	if _csb8005 != null and is_instance_valid(_csb8005):
+		_csb8005.set_hud(null)
+		if not _csb8005.walk_mode_changed.is_connected(_on_csb8002_walk_mode_changed):
+			_csb8005.walk_mode_changed.connect(_on_csb8002_walk_mode_changed)
+		if not _csb8005.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+			_csb8005.gps_pin_needed.connect(_on_marine_gps_pin_needed)
+		if not _csb8005.port_davit_panel_requested.is_connected(_on_csb_davit_toggle_requested):
+			_csb8005.port_davit_panel_requested.connect(_on_csb_davit_toggle_requested)
 
 	if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
 		if _csb_rhib_cano.has_signal("gps_pin_needed") and not _csb_rhib_cano.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
@@ -2893,6 +2980,13 @@ func _connect_ui_and_player() -> void:
 			_csb_rhib_cano.hoist_requested.connect(_on_rhib_hoist_requested)
 		if _csb_rhib_cano.has_signal("davit_state_changed") and not _csb_rhib_cano.davit_state_changed.is_connected(_on_rhib_davit_state_changed):
 			_csb_rhib_cano.davit_state_changed.connect(_on_rhib_davit_state_changed)
+	if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
+		if _csb8005_rhib.has_signal("gps_pin_needed") and not _csb8005_rhib.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
+			_csb8005_rhib.gps_pin_needed.connect(_on_marine_gps_pin_needed)
+		if _csb8005_rhib.has_signal("hoist_requested") and not _csb8005_rhib.hoist_requested.is_connected(_on_csb8005_rhib_hoist_requested):
+			_csb8005_rhib.hoist_requested.connect(_on_csb8005_rhib_hoist_requested)
+		if _csb8005_rhib.has_signal("davit_state_changed") and not _csb8005_rhib.davit_state_changed.is_connected(_on_rhib_davit_state_changed):
+			_csb8005_rhib.davit_state_changed.connect(_on_rhib_davit_state_changed)
 
 	# HQ179HUD & Flagship HQ-179 Dinh Tien Hoang signals
 	if _hq179_hud != null and is_instance_valid(_hq179_hud):
@@ -3077,6 +3171,16 @@ func _connect_world_announcements() -> void:
 			if _active_vehicle == _csb_rhib_cano and _csb_rhib_cano != null:
 				_hud.set_chauffeur_status(_csb_rhib_cano.get_orderly_status_text(), -1)
 		)
+	if _csb8005 != null and is_instance_valid(_csb8005):
+		if not _csb8005.vessel_announcement.is_connected(_hud.show_toast):
+			_csb8005.vessel_announcement.connect(_hud.show_toast)
+		if not _csb8005.disembark_requested.is_connected(_exit_active_vehicle):
+			_csb8005.disembark_requested.connect(_exit_active_vehicle)
+	if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
+		if not _csb8005_rhib.rhib_announcement.is_connected(_hud.show_toast):
+			_csb8005_rhib.rhib_announcement.connect(_hud.show_toast)
+		if not _csb8005_rhib.chauffeur_arrived.is_connected(_on_csb8005_rhib_chauffeur_arrived):
+			_csb8005_rhib.chauffeur_arrived.connect(_on_csb8005_rhib_chauffeur_arrived)
 	if _hq179 != null and is_instance_valid(_hq179):
 		if not _hq179.announcement_requested.is_connected(_hud.show_toast):
 			_hq179.announcement_requested.connect(_hud.show_toast)
@@ -3310,7 +3414,7 @@ func _on_tablet_closed() -> void:
 		if _active_vehicle == _ssn189:
 			if _sub_hud != null and is_instance_valid(_sub_hud):
 				_sub_hud.visible = true
-		elif _active_vehicle == _csb8002:
+		elif _active_vehicle == _csb8002 or _active_vehicle == _csb8005:
 			if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
 				_csb8002_hud.visible = true
 		elif _active_vehicle == _hq179:
@@ -3452,7 +3556,7 @@ func _on_photo_mode_closed() -> void:
 		if _active_vehicle == _ssn189:
 			if _sub_hud != null:
 				_sub_hud.visible = true
-		elif _active_vehicle == _csb8002:
+		elif _active_vehicle == _csb8002 or _active_vehicle == _csb8005:
 			if _csb8002_hud != null:
 				_csb8002_hud.visible = true
 		elif _active_vehicle == _hq179:
@@ -3638,10 +3742,10 @@ func _on_photo_capture_requested() -> void:
 	_hud.set_hud_hidden_for_capture(false)
 	if not prev_hud_vis or GameState.title_screen_open or GameState.cinematic_playing or _is_binoculars_open():
 		_hud.visible = false
-	_vehicle_hud.visible = prev_v and can_restore_veh and _active_vehicle != null and _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _hq179
+	_vehicle_hud.visible = prev_v and can_restore_veh and _active_vehicle != null and _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _csb8005 and _active_vehicle != _hq179
 	_sub_hud.visible = prev_s and can_restore_veh and _active_vehicle == _ssn189
 	if _csb8002_hud != null:
-		_csb8002_hud.visible = prev_c and can_restore_veh and _active_vehicle == _csb8002
+		_csb8002_hud.visible = prev_c and can_restore_veh and (_active_vehicle == _csb8002 or _active_vehicle == _csb8005)
 	if _hq179_hud != null:
 		_hq179_hud.visible = prev_h and can_restore_veh and _active_vehicle == _hq179
 	if _defense_hud != null and is_instance_valid(_defense_hud):
@@ -3980,6 +4084,13 @@ func _scan_nearby_interactables() -> void:
 				if h_d2 <= 13.5 * 13.5 and dy_abs <= 14.0:
 					in_zone = true
 					bd2 = h_d2
+			elif v == _csb8005_rhib and _csb8005_rhib != null and _csb8005_rhib.is_deployed():
+				var dx := player_pos.x - vn.global_position.x
+				var dz := player_pos.z - vn.global_position.z
+				var h_d2 := dx * dx + dz * dz
+				if h_d2 <= 13.5 * 13.5 and dy_abs <= 14.0:
+					in_zone = true
+					bd2 = h_d2
 			elif v == _ssn189 and float(_ssn189.get("_current_depth")) <= 8.0:
 				var lp := vn.to_local(player_pos)
 				if absf(lp.x) <= 15.0 and absf(lp.z) <= 42.0 and dy_abs <= 14.0:
@@ -3988,6 +4099,11 @@ func _scan_nearby_interactables() -> void:
 			elif v == _csb8002:
 				var lp := vn.to_local(player_pos)
 				if absf(lp.x) <= 16.0 and absf(lp.z) <= 46.0 and dy_abs <= 16.0:
+					in_zone = true
+					bd2 = 1.8
+			elif v == _csb8005:
+				var lp := vn.to_local(player_pos)
+				if absf(lp.x) <= 16.0 and absf(lp.z) <= 44.0 and dy_abs <= 16.0:
 					in_zone = true
 					bd2 = 1.8
 			elif v == _hq179:
@@ -4171,12 +4287,16 @@ func _scan_nearby_interactables() -> void:
 	elif _nearby_target != null:
 		if is_player_swimming and _nearby_target == _csb8002:
 			prompt = "[E] Leo Lên Tàu CSB 8002 · DN-2000"
+		elif is_player_swimming and _nearby_target == _csb8005:
+			prompt = "[E] Leo Lên Tàu CSB 8005 · Damen OPV 1800"
 		elif is_player_swimming and _nearby_target == _ssn189:
 			prompt = "[E] Leo Lên Tàu Ngầm Kilo 636 · HQ-182"
 		elif is_player_swimming and _nearby_target == _cq_boat:
 			prompt = "[E] Leo Lên Xuồng CQ-01 Tuần Tra"
 		elif is_player_swimming and _nearby_target == _csb_rhib_cano:
 			prompt = "[E] Leo Lên Xuồng CSB 8002-01"
+		elif is_player_swimming and _nearby_target == _csb8005_rhib:
+			prompt = "[E] Leo Lên Xuồng CSB 8005-01"
 		elif is_player_swimming and _nearby_target == _hq179:
 			prompt = "[E] Leo Lên Kỳ Hạm HQ-179 Đinh Tiên Hoàng"
 		elif is_player_swimming and _nearby_target == _hq179_boat:
@@ -4191,7 +4311,10 @@ func _scan_nearby_interactables() -> void:
 
 	# Secondary [G] quick prompt: Jeep Chauffeur Passenger, RHIB/Boat Coxswain, Direct HQ-179 Helm OR Direct Kilo 636 Helm!
 	var near_jeep := (_nearby_target == _commander_jeep and _commander_jeep != null)
-	var near_rhib := (_nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed())
+	var near_rhib := (
+		(_nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed())
+		or (_nearby_target == _csb8005_rhib and _csb8005_rhib != null and _csb8005_rhib.is_deployed())
+	)
 	var near_hq179_boat := (_nearby_target == _hq179_boat and _hq179_boat != null and _hq179_boat.is_deployed())
 	var near_hq179 := (_nearby_target == _hq179 and _hq179 != null)
 	var sec_prompt := ""
@@ -4240,6 +4363,13 @@ func _handle_interact() -> void:
 				_csb8002.trigger_action("onboard_interact")
 			else:
 				_hud.show_toast("[HẠM ĐỘI] Lại gần Buồng Lái, Bàn Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2)
+			return
+		if _active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.is_walking_onboard():
+			var tel8005 := _csb8005.get_vessel_telemetry_dict()
+			if not str(tel8005.get("onboard_action", "")).is_empty():
+				_csb8005.trigger_action("onboard_interact")
+			else:
+				_hud.show_toast("[CSB 8005] Lại gần Buồng Lái, Cần Cẩu Xuồng RHIB hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2)
 			return
 		if _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking():
 			if not _hq179.trigger_deck_walk_interact():
@@ -4593,7 +4723,7 @@ func _enter_vehicle(vehicle: Node, board_mode: String = "") -> void:
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	var use_rope_ladder := (vehicle == _csb8002) and (board_mode == "rope_ladder" or (board_mode.is_empty() and _nearby_rope_ladder_csb))
-	var use_rhib_hoist := (vehicle == _csb8002) and (board_mode == "rhib_hoist")
+	var use_rhib_hoist := (vehicle == _csb8002 or vehicle == _csb8005) and (board_mode == "rhib_hoist")
 	_touch_move_cache = Vector2.ZERO
 	_active_vehicle = vehicle
 	_nearby_target = null
@@ -4606,20 +4736,26 @@ func _enter_vehicle(vehicle: Node, board_mode: String = "") -> void:
 	_player.set_player_active(false)
 	if use_rope_ladder and _csb8002 != null and _csb8002.has_method("board_from_rope_ladder"):
 		_csb8002.board_from_rope_ladder(_player)
-	elif use_rhib_hoist and _csb8002 != null and _csb8002.has_method("board_from_rhib_hoist"):
+	elif use_rhib_hoist and vehicle == _csb8002 and _csb8002 != null and _csb8002.has_method("board_from_rhib_hoist"):
 		_csb8002.board_from_rhib_hoist(_player)
+	elif use_rhib_hoist and vehicle == _csb8005 and _csb8005 != null and _csb8005.has_method("board_from_rhib_hoist"):
+		_csb8005.board_from_rhib_hoist(_player)
 	elif vehicle == _hq179 and _hq179 != null:
 		var hq_mode := board_mode if not board_mode.is_empty() else "deck_walk"
 		_hq179.enter_vehicle(_player, hq_mode)
 	else:
 		_active_vehicle.call("enter_vehicle", _player)
 
-	# STRICT HUD SEPARATION: SubmarineHUD for SSN-189; CSB8002HUD for CSB 8002; HQ179HUD for HQ-179; VehicleHUD for Jeep/CQ-01/RHIB/HQ179Boat/EC-225!
+	# STRICT HUD SEPARATION: SubmarineHUD for SSN-189; CSB8002HUD for CSB 8002 & CSB 8005; HQ179HUD for HQ-179; VehicleHUD for Jeep/CQ-01/RHIB/HQ179Boat/EC-225!
 	if _active_vehicle == _ssn189:
 		_hud.set_hud_mode("submarine")
 		if IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d26")
 		_vehicle_hud.hide_hud()
+		if _csb8002 != null and is_instance_valid(_csb8002):
+			_csb8002.set_hud(null)
+		if _csb8005 != null and is_instance_valid(_csb8005):
+			_csb8005.set_hud(null)
 		if _csb8002_hud != null:
 			_csb8002_hud.hide_hud()
 		if _hq179_hud != null:
@@ -4631,13 +4767,32 @@ func _enter_vehicle(vehicle: Node, board_mode: String = "") -> void:
 		_sub_hud.hide_hud()
 		if _hq179_hud != null:
 			_hq179_hud.hide_hud()
+		if _csb8005 != null and is_instance_valid(_csb8005):
+			_csb8005.set_hud(null)
 		if _csb8002_hud != null:
+			_csb8002.set_hud(_csb8002_hud)
 			_csb8002_hud.show_for_vessel(_csb8002)
+		_sync_csb8002_rhib_hud_state()
+	elif _active_vehicle == _csb8005:
+		_hud.set_hud_mode("onboard_walk" if use_rhib_hoist else "submarine")
+		_vehicle_hud.hide_hud()
+		_sub_hud.hide_hud()
+		if _hq179_hud != null:
+			_hq179_hud.hide_hud()
+		if _csb8002 != null and is_instance_valid(_csb8002):
+			_csb8002.set_hud(null)
+		if _csb8002_hud != null:
+			_csb8005.set_hud(_csb8002_hud)
+			_csb8002_hud.show_for_vessel(_csb8005)
 		_sync_csb8002_rhib_hud_state()
 	elif _active_vehicle == _hq179:
 		_hud.set_hud_mode("onboard_walk" if _hq179.is_deck_walking() else "submarine")
 		_vehicle_hud.hide_hud()
 		_sub_hud.hide_hud()
+		if _csb8002 != null and is_instance_valid(_csb8002):
+			_csb8002.set_hud(null)
+		if _csb8005 != null and is_instance_valid(_csb8005):
+			_csb8005.set_hud(null)
 		if _csb8002_hud != null:
 			_csb8002_hud.hide_hud()
 		if _hq179_hud != null:
@@ -4647,6 +4802,10 @@ func _enter_vehicle(vehicle: Node, board_mode: String = "") -> void:
 		if _active_vehicle == _helicopter and IslandLifeEvents != null:
 			IslandLifeEvents.unlock_diary("d29")
 		_sub_hud.hide_hud()
+		if _csb8002 != null and is_instance_valid(_csb8002):
+			_csb8002.set_hud(null)
+		if _csb8005 != null and is_instance_valid(_csb8005):
+			_csb8005.set_hud(null)
 		if _csb8002_hud != null:
 			_csb8002_hud.hide_hud()
 		if _hq179_hud != null:
@@ -4661,6 +4820,8 @@ func _on_secondary_board_pressed() -> void:
 		_enter_vehicle_as_chauffeur(_commander_jeep)
 	elif _nearby_target == _csb_rhib_cano and _csb_rhib_cano != null and _csb_rhib_cano.is_deployed():
 		_enter_vehicle_as_chauffeur(_csb_rhib_cano)
+	elif _nearby_target == _csb8005_rhib and _csb8005_rhib != null and _csb8005_rhib.is_deployed():
+		_enter_vehicle_as_chauffeur(_csb8005_rhib)
 	elif _nearby_target == _hq179_boat and _hq179_boat != null and _hq179_boat.is_deployed():
 		_enter_vehicle_as_chauffeur(_hq179_boat)
 	elif _nearby_target == _hq179 and _hq179 != null:
@@ -4673,7 +4834,7 @@ func _switch_driver_to_chauffeur() -> void:
 	var v := _active_vehicle
 	if v == null or not is_instance_valid(v):
 		return
-	if v != _commander_jeep and v != _csb_rhib_cano and v != _hq179_boat:
+	if v != _commander_jeep and v != _csb_rhib_cano and v != _csb8005_rhib and v != _hq179_boat:
 		return
 	_exit_active_vehicle()
 	_enter_vehicle_as_chauffeur(v)
@@ -4702,6 +4863,10 @@ func _command_direct_board_ship(ship_id: String) -> void:
 		target_ship = _csb8002
 		ship_title = "Tàu CSB 8002 · DN-2000"
 		toast_icon = "csb"
+	elif sid == "csb8005" or sid == "opv1800":
+		target_ship = _csb8005
+		ship_title = "Tàu CSB 8005 · Damen OPV 1800"
+		toast_icon = "csb"
 	elif sid == "kilo636" or sid == "ssn189":
 		target_ship = _ssn189
 		ship_title = "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội"
@@ -4717,6 +4882,14 @@ func _command_direct_board_ship(ship_id: String) -> void:
 			return
 		target_ship = _csb_rhib_cano
 		ship_title = "Xuồng CSB 8002-01"
+		toast_icon = "anchor"
+	elif sid == "rhib8005" or sid == "csb8005_rhib":
+		if _csb8005_rhib == null or not is_instance_valid(_csb8005_rhib) or not _csb8005_rhib.is_deployed():
+			if _hud != null:
+				_hud.show_toast("[XUỒNG CSB 8005-01] Xuồng đang thu trên cần cẩu CSB 8005 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+			return
+		target_ship = _csb8005_rhib
+		ship_title = "Xuồng CSB 8005-01"
 		toast_icon = "anchor"
 	elif sid == "hq179_boat":
 		if _hq179_boat == null or not is_instance_valid(_hq179_boat) or not _hq179_boat.is_deployed():
@@ -4871,6 +5044,8 @@ func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
 		return
 	if vehicle == _csb_rhib_cano and not _csb_rhib_cano.is_deployed():
 		return
+	if vehicle == _csb8005_rhib and not _csb8005_rhib.is_deployed():
+		return
 	if vehicle == _hq179_boat and not _hq179_boat.is_deployed():
 		return
 	if _active_vehicle != null or not _active_aerial_mode.is_empty() or _defense_live_cam_active or _exercise_cam_active or InteriorManager.is_inside_interior or is_any_minigame_active():
@@ -4897,6 +5072,12 @@ func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
 				"Rời Xuồng",
 				"Xuồng CSB 8002-01 · Thủy Thủ Hải Quân chờ lệnh điểm đến"
 			)
+		elif vehicle == _csb8005_rhib:
+			_hud.set_chauffeur_profile(
+				_csb8005_rhib.get_chauffeur_profile_defs(),
+				"Rời Xuồng",
+				"Xuồng CSB 8005-01 · Thủy Thủ Cảnh Sát Biển chờ lệnh điểm đến"
+			)
 		elif vehicle == _hq179_boat:
 			_hud.set_chauffeur_profile(
 				_hq179_boat.get_chauffeur_profile_defs(),
@@ -4913,6 +5094,10 @@ func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
 
 	_vehicle_hud.hide_hud()
 	_sub_hud.hide_hud()
+	if _csb8002 != null and is_instance_valid(_csb8002):
+		_csb8002.set_hud(null)
+	if _csb8005 != null and is_instance_valid(_csb8005):
+		_csb8005.set_hud(null)
 	if _csb8002_hud != null:
 		_csb8002_hud.hide_hud()
 	if _hq179_hud != null:
@@ -4924,6 +5109,7 @@ func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
 	if _hud.has_method("set_chauffeur_hoist_visible"):
 		var can_hoist_rhib := (
 			(vehicle == _csb_rhib_cano and _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.can_hoist_now())
+			or (vehicle == _csb8005_rhib and _csb8005_rhib != null and is_instance_valid(_csb8005_rhib) and _csb8005_rhib.can_hoist_now())
 			or (vehicle == _hq179_boat and _hq179_boat != null and is_instance_valid(_hq179_boat) and _hq179_boat.can_hoist_now())
 		)
 		_hud.call("set_chauffeur_hoist_visible", can_hoist_rhib)
@@ -4968,9 +5154,11 @@ func get_active_player_world_pos() -> Vector3:
 		if (
 			_active_vehicle == _hq179
 			or _active_vehicle == _csb8002
+			or _active_vehicle == _csb8005
 			or _active_vehicle == _ssn189
 			or _active_vehicle == _cq_boat
 			or _active_vehicle == _csb_rhib_cano
+			or _active_vehicle == _csb8005_rhib
 			or _active_vehicle == _hq179_boat
 			or _active_vehicle == _commander_jeep
 			or _active_vehicle == _kamaz_truck
@@ -5016,6 +5204,15 @@ func get_active_vessel_info() -> Dictionary:
 			yaw = float(_csb8002.get("_yaw"))
 			can_gps = true
 			can_rth = true
+		elif _active_vehicle == _csb8005 and _csb8005 != null:
+			vid = "csb8005"
+			vname = "Tàu CSB 8005"
+			draft_m = 3.6
+			max_kmh = 49.7
+			spd_kmh = absf(float(_csb8005.get("_speed_mps"))) * GameState.MPS_TO_KMH
+			yaw = float(_csb8005.get("_yaw"))
+			can_gps = true
+			can_rth = true
 		elif _active_vehicle == _ssn189 and _ssn189 != null:
 			vid = "kilo636"
 			vname = "Tàu Ngầm Kilo 636"
@@ -5041,6 +5238,15 @@ func get_active_vessel_info() -> Dictionary:
 			max_kmh = 64.8
 			spd_kmh = absf(float(_csb_rhib_cano.get("_speed_mps"))) * GameState.MPS_TO_KMH
 			yaw = float(_csb_rhib_cano.get("_yaw"))
+			can_gps = true
+			can_rth = true
+		elif _active_vehicle == _csb8005_rhib and _csb8005_rhib != null:
+			vid = "rhib8005"
+			vname = "Xuồng CSB 8005-01"
+			draft_m = 0.8
+			max_kmh = 64.8
+			spd_kmh = absf(float(_csb8005_rhib.get("_speed_mps"))) * GameState.MPS_TO_KMH
+			yaw = float(_csb8005_rhib.get("_yaw"))
 			can_gps = true
 			can_rth = true
 		elif _active_vehicle == _hq179_boat and _hq179_boat != null:
@@ -5144,6 +5350,8 @@ func _on_tablet_sail_to_gps_requested(world_xz: Vector2, label: String) -> void:
 						veh_name = "Xe UAZ-469"
 					elif _active_vehicle == _csb_rhib_cano:
 						veh_name = "Xuồng CSB 8002-01"
+					elif _active_vehicle == _csb8005_rhib:
+						veh_name = "Xuồng CSB 8005-01"
 					elif _active_vehicle == _hq179_boat:
 						veh_name = "Xuồng HQ-179-01"
 					else:
@@ -5168,6 +5376,16 @@ func _on_tablet_sail_to_gps_requested(world_xz: Vector2, label: String) -> void:
 				_csb8002.call("command_goto_world_xz", world_xz)
 				dispatched = true
 			veh_name = "Tàu CSB 8002"
+		elif _active_vehicle == _csb8005 and _csb8005 != null:
+			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_orders"):
+				_fleet_cmd_mgr.call("clear_ship_orders", "csb8005")
+			if _csb8005.has_method("start_gps_autopilot"):
+				_csb8005.call("start_gps_autopilot", world_xz, pin_label, false)
+				dispatched = true
+			elif _csb8005.has_method("command_goto_world_xz"):
+				_csb8005.call("command_goto_world_xz", world_xz)
+				dispatched = true
+			veh_name = "Tàu CSB 8005"
 		elif _active_vehicle == _ssn189 and _ssn189 != null:
 			if _fleet_cmd_mgr != null and is_instance_valid(_fleet_cmd_mgr) and _fleet_cmd_mgr.has_method("clear_ship_orders"):
 				_fleet_cmd_mgr.call("clear_ship_orders", "kilo636")
@@ -5187,6 +5405,10 @@ func _on_tablet_sail_to_gps_requested(world_xz: Vector2, label: String) -> void:
 			if _csb_rhib_cano.has_method("drive_to_gps"):
 				dispatched = bool(_csb_rhib_cano.call("drive_to_gps"))
 			veh_name = "Xuồng CSB 8002-01"
+		elif _active_vehicle == _csb8005_rhib and _csb8005_rhib != null:
+			if _csb8005_rhib.has_method("drive_to_gps"):
+				dispatched = bool(_csb8005_rhib.call("drive_to_gps"))
+			veh_name = "Xuồng CSB 8005-01"
 		elif _active_vehicle == _hq179_boat and _hq179_boat != null:
 			if _hq179_boat.has_method("drive_to_gps"):
 				dispatched = bool(_hq179_boat.call("drive_to_gps"))
@@ -5239,6 +5461,15 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
 						_hud.show_toast("[CSB 8002] Lệnh quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!", 4.5, "anchor")
+				"csb8005", "csb-8005", "csb_8005", "opv1800":
+					if fcm != null and fcm.has_method("clear_ship_orders"):
+						fcm.call("clear_ship_orders", "csb8005")
+					if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("start_autopilot_patrol"):
+						_csb8005.call("start_autopilot_patrol", "return")
+					IslandCommandManager.invalidate_fleet_snapshot()
+					IslandCommandManager.fleet_status_changed.emit()
+					if _hud != null:
+						_hud.show_toast("[CSB 8005] Lệnh quay về cập Cầu Cảng 3 Tây (199.5, 58.0)!", 4.5, "anchor")
 				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
 					if fcm != null and fcm.has_method("clear_ship_orders"):
 						fcm.call("clear_ship_orders", "kilo636")
@@ -5263,6 +5494,16 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
 						_hud.show_toast("[XUỒNG CSB 8002-01] Lệnh tự động quay về mạn trái tàu CSB 8002!", 4.2, "anchor")
+				"rhib8005", "csb8005_rhib":
+					if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
+						if _csb8005_rhib.has_method("command_return_to_mothership"):
+							_csb8005_rhib.call("command_return_to_mothership")
+						elif _csb8005_rhib.has_method("trigger_action"):
+							_csb8005_rhib.call("trigger_action", "return_mothership")
+					IslandCommandManager.invalidate_fleet_snapshot()
+					IslandCommandManager.fleet_status_changed.emit()
+					if _hud != null:
+						_hud.show_toast("[XUỒNG CSB 8005-01] Lệnh tự động quay về mạn tàu CSB 8005!", 4.2, "anchor")
 				"hq179_boat":
 					if _hq179_boat != null and is_instance_valid(_hq179_boat):
 						if _hq179_boat.has_method("command_return_to_mothership"):
@@ -5279,6 +5520,8 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.issue_fleet_order("hq179", "patrol")
 				"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
 					IslandCommandManager.issue_fleet_order("csb8002", "patrol")
+				"csb8005", "csb-8005", "csb_8005", "opv1800":
+					IslandCommandManager.issue_fleet_order("csb8005", "patrol")
 				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
 					IslandCommandManager.issue_fleet_order("ssn189", "north_patrol")
 				"casa212":
@@ -5293,6 +5536,8 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 			var can_board := true
 			if sid in ["rhib", "csb_rhib", "csb_rhib_cano"]:
 				can_board = _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano) and _csb_rhib_cano.is_deployed()
+			elif sid in ["rhib8005", "csb8005_rhib"]:
+				can_board = _csb8005_rhib != null and is_instance_valid(_csb8005_rhib) and _csb8005_rhib.is_deployed()
 			elif sid == "hq179_boat":
 				can_board = _hq179_boat != null and is_instance_valid(_hq179_boat) and _hq179_boat.is_deployed()
 			if can_board and not InteriorManager.is_transitioning and _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open():
@@ -5302,12 +5547,16 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					await _command_direct_board_ship("hq179")
 				"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
 					await _command_direct_board_ship("csb8002")
+				"csb8005", "csb-8005", "csb_8005", "opv1800":
+					await _command_direct_board_ship("csb8005")
 				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
 					await _command_direct_board_ship("kilo636")
 				"cq01", "cq-01", "cq_boat":
 					await _command_direct_board_ship("cq01")
 				"rhib", "csb_rhib", "csb_rhib_cano":
 					await _command_direct_board_ship("rhib")
+				"rhib8005", "csb8005_rhib":
+					await _command_direct_board_ship("rhib8005")
 				"hq179_boat":
 					await _command_direct_board_ship("hq179_boat")
 		"focus":
@@ -5325,6 +5574,11 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					if _csb8002 != null and is_instance_valid(_csb8002):
 						focus_xz = Vector2(_csb8002.global_position.x, _csb8002.global_position.z)
 						has_pos = true
+				"csb8005", "csb-8005", "csb_8005", "opv1800":
+					focus_label = "Tàu CSB 8005"
+					if _csb8005 != null and is_instance_valid(_csb8005):
+						focus_xz = Vector2(_csb8005.global_position.x, _csb8005.global_position.z)
+						has_pos = true
 				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
 					focus_label = "Tàu Ngầm Kilo 636"
 					if _ssn189 != null and is_instance_valid(_ssn189):
@@ -5339,6 +5593,11 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					focus_label = "Xuồng CSB 8002-01"
 					if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
 						focus_xz = Vector2(_csb_rhib_cano.global_position.x, _csb_rhib_cano.global_position.z)
+						has_pos = true
+				"rhib8005", "csb8005_rhib":
+					focus_label = "Xuồng CSB 8005-01"
+					if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
+						focus_xz = Vector2(_csb8005_rhib.global_position.x, _csb8005_rhib.global_position.z)
 						has_pos = true
 				"hq179_boat":
 					focus_label = "Xuồng HQ-179-01"
@@ -5413,7 +5672,7 @@ func _on_gps_changed(active: bool, label: String, world_pos: Vector3) -> void:
 		var lbl := label if not label.is_empty() else "Điểm GPS đã ghim"
 		if bool(_active_vehicle.call("set_chauffeur_destination", world_pos, lbl, -1)):
 			_hud.set_chauffeur_status(str(_active_vehicle.call("get_orderly_status_text")), -1)
-	elif active and (_active_vehicle == _csb8002 or _active_vehicle == _ssn189 or _active_vehicle == _cq_boat or _active_vehicle == _csb_rhib_cano or _active_vehicle == _hq179 or _active_vehicle == _hq179_boat):
+	elif active and (_active_vehicle == _csb8002 or _active_vehicle == _csb8005 or _active_vehicle == _ssn189 or _active_vehicle == _cq_boat or _active_vehicle == _csb_rhib_cano or _active_vehicle == _csb8005_rhib or _active_vehicle == _hq179 or _active_vehicle == _hq179_boat):
 		var hint := "Đã ghim GPS! Bấm nút [Chạy GPS] trên bảng lái để tàu tự hành tới điểm đã chọn."
 		if _tablet != null and _tablet.has_method("show_map_hint"):
 			_tablet.call("show_map_hint", hint)
@@ -5587,6 +5846,10 @@ func _exit_active_vehicle(force: bool = false) -> bool:
 
 	_vehicle_hud.hide_hud()
 	_sub_hud.hide_hud()
+	if _csb8002 != null and is_instance_valid(_csb8002):
+		_csb8002.set_hud(null)
+	if _csb8005 != null and is_instance_valid(_csb8005):
+		_csb8005.set_hud(null)
 	if _csb8002_hud != null:
 		_csb8002_hud.hide_hud()
 	if _hq179_hud != null:
@@ -5792,11 +6055,12 @@ func _deploy_commander_drone() -> bool:
 	if _active_aerial_mode == "drone":
 		return true
 	var from_csb := (_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002))
+	var from_csb8005 := (_active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005))
 	var from_hq179 := (_active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179))
-	var from_carrier := from_csb or from_hq179
+	var from_carrier := from_csb or from_csb8005 or from_hq179
 	if (not from_carrier and _active_vehicle != null) or not _active_aerial_mode.is_empty() or is_any_minigame_active():
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời hoặc ở trên Tàu CSB 8002 / Kỳ Hạm HQ-179!", 3.6)
+			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời hoặc ở trên Tàu CSB 8002 / CSB 8005 / Kỳ Hạm HQ-179!", 3.6)
 		return false
 	if InteriorManager.is_inside_interior or _is_camera_inside_ship_interior():
 		if _hud != null:
@@ -5856,6 +6120,33 @@ func _deploy_commander_drone() -> bool:
 			_uav_hud.show_for_uav(_commander_drone, "FLYCAM · CSB 8002", "drone")
 		if _hud != null:
 			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ tàu CSB 8002 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0)
+		return true
+
+	if from_csb8005:
+		_drone_carrier_vehicle = _csb8005
+		_drone_csb_was_walking = _csb8005.is_walking_onboard()
+		_drone_hq179_was_walking = false
+		var pad_local_8005 := _csb8005.get_drone_launch_local_pad()
+		var deployed_8005 := _commander_drone.deploy_from_carrier(_player, _csb8005, pad_local_8005)
+		if not deployed_8005:
+			_drone_carrier_vehicle = null
+			_drone_csb_was_walking = false
+			return false
+		_csb8005.set_drone_remote_handover(true)
+		if _csb8002_hud != null:
+			_csb8002_hud.visible = false
+		var csb8005_drone_cam := _commander_drone.get_active_pilot_camera()
+		if csb8005_drone_cam != null:
+			csb8005_drone_cam.current = true
+			csb8005_drone_cam.make_current()
+		_active_aerial_mode = "drone"
+		_silent_drone_recall = false
+		if _hud != null:
+			_hud.set_hud_mode("uav")
+		if _uav_hud != null:
+			_uav_hud.show_for_uav(_commander_drone, "FLYCAM · CSB 8005", "drone")
+		if _hud != null:
+			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ tàu CSB 8005 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0)
 		return true
 
 	if from_hq179:
@@ -5932,6 +6223,8 @@ func _request_exit_commander_drone() -> void:
 		if _hud != null:
 			if _drone_carrier_vehicle == _csb8002:
 				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.5)
+			elif _drone_carrier_vehicle == _csb8005:
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8005...", 4.5)
 			elif _drone_carrier_vehicle == _hq179:
 				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp Kỳ Hạm HQ-179...", 4.5)
 			else:
@@ -5971,6 +6264,26 @@ func _on_commander_drone_recalled() -> void:
 		GameState.has_interact_prompt = false
 		if not _silent_drone_recall and _hud != null:
 			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp tàu CSB 8002!", 4.4)
+		_silent_drone_recall = false
+		return
+
+	if carrier == _csb8005 and _active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005):
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(false)
+		_csb8005.set_drone_remote_handover(false)
+		if _csb8002_hud != null:
+			_csb8005.set_hud(_csb8002_hud)
+			_csb8002_hud.show_for_vessel(_csb8005)
+		_sync_csb8002_rhib_hud_state()
+		if _hud != null:
+			_hud.set_hud_mode("onboard_walk" if was_walking else "submarine")
+		_last_prompt_visible = false
+		_last_prompt_text = ""
+		_last_chauffeur_prompt_visible = false
+		GameState.has_interact_prompt = false
+		if not _silent_drone_recall and _hud != null:
+			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp tàu CSB 8005!", 4.4)
 		_silent_drone_recall = false
 		return
 
@@ -6064,6 +6377,8 @@ func _on_uav_flight_mode_selected(mode_id: String) -> void:
 					_hud.show_toast("[FLYCAM] Chế độ Orbit Kỳ Hạm HQ-179 — Flycam bay vòng tròn quanh Kỳ Hạm!", 4.0)
 				elif _drone_carrier_vehicle == _csb8002:
 					_hud.show_toast("[FLYCAM] Chế độ Orbit Tàu CSB 8002 — Flycam bay vòng tròn quanh tàu!", 4.0)
+				elif _drone_carrier_vehicle == _csb8005:
+					_hud.show_toast("[FLYCAM] Chế độ Orbit Tàu CSB 8005 — Flycam bay vòng tròn quanh tàu!", 4.0)
 				else:
 					_hud.show_toast("[FLYCAM] Chế độ Orbit Thủ Trưởng — Flycam bay vòng tròn quanh vị trí Thủ Trưởng!", 4.0)
 			"scenic_island":
@@ -6071,6 +6386,8 @@ func _on_uav_flight_mode_selected(mode_id: String) -> void:
 					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Kỳ Hạm HQ-179 & Biển Đông!", 4.2)
 				elif _drone_carrier_vehicle == _csb8002:
 					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Tàu CSB 8002 & Biển Đông!", 4.2)
+				elif _drone_carrier_vehicle == _csb8005:
+					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Tàu CSB 8005 & Biển Đông!", 4.2)
 				else:
 					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Đảo — Tự động quay 6 địa danh đẹp nhất Trường Sa Lớn!", 4.2)
 			"rth":
@@ -6078,6 +6395,8 @@ func _on_uav_flight_mode_selected(mode_id: String) -> void:
 					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp Kỳ Hạm HQ-179...", 4.2)
 				elif _drone_carrier_vehicle == _csb8002:
 					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.2)
+				elif _drone_carrier_vehicle == _csb8005:
+					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8005...", 4.2)
 				else:
 					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.2)
 
@@ -6758,7 +7077,10 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 	_observer_entered_from_interior = InteriorManager.is_inside_interior
 	_observer_saved_vehicle = _active_vehicle
 	_observer_saved_prev_cam = get_viewport().get_camera_3d()
-	_observer_saved_csb_walk = (_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+	_observer_saved_csb_walk = (
+		(_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+		or (_active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.is_walking_onboard())
+	)
 	_observer_saved_hq179_walk = (_active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking())
 	_observer_saved_chauffeur = _is_active_vehicle_in_chauffeur_mode()
 
@@ -6899,7 +7221,7 @@ func _exit_aircraft_observer_mode(silent: bool = false) -> void:
 				_hud.set_hud_mode("submarine")
 			if _sub_hud != null:
 				_sub_hud.visible = true
-		elif _active_vehicle == _csb8002:
+		elif _active_vehicle == _csb8002 or _active_vehicle == _csb8005:
 			if _hud != null:
 				_hud.set_hud_mode("onboard_walk" if saved_csb_walk else "submarine")
 			if _csb8002_hud != null:
@@ -7359,7 +7681,10 @@ func _on_exercise_camera_changed(active: bool) -> void:
 
 		_exercise_cam_entered_from_interior = InteriorManager.is_inside_interior
 		_exercise_cam_saved_vehicle = _active_vehicle
-		_exercise_cam_saved_csb_walk = (_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+		_exercise_cam_saved_csb_walk = (
+			(_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+			or (_active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.is_walking_onboard())
+		)
 		_exercise_cam_saved_hq179_walk = (_active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking())
 		_exercise_cam_saved_chauffeur = _is_active_vehicle_in_chauffeur_mode()
 
@@ -7442,7 +7767,7 @@ func _on_exercise_camera_changed(active: bool) -> void:
 				_hud.set_hud_mode("submarine")
 			if _sub_hud != null:
 				_sub_hud.visible = true
-		elif _active_vehicle == _csb8002:
+		elif _active_vehicle == _csb8002 or _active_vehicle == _csb8005:
 			if _hud != null:
 				_hud.set_hud_mode("onboard_walk" if saved_csb_walk else "submarine")
 			if _csb8002_hud != null:
@@ -7600,6 +7925,8 @@ func _on_hud_sprint_toggled(active: bool) -> void:
 		_hq179.call("set_touch_sprint", active and _active_vehicle == _hq179)
 	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("set_touch_sprint"):
 		_csb8002.call("set_touch_sprint", active and _active_vehicle == _csb8002)
+	if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("set_touch_sprint"):
+		_csb8005.call("set_touch_sprint", active and _active_vehicle == _csb8005)
 
 
 func _on_hud_look_dragged(delta_px: Vector2) -> void:
@@ -7636,7 +7963,7 @@ func _on_toggle_camera() -> void:
 			return
 		var cam_action := "periscope" if _active_vehicle == _ssn189 else "cam"
 		_active_vehicle.call("trigger_action", cam_action)
-		if _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and not _is_active_vehicle_in_chauffeur_mode():
+		if _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _csb8005 and not _is_active_vehicle_in_chauffeur_mode():
 			_vehicle_hud.set_actions(_active_vehicle.call("get_action_buttons"))
 		return
 	var is_tpp := _player.toggle_camera_mode()
@@ -7644,7 +7971,7 @@ func _on_toggle_camera() -> void:
 
 
 func _on_csb8002_walk_mode_changed(walking: bool) -> void:
-	if _active_vehicle != _csb8002 or _hud == null or not _active_aerial_mode.is_empty():
+	if (_active_vehicle != _csb8002 and _active_vehicle != _csb8005) or _hud == null or not _active_aerial_mode.is_empty():
 		return
 	_touch_move_cache = Vector2.ZERO
 	_hud.set_hud_mode("onboard_walk" if walking else "submarine")
@@ -7660,14 +7987,21 @@ func _on_hq179_walk_mode_changed(walking: bool) -> void:
 # ==============================================================================
 # V6.0.4 WAVE 3 — PORT RHIB DAVIT, HOIST & BASTION-P / S-400 FIRE CONTROL FLOW
 # ==============================================================================
+func _get_active_csb_rhib() -> CSBRhibCano:
+	if _active_vehicle == _csb8005 or _active_vehicle == _csb8005_rhib:
+		return _csb8005_rhib
+	return _csb_rhib_cano
+
+
 func _sync_csb8002_rhib_hud_state() -> void:
 	if _csb8002_hud == null or not is_instance_valid(_csb8002_hud):
 		return
-	if _csb_rhib_cano == null or not is_instance_valid(_csb_rhib_cano):
+	var rhib := _get_active_csb_rhib()
+	if rhib == null or not is_instance_valid(rhib):
 		_csb8002_hud.set_rhib_state(false, false)
 		return
-	var deployed := _csb_rhib_cano.get_rhib_state() != CSBRhibCano.RhibState.STOWED_ON_DAVIT
-	_csb8002_hud.set_rhib_state(deployed, _csb_rhib_cano.can_hoist_now())
+	var deployed := rhib.get_rhib_state() != CSBRhibCano.RhibState.STOWED_ON_DAVIT
+	_csb8002_hud.set_rhib_state(deployed, rhib.can_hoist_now())
 
 
 func _on_rhib_davit_state_changed(_new_state: int) -> void:
@@ -7675,30 +8009,47 @@ func _on_rhib_davit_state_changed(_new_state: int) -> void:
 
 
 func _on_csb_davit_toggle_requested() -> void:
-	if _csb_rhib_cano == null or not is_instance_valid(_csb_rhib_cano):
-		if _csb8002 != null and is_instance_valid(_csb8002):
+	var is_8005 := (_active_vehicle == _csb8005)
+	var rhib: CSBRhibCano = _csb8005_rhib if is_8005 else _csb_rhib_cano
+	var rhib_name := "CSB 8005-01" if is_8005 else "CSB 8002-01"
+	var ship_name := "CSB 8005" if is_8005 else "CSB 8002"
+	if rhib == null or not is_instance_valid(rhib):
+		if is_8005 and _csb8005 != null and is_instance_valid(_csb8005):
+			_csb8005.toggle_port_davit()
+		elif not is_8005 and _csb8002 != null and is_instance_valid(_csb8002):
 			_csb8002.toggle_port_davit()
 		return
-	var st := _csb_rhib_cano.get_rhib_state()
+	var st := rhib.get_rhib_state()
 	if st == CSBRhibCano.RhibState.STOWED_ON_DAVIT:
-		_csb_rhib_cano.request_lower_from_davit()
+		rhib.request_lower_from_davit()
 		_sync_csb8002_rhib_hud_state()
 	elif st == CSBRhibCano.RhibState.DEPLOYED_WATER:
-		if _csb_rhib_cano.can_hoist_now():
-			_handle_rhib_hoist_to_csb(false)
+		if rhib.can_hoist_now():
+			_handle_rhib_hoist_to_csb(false, rhib)
 		elif _hud != null:
-			_hud.show_toast("[XUỒNG CSB 8002-01] Canô RHIB đang ở xa mạn trái (> 16m) hoặc tốc độ chênh lệch lớn (> 16 km/h). Hãy đưa Canô áp sát CSB 8002 trước khi cẩu!", 4.8)
+			_hud.show_toast("[XUỒNG %s] Canô RHIB đang ở xa mạn tàu (> 16m) hoặc tốc độ chênh lệch lớn (> 16 km/h). Hãy đưa Canô áp sát %s trước khi cẩu!" % [rhib_name, ship_name], 4.8)
 	elif _hud != null:
-		_hud.show_toast("[XUỒNG CSB 8002-01] Cần cẩu mạn trái đang vận hành cáp, vui lòng chờ giây lát...", 3.0)
+		_hud.show_toast("[XUỒNG %s] Cần cẩu xuồng đang vận hành cáp, vui lòng chờ giây lát..." % rhib_name, 3.0)
 
 
 func _on_rhib_hoist_requested() -> void:
-	_handle_rhib_hoist_to_csb(_active_vehicle == _csb_rhib_cano)
+	_handle_rhib_hoist_to_csb(_active_vehicle == _csb_rhib_cano, _csb_rhib_cano)
+
+
+func _on_csb8005_rhib_hoist_requested() -> void:
+	_handle_rhib_hoist_to_csb(_active_vehicle == _csb8005_rhib, _csb8005_rhib)
+
+
+func _on_csb8005_rhib_chauffeur_arrived(_dest_name: String) -> void:
+	if _active_vehicle == _csb8005_rhib and _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
+		_hud.set_chauffeur_status(_csb8005_rhib.get_orderly_status_text(), -1)
 
 
 func _on_chauffeur_hoist_pressed() -> void:
 	if _active_vehicle == _csb_rhib_cano:
-		_handle_rhib_hoist_to_csb(true)
+		_handle_rhib_hoist_to_csb(true, _csb_rhib_cano)
+	elif _active_vehicle == _csb8005_rhib:
+		_handle_rhib_hoist_to_csb(true, _csb8005_rhib)
 	elif _active_vehicle == _hq179_boat:
 		_handle_hq179_boat_hoist(true)
 
@@ -7853,7 +8204,7 @@ func _on_hud_modal_closed(modal_id: String) -> void:
 	)
 	if _modal_saved_vehicle_hud:
 		_modal_saved_vehicle_hud = false
-		if can_restore and _active_vehicle != null and _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _hq179 and not _is_active_vehicle_in_chauffeur_mode() and _vehicle_hud != null and is_instance_valid(_vehicle_hud):
+		if can_restore and _active_vehicle != null and _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _csb8005 and _active_vehicle != _hq179 and not _is_active_vehicle_in_chauffeur_mode() and _vehicle_hud != null and is_instance_valid(_vehicle_hud):
 			_vehicle_hud.visible = true
 	if _modal_saved_sub_hud:
 		_modal_saved_sub_hud = false
@@ -7861,7 +8212,7 @@ func _on_hud_modal_closed(modal_id: String) -> void:
 			_sub_hud.visible = true
 	if _modal_saved_csb_hud:
 		_modal_saved_csb_hud = false
-		if can_restore and _active_vehicle == _csb8002 and _csb8002_hud != null and is_instance_valid(_csb8002_hud):
+		if can_restore and (_active_vehicle == _csb8002 or _active_vehicle == _csb8005) and _csb8002_hud != null and is_instance_valid(_csb8002_hud):
 			_csb8002_hud.visible = true
 	if _modal_saved_hq179_hud:
 		_modal_saved_hq179_hud = false
@@ -8069,6 +8420,8 @@ func _restore_loaded_active_vehicle() -> void:
 		_enter_vehicle(_hq179_boat)
 	elif av == "csb8002" and _csb8002 != null and is_instance_valid(_csb8002):
 		_enter_vehicle(_csb8002)
+	elif av == "csb8005" and _csb8005 != null and is_instance_valid(_csb8005):
+		_enter_vehicle(_csb8005)
 	elif av == "ssn189" and _ssn189 != null and is_instance_valid(_ssn189):
 		_enter_vehicle(_ssn189)
 	elif av == "cq01" and _cq_boat != null and is_instance_valid(_cq_boat):
@@ -8078,16 +8431,21 @@ func _restore_loaded_active_vehicle() -> void:
 		_enter_kilo636_interior_walk(true)
 
 
-func _handle_rhib_hoist_to_csb(from_inside_rhib: bool) -> void:
-	if _csb_rhib_cano == null or not is_instance_valid(_csb_rhib_cano):
+func _handle_rhib_hoist_to_csb(from_inside_rhib: bool, rhib_target: CSBRhibCano = null) -> void:
+	var rhib: CSBRhibCano = rhib_target if (rhib_target != null and is_instance_valid(rhib_target)) else _get_active_csb_rhib()
+	if rhib == null or not is_instance_valid(rhib):
 		return
-	if not _csb_rhib_cano.can_hoist_now():
+	var is_8005 := (rhib == _csb8005_rhib)
+	var carrier_ship: Node = _csb8005 if is_8005 else _csb8002
+	var rhib_name := "CSB 8005-01" if is_8005 else "CSB 8002-01"
+	var ship_name := "CSB 8005" if is_8005 else "CSB 8002"
+	if not rhib.can_hoist_now():
 		if _hud != null:
-			_hud.show_toast("[XUỒNG CSB 8002-01] Cần áp sát mạn trái CSB 8002 (< 16m) và giảm tốc (< 16 km/h) trước khi cẩu lên tàu!", 4.5)
+			_hud.show_toast("[XUỒNG %s] Cần áp sát mạn %s (< 16m) và giảm tốc (< 16 km/h) trước khi cẩu lên tàu!" % [rhib_name, ship_name], 4.5)
 		return
-	if from_inside_rhib and _active_vehicle == _csb_rhib_cano:
+	if from_inside_rhib and _active_vehicle == rhib:
 		_touch_move_cache = Vector2.ZERO
-		_csb_rhib_cano.exit_vehicle()
+		rhib.exit_vehicle()
 		_active_vehicle = null
 		if _player != null and is_instance_valid(_player):
 			_player.suppress_weather_hotkey_g = false
@@ -8097,12 +8455,12 @@ func _handle_rhib_hoist_to_csb(from_inside_rhib: bool) -> void:
 			_hud.call("set_chauffeur_hoist_visible", false)
 		_vehicle_hud.hide_hud()
 		_sub_hud.hide_hud()
-		if _csb8002 != null and is_instance_valid(_csb8002):
-			_enter_vehicle(_csb8002, "rhib_hoist")
+		if carrier_ship != null and is_instance_valid(carrier_ship):
+			_enter_vehicle(carrier_ship, "rhib_hoist")
 		else:
 			_player.set_player_active(true)
 			_hud.set_hud_mode("foot")
-	_csb_rhib_cano.request_hoist_to_davit()
+	rhib.request_hoist_to_davit()
 	_sync_csb8002_rhib_hud_state()
 
 
@@ -8308,11 +8666,18 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 			_exit_active_vehicle(true)
 		_csb_rhib_cano.restore_save_state({})
 		_sync_csb8002_rhib_hud_state()
+	if reset_world_objects and _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
+		if _active_vehicle == _csb8005_rhib:
+			_exit_active_vehicle(true)
+		_csb8005_rhib.restore_save_state({})
+		_sync_csb8002_rhib_hud_state()
 	if _missile_sim != null and is_instance_valid(_missile_sim) and _missile_sim.has_method("cancel_ship_missile_cam"):
 		_missile_sim.call("cancel_ship_missile_cam")
 	if reset_world_objects:
 		if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("clear_active_projectiles"):
 			_csb8002.call("clear_active_projectiles")
+		if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("clear_active_projectiles"):
+			_csb8005.call("clear_active_projectiles")
 		if _ssn189 != null and is_instance_valid(_ssn189) and _ssn189.has_method("clear_active_projectiles"):
 			_ssn189.call("clear_active_projectiles")
 	if reset_world_objects and _hq179 != null and is_instance_valid(_hq179):
@@ -8336,6 +8701,14 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 
 func get_csb_rhib_cano() -> CSBRhibCano:
 	return _csb_rhib_cano
+
+
+func get_csb8005_vessel() -> OPV1800Vessel:
+	return _csb8005
+
+
+func get_csb8005_rhib() -> CSBRhibCano:
+	return _csb8005_rhib
 
 
 func get_hq179_vessel() -> HQ179Vessel:
@@ -8407,7 +8780,7 @@ func _on_vehicle_action_pressed(action_id: String) -> void:
 		else:
 			IslandCommandManager.play_sonar_ping()
 	_active_vehicle.call("trigger_action", action_id)
-	if _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _hq179:
+	if _active_vehicle != _ssn189 and _active_vehicle != _csb8002 and _active_vehicle != _csb8005 and _active_vehicle != _hq179:
 		_vehicle_hud.set_actions(_active_vehicle.call("get_action_buttons"))
 
 
@@ -9144,9 +9517,14 @@ func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -
 		owner = _csb8002
 		if ctx_label.is_empty():
 			ctx_label = "TÀU CSB 8002 · BOONG TÀU" if _csb8002.is_walking_onboard() else "TÀU CSB 8002 · BUỒNG LÁI"
+	elif _active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005):
+		cam = _csb8005.get_binoculars_camera() if _csb8005.has_method("get_binoculars_camera") else get_viewport().get_camera_3d()
+		owner = _csb8005
+		if ctx_label.is_empty():
+			ctx_label = "TÀU CSB 8005 · BOONG TÀU" if _csb8005.is_walking_onboard() else "TÀU CSB 8005 · BUỒNG LÁI"
 	else:
 		if _hud != null:
-			_hud.show_toast("[ỐNG NHÒM] Dùng ống nhòm trên đảo, Ban Công Hải Đăng 30m, hoặc boong/buồng lái HQ-179 & CSB 8002!", 3.6)
+			_hud.show_toast("[ỐNG NHÒM] Dùng ống nhòm trên đảo, Ban Công Hải Đăng 30m, hoặc boong/buồng lái HQ-179, CSB 8002 & CSB 8005!", 3.6)
 		return false
 
 	if cam == null or not is_instance_valid(cam):
@@ -9201,7 +9579,7 @@ func _on_binoculars_closed() -> void:
 		if saved_hud and not GameState.title_screen_open and not GameState.cinematic_playing:
 			_hud.visible = true
 	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
-		if saved_csb and not restore_blocked and _active_vehicle == _csb8002:
+		if saved_csb and not restore_blocked and (_active_vehicle == _csb8002 or _active_vehicle == _csb8005):
 			_csb8002_hud.visible = true
 	if _hq179_hud != null and is_instance_valid(_hq179_hud):
 		if saved_hq179 and not restore_blocked and _active_vehicle == _hq179:

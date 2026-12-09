@@ -22,6 +22,17 @@ signal cic_station_selected(station_id: String)
 signal port_davit_toggled(deployed: bool)
 signal port_davit_panel_requested()
 signal rope_ladder_toggled(deployed: bool)
+signal sar_mission_state_changed(vessel_id: String, stage: String, detail: String)
+signal sar_victim_docked_at_pier(vessel_id: String, pier_pickup_pos: Vector3, victim_info: Dictionary)
+
+enum SarMissionStage {
+	SAR_IDLE,
+	SAR_TRANSIT,
+	SAR_DECEL_ALIGN,
+	SAR_RHIB_ACTIVE,
+	SAR_RETURN_PORT,
+}
+const SAR_PIER_PICKUP_POS := Vector3(219.5, 2.85, 54.0)
 
 const BUILDER_SCRIPT_PATH: String = "res://scenes/vehicles/csb8002_model_builder.gd"
 const ShipBowWaveVFXScript := preload("res://scenes/vehicles/ship_bow_wave_vfx.gd")
@@ -158,6 +169,13 @@ var _port_davit_control_box: Node3D = null
 var _port_davit_deployed: bool = false
 var _port_davit_cables_active: bool = false
 var _port_davit_swing_t: float = 0.0
+var _rhib_cano: Node = null
+var _sar_stage: int = SarMissionStage.SAR_IDLE
+var _sar_target_xz: Vector2 = Vector2.ZERO
+var _sar_standoff_xz: Vector2 = Vector2.ZERO
+var _sar_victim_info: Dictionary = {}
+var _sar_align_timer: float = 0.0
+var _sar_stage_label: String = ""
 var _port_rope_ladder_mesh: MeshInstance3D = null
 var _rope_ladder_deployed: bool = false
 var _use_pending_exit_override: bool = false
@@ -394,6 +412,7 @@ func _ready() -> void:
 	_life_events = get_node_or_null("/root/IslandLifeEvents")
 	rotation_order = EULER_ORDER_YXZ
 	add_to_group("interactable_vehicles")
+	add_to_group("coast_guard_sar_ship")
 	_has_sprint_action = InputMap.has_action(&"sprint")
 
 	_hydro = ShipHydrodynamics3DOF.new()
@@ -436,6 +455,9 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
 		_ocean_physics.unregister_ship_footprint("csb8002")
+	_rhib_cano = null
+	_sar_stage = SarMissionStage.SAR_IDLE
+	_sar_victim_info.clear()
 	if _binoculars_active:
 		set_binoculars_view(false)
 	_touch_sprint_active = false
@@ -1845,7 +1867,7 @@ func _has_active_weapons_or_cooldowns() -> bool:
 
 func _physics_process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
-	if not _is_controlling and not autopilot_mission and not _drone_remote_paused and _is_moored_at_berth and not _wc_active_l and not _wc_active_r and not _has_active_weapons_or_cooldowns():
+	if not _is_controlling and not autopilot_mission and _sar_stage == SarMissionStage.SAR_IDLE and not _drone_remote_paused and _is_moored_at_berth and not _wc_active_l and not _wc_active_r and not _has_active_weapons_or_cooldowns():
 		var sar_active := (_sar_heli != null and is_instance_valid(_sar_heli) and _sar_heli.is_taking_off_or_landing())
 		if not sar_active:
 			var in_other_interior := (
@@ -1928,7 +1950,13 @@ func _physics_process(delta: float) -> void:
 	if _is_moored_at_berth and not autopilot_mission and not _drone_remote_paused and absf(throttle) > 0.02:
 		_unmoor_vessel("[HẠM ĐỘI] Tháo dây neo & thu cầu lên tàu — Tàu CSB 8002 rời Cầu Cảng 3 Đông ra khơi!")
 
-	if autopilot_mission:
+	# Autonomous Maritime SAR tick (Wave 2 contract)
+	if _sar_stage != SarMissionStage.SAR_IDLE:
+		_step_maritime_sar_mission(dt)
+
+	if _sar_stage == SarMissionStage.SAR_DECEL_ALIGN or _sar_stage == SarMissionStage.SAR_RHIB_ACTIVE:
+		_step_manual_dynamics(dt, 0.0, 0.0)
+	elif autopilot_mission:
 		_step_ai_autopilot(dt)
 	elif _drone_remote_paused and _xo_temp_hold_active:
 		_step_xo_temp_hold(dt)
@@ -2354,10 +2382,10 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 
 	# Main Naval Pier 1 + Extended Naval Spine [10..250, -10..6]
 	p = _push_out_rect(p, 2.0, 258.0, -18.0, 16.5)
-	# Finger Pier 2 + Kilo 636 HQ-183 (West 133.5) + Molniya 377 (East 166.5) [124..182, 6..110]
-	p = _push_out_rect(p, 124.0, 182.0, 6.0, 110.0)
-	# Finger Pier 3 + Molniya 378 (West 201.5) -> max_x = 234.0 leaves CSB 8002 berth x=236.5 cleanly navigable!
-	p = _push_out_rect(p, 188.0, 234.0, 6.0, 114.0)
+	# Finger Pier 2 + Kilo 636 HQ-183 (West 133.5; Molniya 377 removed in v11.0.0) [124..166, 6..110]
+	p = _push_out_rect(p, 124.0, 166.0, 6.0, 110.0)
+	# Finger Pier 3 solid concrete (Molniya 378 removed in v11.0.0; leaves CSB 8005 & CSB 8002 berths clear!)
+	p = _push_out_rect(p, 202.0, 234.0, 6.0, 114.0)
 	# Zone B Heavy Technical Apron [250..354, -14..14]
 	p = _push_out_rect(p, 246.0, 362.0, -22.0, 22.0)
 	# Floating Drydock + Molniya 375 [292..314, 14..96]
@@ -4598,6 +4626,8 @@ func get_boarding_distance_sq(world_pos: Vector3) -> float:
 
 
 func enter_vehicle(player: Node3D) -> void:
+	if is_busy_with_sar():
+		abort_maritime_sar()
 	_player_ref = player
 	_is_controlling = true
 	_is_walking_onboard = false
@@ -5820,6 +5850,7 @@ func _reset_all_weapons_pools_and_fx() -> void:
 
 
 func restore_save_state(data: Dictionary) -> void:
+	abort_maritime_sar()
 	_use_pending_exit_override = false
 	_reset_all_weapons_pools_and_fx()
 	if data.is_empty():
@@ -5929,6 +5960,156 @@ func _sync_ocean_ship_footprint() -> void:
 			40.0,
 			HALF_BEAM_M
 		)
+
+
+# ==============================================================================
+# MARITIME SAR AUTONOMOUS API (WAVE 2 CONTRACT — group "coast_guard_sar_ship")
+# ==============================================================================
+func bind_rhib_cano(rhib: Node) -> void:
+	_rhib_cano = rhib
+
+
+func is_busy_with_sar() -> bool:
+	return _sar_stage != SarMissionStage.SAR_IDLE
+
+
+func dispatch_maritime_sar(target_xz: Vector2, victim_info: Dictionary = {}) -> bool:
+	if is_busy_with_sar() or _is_controlling:
+		return false
+	_sar_target_xz = target_xz
+	_sar_victim_info = victim_info.duplicate(true)
+	_sar_align_timer = 0.0
+
+	var cur_xz := Vector2(global_position.x, global_position.z)
+	var approach_dir := cur_xz - target_xz
+	if approach_dir.length_squared() < 1.0:
+		approach_dir = Vector2(-1.0, 0.0)
+	approach_dir = approach_dir.normalized()
+	var standoff := target_xz + approach_dir * 35.0
+	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
+		standoff = _ocean_physics.call("clamp_marine_destination", standoff, false, false)
+	_sar_standoff_xz = standoff
+
+	_sar_stage = SarMissionStage.SAR_TRANSIT
+	_sar_stage_label = "Cơ động ra hiện trường cứu hộ"
+	start_gps_autopilot(standoff, "Cứu Hộ SAR (%.0f, %.0f)" % [target_xz.x, target_xz.y])
+	sar_mission_state_changed.emit("csb8002", "transit", "CSB 8002 rời Cầu Cảng 3 Đông cơ động cứu hộ!")
+	return true
+
+
+func abort_maritime_sar() -> void:
+	if _sar_stage == SarMissionStage.SAR_IDLE:
+		return
+	if _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("abort_sar_pickup_sortie"):
+		_rhib_cano.call("abort_sar_pickup_sortie")
+	_sar_stage = SarMissionStage.SAR_IDLE
+	_sar_stage_label = ""
+	_sar_victim_info.clear()
+	_sar_align_timer = 0.0
+	sar_mission_state_changed.emit("csb8002", "aborted", "CSB 8002 đã hủy nhiệm vụ cứu hộ SAR.")
+
+
+func get_sar_observer_camera_pose() -> Dictionary:
+	if _sar_stage == SarMissionStage.SAR_RHIB_ACTIVE and _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("is_deployed") and bool(_rhib_cano.call("is_deployed")):
+		var rpos: Vector3 = (_rhib_cano as Node3D).global_position
+		var ryaw: float = (_rhib_cano as Node3D).global_rotation.y
+		var fwd := Vector3(-sin(ryaw), 0.0, -cos(ryaw))
+		var side := Vector3(cos(ryaw), 0.0, -sin(ryaw))
+		var cam_pos := rpos - fwd * 12.5 + side * 8.5 + Vector3(0.0, 5.2, 0.0)
+		var stage_txt := str(_rhib_cano.call("get_sar_stage_name")) if _rhib_cano.has_method("get_sar_stage_name") else _sar_stage_label
+		return {
+			"pos": cam_pos,
+			"look_at": rpos + Vector3(0.0, 1.0, 0.0),
+			"label": "CSB 8002-01 · %s" % stage_txt,
+			"stage": stage_txt,
+			"vessel_id": "csb8002",
+		}
+	var fwd_s := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
+	var right_s := Vector3(cos(_yaw), 0.0, -sin(_yaw))
+	var cam_s := global_position + fwd_s * 54.0 + right_s * 42.0 + Vector3(0.0, 19.5, 0.0)
+	return {
+		"pos": cam_s,
+		"look_at": global_position + Vector3(0.0, 6.5, 0.0),
+		"label": "CSB 8002 · %s" % (_sar_stage_label if not _sar_stage_label.is_empty() else _ap_mission_label),
+		"stage": _sar_stage_label,
+		"vessel_id": "csb8002",
+	}
+
+
+func _step_maritime_sar_mission(dt: float) -> void:
+	match _sar_stage:
+		SarMissionStage.SAR_TRANSIT:
+			var dist_standoff := Vector2(global_position.x, global_position.z).distance_to(_sar_standoff_xz)
+			if not autopilot_mission or dist_standoff <= 18.0:
+				autopilot_mission = false
+				_ap_phase = 0
+				_ap_route.clear()
+				_sar_stage = SarMissionStage.SAR_DECEL_ALIGN
+				_sar_align_timer = 0.0
+				_sar_stage_label = "Giảm tốc & quay mũi chống sóng"
+				_ap_mission_label = "Giữ vị trí SAR (35m)"
+				sar_mission_state_changed.emit("csb8002", "aligning", "CSB 8002 tới cách nạn nhân 35m, giảm tốc về 0 km/h quay mũi chống sóng!")
+		SarMissionStage.SAR_DECEL_ALIGN:
+			_sar_align_timer += dt
+			var target_yaw := _yaw
+			if _game_state != null and _game_state.get("wind_dir_xz") is Vector2:
+				var wd: Vector2 = _game_state.get("wind_dir_xz") as Vector2
+				if wd.length_squared() > 0.01:
+					target_yaw = atan2(wd.x, wd.y)
+			var yaw_err := angle_difference(_yaw, target_yaw)
+			_yaw = wrapf(_yaw + clampf(yaw_err, -0.42 * dt, 0.42 * dt), -PI, PI)
+			_speed_mps = move_toward(_speed_mps, 0.0, 3.8 * dt)
+			if _hydro != null:
+				_hydro.surge_mps = _speed_mps
+				_hydro.sway_mps = move_toward(_hydro.sway_mps, 0.0, 3.0 * dt)
+				_hydro.yaw_rate = 0.0
+				_hydro.world_vel_xz = Vector2(-sin(_yaw), -cos(_yaw)) * _speed_mps
+			if (absf(_speed_mps) < 0.35 and absf(yaw_err) < 0.22) or _sar_align_timer >= 4.5:
+				_speed_mps = 0.0
+				if _hydro != null:
+					_hydro.reset_motion(false)
+				_sar_stage = SarMissionStage.SAR_RHIB_ACTIVE
+				_sar_stage_label = "Hạ xuồng RHIB CSB 8002-01 vớt nạn nhân"
+				_ap_mission_label = "Đang hạ xuồng cứu hộ"
+				sar_mission_state_changed.emit("csb8002", "rhib_launch", "CSB 8002 hạ xuồng RHIB CSB 8002-01 ra vớt nạn nhân!")
+				if _rhib_cano != null and is_instance_valid(_rhib_cano) and _rhib_cano.has_method("start_sar_pickup_sortie"):
+					var ok: bool = bool(_rhib_cano.call("start_sar_pickup_sortie", _sar_target_xz, Callable(self, "_on_sar_rhib_picked_up"), Callable(self, "_on_sar_rhib_recovered")))
+					if not ok:
+						_on_sar_rhib_picked_up()
+						_on_sar_rhib_recovered()
+				else:
+					_on_sar_rhib_picked_up()
+					_on_sar_rhib_recovered()
+		SarMissionStage.SAR_RHIB_ACTIVE:
+			_speed_mps = move_toward(_speed_mps, 0.0, 4.0 * dt)
+			if _hydro != null:
+				_hydro.reset_motion(false)
+		SarMissionStage.SAR_RETURN_PORT:
+			if _is_moored_at_berth:
+				var done_info := _sar_victim_info.duplicate(true)
+				_sar_stage = SarMissionStage.SAR_IDLE
+				_sar_stage_label = ""
+				_sar_victim_info.clear()
+				sar_mission_state_changed.emit("csb8002", "docked_at_pier", "CSB 8002 đã cập Cầu Cảng 3 Đông bàn giao nạn nhân cho Xe Cấp Cứu 115!")
+				sar_victim_docked_at_pier.emit("csb8002", SAR_PIER_PICKUP_POS, done_info)
+				vessel_announcement.emit("[CSB 8002] Đã cập chuẩn Cầu Cảng 3 Đông an toàn! Bàn giao nạn nhân cho lực lượng Quân Y 115.")
+
+
+func _on_sar_rhib_picked_up() -> void:
+	_sar_stage_label = "Xuồng CSB 8002-01 đã vớt nạn nhân lên xuồng"
+	var ext_cb: Variant = _sar_victim_info.get("on_picked_up")
+	if ext_cb is Callable and (ext_cb as Callable).is_valid():
+		(ext_cb as Callable).call()
+	sar_mission_state_changed.emit("csb8002", "victim_picked_up", "Xuồng CSB 8002-01 đã vớt nạn nhân mặc áo phao lên xuồng an toàn!")
+
+
+func _on_sar_rhib_recovered() -> void:
+	if _sar_stage != SarMissionStage.SAR_RHIB_ACTIVE:
+		return
+	_sar_stage = SarMissionStage.SAR_RETURN_PORT
+	_sar_stage_label = "Đưa nạn nhân quay về Cầu Cảng 3 Đông"
+	sar_mission_state_changed.emit("csb8002", "returning_port", "Đã thu hồi xuồng CSB 8002-01 lên tàu! CSB 8002 quay về Cầu Cảng 3 Đông.")
+	start_autopilot_patrol("return")
 
 
 func _sample_shell_island_terrain_y(wx: float, wz: float) -> float:
