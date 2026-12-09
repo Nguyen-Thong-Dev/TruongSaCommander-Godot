@@ -479,8 +479,8 @@ class RotatingMinimapControl extends Control:
 					elif uid == "vn8618":
 						u_col = Color(1.0, 0.86, 0.34)
 						u_tex = _tex_vn8618
-					elif uid == "csb8002":
-						u_col = Color(0.28, 0.86, 1.0)
+					elif uid == "csb8002" or uid == "csb8005":
+						u_col = Color(0.28, 0.86, 1.0) if uid == "csb8002" else Color(1.0, 0.56, 0.24)
 						u_tex = _tex_csb8002
 						is_air = false
 					elif uid == "hq179":
@@ -3879,7 +3879,7 @@ func _get_short_location_vi() -> String:
 	if p.z >= -40.0 and p.z <= 125.0 and p.x >= 248.0 and p.x <= 360.0:
 		return "Xưởng Molniya · Zone B"
 	if p.z >= -24.0 and p.z <= 125.0 and p.x >= 190.0 and p.x < 248.0:
-		return "Cầu Cảng 3 · CSB 8002"
+		return "Cầu Cảng 3 · CSB 8002 / 8005"
 	if p.z > -24.0 and p.x >= 6.0 and p.x < 190.0:
 		return "Quân Cảng"
 	if p.z > -60.0 and p.x < -14.0 and p.x > -120.0:

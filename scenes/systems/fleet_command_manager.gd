@@ -31,6 +31,7 @@ const ROE_WEAPONS_FREE: String = "WEAPONS_FREE"
 # Ship IDs (exact cross-worker contract)
 const SHIP_HQ179: String = "hq179"
 const SHIP_CSB8002: String = "csb8002"
+const SHIP_CSB8005: String = "csb8005"
 const SHIP_KILO636: String = "kilo636"
 
 # Coordination & tactical engagement tuning
@@ -75,6 +76,7 @@ const CD_TRACK_REPORT_SEC: float = 14.0
 # Bound world references (nulled cleanly in _exit_tree)
 var _hq179: Node = null
 var _csb8002: Node = null
+var _csb8005: Node = null
 var _kilo636: Node = null
 var _c4isr_net: Node = null
 var _exercise_dir: Node = null
@@ -93,24 +95,29 @@ var _kilo_target_depth: float = 0.0
 # Pre-allocated waypoint queues (manual user routes + public view arrays for Tablet)
 var _manual_wps_hq179: Array[Vector2] = []
 var _manual_wps_csb8002: Array[Vector2] = []
+var _manual_wps_csb8005: Array[Vector2] = []
 var _manual_wps_kilo636: Array[Vector2] = []
 
 var _view_wps_hq179: Array[Vector2] = []
 var _view_wps_csb8002: Array[Vector2] = []
+var _view_wps_csb8005: Array[Vector2] = []
 var _view_wps_kilo636: Array[Vector2] = []
 var _waypoints_dict: Dictionary = {}
 
 # Flat formation & dispatch state (0 dict hash allocs in tick)
 var _form_goal_hq179: Vector2 = Vector2.INF
 var _form_goal_csb8002: Vector2 = Vector2.INF
+var _form_goal_csb8005: Vector2 = Vector2.INF
 var _form_goal_kilo636: Vector2 = Vector2.INF
 
 var _last_sent_xz_hq179: Vector2 = Vector2.INF
 var _last_sent_xz_csb8002: Vector2 = Vector2.INF
+var _last_sent_xz_csb8005: Vector2 = Vector2.INF
 var _last_sent_xz_kilo636: Vector2 = Vector2.INF
 
 var _last_reissue_hq179: float = -10.0
 var _last_reissue_csb8002: float = -10.0
+var _last_reissue_csb8005: float = -10.0
 var _last_reissue_kilo636: float = -10.0
 
 var _rth_detached_ships: Dictionary = {}
@@ -124,6 +131,7 @@ var _cd_hq179_vls: float = 0.0
 var _cd_hq179_gun: float = 0.0
 var _cd_hq179_ciws: float = 0.0
 var _cd_csb8002: float = 0.0
+var _cd_csb8005: float = 0.0
 var _cd_kilo636: float = 0.0
 var _hq179_prefer_shore_next: bool = false
 
@@ -154,6 +162,7 @@ func _exit_tree() -> void:
 	set_process(false)
 	_hq179 = null
 	_csb8002 = null
+	_csb8005 = null
 	_kilo636 = null
 	_c4isr_net = null
 	_exercise_dir = null
@@ -163,9 +172,11 @@ func _exit_tree() -> void:
 	_audio_mgr = null
 	_manual_wps_hq179.clear()
 	_manual_wps_csb8002.clear()
+	_manual_wps_csb8005.clear()
 	_manual_wps_kilo636.clear()
 	_view_wps_hq179.clear()
 	_view_wps_csb8002.clear()
+	_view_wps_csb8005.clear()
 	_view_wps_kilo636.clear()
 	_waypoints_dict.clear()
 	_rth_detached_ships.clear()
@@ -176,20 +187,24 @@ func _exit_tree() -> void:
 func _init_preallocated_containers() -> void:
 	_manual_wps_hq179.clear()
 	_manual_wps_csb8002.clear()
+	_manual_wps_csb8005.clear()
 	_manual_wps_kilo636.clear()
 	_view_wps_hq179.clear()
 	_view_wps_csb8002.clear()
+	_view_wps_csb8005.clear()
 	_view_wps_kilo636.clear()
 
 	_rth_detached_ships = {
 		SHIP_HQ179: false,
 		SHIP_CSB8002: false,
+		SHIP_CSB8005: false,
 		SHIP_KILO636: false,
 	}
 
 	_waypoints_dict = {
 		SHIP_HQ179: _view_wps_hq179,
 		SHIP_CSB8002: _view_wps_csb8002,
+		SHIP_CSB8005: _view_wps_csb8005,
 		SHIP_KILO636: _view_wps_kilo636,
 	}
 
@@ -223,11 +238,14 @@ func bind_fleet_systems(
 	csb8002: Node,
 	kilo636: Node,
 	c4isr_net: Node = null,
-	exercise_dir: Node = null
+	exercise_dir: Node = null,
+	csb8005: Node = null
 ) -> void:
 	_hq179 = hq179
 	_csb8002 = csb8002
 	_kilo636 = kilo636
+	if csb8005 != null:
+		_csb8005 = csb8005
 	if c4isr_net != null:
 		_c4isr_net = c4isr_net
 	if exercise_dir != null:
@@ -243,6 +261,7 @@ func bind_fleet_systems(
 func reset_fleet_commands() -> void:
 	_manual_wps_hq179.clear()
 	_manual_wps_csb8002.clear()
+	_manual_wps_csb8005.clear()
 	_manual_wps_kilo636.clear()
 
 	_active_formation = FORMATION_NONE
@@ -252,17 +271,21 @@ func reset_fleet_commands() -> void:
 
 	_form_goal_hq179 = Vector2.INF
 	_form_goal_csb8002 = Vector2.INF
+	_form_goal_csb8005 = Vector2.INF
 	_form_goal_kilo636 = Vector2.INF
 
 	_last_sent_xz_hq179 = Vector2.INF
 	_last_sent_xz_csb8002 = Vector2.INF
+	_last_sent_xz_csb8005 = Vector2.INF
 	_last_sent_xz_kilo636 = Vector2.INF
 
 	_last_reissue_hq179 = -10.0
 	_last_reissue_csb8002 = -10.0
+	_last_reissue_csb8005 = -10.0
 	_last_reissue_kilo636 = -10.0
 	_rth_detached_ships[SHIP_HQ179] = false
 	_rth_detached_ships[SHIP_CSB8002] = false
+	_rth_detached_ships[SHIP_CSB8005] = false
 	_rth_detached_ships[SHIP_KILO636] = false
 
 	_elapsed_t = 0.0
@@ -273,6 +296,7 @@ func reset_fleet_commands() -> void:
 	_cd_hq179_gun = 0.0
 	_cd_hq179_ciws = 0.0
 	_cd_csb8002 = 0.0
+	_cd_csb8005 = 0.0
 	_cd_kilo636 = 0.0
 	_hq179_prefer_shore_next = false
 
@@ -357,17 +381,21 @@ func clear_all_waypoints() -> void:
 	var had_any := (
 		not _manual_wps_hq179.is_empty()
 		or not _manual_wps_csb8002.is_empty()
+		or not _manual_wps_csb8005.is_empty()
 		or not _manual_wps_kilo636.is_empty()
 	)
 	_manual_wps_hq179.clear()
 	_manual_wps_csb8002.clear()
+	_manual_wps_csb8005.clear()
 	_manual_wps_kilo636.clear()
 	_last_sent_xz_hq179 = Vector2.INF
 	_last_sent_xz_csb8002 = Vector2.INF
+	_last_sent_xz_csb8005 = Vector2.INF
 	_last_sent_xz_kilo636 = Vector2.INF
 	if _active_formation == FORMATION_NONE:
 		_stop_ship_gps_if_idle_and_allowed(SHIP_HQ179)
 		_stop_ship_gps_if_idle_and_allowed(SHIP_CSB8002)
+		_stop_ship_gps_if_idle_and_allowed(SHIP_CSB8005)
 		_stop_ship_gps_if_idle_and_allowed(SHIP_KILO636)
 	else:
 		_stop_ship_gps_if_idle_and_allowed(SHIP_HQ179)
@@ -385,6 +413,8 @@ func get_ship_waypoints(ship_id: String) -> Array[Vector2]:
 			return _view_wps_hq179
 		SHIP_CSB8002:
 			return _view_wps_csb8002
+		SHIP_CSB8005:
+			return _view_wps_csb8005
 		SHIP_KILO636:
 			return _view_wps_kilo636
 		_:
@@ -410,12 +440,15 @@ func command_formation(formation_id: String, anchor_xz: Vector2 = Vector2.INF) -
 	_active_formation = fid
 	_form_goal_hq179 = Vector2.INF
 	_form_goal_csb8002 = Vector2.INF
+	_form_goal_csb8005 = Vector2.INF
 	_form_goal_kilo636 = Vector2.INF
 	_last_sent_xz_csb8002 = Vector2.INF
+	_last_sent_xz_csb8005 = Vector2.INF
 	_last_sent_xz_kilo636 = Vector2.INF
 	if fid != FORMATION_NONE:
 		_rth_detached_ships[SHIP_HQ179] = false
 		_rth_detached_ships[SHIP_CSB8002] = false
+		_rth_detached_ships[SHIP_CSB8005] = false
 		_rth_detached_ships[SHIP_KILO636] = false
 
 	var msg := ""
@@ -425,18 +458,21 @@ func command_formation(formation_id: String, anchor_xz: Vector2 = Vector2.INF) -
 			msg = "[BIÊN ĐỘI] Đã tắt đội hình tự động - Các tàu hành trình độc lập."
 		FORMATION_LINE_AHEAD:
 			_manual_wps_csb8002.clear()
+			_manual_wps_csb8005.clear()
 			_manual_wps_kilo636.clear()
 			_setup_flagship_lead_departure(anchor_xz)
 			_apply_formation_stations(true)
-			msg = "[BIÊN ĐỘI] Lập đội hình HÀNG DỌC (220m): HQ-179 dẫn đầu -> CSB 8002 (-220m) -> Kilo 636 (-440m)!"
+			msg = "[BIÊN ĐỘI] Lập đội hình HÀNG DỌC (220m): HQ-179 -> CSB 8002 -> CSB 8005 -> Kilo 636!"
 		FORMATION_ECHELON:
 			_manual_wps_csb8002.clear()
+			_manual_wps_csb8005.clear()
 			_manual_wps_kilo636.clear()
 			_setup_flagship_lead_departure(anchor_xz)
 			_apply_formation_stations(true)
-			msg = "[BIÊN ĐỘI] Lập đội hình BẬC THANG (180m): HQ-179 dẫn đầu · CSB 8002 & Kilo 636 chếch phải-sau 45°!"
+			msg = "[BIÊN ĐỘI] Lập đội hình BẬC THANG (180m): HQ-179 dẫn đầu · CSB 8002, CSB 8005 & Kilo 636 chếch phải-sau 45°!"
 		FORMATION_ESCORT_FLAGSHIP:
 			_manual_wps_csb8002.clear()
+			_manual_wps_csb8005.clear()
 			_manual_wps_kilo636.clear()
 			if anchor_xz.is_finite() and not _is_ship_manually_piloted(SHIP_HQ179):
 				var safe_a := _clamp_marine_xz(anchor_xz)
@@ -444,10 +480,11 @@ func command_formation(formation_id: String, anchor_xz: Vector2 = Vector2.INF) -
 				_manual_wps_hq179.append(safe_a)
 				_dispatch_ship_goto(SHIP_HQ179, safe_a, "Hộ Tống Kỳ Hạm")
 			_apply_formation_stations(true)
-			msg = "[BIÊN ĐỘI] Kích hoạt HỘ TỐNG KỲ HẠM: CSB 8002 bảo vệ mạn trái (-145m) & Kilo 636 mạn phải (+145m) bám sát HQ-179!"
+			msg = "[BIÊN ĐỘI] Kích hoạt HỘ TỐNG KỲ HẠM: CSB 8002 mạn trái, Kilo 636 mạn phải & CSB 8005 bọc hậu bảo vệ HQ-179!"
 		FORMATION_SCREEN_PERIMETER:
 			_manual_wps_hq179.clear()
 			_manual_wps_csb8002.clear()
+			_manual_wps_csb8005.clear()
 			_manual_wps_kilo636.clear()
 			_last_sent_xz_hq179 = Vector2.INF
 			_formation_anchor_xz = _resolve_screen_anchor_xz(anchor_xz)
@@ -471,6 +508,7 @@ func command_fleet_waypoint(world_xz: Vector2, clear_existing: bool = false) -> 
 	_resolve_missing_refs()
 	_rth_detached_ships[SHIP_HQ179] = false
 	_rth_detached_ships[SHIP_CSB8002] = false
+	_rth_detached_ships[SHIP_CSB8005] = false
 	_rth_detached_ships[SHIP_KILO636] = false
 	var safe_xz := _clamp_marine_xz(world_xz)
 
@@ -478,24 +516,28 @@ func command_fleet_waypoint(world_xz: Vector2, clear_existing: bool = false) -> 
 		_formation_anchor_xz = safe_xz
 		_manual_wps_hq179.clear()
 		_manual_wps_csb8002.clear()
+		_manual_wps_csb8005.clear()
 		_manual_wps_kilo636.clear()
 		_last_sent_xz_hq179 = Vector2.INF
 		_last_sent_xz_csb8002 = Vector2.INF
+		_last_sent_xz_csb8005 = Vector2.INF
 		_last_sent_xz_kilo636 = Vector2.INF
 		_apply_formation_stations(true)
 		_rebuild_public_waypoints_view()
 		_refresh_state_snapshot()
 		fleet_command_changed.emit()
-		fleet_announcement.emit("[BIÊN ĐỘI] Dịch chuyển vùng CẢNH GIỚI 3 HƯỚNG (R=320m) tới (%.0f, %.0f)!" % [safe_xz.x, safe_xz.y])
+		fleet_announcement.emit("[BIÊN ĐỘI] Dịch chuyển vùng CẢNH GIỚI (R=320m) tới (%.0f, %.0f)!" % [safe_xz.x, safe_xz.y])
 		return
 
 	if _active_formation == FORMATION_NONE:
 		if clear_existing:
 			_manual_wps_hq179.clear()
 			_manual_wps_csb8002.clear()
+			_manual_wps_csb8005.clear()
 			_manual_wps_kilo636.clear()
 			_last_sent_xz_hq179 = Vector2.INF
 			_last_sent_xz_csb8002 = Vector2.INF
+			_last_sent_xz_csb8005 = Vector2.INF
 			_last_sent_xz_kilo636 = Vector2.INF
 
 		# Compute staggered anti-collision approach offsets along fleet travel axis
@@ -506,10 +548,12 @@ func command_fleet_waypoint(world_xz: Vector2, clear_existing: bool = false) -> 
 
 		var wp_hq := safe_xz
 		var wp_csb := _clamp_marine_xz(safe_xz - right * 140.0 - fwd * 75.0)
+		var wp_csb5 := _clamp_marine_xz(safe_xz - fwd * 175.0)
 		var wp_kilo := _clamp_marine_xz(safe_xz + right * 140.0 - fwd * 75.0)
 		wp_csb = _ensure_min_separation(wp_csb, wp_hq, right, -1.0)
 		wp_kilo = _ensure_min_separation(wp_kilo, wp_hq, right, 1.0)
 		wp_kilo = _ensure_min_separation(wp_kilo, wp_csb, right, 1.0)
+		wp_csb5 = _ensure_min_separation_multi(wp_csb5, [wp_hq, wp_csb, wp_kilo], -fwd)
 
 		var added_any := false
 		if _manual_wps_hq179.size() < MAX_WAYPOINTS_PER_SHIP:
@@ -523,6 +567,12 @@ func command_fleet_waypoint(world_xz: Vector2, clear_existing: bool = false) -> 
 			_manual_wps_csb8002.append(wp_csb)
 			if empty_csb or not _is_ship_on_autopilot(_csb8002):
 				_dispatch_ship_goto(SHIP_CSB8002, _manual_wps_csb8002[0], "Biên Đội GPS")
+			added_any = true
+		if _csb8005 != null and is_instance_valid(_csb8005) and _manual_wps_csb8005.size() < MAX_WAYPOINTS_PER_SHIP:
+			var empty_csb5 := _manual_wps_csb8005.is_empty()
+			_manual_wps_csb8005.append(wp_csb5)
+			if empty_csb5 or not _is_ship_on_autopilot(_csb8005):
+				_dispatch_ship_goto(SHIP_CSB8005, _manual_wps_csb8005[0], "Biên Đội GPS")
 			added_any = true
 		if _manual_wps_kilo636.size() < MAX_WAYPOINTS_PER_SHIP:
 			var empty_kilo := _manual_wps_kilo636.is_empty()
@@ -602,6 +652,7 @@ func set_roe(roe_id: String) -> String:
 		_cd_hq179_vls = minf(_cd_hq179_vls, 0.4)
 		_cd_hq179_gun = minf(_cd_hq179_gun, 0.8)
 		_cd_csb8002 = minf(_cd_csb8002, 1.0)
+		_cd_csb8005 = minf(_cd_csb8005, 1.2)
 		_cd_kilo636 = minf(_cd_kilo636, 1.4)
 
 	var msg := ""
@@ -716,31 +767,37 @@ func command_fleet_return_to_harbor() -> String:
 	_resolve_missing_refs()
 	_manual_wps_hq179.clear()
 	_manual_wps_csb8002.clear()
+	_manual_wps_csb8005.clear()
 	_manual_wps_kilo636.clear()
 	_active_formation = FORMATION_NONE
 	_formation_anchor_xz = Vector2.INF
 	_kilo_target_depth = 0.0
 	_form_goal_hq179 = Vector2.INF
 	_form_goal_csb8002 = Vector2.INF
+	_form_goal_csb8005 = Vector2.INF
 	_form_goal_kilo636 = Vector2.INF
 	_last_sent_xz_hq179 = Vector2.INF
 	_last_sent_xz_csb8002 = Vector2.INF
+	_last_sent_xz_csb8005 = Vector2.INF
 	_last_sent_xz_kilo636 = Vector2.INF
 	_rth_detached_ships[SHIP_HQ179] = true
 	_rth_detached_ships[SHIP_CSB8002] = true
+	_rth_detached_ships[SHIP_CSB8005] = true
 	_rth_detached_ships[SHIP_KILO636] = true
 
 	if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("command_return_to_harbor"):
 		_hq179.call("command_return_to_harbor")
 	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("start_autopilot_patrol"):
 		_csb8002.call("start_autopilot_patrol", "return")
+	if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("start_autopilot_patrol"):
+		_csb8005.call("start_autopilot_patrol", "return")
 	if _kilo636 != null and is_instance_valid(_kilo636) and _kilo636.has_method("recall_to_berth"):
 		_kilo636.call("recall_to_berth")
 
 	_rebuild_public_waypoints_view()
 	_refresh_state_snapshot()
 	fleet_command_changed.emit()
-	var msg := "[BIÊN ĐỘI · VỀ CẢNG] Toàn biên đội (HQ-179 · CSB 8002 · Kilo 636) cơ động quay về neo đậu an toàn tại Quân Cảng Trường Sa!"
+	var msg := "[BIÊN ĐỘI · VỀ CẢNG] Toàn biên đội (HQ-179 · CSB 8002 · CSB 8005 · Kilo 636) cơ động quay về neo đậu an toàn tại Quân Cảng Trường Sa!"
 	fleet_announcement.emit(msg)
 	return msg
 
@@ -767,6 +824,8 @@ func _process(delta: float) -> void:
 		_cd_hq179_ciws = maxf(0.0, _cd_hq179_ciws - dt)
 	if _cd_csb8002 > 0.0:
 		_cd_csb8002 = maxf(0.0, _cd_csb8002 - dt)
+	if _cd_csb8005 > 0.0:
+		_cd_csb8005 = maxf(0.0, _cd_csb8005 - dt)
 	if _cd_kilo636 > 0.0:
 		_cd_kilo636 = maxf(0.0, _cd_kilo636 - dt)
 	if _track_report_cd > 0.0:
@@ -795,6 +854,8 @@ func _tick_fleet_coordination(step_dt: float) -> void:
 	if _step_ship_waypoint_queue(SHIP_HQ179, _manual_wps_hq179):
 		changed = true
 	if _step_ship_waypoint_queue(SHIP_CSB8002, _manual_wps_csb8002):
+		changed = true
+	if _step_ship_waypoint_queue(SHIP_CSB8005, _manual_wps_csb8005):
 		changed = true
 	if _step_ship_waypoint_queue(SHIP_KILO636, _manual_wps_kilo636):
 		changed = true
@@ -915,34 +976,43 @@ func _apply_formation_stations(force_reissue: bool) -> bool:
 
 	var st_hq := Vector2.INF
 	var st_csb := Vector2.INF
+	var st_csb5 := Vector2.INF
 	var st_kilo := Vector2.INF
 
 	match _active_formation:
 		FORMATION_LINE_AHEAD:
 			st_csb = _clamp_marine_xz(hq_xz - hq_fwd * LINE_AHEAD_SPACING_M + lead_xz)
 			st_csb = _ensure_min_separation(st_csb, hq_xz, -hq_fwd, 1.0)
-			st_kilo = _clamp_marine_xz(hq_xz - hq_fwd * (LINE_AHEAD_SPACING_M * 2.0) + lead_xz)
-			st_kilo = _ensure_min_separation_multi(st_kilo, [hq_xz, st_csb], -hq_fwd)
+			st_csb5 = _clamp_marine_xz(hq_xz - hq_fwd * (LINE_AHEAD_SPACING_M * 1.85) + lead_xz)
+			st_csb5 = _ensure_min_separation_multi(st_csb5, [hq_xz, st_csb], -hq_fwd)
+			st_kilo = _clamp_marine_xz(hq_xz - hq_fwd * (LINE_AHEAD_SPACING_M * 2.7) + lead_xz)
+			st_kilo = _ensure_min_separation_multi(st_kilo, [hq_xz, st_csb, st_csb5], -hq_fwd)
 		FORMATION_ECHELON:
 			var ech_dir := (hq_right - hq_fwd).normalized()
 			st_csb = _clamp_marine_xz(hq_xz + ech_dir * ECHELON_SPACING_M + lead_xz)
 			st_csb = _ensure_min_separation(st_csb, hq_xz, ech_dir, 1.0)
-			st_kilo = _clamp_marine_xz(hq_xz + ech_dir * (ECHELON_SPACING_M * 2.0) + lead_xz)
-			st_kilo = _ensure_min_separation_multi(st_kilo, [hq_xz, st_csb], ech_dir)
+			st_csb5 = _clamp_marine_xz(hq_xz + ech_dir * (ECHELON_SPACING_M * 1.85) + lead_xz)
+			st_csb5 = _ensure_min_separation_multi(st_csb5, [hq_xz, st_csb], ech_dir)
+			st_kilo = _clamp_marine_xz(hq_xz + ech_dir * (ECHELON_SPACING_M * 2.7) + lead_xz)
+			st_kilo = _ensure_min_separation_multi(st_kilo, [hq_xz, st_csb, st_csb5], ech_dir)
 		FORMATION_ESCORT_FLAGSHIP:
 			st_csb = _clamp_marine_xz(hq_xz - hq_right * ESCORT_BEAM_M - hq_fwd * ESCORT_AFT_M + lead_xz)
 			st_csb = _ensure_min_separation(st_csb, hq_xz, -hq_right, 1.0)
 			st_kilo = _clamp_marine_xz(hq_xz + hq_right * ESCORT_BEAM_M - hq_fwd * ESCORT_AFT_M + lead_xz)
 			st_kilo = _ensure_min_separation_multi(st_kilo, [hq_xz, st_csb], hq_right)
+			st_csb5 = _clamp_marine_xz(hq_xz - hq_fwd * (ESCORT_AFT_M + 140.0) + lead_xz)
+			st_csb5 = _ensure_min_separation_multi(st_csb5, [hq_xz, st_csb, st_kilo], -hq_fwd)
 		FORMATION_SCREEN_PERIMETER:
 			if not _formation_anchor_xz.is_finite():
 				_formation_anchor_xz = _resolve_screen_anchor_xz(Vector2.INF)
 			var anc := _formation_anchor_xz
 			st_hq = _clamp_marine_xz(anc + Vector2(0.0, -1.0) * SCREEN_RADIUS_M)
-			st_csb = _clamp_marine_xz(anc + Vector2(0.8660254, 0.5) * SCREEN_RADIUS_M)
-			st_kilo = _clamp_marine_xz(anc + Vector2(-0.8660254, 0.5) * SCREEN_RADIUS_M)
-			st_csb = _ensure_min_separation(st_csb, st_hq, Vector2(0.8660254, 0.5), 1.0)
-			st_kilo = _ensure_min_separation_multi(st_kilo, [st_hq, st_csb], Vector2(-0.8660254, 0.5))
+			st_csb = _clamp_marine_xz(anc + Vector2(1.0, 0.0) * SCREEN_RADIUS_M)
+			st_csb5 = _clamp_marine_xz(anc + Vector2(0.0, 1.0) * SCREEN_RADIUS_M)
+			st_kilo = _clamp_marine_xz(anc + Vector2(-1.0, 0.0) * SCREEN_RADIUS_M)
+			st_csb = _ensure_min_separation(st_csb, st_hq, Vector2(1.0, 0.0), 1.0)
+			st_csb5 = _ensure_min_separation_multi(st_csb5, [st_hq, st_csb], Vector2(0.0, 1.0))
+			st_kilo = _ensure_min_separation_multi(st_kilo, [st_hq, st_csb, st_csb5], Vector2(-1.0, 0.0))
 		_:
 			return false
 
@@ -959,6 +1029,13 @@ func _apply_formation_stations(force_reissue: bool) -> bool:
 		_form_goal_csb8002 = st_csb
 		if _manual_wps_csb8002.is_empty():
 			_maybe_reissue_formation_ship(SHIP_CSB8002, st_csb, hq_spd, force_reissue)
+
+	if st_csb5.is_finite() and _csb8005 != null and is_instance_valid(_csb8005):
+		if not _form_goal_csb8005.is_finite() or _form_goal_csb8005.distance_squared_to(st_csb5) > 100.0:
+			view_changed = true
+		_form_goal_csb8005 = st_csb5
+		if _manual_wps_csb8005.is_empty():
+			_maybe_reissue_formation_ship(SHIP_CSB8005, st_csb5, hq_spd, force_reissue)
 
 	if st_kilo.is_finite():
 		if not _form_goal_kilo636.is_finite() or _form_goal_kilo636.distance_squared_to(st_kilo) > 100.0:
@@ -1101,6 +1178,17 @@ func _tick_roe_weapons_free() -> void:
 			if bool(csb_t["found"]):
 				if bool(_csb8002.call("ai_fire_76mm_at", csb_t["pos"] as Vector3, csb_t["vel"] as Vector3)):
 					_cd_csb8002 = CD_CSB8002_76MM_SEC
+
+	# 2b. CSB 8005 Damen OPV 1800 (Stealth Bow Naval Gun at SEA / SHORE targets < 1900m)
+	if _cd_csb8005 <= 0.0 and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005 is Node3D:
+		if _csb8005.has_method("ai_fire_76mm_at"):
+			var csb5_pos := (_csb8005 as Node3D).global_position
+			var csb5_t := _find_roe_target(SHIP_CSB8005, csb5_pos, "SEA", CSB8002_RANGE_76MM_M, ex_active, false)
+			if not bool(csb5_t["found"]):
+				csb5_t = _find_roe_target(SHIP_CSB8005, csb5_pos, "SHORE", CSB8002_RANGE_76MM_M, ex_active, false)
+			if bool(csb5_t["found"]):
+				if bool(_csb8005.call("ai_fire_76mm_at", csb5_t["pos"] as Vector3, csb5_t["vel"] as Vector3)):
+					_cd_csb8005 = CD_CSB8002_76MM_SEC
 
 	# 3. Kilo 636 HQ-182 (<= 22m: Klub-S missile <= 3600m SEA/SHORE; > 22m: 533mm torpedo <= 1650m SEA only!)
 	if _cd_kilo636 <= 0.0 and _kilo636 != null and is_instance_valid(_kilo636) and _kilo636 is Node3D:
@@ -1246,6 +1334,12 @@ func _resolve_missing_refs() -> void:
 		var cv: Variant = _cmd_mgr.get("_csb8002")
 		if cv is Node and is_instance_valid(cv as Node):
 			_csb8002 = cv as Node
+	if _csb8005 == null or not is_instance_valid(_csb8005):
+		_csb8005 = tree.get_first_node_in_group("csb8005_vessel")
+		if (_csb8005 == null or not is_instance_valid(_csb8005)) and _cmd_mgr != null:
+			var cv5: Variant = _cmd_mgr.get("_csb8005")
+			if cv5 is Node and is_instance_valid(cv5 as Node):
+				_csb8005 = cv5 as Node
 	if (_kilo636 == null or not is_instance_valid(_kilo636)) and _cmd_mgr != null:
 		var kv: Variant = _cmd_mgr.get("_ssn189")
 		if kv is Node and is_instance_valid(kv as Node):
@@ -1269,6 +1363,8 @@ func _normalize_ship_id(raw: String) -> String:
 			return SHIP_HQ179
 		"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
 			return SHIP_CSB8002
+		"csb8005", "csb-8005", "csb_8005", "opv1800", "opv":
+			return SHIP_CSB8005
 		"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
 			return SHIP_KILO636
 		_:
@@ -1281,6 +1377,8 @@ func _get_ship_display_name(ship_id: String) -> String:
 			return "Kỳ Hạm HQ-179"
 		SHIP_CSB8002:
 			return "CSB 8002"
+		SHIP_CSB8005:
+			return "CSB 8005"
 		SHIP_KILO636:
 			return "Kilo 636 HQ-182"
 		_:
@@ -1293,6 +1391,8 @@ func _get_ship_node(ship_id: String) -> Node:
 			return _hq179
 		SHIP_CSB8002:
 			return _csb8002
+		SHIP_CSB8005:
+			return _csb8005
 		SHIP_KILO636:
 			return _kilo636
 		_:
@@ -1305,6 +1405,8 @@ func _get_manual_queue(ship_id: String) -> Array[Vector2]:
 			return _manual_wps_hq179
 		SHIP_CSB8002:
 			return _manual_wps_csb8002
+		SHIP_CSB8005:
+			return _manual_wps_csb8005
 		SHIP_KILO636:
 			return _manual_wps_kilo636
 		_:
@@ -1317,6 +1419,8 @@ func _get_last_sent_xz(ship_id: String) -> Vector2:
 			return _last_sent_xz_hq179
 		SHIP_CSB8002:
 			return _last_sent_xz_csb8002
+		SHIP_CSB8005:
+			return _last_sent_xz_csb8005
 		SHIP_KILO636:
 			return _last_sent_xz_kilo636
 		_:
@@ -1329,6 +1433,8 @@ func _set_last_sent_xz(ship_id: String, wp: Vector2) -> void:
 			_last_sent_xz_hq179 = wp
 		SHIP_CSB8002:
 			_last_sent_xz_csb8002 = wp
+		SHIP_CSB8005:
+			_last_sent_xz_csb8005 = wp
 		SHIP_KILO636:
 			_last_sent_xz_kilo636 = wp
 
@@ -1339,6 +1445,8 @@ func _get_last_reissue_t(ship_id: String) -> float:
 			return _last_reissue_hq179
 		SHIP_CSB8002:
 			return _last_reissue_csb8002
+		SHIP_CSB8005:
+			return _last_reissue_csb8005
 		SHIP_KILO636:
 			return _last_reissue_kilo636
 		_:
@@ -1351,6 +1459,8 @@ func _set_last_reissue_t(ship_id: String, t_val: float) -> void:
 			_last_reissue_hq179 = t_val
 		SHIP_CSB8002:
 			_last_reissue_csb8002 = t_val
+		SHIP_CSB8005:
+			_last_reissue_csb8005 = t_val
 		SHIP_KILO636:
 			_last_reissue_kilo636 = t_val
 
@@ -1523,7 +1633,7 @@ func _stop_ship_gps_if_idle_and_allowed(ship_id: String) -> void:
 		if ship.has_method("get_autopilot_mode") and str(ship.call("get_autopilot_mode")) == "gps":
 			if ship.has_method("stop_autopilot"):
 				ship.call("stop_autopilot")
-	elif ship_id == SHIP_CSB8002:
+	elif ship_id == SHIP_CSB8002 or ship_id == SHIP_CSB8005:
 		var csb_ap_v: Variant = ship.get("autopilot_mission")
 		if csb_ap_v is bool and bool(csb_ap_v) and str(ship.get("_ap_mode")) == "gps":
 			if ship.has_method("start_autopilot_patrol"):
@@ -1538,6 +1648,7 @@ func _stop_ship_gps_if_idle_and_allowed(ship_id: String) -> void:
 func _rebuild_public_waypoints_view() -> void:
 	_sync_ship_view_array(SHIP_HQ179, _manual_wps_hq179, _form_goal_hq179, _view_wps_hq179)
 	_sync_ship_view_array(SHIP_CSB8002, _manual_wps_csb8002, _form_goal_csb8002, _view_wps_csb8002)
+	_sync_ship_view_array(SHIP_CSB8005, _manual_wps_csb8005, _form_goal_csb8005, _view_wps_csb8005)
 	_sync_ship_view_array(SHIP_KILO636, _manual_wps_kilo636, _form_goal_kilo636, _view_wps_kilo636)
 
 
@@ -1556,17 +1667,18 @@ func _sync_ship_view_array(ship_id: String, manual_q: Array[Vector2], form_goal:
 
 
 func _build_progress_summary() -> String:
-	var total_wps := _manual_wps_hq179.size() + _manual_wps_csb8002.size() + _manual_wps_kilo636.size()
+	var total_wps := _manual_wps_hq179.size() + _manual_wps_csb8002.size() + _manual_wps_csb8005.size() + _manual_wps_kilo636.size()
 	var form_lbl := get_formation_label(_active_formation)
 	var roe_lbl := get_roe_label(_active_roe)
 	if not _tracked_contact_summary.is_empty() and _active_roe == ROE_TRACK_ONLY:
 		return "%s · %s · %s" % [form_lbl, roe_lbl, _tracked_contact_summary]
 	if total_wps > 0:
-		return "%s · %s · Tuyến GPS: HQ:%d CSB:%d Kilo:%d" % [
+		return "%s · %s · Tuyến GPS: HQ:%d CSB2:%d CSB5:%d Kilo:%d" % [
 			form_lbl,
 			roe_lbl,
 			_manual_wps_hq179.size(),
 			_manual_wps_csb8002.size(),
+			_manual_wps_csb8005.size(),
 			_manual_wps_kilo636.size(),
 		]
 	if _active_formation != FORMATION_NONE:

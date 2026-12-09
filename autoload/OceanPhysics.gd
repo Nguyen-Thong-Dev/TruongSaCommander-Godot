@@ -1091,8 +1091,8 @@ func clamp_marine_destination(raw_target_xz: Vector2, is_small_boat: bool = fals
 
 			# 2. Tight pier & breakwater footprints (2.4m RHIB clearance -> allows docking alongside all piers & inside Fishing Lock!)
 			p = _push_out_rect_xz(p, 7.6, 252.4, -14.8, 8.4)          # Main Naval Pier + CQ step + Extended Spine
-			p = _push_out_rect_xz(p, 139.6, 174.5, 6.0, 102.5)        # Finger Pier 2 + Molniya 377
-			p = _push_out_rect_xz(p, 193.5, 228.5, 6.0, 110.5)        # Finger Pier 3 + Molniya 378
+			p = _push_out_rect_xz(p, 139.6, 160.4, 6.0, 102.5)        # Finger Pier 2 (Molniya 377 removed in v11.0.0)
+			p = _push_out_rect_xz(p, 207.6, 228.5, 6.0, 110.5)        # Finger Pier 3 (Molniya 378 removed; CSB 8005 dynamic footprint)
 			p = _push_out_rect_xz(p, 247.6, 356.5, -16.5, 16.5)       # Zone B Technical Apron
 			p = _push_out_rect_xz(p, 289.5, 316.5, 14.0, 98.5)        # Floating Drydock
 			p = _push_out_rect_xz(p, 343.5, 364.5, -16.5, 126.5)      # SE Breakwater

@@ -509,6 +509,8 @@ var _surface_fleet: SurfaceFleet = null
 var _casa212: Casa212Aviation = null
 var _ec225: HelicopterEC225 = null
 var _csb8002: Node = null
+var _csb8005: Node = null
+var _csb8005_rhib: Node = null
 var _hq179: Node = null
 var _hq179_boat: Node = null
 var _cq_boat: Node = null
@@ -523,6 +525,7 @@ var _fleet_cmd_mgr: Node = null
 var _c4isr_ref: Node = null
 var _empty_wp_hq179: Array[Vector2] = []
 var _empty_wp_csb8002: Array[Vector2] = []
+var _empty_wp_csb8005: Array[Vector2] = []
 var _empty_wp_kilo636: Array[Vector2] = []
 var _empty_fleet_waypoints: Dictionary = {}
 var _empty_dict: Dictionary = {}
@@ -588,6 +591,7 @@ func _ready() -> void:
 	_empty_fleet_waypoints = {
 		"hq179": _empty_wp_hq179,
 		"csb8002": _empty_wp_csb8002,
+		"csb8005": _empty_wp_csb8005,
 		"kilo636": _empty_wp_kilo636,
 	}
 	_cached_zone_result["mission"] = _empty_logistics_dict
@@ -670,6 +674,7 @@ func _exit_tree() -> void:
 	_patrol_mgr = null
 	_empty_wp_hq179.clear()
 	_empty_wp_csb8002.clear()
+	_empty_wp_csb8005.clear()
 	_empty_wp_kilo636.clear()
 	_empty_fleet_waypoints.clear()
 	_empty_dict.clear()
@@ -706,6 +711,8 @@ func _exit_tree() -> void:
 	_casa212 = null
 	_ec225 = null
 	_csb8002 = null
+	_csb8005 = null
+	_csb8005_rhib = null
 	_hq179 = null
 	_hq179_boat = null
 	_cq_boat = null
@@ -912,6 +919,12 @@ func get_patrol_manager() -> Node:
 func register_hq179_vessel(hq179_node: Node, hq179_boat: Node = null) -> void:
 	_hq179 = hq179_node
 	_hq179_boat = hq179_boat
+	invalidate_fleet_snapshot()
+
+
+func register_csb8005_vessel(csb8005_node: Node, csb8005_rhib: Node = null) -> void:
+	_csb8005 = csb8005_node
+	_csb8005_rhib = csb8005_rhib
 	invalidate_fleet_snapshot()
 	fleet_status_changed.emit()
 
@@ -1201,6 +1214,33 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 						_clear_fleet_ship_orders("kilo636")
 						_ssn189.recall_to_berth()
 						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Đang thu hồi về neo Cầu Cảng 1 Quân Cảng Trường Sa."
+		"csb8005", "opv1800":
+			if _csb8005 != null and is_instance_valid(_csb8005):
+				match mission_id:
+					"dk1", "dk1_patrol":
+						_clear_fleet_ship_orders("csb8005")
+						_csb8005.call("start_autopilot_patrol", "dk1")
+						GameState.add_prestige(2.0)
+						msg = "[HẠM ĐỘI] CSB 8005 · Damen OPV 1800: Xuất kích tuần tra bảo vệ Nhà Giàn DK1/15 (1555, 1315)!"
+					"rescue", "escort_fishermen":
+						_clear_fleet_ship_orders("csb8005")
+						_csb8005.call("start_autopilot_patrol", "rescue")
+						GameState.add_morale(3.0)
+						msg = "[CỨU HỘ] CSB 8005 · Damen OPV 1800: Tăng tốc xuất kích cứu hộ & hộ tống ngư dân ngoài khơi!"
+					"patrol", "sinhton_patrol", "intercept":
+						_clear_fleet_ship_orders("csb8005")
+						_csb8005.call("start_autopilot_patrol", "patrol")
+						if mission_id == "intercept":
+							GameState.add_prestige(2.0)
+						msg = "[HẠM ĐỘI] CSB 8005 · Damen OPV 1800: Rời Cầu Cảng 3 Tây tuần tra chủ quyền Quần đảo Trường Sa!"
+					"stop", "off":
+						_clear_fleet_ship_orders("csb8005")
+						_csb8005.call("start_autopilot_patrol", "stop")
+						msg = "[HẠM ĐỘI] CSB 8005 · Damen OPV 1800: Đã tắt chế độ tự lái và dừng máy ngoài khơi."
+					_:
+						_clear_fleet_ship_orders("csb8005")
+						_csb8005.call("start_autopilot_patrol", "return")
+						msg = "[HẠM ĐỘI] CSB 8005 · Damen OPV 1800: Đang quay về cập Cầu Cảng 3 Tây (199.5, 58.0)!"
 		"hq015", "csb8002":
 			if _csb8002 != null and is_instance_valid(_csb8002):
 				match mission_id:
@@ -1593,6 +1633,38 @@ func get_fleet_snapshot() -> Dictionary:
 				if heli.has_method("get_status_label"):
 					csb_heli_status = str(heli.call("get_status_label"))
 
+	var csb5_pos: Vector2 = Vector2(199.5, 58.0)
+	var csb5_heading: int = 180
+	var csb5_state: String = "Neo Cầu Cảng 3 Tây"
+	var csb5_mode: String = "moored"
+	var csb5_speed_kmh: float = 0.0
+	var csb5_rhib_pos: Vector2 = Vector2(193.2, 49.8)
+	var csb5_rhib_deployed: bool = false
+	if _csb8005 != null and is_instance_valid(_csb8005):
+		if _csb8005 is Node3D:
+			var gp5 := (_csb8005 as Node3D).global_position
+			csb5_pos = Vector2(gp5.x, gp5.z)
+		if _csb8005.has_method("get_vessel_telemetry_dict"):
+			var csb5_tel_v: Variant = _csb8005.call("get_vessel_telemetry_dict")
+			if csb5_tel_v is Dictionary:
+				var csb5_tel := csb5_tel_v as Dictionary
+				var wp5_v: Variant = csb5_tel.get("world_pos")
+				if wp5_v is Vector2:
+					csb5_pos = wp5_v as Vector2
+				csb5_heading = int(csb5_tel.get("heading", 180))
+				csb5_state = str(csb5_tel.get("mission_label", "Neo Cầu Cảng 3 Tây"))
+				csb5_speed_kmh = float(csb5_tel.get("speed_kmh", 0.0))
+				if not is_finite(csb5_speed_kmh) or absf(csb5_speed_kmh) < 0.05:
+					csb5_speed_kmh = 0.0
+				var ap5_m := str(csb5_tel.get("autopilot_mode", ""))
+				csb5_mode = ap5_m if not ap5_m.is_empty() else ("moored" if bool(csb5_tel.get("moored", true)) else "manual")
+	if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
+		if _csb8005_rhib is Node3D:
+			var rp5 := (_csb8005_rhib as Node3D).global_position
+			csb5_rhib_pos = Vector2(rp5.x, rp5.z)
+		if _csb8005_rhib.has_method("is_deployed"):
+			csb5_rhib_deployed = bool(_csb8005_rhib.call("is_deployed"))
+
 	var dk1_heli_pos: Vector3 = Vector3(156.0, 2.66, -266.0)
 	var dk1_heli_phase: String = "parked_island"
 	var dk1_heli_status: String = "Đậu Sân Đỗ Tiếp Tế"
@@ -1766,6 +1838,12 @@ func get_fleet_snapshot() -> Dictionary:
 		var cr_v: Variant = _csb8002.call("get_active_route_xz")
 		if cr_v is PackedVector2Array:
 			csb8002_active_route = cr_v as PackedVector2Array
+
+	var csb8005_active_route: PackedVector2Array = _empty_route_xz
+	if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("get_active_route_xz"):
+		var cr5_v: Variant = _csb8005.call("get_active_route_xz")
+		if cr5_v is PackedVector2Array:
+			csb8005_active_route = cr5_v as PackedVector2Array
 
 	var express_pos: Vector2 = Vector2(-19.5, -22.0)
 	var exp_v: Variant = fleet_pos.get("express_ferry", fleet_pos.get("express", null))
@@ -1960,6 +2038,14 @@ func get_fleet_snapshot() -> Dictionary:
 	_fleet_snapshot["csb8002_state"] = csb_state
 	_fleet_snapshot["csb8002_speed_kmh"] = csb_speed_kmh
 	_fleet_snapshot["csb8002_active_route"] = csb8002_active_route
+	_fleet_snapshot["csb8005_mode"] = csb5_mode
+	_fleet_snapshot["csb8005_pos"] = csb5_pos
+	_fleet_snapshot["csb8005_heading"] = csb5_heading
+	_fleet_snapshot["csb8005_state"] = csb5_state
+	_fleet_snapshot["csb8005_speed_kmh"] = csb5_speed_kmh
+	_fleet_snapshot["csb8005_active_route"] = csb8005_active_route
+	_fleet_snapshot["csb8005_rhib_pos"] = csb5_rhib_pos
+	_fleet_snapshot["csb8005_rhib_deployed"] = csb5_rhib_deployed
 	_fleet_snapshot["csb_heli_pos"] = csb_heli_pos
 	_fleet_snapshot["csb_heli_airborne"] = csb_heli_airborne
 	_fleet_snapshot["csb_heli_state"] = csb_heli_state

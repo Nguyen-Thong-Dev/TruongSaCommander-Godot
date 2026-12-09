@@ -122,6 +122,7 @@ const MAP_TARGET_DEFS: Array[Dictionary] = [
 	{"id": "personal", "label": "Cá Nhân", "icon": "gps", "tint": Color(1.0, 0.90, 0.44)},
 	{"id": "hq179", "label": "HQ-179", "icon": "ship", "tint": Color(1.0, 0.86, 0.28)},
 	{"id": "csb8002", "label": "CSB 8002", "icon": "csb", "tint": Color(0.28, 0.90, 1.0)},
+	{"id": "csb8005", "label": "CSB 8005", "icon": "csb", "tint": Color(1.0, 0.56, 0.24)},
 	{"id": "kilo636", "label": "Kilo 636", "icon": "submarine", "tint": Color(0.26, 0.98, 0.72)},
 	{"id": "fleet", "label": "Biên Đội", "icon": "anchor", "tint": Color(1.0, 0.78, 0.36)},
 ]
@@ -216,7 +217,8 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(108.5, 2.65, -135.2), "yaw": -PI * 0.5, "col": Color(0.76, 0.96, 0.42), "tp": true},
 	{"id": "kamaz", "icon": "truck", "name": "Xe Tải KamAZ-65224 6x6", "pos": Vector3(225.65, 2.66, -214.20), "yaw": -PI * 0.5, "col": Color(0.98, 0.76, 0.28), "tp": true},
 	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
-	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
+	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(0.28, 0.90, 1.0), "tp": true},
+	{"id": "csb8005", "icon": "csb", "name": "Tàu CSB 8005 · Damen OPV 1800", "pos": Vector3(211.8, 2.85, 58.0), "yaw": PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
 	{"id": "hq179_pier", "icon": "anchor", "name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(416.5, 3.05, 65.0), "yaw": -PI * 0.5, "col": Color(0.42, 0.90, 1.0), "tp": true},
 	{"id": "mainland_pier", "icon": "port", "name": "Cảng Đón Tàu Đất Liền", "pos": Vector3(-60.0, 2.85, -40.0), "tp_pos": Vector3(-56.0, 2.95, -36.5), "yaw": PI, "col": Color(0.36, 0.90, 0.98), "tp": true},
 	{"id": "cq", "icon": "boat", "name": "Xuồng Tuần Tra CQ-01", "pos": Vector3(106.0, 3.05, -8.0), "yaw": 0.0, "col": Color(0.38, 0.98, 0.66), "tp": true},
@@ -272,6 +274,7 @@ const MAP_LAYER_DEFS: Array[Dictionary] = [
 const MAP_ACTIVITY_VESSELS: Array[Dictionary] = [
 	{"id": "hq179", "name": "HQ-179", "icon": "ship", "tint": Color(1.0, 0.88, 0.36)},
 	{"id": "csb8002", "name": "CSB 8002", "icon": "csb", "tint": Color(0.28, 0.90, 1.0)},
+	{"id": "csb8005", "name": "CSB 8005", "icon": "csb", "tint": Color(1.0, 0.56, 0.24)},
 	{"id": "kilo636", "name": "Kilo 636", "icon": "submarine", "tint": Color(0.26, 0.98, 0.72)},
 	{"id": "cq01", "name": "CQ-01", "icon": "boat", "tint": Color(0.42, 0.98, 0.68)},
 	{"id": "hq571", "name": "HQ-571", "icon": "ship", "tint": Color(1.0, 0.68, 0.34)},
@@ -311,6 +314,7 @@ class ArchipelagoMapCanvas extends Control:
 
 	const ROUTE_COLOR_HQ179 := Color(1.0, 0.86, 0.28)
 	const ROUTE_COLOR_CSB8002 := Color(0.28, 0.90, 1.0)
+	const ROUTE_COLOR_CSB8005 := Color(1.0, 0.56, 0.24)
 	const ROUTE_COLOR_KILO636 := Color(0.26, 0.98, 0.72)
 
 	const MAJOR_REGIONAL_POI_LABELS: Dictionary = {
@@ -338,7 +342,7 @@ class ArchipelagoMapCanvas extends Control:
 	}
 
 	const SCALE_BAR_STEPS: PackedFloat32Array = [50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0]
-	const FLEET_BASE_DRAW_IDS: PackedStringArray = ["hq179", "csb8002", "kilo636", "cq01", "hq571", "express", "psv09", "hq377", "hq378", "hq375"]
+	const FLEET_BASE_DRAW_IDS: PackedStringArray = ["hq179", "csb8002", "csb8005", "kilo636", "cq01", "hq571", "express", "psv09", "hq375"]
 	const AIR_DRAW_IDS: PackedStringArray = ["su30_1", "su30_2", "c295m", "c295_aewc", "casa212", "ec225", "dk1_heli", "ka27pl", "sar01", "uav01"]
 
 	const NAVAL_PIER_RECTS: Array[Rect2] = [
@@ -1134,6 +1138,15 @@ class ArchipelagoMapCanvas extends Control:
 				out["icon"] = "csb"; out["col"] = Color(0.28, 0.90, 1.0); out["scale_px"] = 9.5
 				out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
 				return true
+			"csb8005":
+				var p := _to_xz(snap.get("csb8005_pos"), Vector2(199.5, 58.0))
+				out["kind"] = "vessel"; out["id"] = "csb8005"; out["name"] = "Tàu CSB 8005 (Damen OPV 1800)"
+				out["short_name"] = "CSB 8005"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = CommanderTablet._read_snap_kmh(snap, "csb8005_speed_kmh")
+				out["heading"] = int(snap.get("csb8005_heading", 180)); out["depth"] = 0.0
+				out["status"] = str(snap.get("csb8005_state", "Neo Cầu Cảng 3 Tây")); out["mode"] = str(snap.get("csb8005_mode", "moored"))
+				out["icon"] = "csb"; out["col"] = Color(1.0, 0.56, 0.24); out["scale_px"] = 9.5
+				out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
+				return true
 			"kilo636":
 				var p := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(68.0, 16.5))
 				out["kind"] = "vessel"; out["id"] = "kilo636"; out["name"] = "Tàu Ngầm Kilo 636 HQ-182"
@@ -1161,6 +1174,16 @@ class ArchipelagoMapCanvas extends Control:
 				out["heading"] = int(_estimate_heading("rhib", p, 180.0)); out["depth"] = 0.0
 				out["status"] = "Đang hoạt động" if dep else "Trên Cần Cẩu"; out["mode"] = "deployed" if dep else "stowed"
 				out["icon"] = "boat"; out["col"] = Color(1.0, 0.68, 0.28); out["scale_px"] = 6.5
+				out["can_rth"] = dep; out["can_patrol"] = false; out["can_board"] = dep; out["can_follow"] = dep; out["tp"] = false
+				return true
+			"rhib8005":
+				var p := _to_xz(snap.get("csb8005_rhib_pos"), _to_xz(snap.get("csb8005_pos"), Vector2(199.5, 58.0)))
+				var dep := bool(snap.get("csb8005_rhib_deployed", false))
+				out["kind"] = "vessel"; out["id"] = "rhib8005"; out["name"] = "Xuồng RHIB CSB 8005-01"
+				out["short_name"] = "8005-01"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = 0.0
+				out["heading"] = int(_estimate_heading("rhib8005", p, 180.0)); out["depth"] = 0.0
+				out["status"] = "Đang hoạt động" if dep else "Trên Cần Cẩu"; out["mode"] = "deployed" if dep else "stowed"
+				out["icon"] = "boat"; out["col"] = Color(1.0, 0.56, 0.24); out["scale_px"] = 6.5
 				out["can_rth"] = dep; out["can_patrol"] = false; out["can_board"] = dep; out["can_follow"] = dep; out["tp"] = false
 				return true
 			"hq179_boat":
@@ -1459,9 +1482,11 @@ class ArchipelagoMapCanvas extends Control:
 		var active_vid := str(active_vessel_info.get("id", ""))
 
 		# Priority 1: Live Surface Ships, Submarine, Boats & PSV (BEFORE static POIs!)
-		var vessel_ids: PackedStringArray = ["hq179", "csb8002", "kilo636", "cq01", "hq571", "express", "psv09", "hq377", "hq378", "hq375"]
+		var vessel_ids: PackedStringArray = ["hq179", "csb8002", "csb8005", "kilo636", "cq01", "hq571", "express", "psv09", "hq375"]
 		if bool(snap.get("rhib_deployed", false)):
 			vessel_ids.append("rhib")
+		if bool(snap.get("csb8005_rhib_deployed", false)):
+			vessel_ids.append("rhib8005")
 		if bool(snap.get("hq179_boat_deployed", false)):
 			vessel_ids.append("hq179_boat")
 		var best_hit: Dictionary = {}
@@ -1969,7 +1994,7 @@ class ArchipelagoMapCanvas extends Control:
 				if font != null:
 					draw_string(font, cur_sc + Vector2(-3.2, 3.8), str(wp_idx), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 
-	func _draw_fleet_routes(snap: Dictionary, hq179_pos: Vector2, csb_pos: Vector2, kilo_pos: Vector2, font: Font) -> void:
+	func _draw_fleet_routes(snap: Dictionary, hq179_pos: Vector2, csb_pos: Vector2, csb5_pos: Vector2, kilo_pos: Vector2, font: Font) -> void:
 		# 1. Active autopilot / RTH routes directly from ships
 		var active_vid := str(active_vessel_info.get("id", ""))
 		if layer_navy_ships or layer_c4isr_radar or active_vid == "hq179":
@@ -1980,6 +2005,10 @@ class ArchipelagoMapCanvas extends Control:
 			var cr_v: Variant = snap.get("csb8002_active_route", null)
 			if cr_v is PackedVector2Array and not (cr_v as PackedVector2Array).is_empty():
 				_draw_packed_route(csb_pos, cr_v as PackedVector2Array, Color(0.28, 0.90, 1.0, 0.88), 9.0, 4.5)
+		if layer_navy_ships or layer_c4isr_radar or active_vid == "csb8005":
+			var cr5_v: Variant = snap.get("csb8005_active_route", null)
+			if cr5_v is PackedVector2Array and not (cr5_v as PackedVector2Array).is_empty():
+				_draw_packed_route(csb5_pos, cr5_v as PackedVector2Array, Color(1.0, 0.56, 0.24, 0.88), 9.0, 4.5)
 		if layer_navy_ships or layer_c4isr_radar or active_vid == "kilo636":
 			var sr_v: Variant = snap.get("ssn189_active_route", null)
 			if sr_v is PackedVector2Array and not (sr_v as PackedVector2Array).is_empty():
@@ -2001,6 +2030,8 @@ class ArchipelagoMapCanvas extends Control:
 			_draw_ship_route(hq179_pos, fw["hq179"], ROUTE_COLOR_HQ179, font)
 		if fw.has("csb8002"):
 			_draw_ship_route(csb_pos, fw["csb8002"], ROUTE_COLOR_CSB8002, font)
+		if fw.has("csb8005"):
+			_draw_ship_route(csb5_pos, fw["csb8005"], ROUTE_COLOR_CSB8005, font)
 		if fw.has("kilo636"):
 			_draw_ship_route(kilo_pos, fw["kilo636"], ROUTE_COLOR_KILO636, font)
 		elif fw.has("ssn189"):
@@ -2435,6 +2466,7 @@ class ArchipelagoMapCanvas extends Control:
 		var snap: Dictionary = IslandCommandManager.get_fleet_snapshot() if IslandCommandManager != null else {}
 		var hq179_pos := _to_xz(snap.get("hq179_pos"), Vector2(433.0, 65.0))
 		var csb_pos := _to_xz(snap.get("csb8002_pos"), Vector2(236.5, 58.0))
+		var csb5_pos := _to_xz(snap.get("csb8005_pos"), Vector2(199.5, 58.0))
 		var kilo_pos := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(68.0, 16.5))
 		var cq01_pos := _to_xz(snap.get("cq01_pos"), GameState.aux_pos if GameState != null else Vector2(106.0, -17.6))
 
@@ -2497,7 +2529,7 @@ class ArchipelagoMapCanvas extends Control:
 		if layer_c4isr_radar or bool(ex_bda.get("active", false)):
 			_draw_exercise_zone(ex_bda, font)
 
-		_draw_fleet_routes(snap, hq179_pos, csb_pos, kilo_pos, font)
+		_draw_fleet_routes(snap, hq179_pos, csb_pos, csb5_pos, kilo_pos, font)
 
 		# Selected safe-route preview (yellow dashed line via OceanPhysics.build_safe_marine_route, zero-alloc)
 		if preview_route_world.size() >= 2:
@@ -2554,6 +2586,7 @@ class ArchipelagoMapCanvas extends Control:
 				# Suppress redundant pier labels when a live ship is berthed right there!
 				var skip_dup := (
 					(pid == "csb8002" and csb_pos.distance_to(Vector2(wp.x, wp.z)) < 48.0)
+					or (pid == "csb8005" and csb5_pos.distance_to(Vector2(wp.x, wp.z)) < 48.0)
 					or (pid == "hq179_pier" and hq179_pos.distance_to(Vector2(wp.x, wp.z)) < 48.0)
 					or (pid == "pier" and kilo_pos.distance_to(Vector2(wp.x, wp.z)) < 45.0 and not is_regional)
 					or (pid == "cq" and cq01_pos.distance_to(Vector2(wp.x, wp.z)) < 32.0)
@@ -2584,6 +2617,10 @@ class ArchipelagoMapCanvas extends Control:
 			if _fill_live_unit_record("rhib", snap, _unit_rec_scratch):
 				var rp3: Vector3 = _unit_rec_scratch["pos"] as Vector3
 				_draw_oriented_hull(Vector2(rp3.x, rp3.z), float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["speed_kmh"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), sel_kind == "vessel" and sel_uid == "rhib", str(_unit_rec_scratch["short_name"]), font, false)
+		if bool(snap.get("csb8005_rhib_deployed", false)) and (layer_navy_ships or active_vid == "rhib8005"):
+			if _fill_live_unit_record("rhib8005", snap, _unit_rec_scratch):
+				var rp5: Vector3 = _unit_rec_scratch["pos"] as Vector3
+				_draw_oriented_hull(Vector2(rp5.x, rp5.z), float(_unit_rec_scratch["heading"]), float(_unit_rec_scratch["speed_kmh"]), _unit_rec_scratch["col"] as Color, float(_unit_rec_scratch["scale_px"]), sel_kind == "vessel" and sel_uid == "rhib8005", str(_unit_rec_scratch["short_name"]), font, false)
 		if bool(snap.get("hq179_boat_deployed", false)) and (layer_navy_ships or active_vid == "hq179_boat"):
 			if _fill_live_unit_record("hq179_boat", snap, _unit_rec_scratch):
 				var bp3: Vector3 = _unit_rec_scratch["pos"] as Vector3
@@ -2867,6 +2904,7 @@ var _btn_hq179_ka27_toggle: Button = null
 var _btn_hq179_boat_toggle: Button = null
 var _last_hq179_ka27_btn_tier: int = -1
 var _lbl_csb8002_status: Label = null
+var _lbl_csb8005_status: Label = null
 var _btn_csb_heli_toggle: Button = null
 var _lbl_kilo636_status: Label = null
 var _navy_refresh_accum: float = 0.0
@@ -4698,6 +4736,7 @@ func _ship_display_name(ship_id: String) -> String:
 	match ship_id:
 		"hq179": return "HQ-179"
 		"csb8002": return "CSB 8002"
+		"csb8005": return "CSB 8005"
 		"kilo636": return "Kilo 636"
 	return "Biên Đội"
 
@@ -4716,6 +4755,7 @@ func _select_map_tap_mode(mode_id: String) -> void:
 			match str(k):
 				"hq179": st = _style_btn_compact_gold
 				"csb8002": st = _style_btn_compact_cyan
+				"csb8005": st = _style_btn_compact_gold
 				"kilo636": st = _style_btn_compact_emerald
 				"fleet": st = _style_btn_compact_gold
 				_: st = _style_ecdis_btn_active
@@ -4758,7 +4798,7 @@ func _on_clear_map_routes() -> void:
 	if fcm == null:
 		show_map_hint("Hệ thống điều hành Biên đội chưa sẵn sàng.")
 		return
-	if _map_tap_mode in ["hq179", "csb8002", "kilo636"]:
+	if _map_tap_mode in ["hq179", "csb8002", "csb8005", "kilo636"]:
 		if fcm.has_method("clear_ship_waypoints"):
 			fcm.call("clear_ship_waypoints", _map_tap_mode)
 		show_map_hint("Đã xóa tuyến hành trình của %s." % _ship_display_name(_map_tap_mode))
@@ -4984,18 +5024,20 @@ func _dispatch_ship_action(ship_id: String, action_id: String) -> void:
 				match sid:
 					"hq179": IslandCommandManager.issue_fleet_order("hq179", "return")
 					"csb8002": IslandCommandManager.issue_fleet_order("csb8002", "return")
+					"csb8005": IslandCommandManager.issue_fleet_order("csb8005", "return")
 					"kilo636": IslandCommandManager.issue_fleet_order("ssn189", "recall")
 			"patrol":
 				match sid:
 					"hq179": IslandCommandManager.issue_fleet_order("hq179", "patrol")
 					"csb8002": IslandCommandManager.issue_fleet_order("csb8002", "patrol")
+					"csb8005": IslandCommandManager.issue_fleet_order("csb8005", "patrol")
 					"kilo636": IslandCommandManager.issue_fleet_order("ssn189", "north_patrol")
 					"casa212": IslandCommandManager.issue_fleet_order("casa212", "recon_sortie")
 					"c295_aewc": IslandCommandManager.issue_fleet_order("c295_aewc", "scramble")
 					"c295m": IslandCommandManager.issue_fleet_order("c295m", "supply")
 					"dk1_heli": IslandCommandManager.issue_fleet_order("dk1_heli", "supply_sortie")
 			"board":
-				if sid in ["hq179", "csb8002", "kilo636"]:
+				if sid in ["hq179", "csb8002", "csb8005", "kilo636"]:
 					close_tablet()
 					board_ship_bridge_requested.emit(sid)
 	if aid != "focus":
@@ -5187,12 +5229,13 @@ func _build_tab_navy(parent: Control) -> Control:
 	_navy_right_vb.add_theme_constant_override("separation", 8)
 	_navy_right_sc.add_child(_navy_right_vb)
 
-	_navy_right_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("ship", "5 ĐƠN VỊ TÀU CHIẾN & TIẾP TẾ", 14, Color(1.0, 0.88, 0.40), Color(1.0, 0.84, 0.34), 18)))
+	_navy_right_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label("ship", "6 ĐƠN VỊ TÀU CHIẾN & CẢNH SÁT BIỂN", 14, Color(1.0, 0.88, 0.40), Color(1.0, 0.84, 0.34), 18)))
 
 	_build_hq179_fleet_card(_navy_right_vb)
 	_build_csb8002_fleet_card(_navy_right_vb)
+	_build_csb8005_fleet_card(_navy_right_vb)
 	_build_kilo636_fleet_card(_navy_right_vb)
-	_add_fleet_card(_navy_right_vb, "missile", "Biên Đội Tàu Tên Lửa Molniya 1241.8 (375 · 377 · 378)", [
+	_add_fleet_card(_navy_right_vb, "missile", "Tàu Tên Lửa Molniya 1241.8 HQ-375 (Ụ Nổi 01)", [
 		["Báo cáo trực chiến", "hq377", "status", "radio"],
 	])
 	_add_fleet_card(_navy_right_vb, "gift", "Tàu Vận Tải & Tiếp Tế HQ-571 Trường Sa", [
@@ -7047,6 +7090,59 @@ func _build_csb8002_fleet_card(parent: VBoxContainer) -> void:
 	flow.add_child(_btn_csb_heli_toggle)
 
 
+func _build_csb8005_fleet_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "CardCSB8005"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _style_card)
+	parent.add_child(card)
+	var vb := VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var lbl := _wrap_icon_label(UIIcons.make_icon_label("csb", "Tàu CSB 8005 · Damen OPV 1800", 13, Color(1.0, 0.72, 0.36), Color(1.0, 0.56, 0.24), 17))
+	vb.add_child(lbl)
+
+	_lbl_csb8005_status = Label.new()
+	_lbl_csb8005_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_csb8005_status.add_theme_font_size_override("font_size", 12)
+	_lbl_csb8005_status.add_theme_color_override("font_color", Color(1.0, 0.86, 0.68))
+	_lbl_csb8005_status.text = "Trạng thái: Neo Cầu Cảng 3 Tây · HDG 180° · 0.0 km/h | Sân Đáp Mở EC-225"
+	vb.add_child(_lbl_csb8005_status)
+
+	var flow := HFlowContainer.new()
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(flow)
+
+	var b_bridge := _make_btn("Lên Cầu Lái", Vector2(128, 42), _style_btn_compact_gold, Color(1.0, 0.96, 0.84), "helm", Color(1.0, 0.76, 0.32))
+	b_bridge.name = "BtnCSB8005Bridge"
+	b_bridge.add_theme_font_size_override("font_size", 12)
+	b_bridge.pressed.connect(func() -> void:
+		close_tablet()
+		board_ship_bridge_requested.emit("csb8005")
+	)
+	flow.add_child(b_bridge)
+
+	for a in [
+		["Tuần Tra Trường Sa", "csb8005", "patrol", _style_btn_compact, "compass"],
+		["Ra DK1/15", "csb8005", "dk1", _style_btn_compact, "dk1"],
+		["Cứu Hộ Ngoài Khơi", "csb8005", "rescue", _style_btn_compact_gold, "sos"],
+		["Về Cầu Cảng 3 Tây", "csb8005", "return", _style_btn_compact, "anchor"],
+	]:
+		var uid: String = str(a[1])
+		var mid: String = str(a[2])
+		var b := _make_btn(str(a[0]), Vector2(126, 42), a[3], Color(0.95, 0.99, 1.0), str(a[4]), Color(1.0, 0.82, 0.50))
+		b.add_theme_font_size_override("font_size", 12)
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.pressed.connect(func() -> void:
+			IslandCommandManager.issue_fleet_order(uid, mid)
+			_refresh_navy_fleet_tab()
+		)
+		flow.add_child(b)
+
+
 func _build_kilo636_fleet_card(parent: VBoxContainer) -> void:
 	var card := PanelContainer.new()
 	card.name = "CardKilo636"
@@ -7775,6 +7871,13 @@ func _refresh_navy_fleet_tab() -> void:
 			int(s.get("csb8002_heading", 180)),
 			csb_kmh,
 			str(s.get("csb_heli_status", "Đậu Sàn Đáp")),
+		]
+	if _lbl_csb8005_status != null:
+		var csb5_kmh := _read_snap_kmh(s, "csb8005_speed_kmh")
+		_lbl_csb8005_status.text = "Trạng thái: %s · HDG %03d° · %.1f km/h | Sân Đáp Mở EC-225" % [
+			str(s.get("csb8005_state", "Neo Cầu Cảng 3 Tây")),
+			int(s.get("csb8005_heading", 180)),
+			csb5_kmh,
 		]
 	if _btn_csb_heli_toggle != null:
 		var heli_busy := bool(s.get("csb_heli_airborne", false)) or str(s.get("csb_heli_state", "parked")) == "spool_up"
