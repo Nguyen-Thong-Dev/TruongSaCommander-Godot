@@ -21,12 +21,20 @@
       "tintColor": "#0ea5e9",
       "category": "games",
       "screenshots": [],
-      "version": "9.0.0",
-      "versionDate": "2026-12-09T02:46:13Z",
-      "versionDescription": "Bản dựng tự động v9.0.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
-      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v9.0.0/TruongSaCommander-9.0.0.ipa",
-      "size": 47050556,
+      "version": "10.0.0",
+      "versionDate": "2026-12-09T09:46:06Z",
+      "versionDescription": "Bản dựng tự động v10.0.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
+      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v10.0.0/TruongSaCommander-10.0.0.ipa",
+      "size": 48908157,
       "versions": [
+        {
+          "version": "10.0.0",
+          "date": "2026-12-09T09:46:06Z",
+          "localizedDescription": "Bản dựng tự động v10.0.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
+          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v10.0.0/TruongSaCommander-10.0.0.ipa",
+          "size": 48908157,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "9.0.0",
           "date": "2026-12-09T02:46:13Z",
@@ -177,14 +185,6 @@
           "localizedDescription": "Bản dựng tự động v6.1.1 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
           "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v6.1.1/TruongSaCommander-6.1.1.ipa",
           "size": 41740610,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "6.0.5",
-          "date": "2026-12-04T17:51:15Z",
-          "localizedDescription": "Bản dựng tự động v6.0.5 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
-          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v6.0.5/TruongSaCommander-6.0.5.ipa",
-          "size": 41674643,
           "minOSVersion": "16.0"
         }
       ],
