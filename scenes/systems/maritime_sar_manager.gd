@@ -171,7 +171,7 @@ class SarVictimCluster extends Node3D:
 	var _victim_count: int = 1
 	var _victims_hidden: bool = false
 	var _anim_t: float = 0.0
-	var _wind_sync_accum: float = 0.0
+	var _wind_sync_accum: float = 0.5
 
 	var _victims_root: Node3D = null
 	var _victims_skel: Skeleton3D = null
@@ -182,13 +182,13 @@ class SarVictimCluster extends Node3D:
 	var _smoke_proc_mat: ParticleProcessMaterial = null
 	var _flame_mat: StandardMaterial3D = null
 
-	func setup_cluster(v_count: int) -> void:
+	func setup_cluster(v_count: int, ocean_phys: Node = null, game_state: Node = null) -> void:
 		_victim_count = clampi(v_count, 1, 2)
 		name = "SarVictimCluster"
 		_build_victims_mesh_dc1()
 		_build_debris_and_buoys_dc2()
 		_build_flare_flame_dc3()
-		_build_flare_smoke_dc4()
+		_build_flare_smoke_dc4(ocean_phys, game_state)
 
 	func _exit_tree() -> void:
 		_victims_root = null
@@ -321,6 +321,7 @@ class SarVictimCluster extends Node3D:
 		_victims_skel.add_bone("arm_v2")
 		_victims_skel.set_bone_parent(2, 0)
 		_victims_skel.set_bone_rest(2, Transform3D(Basis.IDENTITY, sh2))
+		_victims_skel.reset_bone_poses()
 
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -446,7 +447,7 @@ class SarVictimCluster extends Node3D:
 		_flare_flame_mi.visibility_range_end = 2600.0
 		add_child(_flare_flame_mi)
 
-	func _build_flare_smoke_dc4() -> void:
+	func _build_flare_smoke_dc4(ocean_phys: Node = null, game_state: Node = null) -> void:
 		_smoke_proc_mat = ParticleProcessMaterial.new()
 		_smoke_proc_mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 		_smoke_proc_mat.emission_sphere_radius = 0.32
@@ -454,7 +455,8 @@ class SarVictimCluster extends Node3D:
 		_smoke_proc_mat.spread = 15.0
 		_smoke_proc_mat.initial_velocity_min = 4.6
 		_smoke_proc_mat.initial_velocity_max = 6.8
-		_smoke_proc_mat.gravity = Vector3(-1.8, 2.35, 1.8)
+		var init_wv := _sample_wind_vector(ocean_phys, game_state)
+		_smoke_proc_mat.gravity = Vector3(clampf(init_wv.x * 0.38, -11.0, 11.0), 2.35, clampf(init_wv.z * 0.38, -11.0, 11.0))
 		_smoke_proc_mat.damping_min = 0.25
 		_smoke_proc_mat.damping_max = 0.55
 		_smoke_proc_mat.scale_min = 1.0
@@ -620,6 +622,7 @@ var _target_xz: Vector2 = Vector2.ZERO
 var _dispatched_unit_id: String = ""
 var _dispatched_unit_label: String = ""
 var _manual_rescue_unit_id: String = ""
+var _manual_rescue_via_rhib: bool = false
 var _stage_detail_vi: String = ""
 var _handoff_started: bool = false
 var _victims_picked_up: bool = false
@@ -736,6 +739,7 @@ func reset_for_new_game() -> void:
 	_dispatched_unit_id = ""
 	_dispatched_unit_label = ""
 	_manual_rescue_unit_id = ""
+	_manual_rescue_via_rhib = false
 	_stage_detail_vi = ""
 	_handoff_started = false
 	_victims_picked_up = false
@@ -1189,6 +1193,7 @@ func _spawn_sar_mission(is_manual: bool) -> Dictionary:
 	_dispatched_unit_id = ""
 	_dispatched_unit_label = ""
 	_manual_rescue_unit_id = ""
+	_manual_rescue_via_rhib = false
 	_handoff_started = false
 	_victims_picked_up = false
 	_elapsed_sec = 0.0
@@ -1237,7 +1242,7 @@ func _spawn_sar_mission(is_manual: bool) -> Dictionary:
 func _spawn_victim_cluster(victim_count: int) -> void:
 	_destroy_victim_cluster()
 	_victim_cluster = SarVictimCluster.new()
-	_victim_cluster.setup_cluster(victim_count)
+	_victim_cluster.setup_cluster(victim_count, _ocean_phys, _game_state)
 	var wy := _sample_wave_y(_target_xz.x, _target_xz.y)
 	_victim_cluster.position = Vector3(_target_xz.x, wy, _target_xz.y)
 	add_child(_victim_cluster)
@@ -1353,15 +1358,18 @@ func _poll_manual_surface_rescue() -> void:
 	if not _victims_picked_up and _state == SarState.WAITING_DISPATCH:
 		var pickup_unit := ""
 		var pickup_lbl := ""
+		var via_rhib := false
 		if _is_player_controlling_node(_rhib8002) and _get_unit_xz(_rhib8002, Vector2.INF).distance_to(_target_xz) <= 28.0:
 			pickup_unit = "csb8002"
 			pickup_lbl = "Xuồng CSB 8002-01 (Thủ trưởng lái)"
+			via_rhib = true
 		elif _is_player_controlling_node(_csb8002) and _get_unit_xz(_csb8002, Vector2.INF).distance_to(_target_xz) <= 52.0:
 			pickup_unit = "csb8002"
 			pickup_lbl = "Tàu CSB 8002 (Thủ trưởng lái)"
 		elif _is_player_controlling_node(_rhib8005) and _get_unit_xz(_rhib8005, Vector2.INF).distance_to(_target_xz) <= 28.0:
 			pickup_unit = "csb8005"
 			pickup_lbl = "Xuồng CSB 8005-01 (Thủ trưởng lái)"
+			via_rhib = true
 		elif _is_player_controlling_node(_csb8005) and _get_unit_xz(_csb8005, Vector2.INF).distance_to(_target_xz) <= 52.0:
 			pickup_unit = "csb8005"
 			pickup_lbl = "Tàu CSB 8005 (Thủ trưởng lái)"
@@ -1370,6 +1378,7 @@ func _poll_manual_surface_rescue() -> void:
 			_dispatched_unit_id = pickup_unit
 			_dispatched_unit_label = pickup_lbl
 			_manual_rescue_unit_id = pickup_unit
+			_manual_rescue_via_rhib = via_rhib
 			_active_mission["rescue_unit_id"] = pickup_unit
 			_active_mission["rescue_unit_label"] = pickup_lbl
 			_clear_ec225_manual_target()
@@ -1382,13 +1391,32 @@ func _poll_manual_surface_rescue() -> void:
 			])
 			return
 
-	# Case 2: Player manually driving rescued victims back to Pier 3 on CSB 8002 or CSB 8005
+	# Case 2: Player manually driving rescued victims back to Pier 3 on RHIB or mother ship (CSB 8002 / CSB 8005)
 	if _victims_picked_up and _state == SarState.RETURNING and (_manual_rescue_unit_id == "csb8002" or _manual_rescue_unit_id == "csb8005"):
 		var ship_node := _csb8002 if _manual_rescue_unit_id == "csb8002" else _csb8005
+		var rhib_node := _rhib8002 if _manual_rescue_unit_id == "csb8002" else _rhib8005
 		var pier_xz := Vector2(CSB8002_PICKUP_POS.x, CSB8002_PICKUP_POS.z) if _manual_rescue_unit_id == "csb8002" else Vector2(CSB8005_PICKUP_POS.x, CSB8005_PICKUP_POS.z)
+		if _manual_rescue_via_rhib:
+			var rhib_deployed := (
+				rhib_node != null
+				and is_instance_valid(rhib_node)
+				and rhib_node.has_method("is_deployed")
+				and bool(rhib_node.call("is_deployed"))
+			)
+			if not rhib_deployed or _is_player_controlling_node(ship_node):
+				# Victims transferred aboard mother ship after RHIB recovery / ship boarding
+				_manual_rescue_via_rhib = false
+			else:
+				var rhib_xz := _get_unit_xz(rhib_node, Vector2.INF)
+				if rhib_xz.distance_to(pier_xz) <= 42.0:
+					_begin_ambulance_handoff(_manual_rescue_unit_id, _active_mission.duplicate(true))
+				return
 		if ship_node != null and is_instance_valid(ship_node):
 			var ship_xz := _get_unit_xz(ship_node, Vector2.INF)
-			var is_moored := (ship_node.has_method("is_moored") and bool(ship_node.call("is_moored")))
+			var is_moored := (
+				(ship_node.has_method("is_moored") and bool(ship_node.call("is_moored")))
+				or bool(ship_node.get("_is_moored_at_berth"))
+			)
 			if is_moored or ship_xz.distance_to(pier_xz) <= 62.0:
 				_begin_ambulance_handoff(_manual_rescue_unit_id, _active_mission.duplicate(true))
 
@@ -1553,6 +1581,7 @@ func _complete_sar_mission(victim_info: Dictionary) -> void:
 	_dispatched_unit_id = ""
 	_dispatched_unit_label = ""
 	_manual_rescue_unit_id = ""
+	_manual_rescue_via_rhib = false
 	_stage_detail_vi = ""
 	_handoff_started = false
 	_victims_picked_up = false
@@ -1593,6 +1622,7 @@ func _handle_timeout_backup_rescue() -> void:
 	_dispatched_unit_id = ""
 	_dispatched_unit_label = ""
 	_manual_rescue_unit_id = ""
+	_manual_rescue_via_rhib = false
 	_stage_detail_vi = ""
 	_handoff_started = false
 	_victims_picked_up = false
@@ -1813,11 +1843,11 @@ func _resolve_missing_refs() -> void:
 					break
 	if _csb8005 == null or not is_instance_valid(_csb8005):
 		_csb8005 = tree.get_first_node_in_group("csb8005_vessel")
-	if _rhib8002 == null or not is_instance_valid(_rhib8002) and _csb8002 != null and is_instance_valid(_csb8002):
+	if (_rhib8002 == null or not is_instance_valid(_rhib8002)) and _csb8002 != null and is_instance_valid(_csb8002):
 		var r2: Variant = _csb8002.get("_rhib_cano")
 		if r2 is Node and is_instance_valid(r2 as Node):
 			_rhib8002 = r2 as Node
-	if _rhib8005 == null or not is_instance_valid(_rhib8005) and _csb8005 != null and is_instance_valid(_csb8005):
+	if (_rhib8005 == null or not is_instance_valid(_rhib8005)) and _csb8005 != null and is_instance_valid(_csb8005):
 		if _csb8005.has_method("get_rhib_cano"):
 			var r5: Variant = _csb8005.call("get_rhib_cano")
 			if r5 is Node and is_instance_valid(r5 as Node):
@@ -1829,35 +1859,57 @@ func _resolve_missing_refs() -> void:
 
 
 func _connect_unit_signals() -> void:
-	for heli: Node in [_ec225, _vn8618]:
-		if heli != null and is_instance_valid(heli):
-			if heli.has_signal("sar_mission_state_changed") and not heli.is_connected("sar_mission_state_changed", _on_unit_sar_state_changed):
-				heli.connect("sar_mission_state_changed", _on_unit_sar_state_changed)
-			if heli.has_signal("sar_victim_landed_at_airfield") and not heli.is_connected("sar_victim_landed_at_airfield", _on_heli_victim_landed):
-				heli.connect("sar_victim_landed_at_airfield", _on_heli_victim_landed)
-	for ship: Node in [_csb8002, _csb8005]:
-		if ship != null and is_instance_valid(ship):
-			if ship.has_signal("sar_mission_state_changed") and not ship.is_connected("sar_mission_state_changed", _on_unit_sar_state_changed):
-				ship.connect("sar_mission_state_changed", _on_unit_sar_state_changed)
-			if ship.has_signal("sar_victim_docked_at_pier") and not ship.is_connected("sar_victim_docked_at_pier", _on_ship_victim_docked):
-				ship.connect("sar_victim_docked_at_pier", _on_ship_victim_docked)
+	_connect_heli_signals(_ec225)
+	_connect_heli_signals(_vn8618)
+	_connect_ship_signals(_csb8002)
+	_connect_ship_signals(_csb8005)
 	_connect_ambulance_signals()
 
 
+func _connect_heli_signals(heli: Node) -> void:
+	if heli == null or not is_instance_valid(heli):
+		return
+	if heli.has_signal("sar_mission_state_changed") and not heli.is_connected("sar_mission_state_changed", _on_unit_sar_state_changed):
+		heli.connect("sar_mission_state_changed", _on_unit_sar_state_changed)
+	if heli.has_signal("sar_victim_landed_at_airfield") and not heli.is_connected("sar_victim_landed_at_airfield", _on_heli_victim_landed):
+		heli.connect("sar_victim_landed_at_airfield", _on_heli_victim_landed)
+
+
+func _connect_ship_signals(ship: Node) -> void:
+	if ship == null or not is_instance_valid(ship):
+		return
+	if ship.has_signal("sar_mission_state_changed") and not ship.is_connected("sar_mission_state_changed", _on_unit_sar_state_changed):
+		ship.connect("sar_mission_state_changed", _on_unit_sar_state_changed)
+	if ship.has_signal("sar_victim_docked_at_pier") and not ship.is_connected("sar_victim_docked_at_pier", _on_ship_victim_docked):
+		ship.connect("sar_victim_docked_at_pier", _on_ship_victim_docked)
+
+
 func _disconnect_unit_signals() -> void:
-	for heli: Node in [_ec225, _vn8618]:
-		if heli != null and is_instance_valid(heli):
-			if heli.has_signal("sar_mission_state_changed") and heli.is_connected("sar_mission_state_changed", _on_unit_sar_state_changed):
-				heli.disconnect("sar_mission_state_changed", _on_unit_sar_state_changed)
-			if heli.has_signal("sar_victim_landed_at_airfield") and heli.is_connected("sar_victim_landed_at_airfield", _on_heli_victim_landed):
-				heli.disconnect("sar_victim_landed_at_airfield", _on_heli_victim_landed)
-	for ship: Node in [_csb8002, _csb8005]:
-		if ship != null and is_instance_valid(ship):
-			if ship.has_signal("sar_mission_state_changed") and ship.is_connected("sar_mission_state_changed", _on_unit_sar_state_changed):
-				ship.disconnect("sar_mission_state_changed", _on_unit_sar_state_changed)
-			if ship.has_signal("sar_victim_docked_at_pier") and ship.is_connected("sar_victim_docked_at_pier", _on_ship_victim_docked):
-				ship.disconnect("sar_victim_docked_at_pier", _on_ship_victim_docked)
+	_disconnect_heli_signals(_ec225)
+	_disconnect_heli_signals(_vn8618)
+	_disconnect_ship_signals(_csb8002)
+	_disconnect_ship_signals(_csb8005)
 	_disconnect_ambulance_signals()
+
+
+func _disconnect_heli_signals(heli: Variant) -> void:
+	if heli == null or not is_instance_valid(heli) or not (heli is Node):
+		return
+	var h := heli as Node
+	if h.has_signal("sar_mission_state_changed") and h.is_connected("sar_mission_state_changed", _on_unit_sar_state_changed):
+		h.disconnect("sar_mission_state_changed", _on_unit_sar_state_changed)
+	if h.has_signal("sar_victim_landed_at_airfield") and h.is_connected("sar_victim_landed_at_airfield", _on_heli_victim_landed):
+		h.disconnect("sar_victim_landed_at_airfield", _on_heli_victim_landed)
+
+
+func _disconnect_ship_signals(ship: Variant) -> void:
+	if ship == null or not is_instance_valid(ship) or not (ship is Node):
+		return
+	var s := ship as Node
+	if s.has_signal("sar_mission_state_changed") and s.is_connected("sar_mission_state_changed", _on_unit_sar_state_changed):
+		s.disconnect("sar_mission_state_changed", _on_unit_sar_state_changed)
+	if s.has_signal("sar_victim_docked_at_pier") and s.is_connected("sar_victim_docked_at_pier", _on_ship_victim_docked):
+		s.disconnect("sar_victim_docked_at_pier", _on_ship_victim_docked)
 
 
 func _connect_ambulance_signals() -> void:

@@ -10261,8 +10261,8 @@ func _build_maritime_sar_events_card(_ppos: Vector3) -> void:
 		b_self.name = "BtnSarSelfPilot"
 		b_self.add_theme_font_size_override("font_size", 12)
 		b_self.pressed.connect(func() -> void:
-			sar_self_pilot_requested.emit(tgt_pos, "SOS CỨU HỘ · %s" % v_name)
 			close_tablet()
+			sar_self_pilot_requested.emit(tgt_pos, "SOS CỨU HỘ · %s" % v_name)
 		)
 		extra_hb.add_child(b_self)
 
