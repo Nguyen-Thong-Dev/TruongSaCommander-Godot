@@ -15,8 +15,14 @@ class_name DK1ResupplyHeli
 
 signal radio_announced(msg: String)
 signal phase_changed(phase: String)
+signal sar_mission_state_changed(unit_id: String, stage: String, detail: String)
+signal sar_victim_landed_at_airfield(unit_id: String, pickup_pos: Vector3, victim_info: Dictionary)
 
 const CALLSIGN: String = "VN-8618"
+const SAR_AMBULANCE_PICKUP_POS := Vector3(143.5, 2.62, -260.0)
+const SAR_HOVER_ALT_ABOVE_WAVE_M: float = 16.0
+const SAR_CRUISE_ALT_M: float = 92.0
+const COLLIDER_ENABLE_MAX_AGL_M: float = 4.0
 const HELIPAD_CLEAR_ALT_M: float = 35.0
 const ISLAND_HOLD_CENTER := Vector3(460.0, 96.0, 120.0)
 const ISLAND_HOLD_RADIUS_M: float = 185.0
@@ -51,7 +57,7 @@ const PARKED_YAW_ISLAND: float = -PI * 0.25
 const PARKED_YAW_DK1: float = PI * 0.75
 const PARKED_YAW_OIL_RIG: float = 0.0
 const HOVER_SLING_YAW: float = 0.0  # Nose North (-Z) -> starboard cargo winch boom (+X = +1.95m) drops cleanly!
-const WINCH_BOOM_TIP_LOCAL := Vector3(1.95, 2.58, -0.35)
+const WINCH_BOOM_TIP_LOCAL := SarHeliHoistKit.HOIST_TIP_LOCAL
 const OBS_COCKPIT_LOCAL := Vector3(0.0, 2.24, -3.55)
 const OBS_TAIL_LOCAL := Vector3(0.0, 6.2, 18.5)
 const OBS_PARKED_LOCAL := Vector3(11.5, 4.8, -14.5)
@@ -105,7 +111,9 @@ var _sub_phase: int = 0
 var _sub_timer: float = 0.0
 
 var _hull_root: Node3D = null
-var _parked_col: CollisionShape3D = null
+var _hull_collider_data: Dictionary = {}
+var _sar_hoist_kit: SarHeliHoistKit = null
+var _ocean_physics: Node = null
 var _main_rotor: Node3D = null
 var _tail_rotor: Node3D = null
 var _rotor_blur_disc: MeshInstance3D = null
@@ -122,10 +130,20 @@ var _rotor_audio_3d: AudioStreamPlayer3D = null
 var _local_rotor_wav: AudioStreamWAV = null
 var _is_headless: bool = false
 
+## Autonomous Maritime SAR state (Wave 2 MaritimeSarManager contract)
+var _sar_active: bool = false
+var _sar_hoist_started: bool = false
+var _sar_victim_secured: bool = false
+var _sar_hover_stable_t: float = 0.0
+var _sar_target_xz: Vector2 = Vector2.ZERO
+var _sar_victim_info: Dictionary = {}
+var _sar_on_victim_attached: Callable = Callable()
+
 
 func _ready() -> void:
 	_is_headless = (DisplayServer.get_name() == "headless")
 	_game_state = get_node_or_null("/root/GameState")
+	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_audio_mgr = get_node_or_null("/root/AudioManager")
 	_interior_mgr = get_node_or_null("/root/InteriorManager")
 	_oil_gas_mgr = get_node_or_null("/root/OilGasManager")
@@ -138,11 +156,20 @@ func _ready() -> void:
 	_build_visuals()
 	_setup_rotor_audio()
 	_apply_pose()
+	_sync_compound_collider()
 
 
 func _exit_tree() -> void:
 	if _atc_ref != null and is_instance_valid(_atc_ref) and _atc_ref.has_method("release_helipad"):
 		_atc_ref.call("release_helipad", CALLSIGN)
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit):
+		_sar_hoist_kit.cancel_hoist()
+	AircraftColliderUtils.clear_compound_ref(_hull_collider_data)
+	_sar_on_victim_attached = Callable()
+	_sar_victim_info.clear()
+	_sar_active = false
+	_sar_hoist_kit = null
+	_ocean_physics = null
 	_has_helipad_clearance = false
 	_helipad_clearance_purpose = ""
 	_waiting_helipad_takeoff = false
@@ -161,7 +188,6 @@ func _exit_tree() -> void:
 	_life_events = null
 	_atc_ref = null
 	_hull_root = null
-	_parked_col = null
 	_main_rotor = null
 	_tail_rotor = null
 	_rotor_blur_disc = null
@@ -188,6 +214,8 @@ func trigger_supply_sortie_now() -> bool:
 
 
 func trigger_sortie(dest_id: String = "dk1", mission_kind: String = "supply") -> bool:
+	if is_busy_with_sar():
+		return false
 	var dest := dest_id.strip_edges().to_lower()
 	if dest != "oil_rig":
 		dest = "dk1"
@@ -266,7 +294,7 @@ func get_status_label() -> String:
 	if _waiting_helipad_takeoff or _waiting_helipad_landing:
 		if _is_held_by_commander():
 			return "Chờ lệnh Thủ trưởng (HOLD)"
-		var is_emerg := (_active_mission_kind == "rig_medevac" or _active_mission_kind == "storm_evac")
+		var is_emerg := _sar_active or (_active_mission_kind == "rig_medevac" or _active_mission_kind == "storm_evac")
 		if _waiting_helipad_takeoff and not is_emerg and _is_storm_hold_active():
 			return "Chờ hết bão (Sân Đỗ Tiếp Tế)"
 		return "Chờ ATC Sân Đỗ H"
@@ -277,6 +305,8 @@ func get_status_label() -> String:
 				return "Chờ lệnh Thủ trưởng (HOLD)"
 			return "Đậu Sân Đỗ Tiếp Tế"
 		"spool_up":
+			if _sar_active:
+				return "Khởi Động SAR Khẩn Cấp"
 			if is_rig:
 				match _active_mission_kind:
 					"crew_change":
@@ -288,6 +318,14 @@ func get_status_label() -> String:
 					_:
 						return "Khởi Động Bay ĐẠI HÙNG-TS"
 			return "Khởi Động Cất Cánh"
+		"sar_takeoff":
+			return "SAR · Cất Cánh Khẩn Trường Sa"
+		"sar_outbound":
+			return "SAR · Bay Ra Hiện Trường Cứu Hộ"
+		"sar_hoisting":
+			return "SAR · Treo Thả Cáp Cứu Nạn Nhân"
+		"sar_return":
+			return "SAR · Đưa Nạn Nhân Về Trường Sa"
 		"takeoff_island":
 			return "Cất Cánh Trường Sa"
 		"cruise_to_dk1":
@@ -451,6 +489,8 @@ func _is_held_by_commander() -> bool:
 
 
 func _get_takeoff_clearance_purpose() -> String:
+	if _sar_active:
+		return "TAKEOFF_MEDEVAC_SAR"
 	if _active_mission_kind == "rig_medevac":
 		return "TAKEOFF_MEDEVAC"
 	if _active_mission_kind == "storm_evac":
@@ -524,6 +564,14 @@ func _process(delta: float) -> void:
 			_tick_unloading_dk1(dt)
 		"return_to_island":
 			_tick_return_to_island(dt)
+		"sar_takeoff":
+			_tick_sar_takeoff(dt)
+		"sar_outbound":
+			_tick_sar_outbound(dt)
+		"sar_hoisting":
+			_tick_sar_hoisting(dt)
+		"sar_return":
+			_tick_sar_return(dt)
 		"landing_island":
 			_tick_landing_island(dt)
 
@@ -538,6 +586,7 @@ func _process(delta: float) -> void:
 	_obs_parked_blend = move_toward(_obs_parked_blend, want_parked, dt * 0.95)
 
 	_apply_pose()
+	_sync_compound_collider()
 	_update_rotors_lights_and_audio(dt)
 
 	if _has_helipad_clearance:
@@ -573,15 +622,14 @@ func _set_phase(new_phase: String) -> void:
 	_phase_timer = 0.0
 	_sub_phase = 0
 	_sub_timer = 0.0
-	if _parked_col != null:
-		_parked_col.disabled = (_phase != "parked_island" and _phase != "spool_up")
+	_sync_compound_collider()
 	if new_phase == "parked_island":
 		if _has_helipad_clearance or _waiting_helipad_takeoff or _waiting_helipad_landing:
 			_release_helipad_clearance()
-	elif new_phase == "cruise_to_dk1":
+	elif new_phase == "cruise_to_dk1" or new_phase == "sar_outbound":
 		if _has_helipad_clearance:
 			_release_helipad_clearance()
-	elif new_phase == "return_to_island":
+	elif new_phase == "return_to_island" or new_phase == "sar_return":
 		_return_cleared_dk1 = false
 		_waiting_helipad_landing = false
 		_atc_retry_t = 0.0
@@ -590,6 +638,190 @@ func _set_phase(new_phase: String) -> void:
 	elif new_phase == "approach_dk1":
 		_use_hover_sling = is_player_heli_occupying_dest(35.0)
 	phase_changed.emit(_phase)
+
+
+func _sample_wave_height(wx: float, wz: float) -> float:
+	if _ocean_physics != null and is_instance_valid(_ocean_physics):
+		if _ocean_physics.has_method("get_wave_height"):
+			return float(_ocean_physics.call("get_wave_height", wx, wz))
+		if _ocean_physics.has_method("sample_wave_height"):
+			return float(_ocean_physics.call("sample_wave_height", wx, wz))
+	return 0.0
+
+
+func _get_current_agl() -> float:
+	var gp := global_position
+	var ref_y := 0.0
+	var d2_ts := (gp.x - PAD_TRUONG_SA_SUPPLY.x) * (gp.x - PAD_TRUONG_SA_SUPPLY.x) + (gp.z - PAD_TRUONG_SA_SUPPLY.z) * (gp.z - PAD_TRUONG_SA_SUPPLY.z)
+	if d2_ts <= 55.0 * 55.0:
+		ref_y = PAD_TRUONG_SA_SUPPLY.y
+	else:
+		var d2_dk1 := (gp.x - PAD_DK1.x) * (gp.x - PAD_DK1.x) + (gp.z - PAD_DK1.z) * (gp.z - PAD_DK1.z)
+		if d2_dk1 <= 45.0 * 45.0:
+			ref_y = PAD_DK1.y
+		else:
+			var d2_rig := (gp.x - PAD_OIL_RIG.x) * (gp.x - PAD_OIL_RIG.x) + (gp.z - PAD_OIL_RIG.z) * (gp.z - PAD_OIL_RIG.z)
+			if d2_rig <= 55.0 * 55.0:
+				ref_y = PAD_OIL_RIG.y
+			elif _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("get_normalized_island_t"):
+				var it := float(_ocean_physics.call("get_normalized_island_t", gp.x, gp.z))
+				if it < 1.02 and _ocean_physics.has_method("sample_truong_sa_terrain_y"):
+					ref_y = float(_ocean_physics.call("sample_truong_sa_terrain_y", gp.x, gp.z))
+				else:
+					ref_y = _sample_wave_height(gp.x, gp.z)
+			else:
+				ref_y = _sample_wave_height(gp.x, gp.z)
+	return maxf(gp.y - ref_y, 0.0)
+
+
+func _sync_compound_collider() -> void:
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, _get_current_agl() <= COLLIDER_ENABLE_MAX_AGL_M)
+
+
+func _get_into_wind_yaw() -> float:
+	var wd := Vector2(-0.70710678, 0.70710678)
+	if _ocean_physics != null and is_instance_valid(_ocean_physics):
+		var wd_v: Variant = _ocean_physics.get("wind_dir")
+		if wd_v is Vector2 and (wd_v as Vector2).length_squared() > 0.001:
+			wd = (wd_v as Vector2).normalized()
+	elif _game_state != null and is_instance_valid(_game_state):
+		var wd2_v: Variant = _game_state.get("wind_dir_xz")
+		if wd2_v is Vector2 and (wd2_v as Vector2).length_squared() > 0.001:
+			wd = (wd2_v as Vector2).normalized()
+	return atan2(wd.x, wd.y)
+
+
+func _compute_hoist_hover_world_pos(target_xz: Vector2, hover_yaw: float) -> Vector3:
+	var wave_y := _sample_wave_height(target_xz.x, target_xz.y)
+	var right := Vector3(cos(hover_yaw), 0.0, -sin(hover_yaw))
+	var fwd := Vector3(-sin(hover_yaw), 0.0, -cos(hover_yaw))
+	var tip_ofs := right * SarHeliHoistKit.HOIST_TIP_LOCAL.x - fwd * SarHeliHoistKit.HOIST_TIP_LOCAL.z
+	return Vector3(
+		target_xz.x - tip_ofs.x,
+		wave_y + SAR_HOVER_ALT_ABOVE_WAVE_M,
+		target_xz.y - tip_ofs.z
+	)
+
+
+# ==============================================================================
+# MARITIME SAR AI API (Wave 2 MaritimeSarManager Contract)
+# ==============================================================================
+func is_busy_with_sar() -> bool:
+	return _sar_active or (_sar_hoist_kit != null and _sar_hoist_kit.is_hoisting())
+
+
+func dispatch_maritime_sar(
+	target_xz: Vector2,
+	victim_info: Dictionary,
+	on_victim_attached: Callable = Callable()
+) -> bool:
+	if is_busy_with_sar():
+		return false
+	var can_override_held_spool := (_phase == "spool_up" and _waiting_helipad_takeoff)
+	if _phase != "parked_island" and not can_override_held_spool:
+		return false
+
+	_sar_active = true
+	_sar_hoist_started = false
+	_sar_victim_secured = false
+	_sar_hover_stable_t = 0.0
+	_sar_target_xz = target_xz
+	_sar_victim_info = victim_info.duplicate(true)
+	_sar_on_victim_attached = on_victim_attached
+	_active_dest_id = "dk1"
+	_active_mission_kind = "maritime_sar"
+	_delivery_done_this_sortie = false
+	_pallet_dropped = false
+	_use_hover_sling = false
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
+	_atc_retry_t = 0.0
+	_hold_announced = false
+	_sling_len = 0.0
+	_vel = Vector3.ZERO
+	_accel = Vector3.ZERO
+	_cur_yaw_rate = 0.0
+	_sub_phase = 0
+	_sub_timer = 0.0
+	if _phase != "spool_up":
+		_set_phase("spool_up")
+	else:
+		phase_changed.emit(_phase)
+
+	var dist_km := Vector2(target_xz.x - PAD_TRUONG_SA_SUPPLY.x, target_xz.y - PAD_TRUONG_SA_SUPPLY.z).length() * 0.001
+	var detail := "VN-8618 xuất kích SAR khẩn ra mục tiêu cách %.2f km!" % dist_km
+	sar_mission_state_changed.emit("vn8618", "spool_up", detail)
+	radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] %s" % detail)
+	return true
+
+
+func abort_maritime_sar() -> void:
+	if not _sar_active:
+		return
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit):
+		_sar_hoist_kit.cancel_hoist()
+	_sar_on_victim_attached = Callable()
+	_sar_victim_info.clear()
+	_sar_active = false
+	_sar_hoist_started = false
+	_sar_victim_secured = false
+	if _phase == "spool_up" or _get_current_agl() <= 1.2:
+		_release_helipad_clearance()
+		_active_mission_kind = "supply"
+		_set_phase("parked_island")
+	else:
+		_set_phase("return_to_island")
+		_sub_phase = 2
+	sar_mission_state_changed.emit("vn8618", "aborted", "VN-8618 hủy nhiệm vụ SAR, quay về Sân đỗ Tiếp tế Trường Sa")
+
+
+func get_sar_observer_camera_pose() -> Dictionary:
+	var fwd := Vector3(-sin(_cur_yaw), 0.0, -cos(_cur_yaw))
+	var right := Vector3(cos(_cur_yaw), 0.0, -sin(_cur_yaw))
+	var wave_y := _sample_wave_height(global_position.x, global_position.z)
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.is_hoisting():
+		var tip_w := _sar_hoist_kit.get_hoist_tip_world_pos()
+		var basket_w := _sar_hoist_kit.get_basket_world_pos()
+		var focus := tip_w.lerp(basket_w, 0.52)
+		var cam_pos := focus + right * 13.5 + fwd * 9.5 + Vector3(0.0, 2.2, 0.0)
+		cam_pos.y = maxf(cam_pos.y, wave_y + 2.8)
+		var dir := (focus - cam_pos).normalized()
+		if dir.length_squared() < 0.0001:
+			dir = Vector3.FORWARD
+		return {
+			"pos": cam_pos,
+			"look_at": focus,
+			"fov": 58.0,
+			"transform": Transform3D(Basis.looking_at(dir, Vector3.UP), cam_pos),
+		}
+	var chase_pos := global_position - fwd * 18.5 + right * 7.5 + Vector3(0.0, 5.6, 0.0)
+	chase_pos.y = maxf(chase_pos.y, wave_y + 3.5)
+	var look_pt := global_position + Vector3(0.0, 1.8, 0.0)
+	var chase_dir := (look_pt - chase_pos).normalized()
+	if chase_dir.length_squared() < 0.0001:
+		chase_dir = Vector3.FORWARD
+	return {
+		"pos": chase_pos,
+		"look_at": look_pt,
+		"fov": 62.0,
+		"transform": Transform3D(Basis.looking_at(chase_dir, Vector3.UP), chase_pos),
+	}
+
+
+func _on_sar_victim_attached() -> void:
+	_sar_victim_secured = true
+	if _sar_on_victim_attached.is_valid():
+		_sar_on_victim_attached.call()
+	sar_mission_state_changed.emit("vn8618", "securing", "VN-8618 đã gắn đai cứu hộ nạn nhân, đang thu cáp kéo lên khoang!")
+
+
+func _on_sar_hoist_complete() -> void:
+	if not _sar_active:
+		return
+	var msg := "VN-8618 đã kéo nạn nhân lên khoang an toàn, bay khẩn về Sân bay Trường Sa!"
+	sar_mission_state_changed.emit("vn8618", "returning", msg)
+	radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] %s" % msg)
+	_set_phase("sar_return")
 
 
 func _step_flight_kinematics(
@@ -655,7 +887,11 @@ func _tick_spool_up(dt: float) -> void:
 				if _request_helipad_clearance(_get_takeoff_clearance_purpose()):
 					_waiting_helipad_takeoff = false
 					_hold_announced = false
-					_set_phase("takeoff_island")
+					if _sar_active:
+						sar_mission_state_changed.emit("vn8618", "takeoff", "VN-8618 cất cánh khẩn cấp bay ra hiện trường SAR!")
+						_set_phase("sar_takeoff")
+					else:
+						_set_phase("takeoff_island")
 					return
 				_waiting_helipad_takeoff = true
 				if not _hold_announced:
@@ -667,7 +903,11 @@ func _tick_spool_up(dt: float) -> void:
 			return
 		_waiting_helipad_takeoff = false
 		_hold_announced = false
-		_set_phase("takeoff_island")
+		if _sar_active:
+			sar_mission_state_changed.emit("vn8618", "takeoff", "VN-8618 cất cánh khẩn cấp bay ra hiện trường SAR!")
+			_set_phase("sar_takeoff")
+		else:
+			_set_phase("takeoff_island")
 
 
 func _tick_takeoff_island(dt: float) -> void:
@@ -992,6 +1232,162 @@ func _tick_return_to_island(dt: float) -> void:
 					radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 bay vòng chờ huấn lệnh hạ cánh ATC Sân đỗ H!")
 
 
+func _tick_sar_takeoff(dt: float) -> void:
+	_rotor_rpm = 1.0
+	_update_sling_visual(0.0, false)
+	if _has_helipad_clearance and _helipad_clearance_purpose != "LANDING" and (global_position.y - PAD_TRUONG_SA_SUPPLY.y) > HELIPAD_CLEAR_ALT_M:
+		_release_helipad_clearance()
+	var into_wind_yaw := _get_into_wind_yaw()
+	var hover_goal := _compute_hoist_hover_world_pos(_sar_target_xz, into_wind_yaw)
+	var to_dest := Vector2(hover_goal.x - global_position.x, hover_goal.z - global_position.z)
+	var dest_dir := to_dest / maxf(to_dest.length(), 0.001)
+	var target_yaw := atan2(-dest_dir.x, -dest_dir.y)
+
+	if _sub_phase == 0:
+		var hover_y := PAD_TRUONG_SA_SUPPLY.y + HOVER_CHECK_AGL_M
+		var dy := hover_y - global_position.y
+		var sway_x := 0.0
+		var sway_z := 0.0
+		if dy <= 0.30:
+			_sub_timer += dt
+			sway_x = sin(_anim_t * 1.05) * 0.07
+			sway_z = cos(_anim_t * 0.88) * 0.07
+		var des_vx := clampf((PAD_TRUONG_SA_SUPPLY.x + sway_x - global_position.x) * 1.2, -1.4, 1.4)
+		var des_vz := clampf((PAD_TRUONG_SA_SUPPLY.z + sway_z - global_position.z) * 1.2, -1.4, 1.4)
+		var des_vy := clampf(dy * 1.15, -1.0, 1.20)
+		_step_flight_kinematics(Vector3(des_vx, des_vy, des_vz), 1.6, 1.6, 1.4, target_yaw, true, dt)
+		global_position.y = maxf(global_position.y, PAD_TRUONG_SA_SUPPLY.y)
+		if _sub_timer >= HOVER_CHECK_HOLD_SEC:
+			_sub_phase = 1
+			_sub_timer = 0.0
+	else:
+		var lift_ramp := clampf(0.50 + Vector2(_vel.x, _vel.z).length() / 18.0, 0.50, 1.0)
+		var des_vy := clampf((TAKEOFF_ALT_Y + 8.0 - global_position.y) * 0.65, 0.8, 3.50 * lift_ramp)
+		var desired_vel := Vector3(dest_dir.x * CRUISE_SPEED_MPS, des_vy, dest_dir.y * CRUISE_SPEED_MPS)
+		_step_flight_kinematics(desired_vel, 2.2, 1.8, 1.8, target_yaw, false, dt)
+		if global_position.y >= TAKEOFF_ALT_Y - 0.15:
+			sar_mission_state_changed.emit("vn8618", "outbound", "VN-8618 đang bay hành trình ra hiện trường cứu hộ!")
+			_set_phase("sar_outbound")
+
+
+func _tick_sar_outbound(dt: float) -> void:
+	_rotor_rpm = 1.0
+	_update_sling_visual(0.0, false)
+	var into_wind_yaw := _get_into_wind_yaw()
+	var hover_goal := _compute_hoist_hover_world_pos(_sar_target_xz, into_wind_yaw)
+	var to_xz := Vector2(hover_goal.x - global_position.x, hover_goal.z - global_position.z)
+	var hdist := to_xz.length()
+	var dir := to_xz / maxf(hdist, 0.001)
+
+	var glide_y := minf(hover_goal.y + hdist * APPROACH_GLIDE_TAN, SAR_CRUISE_ALT_M)
+	var des_hspd := AviationKinematics.approach_speed_profile(hdist, CRUISE_SPEED_MPS, APPROACH_DECEL_MPS2, 0.0)
+	if hdist < 10.0:
+		des_hspd = minf(des_hspd, hdist * 0.85)
+	var des_vy := clampf((glide_y - global_position.y) * 0.85, -MAX_APPROACH_SINK_MPS, 3.5)
+	var target_yaw := into_wind_yaw if hdist < 32.0 else atan2(-dir.x, -dir.y)
+	_step_flight_kinematics(Vector3(dir.x * des_hspd, des_vy, dir.y * des_hspd), 2.2, 1.9, 1.8, target_yaw, hdist < 32.0, dt)
+
+	var h_spd := Vector2(_vel.x, _vel.z).length()
+	if hdist <= 12.0 and absf(global_position.y - hover_goal.y) <= 4.0 and h_spd <= 4.5:
+		_sar_hoist_started = false
+		_sar_hover_stable_t = 0.0
+		sar_mission_state_changed.emit("vn8618", "hoisting", "VN-8618 bay treo ngược gió 16m trên sóng, mở cửa thả cáp tời cứu hộ!")
+		_set_phase("sar_hoisting")
+
+
+func _tick_sar_hoisting(dt: float) -> void:
+	_rotor_rpm = 1.0
+	_update_sling_visual(0.0, false)
+	_sar_hover_stable_t += dt
+	var into_wind_yaw := _get_into_wind_yaw()
+	var hover_goal := _compute_hoist_hover_world_pos(_sar_target_xz, into_wind_yaw)
+	var sway := Vector3(sin(_anim_t * 0.88) * 0.14, sin(_anim_t * 1.22) * 0.16, cos(_anim_t * 0.76) * 0.14)
+	var diff := (hover_goal + sway) - global_position
+	var h_diff := Vector2(diff.x, diff.z)
+	var h_dist := h_diff.length()
+	var drift_spd := minf(h_dist * 1.25, 5.5)
+	var des_vx := (h_diff.x / maxf(h_dist, 0.001)) * drift_spd if h_dist > 0.03 else 0.0
+	var des_vz := (h_diff.y / maxf(h_dist, 0.001)) * drift_spd if h_dist > 0.03 else 0.0
+	var des_vy := clampf(diff.y * 1.35, -2.0, 2.5)
+	_step_flight_kinematics(Vector3(des_vx, des_vy, des_vz), 1.8, 1.8, 1.6, into_wind_yaw, true, dt)
+
+	if not _sar_hoist_started:
+		var ready_to_hoist := (h_dist <= 3.5 and absf(diff.y) <= 2.2) or _sar_hover_stable_t >= 4.0
+		if ready_to_hoist and _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit):
+			_sar_hoist_started = true
+			_sar_hoist_kit.start_hoist_sequence(
+				_sar_target_xz,
+				Callable(self, "_on_sar_victim_attached"),
+				Callable(self, "_on_sar_hoist_complete")
+			)
+
+
+func _tick_sar_return(dt: float) -> void:
+	_rotor_rpm = 1.0
+	_update_sling_visual(0.0, false)
+
+	var to_xz := Vector2(PAD_TRUONG_SA_SUPPLY.x - global_position.x, PAD_TRUONG_SA_SUPPLY.z - global_position.z)
+	var hdist := to_xz.length()
+	var dir := to_xz / maxf(hdist, 0.001)
+	var target_yaw := atan2(-dir.x, -dir.y) if hdist > 8.0 else _cur_yaw
+
+	if _sub_phase == 0:
+		var lift_ramp := clampf(0.55 + Vector2(_vel.x, _vel.z).length() / 18.0, 0.55, 1.0)
+		var des_vy := clampf((SAR_CRUISE_ALT_M - global_position.y) * 0.72, 0.5, 3.5 * lift_ramp)
+		var des_hspd := AviationKinematics.approach_speed_profile(hdist, CRUISE_SPEED_MPS, APPROACH_DECEL_MPS2, 0.0)
+		_step_flight_kinematics(Vector3(dir.x * des_hspd, des_vy, dir.y * des_hspd), 2.2, 1.9, 1.8, target_yaw, false, dt)
+		if global_position.y >= SAR_CRUISE_ALT_M - 4.0 or hdist <= APPROACH_TRIGGER_DIST_M:
+			_sub_phase = 1
+			_sub_timer = 0.0
+		return
+
+	if _waiting_helipad_landing:
+		var omega_h := ISLAND_HOLD_SPEED_MPS / ISLAND_HOLD_RADIUS_M
+		_hold_orbit_angle = wrapf(_hold_orbit_angle - omega_h * dt, -PI, PI)
+		var look_h := _hold_orbit_angle - 0.34
+		var h_target := Vector3(
+			ISLAND_HOLD_CENTER.x + cos(look_h) * ISLAND_HOLD_RADIUS_M,
+			ISLAND_HOLD_CENTER.y,
+			ISLAND_HOLD_CENTER.z + sin(look_h) * ISLAND_HOLD_RADIUS_M
+		)
+		var to_h := h_target - global_position
+		var h_xz := Vector2(to_h.x, to_h.z)
+		var h_dir := h_xz / maxf(h_xz.length(), 0.001)
+		var h_vy := clampf((ISLAND_HOLD_CENTER.y - global_position.y) * 0.75, -2.2, 2.5)
+		var h_vel_now := Vector2(_vel.x, _vel.z)
+		var h_yaw := atan2(-h_vel_now.x, -h_vel_now.y) if h_vel_now.length() > 3.0 else atan2(-h_dir.x, -h_dir.y)
+		_step_flight_kinematics(Vector3(h_dir.x * ISLAND_HOLD_SPEED_MPS, h_vy, h_dir.y * ISLAND_HOLD_SPEED_MPS), 2.2, 1.9, 1.5, h_yaw, false, dt)
+		_atc_retry_t -= dt
+		if _atc_retry_t <= 0.0:
+			_atc_retry_t = 0.85
+			if _request_helipad_clearance("LANDING"):
+				_waiting_helipad_landing = false
+				_hold_announced = false
+				_set_phase("landing_island")
+		return
+
+	var hover_goal_y := PAD_TRUONG_SA_SUPPLY.y + APPROACH_HOVER_AGL_M
+	var glide_entry_y := minf(hover_goal_y + APPROACH_TRIGGER_DIST_M * APPROACH_GLIDE_TAN, SAR_CRUISE_ALT_M)
+	var target_y := SAR_CRUISE_ALT_M
+	if hdist < 760.0:
+		var pre_u := clampf((760.0 - hdist) / 260.0, 0.0, 1.0)
+		target_y = lerpf(SAR_CRUISE_ALT_M, glide_entry_y, pre_u * pre_u * (3.0 - 2.0 * pre_u))
+	var des_hspd := AviationKinematics.approach_speed_profile(hdist, CRUISE_SPEED_MPS, APPROACH_DECEL_MPS2, 0.0)
+	var des_vy := clampf((target_y - global_position.y) * 0.72, -2.5, 3.5)
+	_step_flight_kinematics(Vector3(dir.x * des_hspd, des_vy, dir.y * des_hspd), 2.2, 1.9, 1.8, target_yaw, false, dt)
+
+	if hdist <= APPROACH_TRIGGER_DIST_M:
+		if _request_helipad_clearance("LANDING"):
+			_waiting_helipad_landing = false
+			_hold_announced = false
+			_set_phase("landing_island")
+		else:
+			_waiting_helipad_landing = true
+			_atc_retry_t = 0.85
+			var rel_hold := Vector2(global_position.x - ISLAND_HOLD_CENTER.x, global_position.z - ISLAND_HOLD_CENTER.z)
+			_hold_orbit_angle = atan2(rel_hold.y, rel_hold.x)
+
+
 func _tick_landing_island(dt: float) -> void:
 	_rotor_rpm = 1.0
 	_update_sling_visual(0.0, false)
@@ -1042,6 +1438,15 @@ func _tick_landing_island(dt: float) -> void:
 
 func _complete_sortie_at_island() -> void:
 	_release_helipad_clearance()
+	var was_sar := _sar_active
+	var had_sar_victim := _sar_victim_secured
+	var sar_info := _sar_victim_info.duplicate(true)
+	_sar_active = false
+	_sar_hoist_started = false
+	_sar_victim_secured = false
+	_sar_victim_info.clear()
+	_sar_on_victim_attached = Callable()
+
 	var done_dest := _active_dest_id
 	var done_kind := _active_mission_kind
 	_active_dest_id = "dk1"
@@ -1049,6 +1454,15 @@ func _complete_sortie_at_island() -> void:
 	_pallet_dropped = false
 	_delivery_done_this_sortie = false
 	_set_phase("parked_island")
+
+	if was_sar:
+		if had_sar_victim:
+			sar_mission_state_changed.emit("vn8618", "landed", "VN-8618 đã đưa nạn nhân hạ cánh an toàn tại Sân đỗ Tiếp tế Trường Sa!")
+			sar_victim_landed_at_airfield.emit("vn8618", SAR_AMBULANCE_PICKUP_POS, sar_info)
+			radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã đưa nạn nhân SAR về tới Trường Sa an toàn! Xe Cấp Cứu 115 đang ra đón.")
+		else:
+			radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] VN-8618 đã hạ cánh an toàn tại Sân đỗ Tiếp tế Trường Sa.")
+		return
 
 	if done_dest == "oil_rig":
 		match done_kind:
@@ -1132,6 +1546,9 @@ func _update_rotors_lights_and_audio(dt: float) -> void:
 		var bp := (0.5 + 0.5 * sin(_anim_t * TAU * 1.45)) if lights_on else 0.0
 		_beacon_mat.emission_energy_multiplier = 0.25 + bp * bp * 4.8
 
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit):
+		_sar_hoist_kit.set_rotor_rpm(_rotor_rpm)
+
 	# 3D Spatial Rotor Audio (max_distance = 360m, skipped headless, stopped when parked/muted!)
 	if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d) and not _is_headless:
 		var cam := get_viewport().get_camera_3d()
@@ -1161,19 +1578,16 @@ func _build_visuals() -> void:
 	_hull_root.name = "VN8618HullRoot"
 	add_child(_hull_root)
 
-	# Gentle hull collider active ONLY while parked at Island supply pad (disabled when airborne!)
-	var body := StaticBody3D.new()
-	body.name = "VN8618ParkedCollider"
-	body.collision_layer = 1
-	body.collision_mask = 0
-	body.position = Vector3(0.0, 1.8, 0.2)
-	var col := CollisionShape3D.new()
-	var shp := BoxShape3D.new()
-	shp.size = Vector3(2.8, 3.0, 9.0)
-	col.shape = shp
-	body.add_child(col)
-	_hull_root.add_child(body)
-	_parked_col = col
+	# V11.0.0 Jolt 60Hz compound AnimatableBody3D collider matching EC-225 geometry (active whenever AGL <= 4.0m)
+	var collider_boxes: Array[Dictionary] = [
+		{"pos": Vector3(0.0, 1.25, -5.15), "size": Vector3(2.15, 2.35, 3.10)}, # Nose & cockpit
+		{"pos": Vector3(0.0, 1.90, -0.45), "size": Vector3(2.50, 2.70, 6.80)}, # Main cabin
+		{"pos": Vector3(0.0, 2.18,  5.95), "size": Vector3(0.90, 1.10, 6.40)}, # Tail boom
+		{"pos": Vector3(0.0, 3.15,  8.75), "size": Vector3(0.85, 2.70, 2.35)}, # Vertical tail fin
+		{"pos": Vector3(0.0, 2.32,  8.28), "size": Vector3(3.65, 0.72, 1.10)}, # Horizontal stabilizer
+		{"pos": Vector3(0.0, 0.70, -0.28), "size": Vector3(3.90, 1.36, 2.85)}, # Sponsons, landing gear & float pods
+	]
+	_hull_collider_data = AircraftColliderUtils.build_compound_body(_hull_root, "VN8618CompoundCollider", collider_boxes)
 
 	var built: Dictionary = EC225ModelBuilder.spawn_ec225(_hull_root, "navy_vn8618")
 	var inst := built.get("root") as Node3D
@@ -1181,6 +1595,12 @@ func _build_visuals() -> void:
 		inst.name = "EC225_VN8618_Model"
 	_main_rotor = built.get("main_rotor") as Node3D
 	_tail_rotor = built.get("tail_rotor") as Node3D
+
+	# V11.0.0 Maritime SAR Hoist Kit (unified starboard hoist boom, floats, sliding rescue door, wind cable & downwash)
+	_sar_hoist_kit = SarHeliHoistKit.new()
+	_sar_hoist_kit.name = "VN8618SarHoistKit"
+	_hull_root.add_child(_sar_hoist_kit)
+	_sar_hoist_kit.setup("navy_vn8618", true)
 
 	# Crisp "VN-8618" side markings on lower fuselage band strictly below cabin windows (culled cleanly > 70m!)
 	for sx: float in [-1.0, 1.0]:
@@ -1248,33 +1668,8 @@ func _build_visuals() -> void:
 
 
 func _build_cargo_sling_rig(parent: Node3D) -> void:
-	# Starboard external naval cargo winch hoist boom (+X = +1.95m -> drops cable cleanly at DK1 local x = +12.95m,
-	# 100% clear East of Helipad edge x=+11.0 and safety net lip x=+12.03, straight onto East working deck!)
-	var st_boom := SurfaceTool.new()
-	st_boom.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var c_boom_steel := Color(0.24, 0.30, 0.38)
-	var c_winch_y := Color(0.88, 0.68, 0.16)
-	# V6.0.1: Upper horizontal davit arm mounted cleanly on upper roof beam ABOVE windows (y = 2.66m -> ZERO window piercing!)
-	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.52, 2.66, -0.35)), Vector3(1.00, 0.12, 0.14), c_boom_steel)
-	# Compact upper diagonal brace strut anchored strictly above cabin window top (y >= 2.38 > 2.315m!)
-	_append_colored_box(st_boom, Transform3D(Basis(Vector3.BACK, 0.28), Vector3(1.44, 2.52, -0.35)), Vector3(0.86, 0.08, 0.10), c_boom_steel)
-	# Yellow naval winch motor housing + tip pulley sheave at WINCH_BOOM_TIP_LOCAL
-	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.42, 2.80, -0.35)), Vector3(0.38, 0.24, 0.32), c_winch_y)
-	_append_colored_box(st_boom, Transform3D(Basis.IDENTITY, Vector3(1.95, 2.58, -0.35)), Vector3(0.18, 0.18, 0.18), c_winch_y)
-	var boom_mat := StandardMaterial3D.new()
-	boom_mat.vertex_color_use_as_albedo = true
-	boom_mat.roughness = 0.72
-	boom_mat.metallic = 0.18
-	boom_mat.metallic_specular = 0.24
-	var boom_mesh := st_boom.commit()
-	if boom_mesh != null and boom_mesh.get_surface_count() > 0:
-		boom_mesh.surface_set_material(0, boom_mat)
-	var boom_mi := MeshInstance3D.new()
-	boom_mi.name = "VN8618StarboardWinchBoom"
-	boom_mi.mesh = boom_mesh
-	boom_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(boom_mi)
-
+	# Cargo sling drops from the unified SarHeliHoistKit starboard boom tip (HOIST_TIP_LOCAL = +1.95, 2.48, -0.35),
+	# eliminating duplicate boom geometry & Z-fighting while saving 1 Draw Call!
 	_sling_root = Node3D.new()
 	_sling_root.name = "VN8618CargoSlingRig"
 	_sling_root.position = WINCH_BOOM_TIP_LOCAL

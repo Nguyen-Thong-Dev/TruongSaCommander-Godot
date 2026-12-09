@@ -124,6 +124,7 @@ var _accel: Vector3 = Vector3.ZERO
 
 # Visual References (from Ka27PLModelBuilder, <= 8 DC, 0 dynamic lights!)
 var _visual_root: Node3D = null
+var _hull_collider_data: Dictionary = {}
 var _rotor_upper_pivot: Node3D = null
 var _rotor_lower_pivot: Node3D = null
 var _rotor_upper_mmi: MultiMeshInstance3D = null
@@ -187,6 +188,7 @@ func _exit_tree() -> void:
 	_interior_mgr = null
 	_missile_sim = null
 	_visual_root = null
+	AircraftColliderUtils.clear_compound_ref(_hull_collider_data)
 	_rotor_upper_pivot = null
 	_rotor_lower_pivot = null
 	_rotor_upper_mmi = null
@@ -656,6 +658,7 @@ func _physics_process(delta: float) -> void:
 			_idle_phys_accum = 0.0
 		_has_prev_pad_pos = false
 		_snap_to_ship_local(_hangar_stow_local)
+		_sync_compound_collider()
 		return
 	_idle_phys_accum = 0.0
 	# Sample real stern helideck world velocity on 60 Hz physics ticks (captures omega x 57m yaw swing + 14m storm wave heave!)
@@ -676,6 +679,7 @@ func _physics_process(delta: float) -> void:
 	# Keep all deck/hangar-bound states locked 1:1 to _hull_root in _physics_process (zero drift / zero lag!)
 	if _is_deck_bound_state():
 		_snap_to_ship_local(_taxi_cur_local)
+	_sync_compound_collider()
 
 
 func _process(delta: float) -> void:
@@ -1648,6 +1652,7 @@ func _build_visuals() -> void:
 			_set_blade_fold_immediate(0.0)
 			_reset_rotor_pivots_for_fold()
 			_sync_parked_visuals()
+			_build_compound_collider()
 			return
 
 	# Clean lightweight procedural Kamov Ka-27PL fallback if builder is unavailable
@@ -1678,6 +1683,30 @@ func _build_visuals() -> void:
 			WorldBuilderUtils.add_box(b, Vector3(0.0, 0.0, -3.8), Vector3(0.32, 0.05, 7.4), m_dark, false, false)
 	_apply_cull_guards_recursive(_visual_root)
 	_sync_parked_visuals()
+	_build_compound_collider()
+
+
+func _build_compound_collider() -> void:
+	if not _hull_collider_data.is_empty():
+		return
+	var host: Node3D = _visual_root if _visual_root != null else self
+	var box_specs: Array[Dictionary] = [
+		{"pos": Vector3(0.0, 1.88, -1.45), "size": Vector3(2.45, 2.40, 7.10)},
+		{"pos": Vector3(0.0, 2.18, 4.15), "size": Vector3(3.92, 2.05, 4.25)},
+		{"pos": Vector3(0.0, 0.56, -0.85), "size": Vector3(3.65, 1.10, 5.10)},
+	]
+	_hull_collider_data = AircraftColliderUtils.build_compound_body(host, "Ka27PL_CompoundCollider", box_specs)
+	_sync_compound_collider()
+
+
+func _sync_compound_collider() -> void:
+	if _hull_collider_data.is_empty():
+		return
+	var enable_col := _is_deck_bound_state()
+	if not enable_col:
+		var pad_y := _get_ship_local_world_xform(_helideck_pad_local).origin.y
+		enable_col = (global_position.y - pad_y) <= 4.0
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, enable_col)
 
 
 func _apply_cull_guards_recursive(node: Node) -> void:

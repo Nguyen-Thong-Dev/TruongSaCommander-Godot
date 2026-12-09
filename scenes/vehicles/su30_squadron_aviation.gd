@@ -1567,7 +1567,7 @@ class Su30JetController extends Node3D:
 
 	var _squadron: Su30SquadronAviation = null
 	var _aircraft_root: Node3D = null
-	var _hull_collider: CollisionShape3D = null
+	var _hull_collider_data: Dictionary = {}
 	var _canopy_pivot: Node3D = null
 	var _ladder_node: Node3D = null
 	var _gear_root: Node3D = null
@@ -1646,7 +1646,7 @@ class Su30JetController extends Node3D:
 		_turbine_audio = null
 		_squadron = null
 		_aircraft_root = null
-		_hull_collider = null
+		AircraftColliderUtils.clear_compound_ref(_hull_collider_data)
 		_canopy_pivot = null
 		_ladder_node = null
 		_gear_root = null
@@ -1883,8 +1883,7 @@ class Su30JetController extends Node3D:
 		_wp_idx = 0
 		if _aircraft_root != null:
 			_aircraft_root.position = parked_pos
-		if _hull_collider != null:
-			_hull_collider.disabled = false
+		AircraftColliderUtils.set_compound_enabled(_hull_collider_data, true)
 		if _ladder_node != null:
 			_ladder_node.visible = true
 		if _afterburner_root != null:
@@ -2009,8 +2008,7 @@ class Su30JetController extends Node3D:
 		_pivot_phi = 0.0
 
 		var parked_like := (_phase == Phase.PARKED_QRA or _phase == Phase.REFUEL_REARM)
-		if _hull_collider != null:
-			_hull_collider.disabled = not parked_like
+		_sync_compound_collider()
 		if _ladder_node != null:
 			_ladder_node.visible = parked_like
 
@@ -2108,6 +2106,7 @@ class Su30JetController extends Node3D:
 				_tick_refuel_rearm(dt)
 
 		_apply_pose_and_surfaces(dt, false)
+		_sync_compound_collider()
 		_update_lights_and_audio(dt)
 
 		var want_parked := 1.0 if (
@@ -3245,24 +3244,29 @@ class Su30JetController extends Node3D:
 	# VISUALS LOADER (Su30ModelBuilder CONTRACT + CLEAN 13-KEY FALLBACK)
 	# --------------------------------------------------------------------------
 
+	func _sync_compound_collider() -> void:
+		if _hull_collider_data.is_empty() or _aircraft_root == null:
+			return
+		var agl := _aircraft_root.position.y - RWY_Y
+		AircraftColliderUtils.set_compound_enabled(_hull_collider_data, agl <= 4.0)
+
+
 	func _build_visuals_and_collider() -> void:
 		_aircraft_root = Node3D.new()
 		_aircraft_root.name = "Su30Root_%s" % tail_num
 		add_child(_aircraft_root)
 
-		var body := StaticBody3D.new()
-		body.name = "Su30_ParkedCollider"
-		body.collision_layer = 1
-		body.collision_mask = 0
-		body.position = Vector3(0.0, 2.2, 0.0)
-		var col := CollisionShape3D.new()
-		var sh := BoxShape3D.new()
-		sh.size = Vector3(13.8, 4.4, 21.0)
-		col.shape = sh
-		col.disabled = false
-		body.add_child(col)
-		_aircraft_root.add_child(body)
-		_hull_collider = col
+		# Compound Jolt AnimatableBody3D collider for Su-30MK2 8581/8582 (nose, fuselage, 42-deg aft-swept 14.7m wings, twin fins, tricycle gear)
+		var box_specs: Array[Dictionary] = [
+			{"pos": Vector3(0.0, 2.15, -6.55), "size": Vector3(1.85, 1.75, 8.60)},
+			{"pos": Vector3(0.0, 2.05, 2.15), "size": Vector3(3.85, 1.90, 9.80)},
+			{"pos": Vector3(-4.55, 2.02, 2.75), "size": Vector3(5.95, 0.95, 2.85), "rot": Vector3(0.0, 0.46, 0.0)},
+			{"pos": Vector3(4.55, 2.02, 2.75), "size": Vector3(5.95, 0.95, 2.85), "rot": Vector3(0.0, -0.46, 0.0)},
+			{"pos": Vector3(0.0, 3.95, 6.75), "size": Vector3(3.95, 4.65, 5.20)},
+			{"pos": Vector3(0.0, 0.72, -0.50), "size": Vector3(4.30, 1.38, 10.60)},
+		]
+		_hull_collider_data = AircraftColliderUtils.build_compound_body(_aircraft_root, "Su30_CompoundCollider_%s" % tail_num, box_specs)
+		AircraftColliderUtils.set_compound_enabled(_hull_collider_data, true)
 
 		var visuals: Dictionary = {}
 		if ResourceLoader.exists(MODEL_BUILDER_PATH):

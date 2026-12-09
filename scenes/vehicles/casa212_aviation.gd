@@ -96,7 +96,7 @@ const PATROL_PTS: Array[Vector3] = [
 static var _live_instances: int = 0
 
 var _aircraft_root: Node3D = null
-var _hull_collider: CollisionShape3D = null
+var _hull_collider_data: Dictionary = {}
 var _prop_left: Node3D = null
 var _prop_right: Node3D = null
 var _prop_disc_mat: StandardMaterial3D = null
@@ -149,7 +149,7 @@ func _exit_tree() -> void:
 	_atc = null
 	_game_state = null
 	_aircraft_root = null
-	_hull_collider = null
+	AircraftColliderUtils.clear_compound_ref(_hull_collider_data)
 	_prop_left = null
 	_prop_right = null
 	_prop_disc_mat = null
@@ -211,6 +211,7 @@ func _process(delta: float) -> void:
 			_tick_taxi_in(dt)
 
 	_apply_aircraft_pose()
+	_sync_compound_collider()
 	_update_props_and_lights(dt)
 
 	_telem_accum += dt
@@ -367,8 +368,7 @@ func _set_phase(next_phase: Phase) -> void:
 		else:
 			_taxi_in_stage = 2
 			_wp_idx = 1
-	if _hull_collider != null:
-		_hull_collider.disabled = (_phase != Phase.PARKED_APRON)
+	_sync_compound_collider()
 	if _atc != null:
 		if next_phase == Phase.FINAL_APPROACH:
 			_atc.set_aircraft_landing_state(AIRCRAFT_ID, true, false)
@@ -1024,25 +1024,29 @@ func _update_props_and_lights(dt: float) -> void:
 		_landing_beam.visible = active
 
 
+func _sync_compound_collider() -> void:
+	if _hull_collider_data.is_empty() or _aircraft_root == null:
+		return
+	var agl := _aircraft_root.position.y - RWY_Y
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, agl <= 4.0)
+
+
 func _build_aircraft_visuals() -> void:
 	_aircraft_root = Node3D.new()
 	_aircraft_root.name = "CASA212Aircraft"
 	add_child(_aircraft_root)
 
-	# Basic fuselage collider enabled ONLY while parked on apron (prevents player walking through parked aircraft!)
-	var body := StaticBody3D.new()
-	body.name = "CASA212ParkedCollider"
-	body.collision_layer = 1
-	body.collision_mask = 0
-	body.position = Vector3(0.0, 1.85, 0.0)
-	var col := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	sh.size = Vector3(4.2, 3.2, 14.5)
-	col.shape = sh
-	col.disabled = (_phase != Phase.PARKED_APRON)
-	body.add_child(col)
-	_aircraft_root.add_child(body)
-	_hull_collider = col
+	# Compound Jolt AnimatableBody3D collider hugging fuselage, 19.8m high wing, twin engines & tail (AGL <= 4.0m)
+	var box_specs: Array[Dictionary] = [
+		{"pos": Vector3(0.0, 1.50, 0.0), "size": Vector3(2.30, 2.80, 15.00)},
+		{"pos": Vector3(0.0, 3.25, -1.10), "size": Vector3(19.80, 0.90, 2.40)},
+		{"pos": Vector3(-3.35, 2.75, -1.85), "size": Vector3(1.05, 1.25, 3.60)},
+		{"pos": Vector3(3.35, 2.75, -1.85), "size": Vector3(1.05, 1.25, 3.60)},
+		{"pos": Vector3(0.0, 4.65, 6.85), "size": Vector3(0.70, 3.60, 2.50)},
+		{"pos": Vector3(0.0, 3.05, 7.05), "size": Vector3(7.60, 0.55, 1.45)},
+	]
+	_hull_collider_data = AircraftColliderUtils.build_compound_body(_aircraft_root, "CASA212CompoundCollider", box_specs)
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, true)
 
 	var loaded := false
 	var res_path := "res://assets/models/CASA212_Plane.glb"
