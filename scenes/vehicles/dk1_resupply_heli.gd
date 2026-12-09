@@ -717,9 +717,13 @@ func dispatch_maritime_sar(
 ) -> bool:
 	if is_busy_with_sar():
 		return false
-	var can_override_held_spool := (_phase == "spool_up" and _waiting_helipad_takeoff)
-	if _phase != "parked_island" and not can_override_held_spool:
+	var can_override_spool := (_phase == "spool_up" and not _sar_active and _get_current_agl() <= 1.2)
+	if _phase != "parked_island" and not can_override_spool:
 		return false
+
+	# Cancel any routine resupply takeoff reservation cleanly so SAR claims priority ATC clearance immediately
+	if _has_helipad_clearance or _waiting_helipad_takeoff or _waiting_helipad_landing:
+		_release_helipad_clearance()
 
 	_sar_active = true
 	_sar_hoist_started = false
@@ -733,6 +737,7 @@ func dispatch_maritime_sar(
 	_delivery_done_this_sortie = false
 	_pallet_dropped = false
 	_use_hover_sling = false
+	_return_cleared_dk1 = false
 	_waiting_helipad_takeoff = false
 	_waiting_helipad_landing = false
 	_atc_retry_t = 0.0
@@ -741,6 +746,7 @@ func dispatch_maritime_sar(
 	_vel = Vector3.ZERO
 	_accel = Vector3.ZERO
 	_cur_yaw_rate = 0.0
+	_phase_timer = 0.0
 	_sub_phase = 0
 	_sub_timer = 0.0
 	if _phase != "spool_up":
@@ -819,7 +825,7 @@ func _on_sar_hoist_complete() -> void:
 	if not _sar_active:
 		return
 	var msg := "VN-8618 đã kéo nạn nhân lên khoang an toàn, bay khẩn về Sân bay Trường Sa!"
-	sar_mission_state_changed.emit("vn8618", "returning", msg)
+	sar_mission_state_changed.emit("vn8618", "victim_onboard", msg)
 	radio_announced.emit("[KHÔNG QUÂN HẢI QUÂN] %s" % msg)
 	_set_phase("sar_return")
 

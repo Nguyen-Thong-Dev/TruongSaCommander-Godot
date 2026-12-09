@@ -13,6 +13,7 @@ class_name HelicopterEC225
 
 signal flight_announcement(message: String)
 signal flight_completed(pad_name: String)
+signal action_buttons_changed()
 signal sar_mission_state_changed(unit_id: String, stage: String, detail: String)
 signal sar_victim_landed_at_airfield(unit_id: String, pickup_pos: Vector3, victim_info: Dictionary)
 
@@ -173,6 +174,7 @@ var _cabin_pitch: float = -0.06
 var _touch_look_sens: float = 0.0052
 var _rmb_looking: bool = false
 var _touch_move_vec: Vector2 = Vector2.ZERO
+var _touch_alt_input: float = 0.0
 
 ## Mobile helideck (CSB 8005 / group "mobile_helideck") live pose cache (duck-typed, throttled & per-tick cached)
 var _mobile_deck_node: Node3D = null
@@ -243,6 +245,7 @@ func _exit_tree() -> void:
 	_helipad_clearance_purpose = ""
 	_waiting_helipad_takeoff = false
 	_waiting_helipad_landing = false
+	_touch_alt_input = 0.0
 	_player_ref = null
 	_game_state = null
 	_hull_root = null
@@ -414,13 +417,30 @@ func get_interact_radius() -> float:
 	return INTERACT_RADIUS
 
 
+func can_board_now() -> bool:
+	if is_busy_with_sar():
+		var hoisting := (_sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.is_hoisting())
+		if hoisting or _phase != FlightPhase.SPOOL_UP or _get_current_agl() > 1.2:
+			return false
+	return true
+
+
 func enter_vehicle(player: Node3D) -> void:
+	if is_busy_with_sar():
+		var hoisting := (_sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.is_hoisting())
+		if hoisting or _phase != FlightPhase.SPOOL_UP or _get_current_agl() > 1.2:
+			flight_announcement.emit("EC-225 đang thực hiện nhiệm vụ cứu hộ tự động!")
+			return
+		# Commander taking over while still on pad during SAR spool-up -> abort cleanly so MaritimeSarManager frees EN_ROUTE
+		abort_maritime_sar()
 	_player_ref = player
 	_player_controlling = true
 	_touch_move_vec = Vector2.ZERO
+	_touch_alt_input = 0.0
 	_cam_idle_timer = 0.0
 	_sync_compound_collider()
 	_activate_current_camera()
+	action_buttons_changed.emit()
 	var loc_name := "Đảo Trường Sa Lớn" if _current_pad == PadLocation.TRUONG_SA else _get_pad_display_name(_current_pad)
 	flight_announcement.emit("Đã lên EC-225 Super Puma tại %s · Chọn hành trình bay hoặc [F] Tự lái!" % loc_name)
 
@@ -474,8 +494,10 @@ func exit_vehicle(force: bool = false) -> Vector3:
 					"Không thể rời trực thăng khi đang treo cao %.1fm chờ VN-8618 nhường sàn đáp!" % post_height
 				)
 				return Vector3.INF
+	var prev_player := _player_ref
 	_player_controlling = false
 	_touch_move_vec = Vector2.ZERO
+	_touch_alt_input = 0.0
 	_rmb_looking = false
 	GameState.release_mouse_capture()
 	_player_ref = null
@@ -484,11 +506,35 @@ func exit_vehicle(force: bool = false) -> Vector3:
 	if _cabin_cam != null:
 		_cabin_cam.current = false
 	_sync_compound_collider()
-	return _get_disembark_pos(_current_pad)
+	var safe_disembark_pos := _get_disembark_pos(_current_pad)
+	if not force and _current_pad == PadLocation.MOBILE_HELIDECK and prev_player != null and is_instance_valid(prev_player):
+		var ship := _find_mobile_helideck_node(true)
+		if ship != null and is_instance_valid(ship) and ship.has_method("enter_onboard_walk_from_helideck"):
+			var moored := false
+			if ship.has_method("is_moored"):
+				moored = bool(ship.call("is_moored"))
+			elif ship.get("_is_moored_at_berth") != null:
+				moored = bool(ship.get("_is_moored_at_berth"))
+			var ship_spd := 0.0
+			if ship.has_method("get_speed_mps"):
+				ship_spd = absf(float(ship.call("get_speed_mps")))
+			elif ship.get("_speed_mps") != null:
+				ship_spd = absf(float(ship.get("_speed_mps")))
+			if not moored or ship_spd > 0.3:
+				ship.call("enter_onboard_walk_from_helideck", prev_player, safe_disembark_pos)
+	return safe_disembark_pos
 
 
 func is_player_controlling() -> bool:
 	return _player_controlling
+
+
+func set_manual_altitude_input(val: float) -> void:
+	_touch_alt_input = clampf(val, -1.0, 1.0)
+
+
+func is_manual_flight_active() -> bool:
+	return _flight_mode == FlightMode.MANUAL_FLIGHT
 
 
 func set_touch_input(move_vec: Vector2, look_delta: Vector2) -> void:
@@ -565,11 +611,10 @@ func get_action_buttons() -> Array[Dictionary]:
 	if _find_mobile_helideck_node(true) != null:
 		var mob_label := "Bay về Trường Sa" if _current_pad == PadLocation.MOBILE_HELIDECK else "Bay CSB 8005"
 		btns.append({"id": "heli_fly_mobile_deck", "label": mob_label})
+	var man_lbl := "Hạ Cánh Gần Nhất" if _flight_mode == FlightMode.MANUAL_FLIGHT else "Tự Lái [F]"
+	btns.append({"id": "heli_manual_fly", "label": man_lbl})
 	if _manual_sar_active and not _manual_sar_victim_onboard:
 		btns.append({"id": "heli_fly_sar_target", "label": "Bay Tới SAR"})
-	else:
-		var man_lbl := "Hạ Cánh Gần Nhất" if _flight_mode == FlightMode.MANUAL_FLIGHT else "Tự Lái [F]"
-		btns.append({"id": "heli_manual_fly", "label": man_lbl})
 	btns.append({"id": "skip_flight", "label": "Bỏ qua nhanh"})
 	btns.append({"id": "cam", "label": "Góc nhìn"})
 	return btns
@@ -772,7 +817,7 @@ func _get_disembark_pos(pad: PadLocation) -> Vector3:
 		PadLocation.OIL_RIG:
 			return DISEMBARK_OIL_RIG
 		PadLocation.MOBILE_HELIDECK:
-			var mpose := _query_mobile_helideck_pose()
+			var mpose := _query_mobile_helideck_pose(true)
 			var dp := (mpose["pos"] as Vector3) if not mpose.is_empty() else global_position
 			var dyaw := float(mpose.get("yaw", _cur_yaw)) if not mpose.is_empty() else _cur_yaw
 			var right := Vector3(cos(dyaw), 0.0, -sin(dyaw))
@@ -831,12 +876,18 @@ func restore_to_pad(pad_i: int) -> void:
 	_sar_victim_secured = false
 	_manual_sar_hoist_lock = false
 	_manual_auto_transit_sar = false
-	var clamped := clampi(pad_i, 0, int(PadLocation.OIL_RIG))
+	_touch_alt_input = 0.0
+	var clamped := clampi(pad_i, 0, int(PadLocation.MOBILE_HELIDECK))
 	match clamped:
 		1:
 			_current_pad = PadLocation.DK1_PLATFORM
 		2:
 			_current_pad = PadLocation.OIL_RIG
+		3:
+			if _find_mobile_helideck_node(true) != null and not _query_mobile_helideck_pose(true).is_empty():
+				_current_pad = PadLocation.MOBILE_HELIDECK
+			else:
+				_current_pad = PadLocation.TRUONG_SA
 		_:
 			_current_pad = PadLocation.TRUONG_SA
 	var target_pos := _get_pad_pos(_current_pad)
@@ -868,6 +919,7 @@ func restore_to_pad(pad_i: int) -> void:
 	_sync_compound_collider()
 	if _rotor_blur_disc != null:
 		_rotor_blur_disc.visible = false
+	action_buttons_changed.emit()
 
 
 func _compute_effective_spool_up_sec(start_rpm: float) -> float:
@@ -940,9 +992,11 @@ func start_island_tour() -> void:
 	_in_descent_phase = false
 	_configure_tour_orbit_for_pad(_current_pad)
 	_flight_cruise_alt = _tour_alt
+	_touch_alt_input = 0.0
 	_vel = Vector3.ZERO
 	_prev_vel = Vector3.ZERO
 	_accel = Vector3.ZERO
+	action_buttons_changed.emit()
 	var msg := "EC-225 khởi động cánh quạt cất cánh bay vòng ngắm toàn cảnh Đảo Trường Sa Lớn!"
 	if _current_pad == PadLocation.DK1_PLATFORM:
 		msg = "EC-225 khởi động cánh quạt cất cánh bay vòng ngắm Nhà Giàn DK1/15!"
@@ -962,6 +1016,7 @@ func start_pad_transfer(dest_pad: PadLocation) -> void:
 		return
 	_manual_sar_hoist_lock = false
 	_manual_auto_transit_sar = false
+	_touch_alt_input = 0.0
 	_waiting_helipad_takeoff = false
 	_waiting_helipad_landing = false
 	_atc_retry_t = 0.0
@@ -998,6 +1053,7 @@ func start_pad_transfer(dest_pad: PadLocation) -> void:
 		_:
 			_flight_mode = FlightMode.FLY_TO_TRUONG_SA
 			flight_announcement.emit("EC-225 bay về hạ cánh tại Sân đỗ H Đảo Trường Sa Lớn!")
+	action_buttons_changed.emit()
 
 
 func start_dk1_transfer() -> void:
@@ -1059,6 +1115,7 @@ func _complete_flight_smooth() -> void:
 	_in_descent_phase = false
 	_flight_mode = FlightMode.PARKED
 	_phase = FlightPhase.IDLE
+	_touch_alt_input = 0.0
 	_phase_t = 0.0
 	_flight_elapsed = 0.0
 	_vel = Vector3.ZERO
@@ -1070,6 +1127,7 @@ func _complete_flight_smooth() -> void:
 	var idle_target := IDLE_BOARDED_RPM if _player_controlling else 0.0
 	_spool_down_eff_sec = _compute_effective_spool_down_sec(_rotor_rpm, idle_target)
 	var pad_name := _get_pad_display_name(_current_pad)
+	action_buttons_changed.emit()
 	flight_completed.emit(pad_name)
 	if was_sar_ai:
 		_finish_ai_sar_landing()
@@ -1098,6 +1156,7 @@ func _complete_flight_immediately() -> void:
 	_in_descent_phase = false
 	_flight_mode = FlightMode.PARKED
 	_phase = FlightPhase.IDLE
+	_touch_alt_input = 0.0
 	_phase_t = 0.0
 	_flight_elapsed = 0.0
 	_vel = Vector3.ZERO
@@ -1111,6 +1170,7 @@ func _complete_flight_immediately() -> void:
 	# Only skip_flight / forced exit snaps RPM immediately
 	_rotor_rpm = 0.90 if holding_offset else (IDLE_BOARDED_RPM if _player_controlling else 0.0)
 	var pad_name := _get_pad_display_name(_current_pad)
+	action_buttons_changed.emit()
 	flight_completed.emit(pad_name)
 	if was_sar_ai:
 		_finish_ai_sar_landing()
@@ -1262,6 +1322,7 @@ func _tick_parked(dt: float) -> void:
 		else:
 			_current_pad = PadLocation.TRUONG_SA
 			global_position = PAD_TRUONG_SA
+			action_buttons_changed.emit()
 		var mob_target_rpm := IDLE_BOARDED_RPM if _player_controlling else 0.0
 		var mob_down_dur := _spool_down_eff_sec if _player_controlling else SPOOL_DOWN_SEC
 		_rotor_rpm = AviationKinematics.smooth_spool_rpm(_rotor_rpm, mob_target_rpm, 5.5, mob_down_dur if mob_target_rpm < _rotor_rpm else SPOOL_DOWN_SEC, dt)
@@ -1590,6 +1651,7 @@ func _tick_pad_transfer(dt: float) -> void:
 			_flight_dest_pad = PadLocation.TRUONG_SA
 			_flight_dest_pos = PAD_TRUONG_SA
 			_flight_mode = FlightMode.FLY_TO_TRUONG_SA
+			action_buttons_changed.emit()
 
 	var leg_vec := _flight_dest_pos - _flight_start_pos
 	var leg_yaw := atan2(-leg_vec.x, -leg_vec.z)
@@ -1730,6 +1792,7 @@ func dispatch_maritime_sar(
 	_hold_announced = false
 	_flight_mode = FlightMode.SAR_MISSION
 	_phase = FlightPhase.SPOOL_UP
+	_touch_alt_input = 0.0
 	_phase_t = 0.0
 	_hover_hold_t = 0.0
 	_spool_eff_up_sec = _compute_effective_spool_up_sec(_rotor_rpm)
@@ -1745,6 +1808,7 @@ func dispatch_maritime_sar(
 
 	var dist_km := Vector2(target_xz.x - _flight_start_pos.x, target_xz.y - _flight_start_pos.z).length() * 0.001
 	var detail := "EC-225 xuất kích SAR khẩn ra mục tiêu cách %.2f km!" % dist_km
+	action_buttons_changed.emit()
 	sar_mission_state_changed.emit("ec225", "spool_up", detail)
 	flight_announcement.emit(detail)
 	return true
@@ -1776,6 +1840,8 @@ func abort_maritime_sar() -> void:
 		_leg_total_dist = maxf(Vector2(PAD_TRUONG_SA.x - global_position.x, PAD_TRUONG_SA.z - global_position.z).length(), 100.0)
 		_phase = FlightPhase.CRUISE_OR_TOUR
 		_phase_t = 0.0
+	_touch_alt_input = 0.0
+	action_buttons_changed.emit()
 	sar_mission_state_changed.emit("ec225", "aborted", "EC-225 hủy nhiệm vụ SAR, quay về Sân đỗ H Trường Sa")
 
 
@@ -1971,7 +2037,7 @@ func _on_ai_sar_hoist_complete() -> void:
 	_phase = FlightPhase.CLIMB_OUT
 	_phase_t = 0.0
 	var msg := "EC-225 đã kéo nạn nhân lên khoang an toàn, bay khẩn về Sân đỗ H Trường Sa!"
-	sar_mission_state_changed.emit("ec225", "returning", msg)
+	sar_mission_state_changed.emit("ec225", "victim_onboard", msg)
 	flight_announcement.emit(msg)
 
 
@@ -2010,6 +2076,7 @@ func set_manual_sar_target(
 		_manual_sar_on_delivered = Callable()
 		if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.is_hoisting() and _flight_mode != FlightMode.SAR_MISSION:
 			_sar_hoist_kit.cancel_hoist()
+		action_buttons_changed.emit()
 		return
 	_manual_sar_target_xz = target_xz
 	_manual_sar_victim_info = victim_info.duplicate(true)
@@ -2017,6 +2084,7 @@ func set_manual_sar_target(
 	_manual_sar_on_delivered = on_victim_delivered
 	_manual_sar_victim_onboard = false
 	_manual_sar_hoist_lock = false
+	action_buttons_changed.emit()
 	if _player_controlling:
 		var dist_km := Vector2(target_xz.x - global_position.x, target_xz.y - global_position.z).length() * 0.001
 		flight_announcement.emit("Mục tiêu cứu hộ SAR cách %.2f km! Bay tới treo 10-28m (< 25 km/h) rồi bấm [H] HẠ CÁP CỨU HỘ." % dist_km)
@@ -2057,6 +2125,7 @@ func trigger_manual_sar_hoist() -> bool:
 
 	_manual_sar_hoist_lock = true
 	_manual_auto_transit_sar = false
+	_touch_alt_input = 0.0
 	_flight_mode = FlightMode.MANUAL_FLIGHT
 	_phase = FlightPhase.SAR_HOISTING
 	_rotor_rpm = 1.0
@@ -2065,6 +2134,7 @@ func trigger_manual_sar_hoist() -> bool:
 		Callable(self, "_on_manual_sar_victim_attached"),
 		Callable(self, "_on_manual_sar_hoist_complete")
 	)
+	action_buttons_changed.emit()
 	flight_announcement.emit("Bật khóa treo tự động (Auto-Hover Lock)! Đang mở cửa mạn phải thả nhân viên cứu hộ & giỏ tời xuống sóng...")
 	sar_mission_state_changed.emit("ec225", "hoisting", "Thủ trưởng kích hoạt Auto-Hover Lock, thả cáp tời cứu hộ SAR!")
 	return true
@@ -2081,6 +2151,7 @@ func _on_manual_sar_hoist_complete() -> void:
 	_manual_sar_hoist_lock = false
 	_manual_sar_victim_onboard = true
 	_phase = FlightPhase.CRUISE_OR_TOUR
+	action_buttons_changed.emit()
 	flight_announcement.emit("Đã kéo nạn nhân lên khoang an toàn! Thủ trưởng hãy bay về hạ cánh tại Sân đỗ H Trường Sa để bàn giao Xe Cấp Cứu 115.")
 	sar_mission_state_changed.emit("ec225", "victim_onboard", "Nạn nhân đã lên khoang EC-225, bay về Sân đỗ H Trường Sa")
 
@@ -2095,6 +2166,7 @@ func _deliver_manual_sar_victim_if_onboard() -> void:
 	_manual_sar_victim_info.clear()
 	_manual_sar_on_attached = Callable()
 	_manual_sar_on_delivered = Callable()
+	action_buttons_changed.emit()
 	if deliv_cb.is_valid():
 		deliv_cb.call()
 	sar_victim_landed_at_airfield.emit("ec225", SAR_AMBULANCE_PICKUP_POS, info)
@@ -2108,12 +2180,14 @@ func start_manual_flight() -> void:
 	_release_helipad_clearance()
 	_manual_sar_hoist_lock = false
 	_manual_auto_transit_sar = false
+	_touch_alt_input = 0.0
 	_flight_mode = FlightMode.MANUAL_FLIGHT
 	_phase = FlightPhase.CRUISE_OR_TOUR
 	_rotor_rpm = maxf(_rotor_rpm, 0.85)
 	if _get_current_agl() < 2.5:
 		_vel.y = 2.6
-	flight_announcement.emit("Chế độ Thủ trưởng tự lái EC-225: [W/S] Bay, [A/D] Rẽ, [Space/C] Lên/Xuống, [L] Hạ cánh sân gần nhất, [H] Hạ cáp SAR.")
+	action_buttons_changed.emit()
+	flight_announcement.emit("Chế độ Thủ trưởng tự lái EC-225: [W/S] Bay, [A/D] Rẽ, [Space/Shift/C] Lên/Xuống, [L] Hạ cánh sân gần nhất, [H] Hạ cáp SAR.")
 
 
 func start_manual_sar_approach() -> void:
@@ -2124,10 +2198,45 @@ func start_manual_sar_approach() -> void:
 	_release_helipad_clearance()
 	_manual_sar_hoist_lock = false
 	_manual_auto_transit_sar = true
+	_touch_alt_input = 0.0
 	_flight_mode = FlightMode.MANUAL_FLIGHT
 	_phase = FlightPhase.CRUISE_OR_TOUR
 	_rotor_rpm = maxf(_rotor_rpm, 0.88)
+	action_buttons_changed.emit()
 	flight_announcement.emit("EC-225 đang tiến tới khu vực SAR, sẽ tự giảm tốc bay treo để Thủ trưởng bấm [H] HẠ CÁP CỨU HỘ!")
+
+
+func _engage_auto_land_assist(pad: PadLocation, pad_pos: Vector3) -> void:
+	_manual_sar_hoist_lock = false
+	_manual_auto_transit_sar = false
+	_touch_alt_input = 0.0
+	_waiting_helipad_takeoff = false
+	_waiting_helipad_landing = false
+	_atc_retry_t = 0.0
+	_hold_announced = false
+	if pad == PadLocation.TRUONG_SA and not _has_helipad_clearance:
+		_request_helipad_clearance("LANDING")
+	_flight_dest_pad = pad
+	_flight_dest_pos = pad_pos
+	_smooth_land_target = pad_pos
+	_flight_start_pos = global_position
+	_descent_start_pos = global_position
+	_in_descent_phase = true
+	_flight_elapsed = 0.0
+	_flight_duration = 12.0
+	_phase = FlightPhase.FINAL_DESCEND
+	_phase_t = 0.0
+	match pad:
+		PadLocation.DK1_PLATFORM:
+			_flight_mode = FlightMode.FLY_TO_DK1
+		PadLocation.OIL_RIG:
+			_flight_mode = FlightMode.FLY_TO_OIL_RIG
+		PadLocation.MOBILE_HELIDECK:
+			_flight_mode = FlightMode.FLY_TO_MOBILE_DECK
+		_:
+			_flight_mode = FlightMode.FLY_TO_TRUONG_SA
+	action_buttons_changed.emit()
+	flight_announcement.emit("Hỗ trợ hạ cánh tự động: EC-225 đang đáp êm xuống %s!" % _get_pad_display_name(pad))
 
 
 func _initiate_nearest_pad_landing() -> void:
@@ -2135,6 +2244,12 @@ func _initiate_nearest_pad_landing() -> void:
 		flight_announcement.emit("Đang thả cáp cứu hộ SAR, chưa thể hạ cánh!")
 		return
 	var target_pad := PadLocation.TRUONG_SA if _manual_sar_victim_onboard else _find_nearest_pad_location()
+	var target_pos := _get_pad_pos(target_pad)
+	var hdist := Vector2(global_position.x - target_pos.x, global_position.z - target_pos.z).length()
+	var pad_agl := global_position.y - target_pos.y
+	if hdist <= 18.0 and pad_agl >= -0.25 and pad_agl < 8.0:
+		_engage_auto_land_assist(target_pad, target_pos)
+		return
 	start_pad_transfer(target_pad)
 
 
@@ -2163,7 +2278,9 @@ func _tick_manual_flight(dt: float) -> void:
 	if _player_controlling and not GameState.is_gameplay_input_blocked():
 		fwd_in = float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
 		yaw_in = float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)) - float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT))
-		vert_in = float(Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_PAGEUP)) - float(Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_PAGEDOWN))
+		vert_in = float(Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_PAGEUP)) - float(Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_PAGEDOWN))
+		if absf(_touch_alt_input) > 0.05:
+			vert_in = clampf(vert_in + _touch_alt_input, -1.0, 1.0)
 		if absf(_touch_move_vec.y) > 0.08:
 			fwd_in = clampf(fwd_in - _touch_move_vec.y, -1.0, 1.0)
 		if absf(_touch_move_vec.x) > 0.08:
@@ -2197,17 +2314,32 @@ func _tick_manual_flight(dt: float) -> void:
 	var desired_vel := Vector3(fwd_v.x * spd_cmd, vert_in * MANUAL_MAX_VERT_MPS, fwd_v.z * spd_cmd)
 	_step_velocity_and_attitude(desired_vel, 3.6, 3.2, 2.6, desired_yaw, MANUAL_MAX_FWD_MPS, absf(spd_cmd) < 8.0, dt)
 
-	# Keep above minimum floor (waves / terrain / pads) and check clean manual touchdown on any pad (incl. CSB 8005!)
+	# Keep above minimum floor (waves / terrain / pads) and check smooth Auto-Land Assist on any valid pad (incl. CSB 8005!)
 	var nearest_pad := _find_nearest_pad_location()
 	var pad_pos := _get_pad_pos(nearest_pad)
+	var pad_vel := Vector3.ZERO
+	if nearest_pad == PadLocation.MOBILE_HELIDECK:
+		var mpose := _query_mobile_helideck_pose()
+		if not mpose.is_empty():
+			pad_pos = mpose["pos"] as Vector3
+			pad_vel = _mobile_deck_last_vel
 	var pad_hdist := Vector2(global_position.x - pad_pos.x, global_position.z - pad_pos.z).length()
-	var pad_radius := 14.0 if nearest_pad == PadLocation.MOBILE_HELIDECK else 18.0
-	if pad_hdist <= pad_radius:
+	if pad_hdist <= 18.0:
 		if global_position.y <= pad_pos.y + 0.15:
 			global_position.y = pad_pos.y
 			if _vel.y < 0.0:
 				_vel.y = 0.0
-		if global_position.y <= pad_pos.y + 0.95 and vert_in < -0.1 and Vector2(_vel.x, _vel.z).length() < 6.5:
+		var pad_agl := global_position.y - pad_pos.y
+		var rel_h_kmh := Vector2(_vel.x - pad_vel.x, _vel.z - pad_vel.z).length() * GameState.MPS_TO_KMH
+		if vert_in < -0.1 and pad_agl >= -0.25 and pad_agl < 8.0 and rel_h_kmh < 12.0:
+			if pad_agl <= 0.95 and pad_hdist <= 4.0:
+				_flight_dest_pad = nearest_pad
+				_flight_dest_pos = pad_pos
+				_complete_flight_smooth()
+			else:
+				_engage_auto_land_assist(nearest_pad, pad_pos)
+			return
+		elif pad_agl <= 0.95 and vert_in < -0.1 and Vector2(_vel.x - pad_vel.x, _vel.z - pad_vel.z).length() < 6.5:
 			_flight_dest_pad = nearest_pad
 			_flight_dest_pos = pad_pos
 			_complete_flight_smooth()

@@ -121,6 +121,7 @@ const UAV_TRAIL_REBUILD_INTERVAL: float = 1.0 / 22.0
 const UAV_TRAIL_MAX_CAM_DIST_SQ: float = 350.0 * 350.0
 const UAV01_WINGTIP_LOCAL_PORT := Vector3(5.12, 1.38, -0.24)
 const UAV01_WINGTIP_LOCAL_STBD := Vector3(-5.12, 1.38, -0.24)
+const UAV01_COLLIDER_MAX_AGL_M: float = 4.0
 
 const PARKED_UAV_POSITIONS: Array[Vector3] = [
 	Vector3(-96.0, GROUND_Y, -296.0),
@@ -177,6 +178,7 @@ var _datalink_mast_pivot: Node3D = null
 
 ## Autonomous Patrol & Live-Piloted UAV-01 state
 var _uav01_root: Node3D = null
+var _uav01_collider_data: Dictionary = {}
 var _uav01_prop_pivot: Node3D = null
 var _uav01_nav_mesh: MeshInstance3D = null
 var _uav01_camera: Camera3D = null
@@ -328,6 +330,7 @@ func _exit_tree() -> void:
 		_uav01_audio.stop()
 		_uav01_audio.stream = null
 	_uav01_prop_wav = null
+	AircraftColliderUtils.clear_compound_ref(_uav01_collider_data)
 	if _trail_mesh != null:
 		_trail_mesh.clear_surfaces()
 	_trail_mesh = null
@@ -1169,6 +1172,16 @@ func _apply_uav01_airframe_pose(pos: Vector3, yaw_rad: float, pitch_rad: float, 
 	var up_banked := (up_unbanked * cos(bank_rad) + flat_port * sin(bank_rad)).normalized()
 	var port_banked := up_banked.cross(fwd_3d).normalized()
 	_uav01_root.transform = Transform3D(Basis(port_banked, up_banked, fwd_3d), pos)
+	_sync_uav01_collider()
+
+
+func _sync_uav01_collider() -> void:
+	if _uav01_collider_data.is_empty() or _uav01_root == null or not is_instance_valid(_uav01_root):
+		return
+	var cur_y := _uav01_root.global_position.y if _uav01_root.is_inside_tree() else _uav01_root.position.y
+	var agl := maxf(cur_y - GROUND_Y, 0.0)
+	var want_enabled := (not _pilot_session_active) and (agl <= UAV01_COLLIDER_MAX_AGL_M)
+	AircraftColliderUtils.set_compound_enabled(_uav01_collider_data, want_enabled)
 
 
 func _step_uav01_auto_patrol(dt: float, snap: bool) -> void:
@@ -2338,6 +2351,8 @@ func _update_uav01(dt: float, force_snap: bool) -> void:
 		if _uav01_audio != null and _uav01_audio.playing:
 			_uav01_audio.stop()
 
+	_sync_uav01_collider()
+
 
 # ==============================================================================
 # MATERIALS & PROCEDURAL TEXTURES (ZERO EXTERNAL BLOAT, METAL-SAFE)
@@ -3218,6 +3233,11 @@ func _build_parked_uavs() -> void:
 	var rot_north := Basis(Vector3.UP, PI) # Local +Z nose -> World -Z (North toward runway!)
 	for p: Vector3 in PARKED_UAV_POSITIONS:
 		_parked_uav_xforms.append(Transform3D(rot_north, p))
+		# Solid compound BoxShape3D colliders on AirfieldStaticCollider (layer=1) hugging fuselage, gear, 8.8m wings & V-tail
+		_add_combined_box_collider(p + Vector3(0.0, 0.76, 0.0), Vector3(0.92, 1.52, 5.52), PI)
+		_add_combined_box_collider(p + Vector3(0.0, 0.44, 0.34), Vector3(1.98, 0.88, 0.68), PI)
+		_add_combined_box_collider(p + Vector3(0.0, 1.08, -0.02), Vector3(8.96, 0.72, 0.96), PI)
+		_add_combined_box_collider(p + Vector3(0.0, 1.18, 2.30), Vector3(2.36, 1.38, 0.76), PI)
 	WorldBuilderUtils.create_multimesh(self, "ParkedUAVsMultiMesh", parked_mesh, _parked_uav_xforms, true, 0.0)
 
 
@@ -3231,6 +3251,16 @@ func _build_autonomous_uav01() -> void:
 	_uav01_root.position = UAV01_HANGAR_POS
 	_uav01_root.rotation.y = UAV01_HANGAR_YAW
 	add_child(_uav01_root)
+
+	# 0. Jolt 60Hz compound AnimatableBody3D collider (layer=1, active whenever AGL <= 4.0m on hangar/apron/runway!)
+	var uav01_boxes: Array[Dictionary] = [
+		{"pos": Vector3(0.0, 0.76, 0.0), "size": Vector3(0.92, 1.52, 5.56)},
+		{"pos": Vector3(0.0, 0.44, -0.34), "size": Vector3(1.98, 0.88, 0.68)},
+		{"pos": Vector3(0.0, 1.10, 0.02), "size": Vector3(10.36, 0.76, 1.00)},
+		{"pos": Vector3(0.0, 1.20, -2.30), "size": Vector3(2.48, 1.44, 0.78)},
+	]
+	_uav01_collider_data = AircraftColliderUtils.build_compound_body(_uav01_root, "UAV01CompoundCollider", uav01_boxes)
+	_sync_uav01_collider()
 
 	# 1. High-Contrast ~10.2m Wingspan MALE UAV-01 Airframe (1 DC, cast_shadow = OFF for Metal 60 FPS!)
 	var airframe_mesh := _build_male_uav_mesh(false, false, true)
