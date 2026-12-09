@@ -169,6 +169,8 @@ var _live_feed_paused: bool = false
 
 # V11.0.0: Live SAR Rescued Fisherman Patient on Inpatient Bed 1 (1 Hz safe IslandLifeEvents sync, 0 per-frame allocs!)
 const SAR_PATIENT_POLL_INTERVAL: float = 1.0
+const WARD_BED_1_POS := Vector3(6.05, 0.60, -4.15)
+const WARD_BED_3_POS := Vector3(6.05, 0.60,  1.25)
 var _sar_patient_root: Node3D = null
 var _sar_patient_rig: Dictionary = {}
 var _sar_iv_drop: MeshInstance3D = null
@@ -279,15 +281,15 @@ func _release_owned_resources() -> void:
 
 
 func _resolve_world_service_refs() -> void:
-	if not is_inside_tree():
-		return
-	if _game_state == null or not is_instance_valid(_game_state):
-		_game_state = get_node_or_null("/root/GameState")
-	if _life_events == null or not is_instance_valid(_life_events):
-		_life_events = get_node_or_null("/root/IslandLifeEvents")
-	var tree := get_tree()
+	var tree: SceneTree = get_tree() if is_inside_tree() else (Engine.get_main_loop() as SceneTree)
 	if tree == null:
 		return
+	var root_n := tree.root
+	if root_n != null:
+		if _game_state == null or not is_instance_valid(_game_state):
+			_game_state = root_n.get_node_or_null("GameState")
+		if _life_events == null or not is_instance_valid(_life_events):
+			_life_events = root_n.get_node_or_null("IslandLifeEvents")
 	if _atc_ref == null or not is_instance_valid(_atc_ref):
 		_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
 	if _c295_ref == null or not is_instance_valid(_c295_ref):
@@ -630,6 +632,10 @@ func _sync_sar_patient_state(force: bool = false) -> void:
 	if _sar_patient_root != null and is_instance_valid(_sar_patient_root):
 		_sar_patient_root.visible = is_active
 
+	# Redirect LivingIslandAI "ward_bed_1" slot (used 24/7 by fish_6/fish_7) to unoccupied Bed 3 while SAR patient
+	# occupies Bed 1, and restore Bed 1 cleanly when discharged -> 0 NPC overlap on Bed 1!
+	_redirect_ward_bed1_slot(is_active)
+
 	# Add/remove Bed 1 interactable cleanly so Bed 1 stays empty & uncluttered when no patient is admitted!
 	var existing_idx := -1
 	for i in range(_interactables.size()):
@@ -652,6 +658,20 @@ func _sync_sar_patient_state(force: bool = false) -> void:
 
 	if _ecg_tex != null and _ecg_img != null and _ecg_bg != null:
 		_render_ecg_live()
+
+
+func _redirect_ward_bed1_slot(redirect_to_bed3: bool) -> void:
+	var target_pos := WARD_BED_3_POS if redirect_to_bed3 else WARD_BED_1_POS
+	for i in range(_activity_slots.size()):
+		var slot: Dictionary = _activity_slots[i]
+		if str(slot.get("name", "")) == "ward_bed_1":
+			var mk := slot.get("marker") as Marker3D
+			if mk != null and is_instance_valid(mk):
+				mk.position = target_pos
+				slot["transform"] = mk.transform
+			else:
+				slot["transform"] = Transform3D(Basis(Vector3.UP, PI * 0.5), target_pos)
+			break
 
 
 func _format_rescue_unit_label(info: Dictionary) -> String:
@@ -819,11 +839,11 @@ func _build_current_variant() -> void:
 
 	_built_variant_id = _building_id
 	WorldBuilderUtils.batch_static_meshes(_room_root, 0.0)
+	_resolve_world_service_refs()
+	if _building_id == "medical_clinic":
+		_sync_sar_patient_state(true)
 	if is_inside_tree():
-		_resolve_world_service_refs()
 		_update_medevac_prompt(true)
-		if _building_id == "medical_clinic":
-			_sync_sar_patient_state(true)
 		_refresh_all_viewports(true)
 
 

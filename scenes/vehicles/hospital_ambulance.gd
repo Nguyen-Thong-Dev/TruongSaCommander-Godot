@@ -6,16 +6,16 @@ class_name HospitalAmbulance
 ## parked standby under HospitalEmergencyCanopy (-124.0, 2.48, -160.8), yaw = +PI * 0.5 (facing West -X).
 ##
 ## Metal iOS 30/60 FPS Guardrails:
-## - Strictly <= 6 simultaneous Vehicle Draw Calls (4 DC day idle/drive, 5 DC night, 6 DC night + open stretcher):
-##     1. ChassisAndDoorsMesh (1 DC: vertex-color PBR shader + vertex-pivoted RearDoorL/RearDoorR 120 deg)
-##     2. WheelsMM            (1 DC: MultiMeshInstance3D 4 sculpted wheels, 2 front steering + 4 spinning)
-##     3. EmergencyLightsMesh (1 DC: unshaded 5 Hz Red-Blue roof lightbar + headlight/brake/reverse lenses)
-##     4. SignageMesh         (1 DC: crisp CPU ImageTexture "CAP CUU 115" flanks/roof + mirrored hood)
-##     5. HeadlightBeamsMesh  (0 DC day / 1 DC night: merged twin additive volumetric cones, 0 dynamic lights!)
-##     6. StretcherMesh       (0 DC closed / 1 DC open: wheeled stainless stretcher + covered victim swap)
-## - ParamedicCrewGroup (2 HumanoidRigHelper military medics) hidden when idle/driving (0 DC),
-##   shown exclusively during 6.0s pickup loading & 5.0s hospital admission handoffs.
+## - Strictly <= 6 simultaneous Draw Calls across ALL states (including night handoff with 2 medics + victim!):
+##     1. ChassisAndDoorsMesh  (1 DC: vertex-color PBR shader + vertex-pivoted RearDoorL/RearDoorR 120 deg)
+##     2. WheelsMM             (1 DC: MultiMeshInstance3D 4 sculpted wheels, 2 front steering + 4 rolling)
+##     3. EmergencyLightsMesh  (1 DC: unshaded 5 Hz Red-Blue roof lightbar + headlight/brake/reverse lenses)
+##     4. AmbulanceSignageMesh (1 DC: crisp CPU ImageTexture "CAP CUU 115" flanks/roof + mirrored hood)
+##     5. HeadlightBeamsMesh   (0 DC day/idle, 1 DC night mission: merged twin additive cones, 0 dynamic lights!)
+##     6. StretcherAndCrewMesh (0 DC closed/idle/drive, 1 DC handoff: wheeled stainless stretcher + toggleable
+##                              covered victim + 2 articulated military paramedics in 1 single vertex-shader mesh!)
 ## - ZERO dynamic outdoor OmniLight3D/SpotLight3D, ZERO shader discard, ZERO per-frame allocations,
+##   smooth multi-sub-leg forward/reverse driving (0 deg yaw snaps, 0 aircraft/fence/handrail clips),
 ##   100% metric units (km/h, m), clean _exit_tree() -> 0 ObjectDB leaks.
 
 signal ambulance_status_changed(state_name: String, message: String)
@@ -32,7 +32,6 @@ enum AmbState {
 
 const IDLE_POS := Vector3(-124.0, 2.48, -160.8)
 const IDLE_YAW: float = PI * 0.5 # Local -Z forward points straight West (-X) out onto Town N-S Avenue!
-const HOSPITAL_DOOR_WORLD := Vector3(-125.6, 2.48, -162.8)
 
 const VEHICLE_LEN_M: float = 5.45
 const VEHICLE_WIDTH_M: float = 2.15
@@ -46,9 +45,11 @@ const DOOR_HINGE_Z: float = 2.66
 const DOOR_OPEN_MAX_RAD: float = 2.0943951 # deg_to_rad(120.0)
 
 const PRIORITY_CRUISE_SPEED_MPS: float = 9.5 # ~34.2 km/h emergency response speed
+const REVERSE_CRUISE_SPEED_MPS: float = 3.8  # ~13.7 km/h smooth reversing speed
 const CORNER_MIN_SPEED_MPS: float = 4.2
 const ACCEL_MPS2: float = 4.0
 const BRAKE_MPS2: float = 9.8
+const MAX_YAW_RATE_RAD: float = 2.55 # Caps angular velocity <= ~5.8 deg per 40ms frame (0 sudden snaps!)
 const YIELD_CHECK_INTERVAL: float = 1.0 / 15.0 # 15 Hz zero-alloc corridor check
 const YIELD_DISTANCE_AHEAD_M: float = 10.0
 const YIELD_WATCHDOG_SEC: float = 8.0
@@ -59,9 +60,9 @@ const HORN_COOLDOWN_SEC: float = 4.5
 const LOADING_DURATION_SEC: float = 6.0
 const ADMITTING_DURATION_SEC: float = 5.0
 const SIREN_SAMPLE_RATE: int = 22050
-const PARAMEDIC_POSE_INTERVAL: float = 0.08 # ~12.5 Hz smooth bone updates only during handoff
 
-# Verified 100% paved asphalt/concrete outbound routes (zero grass/curb/column/lamp collisions!)
+# Verified 100% paved asphalt/concrete outbound routes clearing ALL static + EC-225/VN-8618 compound colliders!
+# (EC-225 @ (128,-266) yaw=-PI/4 tail/stabilizer extends SW to X>=120.46, Z<=-258.47; SE Fence B @ Z=-253.60 -> Z=-256.4 clears BOTH!)
 const ROUTE_EC225_OUT: Array[Vector3] = [
 	Vector3(-124.0, 2.48, -160.8),
 	Vector3(-142.0, 2.48, -161.0),
@@ -72,15 +73,16 @@ const ROUTE_EC225_OUT: Array[Vector3] = [
 	Vector3(  24.0, 2.52, -230.0),
 	Vector3(  24.0, 2.52, -254.0), # Airfield Main Gate (auto-lifts barriers at 16m!)
 	Vector3(  24.0, 2.52, -261.5),
-	Vector3(  36.0, 2.52, -278.5),
-	Vector3(  36.0, 2.52, -283.5), # Clears ATC Tower NW corner (-279.7) cleanly!
+	Vector3(  34.5, 2.52, -278.5),
+	Vector3(  36.0, 2.52, -283.5), # Clears ATC Tower NW corner (-279.7)
 	Vector3(  53.0, 2.585, -284.0),
 	Vector3(  61.5, 2.585, -281.2),
 	Vector3(  90.0, 2.585, -281.0),
 	Vector3( 114.5, 2.585, -281.0),
-	Vector3( 117.5, 2.585, -274.0),
-	Vector3( 117.5, 2.60, -263.5),
-	Vector3( 120.5, 2.62, -260.0), # EC-225 pickup stop beside Helipad H
+	Vector3( 115.8, 2.585, -274.0),
+	Vector3( 115.8, 2.60, -261.0),
+	Vector3( 118.2, 2.60, -256.4), # Clears EC-225 tail fin & stabilizer by >= 1.0m & SE Fence by >= 1.7m!
+	Vector3( 132.0, 2.64, -256.4), # EC-225 starboard rescue-door pickup stop
 ]
 
 const ROUTE_VN8618_OUT: Array[Vector3] = [
@@ -91,22 +93,22 @@ const ROUTE_VN8618_OUT: Array[Vector3] = [
 	Vector3( -18.0, 2.52, -196.0),
 	Vector3(  24.0, 2.52, -196.0),
 	Vector3(  24.0, 2.52, -230.0),
-	Vector3(  24.0, 2.52, -254.0), # Airfield Main Gate (auto-lifts barriers at 16m!)
+	Vector3(  24.0, 2.52, -254.0),
 	Vector3(  24.0, 2.52, -261.5),
-	Vector3(  36.0, 2.52, -278.5),
+	Vector3(  34.5, 2.52, -278.5),
 	Vector3(  36.0, 2.52, -283.5),
 	Vector3(  53.0, 2.585, -284.0),
 	Vector3(  61.5, 2.585, -281.2),
 	Vector3(  90.0, 2.585, -281.0),
 	Vector3( 114.5, 2.585, -281.0),
-	Vector3( 117.5, 2.585, -274.0),
-	Vector3( 117.5, 2.60, -263.5),
-	Vector3( 120.5, 2.62, -260.0),
-	Vector3( 128.0, 2.66, -257.2), # Skirts South edge of Helipad H clearing parked EC-225 & SE Fence (-253.6)
-	Vector3( 143.5, 2.62, -260.0), # VN-8618 pickup stop beside Helipad H_Supply
+	Vector3( 115.8, 2.585, -274.0),
+	Vector3( 115.8, 2.60, -261.0),
+	Vector3( 118.2, 2.60, -256.4),
+	Vector3( 132.0, 2.64, -256.4),
+	Vector3( 144.0, 2.62, -256.4), # VN-8618 pickup stop (> 4.4m clear of VN-8618 tail/stabilizer & SE Fence!)
 ]
 
-# Pier 3 routes split cleanly into West lane (X=215.85) & East lane (X=220.15) to clear all centerline X=218 lamps/power boxes & gangways!
+# Pier 3 routes split cleanly into West lane (X=215.85) & East lane (X=220.15) clearing all centerline X=218 lamps/boxes & gangways!
 const ROUTE_PIER3_CSB8005_OUT: Array[Vector3] = [
 	Vector3(-124.0, 2.48, -160.8),
 	Vector3(-142.0, 2.48, -161.0),
@@ -122,7 +124,7 @@ const ROUTE_PIER3_CSB8005_OUT: Array[Vector3] = [
 	Vector3( 215.85, 2.85,  -2.0),
 	Vector3( 215.85, 2.85,  16.0),
 	Vector3( 215.85, 2.85,  46.0),
-	Vector3( 216.5,  2.85,  54.0), # CSB 8005 West berth pickup
+	Vector3( 215.85, 2.85,  54.0), # CSB 8005 West berth pickup (straight South -> 0 deg departure tangent!)
 ]
 
 const ROUTE_PIER3_CSB8002_OUT: Array[Vector3] = [
@@ -134,14 +136,22 @@ const ROUTE_PIER3_CSB8002_OUT: Array[Vector3] = [
 	Vector3( -24.0, 2.52, -116.0),
 	Vector3(  14.0, 2.52, -110.0),
 	Vector3(  14.0, 2.52,  -38.0),
-	Vector3(  14.0, 2.85,  -14.0), # Naval Pier Gate
+	Vector3(  14.0, 2.85,  -14.0),
 	Vector3(  14.0, 2.85,   -2.0),
 	Vector3( 126.0, 2.85,   -2.0),
 	Vector3( 220.15, 2.85,  -2.0),
 	Vector3( 220.15, 2.85,  16.0),
 	Vector3( 220.15, 2.85,  46.0),
-	Vector3( 219.5,  2.85,  54.0), # CSB 8002 East berth pickup
+	Vector3( 220.15, 2.85,  54.0), # CSB 8002 East berth pickup (straight South -> 0 deg departure tangent!)
 ]
+
+# Smooth obstacle-free stretcher admission waypoints in ambulance local space at IDLE_POS/IDLE_YAW (+Z=East, +X=North):
+# Exits straight past open 120-deg RearDoorR (+1.46, +3.49) to W1 (0, 4.10) -> rounds cleanly outside door & NE column
+# at W2 (+1.75, +3.85) -> rolls straight West along Z_world=-162.55 to W3 (+1.75, -0.55), strictly North of handrail (-162.01)!
+const ADMIT_STRETCHER_W0 := Vector3(0.00, 0.0,  0.85) # world (-123.15, 2.48, -160.80) inside rear bay
+const ADMIT_STRETCHER_W1 := Vector3(0.00, 0.0,  4.10) # world (-119.90, 2.48, -160.80) clear behind 120-deg rear doors
+const ADMIT_STRETCHER_W2 := Vector3(1.75, 0.0,  3.85) # world (-120.15, 2.48, -162.55) clears RearDoorR & NE column
+const ADMIT_STRETCHER_W3 := Vector3(1.75, 0.0, -0.55) # world (-124.55, 2.48, -162.55) South Emergency Door landing
 
 # Static wheel local anchor offsets (FL, FR, RL, RR)
 const WHEEL_POSITIONS: Array[Vector3] = [
@@ -157,6 +167,10 @@ const PARAM_STROBE_T: StringName = &"u_strobe_t"
 const PARAM_LIGHTS_ON: StringName = &"u_lights_on"
 const PARAM_BRAKING: StringName = &"u_braking"
 const PARAM_REVERSING: StringName = &"u_reversing"
+const PARAM_WALK_PHASE: StringName = &"u_walk_phase"
+const PARAM_WALK_AMP: StringName = &"u_walk_amp"
+const PARAM_CREW_VIS: StringName = &"u_crew_vis"
+const PARAM_HAS_PATIENT: StringName = &"u_has_patient"
 
 var _is_headless: bool = false
 var _game_state: Node = null
@@ -174,11 +188,14 @@ var _patient_onboard: bool = false
 var _door_open_rad: float = 0.0
 var _last_pushed_door_rad: float = -1.0
 
-# Pre-allocated smoothed polyline route buffers (0 per-frame allocs!)
+# Multi-sub-leg forward/reverse route state (0 per-frame heap allocations!)
+var _sub_legs: Array[Dictionary] = []
+var _sub_leg_idx: int = 0
 var _route_pts: PackedVector3Array = PackedVector3Array()
 var _route_cum: PackedFloat32Array = PackedFloat32Array()
 var _route_len: float = 0.0
 var _route_dist: float = 0.0
+var _leg_reverse: bool = false
 var _cur_speed_mps: float = 0.0
 var _cur_yaw: float = IDLE_YAW
 var _prev_yaw: float = IDLE_YAW
@@ -191,8 +208,9 @@ var _lights_on: bool = false
 var _emergency_lights_active: bool = false
 
 # Cached yield-braking obstacle lists (zero per-frame allocations!)
+# tier: 0=player, 1=npc, 2=ground vehicle/traffic, 3=fixed-wing aircraft, 4=helicopter (tight 4.2m corridor!)
 var _yield_targets: Array[Node3D] = []
-var _yield_target_tier: PackedByteArray = PackedByteArray() # 0=player, 1=npc, 2=vehicle/traffic, 3=aircraft
+var _yield_target_tier: PackedByteArray = PackedByteArray()
 var _targets_cached: bool = false
 var _target_refresh_timer: float = 0.0
 var _target_refresh_retries: int = 0
@@ -202,7 +220,7 @@ var _yield_watchdog_t: float = 0.0
 var _watchdog_bypass_t: float = 0.0
 var _horn_cd: float = 0.0
 
-# Scene nodes & owned GPU/audio resources
+# Scene nodes & owned GPU/audio resources (MAX 6 simultaneous DCs in ANY state!)
 var _body_pivot: Node3D = null
 var _rear_door_l: Node3D = null
 var _rear_door_r: Node3D = null
@@ -219,13 +237,9 @@ var _headlight_beams_mi: MeshInstance3D = null
 var _beam_mat: ShaderMaterial = null
 var _stretcher_pivot: Node3D = null
 var _stretcher_mi: MeshInstance3D = null
-var _stretcher_mat: StandardMaterial3D = null
-var _stretcher_empty_mesh: ArrayMesh = null
-var _stretcher_patient_mesh: ArrayMesh = null
-var _paramedic_group: Node3D = null
-var _paramedic_nodes: Array[Node3D] = []
-var _paramedic_rigs: Array[Dictionary] = []
-var _paramedic_pose_accum: float = 0.0
+var _stretcher_mat: ShaderMaterial = null
+var _crew_vis_flag: bool = false
+var _walk_phase: float = 0.0
 var _nav_obstacle: NavigationObstacle3D = null
 var _siren_audio: AudioStreamPlayer3D = null
 var _siren_wav: AudioStreamWAV = null
@@ -248,7 +262,7 @@ func _ready() -> void:
 	rotation = Vector3(0.0, _cur_yaw, 0.0)
 
 	_build_ambulance_rig()
-	_build_stretcher_and_paramedics()
+	_build_unified_stretcher_and_crew()
 	_build_siren_audio()
 	_update_wheels_multimesh()
 	_apply_door_angle(0.0, true)
@@ -295,12 +309,7 @@ func _exit_tree() -> void:
 	_signage_tex = null
 	_beam_mat = null
 	_stretcher_mat = null
-	_stretcher_empty_mesh = null
-	_stretcher_patient_mesh = null
 
-	_paramedic_rigs.clear()
-	_paramedic_nodes.clear()
-	_paramedic_group = null
 	_stretcher_pivot = null
 	_stretcher_mi = null
 	_rear_door_l = null
@@ -308,6 +317,7 @@ func _exit_tree() -> void:
 	_body_pivot = null
 	_nav_obstacle = null
 
+	_sub_legs.clear()
 	_yield_targets.clear()
 	_yield_target_tier.clear()
 	_route_pts.clear()
@@ -345,9 +355,9 @@ func dispatch_pickup(pickup_kind: String, pickup_label: String, victim_info: Dic
 	_watchdog_bypass_t = 0.0
 	_is_reversing = false
 	_apply_door_angle(0.0, true)
-	_set_handoff_crew_visible(false, false)
+	_set_handoff_visible(false, false, false)
 
-	_compile_smoothed_route(raw_pts)
+	_load_sub_legs([{"pts": raw_pts, "reverse": false}])
 	_emergency_lights_active = true
 	_state = AmbState.EN_ROUTE_PICKUP
 	_state_t = 0.0
@@ -387,7 +397,6 @@ func get_chase_camera_pose() -> Dictionary:
 	var right := Vector3(-fwd.z, 0.0, fwd.x)
 
 	if _state == AmbState.LOADING_PATIENT or _state == AmbState.ADMITTING_PATIENT:
-		# Cinematic 3/4 rear angle framing open 120-deg rear doors, 2 paramedics & wheeled stretcher!
 		var rear_pos := global_position - fwd * 7.2 + right * 3.6 + Vector3(0.0, 2.95, 0.0)
 		var rear_look := global_position - fwd * 2.4 + Vector3(0.0, 1.15, 0.0)
 		return {
@@ -482,6 +491,7 @@ func _process(delta: float) -> void:
 		AmbState.LOADING_PATIENT:
 			_state_t += dt
 			_is_braking = true
+			_is_reversing = false
 			_cur_speed_mps = 0.0
 			if _nav_obstacle != null:
 				_nav_obstacle.velocity = Vector3.ZERO
@@ -500,6 +510,7 @@ func _process(delta: float) -> void:
 		AmbState.ADMITTING_PATIENT:
 			_state_t += dt
 			_is_braking = true
+			_is_reversing = false
 			_cur_speed_mps = 0.0
 			if _nav_obstacle != null:
 				_nav_obstacle.velocity = Vector3.ZERO
@@ -509,7 +520,7 @@ func _process(delta: float) -> void:
 
 
 # ==============================================================================
-# DRIVING, CORNERING, YIELD BRAKING & HANDOFF STATE TRANSITIONS
+# MULTI-SUB-LEG FORWARD & REVERSE ROUTE ENGINE (0 DEG YAW SNAPS!)
 # ==============================================================================
 
 func _get_outbound_route_for_kind(pickup_kind: String) -> Array[Vector3]:
@@ -526,66 +537,135 @@ func _get_outbound_route_for_kind(pickup_kind: String) -> Array[Vector3]:
 			return []
 
 
-func _build_return_route_for_kind(pickup_kind: String) -> Array[Vector3]:
-	var pts: Array[Vector3] = []
+func _build_return_sub_legs(pickup_kind: String) -> Array[Dictionary]:
+	# 1. Airfield returns: reverse cleanly off South helipad lane -> shift forward onto apron Z=-281 ->
+	#    drive South past hospital driveway to (-142,-152) -> back smoothly East into IDLE_POS aligned at IDLE_YAW!
+	if pickup_kind == "ec225_pad" or pickup_kind == "vn8618_pad":
+		var rev_pad: Array[Vector3] = []
+		if pickup_kind == "vn8618_pad":
+			rev_pad.append(Vector3(144.0, 2.62, -256.4))
+		rev_pad.append(Vector3(132.0, 2.64, -256.4))
+		rev_pad.append(Vector3(118.2, 2.60, -256.4))
+		rev_pad.append(Vector3(115.8, 2.60, -261.0))
+		rev_pad.append(Vector3(115.8, 2.585, -274.0))
+		rev_pad.append(Vector3(116.5, 2.585, -279.8))
+		rev_pad.append(Vector3(120.2, 2.585, -281.0)) # Backing East here leaves nose pointing straight West (-X)!
+
+		var fwd_road: Array[Vector3] = [
+			Vector3(120.2, 2.585, -281.0),
+			Vector3(114.5, 2.585, -281.0),
+			Vector3( 90.0, 2.585, -281.0),
+			Vector3( 61.5, 2.585, -281.2),
+			Vector3( 53.0, 2.585, -284.0),
+			Vector3( 36.0, 2.52, -283.5),
+			Vector3( 34.5, 2.52, -278.5),
+			Vector3( 24.0, 2.52, -261.5),
+			Vector3( 24.0, 2.52, -254.0),
+			Vector3( 24.0, 2.52, -230.0),
+			Vector3( 24.0, 2.52, -196.0),
+			Vector3(-18.0, 2.52, -196.0),
+			Vector3(-78.0, 2.48, -196.0),
+			Vector3(-142.0, 2.48, -196.0),
+			Vector3(-142.0, 2.48, -152.0), # Pulls straight South past hospital apron -> nose faces South!
+		]
+
+		var rev_bay: Array[Vector3] = [
+			Vector3(-142.0, 2.48, -152.0),
+			Vector3(-142.0, 2.48, -157.5),
+			Vector3(-139.5, 2.48, -160.3),
+			Vector3(-135.5, 2.48, -160.8),
+			IDLE_POS, # Backs straight East into canopy -> arrives aligned at IDLE_YAW (+PI * 0.5)!
+		]
+		return [
+			{"pts": rev_pad, "reverse": true},
+			{"pts": fwd_road, "reverse": false},
+			{"pts": rev_bay, "reverse": true},
+		]
+
+	# 2. Pier 3 returns: smooth U-turn starting straight South (0 deg jump!) across open Z=54..58 apron ->
+	#    drive North up opposite lane -> Town N-S Ave past driveway to (-142,-169.5) -> back smoothly East into IDLE_POS!
+	var fwd_pier: Array[Vector3] = []
 	if pickup_kind == "pier3_csb8005":
-		# Loop cleanly across open Z=54..55 apron from West berth onto East outbound lane (X=220.15) -> 0 obstacle clips!
-		pts.append(Vector3(216.5, 2.85, 54.0))
-		pts.append(Vector3(218.2, 2.85, 55.2))
-		pts.append(Vector3(220.15, 2.85, 52.0))
-		pts.append(Vector3(220.15, 2.85, 46.0))
-		pts.append(Vector3(220.15, 2.85, 16.0))
-		pts.append(Vector3(220.15, 2.85, -2.0))
-		pts.append(Vector3(126.0, 2.85, -2.0))
-		pts.append(Vector3(14.0, 2.85, -2.0))
-		pts.append(Vector3(14.0, 2.85, -14.0))
-		pts.append(Vector3(14.0, 2.52, -38.0))
-		pts.append(Vector3(14.0, 2.52, -110.0))
-		pts.append(Vector3(-24.0, 2.52, -116.0))
-		pts.append(Vector3(-52.0, 2.52, -145.5))
-		pts.append(Vector3(-92.0, 2.48, -145.5))
-		pts.append(Vector3(-142.0, 2.48, -146.0))
-		pts.append(Vector3(-142.0, 2.48, -161.0))
-		pts.append(IDLE_POS)
-		return pts
+		fwd_pier = [
+			Vector3(215.85, 2.85, 54.0),
+			Vector3(215.85, 2.85, 56.6),
+			Vector3(218.00, 2.85, 58.2),
+			Vector3(220.15, 2.85, 56.6),
+			Vector3(220.15, 2.85, 46.0),
+			Vector3(220.15, 2.85, 16.0),
+			Vector3(220.15, 2.85, -2.0),
+		]
+	else:
+		fwd_pier = [
+			Vector3(220.15, 2.85, 54.0),
+			Vector3(220.15, 2.85, 56.6),
+			Vector3(218.00, 2.85, 58.2),
+			Vector3(215.85, 2.85, 56.6),
+			Vector3(215.85, 2.85, 46.0),
+			Vector3(215.85, 2.85, 16.0),
+			Vector3(215.85, 2.85, -2.0),
+		]
 
-	if pickup_kind == "pier3_csb8002":
-		# Loop cleanly across open Z=54..55 apron from East berth onto West outbound lane (X=215.85) -> 0 obstacle clips!
-		pts.append(Vector3(219.5, 2.85, 54.0))
-		pts.append(Vector3(217.8, 2.85, 55.2))
-		pts.append(Vector3(215.85, 2.85, 52.0))
-		pts.append(Vector3(215.85, 2.85, 46.0))
-		pts.append(Vector3(215.85, 2.85, 16.0))
-		pts.append(Vector3(215.85, 2.85, -2.0))
-		pts.append(Vector3(126.0, 2.85, -2.0))
-		pts.append(Vector3(14.0, 2.85, -2.0))
-		pts.append(Vector3(14.0, 2.85, -14.0))
-		pts.append(Vector3(14.0, 2.52, -38.0))
-		pts.append(Vector3(14.0, 2.52, -110.0))
-		pts.append(Vector3(-24.0, 2.52, -116.0))
-		pts.append(Vector3(-52.0, 2.52, -145.5))
-		pts.append(Vector3(-92.0, 2.48, -145.5))
-		pts.append(Vector3(-142.0, 2.48, -146.0))
-		pts.append(Vector3(-142.0, 2.48, -161.0))
-		pts.append(IDLE_POS)
-		return pts
+	var fwd_town_north: Array[Vector3] = [
+		Vector3( 126.0, 2.85,   -2.0),
+		Vector3(  14.0, 2.85,   -2.0),
+		Vector3(  14.0, 2.85,  -14.0),
+		Vector3(  14.0, 2.52,  -38.0),
+		Vector3(  14.0, 2.52, -110.0),
+		Vector3( -24.0, 2.52, -116.0),
+		Vector3( -52.0, 2.52, -145.5),
+		Vector3( -92.0, 2.48, -145.5),
+		Vector3(-142.0, 2.48, -146.0),
+		Vector3(-142.0, 2.48, -169.5), # Pulls straight North past hospital apron -> nose faces North!
+	]
+	for p: Vector3 in fwd_town_north:
+		fwd_pier.append(p)
 
-	var out_pts := _get_outbound_route_for_kind(pickup_kind)
-	for i in range(out_pts.size() - 1, -1, -1):
-		pts.append(out_pts[i])
-	return pts
+	var rev_bay_north: Array[Vector3] = [
+		Vector3(-142.0, 2.48, -169.5),
+		Vector3(-142.0, 2.48, -164.0),
+		Vector3(-139.5, 2.48, -161.3),
+		Vector3(-135.5, 2.48, -160.8),
+		IDLE_POS, # Backs straight East into canopy -> arrives aligned at IDLE_YAW (+PI * 0.5)!
+	]
+	return [
+		{"pts": fwd_pier, "reverse": false},
+		{"pts": rev_bay_north, "reverse": true},
+	]
 
 
-func _compile_smoothed_route(raw_pts: Array[Vector3]) -> void:
-	# Quadratic Bezier corner filleting stays strictly inside the road corner convex hull (0 curb overshoot!).
-	var dense: Array[Vector3] = []
-	var n := raw_pts.size()
-	if n < 2:
+func _load_sub_legs(legs: Array[Dictionary]) -> void:
+	_sub_legs.clear()
+	for leg: Dictionary in legs:
+		var compiled := _build_smoothed_leg(leg["pts"] as Array[Vector3], bool(leg.get("reverse", false)))
+		if float(compiled["len"]) > 0.05:
+			_sub_legs.append(compiled)
+	_sub_leg_idx = 0
+	_activate_sub_leg(0)
+
+
+func _activate_sub_leg(idx: int) -> void:
+	if idx < 0 or idx >= _sub_legs.size():
 		_route_pts = PackedVector3Array()
 		_route_cum = PackedFloat32Array()
 		_route_len = 0.0
 		_route_dist = 0.0
+		_leg_reverse = false
 		return
+	var leg := _sub_legs[idx]
+	_route_pts = leg["pts"] as PackedVector3Array
+	_route_cum = leg["cum"] as PackedFloat32Array
+	_route_len = float(leg["len"])
+	_leg_reverse = bool(leg["reverse"])
+	_route_dist = 0.0
+
+
+static func _build_smoothed_leg(raw_pts: Array[Vector3], is_rev: bool) -> Dictionary:
+	# Quadratic Bezier corner filleting stays strictly inside the road corner convex hull (0 curb overshoot!).
+	var dense: Array[Vector3] = []
+	var n := raw_pts.size()
+	if n < 2:
+		return {"pts": PackedVector3Array(), "cum": PackedFloat32Array(), "len": 0.0, "reverse": is_rev}
 
 	dense.append(raw_pts[0])
 	for i in range(1, n - 1):
@@ -605,30 +685,31 @@ func _compile_smoothed_route(raw_pts: Array[Vector3]) -> void:
 		if cos_ang > 0.996:
 			dense.append(curr_p)
 			continue
-		var fillet := minf(minf(len_in * 0.34, len_out * 0.34), 3.4)
+		var fillet := minf(minf(len_in * 0.36, len_out * 0.36), 3.4)
 		var p_a := curr_p - dir_in * fillet
 		var p_b := curr_p + dir_out * fillet
-		const FILLET_STEPS := 5
+		const FILLET_STEPS := 6
 		for si in range(FILLET_STEPS + 1):
 			var u := float(si) / float(FILLET_STEPS)
 			var omt := 1.0 - u
 			var q := p_a * (omt * omt) + curr_p * (2.0 * omt * u) + p_b * (u * u)
-			if dense[dense.size() - 1].distance_squared_to(q) > 0.04:
+			if dense[dense.size() - 1].distance_squared_to(q) > 0.03:
 				dense.append(q)
 	if dense[dense.size() - 1].distance_squared_to(raw_pts[n - 1]) > 0.01:
 		dense.append(raw_pts[n - 1])
 
 	var m := dense.size()
-	_route_pts.resize(m)
-	_route_cum.resize(m)
+	var pts := PackedVector3Array()
+	var cum := PackedFloat32Array()
+	pts.resize(m)
+	cum.resize(m)
 	var acc := 0.0
 	for i in range(m):
-		_route_pts[i] = dense[i]
+		pts[i] = dense[i]
 		if i > 0:
 			acc += dense[i - 1].distance_to(dense[i])
-		_route_cum[i] = acc
-	_route_len = maxf(acc, 0.01)
-	_route_dist = 0.0
+		cum[i] = acc
+	return {"pts": pts, "cum": cum, "len": maxf(acc, 0.01), "reverse": is_rev}
 
 
 func _sample_route_pos(dist_m: float) -> Vector3:
@@ -639,7 +720,6 @@ func _sample_route_pos(dist_m: float) -> Vector3:
 		return _route_pts[0]
 	if dist_m >= _route_len:
 		return _route_pts[n - 1]
-	# Binary search on _route_cum (O(log N), 0 allocations!)
 	var lo := 0
 	var hi := n - 1
 	while lo + 1 < hi:
@@ -654,21 +734,24 @@ func _sample_route_pos(dist_m: float) -> Vector3:
 
 
 func _sample_route_tangent(dist_m: float) -> Vector3:
-	var p0 := _sample_route_pos(maxf(dist_m - 0.6, 0.0))
-	var p1 := _sample_route_pos(minf(dist_m + 0.6, _route_len))
+	var p0 := _sample_route_pos(maxf(dist_m - 0.55, 0.0))
+	var p1 := _sample_route_pos(minf(dist_m + 0.55, _route_len))
 	var d := p1 - p0
 	d.y = 0.0
 	var lsq := d.length_squared()
 	if lsq > 0.00001:
 		return d / sqrt(lsq)
-	return Vector3(-sin(_cur_yaw), 0.0, -cos(_cur_yaw))
+	var sign_f := -1.0 if _leg_reverse else 1.0
+	return Vector3(-sin(_cur_yaw), 0.0, -cos(_cur_yaw)) * sign_f
 
 
 func _step_drive_along_route(dt: float) -> bool:
 	if _route_len <= 0.01:
 		return true
 
-	# 1. Smart 15 Hz yield check with 8s deadlock watchdog
+	_is_reversing = _leg_reverse
+
+	# 1. Smart 15 Hz yield check (looks along actual travel direction!) + 8s deadlock watchdog
 	if _watchdog_bypass_t > 0.0:
 		_watchdog_bypass_t = maxf(0.0, _watchdog_bypass_t - dt)
 		_yielding = false
@@ -689,20 +772,23 @@ func _step_drive_along_route(dt: float) -> bool:
 		else:
 			_yield_watchdog_t = 0.0
 
-	# 2. Lookahead curvature corner slowdown + smooth arrival braking
+	# 2. Lookahead curvature corner slowdown + smooth arrival/gear-shift deceleration
 	var dist_left := maxf(_route_len - _route_dist, 0.0)
 	var t_now := _sample_route_tangent(_route_dist)
-	var t_ahead := _sample_route_tangent(minf(_route_dist + 6.5, _route_len))
+	var t_ahead := _sample_route_tangent(minf(_route_dist + (4.5 if _leg_reverse else 6.5), _route_len))
 	var turn_cos := clampf(t_now.dot(t_ahead), -1.0, 1.0)
 	var turn_rad := acos(turn_cos)
+	var base_max := REVERSE_CRUISE_SPEED_MPS if _leg_reverse else PRIORITY_CRUISE_SPEED_MPS
+	var corner_min := 2.2 if _leg_reverse else CORNER_MIN_SPEED_MPS
 	var corner_factor := clampf(1.0 - (turn_rad / (PI * 0.55)) * 0.58, 0.42, 1.0)
-	var target_speed := maxf(PRIORITY_CRUISE_SPEED_MPS * corner_factor, CORNER_MIN_SPEED_MPS)
+	var target_speed := maxf(base_max * corner_factor, corner_min)
 
 	if _watchdog_bypass_t > 0.0:
-		target_speed = minf(target_speed, 4.5)
-	if dist_left < 14.0:
+		target_speed = minf(target_speed, 3.6)
+	var decel_zone := 6.5 if _leg_reverse else 14.0
+	if dist_left < decel_zone:
 		var stop_spd := sqrt(maxf(2.0 * 3.0 * dist_left, 0.0))
-		target_speed = minf(target_speed, maxf(stop_spd, 0.85))
+		target_speed = minf(target_speed, maxf(stop_spd, 0.75))
 	if _yielding:
 		target_speed = 0.0
 
@@ -715,30 +801,34 @@ func _step_drive_along_route(dt: float) -> bool:
 	var delta_dist := _cur_speed_mps * dt
 	_route_dist = minf(_route_dist + delta_dist, _route_len)
 
-	# 3. Position & smooth yaw tracking along local -Z forward convention
+	# 3. Position & rate-limited smooth yaw tracking (nose -Z faces +tangent forward, -tangent reverse!)
 	var next_pos := _sample_route_pos(_route_dist)
 	var next_tan := _sample_route_tangent(_route_dist)
-	var desired_yaw := atan2(-next_tan.x, -next_tan.z)
+	var nose_dir := (-next_tan) if _leg_reverse else next_tan
+	var desired_yaw := atan2(-nose_dir.x, -nose_dir.z)
 	var yaw_diff := wrapf(desired_yaw - _cur_yaw, -PI, PI)
-	var yaw_alpha := clampf(dt * (7.5 if _cur_speed_mps > 1.2 else 4.5), 0.0, 1.0)
-	_cur_yaw = wrapf(_cur_yaw + yaw_diff * yaw_alpha, -PI, PI)
+	var max_step := MAX_YAW_RATE_RAD * dt
+	var desired_step := yaw_diff * clampf(dt * 8.0, 0.0, 1.0)
+	_cur_yaw = wrapf(_cur_yaw + clampf(desired_step, -max_step, max_step), -PI, PI)
 
 	global_position = next_pos
 	rotation = Vector3(0.0, _cur_yaw, 0.0)
 
-	# 4. Wheel rolling + front-axle steering + suspension pitch/heave
+	# 4. Wheel rolling (forward/reverse!) + front-axle steering + suspension pitch/heave
 	var dyaw := wrapf(_cur_yaw - _prev_yaw, -PI, PI)
 	_prev_yaw = _cur_yaw
 	var raw_steer := 0.0
 	if delta_dist > 0.004:
-		raw_steer = clampf((dyaw / delta_dist) * 3.8, -0.46, 0.46)
+		var dir_sign := -1.0 if _leg_reverse else 1.0
+		raw_steer = clampf((dyaw / delta_dist) * 3.6 * dir_sign, -0.46, 0.46)
 	_steer_angle = lerpf(_steer_angle, raw_steer, clampf(dt * 8.0, 0.0, 1.0))
-	_wheel_spin_rad = wrapf(_wheel_spin_rad - (delta_dist / WHEEL_RADIUS_M), -TAU * 100.0, TAU * 100.0)
+	var spin_sign := 1.0 if _leg_reverse else -1.0
+	_wheel_spin_rad = wrapf(_wheel_spin_rad + spin_sign * (delta_dist / WHEEL_RADIUS_M), -TAU * 100.0, TAU * 100.0)
 	_update_wheels_multimesh()
 
 	var accel := (_cur_speed_mps - prev_speed) / maxf(dt, 0.001)
 	_is_braking = _yielding or (accel < -0.6)
-	var target_pitch := clampf(accel * 0.0055, -0.036, 0.024)
+	var target_pitch := clampf(accel * 0.0055 * (-1.0 if _leg_reverse else 1.0), -0.036, 0.024)
 	_pitch_angle = lerpf(_pitch_angle, target_pitch, clampf(dt * 6.5, 0.0, 1.0))
 	if _body_pivot != null:
 		var bob := sin(_anim_t * 6.2) * 0.005 * clampf(_cur_speed_mps / PRIORITY_CRUISE_SPEED_MPS, 0.0, 1.0)
@@ -751,7 +841,17 @@ func _step_drive_along_route(dt: float) -> bool:
 		else:
 			_nav_obstacle.velocity = Vector3.ZERO
 
-	return (_route_len - _route_dist) <= 0.18
+	# Advance to next sub-leg smoothly when current sub-leg completes!
+	if (_route_len - _route_dist) <= 0.16:
+		if _sub_leg_idx + 1 < _sub_legs.size():
+			_sub_leg_idx += 1
+			_activate_sub_leg(_sub_leg_idx)
+			_cur_speed_mps = 0.0
+			_is_reversing = _leg_reverse
+			return false
+		_is_reversing = false
+		return true
+	return false
 
 
 func _begin_loading_patient() -> void:
@@ -759,11 +859,12 @@ func _begin_loading_patient() -> void:
 	_state_t = 0.0
 	_cur_speed_mps = 0.0
 	_steer_angle = 0.0
+	_is_reversing = false
 	_update_wheels_multimesh()
 	if _body_pivot != null:
 		_body_pivot.rotation.x = 0.0
 		_body_pivot.position.y = 0.0
-	_set_handoff_crew_visible(true, false)
+	_set_handoff_visible(true, true, false)
 	var msg := "Xe Cấp Cứu 115 đã tới %s. Hai quân y đang đẩy băng ca tiếp nhận nạn nhân!" % _pickup_label
 	ambulance_status_changed.emit("loading_patient", msg)
 
@@ -779,11 +880,12 @@ func _step_loading_patient(dt: float) -> void:
 		door_target = DOOR_OPEN_MAX_RAD * (u * u * (3.0 - 2.0 * u))
 	_apply_door_angle(door_target, false)
 
-	# Stretcher & 2 paramedics roll out (+0.8m -> +4.3m behind rear doors), load victim at t=2.8s, roll back into bay!
 	var s_z := 0.85
 	var walking := false
+	var show_crew := true
 	if t < 0.75:
 		s_z = 0.85
+		show_crew = (t > 0.35)
 	elif t < 2.20:
 		var u := clampf((t - 0.75) / 1.45, 0.0, 1.0)
 		s_z = lerpf(0.85, 4.35, u * u * (3.0 - 2.0 * u))
@@ -792,24 +894,21 @@ func _step_loading_patient(dt: float) -> void:
 		s_z = 4.35
 		if t >= 2.80 and not _patient_onboard:
 			_patient_onboard = true
-			_set_handoff_crew_visible(true, true)
 	elif t < 5.15:
 		var u := clampf((t - 3.45) / 1.70, 0.0, 1.0)
 		s_z = lerpf(4.35, 0.85, u * u * (3.0 - 2.0 * u))
 		walking = true
 	else:
 		s_z = 0.85
-		if _paramedic_group != null and _paramedic_group.visible:
-			_paramedic_group.visible = false
+		show_crew = false
 
-	_update_stretcher_and_paramedics_local(Vector3(0.0, 0.0, s_z), 0.0, walking, dt)
+	_update_stretcher_and_crew_pose(Vector3(0.0, 0.0, s_z), 0.0, show_crew, _patient_onboard, walking, dt)
 
 	if t >= LOADING_DURATION_SEC:
 		_apply_door_angle(0.0, true)
-		_set_handoff_crew_visible(false, true)
+		_set_handoff_visible(false, false, true)
 		patient_picked_up.emit(_pickup_kind, _victim_info.duplicate(true))
-		var ret_pts := _build_return_route_for_kind(_pickup_kind)
-		_compile_smoothed_route(ret_pts)
+		_load_sub_legs(_build_return_sub_legs(_pickup_kind))
 		_state = AmbState.RETURNING_TO_HOSPITAL
 		_state_t = 0.0
 		_yielding = false
@@ -824,13 +923,39 @@ func _begin_admitting_patient() -> void:
 	_state_t = 0.0
 	_cur_speed_mps = 0.0
 	_steer_angle = 0.0
+	_is_reversing = false
 	_update_wheels_multimesh()
 	if _body_pivot != null:
 		_body_pivot.rotation.x = 0.0
 		_body_pivot.position.y = 0.0
-	_set_handoff_crew_visible(true, true)
-	var msg := "Xe Cấp Cứu 115 đã về tới Mái che Cấp Cứu! Quân y đang đưa nạn nhân vào Bệnh Viện."
+	_set_handoff_visible(true, true, true)
+	var msg := "Xe Cấp Cứu 115 đã lùi chuẩn vào Mái che Cấp Cứu! Quân y đang đưa nạn nhân vào Bệnh Viện."
 	ambulance_status_changed.emit("admitting_patient", msg)
+
+
+func _sample_admit_stretcher_path(u_progress: float) -> Dictionary:
+	# Exact obstacle-free 3-segment polyline W0 -> W1 -> W2 -> W3 (0 handrail/column/sidewall clips!)
+	var d01 := ADMIT_STRETCHER_W0.distance_to(ADMIT_STRETCHER_W1)
+	var d12 := ADMIT_STRETCHER_W1.distance_to(ADMIT_STRETCHER_W2)
+	var d23 := ADMIT_STRETCHER_W2.distance_to(ADMIT_STRETCHER_W3)
+	var tot := d01 + d12 + d23
+	var s := clampf(u_progress, 0.0, 1.0) * tot
+	var pos := ADMIT_STRETCHER_W0
+	var seg_dir := ADMIT_STRETCHER_W1 - ADMIT_STRETCHER_W0
+	if s <= d01:
+		var t := s / maxf(d01, 0.001)
+		pos = ADMIT_STRETCHER_W0.lerp(ADMIT_STRETCHER_W1, t)
+		seg_dir = ADMIT_STRETCHER_W1 - ADMIT_STRETCHER_W0
+	elif s <= d01 + d12:
+		var t := (s - d01) / maxf(d12, 0.001)
+		pos = ADMIT_STRETCHER_W1.lerp(ADMIT_STRETCHER_W2, t)
+		seg_dir = ADMIT_STRETCHER_W2 - ADMIT_STRETCHER_W1
+	else:
+		var t := (s - d01 - d12) / maxf(d23, 0.001)
+		pos = ADMIT_STRETCHER_W2.lerp(ADMIT_STRETCHER_W3, t)
+		seg_dir = ADMIT_STRETCHER_W3 - ADMIT_STRETCHER_W2
+	var yaw := atan2(seg_dir.x, seg_dir.z)
+	return {"pos": pos, "yaw": yaw}
 
 
 func _step_admitting_patient(dt: float) -> void:
@@ -839,59 +964,47 @@ func _step_admitting_patient(dt: float) -> void:
 	if t < 0.65:
 		var u := clampf(t / 0.65, 0.0, 1.0)
 		door_target = DOOR_OPEN_MAX_RAD * (u * u * (3.0 - 2.0 * u))
-	elif t > ADMITTING_DURATION_SEC - 0.70:
-		var u := clampf((ADMITTING_DURATION_SEC - t) / 0.70, 0.0, 1.0)
+	elif t > ADMITTING_DURATION_SEC - 0.65:
+		var u := clampf((ADMITTING_DURATION_SEC - t) / 0.65, 0.0, 1.0)
 		door_target = DOOR_OPEN_MAX_RAD * (u * u * (3.0 - 2.0 * u))
 	_apply_door_angle(door_target, false)
 
-	# Compute exact local position of Hospital South Emergency Double Glass Door (-125.6, 2.48, -162.8)
-	var door_local := to_local(HOSPITAL_DOOR_WORLD)
-	door_local.y = 0.0
-	var out_bay := Vector3(0.0, 0.0, 3.65)
-	var in_bay := Vector3(0.0, 0.0, 0.85)
-
-	var cur_spos := in_bay
-	var cur_syaw := 0.0
+	var path_u := 0.0
 	var walking := false
+	var show_crew := true
 	if t < 0.65:
-		cur_spos = in_bay
-	elif t < 1.55:
-		var u := clampf((t - 0.65) / 0.90, 0.0, 1.0)
-		cur_spos = in_bay.lerp(out_bay, u * u * (3.0 - 2.0 * u))
+		path_u = 0.0
+		show_crew = (t > 0.30)
+	elif t < 2.85:
+		var u := clampf((t - 0.65) / 2.20, 0.0, 1.0)
+		path_u = u * u * (3.0 - 2.0 * u)
 		walking = true
-	elif t < 3.15:
-		var u := clampf((t - 1.55) / 1.60, 0.0, 1.0)
-		var su := u * u * (3.0 - 2.0 * u)
-		cur_spos = out_bay.lerp(door_local, su)
-		var d_dir := door_local - out_bay
-		if d_dir.length_squared() > 0.01:
-			cur_syaw = atan2(d_dir.x, d_dir.z)
-		walking = true
-	elif t < 3.65:
-		cur_spos = door_local
-		if _patient_onboard:
+	elif t < 3.35:
+		path_u = 1.0
+		if t >= 3.05 and _patient_onboard:
 			_patient_onboard = false
-			_set_handoff_crew_visible(true, false)
-	elif t < 4.30:
-		var u := clampf((t - 3.65) / 0.65, 0.0, 1.0)
-		cur_spos = door_local.lerp(in_bay, u * u * (3.0 - 2.0 * u))
+	elif t < 4.35:
+		# Return along EXACT reverse W3 -> W2 -> W1 -> W0 -> 0 wall/handrail clipping!
+		var u := clampf((t - 3.35) / 1.00, 0.0, 1.0)
+		path_u = 1.0 - (u * u * (3.0 - 2.0 * u))
 		walking = true
 	else:
-		cur_spos = in_bay
-		if _paramedic_group != null and _paramedic_group.visible:
-			_paramedic_group.visible = false
+		path_u = 0.0
+		show_crew = false
 
-	_update_stretcher_and_paramedics_local(cur_spos, cur_syaw, walking, dt)
+	var sample := _sample_admit_stretcher_path(path_u)
+	_update_stretcher_and_crew_pose(sample["pos"] as Vector3, float(sample["yaw"]), show_crew, _patient_onboard, walking, dt)
 
 	if t >= ADMITTING_DURATION_SEC:
 		var admitted_info := _victim_info.duplicate(true)
 		_apply_door_angle(0.0, true)
-		_set_handoff_crew_visible(false, false)
+		_set_handoff_visible(false, false, false)
 		_emergency_lights_active = false
 		_is_braking = false
 		_is_reversing = false
 		_cur_speed_mps = 0.0
 		_steer_angle = 0.0
+		# Already smoothly backed into IDLE_POS at IDLE_YAW -> exact settle with ~0.0 deg change!
 		global_position = IDLE_POS
 		_cur_yaw = IDLE_YAW
 		_prev_yaw = IDLE_YAW
@@ -910,6 +1023,13 @@ func _step_admitting_patient(dt: float) -> void:
 # YIELD BRAKING CACHE & CORRIDOR CHECK (ZERO PER-FRAME ALLOCATIONS!)
 # ==============================================================================
 
+func _is_helicopter_node(n3: Node3D) -> bool:
+	if n3 is HelicopterEC225 or n3 is DK1ResupplyHeli:
+		return true
+	var nm := n3.name
+	return nm.contains("EC225") or nm.contains("VN8618") or nm.contains("Heli")
+
+
 func _refresh_yield_targets() -> void:
 	_yield_targets.clear()
 	_yield_target_tier.clear()
@@ -921,13 +1041,13 @@ func _refresh_yield_targets() -> void:
 	var npc_count := 0
 	var veh_count := 0
 	for grp: String in ["player", "island_npcs", "interactable_vehicles", "airfield_aircraft"]:
-		var tier := 0
+		var base_tier := 0
 		if grp == "island_npcs":
-			tier = 1
+			base_tier = 1
 		elif grp == "interactable_vehicles":
-			tier = 2
+			base_tier = 2
 		elif grp == "airfield_aircraft":
-			tier = 3
+			base_tier = 3
 		var nodes := tree.get_nodes_in_group(grp)
 		for n in nodes:
 			if n == self or not (n is Node3D) or not is_instance_valid(n):
@@ -935,6 +1055,7 @@ func _refresh_yield_targets() -> void:
 			var n3 := n as Node3D
 			if _yield_targets.has(n3):
 				continue
+			var tier := 4 if _is_helicopter_node(n3) else base_tier
 			_yield_targets.append(n3)
 			_yield_target_tier.append(tier)
 			if tier == 0:
@@ -968,6 +1089,8 @@ func _refresh_yield_targets() -> void:
 func _should_yield_ahead() -> bool:
 	var v_pos := global_position
 	var fwd := -global_transform.basis.z
+	if _leg_reverse:
+		fwd = -fwd
 	fwd.y = 0.0
 	var flsq := fwd.length_squared()
 	if flsq < 0.0001:
@@ -983,17 +1106,19 @@ func _should_yield_ahead() -> bool:
 		if target == null or not is_instance_valid(target):
 			continue
 		var tier := int(_yield_target_tier[i])
-		if tier == 3:
+		if tier == 3 or tier == 4:
 			var apos: Vector3 = target.call("get_aircraft_world_pos") as Vector3 if target.has_method("get_aircraft_world_pos") else target.global_position
 			if not apos.is_finite():
 				continue
 			var adiff := apos - v_pos
-			if absf(adiff.y) > 5.0:
+			if absf(adiff.y) > 4.5:
 				continue
 			adiff.y = 0.0
 			var a_bumper := adiff.dot(fwd) - HALF_LEN_M
-			if a_bumper >= -2.0 and a_bumper <= 16.0:
-				if absf(adiff.dot(right)) <= 10.5:
+			var max_a := 10.0 if tier == 4 else 16.0
+			var lat_a := 4.2 if tier == 4 else 10.5 # Parked EC-225/VN-8618 (9.6m offset on pad) never false-stalls!
+			if a_bumper >= -1.5 and a_bumper <= max_a:
+				if absf(adiff.dot(right)) <= lat_a:
 					return true
 			continue
 
@@ -1059,7 +1184,7 @@ func _sync_siren_audio(want_play: bool) -> void:
 
 
 # ==============================================================================
-# VISUAL RIG CONSTRUCTION (<= 6 SIMULTANEOUS VEHICLE DRAW CALLS, 0 DYNAMIC LIGHTS!)
+# VISUAL RIG CONSTRUCTION (<= 6 SIMULTANEOUS DRAW CALLS IN ALL STATES!)
 # ==============================================================================
 
 func _build_ambulance_rig() -> void:
@@ -1113,7 +1238,7 @@ func _build_ambulance_rig() -> void:
 	# DC #4: Crisp CPU ImageTexture Signage ("CAP CUU 115" on flanks/roof + mirrored hood!)
 	_build_signage_mesh()
 
-	# DC #5: Merged Twin Additive Volumetric Night Headlight Cones (0 DC daytime, 1 DC night, 0 dynamic lights!)
+	# DC #5: Merged Twin Additive Volumetric Night Headlight Cones (0 DC day/idle, 1 DC night, 0 dynamic lights!)
 	_build_night_headlight_beams()
 
 
@@ -1180,90 +1305,68 @@ void fragment() {
 	var c_hair := Color(0.09, 0.08, 0.08)
 	var c_uniform := Color(0.92, 0.95, 0.96)
 
-	# --- 1. Underbody chassis floor & lower skirts (5.45m long, z in [-2.725..+2.725]) ---
+	# 1. Underbody chassis floor & front/rear bumpers (5.45m long, z in [-2.725..+2.725])
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.44, 0.0)), Vector3(2.04, 0.22, 5.24), c_bumper, 0.0, 0.5)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.48, -2.62)), Vector3(2.12, 0.34, 0.22), c_bumper, 0.0, 0.5)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.46,  2.66)), Vector3(2.12, 0.28, 0.16), c_bumper, 0.0, 0.5)
-	# Rear step bumper chrome plate
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.59, 2.71)), Vector3(1.88, 0.05, 0.14), c_chrome, 0.0, 0.0)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.59,  2.71)), Vector3(1.88, 0.05, 0.14), c_chrome, 0.0, 0.0)
 
-	# --- 2. Front engine hood, grille & sculpted cab nose (z in [-2.68..-1.15]) ---
+	# 2. Front engine hood, grille & sculpted cab nose
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.90, -2.20)), Vector3(2.08, 0.62, 0.96), c_white, 0.0, 0.0)
-	# Sloped front hood cap
 	_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.18), Vector3(0.0, 1.24, -2.14)), Vector3(1.98, 0.14, 0.98), c_white_hi, 0.0, 0.0)
-	# Dark honeycomb front grille + chrome accent slats
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.88, -2.69)), Vector3(1.26, 0.44, 0.05), c_grille, 0.0, 0.5)
 	for gy: float in [0.76, 0.88, 1.00]:
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, gy, -2.715)), Vector3(1.18, 0.035, 0.025), c_chrome, 0.0, 0.0)
 
-	# --- 3. Cab windshield pillars, dark-blue raked windshield & side windows + military medic driver ---
-	# Left/Right A-pillars & B-pillars
+	# 3. Cab windshield pillars, raked dark-blue windshield, mirrors & military medic driver
 	for sx: float in [-0.99, 0.99]:
 		_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.36), Vector3(sx, 1.66, -1.52)), Vector3(0.11, 0.86, 0.12), c_white, 0.0, 0.0)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 1.66, -0.80)), Vector3(0.12, 0.82, 0.16), c_white, 0.0, 0.0)
-		# Lower front cab doors
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 0.92, -1.26)), Vector3(0.12, 0.78, 0.96), c_white, 0.0, 0.0)
-		# Side cab tinted window panes
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 0.99, 1.62, -1.16)), Vector3(0.06, 0.58, 0.72), c_glass, 0.0, 1.0)
-		# Side wing mirrors
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.09, 1.44, -1.58)), Vector3(0.16, 0.06, 0.06), c_bumper, 0.0, 0.5)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.15, 1.50, -1.56)), Vector3(0.07, 0.24, 0.14), c_bumper, 0.0, 0.5)
-	# Raked glossy dark-blue windshield + cab header brow
 	_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.36), Vector3(0.0, 1.66, -1.55)), Vector3(1.88, 0.76, 0.05), c_glass, 0.0, 1.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.12, -1.28)), Vector3(2.04, 0.26, 0.68), c_white_hi, 0.0, 0.0)
 
-	# Military medic driver silhouette seated inside left cabin (visible through front/side glazing!)
+	# Military medic driver silhouette seated behind steering wheel
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.44, 1.32, -1.18)), Vector3(0.38, 0.48, 0.24), c_uniform, 0.0, 0.5)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.44, 1.68, -1.18)), Vector3(0.20, 0.22, 0.20), c_skin, 0.0, 0.5)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.44, 1.79, -1.20)), Vector3(0.22, 0.08, 0.24), c_hair, 0.0, 0.5)
-	# Dashboard & steering wheel rim
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.24, -1.56)), Vector3(1.78, 0.26, 0.34), c_bumper, 0.0, 0.5)
 	_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.45), Vector3(-0.44, 1.36, -1.42)), Vector3(0.30, 0.30, 0.05), c_grille, 0.0, 0.5)
 
-	# --- 4. Hollow High-Roof Rear Medical Box (z in [-0.76..+2.64], open rear doorway!) ---
-	# Left & Right insulated walls (hollow inside so open rear doors reveal medical cabin!)
+	# 4. Hollow High-Roof Rear Medical Cabin (reveals bright interior when rear doors swing open!)
 	for sx: float in [-1.01, 1.01]:
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 1.44, 0.94)), Vector3(0.13, 1.78, 3.42), c_white, 0.0, 0.0)
-		# Dark side medical bay upper windows
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.03, 1.76, 0.42)), Vector3(0.04, 0.48, 1.18), c_glass, 0.0, 1.0)
-	# High sculpted roof shell (top at Y = 2.34m) + aerodynamic roof fairing
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.29, 0.88)), Vector3(2.06, 0.12, 3.58), c_white_hi, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.26), Vector3(0.0, 2.22, -1.04)), Vector3(1.98, 0.16, 0.54), c_white_hi, 0.0, 0.0)
-	# Bulkhead separating cab & medical bay
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.42, -0.76)), Vector3(1.90, 1.70, 0.08), c_cab_in, 0.0, 0.0)
-	# Clean bright medical floor + interior cabinets (left) + paramedic squad bench (right)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.58, 0.94)), Vector3(1.92, 0.06, 3.40), c_floor, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.76, 1.32, 0.65)), Vector3(0.36, 1.38, 2.55), c_cab_in, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.57, 1.44, 0.65)), Vector3(0.03, 0.22, 2.30), c_teal, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3( 0.76, 0.86, 0.78)), Vector3(0.36, 0.46, 2.35), c_cab_in, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3( 0.76, 1.12, 0.78)), Vector3(0.34, 0.08, 2.30), c_teal, 0.0, 0.5)
-	# Interior stainless oxygen bottle on forward-left bulkhead
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.68, 1.05, -0.58)), Vector3(0.22, 0.86, 0.22), c_teal, 0.0, 0.0)
 
-	# --- 5. Reflective Crimson Emergency Stripes & 3D Raised Medical Crosses (both flanks + roof!) ---
+	# 5. Reflective Crimson Emergency Stripes & 3D Raised Medical Crosses (both flanks + roof!)
 	for sx: float in [-1.08, 1.08]:
-		# Main reflective red waist stripe along full body length
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 1.06, 0.14)), Vector3(0.024, 0.20, 4.92), c_red, 0.0, 0.0)
-		# Upper crimson roof trim line
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 0.985, 2.22, 0.88)), Vector3(0.024, 0.09, 3.48), c_red, 0.0, 0.0)
-		# Crisp 3D raised crimson Red Cross on rear medical box flanks (z = 1.65)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.005, 1.68, 1.68)), Vector3(0.030, 0.56, 0.18), c_red, 0.0, 0.0)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.005, 1.68, 1.68)), Vector3(0.030, 0.18, 0.56), c_red, 0.0, 0.0)
-	# Front red stripe across lower hood fascia
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.08, -2.69)), Vector3(2.04, 0.12, 0.03), c_red, 0.0, 0.0)
-	# Large 3D Red Cross on van roof (visible from helicopters & ATC tower!)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.362, 1.52)), Vector3(0.96, 0.026, 0.30), c_red, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.362, 1.52)), Vector3(0.30, 0.026, 0.96), c_red, 0.0, 0.0)
 
-	# --- 6. Wheel arch flares (4 corners) ---
+	# 6. Wheel arch flares & roof lightbar housing
 	for wpos: Vector3 in WHEEL_POSITIONS:
 		var sx_arch := signf(wpos.x) * 1.045
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx_arch, 0.78, wpos.z)), Vector3(0.10, 0.14, 0.86), c_bumper, 0.0, 0.5)
-
-	# --- 7. Roof lightbar aluminum mount housing ---
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.37, -0.82)), Vector3(1.48, 0.06, 0.34), c_bumper, 0.0, 0.5)
 
-	# --- 8. Hinged Left Rear Door (UV2.x = -1.0, pivots around (-0.98, 1.24, 2.66) by -u_door_rad) ---
+	# 7. Hinged Left Rear Door (UV2.x = -1.0, pivots around (-0.98, 1.24, 2.66) by -u_door_rad)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.50, 1.40, 2.65)), Vector3(0.95, 1.64, 0.09), c_white, -1.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.50, 1.76, 2.67)), Vector3(0.68, 0.48, 0.07), c_glass, -1.0, 1.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.50, 1.06, 2.70)), Vector3(0.94, 0.20, 0.024), c_red, -1.0, 0.0)
@@ -1271,7 +1374,7 @@ void fragment() {
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.50, 1.38, 2.705)), Vector3(0.11, 0.36, 0.024), c_red, -1.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.12, 1.18, 2.71)), Vector3(0.05, 0.18, 0.04), c_bumper, -1.0, 0.5)
 
-	# --- 9. Hinged Right Rear Door (UV2.x = +1.0, pivots around (+0.98, 1.24, 2.66) by +u_door_rad) ---
+	# 8. Hinged Right Rear Door (UV2.x = +1.0, pivots around (+0.98, 1.24, 2.66) by +u_door_rad)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.50, 1.40, 2.65)), Vector3(0.95, 1.64, 0.09), c_white, 1.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.50, 1.76, 2.67)), Vector3(0.68, 0.48, 0.07), c_glass, 1.0, 1.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.50, 1.06, 2.70)), Vector3(0.94, 0.20, 0.024), c_red, 1.0, 0.0)
@@ -1307,7 +1410,6 @@ func _build_wheels_multimesh() -> void:
 	var c_rim := Color(0.76, 0.80, 0.85)
 	var c_hub := Color(0.32, 0.36, 0.40)
 
-	# 16-segment sculpted cylinder oriented along local X axis (so rotation.x rolls the wheel!)
 	const SEGS := 16
 	var half_w := 0.125
 	var r_outer := WHEEL_RADIUS_M
@@ -1320,13 +1422,11 @@ func _build_wheels_multimesh() -> void:
 		var s0 := sin(a0)
 		var c1 := cos(a1)
 		var s1 := sin(a1)
-		# Tread cylinder band
 		var tl0 := Vector3(-half_w, c0 * r_outer, s0 * r_outer)
 		var tl1 := Vector3(-half_w, c1 * r_outer, s1 * r_outer)
 		var tr0 := Vector3( half_w, c0 * r_outer, s0 * r_outer)
 		var tr1 := Vector3( half_w, c1 * r_outer, s1 * r_outer)
 		_st_quad(st, tl0, tr0, tr1, tl1, c_tire, 0.0, 0.0)
-		# Both outer & inner sidewalls + alloy rims (strictly CW outward-facing!)
 		for side_s: float in [-1.0, 1.0]:
 			var sx := side_s * half_w
 			var p_o0 := Vector3(sx, c0 * r_outer, s0 * r_outer)
@@ -1364,8 +1464,6 @@ func _build_wheels_multimesh() -> void:
 
 
 func _build_emergency_lights_mesh() -> void:
-	# 1-DC unshaded emissive shader: Red-Blue roof lightbar (5 Hz alternating when active)
-	# + warm headlight lenses + crimson brake/tail lenses + white reverse lenses (0 dynamic lights, 0 discard!)
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
@@ -1385,27 +1483,21 @@ void fragment() {
 	vec3 base = COLOR.rgb;
 	float boost = 0.25;
 	if (v_tag < -0.5) {
-		// Left Blue roof strobe bank (5 Hz alternating phase A)
 		float ph = step(0.0, sin(u_strobe_t * 31.4159265));
 		boost = mix(0.22, mix(0.32, 3.6, ph), u_emergency_active);
 	} else if (v_tag > -0.5 && v_tag < 0.5) {
-		// Center white double-flash strobe
 		float ph_c = step(0.45, abs(sin(u_strobe_t * 62.831853)));
 		boost = mix(0.24, mix(0.35, 3.2, ph_c), u_emergency_active);
 	} else if (v_tag > 0.5 && v_tag < 1.5) {
-		// Right Red roof strobe bank (5 Hz alternating phase B)
 		float ph_r = 1.0 - step(0.0, sin(u_strobe_t * 31.4159265));
 		boost = mix(0.22, mix(0.32, 3.6, ph_r), u_emergency_active);
 	} else if (v_tag > 1.5 && v_tag < 2.5) {
-		// Front headlight lenses
 		boost = mix(0.45, 3.4, max(u_lights_on, u_emergency_active * 0.85));
 	} else if (v_tag > 2.5 && v_tag < 3.5) {
-		// Rear crimson brake & tail light lenses
 		float tail_b = mix(0.28, 1.15, u_lights_on);
 		boost = mix(tail_b, 3.5, u_braking);
 	} else {
-		// Rear white reverse lenses
-		boost = mix(0.24, 2.8, u_reversing);
+		boost = mix(0.24, 3.0, u_reversing);
 	}
 	ALBEDO = base * boost;
 }
@@ -1422,21 +1514,16 @@ void fragment() {
 	var c_head := Color(1.0, 0.96, 0.84)
 	var c_brake := Color(0.96, 0.12, 0.10)
 
-	# Roof emergency lightbar (top at Y = 2.48m -> exact vehicle height 2.48m!)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.46, 2.435, -0.82)), Vector3(0.50, 0.09, 0.28), c_blue, -1.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3( 0.00, 2.435, -0.82)), Vector3(0.32, 0.09, 0.28), c_white, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3( 0.46, 2.435, -0.82)), Vector3(0.50, 0.09, 0.28), c_red, 1.0, 0.0)
-	# Rear upper corner blue/red repeater strobes on roof rear fascia
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.78, 2.28, 2.68)), Vector3(0.22, 0.09, 0.04), c_blue, -1.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3( 0.78, 2.28, 2.68)), Vector3(0.22, 0.09, 0.04), c_red, 1.0, 0.0)
-	# Front grille mini alternating wig-wag LEDs
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.28, 0.94, -2.725)), Vector3(0.16, 0.06, 0.025), c_blue, -1.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3( 0.28, 0.94, -2.725)), Vector3(0.16, 0.06, 0.025), c_red, 1.0, 0.0)
 
-	# Front headlight lenses (left & right)
 	for sx: float in [-0.78, 0.78]:
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 0.92, -2.695)), Vector3(0.32, 0.16, 0.04), c_head, 2.0, 0.0)
-	# Rear vertical tail/brake light columns + lower white reverse lenses
 	for sx: float in [-0.99, 0.99]:
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 1.02, 2.68)), Vector3(0.10, 0.42, 0.045), c_brake, 3.0, 0.0)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 0.74, 2.68)), Vector3(0.10, 0.12, 0.045), c_white, 4.0, 0.0)
@@ -1455,8 +1542,6 @@ void fragment() {
 
 
 func _build_signage_mesh() -> void:
-	# 1-DC crisp CPU ImageTexture signage: Left & Right flanks "CAP CUU 115",
-	# Roof "115 · CAP CUU", and Front Hood MIRRORED "CAP CUU 115" (visibility_range_end = 90.0)!
 	_signage_tex = _generate_ambulance_signage_tex()
 	_signage_mat = StandardMaterial3D.new()
 	_signage_mat.albedo_color = Color.WHITE
@@ -1471,13 +1556,9 @@ func _build_signage_mesh() -> void:
 	var uv_flank := Rect2(0.01, 0.02, 0.98, 0.46)
 	var uv_roof := Rect2(0.01, 0.52, 0.98, 0.46)
 
-	# 1. Left flank (-X) reading normal from left side (-X normal)
 	_st_uv_quad(st, Transform3D(Basis(Vector3.UP, -PI * 0.5), Vector3(-1.095, 1.38, 0.28)), 1.88, 0.34, uv_flank, false)
-	# 2. Right flank (+X) reading normal from right side (+X normal)
-	_st_uv_quad(st, Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(1.095, 1.38, 0.28)), 1.88, 0.34, uv_flank, false)
-	# 3. Roof top (+Y) facing upward for aerial / ATC visibility
+	_st_uv_quad(st, Transform3D(Basis(Vector3.UP,  PI * 0.5), Vector3( 1.095, 1.38, 0.28)), 1.88, 0.34, uv_flank, false)
 	_st_uv_quad(st, Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0.0, 2.362, 0.24)), 1.56, 0.44, uv_roof, false)
-	# 4. Front Hood MIRRORED "CAP CUU 115" (mirror_u = true so rearview mirrors read right-way-round!)
 	var hood_basis := Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, -1.39)
 	_st_uv_quad(st, Transform3D(hood_basis, Vector3(0.0, 1.335, -2.18)), 1.54, 0.30, uv_flank, true)
 
@@ -1502,13 +1583,11 @@ static func _generate_ambulance_signage_tex() -> ImageTexture:
 	var c_red := Color(0.84, 0.08, 0.10, 1.0)
 	var c_navy := Color(0.08, 0.20, 0.38, 1.0)
 
-	# Top half (0..512, 0..128): Bold red "CẤP CỨU 115" on clean medical white band
 	img.fill_rect(Rect2i(0, 0, W, 128), c_white)
 	img.fill_rect(Rect2i(8, 8, W - 16, 4), c_red)
 	img.fill_rect(Rect2i(8, 116, W - 16, 4), c_red)
 	TruongSaIsland._lm_draw_text_centered(img, "CẤP CỨU 115", 256.0, 30.0, 26.0, 68.0, 6.5, 7.0, c_red)
 
-	# Bottom half (0..512, 128..256): Roof badge "115 · CẤP CỨU"
 	img.fill_rect(Rect2i(0, 128, W, 128), c_white)
 	img.fill_rect(Rect2i(10, 136, W - 20, 5), c_red)
 	img.fill_rect(Rect2i(10, 243, W - 20, 5), c_red)
@@ -1519,7 +1598,6 @@ static func _generate_ambulance_signage_tex() -> ImageTexture:
 
 
 func _build_night_headlight_beams() -> void:
-	# 1-DC merged twin additive volumetric headlight cones (0 dynamic lights, 0 DC daytime!)
 	var beam_sh := Shader.new()
 	beam_sh.code = """
 shader_type spatial;
@@ -1576,83 +1654,65 @@ void fragment() {
 	_body_pivot.add_child(_headlight_beams_mi)
 
 
-func _build_stretcher_and_paramedics() -> void:
-	_stretcher_mat = StandardMaterial3D.new()
-	_stretcher_mat.vertex_color_use_as_albedo = true
-	_stretcher_mat.albedo_color = Color.WHITE
-	_stretcher_mat.roughness = 0.56
-	_stretcher_mat.metallic = 0.22
+func _build_unified_stretcher_and_crew() -> void:
+	# DC #6 (ONLY visible during LOADING_PATIENT / ADMITTING_PATIENT -> 0 DC idle/driving, <= 6 DC peak night handoff!):
+	# Merges stainless wheeled stretcher + toggleable blanket-covered fisherman + 2 articulated military paramedics
+	# (left military doctor in white blouse + field cap + stethoscope; right nurse in white blouse + nurse cap)
+	# into ONE single 1-DC opaque vertex-shader ArrayMesh with smooth walking stride animation & 0 shader discard!
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_back, depth_draw_opaque;
+uniform float u_walk_phase = 0.0;
+uniform float u_walk_amp = 0.0;
+uniform float u_crew_vis = 0.0;
+uniform float u_has_patient = 0.0;
 
-	_stretcher_empty_mesh = _build_stretcher_mesh(false)
-	_stretcher_patient_mesh = _build_stretcher_mesh(true)
+void vertex() {
+	float part = UV2.x;
+	float piv_z = UV2.y;
+	if (part > 4.5) {
+		// Covered victim on stretcher (collapsed cleanly when empty!)
+		if (u_has_patient < 0.5) {
+			VERTEX = vec3(0.0, 0.78, 0.0);
+		}
+	} else if (part > 0.5) {
+		// Two articulated military paramedics (collapsed cleanly when doors shut!)
+		if (u_crew_vis < 0.5) {
+			VERTEX = vec3(0.0, 0.78, 0.0);
+		} else if (part < 2.5) {
+			// Walking leg swing around hip pivot (Y = 0.84m, Z = piv_z)
+			float leg_sign = (part < 1.5) ? 1.0 : -1.0;
+			float ang = leg_sign * sin(u_walk_phase) * u_walk_amp * 0.44;
+			float ca = cos(ang);
+			float sa = sin(ang);
+			vec3 piv = vec3(VERTEX.x, 0.84, piv_z);
+			vec3 d = VERTEX - piv;
+			VERTEX = vec3(VERTEX.x, d.y * ca - d.z * sa + 0.84, d.y * sa + d.z * ca + piv_z);
+			vec3 n = NORMAL;
+			NORMAL = normalize(vec3(n.x, n.y * ca - n.z * sa, n.y * sa + n.z * ca));
+		} else {
+			// Torso, head, caps & stretcher-gripping arms: natural walking bounce!
+			float bob = abs(sin(u_walk_phase)) * 0.024 * u_walk_amp;
+			VERTEX.y += bob;
+		}
+	}
+}
 
-	_stretcher_pivot = Node3D.new()
-	_stretcher_pivot.name = "StretcherPivot"
-	_stretcher_pivot.position = Vector3(0.0, 0.0, 0.85)
-	_stretcher_pivot.visible = false
-	add_child(_stretcher_pivot)
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ROUGHNESS = 0.62;
+	METALLIC = 0.14;
+	SPECULAR = 0.34;
+}
+"""
+	_stretcher_mat = ShaderMaterial.new()
+	_stretcher_mat.shader = sh
+	_stretcher_mat.set_shader_parameter(PARAM_WALK_PHASE, 0.0)
+	_stretcher_mat.set_shader_parameter(PARAM_WALK_AMP, 0.0)
+	_stretcher_mat.set_shader_parameter(PARAM_CREW_VIS, 0.0)
+	_stretcher_mat.set_shader_parameter(PARAM_HAS_PATIENT, 0.0)
 
-	_stretcher_mi = MeshInstance3D.new()
-	_stretcher_mi.name = "StretcherMesh"
-	_stretcher_mi.mesh = _stretcher_empty_mesh
-	_stretcher_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_stretcher_mi.visibility_range_end = 110.0
-	_stretcher_pivot.add_child(_stretcher_mi)
-
-	# 2 Military Paramedics using HumanoidRigHelper (hidden when idle/driving -> 0 DC!)
-	_paramedic_group = Node3D.new()
-	_paramedic_group.name = "ParamedicCrewGroup"
-	_paramedic_group.visible = false
-	add_child(_paramedic_group)
-
-	var crew_specs: Array[Dictionary] = [
-		{
-			"name": "Paramedic_1",
-			"body_type": "male_adult",
-			"offset": Vector3(-0.62, 0.0, 0.85),
-			"spec": {
-				"uniform_style": "medical_blouse",
-				"gear": "medical_coat",
-				"hat": "field_cap",
-				"hat_color": Color(0.18, 0.34, 0.20),
-				"skin_tone": "male_medium",
-				"shirt": Color(0.96, 0.98, 0.99),
-				"trousers": Color(0.16, 0.24, 0.32),
-				"shoes": Color(0.10, 0.11, 0.12),
-			},
-		},
-		{
-			"name": "Paramedic_2",
-			"body_type": "female_adult",
-			"offset": Vector3(0.62, 0.0, 0.85),
-			"spec": {
-				"uniform_style": "medical_blouse",
-				"hat": "nurse_cap",
-				"skin_tone": "female_fair",
-				"shirt": Color(0.96, 0.98, 0.99),
-				"trousers": Color(0.18, 0.28, 0.36),
-				"shoes": Color(0.92, 0.94, 0.96),
-			},
-		},
-	]
-	for cfg: Dictionary in crew_specs:
-		var holder := Node3D.new()
-		holder.name = str(cfg["name"])
-		holder.position = cfg["offset"] as Vector3
-		_paramedic_group.add_child(holder)
-		var rig := HumanoidRigHelper.build_character_rig(holder, false, str(cfg["body_type"]))
-		if not rig.is_empty():
-			HumanoidRigHelper.apply_appearance(rig, cfg["spec"] as Dictionary)
-			var bm := rig.get("body_mesh") as MeshInstance3D
-			if bm != null:
-				bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				bm.visibility_range_end = 75.0
-			HumanoidRigHelper.apply_pose(rig, "idle", 0.0, 0.0, 0.0, 0.0, 1.0)
-			_paramedic_nodes.append(holder)
-			_paramedic_rigs.append(rig)
-
-
-func _build_stretcher_mesh(with_patient: bool) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
@@ -1660,19 +1720,18 @@ func _build_stretcher_mesh(with_patient: bool) -> ArrayMesh:
 	var c_wheel := Color(0.12, 0.13, 0.15)
 	var c_matt := Color(0.18, 0.56, 0.64)
 	var c_pillow := Color(0.96, 0.97, 0.98)
-	var c_red := Color(0.86, 0.16, 0.14)
+	var c_red := Color(0.86, 0.14, 0.13)
 	var c_blanket := Color(0.24, 0.64, 0.78)
-	var c_skin := Color(0.76, 0.55, 0.40)
+	var c_skin_v := Color(0.76, 0.55, 0.40)
 	var c_hair := Color(0.10, 0.09, 0.09)
 
-	# 4 legs + caster wheels + stainless X-undercarriage + flatbed (aligned along local Z)
+	# --- A. Stainless Wheeled Stretcher (part = 0.0) ---
 	for lx: float in [-0.28, 0.28]:
 		for lz: float in [-0.74, 0.74]:
 			_st_box(st, Transform3D(Basis.IDENTITY, Vector3(lx, 0.38, lz)), Vector3(0.04, 0.64, 0.04), c_inox, 0.0, 0.0)
 			_st_box(st, Transform3D(Basis.IDENTITY, Vector3(lx, 0.07, lz)), Vector3(0.05, 0.14, 0.14), c_wheel, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.26, 0.0)), Vector3(0.56, 0.035, 1.48), c_inox, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.72, 0.0)), Vector3(0.68, 0.055, 1.92), c_inox, 0.0, 0.0)
-	# Mattress, pillow, red trauma strap & foldable side guardrails
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.79, 0.0)), Vector3(0.62, 0.09, 1.84), c_matt, 0.0, 0.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.87, -0.68)), Vector3(0.46, 0.09, 0.30), c_pillow, 0.0, 0.0)
 	for gx: float in [-0.33, 0.33]:
@@ -1680,18 +1739,91 @@ func _build_stretcher_mesh(with_patient: bool) -> ArrayMesh:
 		for gz: float in [-0.52, 0.52]:
 			_st_box(st, Transform3D(Basis.IDENTITY, Vector3(gx, 0.84, gz)), Vector3(0.025, 0.20, 0.025), c_inox, 0.0, 0.0)
 
-	if with_patient:
-		# Rescued fisherman lying safely on stretcher under medical teal blanket & red safety belt!
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.97, -0.66)), Vector3(0.19, 0.18, 0.22), c_skin, 0.0, 0.0)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.04, -0.70)), Vector3(0.20, 0.08, 0.18), c_hair, 0.0, 0.0)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.94, -0.34)), Vector3(0.42, 0.20, 0.38), c_blanket, 0.0, 0.0)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.93,  0.24)), Vector3(0.46, 0.19, 0.94), c_blanket, 0.0, 0.0)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.035, -0.18)), Vector3(0.48, 0.03, 0.08), c_red, 0.0, 0.0)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.030,  0.34)), Vector3(0.48, 0.03, 0.08), c_red, 0.0, 0.0)
+	# --- B. Toggleable Rescued Fisherman Under Teal Blanket (part = 5.0) ---
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.97, -0.66)), Vector3(0.19, 0.18, 0.22), c_skin_v, 5.0, 0.0)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.04, -0.70)), Vector3(0.20, 0.08, 0.18), c_hair, 5.0, 0.0)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.94, -0.34)), Vector3(0.42, 0.20, 0.38), c_blanket, 5.0, 0.0)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.93,  0.24)), Vector3(0.46, 0.19, 0.94), c_blanket, 5.0, 0.0)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.035, -0.18)), Vector3(0.48, 0.03, 0.08), c_red, 5.0, 0.0)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.030,  0.34)), Vector3(0.48, 0.03, 0.08), c_red, 5.0, 0.0)
+
+	# --- C. Two Articulated Military Paramedics positioned at Front & Rear push bars (inline 0.72m corridor width!) ---
+	# Paramedic 1 (Front lead, male military medic: white medical blouse/coat, field cap, stethoscope)
+	_append_articulated_paramedic(
+		st, 0.0, 1.18, 1.0, false, -1.0,
+		Color(0.95, 0.97, 0.98), Color(0.16, 0.24, 0.30), Color(0.12, 0.13, 0.14),
+		Color(0.84, 0.65, 0.51), Color(0.18, 0.36, 0.20), c_red
+	)
+	# Paramedic 2 (Rear pusher, female military nurse: white medical blouse, navy trousers, white nurse cap w/ red cross)
+	_append_articulated_paramedic(
+		st, 0.0, -1.18, 0.94, true, 1.0,
+		Color(0.96, 0.98, 0.99), Color(0.18, 0.28, 0.38), Color(0.92, 0.94, 0.96),
+		Color(0.90, 0.73, 0.61), Color(0.97, 0.98, 0.99), c_red
+	)
 
 	var mesh := st.commit()
 	mesh.surface_set_material(0, _stretcher_mat)
-	return mesh
+
+	_stretcher_pivot = Node3D.new()
+	_stretcher_pivot.name = "StretcherAndCrewPivot"
+	_stretcher_pivot.position = ADMIT_STRETCHER_W0
+	_stretcher_pivot.visible = false
+	add_child(_stretcher_pivot)
+
+	_stretcher_mi = MeshInstance3D.new()
+	_stretcher_mi.name = "StretcherAndCrewMesh"
+	_stretcher_mi.mesh = mesh
+	_stretcher_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_stretcher_mi.visibility_range_end = 110.0
+	_stretcher_mi.extra_cull_margin = 1.2
+	_stretcher_pivot.add_child(_stretcher_mi)
+
+
+static func _append_articulated_paramedic(
+	st: SurfaceTool,
+	mx: float,
+	mz: float,
+	scale_h: float,
+	is_nurse: bool,
+	reach_z_dir: float,
+	c_blouse: Color,
+	c_trousers: Color,
+	c_shoes: Color,
+	c_skin: Color,
+	c_hat: Color,
+	c_red: Color
+) -> void:
+	var c_hair := Color(0.09, 0.08, 0.08)
+	var c_steth := Color(0.16, 0.18, 0.22)
+
+	# Left leg (part = 1.0) & Right leg (part = 2.0) + shoes
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx - 0.10, 0.46 * scale_h, mz)), Vector3(0.14, 0.76 * scale_h, 0.15), c_trousers, 1.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx - 0.10, 0.06 * scale_h, mz + 0.03)), Vector3(0.14, 0.11 * scale_h, 0.24), c_shoes, 1.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx + 0.10, 0.46 * scale_h, mz)), Vector3(0.14, 0.76 * scale_h, 0.15), c_trousers, 2.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx + 0.10, 0.06 * scale_h, mz + 0.03)), Vector3(0.14, 0.11 * scale_h, 0.24), c_shoes, 2.0, mz)
+
+	# Upper body, medical blouse/coat skirt, red cross badge, neck, head, hair & cap (part = 3.0)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.14 * scale_h, mz)), Vector3(0.38 if not is_nurse else 0.34, 0.62 * scale_h, 0.22), c_blouse, 3.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 0.80 * scale_h, mz)), Vector3(0.37 if not is_nurse else 0.33, 0.22 * scale_h, 0.23), c_blouse, 3.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.24 * scale_h, mz + 0.115 * reach_z_dir)), Vector3(0.12, 0.035, 0.015), c_red, 3.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.24 * scale_h, mz + 0.115 * reach_z_dir)), Vector3(0.035, 0.12, 0.015), c_red, 3.0, mz)
+	if not is_nurse:
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.37 * scale_h, mz + 0.08 * reach_z_dir)), Vector3(0.20, 0.04, 0.06), c_steth, 3.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.48 * scale_h, mz)), Vector3(0.11, 0.10 * scale_h, 0.11), c_skin, 3.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.61 * scale_h, mz)), Vector3(0.20, 0.22 * scale_h, 0.21), c_skin, 3.0, mz)
+	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.68 * scale_h, mz - 0.03 * reach_z_dir)), Vector3(0.21, 0.12 * scale_h, 0.20), c_hair, 3.0, mz)
+	if is_nurse:
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.75 * scale_h, mz - 0.02 * reach_z_dir)), Vector3(0.20, 0.09 * scale_h, 0.12), c_hat, 3.0, mz)
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.75 * scale_h, mz + 0.045 * reach_z_dir)), Vector3(0.06, 0.02, 0.012), c_red, 3.0, mz)
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.75 * scale_h, mz + 0.045 * reach_z_dir)), Vector3(0.02, 0.06, 0.012), c_red, 3.0, mz)
+	else:
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.74 * scale_h, mz)), Vector3(0.22, 0.09 * scale_h, 0.23), c_hat, 3.0, mz)
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.71 * scale_h, mz + 0.13 * reach_z_dir)), Vector3(0.19, 0.025, 0.09), c_hat, 3.0, mz)
+
+	# Both arms reaching naturally onto stretcher end push-bar handles!
+	for sx_a: float in [-0.22, 0.22]:
+		_st_box(st, Transform3D(Basis(Vector3.RIGHT, -reach_z_dir * 0.52), Vector3(mx + sx_a, 1.12 * scale_h, mz + 0.12 * reach_z_dir)), Vector3(0.10, 0.44 * scale_h, 0.10), c_blouse, 3.0, mz)
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx + sx_a, 0.86 * scale_h, mz + 0.24 * reach_z_dir)), Vector3(0.085, 0.085, 0.085), c_skin, 3.0, mz)
 
 
 func _build_siren_audio() -> void:
@@ -1708,7 +1840,6 @@ func _build_siren_audio() -> void:
 
 
 static func _gen_hi_lo_siren_wav() -> AudioStreamWAV:
-	# Gentle, authentic 2-tone Hi-Lo emergency siren (660 Hz -> 880 Hz, 1.20s seamless loop!)
 	const DURATION := 1.20
 	var n := int(DURATION * float(SIREN_SAMPLE_RATE))
 	var buf := PackedByteArray()
@@ -1717,7 +1848,6 @@ static func _gen_hi_lo_siren_wav() -> AudioStreamWAV:
 	var inv_sr := 1.0 / float(SIREN_SAMPLE_RATE)
 	for i in range(n):
 		var u := float(i) / float(n)
-		# Smooth cosine transition between 660 Hz (Lo) and 880 Hz (Hi)
 		var hi_blend := 0.0
 		if u < 0.46:
 			hi_blend = 0.0
@@ -1730,7 +1860,6 @@ static func _gen_hi_lo_siren_wav() -> AudioStreamWAV:
 		var freq := lerpf(660.0, 880.0, hi_blend)
 		phase += TAU * freq * inv_sr
 		var s := sin(phase) * 0.78 + sin(phase * 2.0) * 0.14 + sin(phase * 3.0) * 0.05
-		# Soft envelope at loop boundary so 0 click occurs
 		var edge := 1.0
 		if i < 160:
 			edge = float(i) / 160.0
@@ -1779,38 +1908,27 @@ func _apply_door_angle(rad: float, force: bool) -> void:
 		_chassis_mat.set_shader_parameter(PARAM_DOOR_RAD, _door_open_rad)
 
 
-func _set_handoff_crew_visible(active: bool, with_patient: bool) -> void:
+func _set_handoff_visible(show_stretcher: bool, show_crew: bool, with_patient: bool) -> void:
+	_crew_vis_flag = show_crew
 	if _stretcher_pivot != null:
-		_stretcher_pivot.visible = active
-	if _stretcher_mi != null:
-		_stretcher_mi.mesh = _stretcher_patient_mesh if with_patient else _stretcher_empty_mesh
-	if _paramedic_group != null:
-		_paramedic_group.visible = active
+		_stretcher_pivot.visible = show_stretcher
+	if _stretcher_mat != null:
+		_stretcher_mat.set_shader_parameter(PARAM_CREW_VIS, 1.0 if show_crew else 0.0)
+		_stretcher_mat.set_shader_parameter(PARAM_HAS_PATIENT, 1.0 if with_patient else 0.0)
 
 
-func _update_stretcher_and_paramedics_local(s_pos: Vector3, s_yaw: float, walking: bool, dt: float) -> void:
+func _update_stretcher_and_crew_pose(s_pos: Vector3, s_yaw: float, show_crew: bool, with_patient: bool, walking: bool, dt: float) -> void:
 	if _stretcher_pivot != null:
 		_stretcher_pivot.position = s_pos
 		_stretcher_pivot.rotation.y = s_yaw
-	if _paramedic_group == null or not _paramedic_group.visible:
-		return
-	var sb := Basis(Vector3.UP, s_yaw)
-	var left_off := sb * Vector3(-0.62, 0.0, -0.15)
-	var right_off := sb * Vector3(0.62, 0.0, 0.25)
-	if _paramedic_nodes.size() >= 2:
-		_paramedic_nodes[0].position = s_pos + left_off
-		_paramedic_nodes[0].rotation.y = s_yaw + (PI if not walking else 0.0)
-		_paramedic_nodes[1].position = s_pos + right_off
-		_paramedic_nodes[1].rotation.y = s_yaw + (PI if not walking else 0.0)
-
-	_paramedic_pose_accum += dt
-	if _paramedic_pose_accum >= PARAMEDIC_POSE_INTERVAL:
-		var pose_dt := _paramedic_pose_accum
-		_paramedic_pose_accum = 0.0
-		var act := "walk" if walking else "examine_med"
-		var spd := 1.45 if walking else 0.0
-		for i in range(_paramedic_rigs.size()):
-			HumanoidRigHelper.apply_pose(_paramedic_rigs[i], act, _anim_t + float(i) * 1.1, spd, 0.0, 0.0, pose_dt)
+	if walking:
+		_walk_phase = wrapf(_walk_phase + dt * 7.8, 0.0, TAU)
+	_crew_vis_flag = show_crew
+	if _stretcher_mat != null:
+		_stretcher_mat.set_shader_parameter(PARAM_CREW_VIS, 1.0 if show_crew else 0.0)
+		_stretcher_mat.set_shader_parameter(PARAM_HAS_PATIENT, 1.0 if with_patient else 0.0)
+		_stretcher_mat.set_shader_parameter(PARAM_WALK_PHASE, _walk_phase)
+		_stretcher_mat.set_shader_parameter(PARAM_WALK_AMP, 1.0 if walking else 0.0)
 
 
 func _update_lights_and_beams(force: bool) -> void:

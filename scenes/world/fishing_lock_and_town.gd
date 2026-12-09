@@ -2276,12 +2276,12 @@ static func _generate_hospital_canopy_sign_tex() -> ImageTexture:
 	img.fill_rect(Rect2i(10, 10, 4, H - 20), c_white)
 	img.fill_rect(Rect2i(W - 14, 10, 4, H - 20), c_white)
 
-	TruongSaIsland._lm_draw_text_centered(
+	_draw_hospital_sign_text_centered(
 		img, "BỆNH VIỆN QUÂN DÂN Y TRƯỜNG SA · CẤP CỨU 24/7",
 		512.0, 38.0, 16.2, 54.0, 3.6, 4.6, c_white
 	)
 	img.fill_rect(Rect2i(136, 114, W - 272, 3), c_cream)
-	TruongSaIsland._lm_draw_text_centered(
+	_draw_hospital_sign_text_centered(
 		img, "TRỰC CẤP CỨU 115 · HỖ TRỢ Y TẾ QUÂN DÂN & NGƯ DÂN",
 		512.0, 130.0, 11.4, 30.0, 2.8, 3.0, c_cream
 	)
@@ -2289,6 +2289,66 @@ static func _generate_hospital_canopy_sign_tex() -> ImageTexture:
 	img.resize(W >> 1, H >> 1, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+
+static func _draw_hospital_sign_text_centered(
+	img: Image,
+	text: String,
+	center_x: float,
+	start_y: float,
+	char_w: float,
+	char_h: float,
+	gap: float,
+	stroke_w: float,
+	col: Color
+) -> void:
+	# Delegate standard Vietnamese letters & digits (0,1,3,4,5,8,/) to TruongSaIsland,
+	# then draw crisp strokes for digits 2, 6, 7, 9 which TruongSaIsland._lm_draw_glyph_strokes omits!
+	TruongSaIsland._lm_draw_text_centered(img, text, center_x, start_y, char_w, char_h, gap, stroke_w, col)
+	var tw := TruongSaIsland._lm_measure_text_width(text, char_w, gap)
+	var cx := center_x - tw * 0.5
+	var ht := stroke_w * 0.5
+	for i: int in range(text.length()):
+		var ch := text.substr(i, 1)
+		if ch == " ":
+			cx += char_w * 0.56
+			continue
+		var info := TruongSaIsland._lm_decompose_vn_char(ch)
+		var base_ch: String = str(info[0])
+		var w := char_w * TruongSaIsland._lm_char_width_scale(base_ch)
+		var extra_segs: Array[Array] = []
+		match base_ch:
+			"2":
+				extra_segs = [
+					[0.08, 0.22, 0.26, 0.0], [0.26, 0.0, 0.78, 0.0], [0.78, 0.0, 0.96, 0.16],
+					[0.96, 0.16, 0.96, 0.36], [0.96, 0.36, 0.06, 1.0], [0.06, 1.0, 0.98, 1.0],
+				]
+			"6":
+				extra_segs = [
+					[0.86, 0.08, 0.66, 0.0], [0.66, 0.0, 0.24, 0.0], [0.24, 0.0, 0.04, 0.24],
+					[0.04, 0.24, 0.04, 0.80], [0.04, 0.80, 0.24, 1.0], [0.24, 1.0, 0.76, 1.0],
+					[0.76, 1.0, 0.96, 0.82], [0.96, 0.82, 0.96, 0.62], [0.96, 0.62, 0.76, 0.48],
+					[0.76, 0.48, 0.04, 0.48],
+				]
+			"7":
+				extra_segs = [
+					[0.04, 0.0, 0.98, 0.0], [0.98, 0.0, 0.36, 1.0],
+				]
+			"9":
+				extra_segs = [
+					[0.96, 0.52, 0.24, 0.52], [0.24, 0.52, 0.04, 0.36], [0.04, 0.36, 0.04, 0.18],
+					[0.04, 0.18, 0.24, 0.0], [0.24, 0.0, 0.76, 0.0], [0.76, 0.0, 0.96, 0.18],
+					[0.96, 0.18, 0.96, 0.78], [0.96, 0.78, 0.76, 1.0], [0.76, 1.0, 0.28, 1.0],
+					[0.28, 1.0, 0.10, 0.90],
+				]
+		for sg: Array in extra_segs:
+			TruongSaIsland._lm_thick_line(
+				img,
+				cx + float(sg[0]) * w, start_y + float(sg[1]) * char_h,
+				cx + float(sg[2]) * w, start_y + float(sg[3]) * char_h,
+				ht, col
+			)
+		cx += w + gap
 
 
 func _build_medevac_cart_and_stretcher(ry: float) -> void:
