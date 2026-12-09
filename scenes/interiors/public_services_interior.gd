@@ -711,11 +711,12 @@ func _handle_visit_sar_patient() -> Dictionary:
 	var vessel := str(info.get("vessel_name", "")).strip_edges()
 	var province := str(info.get("province", "")).strip_edges()
 	var unit_lbl := _format_rescue_unit_label(info)
+	var vessel_lbl := vessel if (vessel.begins_with("Tàu") or vessel.begins_with("tàu")) else ("Tàu %s" % vessel)
 	var suffix := ""
 	if not vessel.is_empty() and not province.is_empty():
-		suffix = " (Tàu %s · %s)" % [vessel, province]
+		suffix = " (%s · %s)" % [vessel_lbl, province]
 	elif not vessel.is_empty():
-		suffix = " (Tàu %s)" % vessel
+		suffix = " (%s)" % vessel_lbl
 	elif not province.is_empty():
 		suffix = " (%s)" % province
 
