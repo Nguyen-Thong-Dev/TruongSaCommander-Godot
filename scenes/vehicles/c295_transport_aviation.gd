@@ -108,7 +108,7 @@ const PARKED_OBS_FOCUS_LOCAL := Vector3(0.0, 3.6, 0.0)
 
 var _aircraft_root: Node3D = null
 var _model_root: Node3D = null
-var _hull_collider: CollisionShape3D = null
+var _hull_collider_data: Dictionary = {}
 var _prop_left: Node3D = null
 var _prop_right: Node3D = null
 var _gear_root: Node3D = null
@@ -180,7 +180,7 @@ func _exit_tree() -> void:
 	_game_state = null
 	_aircraft_root = null
 	_model_root = null
-	_hull_collider = null
+	AircraftColliderUtils.clear_compound_ref(_hull_collider_data)
 	_prop_left = null
 	_prop_right = null
 	_gear_root = null
@@ -315,8 +315,7 @@ func reset_for_new_game() -> void:
 	_wp_idx = 0
 	if _aircraft_root != null:
 		_aircraft_root.position = STAND1_POS
-	if _hull_collider != null:
-		_hull_collider.disabled = false
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, true)
 	if _landing_beam != null:
 		_landing_beam.visible = false
 	_apply_aircraft_pose()
@@ -455,6 +454,7 @@ func _process(delta: float) -> void:
 			_tick_cargo_delivered(dt)
 
 	_apply_aircraft_pose()
+	_sync_compound_collider()
 	_apply_ramp_and_gear(dt, false)
 	_update_props_and_lights(dt)
 
@@ -499,8 +499,7 @@ func _set_phase(next_phase: Phase) -> void:
 	_sub_stage = 0
 	_wp_idx = 0
 
-	if _hull_collider != null:
-		_hull_collider.disabled = (_phase != Phase.PARKED_STAND1 and _phase != Phase.CARGO_DELIVERED)
+	_sync_compound_collider()
 
 	if _expansion != null:
 		var service_on := (_phase == Phase.PARKED_STAND1 or _phase == Phase.CARGO_DELIVERED)
@@ -1311,25 +1310,31 @@ func _update_props_and_lights(dt: float) -> void:
 # PROCEDURAL AIRCRAFT BUILD (VIA C295ModelBuilder CONTRACT)
 # ==============================================================================
 
+func _sync_compound_collider() -> void:
+	if _hull_collider_data.is_empty() or _aircraft_root == null:
+		return
+	var agl := _aircraft_root.position.y - RWY_Y
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, agl <= 4.0)
+
+
 func _build_aircraft_visuals() -> void:
 	_aircraft_root = Node3D.new()
 	_aircraft_root.name = "C295Transport8901"
 	add_child(_aircraft_root)
 
-	# Fuselage collider active ONLY while parked at Stand 1 (prevents walking/driving through parked plane)
-	var body := StaticBody3D.new()
-	body.name = "C295M_ParkedCollider"
-	body.collision_layer = 1
-	body.collision_mask = 0
-	body.position = Vector3(0.0, 2.05, 0.0)
-	var col := CollisionShape3D.new()
-	var sh := BoxShape3D.new()
-	sh.size = Vector3(3.4, 3.6, 19.6)
-	col.shape = sh
-	col.disabled = false
-	body.add_child(col)
-	_aircraft_root.add_child(body)
-	_hull_collider = col
+	# Compound Jolt AnimatableBody3D collider scaled by MODEL_SCALE (AGL <= 4.0m), leaving rear cargo ramp opening unobstructed!
+	var s := MODEL_SCALE
+	var box_specs: Array[Dictionary] = [
+		{"pos": Vector3(0.0, 2.00 * s, -3.40 * s), "size": Vector3(3.10 * s, 3.80 * s, 14.60 * s)},
+		{"pos": Vector3(0.0, 3.45 * s, 7.60 * s), "size": Vector3(2.10 * s, 1.55 * s, 8.20 * s)},
+		{"pos": Vector3(0.0, 4.20 * s, -0.75 * s), "size": Vector3(25.60 * s, 0.90 * s, 3.10 * s)},
+		{"pos": Vector3(-3.85 * s, 3.55 * s, -1.65 * s), "size": Vector3(1.30 * s, 1.35 * s, 6.20 * s)},
+		{"pos": Vector3(3.85 * s, 3.55 * s, -1.65 * s), "size": Vector3(1.30 * s, 1.35 * s, 6.20 * s)},
+		{"pos": Vector3(0.0, 6.35 * s, 9.95 * s), "size": Vector3(0.85 * s, 4.70 * s, 4.20 * s)},
+		{"pos": Vector3(0.0, 8.42 * s, 11.00 * s), "size": Vector3(9.20 * s, 0.50 * s, 2.15 * s)},
+	]
+	_hull_collider_data = AircraftColliderUtils.build_compound_body(_aircraft_root, "C295M_CompoundCollider", box_specs)
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, true)
 
 	var m_res: Dictionary = C295ModelBuilder.build_c295(_aircraft_root, "transport_8901", MODEL_SCALE)
 	_model_root = m_res.get("root", null) as Node3D

@@ -79,6 +79,7 @@ var _takeoff_hover_t: float = 0.0
 var _takeoff_base_yaw: float = 0.0
 
 var _hull_root: Node3D = null
+var _hull_collider_data: Dictionary = {}
 var _main_rotor: Node3D = null
 var _tail_rotor: Node3D = null
 var _rotor_blur_disc: MeshInstance3D = null
@@ -129,6 +130,7 @@ func _exit_tree() -> void:
 	_life_events = null
 	_interior_mgr = null
 	_hull_root = null
+	AircraftColliderUtils.clear_compound_ref(_hull_collider_data)
 	_main_rotor = null
 	_tail_rotor = null
 	_rotor_blur_disc = null
@@ -150,12 +152,14 @@ func setup(ship_node: Node3D, pad_local: Vector3 = DEFAULT_PAD_LOCAL) -> void:
 	_helideck_pad_local = pad_local
 	if _state == "parked" or _state == "spool_up":
 		_snap_to_ship_pad()
+	_sync_compound_collider()
 
 
 func set_helideck_pad_local(pad_local: Vector3) -> void:
 	_helideck_pad_local = pad_local
 	if _state == "parked" or _state == "spool_up":
 		_snap_to_ship_pad()
+	_sync_compound_collider()
 
 
 # ==============================================================================
@@ -398,6 +402,7 @@ func _physics_process(delta: float) -> void:
 
 	if _state == "parked" or _state == "spool_up":
 		_snap_to_ship_pad()
+	_sync_compound_collider()
 
 
 func _process(delta: float) -> void:
@@ -524,6 +529,7 @@ func _set_state(new_state: String) -> void:
 		var pad_pos := _get_ship_pad_world_xform().origin
 		_landing_height_offset = maxf(global_position.y - pad_pos.y, 0.40)
 	status_changed.emit(_state, get_status_label())
+	_sync_compound_collider()
 
 
 func _get_ship_pad_world_xform() -> Transform3D:
@@ -1051,10 +1057,30 @@ func _init_livery_materials() -> void:
 	_mat_cg_orange.metallic_specular = 0.22
 
 
+func _sync_compound_collider() -> void:
+	if _hull_collider_data.is_empty():
+		return
+	var enable_col := (_state == "parked" or _state == "spool_up")
+	if not enable_col:
+		var pad_y := _get_ship_pad_world_xform().origin.y
+		enable_col = (global_position.y - pad_y) <= 4.0
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, enable_col)
+
+
 func _build_visuals() -> void:
 	_hull_root = Node3D.new()
 	_hull_root.name = "CSBSarHeliHull"
 	add_child(_hull_root)
+
+	# Compound Jolt AnimatableBody3D collider scaled 0.86x for CSB 8002 helideck (cabin, tail boom/fin, sponsons/gear)
+	var sc := 0.86
+	var box_specs: Array[Dictionary] = [
+		{"pos": Vector3(0.0, 1.85 * sc, -1.75 * sc), "size": Vector3(2.45 * sc, 2.75 * sc, 9.60 * sc)},
+		{"pos": Vector3(0.0, 2.45 * sc, 6.25 * sc), "size": Vector3(2.40 * sc, 2.70 * sc, 6.80 * sc)},
+		{"pos": Vector3(0.0, 0.68 * sc, -0.35 * sc), "size": Vector3(3.70 * sc, 1.32 * sc, 3.20 * sc)},
+	]
+	_hull_collider_data = AircraftColliderUtils.build_compound_body(_hull_root, "CSBSar_CompoundCollider", box_specs)
+	_sync_compound_collider()
 
 	# Photorealistic EC-225 Super Puma in Vietnam Coast Guard SAR livery at 0.86x scale
 	# Fits CSB 8002 18m x 12.5m aft helideck with authentic deck clearance (< 7 Draw Calls)!

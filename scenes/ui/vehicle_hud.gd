@@ -130,6 +130,7 @@ var _btn_gps_auto: Button = null
 var _btn_dock_port: Button = null
 var _btn_return_mothership: Button = null
 var _btn_hoist: Button = null
+var _btn_sar_hoist: Button = null
 var _btn_cargo_op: Button = null
 var _btn_chauffeur_switch: Button = null
 var _update_timer: float = 0.0
@@ -139,6 +140,7 @@ var _style_badge: StyleBoxFlat = null
 var _style_btn: StyleBoxFlat = null
 var _style_active_cyan: StyleBoxFlat = null
 var _style_gold: StyleBoxFlat = null
+var _style_sar_orange: StyleBoxFlat = null
 var _style_exit: StyleBoxFlat = null
 var _style_steer: StyleBoxFlat = null
 var _style_steer_active: StyleBoxFlat = null
@@ -149,6 +151,7 @@ var _style_depth_normal: StyleBoxFlat = null
 var _style_depth_caution: StyleBoxFlat = null
 var _style_depth_danger: StyleBoxFlat = null
 var _last_hoist_state: int = -1
+var _last_sar_hoist_state: int = -1
 
 
 func _ready() -> void:
@@ -171,6 +174,8 @@ func _exit_tree() -> void:
 	if GameState != null and GameState.settings_changed.is_connected(_apply_safe_area):
 		GameState.settings_changed.disconnect(_apply_safe_area)
 	_active_vehicle = null
+	_btn_sar_hoist = null
+	_style_sar_orange = null
 
 
 func _init_styles() -> void:
@@ -188,6 +193,9 @@ func _init_styles() -> void:
 	)
 	_style_gold = TacticalHUDWidgets.make_glass_style(
 		Color(0.20, 0.14, 0.04, 0.92), TacticalHUDWidgets.BORDER_BRASS, 11, 10.0, 6.0, 1
+	)
+	_style_sar_orange = TacticalHUDWidgets.make_glass_style(
+		Color(0.38, 0.15, 0.04, 0.94), Color(1.0, 0.62, 0.20, 0.98), 11, 10.0, 6.0, 2
 	)
 	_style_exit = TacticalHUDWidgets.make_glass_style(
 		Color(0.32, 0.10, 0.12, 0.90), TacticalHUDWidgets.BORDER_DANGER, 11, 10.0, 6.0, 1
@@ -736,6 +744,7 @@ func hide_hud() -> void:
 	_active_vehicle = null
 	_last_ukc_tier = -1
 	_last_cargo_tier = -1
+	_last_sar_hoist_state = -1
 	if _marine_depth_pill != null:
 		_marine_depth_pill.visible = false
 	if _cargo_status_pill != null:
@@ -797,8 +806,10 @@ func set_actions(actions: Array[Dictionary]) -> void:
 	_btn_dock_port = null
 	_btn_return_mothership = null
 	_btn_hoist = null
+	_btn_sar_hoist = null
 	_btn_cargo_op = null
 	_btn_chauffeur_switch = null
+	_last_sar_hoist_state = -1
 	if _action_row_bot == null:
 		return
 	var is_ship_boat := (_vehicle_kind == "rhib" or _vehicle_kind == "hq179_boat")
@@ -808,7 +819,7 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		if aid.is_empty() or aid == "cam":
 			continue
 		var ico := _action_id_to_icon(aid)
-		var st := _style_gold if (aid == "heli_fly_dk1" or aid == "heli_fly_oil_rig" or aid == "hoist" or aid == "cargo_op") else _style_btn
+		var st := _style_sar_orange if aid == "heli_fly_sar_target" else (_style_gold if (aid == "heli_fly_dk1" or aid == "heli_fly_oil_rig" or aid == "heli_fly_mobile_deck" or aid == "hoist" or aid == "cargo_op") else _style_btn)
 		var min_w := 96.0 if drive_mode else 108.0
 		var ico_tint := Color(0.68, 0.94, 1.0)
 		if aid == "gps_auto":
@@ -826,8 +837,11 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		elif aid == "cargo_op":
 			min_w = 116.0
 			ico_tint = Color(1.0, 0.90, 0.42)
-		elif aid == "heli_fly_dk1" or aid == "heli_fly_oil_rig":
+		elif aid == "heli_fly_dk1" or aid == "heli_fly_oil_rig" or aid == "heli_fly_mobile_deck":
 			ico_tint = Color(1.0, 0.90, 0.42)
+		elif aid == "heli_fly_sar_target":
+			min_w = 114.0
+			ico_tint = Color(1.0, 0.78, 0.36)
 		elif aid == "beacon" and (_vehicle_kind == "cq" or is_ship_boat):
 			min_w = 84.0
 		var full_lbl := str(a.get("label", aid))
@@ -933,7 +947,28 @@ func set_actions(actions: Array[Dictionary]) -> void:
 		_action_buttons.append(b_cox)
 		_btn_chauffeur_switch = b_cox
 
+	# V11.0.0 Contextual Maritime SAR Hoist button for EC-225 (visible ONLY when can_trigger_manual_sar_hoist() == true!)
+	if _vehicle_kind == "heli" and _active_vehicle != null and _active_vehicle.has_method("can_trigger_manual_sar_hoist"):
+		var b_sar := _make_btn("[H] HẠ CÁP CỨU HỘ", Vector2(148, 50), _style_sar_orange, Color(1.0, 0.96, 0.88), "anchor", Color(1.0, 0.78, 0.36))
+		b_sar.name = "SarHoistBtn"
+		b_sar.clip_text = true
+		b_sar.visible = false
+		b_sar.disabled = true
+		b_sar.set_meta("base_min_w", 148.0)
+		b_sar.set_meta("action_id", "sar_hoist")
+		b_sar.set_meta("full_label", "[H] HẠ CÁP CỨU HỘ")
+		b_sar.pressed.connect(func() -> void:
+			vehicle_action_pressed.emit("sar_hoist")
+			if vehicle_action_pressed.get_connections().is_empty() and _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("trigger_action"):
+				_active_vehicle.call("trigger_action", "sar_hoist")
+			_refresh_telemetry()
+		)
+		_action_row_bot.add_child(b_sar)
+		_action_buttons.append(b_sar)
+		_btn_sar_hoist = b_sar
+
 	_sync_rhib_hoist_button(false)
+	_sync_sar_hoist_button(false)
 	_sync_return_mothership_button()
 	if _vehicle_kind == "truck" and _active_vehicle is Node3D and is_instance_valid(_active_vehicle):
 		_sync_truck_logistics_ui((_active_vehicle as Node3D).global_position, false)
@@ -1034,6 +1069,27 @@ func _sync_rhib_hoist_button(relayout_on_change: bool = true) -> void:
 		_apply_responsive_layout()
 
 
+func _sync_sar_hoist_button(relayout_on_change: bool = true) -> void:
+	if _btn_sar_hoist == null or not is_instance_valid(_btn_sar_hoist):
+		return
+	var can_sar := false
+	if _vehicle_kind == "heli" and _active_vehicle != null and is_instance_valid(_active_vehicle) and _active_vehicle.has_method("can_trigger_manual_sar_hoist"):
+		can_sar = bool(_active_vehicle.call("can_trigger_manual_sar_hoist"))
+	var s_state := 1 if can_sar else 0
+	var vis_changed := (_btn_sar_hoist.visible != can_sar)
+	var want_txt := "HẠ CÁP SAR" if _is_super_compact else "[H] HẠ CÁP CỨU HỘ"
+	if _btn_sar_hoist.text != want_txt:
+		_btn_sar_hoist.text = want_txt
+	if not vis_changed and _last_sar_hoist_state == s_state:
+		return
+	_last_sar_hoist_state = s_state
+	_btn_sar_hoist.visible = can_sar
+	_btn_sar_hoist.disabled = not can_sar
+	_set_btn_style(_btn_sar_hoist, _style_sar_orange if can_sar else _style_btn)
+	if vis_changed and relayout_on_change:
+		_apply_responsive_layout()
+
+
 func _sync_return_mothership_button() -> void:
 	if _btn_return_mothership == null or not is_instance_valid(_btn_return_mothership):
 		return
@@ -1063,12 +1119,16 @@ func _action_id_to_icon(aid: String) -> String:
 			return "warehouse"
 		"gps_auto", "autopilot_gps":
 			return "gps"
-		"heli_tour_island":
+		"heli_tour_island", "heli_manual_fly", "heli_fly_sar_target":
 			return "helicopter"
 		"heli_fly_dk1":
 			return "dk1"
 		"heli_fly_oil_rig":
 			return "fuel"
+		"heli_fly_mobile_deck":
+			return "csb"
+		"sar_hoist":
+			return "anchor"
 		"skip_flight":
 			return "fast_forward"
 		"sonar_ping":
@@ -1238,7 +1298,8 @@ func _refresh_telemetry() -> void:
 	elif _vehicle_kind == "heli":
 		var spd_mps: float = float(_active_vehicle.get("_cur_speed_mps"))
 		var kmh := int(round(spd_mps * GameState.MPS_TO_KMH))
-		var alt_m := int(round(maxf(vpos.y - 2.66, 0.0)))
+		var alt_f := float(_active_vehicle.call("get_altitude_agl_m")) if _active_vehicle.has_method("get_altitude_agl_m") else maxf(vpos.y - 2.66, 0.0)
+		var alt_m := int(round(maxf(alt_f, 0.0)))
 		var yaw_v: float = float(_active_vehicle.get("_cur_yaw"))
 		var fwd2 := Vector2(-sin(yaw_v), -cos(yaw_v))
 		hdg_deg = fposmod(rad_to_deg(atan2(fwd2.x, -fwd2.y)), 360.0)
@@ -1250,6 +1311,7 @@ func _refresh_telemetry() -> void:
 			_lbl_badge.text = "ALT %dm" % alt_m
 		if _lbl_subinfo != null:
 			_lbl_subinfo.text = str(_active_vehicle.call("get_status_label")) if _active_vehicle.has_method("get_status_label") else "EC-225"
+		_sync_sar_hoist_button(true)
 
 	if _heading_tape != null:
 		_heading_tape.set_heading_and_gps(hdg_deg, vpos)
@@ -1310,7 +1372,7 @@ func _apply_responsive_layout() -> void:
 	var is_short_h := safe_h < 340.0
 
 	var pad_h := 4.0 if _is_super_compact else (6.0 if _is_compact_w else 10.0)
-	for sb in [_style_btn, _style_active_cyan, _style_gold, _style_exit, _style_pressed]:
+	for sb in [_style_btn, _style_active_cyan, _style_gold, _style_sar_orange, _style_exit, _style_pressed]:
 		if sb != null:
 			sb.content_margin_left = pad_h
 			sb.content_margin_right = pad_h
@@ -1478,6 +1540,8 @@ func _apply_responsive_layout() -> void:
 				match aid:
 					"hoist":
 						b.text = "Cẩu Tàu"
+					"sar_hoist":
+						b.text = "HẠ CÁP SAR"
 					"chauffeur_jeep":
 						b.text = "Tài Xế"
 					"chauffeur_rhib":
@@ -1487,7 +1551,7 @@ func _apply_responsive_layout() -> void:
 					"horn":
 						b.text = "Còi"
 			else:
-				if aid in ["hoist", "chauffeur_jeep", "chauffeur_rhib", "beacon", "lights", "horn"]:
+				if aid in ["hoist", "sar_hoist", "chauffeur_jeep", "chauffeur_rhib", "beacon", "lights", "horn"]:
 					b.text = full_lbl
 			if b.visible:
 				vis_btns.append(b)
