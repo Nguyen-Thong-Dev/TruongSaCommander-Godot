@@ -200,6 +200,7 @@ func _exit_tree() -> void:
 	_rotor_blur_disc = null
 	_rotor_blur_mat = null
 	_nav_lamps_root = null
+	_strobe_mat = null
 	_crew_mount = null
 	_living_ai = null
 
@@ -208,7 +209,6 @@ func bind_living_ai(living_ai: Node) -> void:
 	_living_ai = living_ai
 	if _crew_mount != null and is_instance_valid(_crew_mount):
 		_crew_mount.bind_living_ai(living_ai)
-	_strobe_mat = null
 
 
 # ==============================================================================

@@ -196,6 +196,12 @@ func _exit_tree() -> void:
 	_rotor_blur_disc = null
 	_rotor_blur_mat = null
 	_nav_lamps_root = null
+	_strobe_mat = null
+	_beacon_mat = null
+	_sling_root = null
+	_sling_cable = null
+	_sling_hook = null
+	_sling_cargo_node = null
 	_crew_mount = null
 	_living_ai = null
 	_hoist_copilot_hidden = false
@@ -212,12 +218,6 @@ func bind_living_ai(living_ai: Node) -> void:
 func set_sar_victim_appearance_seed(seed_val: int) -> void:
 	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.has_method("set_victim_appearance_seed"):
 		_sar_hoist_kit.call("set_victim_appearance_seed", seed_val)
-	_strobe_mat = null
-	_beacon_mat = null
-	_sling_root = null
-	_sling_cable = null
-	_sling_hook = null
-	_sling_cargo_node = null
 
 
 # ==============================================================================
@@ -1704,6 +1704,9 @@ func _build_visuals() -> void:
 	_add_nav_lamp(_nav_lamps_root, Vector3( 0.0,  4.48,  9.35), 0.13, _strobe_mat)
 	_add_nav_lamp(_nav_lamps_root, Vector3( 0.0,  3.62,  2.25), 0.12, _beacon_mat)
 
+	# Belly Winch Cable & Slung Naval Resupply Cargo Pallet (for hover-sling delivery when DK1 pad occupied!)
+	_build_cargo_sling_rig(_hull_root)
+
 
 func _setup_crew_mount() -> void:
 	if _hull_root == null or not is_instance_valid(_hull_root):
@@ -1723,9 +1726,6 @@ func _setup_crew_mount() -> void:
 	_crew_mount.setup_slots(_hull_root, slot_defs)
 	if _living_ai != null and is_instance_valid(_living_ai):
 		_crew_mount.bind_living_ai(_living_ai)
-
-	# Belly Winch Cable & Slung Naval Resupply Cargo Pallet (for hover-sling delivery when DK1 pad occupied!)
-	_build_cargo_sling_rig(_hull_root)
 
 
 func _build_cargo_sling_rig(parent: Node3D) -> void:
