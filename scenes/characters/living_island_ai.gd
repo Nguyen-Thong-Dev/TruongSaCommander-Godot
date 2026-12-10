@@ -123,23 +123,6 @@ const VEHICLE_POLL_INTERVAL: float = 0.50 # 2 Hz zero-alloc vehicle deployment s
 const VEHICLE_BOARD_RADIUS_SQ: float = 3.5 * 3.5
 const VEHICLE_AUTO_BOARD_TIMEOUT_SEC: float = 18.0
 
-const PAIR_LINES_CALM: PackedStringArray = [
-	"Sóng hôm nay êm quá, nhìn ra tận Nhà Giàn DK1 luôn!",
-	"Chiều nay 16h30 ra sân thị trấn làm trận bóng chuyền 3v3 đèn pha nhé!",
-	"Vườn rau cải xanh tốt ghê, tối nay canh ngon rồi!",
-	"Tàu HQ-571 chuyến này mang nhiều thư đất liền lắm!",
-	"Thủ Trưởng dạo này đi kiểm tra sát sao anh em yên tâm hẳn!",
-	"Tối nay 18h30 Nhà Văn Hóa có đàn guitar hát về Trường Sa đấy!",
-	"Hoa Bàng Vuông đêm nay nở thơm khắp sân luôn!",
-	"Đường chạy bộ ven biển 1.05km sáng nay mát thật sự!",
-]
-
-const PAIR_LINES_WEATHER: PackedStringArray = [
-	"Gió biển đổi hướng mạnh rồi, nhớ kiểm tra dây neo tàu nhé!",
-	"Mưa rào xuống vườn rau xanh mơn mởn ngay!",
-	"Bão gió thế này anh em trực trận địa vất vả quá!",
-]
-
 const VBALL_SHOUTS: PackedStringArray = [
 	"Đập bóng đẹp quá đồng chí ơi!",
 	"Chặn chắn tốt lắm!",
@@ -156,7 +139,6 @@ var _last_sched_int_key: int = -1
 var _last_sched_order: String = ""
 var _last_time_hours: float = -1.0
 var _schedule_check_accum: float = 0.0
-var _pair_chat_timer: float = 4.0
 var _combat_alert_active: bool = false
 var _garrison_order: String = ""
 var _garrison_order_timer: float = 0.0
@@ -173,7 +155,6 @@ var _vball_players: Array[IslandNPC] = []
 var _vball_shout_cd: float = 5.0
 var _vball_target_slot: int = 3
 var _vball_jump_triggered: bool = false
-var _pair_rng_offset: int = 0
 var _parade_slot_counter: int = 0
 var _cultural_lib_slot_counter: int = 0
 var _assigned_post_counts: Dictionary = {}
@@ -192,6 +173,7 @@ var _atc_ref: Node = null
 # V6.7.0 World-Reactive NPC Brain Director & Interior Sleep/Wake Sync
 var _brain_director: NPCBrainDirector = null
 var _pending_brain_ctx: Dictionary = {}
+var _social_memory_ref: Node = null
 var _last_hide_for_interior: bool = false
 
 # V8.0.0 Cached Commander Family NPC refs (fam_wife, fam_son, fam_daughter) for zero-scan Tablet Tab 3 API
@@ -199,9 +181,6 @@ var _family_npcs: Array[IslandNPC] = []
 # OPT-4 Zero-allocation caches & reusable scratch buffers (cleared in _exit_tree)
 var _student_npcs: Array[IslandNPC] = []
 var _crew_npcs: Array[IslandNPC] = []
-var _pair_candidates_buf: Array[IslandNPC] = []
-var _pair_a_buf: Array[IslandNPC] = []
-var _pair_b_buf: Array[IslandNPC] = []
 
 # V12.0.0 Vehicle-Sync & HQMeetingManager Integration State (cleared in _exit_tree -> 0 leaks)
 var _vehicle_refs: Dictionary = {}
@@ -233,9 +212,6 @@ func _exit_tree() -> void:
 	_family_npcs.clear()
 	_student_npcs.clear()
 	_crew_npcs.clear()
-	_pair_candidates_buf.clear()
-	_pair_a_buf.clear()
-	_pair_b_buf.clear()
 	_assigned_post_counts.clear()
 	_vehicle_refs.clear()
 	_vehicle_deploy_elapsed.clear()
@@ -245,6 +221,7 @@ func _exit_tree() -> void:
 	_c295_transport_ref = null
 	_atc_ref = null
 	_brain_director = null
+	_social_memory_ref = null
 	_pending_brain_ctx.clear()
 	IslandNPC.clear_shared_shapes()
 
@@ -283,6 +260,15 @@ func _initialize_population() -> void:
 	_spawn_all_56_npcs()
 	if IslandCommandManager != null and IslandCommandManager.has_method("register_military_roster"):
 		IslandCommandManager.call("register_military_roster", npcs)
+	var sm_init: Node = _social_memory_ref
+	if sm_init == null or not is_instance_valid(sm_init):
+		var sm_ctx_v: Variant = _pending_brain_ctx.get("social_memory", _pending_brain_ctx.get("npc_social_memory", null))
+		if sm_ctx_v is Node and is_instance_valid(sm_ctx_v as Node):
+			sm_init = sm_ctx_v as Node
+	if sm_init == null or not is_instance_valid(sm_init):
+		sm_init = tree.get_first_node_in_group("npc_social_memory")
+	if sm_init != null and is_instance_valid(sm_init):
+		sync_social_memory_profiles(sm_init)
 	_brain_director = NPCBrainDirector.new()
 	_brain_director.name = "NPCBrainDirector"
 	add_child(_brain_director)
@@ -307,8 +293,37 @@ func _initialize_population() -> void:
 	apply_schedule_for_hour(GameState.time_of_day, true)
 
 
+## V13.0.0 Public Contract (MainWorld -> LivingIslandAI): register all 144 NPCs into NPCSocialMemory
+func sync_social_memory_profiles(social_mem: Node) -> void:
+	if social_mem == null or not is_instance_valid(social_mem):
+		return
+	_social_memory_ref = social_mem
+	if not social_mem.has_method("register_npc_profile"):
+		return
+	if npcs.is_empty():
+		return
+	for i in range(npcs.size()):
+		var npc: IslandNPC = npcs[i]
+		if npc == null or not is_instance_valid(npc):
+			continue
+		social_mem.call(
+			"register_npc_profile",
+			npc.npc_id,
+			npc.faction_group,
+			npc.home_building,
+			npc.assigned_vehicle_id,
+			npc.is_military,
+			npc.is_child,
+			npc.body_type
+		)
+
+
 func bind_brain_world_refs(ctx: Dictionary) -> void:
-	_pending_brain_ctx = ctx
+	for raw_k: Variant in ctx.keys():
+		_pending_brain_ctx[raw_k] = ctx[raw_k]
+	var sm_v: Variant = ctx.get("social_memory", ctx.get("npc_social_memory", null))
+	if sm_v is Node and is_instance_valid(sm_v as Node):
+		sync_social_memory_profiles(sm_v as Node)
 	if _brain_director != null and is_instance_valid(_brain_director):
 		_brain_director.bind_world_refs(ctx)
 
@@ -624,7 +639,6 @@ func reset_for_session() -> void:
 	_last_sched_int_key = -1
 	_last_sched_order = ""
 	_schedule_check_accum = 0.0
-	_pair_chat_timer = 4.0
 	_gate_guard_scan_accum = 0.0
 	for i in range(_gate_guard_cd.size()):
 		_gate_guard_cd[i] = 0.0
@@ -844,12 +858,7 @@ func _process(delta: float) -> void:
 
 	# Crisp proximity salute & greeting from Airfield Gate Guards when Thủ Trưởng approaches Gate!
 	_update_airfield_gate_guards(delta)
-
-	# Trigger periodic spontaneous paired conversations among nearby idle NPCs
-	_pair_chat_timer -= delta
-	if _pair_chat_timer <= 0.0:
-		_pair_chat_timer = 7.5
-		_trigger_random_paired_conversation()
+	# V13.0.0: Legacy _trigger_random_paired_conversation() removed; outdoor NPC-to-NPC dialogue runs exclusively via NPCBrainDirector 3-voice clusters.
 
 
 func _update_airfield_gate_guards(delta: float) -> void:
@@ -1008,6 +1017,7 @@ func _compute_schedule_int_key(hr: float) -> int:
 	var meeting_bit := 1 if _is_hq_meeting_active_or_reminding() else 0
 	var deleg_bit := 1 if _is_delegation_active() else 0
 	var sub_dep_bit := 1 if is_vehicle_deployed_or_scrambling("ssn189") else 0
+	var weekend_bit := 1 if (GameState != null and GameState.is_weekend()) else 0
 	return (
 		phase_idx
 		| (radar_shift << 4)
@@ -1024,6 +1034,7 @@ func _compute_schedule_int_key(hr: float) -> int:
 		| (meeting_bit << 22)
 		| (deleg_bit << 23)
 		| (sub_dep_bit << 24)
+		| (weekend_bit << 25)
 	)
 
 
@@ -1040,7 +1051,8 @@ func _compute_schedule_key(hr: float) -> String:
 	var vg_tag := "VG1" if (hr >= 15.5 and hr < 16.5) else "VG0"
 	var tc_tag := "TC1" if (hr >= 5.5 and hr < 6.75) else "TC0"
 	var mh_tag := "MH1" if (hr >= 11.5 and hr < 14.0) else "MH0"
-	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_%s_%s_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, evac_tag, vg_tag, tc_tag, mh_tag, _garrison_order]
+	var wk_tag := "WK1" if (GameState != null and GameState.is_weekend()) else "WK0"
+	return "%s_R%d_G%d_MV%d_MS%d_F%d_%s_%s_%s_%s_%s_%s_%s_O:%s" % [phase, radar_shift, guard_shift, mkt_v, mkt_s, fam_k, alert_tag, c295_tag, evac_tag, vg_tag, tc_tag, mh_tag, wk_tag, _garrison_order]
 
 
 func _get_time_phase_idx(hr: float) -> int:
@@ -1194,7 +1206,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 					"hq_c4isr":
 						return _indoor("hq_command", "office_c4isr_1", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
 					"hq_duty_off":
-						return _indoor("hq_command", "briefing_1", "inspect_sandtable", "patrol_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+						return _indoor("hq_command", "briefing_1", "brief_tactical_map", "inspect_sandtable", "none", "none", Vector3(0.0, 2.52, -204.5))
 					"hq_comms":
 						return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
 					"hq_aide":
@@ -1305,7 +1317,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 				if id == "lib_guitar":
 					return _indoor("library_hall", "stage_guitar", "play_guitar", "play_guitar", "guitar", "guitar", lib_door_o)
 				elif id == "vis_2":
-					return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", lib_door_o)
+					return _indoor("library_hall", "stage_singer", "sing", "talk_pair", "none", "none", lib_door_o)
 				elif grp == "military" or grp == "visitor" or id == "mar_1" or id == "mar_2":
 					var lib_slot_k := _cultural_lib_slot_counter
 					_cultural_lib_slot_counter += 1
@@ -1368,89 +1380,6 @@ func _update_volleyball(delta: float) -> void:
 			var speaker := _vball_players[int(Time.get_ticks_msec() / 1000) % _vball_players.size()]
 			var shout := VBALL_SHOUTS[int(Time.get_ticks_msec() / 733) % VBALL_SHOUTS.size()]
 			speaker.show_speech_bubble(shout, 3.8)
-
-
-func _trigger_random_paired_conversation() -> void:
-	if GameState != null and (GameState.cinematic_playing or GameState.title_screen_open):
-		return
-	if npcs.size() < 2 or _player_ref == null or not is_instance_valid(_player_ref):
-		return
-	var ppos := _player_ref.global_position
-	_pair_candidates_buf.clear()
-	for npc in npcs:
-		if not npc.is_talkable_in_current_context():
-			continue
-		if npc.get_reflex_priority() > 0:
-			continue
-		if npc.goal_mode == "outdoor_loop" or npc.goal_mode == "volleyball":
-			continue
-		if (
-			npc.goal_activity == "sleep_lie"
-			or npc.goal_activity == "pushup"
-			or npc.goal_activity == "salute"
-			or npc.goal_activity == "salute_relax"
-			or npc.goal_activity == "pull_up"
-			or npc.goal_activity == "pull_up_high"
-			or npc.goal_activity == "parallel_dips"
-			or npc.goal_activity == "elder_taichi"
-			or npc.goal_activity == "incense_bow"
-			or npc.goal_activity == "rifle_guard_shift"
-			or npc.goal_activity == "binocular_sweep"
-			or npc.goal_activity == "pull_mooring_line"
-			or npc.goal_activity == "crouch_sort_produce"
-			or npc.goal_activity == "mend_fishing_net"
-			or npc.goal_activity == "squad_morning_jog"
-			or npc.goal_activity == "monument_selfie"
-			or npc.goal_activity == "wife_tie_apron"
-			or npc.goal_activity == "laundry_hang"
-			or npc.goal_activity == "hold_child_hand"
-			or npc._current_anim == "wind_hold_hat"
-			or npc._current_anim == "rain_dash_cover"
-		):
-			continue
-		if npc.global_position.distance_squared_to(ppos) <= 28.0 * 28.0:
-			_pair_candidates_buf.append(npc)
-
-	var cand_cnt := _pair_candidates_buf.size()
-	if cand_cnt < 2:
-		return
-
-	# Collect ALL valid nearby pairs using reusable flat buffers (OPT-4: zero per-call Array allocations!)
-	_pair_a_buf.clear()
-	_pair_b_buf.clear()
-	for i in range(cand_cnt):
-		var a := _pair_candidates_buf[i]
-		for j in range(i + 1, cand_cnt):
-			var b := _pair_candidates_buf[j]
-			var d2 := a.global_position.distance_squared_to(b.global_position)
-			if d2 >= 0.8 * 0.8 and d2 <= 5.5 * 5.5:
-				_pair_a_buf.append(a)
-				_pair_b_buf.append(b)
-
-	var pair_cnt := _pair_a_buf.size()
-	if pair_cnt == 0:
-		return
-
-	_pair_rng_offset = (_pair_rng_offset + 1 + (int(Time.get_ticks_msec() / 500) % 3)) % pair_cnt
-	var speaker: IslandNPC = _pair_a_buf[_pair_rng_offset]
-	var listener: IslandNPC = _pair_b_buf[_pair_rng_offset]
-	if (_pair_rng_offset % 2) == 1:
-		var tmp := speaker
-		speaker = listener
-		listener = tmp
-	var line := _pick_pair_line(speaker)
-	var sp_eye := 1.10 if speaker.body_type == "child" else (1.38 if (speaker.body_type == "teen_male" or speaker.body_type == "teen_female") else 1.58)
-	var ls_eye := 1.10 if listener.body_type == "child" else (1.38 if (listener.body_type == "teen_male" or listener.body_type == "teen_female") else 1.58)
-	speaker.start_pair_conversation(listener.global_position, line, 5.4, ls_eye)
-	listener.start_pair_conversation(speaker.global_position, "", 5.4, sp_eye)
-
-
-func _pick_pair_line(npc: IslandNPC) -> String:
-	if GameState.weather != "calm":
-		return PAIR_LINES_WEATHER[int(Time.get_ticks_msec() / 500) % PAIR_LINES_WEATHER.size()]
-	if not npc.dialogue_pool.is_empty():
-		return npc.dialogue_pool[int(Time.get_ticks_msec() / 900) % npc.dialogue_pool.size()]
-	return PAIR_LINES_CALM[int(Time.get_ticks_msec() / 700) % PAIR_LINES_CALM.size()]
 
 
 ## Used by main_world.gd to scan talkable NPCs for [E] prompt both outdoors & indoors!
@@ -1761,6 +1690,7 @@ func _resolve_goal_for_npc(
 	var allow_normal_lib_eve := not (_garrison_order == "cultural_sports" and (eff_hr < 6.0 or eff_hr >= 19.5))
 	var is_vball_hours := (eff_hr >= 16.5 and eff_hr < 19.5) and allow_normal_vball
 	var is_evening_hub := (eff_hr >= 16.5 and eff_hr < 21.0)
+	var is_weekend: bool = (GameState != null and GameState.is_weekend())
 	var lib_door := _get_door_return_pos("library_hall")
 	var sch_door := _get_door_return_pos("school")
 	var cli_door := _get_door_return_pos("medical_clinic")
@@ -1811,7 +1741,7 @@ func _resolve_goal_for_npc(
 		elif eff_hr >= 21.0 and eff_hr < 21.75:
 			if is_h11:
 				return _indoor(v_home, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", v_door)
-			return _indoor(v_home, "eat_dinner", "eat_meal", "sit_talk", "none", "tea_cup", v_door)
+			return _indoor(v_home, "eat_dinner", "drink_tea", "sit_talk", "tea_cup", "tea_cup", v_door)
 		elif eff_hr >= 5.25 and eff_hr < 6.0:
 			if is_h11:
 				return _indoor(v_home, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", v_door)
@@ -1821,7 +1751,7 @@ func _resolve_goal_for_npc(
 		return _indoor(v_home, "eat_dinner_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", v_door)
 
 	# 0d2. 24H LIVING HOSPITAL PATIENTS (Always 1-2 inpatients in ward_bed_1..2 & 1-2 outpatients in wait_chair_1..2 / exam_patient!)
-	var hosp_goal := _resolve_hospital_patient_goal(id, phase, cli_door)
+	var hosp_goal := _resolve_hospital_patient_goal(id, phase, cli_door, eff_hr)
 	if not hosp_goal.is_empty():
 		return hosp_goal
 
@@ -1901,6 +1831,8 @@ func _resolve_goal_for_npc(
 			_:
 				if s_num == 6:
 					return _indoor("guest_house", "lounge_2", "drink_tea", "sit_talk", "tea_cup", "clipboard", gh_door_sub)
+				if is_weekend and (phase == "hq561_morning" or phase == "fleet_return"):
+					return _outdoor(Vector3(-28.0 + float(s_num) * 4.5, 2.52, -111.5), PI, "fish_cast_reel", "talk_pair", "fishing_rod", 0.6)
 				return _outdoor(Vector3(-12.0 + float(s_num) * 4.8, 2.52, -132.0), 0.0, "talk_pair", "idle", "none", 3.5)
 
 	# 0b. AIRFIELD MAIN GATE SECURITY GUARDS — 24/7 Armed Guards at (16.8 & 31.2, 2.52, -252.6) facing South!
@@ -2119,7 +2051,7 @@ func _resolve_goal_for_npc(
 					"noon_lunch":
 						return _indoor("guest_house", "dining_2", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_hq)
 					"cultural_night":
-						return _indoor("hq_command", "chief_of_staff_stand", "arms_crossed_brief", "read_tactical_map", "clipboard", "clipboard", hq_door)
+						return _indoor("hq_command", "chief_of_staff_stand", "brief_tactical_map", "arms_crossed_brief", "none", "none", hq_door)
 					"night_watch":
 						return _indoor("guest_house", "officer_bed_2", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
 					_:
@@ -2205,7 +2137,7 @@ func _resolve_goal_for_npc(
 			"hq_duty_off":
 				if phase == "noon_lunch":
 					return _indoor("hq_command", "briefing_south_l", "eat_meal", "sit_talk", "none", "tea_cup", hq_door)
-				return _indoor("hq_command", "briefing_1", "read_tactical_map", "inspect_sandtable", "clipboard", "clipboard", hq_door)
+				return _indoor("hq_command", "briefing_1", "brief_tactical_map", "inspect_sandtable", "none", "none", hq_door)
 			"hq_comms":
 				return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", hq_door)
 			"hq_aide":
@@ -2288,6 +2220,9 @@ func _resolve_goal_for_npc(
 			"sports_sunset":
 				if h179_idx == 4 or h179_idx == 5:
 					return _outdoor(VBALL_SOUTH_EAST_SPOTS[(h179_idx) % VBALL_SOUTH_EAST_SPOTS.size()], 0.0, "wave", "cheer_clap", "none", 1.4)
+				if is_weekend and (h179_idx == 2 or h179_idx == 3):
+					var wk_h179_x := -226.4 if h179_idx == 2 else -224.0
+					return _outdoor(Vector3(wk_h179_x, 2.52, -190.2), 0.35, "canteen_laugh_pat", "talk_pair", "tea_cup", 1.2)
 				return _outdoor(Vector3(-4.0 + float(h179_idx) * 4.0, 2.52, -134.0), 0.0, "talk_pair", "idle", "none", 3.0)
 			"cultural_night":
 				if id == "hq179_cpt":
@@ -2358,6 +2293,9 @@ func _resolve_goal_for_npc(
 			"sports_sunset":
 				if cg_role == 3 or cg_role == 4:
 					return _outdoor(VBALL_NORTH_SPOTS[(cg_role + (2 if is_8005 else 0)) % VBALL_NORTH_SPOTS.size()], PI, "wave", "cheer_clap", "none", 1.4)
+				if is_weekend and cg_role == 2:
+					var wk_cg_x := -219.2 if is_8005 else -221.6
+					return _outdoor(Vector3(wk_cg_x, 2.52, -190.2), 0.35, "canteen_laugh_pat", "talk_pair", "tea_cup", 1.2)
 				return _outdoor(Vector3(-22.0 + float(cg_role) * 4.2 + (14.0 if is_8005 else 0.0), 2.52, -135.5), 0.0, "talk_pair", "idle", "none", 3.0)
 			"cultural_night":
 				if cg_role == 0:
@@ -2591,7 +2529,7 @@ func _resolve_goal_for_npc(
 				return _indoor("guest_house", "lounge_3", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 		if eff_hr >= 18.5 and eff_hr < 21.0:
 			if v_idx == 1 and allow_normal_lib_eve:
-				return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", lib_door)
+				return _indoor("library_hall", "stage_singer", "sing", "talk_pair", "none", "none", lib_door)
 			elif v_idx == 0 and allow_normal_lib_eve:
 				return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "clipboard", "none", lib_door)
 			elif v_idx == 2:
@@ -2658,7 +2596,7 @@ func _resolve_goal_for_npc(
 				return _outdoor(Vector3(8.4, 2.52, -134.0), 2.05, "monument_selfie", "photo_pose", "smartphone", 1.2)
 			"cultural_night":
 				if v_idx == 1 and allow_normal_lib_eve:
-					return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", lib_door)
+					return _indoor("library_hall", "stage_singer", "sing", "talk_pair", "none", "none", lib_door)
 				elif v_idx == 0 and allow_normal_lib_eve:
 					return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "clipboard", "none", lib_door)
 				elif v_idx == 2:
@@ -2796,10 +2734,18 @@ func _resolve_goal_for_npc(
 			match phase:
 				"dawn_jog": return _outdoor(Vector3(-142.0, 2.52, -226.4), 0.0, "idle", "patrol_talk", "book", 2.2)
 				"flag_ceremony": return _plaza_ceremony(-16.0, -136.0)
-				"morning_work", "hq561_morning":
+				"morning_work":
+					if is_weekend:
+						return _outdoor(Vector3(-83.0, 2.48, -173.4), -PI * 0.5, "market_bargain", "talk_pair", "none", 1.2)
+					return _indoor("school", "teacher", "chalk_teach", "talk_pair", "chalk", "open_book", sch_door)
+				"hq561_morning":
+					if is_weekend:
+						return _outdoor(Vector3(99.5, 2.48, -186.0), 0.0, "patrol_talk", "talk_pair", "open_book", 1.8)
 					return _indoor("school", "teacher", "chalk_teach", "talk_pair", "chalk", "open_book", sch_door)
 				"noon_lunch": return _indoor("civilian_house_2", "watch_tv", "sit_talk", "drink_tea", "tea_cup", "none", t1_door)
 				"afternoon_drill", "fleet_return":
+					if is_weekend:
+						return _outdoor(Vector3(-42.0, 2.52, -112.5), PI, "talk_pair", "idle", "open_book", 2.0)
 					return _indoor("school", "teacher", "chalk_teach", "patrol_talk", "chalk", "open_book", sch_door)
 				"sports_sunset":
 					return _outdoor(Vector3(-140.0, 2.52, -222.0), 0.0, "talk_pair", "wave", "book", 2.5)
@@ -2822,10 +2768,18 @@ func _resolve_goal_for_npc(
 			match phase:
 				"dawn_jog": return _outdoor(Vector3(-145.5, 2.52, -226.4), 0.0, "idle", "patrol_talk", "book", 2.0)
 				"flag_ceremony": return _plaza_ceremony(-13.8, -136.0)
-				"morning_work", "hq561_morning":
+				"morning_work":
+					if is_weekend:
+						return _canteen_seat(6)
+					return _indoor("school", "ms_teacher", "chalk_teach", "talk_pair", "chalk", "open_book", sch_door)
+				"hq561_morning":
+					if is_weekend:
+						return _outdoor(Vector3(102.5, 2.48, -186.0), 0.0, "talk_pair", "wave", "tea_cup", 1.8)
 					return _indoor("school", "ms_teacher", "chalk_teach", "talk_pair", "chalk", "open_book", sch_door)
 				"noon_lunch": return _indoor("civilian_house_7", "eat_dinner", "eat_meal", "sit_talk", "none", "none", t2_door)
 				"afternoon_drill", "fleet_return":
+					if is_weekend:
+						return _outdoor(Vector3(-38.0, 2.52, -112.5), PI, "talk_pair", "wave", "book", 2.0)
 					return _indoor("school", "ms_teacher", "chalk_teach", "patrol_talk", "chalk", "open_book", sch_door)
 				"sports_sunset":
 					return _outdoor(Vector3(-145.0, 2.52, -222.0), 0.0, "talk_pair", "wave", "book", 2.5)
@@ -2871,14 +2825,29 @@ func _resolve_goal_for_npc(
 				"flag_ceremony":
 					return _plaza_ceremony(-20.5 + float(ms_num - 1) * 1.6, -133.5)
 				"morning_work", "hq561_morning":
+					if is_weekend:
+						var wk_ms_slots: Array[int] = [0, 2, 3, 5]
+						var wk_ms_pos: Vector3 = VBALL_SLOTS[wk_ms_slots[ms_num - 1]]
+						var wk_ms_yaw := -PI * 0.5 if ms_num <= 2 else PI * 0.5
+						var wk_ms_act := "kid_play_bounce" if (ms_num % 2 == 1) else "wave"
+						var wk_ms_prop := "volleyball" if (ms_num % 2 == 1) else "none"
+						return _outdoor(wk_ms_pos, wk_ms_yaw, wk_ms_act, "talk_pair", wk_ms_prop, 1.4, "run")
 					return _indoor("school", "ms_desk_%d" % (ms_num + 1), "study_write", "read_book_2hand", "pen", "open_book", sch_door)
 				"noon_lunch":
 					return _indoor(ms_house, "eat_dinner_2", "eat_meal", "sit_chair", "none", "none", ms_door)
 				"afternoon_drill":
+					if is_weekend:
+						var wk_aft_act := "kid_play_bounce" if (ms_num % 2 == 1) else "talk_pair"
+						var wk_aft_prop := "volleyball" if (ms_num % 2 == 1) else "none"
+						return _outdoor(VBALL_SOUTH_EAST_SPOTS[ms_num - 1], 0.0, wk_aft_act, "wave", wk_aft_prop, 1.4, "run")
 					if ms_num == 2 or ms_num == 4:
 						return _indoor(ms_house, "study", "study_write", "read_book_2hand", "pen", "open_book", ms_door)
 					return _outdoor(Vector3(-151.0 + float(ms_num) * 2.2, 2.52, -226.8), 0.0, "kid_play_bounce" if ms_num == 1 else "talk_pair", "talk_pair", "volleyball" if ms_num == 1 else "book", 1.6, "run")
 				"fleet_return":
+					if is_weekend:
+						var wk_fl_act := "kid_play_bounce" if (ms_num % 2 == 1) else "talk_pair"
+						var wk_fl_prop := "volleyball" if (ms_num % 2 == 1) else "none"
+						return _outdoor(VBALL_SOUTH_EAST_SPOTS[ms_num - 1], 0.0, wk_fl_act, "wave", wk_fl_prop, 1.4, "run")
 					if ms_num == 1 or ms_num == 3:
 						return _outdoor(Vector3(-164.0 + float(ms_num) * 3.5, 2.52, -206.0), 0.0, "kid_play_bounce", "talk_pair", "volleyball", 3.5, "run")
 					return _indoor(ms_house, "study", "study_write", "read_book_2hand", "pen", "open_book", ms_door)
@@ -2904,16 +2873,29 @@ func _resolve_goal_for_npc(
 				"flag_ceremony":
 					return _plaza_ceremony(-18.5 + float(s_num - 1) * 1.4, -131.0)
 				"morning_work", "hq561_morning":
+					if is_weekend:
+						var wk_stu_x: float = (-26.0 + float(s_num - 1) * 4.0) if s_num <= 3 else (18.0 + float(s_num - 4) * 4.0)
+						var wk_stu_act := "kid_play_bounce" if (s_num == 1 or s_num == 4) else ("talk_pair" if (s_num == 2 or s_num == 5) else "wave")
+						var wk_stu_prop := "volleyball" if (s_num == 1 or s_num == 4) else "none"
+						return _outdoor(Vector3(wk_stu_x, 2.52, -120.5), 0.0, wk_stu_act, "wave", wk_stu_prop, 1.6, "run")
 					return _indoor("school", "pri_desk_%d" % s_num, "study_write", "read_book_2hand", "pen", "open_book", sch_door)
 				"noon_lunch":
 					return _indoor(house_id, "eat_dinner_2", "eat_meal", "sit_chair", "none", "none", house_door)
 				"afternoon_drill":
+					if is_weekend:
+						if s_num <= 3:
+							return _outdoor(VBALL_NORTH_SPOTS[s_num - 1], PI, "kid_play_bounce" if s_num == 1 else "wave", "talk_pair", "volleyball" if s_num == 1 else "none", 1.2, "run")
+						return _outdoor(Vector3(-158.0 + float(s_num - 4) * 3.5, 2.48, -206.0), 0.0, "kid_play_bounce" if s_num == 4 else "talk_pair", "wave", "volleyball" if s_num == 4 else "none", 1.6, "run")
 					if s_num == 2 or s_num == 4 or s_num == 6:
 						return _indoor(house_id, "study", "study_write", "read_book_2hand", "pen", "open_book", house_door)
 					var yard_x := -145.6 if s_num == 1 else (-141.4 if s_num == 3 else -136.8)
 					var yard_z := -226.4 if s_num == 1 else (-226.4 if s_num == 3 else -226.6)
 					return _outdoor(Vector3(yard_x, 2.52, yard_z), 0.0, "kid_play_bounce" if s_num == 1 else "talk_pair", "talk_pair", "volleyball" if s_num == 1 else "book", 1.15, "run")
 				"fleet_return":
+					if is_weekend:
+						if s_num <= 3:
+							return _outdoor(VBALL_NORTH_SPOTS[s_num - 1], PI, "kid_play_bounce" if s_num == 1 else "wave", "talk_pair", "volleyball" if s_num == 1 else "none", 1.2, "run")
+						return _outdoor(Vector3(-158.0 + float(s_num - 4) * 3.5, 2.48, -206.0), 0.0, "kid_play_bounce" if s_num == 4 else "talk_pair", "wave", "volleyball" if s_num == 4 else "none", 1.6, "run")
 					if s_num == 3 or s_num == 6:
 						return _indoor(house_id, "study", "study_write", "read_book_2hand", "pen", "open_book", house_door)
 					if s_num == 2:
@@ -2928,7 +2910,8 @@ func _resolve_goal_for_npc(
 
 	if grp == "cultural":
 		if id == "lib_guitar":
-			if eff_hr >= 16.5 and eff_hr < 18.5:
+			var guitar_start_hr := 15.5 if is_weekend else 16.5
+			if eff_hr >= guitar_start_hr and eff_hr < 18.5:
 				return _outdoor(Vector3(-224.0, 2.52, -194.0), 0.45, "play_guitar", "wave", "guitar", 1.2)
 			if eff_hr >= 18.5 and eff_hr < 21.5:
 				return _indoor("library_hall", "stage_guitar", "play_guitar", "play_guitar", "guitar", "guitar", lib_door)
@@ -2940,14 +2923,16 @@ func _resolve_goal_for_npc(
 					return _indoor("library_hall", "reading_table", "read_book_2hand", "sit_talk", "open_book", "open_book", lib_door)
 		else: # cafe_owner — staffs OUTDOOR Open-Air Military-Civilian Canteen (-218.5,-198.0) from 06:00 to 21:00 (0 indoor town_cafe!)
 			if eff_hr >= 16.5 and eff_hr < 21.0:
-				return _outdoor(CANTEEN_BAR_POS, 0.72, "carry_meal_tray", "canteen_laugh_pat", "none", 0.85)
+				return _outdoor(CANTEEN_BAR_POS, 0.72, "carry_meal_tray", "barista", "tea_cup", 0.85)
 			if eff_hr >= 11.5 and eff_hr < 14.0:
-				return _outdoor(CANTEEN_BAR_POS, 0.72, "hand_fan_heat", "carry_meal_tray", "none", 0.85)
+				return _outdoor(CANTEEN_BAR_POS, 0.72, "hand_fan_heat", "barista", "tea_cup", 0.85)
 			if eff_hr >= 6.0 and eff_hr < 21.0:
-				return _outdoor(CANTEEN_BAR_POS, 0.72, "cook_stir_2hand", "carry_meal_tray", "tea_cup", 0.85)
+				return _outdoor(CANTEEN_BAR_POS, 0.72, "barista", "cook_stir_2hand", "tea_cup", 0.85)
 			var c_door := _get_door_return_pos("civilian_house_4")
-			if (eff_hr >= 21.0 and eff_hr < 21.5) or (eff_hr >= 5.25 and eff_hr < 6.0):
+			if eff_hr >= 5.25 and eff_hr < 6.0:
 				return _indoor("civilian_house_4", "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", c_door)
+			if eff_hr >= 21.0 and eff_hr < 21.5:
+				return _indoor("civilian_house_4", "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", c_door)
 			return _indoor("civilian_house_4", "bookcase_browse", "patrol_talk", "idle", "open_book", "book", c_door)
 
 	# 8. 6 TOWN FAMILY HOMEMAKERS / ELDERS (`fam_1..6` -> lively homes daytime + Dawn Tai Chi + Vibrant Evening Hub 16:30-21:00!)
@@ -3041,6 +3026,8 @@ func _resolve_goal_for_npc(
 			"fleet_return":
 				if f_num == 2:
 					return _outdoor(Vector3(-144.8, 2.48, -206.0), 0.0, "hold_child_hand", "talk_pair", "none", 2.2)
+				elif is_weekend and f_num == 1:
+					return _canteen_seat(5)
 				elif f_num == 1 or f_num == 4 or f_num == 6:
 					return _indoor(f_house, "cook", "cook_stir_2hand", "idle", "cooking_pan", "tea_cup", f_door)
 				elif f_num == 3:
@@ -3147,9 +3134,13 @@ func _resolve_goal_for_npc(
 			elif c_num == 2:
 				return _indoor(my_house, "cook", "cook_stir_2hand", "talk_pair", "cooking_pan", "tea_cup", my_door)
 			elif c_num == 3:
+				if is_weekend:
+					return _outdoor(Vector3(24.0, 2.52, -111.5), PI, "fish_cast_reel", "talk_pair", "fishing_rod", 0.6)
 				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
 			elif c_num == 5:
 				return _outdoor(Vector3(-156.0, 2.48, -182.0), -0.4, "repair_weld", "idle", "wrench", 4.0)
+			if is_weekend:
+				return _canteen_seat(7)
 			# civ_6 greets mainland passengers at Terminal Forecourt!
 			return _outdoor(Vector3(-58.8, 2.85, -33.6), 0.2, "wave", "talk_pair", "none", 2.0)
 		"noon_lunch":
@@ -3174,6 +3165,12 @@ func _resolve_goal_for_npc(
 		"fleet_return":
 			if c_num == 2:
 				return _canteen_seat(1)
+			elif is_weekend and c_num == 1:
+				return _canteen_seat(2)
+			elif is_weekend and c_num == 5:
+				return _canteen_seat(3)
+			elif is_weekend and c_num == 3:
+				return _outdoor(Vector3(24.0, 2.52, -111.5), PI, "fish_cast_reel", "talk_pair", "fishing_rod", 0.6)
 			elif c_num == 4:
 				return _indoor(my_house, "watch_tv", "sit_chair", "sit_talk", "tea_cup", "none", my_door)
 			elif c_num == 6:
@@ -3310,6 +3307,7 @@ func _resolve_commander_family_goal(
 	cli_door: Vector3
 ) -> Dictionary:
 	var home_door := _get_door_return_pos("commander_home")
+	var is_weekend: bool = (GameState != null and GameState.is_weekend())
 	if id == "fam_wife":
 		if hr >= 5.5 and hr < 6.25:
 			return _indoor("commander_home", "cook", "wife_tie_apron", "cook_stir_2hand", "none", "cooking_pan", home_door)
@@ -3319,6 +3317,11 @@ func _resolve_commander_family_goal(
 			return _indoor("commander_home", "sofa_wife", "drink_tea", "sit_idle_relaxed", "tea_cup", "none", home_door)
 		if hr >= 7.0 and hr < 8.0:
 			return _outdoor(Vector3(-83.0, 2.48, -179.0), -PI * 0.5, "market_bargain", "hand_over_bag", "none", 1.4)
+		if is_weekend:
+			if hr >= 8.0 and hr < 9.0:
+				return _outdoor(Vector3(107.6, 2.48, -121.4), -0.65, "wife_greet_warm", "talk_pair", "none", 2.0)
+			if hr >= 9.0 and hr < 11.25:
+				return _outdoor(Vector3(86.0, 2.48, -181.2), 0.0, "hold_child_hand", "wife_greet_warm", "none", 1.6)
 		if hr >= 8.0 and hr < 9.0:
 			return _canteen_seat(0)
 		if hr >= 9.0 and hr < 10.25:
@@ -3360,10 +3363,18 @@ func _resolve_commander_family_goal(
 		if hr >= 6.8333 and hr < 7.0:
 			return _plaza_ceremony(-20.0, -133.2)
 		if hr >= 7.0 and hr < 11.5:
+			if is_weekend:
+				if hr < 8.0:
+					return _outdoor(Vector3(-83.0, 2.48, -176.4), -PI * 0.5, "talk_pair", "wave", "none", 1.2)
+				if hr < 9.0:
+					return _outdoor(Vector3(110.2, 2.48, -118.2), -0.4, "kid_play_bounce", "wave", "volleyball", 2.0, "run")
+				return _outdoor(Vector3(84.2, 2.48, -182.8), 0.0, "kid_play_bounce", "talk_pair", "volleyball", 1.6, "run")
 			return _indoor("school", "ms_desk_1", "study_write", "read_book_2hand", "pen", "open_book", sch_door)
 		if hr >= 11.5 and hr < 13.25:
 			return _indoor("commander_home", "dining_son", "eat_meal", "sit_talk", "none", "none", home_door)
 		if hr >= 13.25 and hr < 14.5:
+			if is_weekend:
+				return _outdoor(Vector3(110.2, 2.48, -118.2), -0.4, "kid_play_bounce", "wave", "volleyball", 2.2, "run")
 			return _indoor("commander_home", "study_son", "study_write", "read_book_2hand", "pen", "open_book", home_door)
 		if hr >= 14.5 and hr < 15.3333:
 			# Afternoon residence yard play near outdoor dog Vang!
@@ -3394,10 +3405,18 @@ func _resolve_commander_family_goal(
 	if hr >= 6.8333 and hr < 7.0:
 		return _plaza_ceremony(-21.6, -131.0)
 	if hr >= 7.0 and hr < 11.5:
+		if is_weekend:
+			if hr < 8.0:
+				return _outdoor(Vector3(-83.0, 2.48, -181.6), -PI * 0.5, "wave", "talk_pair", "none", 1.2)
+			if hr < 9.0:
+				return _outdoor(Vector3(108.4, 2.48, -119.2), -0.55, "wave", "talk_pair", "none", 1.8, "run")
+			return _outdoor(Vector3(87.8, 2.48, -182.6), 0.0, "hold_child_hand", "wave", "none", 1.6, "walk")
 		return _indoor("school", "pri_desk_7", "study_write", "read_book_2hand", "pen", "open_book", sch_door)
 	if hr >= 11.5 and hr < 13.25:
 		return _indoor("commander_home", "dining_daughter", "eat_meal", "sit_talk", "none", "none", home_door)
 	if hr >= 13.25 and hr < 14.5:
+		if is_weekend:
+			return _outdoor(Vector3(108.4, 2.48, -119.2), -0.55, "wave", "talk_pair", "none", 2.0, "run")
 		return _indoor("commander_home", "study_daughter", "study_write", "read_book_2hand", "pen", "open_book", home_door)
 	if hr >= 14.5 and hr < 15.3333:
 		# Afternoon residence yard stroll & play near outdoor dog Vang!
@@ -3419,92 +3438,94 @@ func _resolve_commander_family_goal(
 	return _indoor("commander_home", "sleep_daughter", "sleep_lie", "sleep_lie", "none", "none", home_door)
 
 
-func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3) -> Dictionary:
+func _resolve_hospital_patient_goal(id: String, phase: String, cli_door: Vector3, eff_hr: float = 8.0) -> Dictionary:
 	# 24h Living Hospital: ALWAYS 1-2 inpatients in ward_bed_1..2 & 1-2 outpatients in wait_chair_1..2 / exam_patient!
+	# Daytime (07:00..21:00) -> awake relaxed bed_rest; Nighttime (21:00..07:00) -> sleep_lie!
+	var bed_act := "bed_rest" if (eff_hr >= 7.0 and eff_hr < 21.0) else "sleep_lie"
 	match phase:
 		"dawn_jog", "flag_ceremony":
 			if id == "fish_7":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fish_8":
-				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", bed_act, bed_act, "none", "none", cli_door)
 			if id == "civ_5":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"morning_work":
 			if id == "fish_7":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_3":
-				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_2", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_5":
-				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_4":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "vis_3":
 				return _indoor("medical_clinic", "wait_chair_2", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"hq561_morning":
 			if id == "fish_7":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_3":
-				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_2", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_5":
-				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_4":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "fish_8":
 				return _indoor("medical_clinic", "wait_chair_2", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"noon_lunch":
 			if id == "fish_7":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_3":
-				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_2", bed_act, bed_act, "none", "none", cli_door)
 			if id == "vis_3":
-				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_5":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"afternoon_drill":
 			if id == "fish_6":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_3":
-				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_2", bed_act, bed_act, "none", "none", cli_door)
 			if id == "civ_3":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "vis_4":
 				return _indoor("medical_clinic", "wait_chair_2", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"fleet_return":
 			if id == "fish_6":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fish_7":
-				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_3":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "fam_5":
 				return _indoor("medical_clinic", "wait_chair_2", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"sports_sunset":
 			if id == "fish_6":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fish_8":
-				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_2", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_5":
-				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", bed_act, bed_act, "none", "none", cli_door)
 			if id == "civ_4":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 			if id == "fam_3":
 				return _indoor("medical_clinic", "wait_chair_2", "sit_chair", "sit_talk", "none", "none", cli_door)
 		"cultural_night":
 			if id == "fish_6":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fish_8":
-				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_2", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fish_7":
-				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_5":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 		_:
 			if id == "fish_6":
-				return _indoor("medical_clinic", "ward_bed_1", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_1", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fish_8":
-				return _indoor("medical_clinic", "ward_bed_2", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "ward_bed_2", bed_act, bed_act, "none", "none", cli_door)
 			if id == "fam_5":
-				return _indoor("medical_clinic", "exam_patient", "sleep_lie", "sleep_lie", "none", "none", cli_door)
+				return _indoor("medical_clinic", "exam_patient", bed_act, bed_act, "none", "none", cli_door)
 			if id == "vis_4":
 				return _indoor("medical_clinic", "wait_chair_1", "sit_chair", "sit_talk", "none", "none", cli_door)
 	return {}

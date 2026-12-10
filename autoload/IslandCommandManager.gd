@@ -15,6 +15,9 @@ signal logistics_mission_changed(state_dict: Dictionary)
 signal approvals_changed(pending_count: int, urgent_count: int)
 signal personnel_changed()
 signal personnel_updated()
+signal soldier_promoted(npc_id: String, new_rank_label: String, display_name: String)
+
+const _SOCIAL_DATA = preload("res://scenes/systems/npc_social_data.gd")
 
 const WAREHOUSE_LOAD_POS := Vector3(44.8, 2.52, -124.0)
 const LOGISTICS_ZONE_RADIUS: float = 12.0
@@ -4529,12 +4532,23 @@ func _handle_personnel_dossier_action(p_idx: int, clean_id: String, clean_action
 	if _promotion_history.size() > MAX_PROMOTION_HISTORY:
 		_promotion_history.resize(MAX_PROMOTION_HISTORY)
 
+	var promo_disp_name: String = str(rec["display_name"])
+	var promo_tree: SceneTree = get_tree() if is_inside_tree() else null
+	if promo_tree != null:
+		var social_mem_node: Node = promo_tree.get_first_node_in_group("npc_social_memory")
+		if social_mem_node != null and is_instance_valid(social_mem_node):
+			if social_mem_node.has_method("add_commander_rapport"):
+				social_mem_node.call("add_commander_rapport", npc_id, 15.0)
+			if social_mem_node.has_method("set_mood_energy"):
+				social_mem_node.call("set_mood_energy", npc_id, 0.98)
+
 	var promo_msg := "[QUYẾT ĐỊNH THĂNG QUÂN HÀM] Thủ Trưởng Quốc Thông ký thăng quân hàm %s -> %s cho đồng chí %s (%s)! (+2 Uy tín · +3 Quân Dân)" % [
 		old_lbl_full,
 		new_lbl_full,
 		str(rec["base_name"]),
 		str(rec["unit_label"]),
 	]
+	soldier_promoted.emit(npc_id, new_lbl_full, promo_disp_name)
 	command_announced.emit(promo_msg)
 	_emit_personnel_changed()
 	_sync_approval_counts_if_changed(true)
@@ -4576,6 +4590,12 @@ func reassign_soldier_post(npc_id: String, post_id: String) -> bool:
 
 func get_personnel_roster(unit_filter: String = "all") -> Array[Dictionary]:
 	var norm_filter := _normalize_unit_filter(unit_filter)
+	var social_mem_node: Node = null
+	var roster_tree: SceneTree = get_tree() if is_inside_tree() else null
+	if roster_tree != null:
+		var found_sm: Node = roster_tree.get_first_node_in_group("npc_social_memory")
+		if found_sm != null and is_instance_valid(found_sm):
+			social_mem_node = found_sm
 	var out: Array[Dictionary] = []
 	for npc_id: String in _personnel_order:
 		if not _personnel_records.has(npc_id):
@@ -4592,15 +4612,42 @@ func get_personnel_roster(unit_filter: String = "all") -> Array[Dictionary]:
 		var merit := int(rec["merit"])
 		var assigned_veh: String = str(rec.get("assigned_vehicle_id", ""))
 		var live_status: String = str(rec["assigned_post_label"])
+		var npc_body_type: String = "male_adult"
 		var npc_v: Variant = rec.get("npc_ref", null)
 		if npc_v != null and is_instance_valid(npc_v):
 			var npc_node: Node = npc_v as Node
 			if assigned_veh.is_empty() and ("assigned_vehicle_id" in npc_node):
 				assigned_veh = str(npc_node.get("assigned_vehicle_id")).strip_edges()
+			if "body_type" in npc_node:
+				var bt_str: String = str(npc_node.get("body_type")).strip_edges()
+				if not bt_str.is_empty():
+					npc_body_type = bt_str
 			if npc_node.has_method("get_live_duty_status_text"):
 				var live_txt: String = str(npc_node.call("get_live_duty_status_text")).strip_edges()
 				if not live_txt.is_empty():
 					live_status = live_txt
+		var unit_id_str: String = str(rec["unit_id"])
+		var mood_energy: float = 0.74
+		var rapport_value: float = 48.0 if unit_id_str == "hq" else 22.0
+		var rapport_tier_label: String = ""
+		var trait_label: String = ""
+		if social_mem_node != null:
+			if social_mem_node.has_method("get_mood_energy"):
+				mood_energy = clampf(float(social_mem_node.call("get_mood_energy", npc_id)), 0.0, 1.0)
+			if social_mem_node.has_method("get_commander_rapport"):
+				rapport_value = clampf(float(social_mem_node.call("get_commander_rapport", npc_id)), 0.0, 100.0)
+			if social_mem_node.has_method("get_rapport_tier_label"):
+				rapport_tier_label = str(social_mem_node.call("get_rapport_tier_label", npc_id))
+			if social_mem_node.has_method("get_traits"):
+				var tr_v: Variant = social_mem_node.call("get_traits", npc_id)
+				if tr_v is Dictionary:
+					trait_label = str((tr_v as Dictionary).get("label", ""))
+		var mood_label: String = str(_SOCIAL_DATA.get_mood_label(mood_energy))
+		if rapport_tier_label.is_empty():
+			rapport_tier_label = str(_SOCIAL_DATA.get_rapport_tier_label(rapport_value))
+		if trait_label.is_empty():
+			var fallback_traits: Dictionary = _SOCIAL_DATA.get_traits_for_npc(npc_id, unit_id_str, true, false, npc_body_type)
+			trait_label = str(fallback_traits.get("label", "Kỷ luật"))
 		var cap_label: String = str(cap_def["label"])
 		var at_cap: bool = (r_idx >= cap_idx)
 		out.append({
@@ -4620,7 +4667,7 @@ func get_personnel_roster(unit_filter: String = "all") -> Array[Dictionary]:
 			"is_at_rank_cap": at_cap,
 			"at_max_rank": not has_next,
 			"is_qncn": bool(rec["is_qncn"]),
-			"unit_id": str(rec["unit_id"]),
+			"unit_id": unit_id_str,
 			"unit_label": str(rec["unit_label"]),
 			"role_title": str(rec["role_title"]),
 			"assigned_vehicle_id": assigned_veh,
@@ -4634,6 +4681,11 @@ func get_personnel_roster(unit_filter: String = "all") -> Array[Dictionary]:
 			"has_pending_dossier": _has_pending_personnel_dossier(npc_id),
 			"promoted_count": int(rec["promoted_count"]),
 			"world_pos": _resolve_soldier_world_pos(rec),
+			"mood_energy": mood_energy,
+			"mood_label": mood_label,
+			"rapport_value": rapport_value,
+			"rapport_tier_label": rapport_tier_label,
+			"trait_label": trait_label,
 		})
 
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:

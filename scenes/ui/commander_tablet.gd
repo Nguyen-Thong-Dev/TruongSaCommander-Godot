@@ -3193,6 +3193,9 @@ var _style_approval_urgent_card: StyleBoxFlat = null
 var _style_approval_routine_card: StyleBoxFlat = null
 var _style_approval_badge_urgent: StyleBoxFlat = null
 var _style_approval_badge_routine: StyleBoxFlat = null
+var _style_mood_badge_high: StyleBoxFlat = null
+var _style_mood_badge_steady: StyleBoxFlat = null
+var _style_mood_badge_tired: StyleBoxFlat = null
 var _style_stock_bar_bg: StyleBoxFlat = null
 var _style_stock_bar_fill_ok: StyleBoxFlat = null
 var _style_stock_bar_fill_warn: StyleBoxFlat = null
@@ -3853,6 +3856,24 @@ func _init_styles() -> void:
 	_style_approval_badge_routine.content_margin_top = 2.0
 	_style_approval_badge_routine.content_margin_right = 7.0
 	_style_approval_badge_routine.content_margin_bottom = 2.0
+
+	_style_mood_badge_high = _style_approval_badge_routine.duplicate() as StyleBoxFlat
+	_style_mood_badge_high.bg_color = Color(0.06, 0.25, 0.22, 0.94)
+	_style_mood_badge_high.border_color = Color(0.38, 0.94, 0.78, 0.80)
+	_style_mood_badge_high.content_margin_top = 1.0
+	_style_mood_badge_high.content_margin_bottom = 1.0
+
+	_style_mood_badge_steady = _style_approval_badge_routine.duplicate() as StyleBoxFlat
+	_style_mood_badge_steady.bg_color = Color(0.07, 0.20, 0.34, 0.94)
+	_style_mood_badge_steady.border_color = Color(0.46, 0.84, 1.0, 0.76)
+	_style_mood_badge_steady.content_margin_top = 1.0
+	_style_mood_badge_steady.content_margin_bottom = 1.0
+
+	_style_mood_badge_tired = _style_approval_badge_routine.duplicate() as StyleBoxFlat
+	_style_mood_badge_tired.bg_color = Color(0.32, 0.16, 0.06, 0.94)
+	_style_mood_badge_tired.border_color = Color(1.0, 0.64, 0.28, 0.92)
+	_style_mood_badge_tired.content_margin_top = 1.0
+	_style_mood_badge_tired.content_margin_bottom = 1.0
 
 	_style_stock_bar_bg = StyleBoxFlat.new()
 	_style_stock_bar_bg.bg_color = Color(0.02, 0.06, 0.12, 0.92)
@@ -6791,6 +6812,18 @@ func _refresh_personnel_tab() -> void:
 			var has_pending := bool(s.get("has_pending_dossier", false))
 			var promo_cnt := int(s.get("promoted_count", 0))
 			var wpos: Vector3 = s.get("world_pos", Vector3(0.0, 2.52, -138.0)) as Vector3
+			var mood_energy: float = clampf(float(s.get("mood_energy", 0.74)), 0.0, 1.0)
+			var mood_lbl: String = str(s.get("mood_label", "")).strip_edges()
+			if mood_lbl.is_empty():
+				mood_lbl = "Phấn khởi" if mood_energy >= 0.68 else ("Ổn định" if mood_energy >= 0.42 else "Hơi mệt")
+			var rapport_val: float = clampf(float(s.get("rapport_value", 22.0)), 0.0, 100.0)
+			var rapport_pct: int = clampi(int(round(rapport_val)), 0, 100)
+			var rapport_tier_lbl: String = str(s.get("rapport_tier_label", "Mới quen")).strip_edges()
+			if rapport_tier_lbl.is_empty():
+				rapport_tier_lbl = "Mới quen"
+			var trait_lbl: String = str(s.get("trait_label", "Kỷ luật")).strip_edges()
+			if trait_lbl.is_empty():
+				trait_lbl = "Kỷ luật"
 
 			var card := PanelContainer.new()
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6852,6 +6885,43 @@ func _refresh_personnel_tab() -> void:
 			live_lbl.add_theme_color_override("font_color", Color(0.54, 0.98, 0.84))
 			live_lbl.text = "Trạng thái: %s" % live_status_txt
 			cvb.add_child(live_lbl)
+
+			# V13.0.0 Mood Badge + Trait & Commander Rapport row (compact on 667x375 & 1280x720)
+			var mood_style: StyleBoxFlat = _style_mood_badge_steady
+			var mood_col: Color = Color(0.68, 0.92, 1.0)
+			if mood_lbl == "Phấn khởi":
+				mood_style = _style_mood_badge_high
+				mood_col = Color(0.52, 0.98, 0.82)
+			elif mood_lbl == "Hơi mệt":
+				mood_style = _style_mood_badge_tired
+				mood_col = Color(1.0, 0.72, 0.34)
+
+			var social_row := HBoxContainer.new()
+			social_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			social_row.alignment = BoxContainer.ALIGNMENT_CENTER
+			social_row.add_theme_constant_override("separation", 8)
+			cvb.add_child(social_row)
+
+			var mood_badge_p := PanelContainer.new()
+			mood_badge_p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			mood_badge_p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			mood_badge_p.add_theme_stylebox_override("panel", mood_style)
+			social_row.add_child(mood_badge_p)
+
+			var mood_badge_l := Label.new()
+			mood_badge_l.text = "Tâm trạng: %s" % mood_lbl
+			mood_badge_l.add_theme_font_size_override("font_size", 10)
+			mood_badge_l.add_theme_color_override("font_color", mood_col)
+			mood_badge_p.add_child(mood_badge_l)
+
+			var social_lbl := Label.new()
+			social_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			social_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			social_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			social_lbl.add_theme_font_size_override("font_size", 11)
+			social_lbl.add_theme_color_override("font_color", Color(0.84, 0.93, 1.0))
+			social_lbl.text = "Tính cách: %s · Thân tình: %s (%d%%)" % [trait_lbl, rapport_tier_lbl, rapport_pct]
+			social_row.add_child(social_lbl)
 
 			# Merit Progress Bar
 			var prog_hb := HBoxContainer.new()
@@ -9101,6 +9171,8 @@ func _refresh_profile_tab() -> void:
 	var cmd_rank_lbl: String = GameState.COMMANDER_RANK_LABEL if GameState != null else "Đại tá"
 	var cmd_rank_detail: String = GameState.COMMANDER_RANK_DETAIL if GameState != null else "2 vạch · 4 sao"
 	var cal_full_str: String = GameState.get_full_calendar_string() if (GameState != null and GameState.has_method("get_full_calendar_string")) else ("Ngày %d" % GameState.day_count)
+	var is_wknd_prof: bool = bool(GameState.call("is_weekend")) if (GameState != null and GameState.has_method("is_weekend")) else false
+	var wknd_prof_tag: String = " (Cuối tuần - Lịch sinh hoạt mở)" if is_wknd_prof else ""
 	var ppos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3(110.2, 2.62, -125.0)
 
 	# 1. Commander Quốc Thông Profile Stats & Save/Load Bar
@@ -9126,9 +9198,10 @@ func _refresh_profile_tab() -> void:
 		16
 	)))
 
-	var l_stat := _wrap_icon_label(UIIcons.make_icon_label("clock", "%s · %s  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
+	var l_stat := _wrap_icon_label(UIIcons.make_icon_label("clock", "%s · %s%s  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
 		cal_full_str,
 		GameState.get_time_string(),
+		wknd_prof_tag,
 		int(round(GameState.stamina)), int(round(GameState.prestige)), int(round(GameState.morale)),
 		GameState.get_outfit_name(),
 	], 13, Color(0.95, 0.98, 1.0), Color(0.46, 0.94, 1.0), 17))
@@ -10545,13 +10618,15 @@ func _build_hq_meeting_events_card(_ppos: Vector3) -> void:
 
 	# 1. Today's calendar & current meeting state
 	var cal_full: String = GameState.get_full_calendar_string() if (GameState != null and GameState.has_method("get_full_calendar_string")) else "Thứ 2, 04/05/2026 (Ngày 1)"
+	var is_wknd_ev: bool = bool(GameState.call("is_weekend")) if (GameState != null and GameState.has_method("is_weekend")) else false
+	var wknd_ev_tag: String = " (Cuối tuần - Lịch sinh hoạt mở)" if is_wknd_ev else ""
 	var time_now: String = GameState.get_time_string() if (GameState != null and GameState.has_method("get_time_string")) else "06:30"
 	var today_lbl := Label.new()
 	today_lbl.name = "LblHQMeetingToday"
-	today_lbl.text = "Hôm nay: %s · %s" % [cal_full, time_now]
+	today_lbl.text = "Hôm nay: %s · %s%s" % [cal_full, time_now, wknd_ev_tag]
 	today_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	today_lbl.add_theme_font_size_override("font_size", 12)
-	today_lbl.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
+	today_lbl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.76) if is_wknd_ev else Color(0.94, 0.98, 1.0))
 	vb.add_child(today_lbl)
 
 	var status_lbl := Label.new()

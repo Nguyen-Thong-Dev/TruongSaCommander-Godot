@@ -14,6 +14,7 @@ const VOLLEYBALL_MINIGAME_SCRIPT := preload("res://scenes/minigames/volleyball_m
 const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.gd")
 const OFFSHORE_OIL_RIG_SCENE: PackedScene = preload("res://scenes/world/OffshoreOilRig.tscn")
 const OIL_SCADA_OVERLAY_SCRIPT := preload("res://scenes/ui/oil_gas_scada_overlay.gd")
+const NPC_SOCIAL_MEMORY_SCRIPT := preload("res://scenes/systems/npc_social_memory.gd")
 
 @onready var _world_env: WorldEnvironment = $WorldEnvironment
 @onready var _sun_light: DirectionalLight3D = $SunLight
@@ -210,6 +211,7 @@ var _obs_mouse_dragging: bool = false
 var _maritime_sar_mgr: Node3D = null
 var _hospital_ambulance: Node3D = null
 var _meeting_mgr: Node = null
+var _social_memory: Node = null
 var _sar_cam_active: bool = false
 var _sar_obs_cam: Camera3D = null
 var _sar_entered_from_interior: bool = false
@@ -410,6 +412,7 @@ func _ready() -> void:
 	_setup_fleet_command_and_exercise()
 	_setup_maritime_sar_and_ambulance()
 	_setup_hq_meeting_manager()
+	_setup_social_memory()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
 		_atc_console_spot["pos"] = _island.get_atc_console_world_pos()
 	_register_interior_context()
@@ -571,6 +574,7 @@ func _exit_tree() -> void:
 	_maritime_sar_mgr = null
 	_hospital_ambulance = null
 	_meeting_mgr = null
+	_social_memory = null
 	_sar_obs_cam = null
 	_sar_hud_layer = null
 	_sar_safe_root = null
@@ -969,46 +973,65 @@ func _register_wave6_systems() -> void:
 			_airfield_uav.call("set_kamaz_ref", _kamaz_truck)
 	if _island_traffic != null and is_instance_valid(_island_traffic) and _kamaz_truck != null and is_instance_valid(_kamaz_truck) and _island_traffic.has_method("register_yield_vehicle"):
 		_island_traffic.call("register_yield_vehicle", _kamaz_truck)
-	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("bind_brain_world_refs"):
-		_living_ai.bind_brain_world_refs({
-			"player": _player,
-			"jeep": _commander_jeep,
-			"kamaz": _kamaz_truck,
-			"traffic": _island_traffic,
-			"c295_transport": _c295_transport,
-			"c295_aewc": _c295_aewc,
-			"casa212": _casa212,
-			"helicopter": _helicopter,
-			"dk1_heli": _dk1_resupply_heli,
-			"su30_squadron": _su30_squadron,
-			"su30_1": _su30_squadron.call("get_jet_node", 0) if (_su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("get_jet_node")) else null,
-			"su30_2": _su30_squadron.call("get_jet_node", 1) if (_su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("get_jet_node")) else null,
-			"missile_sim": _missile_sim,
-			"surface_fleet": _surface_fleet,
-			"living_ai": _living_ai,
-			"rainbow_mesh": _rainbow_mesh,
-		})
-	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("bind_vehicle_refs"):
+	if _living_ai != null and is_instance_valid(_living_ai):
 		var su30_8581_v: Variant = _su30_squadron.call("get_jet_node", 0) if (_su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("get_jet_node")) else null
 		var su30_8582_v: Variant = _su30_squadron.call("get_jet_node", 1) if (_su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("get_jet_node")) else null
 		var ka27_ref: Node = _hq179.get_ka27_heli() if (_hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_ka27_heli")) else null
 		var csb_sar_ref: Node = _csb8002.get_sar_heli() if (_csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("get_sar_heli")) else null
-		_living_ai.call("bind_vehicle_refs", {
-			"hq179": _hq179,
-			"csb8002": _csb8002,
-			"csb8005": _csb8005,
-			"ssn189": _ssn189,
-			"ec225": _helicopter,
-			"vn8618": _dk1_resupply_heli,
-			"su30": _su30_squadron,
-			"su30_8581": su30_8581_v,
-			"su30_8582": su30_8582_v,
-			"c295m": _c295_transport,
-			"c295_aewc": _c295_aewc,
-			"casa212": _casa212,
-			"ka27pl": ka27_ref,
-			"csb_sar": csb_sar_ref,
-		})
+		var live_fire_ref: Node = _exercise_director
+		if live_fire_ref == null and is_inside_tree():
+			live_fire_ref = get_tree().get_first_node_in_group("live_fire_exercise_director")
+		var pet_dog_ref: Node = _resolve_outdoor_pet_dog_ref()
+		if _social_memory != null and is_instance_valid(_social_memory) and _living_ai.has_method("sync_social_memory_profiles"):
+			_living_ai.call("sync_social_memory_profiles", _social_memory)
+		if _living_ai.has_method("bind_brain_world_refs"):
+			_living_ai.bind_brain_world_refs({
+				"player": _player,
+				"jeep": _commander_jeep,
+				"kamaz": _kamaz_truck,
+				"traffic": _island_traffic,
+				"ambulance": _hospital_ambulance,
+				"c295_transport": _c295_transport,
+				"c295_aewc": _c295_aewc,
+				"casa212": _casa212,
+				"helicopter": _helicopter,
+				"dk1_heli": _dk1_resupply_heli,
+				"su30_squadron": _su30_squadron,
+				"su30_1": su30_8581_v,
+				"su30_2": su30_8582_v,
+				"hq179": _hq179,
+				"csb8002": _csb8002,
+				"csb8005": _csb8005,
+				"ssn189": _ssn189,
+				"ka27pl": ka27_ref,
+				"csb_sar": csb_sar_ref,
+				"missile_sim": _missile_sim,
+				"sar_mgr": _maritime_sar_mgr,
+				"meeting_mgr": _meeting_mgr,
+				"live_fire_director": live_fire_ref,
+				"social_memory": _social_memory,
+				"pet_dog": pet_dog_ref,
+				"surface_fleet": _surface_fleet,
+				"living_ai": _living_ai,
+				"rainbow_mesh": _rainbow_mesh,
+			})
+		if _living_ai.has_method("bind_vehicle_refs"):
+			_living_ai.call("bind_vehicle_refs", {
+				"hq179": _hq179,
+				"csb8002": _csb8002,
+				"csb8005": _csb8005,
+				"ssn189": _ssn189,
+				"ec225": _helicopter,
+				"vn8618": _dk1_resupply_heli,
+				"su30": _su30_squadron,
+				"su30_8581": su30_8581_v,
+				"su30_8582": su30_8582_v,
+				"c295m": _c295_transport,
+				"c295_aewc": _c295_aewc,
+				"casa212": _casa212,
+				"ka27pl": ka27_ref,
+				"csb_sar": csb_sar_ref,
+			})
 
 
 func _setup_sit_chill_controller() -> void:
@@ -2311,6 +2334,19 @@ func _on_title_new_game() -> void:
 		_cleanup_v604_active_systems(false)
 		if _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("reset_for_new_game"):
 			_meeting_mgr.call("reset_for_new_game")
+		if _social_memory != null and is_instance_valid(_social_memory) and _social_memory.has_method("reset_for_new_game"):
+			_social_memory.call("reset_for_new_game")
+		IslandPetDog.reset_shared_state()
+		if is_inside_tree():
+			for dog_n: Node in get_tree().get_nodes_in_group("island_pet_dogs"):
+				if dog_n is IslandPetDog and is_instance_valid(dog_n):
+					var dog: IslandPetDog = dog_n as IslandPetDog
+					dog.following_commander = false
+					if dog._mode == "outdoor":
+						dog.global_position = dog._home_anchor
+						dog._has_ground_y = false
+						dog._patrol_idx = 0
+						dog._patrol_wait_timer = 0.0
 	_hud.visible = true
 	_hud.set_hud_mode("foot")
 	if SaveManager != null:
@@ -8863,6 +8899,19 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 			_hospital_ambulance.call("reset_for_new_game")
 		if _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("reset_for_new_game"):
 			_meeting_mgr.call("reset_for_new_game")
+		if _social_memory != null and is_instance_valid(_social_memory) and _social_memory.has_method("reset_for_new_game"):
+			_social_memory.call("reset_for_new_game")
+		IslandPetDog.reset_shared_state()
+		if is_inside_tree():
+			for dog_n: Node in get_tree().get_nodes_in_group("island_pet_dogs"):
+				if dog_n is IslandPetDog and is_instance_valid(dog_n):
+					var dog: IslandPetDog = dog_n as IslandPetDog
+					dog.following_commander = false
+					if dog._mode == "outdoor":
+						dog.global_position = dog._home_anchor
+						dog._has_ground_y = false
+						dog._patrol_idx = 0
+						dog._patrol_wait_timer = 0.0
 		if _airfield_uav != null and is_instance_valid(_airfield_uav):
 			_airfield_uav.sync_uav01_state_immediate()
 		if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
@@ -9870,6 +9919,33 @@ func _setup_hq_meeting_manager() -> void:
 
 func get_meeting_manager() -> Node:
 	return _meeting_mgr
+
+
+func _setup_social_memory() -> void:
+	if _social_memory != null and is_instance_valid(_social_memory):
+		return
+	var sm_inst: Variant = NPC_SOCIAL_MEMORY_SCRIPT.new()
+	if sm_inst is Node:
+		_social_memory = sm_inst as Node
+		_social_memory.name = "NPCSocialMemory"
+		add_child(_social_memory)
+
+
+func get_social_memory() -> Node:
+	return _social_memory
+
+
+func _resolve_outdoor_pet_dog_ref() -> Node:
+	if _commander_residence != null and is_instance_valid(_commander_residence) and _commander_residence.has_method("get_outdoor_pet_dog"):
+		var pd_v: Variant = _commander_residence.call("get_outdoor_pet_dog")
+		if pd_v is Node and is_instance_valid(pd_v):
+			return pd_v as Node
+	if is_inside_tree():
+		for dog_node: Node in get_tree().get_nodes_in_group("island_pet_dogs"):
+			if dog_node != null and is_instance_valid(dog_node):
+				if dog_node.has_method("get_world_pos_if_outdoor_visible") and str(dog_node.name).contains("Outdoor"):
+					return dog_node
+	return null
 
 
 func _on_sar_announced(msg: String) -> void:

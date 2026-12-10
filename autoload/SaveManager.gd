@@ -1,6 +1,6 @@
 extends Node
 
-## Wave 6 / V12.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v12)
+## Wave 6 / V13.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v13)
 ## Saves and restores complete island world state at `user://truongsa_save.json`:
 ## - Clock, Day, Calendar Date, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
 ## - Player exterior position & yaw (safe even if saved indoors or on Oil Rig DAI HUNG-TS!)
@@ -10,6 +10,7 @@ extends Node
 ## - IslandCommandManager garrison orders, civic tasks, approvals, personnel & PatrolMissionManager air-sea patrol missions
 ## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, 42-entry Nhật Ký Thủ Trưởng)
 ## - HQMeetingManager (conference schedule state, timed directive buffs, mainland delegations)
+## - NPCSocialMemory (commander rapport, NPC mood energy, top 60 pair affinity bonuses)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
 
 signal save_completed(ok: bool, reason: String)
@@ -18,7 +19,7 @@ signal load_completed(ok: bool)
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_TMP_PATH: String = "user://truongsa_save.json.tmp"
 const SAVE_BAK_PATH: String = "user://truongsa_save.json.bak"
-const SAVE_SCHEMA_VERSION: int = 12
+const SAVE_SCHEMA_VERSION: int = 13
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -581,6 +582,14 @@ func save_game(reason: String = "manual") -> bool:
 			if meet_v is Dictionary:
 				meetings_dict = meet_v as Dictionary
 
+	var social_memory_dict: Dictionary = {}
+	if sar_tree != null:
+		var social_node: Node = sar_tree.get_first_node_in_group("npc_social_memory")
+		if social_node != null and is_instance_valid(social_node) and social_node.has_method("export_save_dict"):
+			var sm_v: Variant = social_node.call("export_save_dict")
+			if sm_v is Dictionary:
+				social_memory_dict = sm_v as Dictionary
+
 	var cal_date_dict: Dictionary = {}
 	if GameState != null and GameState.has_method("get_calendar_date"):
 		var cal_save_v: Variant = GameState.call("get_calendar_date")
@@ -647,6 +656,7 @@ func save_game(reason: String = "manual") -> bool:
 		"sar_mission_seq": sar_mission_seq,
 		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
 		"meetings": meetings_dict,
+		"social_memory": social_memory_dict,
 	}
 
 	var f := FileAccess.open(SAVE_TMP_PATH, FileAccess.WRITE)
@@ -1357,6 +1367,16 @@ func load_game() -> bool:
 					meet_load_node.call("import_save_dict", meet_v as Dictionary)
 			elif meet_load_node.has_method("reset_for_new_game"):
 				meet_load_node.call("reset_for_new_game")
+
+		# 9. NPCSocialMemory (V13.0.0 Schema v13 - 100% backward-compatible with v1..v12 saves!)
+		var social_load_node: Node = meet_load_tree.get_first_node_in_group("npc_social_memory")
+		if social_load_node != null and is_instance_valid(social_load_node):
+			var sm_load_v: Variant = d.get("social_memory")
+			if d.has("social_memory") and sm_load_v is Dictionary:
+				if social_load_node.has_method("import_save_dict"):
+					social_load_node.call("import_save_dict", sm_load_v as Dictionary)
+			elif social_load_node.has_method("reset_for_new_game"):
+				social_load_node.call("reset_for_new_game")
 
 	_gameplay_started = true
 	load_completed.emit(true)

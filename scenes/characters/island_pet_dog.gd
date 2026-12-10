@@ -64,11 +64,24 @@ const TROT_SPEED: float = 2.45
 const RUN_SPEED: float = 4.95
 const TURN_RATE: float = 7.5
 const GREET_COOLDOWN_SEC: float = 26.0
+const FAM_GREET_COOLDOWN_SEC: float = 24.0
+const FAM_GREET_HOLD_SEC: float = 4.8
+const FAM_OUTDOOR_DETECT_DIST: float = 12.0
+const FAM_INDOOR_DETECT_DIST: float = 6.0
+const FAM_SCAN_INTERVAL_SEC: float = 3.5
+const NPC_PET_REACT_SEC: float = 2.5
+const HAPPY_BOOST_FEED_SEC: float = 24.0
+const HAPPY_BOOST_PET_SEC: float = 22.0
 const DOG_VISIBILITY_END: float = 95.0
 
 static var _dog_mesh_cache: ArrayMesh = null
 static var _fur_mat_cache: StandardMaterial3D = null
 static var _gloss_mat_cache: StandardMaterial3D = null
+
+# V13.0.0 Shared state synced seamlessly between PhuQuocDogOutdoor <-> PhuQuocDogIndoor
+static var _shared_following: bool = false
+static var _shared_happy_boost_t: float = 0.0
+static var _shared_last_sync_msec: int = 0
 
 var dog_name: String = "Vàng"
 var following_commander: bool = false
@@ -86,6 +99,22 @@ var _body_mi: MeshInstance3D = null
 var _game_state: Node = null
 var _player_ref: Node3D = null
 var _ray_query: PhysicsRayQueryParameters3D = null
+
+# V13.0.0 Zero-alloc cached Commander family refs (fam_wife, fam_son, fam_daughter)
+var _fam_wife_ref: Node3D = null
+var _fam_son_ref: Node3D = null
+var _fam_daughter_ref: Node3D = null
+var _fam_scan_timer: float = 0.0
+var _fam_greet_cooldown: float = 0.0
+var _fam_greet_target: Node3D = null
+var _fam_greet_hold_timer: float = 0.0
+
+# V13.0.0 NPC pet interaction & cached bond/weather state (zero per-frame heap alloc!)
+var _npc_pet_timer: float = 0.0
+var _npc_pet_pos: Vector3 = Vector3.ZERO
+var _npc_pet_head_yaw: float = 0.0
+var _cached_bond_ratio: float = 0.82
+var _cached_is_raining: bool = false
 
 # State machine & movement (zero per-frame heap allocations!)
 var _in_scene_pose: bool = false
@@ -109,10 +138,12 @@ var _bone_cur_rots: Array[Quaternion] = []
 
 func _ready() -> void:
 	set_meta("no_batch", true)
-	add_to_group("island_pet_dogs")
+	if not is_in_group("island_pet_dogs"):
+		add_to_group("island_pet_dogs")
 	_game_state = get_node_or_null("/root/GameState")
 	_ray_query = PhysicsRayQueryParameters3D.new()
 	_ray_query.collision_mask = 1
+	_cached_bond_ratio = _get_bond_ratio()
 
 	_build_dog_rig()
 	set_visual_layer_recursive(_visual_layer)
@@ -127,9 +158,17 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_in_scene_pose = false
 	following_commander = false
+	if _mode == "outdoor":
+		reset_shared_state()
 	_player_ref = null
 	_game_state = null
 	_ray_query = null
+	_fam_wife_ref = null
+	_fam_son_ref = null
+	_fam_daughter_ref = null
+	_fam_greet_target = null
+	_fam_greet_hold_timer = 0.0
+	_npc_pet_timer = 0.0
 	if _body_mi != null and is_instance_valid(_body_mi):
 		_body_mi.mesh = null
 		_body_mi.skin = null
@@ -137,6 +176,22 @@ func _exit_tree() -> void:
 	_skel = null
 	_patrol_points = PackedVector3Array()
 	_bone_cur_rots.clear()
+
+
+static func reset_shared_state() -> void:
+	_shared_following = false
+	_shared_happy_boost_t = 0.0
+	_shared_last_sync_msec = 0
+
+
+static func _tick_shared_happy_boost(dt: float) -> void:
+	if _shared_happy_boost_t <= 0.0:
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	if _shared_last_sync_msec == now_ms:
+		return
+	_shared_last_sync_msec = now_ms
+	_shared_happy_boost_t = maxf(0.0, _shared_happy_boost_t - dt)
 
 
 func setup(
@@ -152,10 +207,34 @@ func setup(
 	_bounds_max = Vector3(maxf(bounds_min.x, bounds_max.x), maxf(bounds_min.y, bounds_max.y), maxf(bounds_min.z, bounds_max.z))
 	_visual_layer = visual_layer
 	_has_setup = true
-	following_commander = false
+	following_commander = _shared_following if _mode == "outdoor" else false
 	if is_inside_tree():
 		_apply_initial_placement()
 		set_visual_layer_recursive(_visual_layer)
+
+
+func get_world_pos_if_outdoor_visible() -> Vector3:
+	if _mode == "outdoor" and visible and is_inside_tree() and is_visible_in_tree():
+		return global_position
+	return Vector3.INF
+
+
+func react_to_npc_pet(npc_pos: Vector3) -> void:
+	if _in_scene_pose or _feed_timer > 0.0:
+		return
+	if _mode != "outdoor" or not visible or not is_inside_tree() or not is_visible_in_tree():
+		return
+	# Do not stop if running urgently to catch up with Commander!
+	if following_commander:
+		var player: Node3D = _get_player()
+		if player != null and is_instance_valid(player) and player.visible:
+			var dx_p: float = player.global_position.x - global_position.x
+			var dz_p: float = player.global_position.z - global_position.z
+			if dx_p * dx_p + dz_p * dz_p > 3.2 * 3.2:
+				return
+	_npc_pet_pos = npc_pos
+	_npc_pet_timer = NPC_PET_REACT_SEC
+	_shared_happy_boost_t = maxf(_shared_happy_boost_t, 6.0)
 
 
 func get_interact_prompt() -> String:
@@ -172,6 +251,11 @@ func enter_scene_pose(world_pos: Vector3, yaw: float, anim_name: String) -> void
 	_scene_anim = anim_name if not anim_name.is_empty() else "pet_happy"
 	_cur_anim = _scene_anim
 	_move_speed_smooth = 0.0
+	_npc_pet_timer = 0.0
+	_fam_greet_target = null
+	_fam_greet_hold_timer = 0.0
+	if _scene_anim == "pet_happy" or _scene_anim == "feed_happy":
+		_shared_happy_boost_t = maxf(_shared_happy_boost_t, HAPPY_BOOST_PET_SEC)
 	var target_world := world_pos
 	if _mode == "indoor" and get_parent() is Node3D:
 		var p3 := get_parent() as Node3D
@@ -196,6 +280,10 @@ func exit_scene_pose() -> void:
 func trigger_feed_reaction() -> void:
 	_feed_timer = 5.5
 	_greet_cooldown = maxf(_greet_cooldown, 6.0)
+	_npc_pet_timer = 0.0
+	_fam_greet_target = null
+	_fam_greet_hold_timer = 0.0
+	_shared_happy_boost_t = maxf(_shared_happy_boost_t, HAPPY_BOOST_FEED_SEC)
 	if AudioManager != null and AudioManager.has_method("play_dog_bark"):
 		AudioManager.call("play_dog_bark", global_position)
 	if _game_state != null and is_instance_valid(_game_state):
@@ -208,7 +296,11 @@ func toggle_follow_commander() -> bool:
 		following_commander = false
 		return false
 	following_commander = not following_commander
+	_shared_following = following_commander
 	if following_commander:
+		_npc_pet_timer = 0.0
+		_fam_greet_target = null
+		_fam_greet_hold_timer = 0.0
 		if AudioManager != null and AudioManager.has_method("play_dog_bark"):
 			AudioManager.call("play_dog_bark", global_position)
 	else:
@@ -601,10 +693,20 @@ func _physics_process(delta: float) -> void:
 	if _in_scene_pose or _should_skip_tick():
 		return
 	var dt := minf(delta, 0.06)
+	_tick_shared_happy_boost(dt)
+	_cached_bond_ratio = _get_bond_ratio()
+	if _mode == "outdoor":
+		_shared_following = following_commander
+		_cached_is_raining = _is_rain_or_storm()
 	if _greet_cooldown > 0.0:
 		_greet_cooldown = maxf(0.0, _greet_cooldown - dt)
+	if _fam_greet_cooldown > 0.0:
+		_fam_greet_cooldown = maxf(0.0, _fam_greet_cooldown - dt)
 	if _feed_timer > 0.0:
 		_feed_timer = maxf(0.0, _feed_timer - dt)
+	if _npc_pet_timer > 0.0:
+		_npc_pet_timer = maxf(0.0, _npc_pet_timer - dt)
+	_refresh_family_refs(dt)
 
 	if _mode == "indoor":
 		_update_indoor_ai(dt)
@@ -629,8 +731,141 @@ func _process(delta: float) -> void:
 
 func _get_hour() -> float:
 	if _game_state != null and is_instance_valid(_game_state):
-		return float(_game_state.get("time_of_day"))
+		var tod_v: Variant = _game_state.get("time_of_day")
+		if tod_v != null:
+			return float(tod_v)
 	return 9.0
+
+
+func _get_bond_ratio() -> float:
+	if _game_state != null and is_instance_valid(_game_state):
+		var bond_v: Variant = _game_state.get("pet_dog_bond")
+		if bond_v != null:
+			return clampf(float(bond_v) / 100.0, 0.0, 1.0)
+	return 0.82
+
+
+func _get_greet_speed_mul() -> float:
+	var boost: float = 0.12 if _shared_happy_boost_t > 0.0 else 0.0
+	return lerpf(0.95, 1.24, _cached_bond_ratio) + boost
+
+
+func _is_rain_or_storm() -> bool:
+	if _game_state == null or not is_instance_valid(_game_state):
+		return false
+	var w_v: Variant = _game_state.get("weather")
+	var w_str: String = str(w_v) if w_v != null else "calm"
+	if w_str == "storm":
+		return true
+	var rf_v: Variant = _game_state.get("rain_factor")
+	var rf: float = float(rf_v) if rf_v != null else 0.0
+	return rf > 0.35
+
+
+func _refresh_family_refs(dt: float) -> void:
+	var w_ok: bool = _fam_wife_ref != null and is_instance_valid(_fam_wife_ref)
+	var s_ok: bool = _fam_son_ref != null and is_instance_valid(_fam_son_ref)
+	var d_ok: bool = _fam_daughter_ref != null and is_instance_valid(_fam_daughter_ref)
+	if w_ok and s_ok and d_ok:
+		return
+	_fam_scan_timer -= dt
+	if _fam_scan_timer > 0.0:
+		return
+	_fam_scan_timer = FAM_SCAN_INTERVAL_SEC
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	var nodes: Array[Node] = tree.get_nodes_in_group("island_npcs")
+	for n: Node in nodes:
+		if not (n is Node3D) or not is_instance_valid(n):
+			continue
+		var nid_v: Variant = n.get("npc_id")
+		if nid_v == null:
+			continue
+		var nid: String = str(nid_v)
+		if nid == "fam_wife":
+			_fam_wife_ref = n as Node3D
+		elif nid == "fam_son":
+			_fam_son_ref = n as Node3D
+		elif nid == "fam_daughter":
+			_fam_daughter_ref = n as Node3D
+
+
+func _eval_family_outdoor_dist_sq(cand: Node3D, gpos: Vector3) -> float:
+	if cand == null or not is_instance_valid(cand):
+		return 1e18
+	if not cand.visible or not cand.is_visible_in_tree():
+		return 1e18
+	var staged_v: Variant = cand.get("_staged_indoors")
+	if staged_v != null and bool(staged_v):
+		return 1e18
+	var fpos: Vector3 = cand.global_position
+	if absf(fpos.y - gpos.y) > 4.5:
+		return 1e18
+	if (
+		fpos.x < _bounds_min.x - 2.5 or fpos.x > _bounds_max.x + 2.5
+		or fpos.z < _bounds_min.z - 2.5 or fpos.z > _bounds_max.z + 2.5
+	):
+		return 1e18
+	var dx: float = fpos.x - gpos.x
+	var dz: float = fpos.z - gpos.z
+	var d2: float = dx * dx + dz * dz
+	if d2 > FAM_OUTDOOR_DETECT_DIST * FAM_OUTDOOR_DETECT_DIST:
+		return 1e18
+	return d2
+
+
+func _find_nearest_family_outdoor(gpos: Vector3) -> Node3D:
+	var best: Node3D = null
+	var best_d2: float = 1e17
+	var d_w: float = _eval_family_outdoor_dist_sq(_fam_wife_ref, gpos)
+	if d_w < best_d2:
+		best_d2 = d_w
+		best = _fam_wife_ref
+	var d_s: float = _eval_family_outdoor_dist_sq(_fam_son_ref, gpos)
+	if d_s < best_d2:
+		best_d2 = d_s
+		best = _fam_son_ref
+	var d_d: float = _eval_family_outdoor_dist_sq(_fam_daughter_ref, gpos)
+	if d_d < best_d2:
+		best = _fam_daughter_ref
+	return best
+
+
+func _eval_family_indoor_dist_sq(cand: Node3D, cur_local: Vector3, parent_n3: Node3D) -> float:
+	if cand == null or not is_instance_valid(cand) or parent_n3 == null:
+		return 1e18
+	if not cand.visible or not cand.is_visible_in_tree():
+		return 1e18
+	var fworld: Vector3 = cand.global_position
+	if absf(fworld.y - global_position.y) > 4.0:
+		return 1e18
+	var f_local: Vector3 = parent_n3.to_local(fworld)
+	if f_local.x < -6.2 or f_local.x > 5.2 or f_local.z < -2.2 or f_local.z > 7.2:
+		return 1e18
+	var dx: float = f_local.x - cur_local.x
+	var dz: float = f_local.z - cur_local.z
+	var d2: float = dx * dx + dz * dz
+	if d2 > FAM_INDOOR_DETECT_DIST * FAM_INDOOR_DETECT_DIST:
+		return 1e18
+	return d2
+
+
+func _find_nearest_family_indoor(cur_local: Vector3, parent_n3: Node3D) -> Node3D:
+	var best: Node3D = null
+	var best_d2: float = 1e17
+	var d_w: float = _eval_family_indoor_dist_sq(_fam_wife_ref, cur_local, parent_n3)
+	if d_w < best_d2:
+		best_d2 = d_w
+		best = _fam_wife_ref
+	var d_s: float = _eval_family_indoor_dist_sq(_fam_son_ref, cur_local, parent_n3)
+	if d_s < best_d2:
+		best_d2 = d_s
+		best = _fam_son_ref
+	var d_d: float = _eval_family_indoor_dist_sq(_fam_daughter_ref, cur_local, parent_n3)
+	if d_d < best_d2:
+		best = _fam_daughter_ref
+	return best
 
 
 func _get_player() -> Node3D:
@@ -740,27 +975,65 @@ func _update_indoor_ai(dt: float) -> void:
 			_cur_anim = "sleep"
 		return
 
-	# Slot 3 (daytime): warmly greet commander in living room/hallway or stroll gently
+	# Slot 3 (daytime): warmly greet commander in living room/hallway, then family members, or stroll gently
 	var player := _get_player()
 	var parent_n3 := get_parent() as Node3D
+	var greet_spd_mul: float = _get_greet_speed_mul()
 	if player != null and parent_n3 != null and player.visible:
 		var p_local := parent_n3.to_local(player.global_position)
 		if p_local.x >= -5.6 and p_local.x <= 5.2 and p_local.z >= -2.2 and p_local.z <= 7.2:
 			var dx := p_local.x - cur_p.x
 			var dz := p_local.z - cur_p.z
 			var dist := sqrt(dx * dx + dz * dz)
-			if dist < 5.5:
+			var cmd_detect_r: float = 7.4 if _shared_following else 5.5
+			if dist < cmd_detect_r:
+				_fam_greet_target = null
+				_fam_greet_hold_timer = 0.0
 				if _greet_cooldown <= 0.0:
-					_greet_cooldown = GREET_COOLDOWN_SEC
+					_greet_cooldown = GREET_COOLDOWN_SEC * (0.75 if _shared_following else 1.0)
 					if AudioManager != null and AudioManager.has_method("play_dog_bark"):
 						AudioManager.call("play_dog_bark", global_position)
 				if dist > 1.55:
-					if _move_indoor_toward(_steer_indoor_waypoint(cur_p, p_local), TROT_SPEED, dt):
+					if _move_indoor_toward(_steer_indoor_waypoint(cur_p, p_local), TROT_SPEED * greet_spd_mul, dt):
 						_cur_anim = "trot"
 				else:
 					_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
 					rotation.y = lerp_angle(rotation.y, atan2(-dx, -dz), clampf(dt * TURN_RATE, 0.0, 1.0))
 					_cur_anim = "sit_wait"
+				return
+
+	# V13.0.0 Greet Commander family members (Phuong Anh, Quoc Minh, Minh Anh) in living room (< 6m, CD 24s)
+	if parent_n3 != null:
+		if _fam_greet_target != null:
+			if _eval_family_indoor_dist_sq(_fam_greet_target, cur_p, parent_n3) < 1e17 and _fam_greet_hold_timer > 0.0:
+				var f_loc: Vector3 = parent_n3.to_local(_fam_greet_target.global_position)
+				var fdx: float = f_loc.x - cur_p.x
+				var fdz: float = f_loc.z - cur_p.z
+				var fdist: float = sqrt(fdx * fdx + fdz * fdz)
+				if fdist > 1.45:
+					if _move_indoor_toward(_steer_indoor_waypoint(cur_p, f_loc), TROT_SPEED * greet_spd_mul, dt):
+						_cur_anim = "trot"
+						_fam_greet_hold_timer = maxf(0.0, _fam_greet_hold_timer - dt * 0.35)
+					else:
+						_fam_greet_hold_timer = maxf(0.0, _fam_greet_hold_timer - dt * 1.5)
+				else:
+					_fam_greet_hold_timer = maxf(0.0, _fam_greet_hold_timer - dt)
+					_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+					rotation.y = lerp_angle(rotation.y, atan2(-fdx, -fdz), clampf(dt * TURN_RATE, 0.0, 1.0))
+					_cur_anim = "family_greet_sit"
+				return
+			else:
+				_fam_greet_target = null
+				_fam_greet_hold_timer = 0.0
+		elif _fam_greet_cooldown <= 0.0:
+			var fam_cand: Node3D = _find_nearest_family_indoor(cur_p, parent_n3)
+			if fam_cand != null:
+				_fam_greet_target = fam_cand
+				_fam_greet_hold_timer = FAM_GREET_HOLD_SEC
+				_fam_greet_cooldown = FAM_GREET_COOLDOWN_SEC
+				var f_loc_i: Vector3 = parent_n3.to_local(fam_cand.global_position)
+				if _move_indoor_toward(_steer_indoor_waypoint(cur_p, f_loc_i), TROT_SPEED * greet_spd_mul, dt):
+					_cur_anim = "trot"
 				return
 
 	# Gentle indoor patrol between living room, hallway & cushion
@@ -851,6 +1124,7 @@ func _update_outdoor_ai(dt: float) -> void:
 		return
 
 	# 2. Optional follow commander mode (outdoors around compound / island neighborhood!)
+	var greet_spd_mul: float = _get_greet_speed_mul()
 	if following_commander:
 		if not player_on_foot:
 			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
@@ -860,6 +1134,12 @@ func _update_outdoor_ai(dt: float) -> void:
 		var dx := ppos.x - gpos.x
 		var dz := ppos.z - gpos.z
 		var dist := sqrt(dx * dx + dz * dz)
+		if _npc_pet_timer > 0.0:
+			if dist > 4.0:
+				_npc_pet_timer = 0.0
+			else:
+				_apply_outdoor_npc_pet_reaction(gpos, dt)
+				return
 		if dist > 48.0:
 			# Safety teleport gently behind commander ONLY within Truong Sa island plateau (r < 380m)!
 			var behind := ppos + player.global_transform.basis.z * 2.2
@@ -879,7 +1159,7 @@ func _update_outdoor_ai(dt: float) -> void:
 			_cur_anim = "sit_wait"
 			return
 		if dist > 2.15:
-			var spd := RUN_SPEED if dist > 5.5 else TROT_SPEED * 1.18
+			var spd := (RUN_SPEED if dist > 5.5 else TROT_SPEED * 1.18) * lerpf(0.98, 1.12, _cached_bond_ratio)
 			if _move_outdoor_toward(ppos, spd, dt, false):
 				_cur_anim = "run" if dist > 5.5 else "trot"
 		else:
@@ -888,7 +1168,35 @@ func _update_outdoor_ai(dt: float) -> void:
 			_cur_anim = "sit_wait"
 		return
 
-	# 3. Nighttime rest near doghouse (22:00 - 05:30) unless player approaches closely
+	# 2b. V13.0.0 NPC stopped to wave/pet Vang -> look warmly at NPC & wag tail briskly (2.5s)
+	if _npc_pet_timer > 0.0:
+		_apply_outdoor_npc_pet_reaction(gpos, dt)
+		return
+
+	# 3. Heavy rain / storm shelter reflex: seek cover beside doghouse / covered porch eaves instead of roaming in rain!
+	if _cached_is_raining:
+		_fam_greet_target = null
+		_fam_greet_hold_timer = 0.0
+		if player_on_foot:
+			var ppos_r: Vector3 = player.global_position
+			var dx_r: float = ppos_r.x - gpos.x
+			var dz_r: float = ppos_r.z - gpos.z
+			if dx_r * dx_r + dz_r * dz_r < 3.2 * 3.2:
+				_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+				global_rotation.y = lerp_angle(global_rotation.y, atan2(-dx_r, -dz_r), clampf(dt * TURN_RATE, 0.0, 1.0))
+				_cur_anim = "sit_wait"
+				return
+		var d_sh: float = Vector2(_home_anchor.x - gpos.x, _home_anchor.z - gpos.z).length()
+		if d_sh > 0.65:
+			if _move_outdoor_toward(_home_anchor, TROT_SPEED * 1.25, dt, true):
+				_cur_anim = "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			global_rotation.y = lerp_angle(global_rotation.y, PI - 0.35, clampf(dt * TURN_RATE * 0.7, 0.0, 1.0))
+			_cur_anim = "rain_shelter"
+		return
+
+	# 4. Nighttime rest near doghouse (22:00 - 05:30) unless player approaches closely
 	var is_night := (hour >= 22.0 or hour < 5.5)
 	if player_on_foot:
 		var ppos := player.global_position
@@ -900,6 +1208,8 @@ func _update_outdoor_ai(dt: float) -> void:
 		var dz := ppos.z - gpos.z
 		var dist := sqrt(dx * dx + dz * dz)
 		if in_yard and dist < 11.5:
+			_fam_greet_target = null
+			_fam_greet_hold_timer = 0.0
 			if _greet_cooldown <= 0.0:
 				_greet_cooldown = GREET_COOLDOWN_SEC
 				if AudioManager != null and AudioManager.has_method("play_dog_bark"):
@@ -910,7 +1220,7 @@ func _update_outdoor_ai(dt: float) -> void:
 					gpos.y,
 					clampf(ppos.z, _bounds_min.z, _bounds_max.z)
 				)
-				if _move_outdoor_toward(clamped_p, TROT_SPEED * 1.25, dt, true):
+				if _move_outdoor_toward(clamped_p, TROT_SPEED * 1.25 * greet_spd_mul, dt, true):
 					_cur_anim = "trot"
 			else:
 				_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
@@ -919,6 +1229,8 @@ func _update_outdoor_ai(dt: float) -> void:
 			return
 
 	if is_night:
+		_fam_greet_target = null
+		_fam_greet_hold_timer = 0.0
 		var d_rest := Vector2(_home_anchor.x - gpos.x, _home_anchor.z - gpos.z).length()
 		if d_rest > 0.65:
 			if _move_outdoor_toward(_home_anchor, TROT_SPEED * 0.85, dt, true):
@@ -928,7 +1240,53 @@ func _update_outdoor_ai(dt: float) -> void:
 			_cur_anim = "sleep"
 		return
 
-	# 4. Daytime sunny lawn patrol within compound bounds
+	# 5. V13.0.0 Greet Commander family members (Phuong Anh, Quoc Minh, Minh Anh) in yard (< 12m, CD 24s)
+	if _fam_greet_target != null:
+		if _eval_family_outdoor_dist_sq(_fam_greet_target, gpos) < 1e17 and _fam_greet_hold_timer > 0.0:
+			var fpos: Vector3 = _fam_greet_target.global_position
+			var fdx: float = fpos.x - gpos.x
+			var fdz: float = fpos.z - gpos.z
+			var fdist: float = sqrt(fdx * fdx + fdz * fdz)
+			if fdist > 1.65:
+				var clamped_f: Vector3 = Vector3(
+					clampf(fpos.x, _bounds_min.x, _bounds_max.x),
+					gpos.y,
+					clampf(fpos.z, _bounds_min.z, _bounds_max.z)
+				)
+				if _move_outdoor_toward(clamped_f, TROT_SPEED * 1.15 * greet_spd_mul, dt, true):
+					_cur_anim = "trot"
+					_fam_greet_hold_timer = maxf(0.0, _fam_greet_hold_timer - dt * 0.35)
+				else:
+					_fam_greet_hold_timer = maxf(0.0, _fam_greet_hold_timer - dt * 1.5)
+			else:
+				_fam_greet_hold_timer = maxf(0.0, _fam_greet_hold_timer - dt)
+				_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+				global_rotation.y = lerp_angle(global_rotation.y, atan2(-fdx, -fdz), clampf(dt * TURN_RATE, 0.0, 1.0))
+				_cur_anim = "family_greet_sit"
+			return
+		else:
+			_fam_greet_target = null
+			_fam_greet_hold_timer = 0.0
+	elif _fam_greet_cooldown <= 0.0:
+		var fam_out: Node3D = _find_nearest_family_outdoor(gpos)
+		if fam_out != null:
+			_fam_greet_target = fam_out
+			_fam_greet_hold_timer = FAM_GREET_HOLD_SEC
+			_fam_greet_cooldown = FAM_GREET_COOLDOWN_SEC
+			if player_on_foot and player.global_position.distance_squared_to(gpos) < 26.0 * 26.0:
+				if AudioManager != null and AudioManager.has_method("play_dog_bark"):
+					AudioManager.call("play_dog_bark", global_position)
+			var fpos_i: Vector3 = fam_out.global_position
+			var clamped_fi: Vector3 = Vector3(
+				clampf(fpos_i.x, _bounds_min.x, _bounds_max.x),
+				gpos.y,
+				clampf(fpos_i.z, _bounds_min.z, _bounds_max.z)
+			)
+			if _move_outdoor_toward(clamped_fi, TROT_SPEED * 1.15 * greet_spd_mul, dt, true):
+				_cur_anim = "trot"
+			return
+
+	# 6. Daytime sunny lawn patrol within compound bounds
 	if _patrol_points.is_empty():
 		_build_patrol_waypoints()
 	if _patrol_wait_timer > 0.0:
@@ -1060,10 +1418,26 @@ func _avoid_obstacles_xz(origin_w: Vector3, desired_dir: Vector3, probe_len: flo
 	return Vector3.ZERO
 
 
+func _apply_outdoor_npc_pet_reaction(gpos: Vector3, dt: float) -> void:
+	_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.5)
+	var dx_n: float = _npc_pet_pos.x - gpos.x
+	var dz_n: float = _npc_pet_pos.z - gpos.z
+	if dx_n * dx_n + dz_n * dz_n > 0.01:
+		var want_yaw: float = atan2(-dx_n, -dz_n)
+		global_rotation.y = lerp_angle(global_rotation.y, want_yaw, clampf(dt * TURN_RATE * 1.25, 0.0, 1.0))
+		_npc_pet_head_yaw = clampf(angle_difference(global_rotation.y, want_yaw), -0.58, 0.58)
+	else:
+		_npc_pet_head_yaw = 0.0
+	_cur_anim = "npc_pet_happy"
+
+
 func _apply_dog_pose(anim_name: String, t: float, blend: float) -> void:
 	if _skel == null:
 		return
 	var breath := sin(t * 2.2)
+	var happy_boost: float = 1.0 if _shared_happy_boost_t > 0.0 else 0.0
+	var wag_freq_mul: float = lerpf(0.86, 1.24, _cached_bond_ratio) + happy_boost * 0.24
+	var wag_amp_mul: float = lerpf(0.84, 1.18, _cached_bond_ratio) + happy_boost * 0.16
 	var body_off := Vector3.ZERO
 	var body_e := Vector3.ZERO
 	var head_e := Vector3.ZERO
@@ -1082,8 +1456,8 @@ func _apply_dog_pose(anim_name: String, t: float, blend: float) -> void:
 			body_off = Vector3(0.0, absf(g) * (0.030 if is_run else 0.018), 0.0)
 			body_e = Vector3(c * (0.07 if is_run else 0.04), 0.0, g * 0.032)
 			head_e = Vector3(-0.07 - absf(g) * 0.04, 0.0, -g * 0.035)
-			var tw := sin(t * 8.5)
-			tail_e = Vector3(-0.10, tw * 0.28, tw * 0.18)
+			var tw := sin(t * 8.5 * wag_freq_mul)
+			tail_e = Vector3(-0.10, tw * 0.28 * wag_amp_mul, tw * 0.18 * wag_amp_mul)
 			fl_e = Vector3( g * leg_amp, 0.0, 0.0)
 			br_e = Vector3( g * leg_amp * 0.92, 0.0, 0.0)
 			fr_e = Vector3(-g * leg_amp, 0.0, 0.0)
@@ -1091,24 +1465,49 @@ func _apply_dog_pose(anim_name: String, t: float, blend: float) -> void:
 
 		"pet_happy":
 			# Exact grounded sit (front/hind paws Y=0.003m, skull top Y=0.555m) + joyful tail wag overdrive!
-			var wag := sin(t * 15.0)
+			var wag := sin(t * 15.0 * wag_freq_mul)
 			var nuzzle := sin(t * 6.0)
 			body_off = Vector3(0.0, -0.052 + breath * 0.004, 0.014)
 			body_e = Vector3(0.34, 0.0, nuzzle * 0.042)
 			head_e = Vector3(-0.28 + nuzzle * 0.05, sin(t * 3.2) * 0.14, nuzzle * 0.085)
-			tail_e = Vector3(0.06, wag * 0.68, wag * 0.44)
+			tail_e = Vector3(0.06, wag * minf(0.76, 0.68 * wag_amp_mul), wag * minf(0.50, 0.44 * wag_amp_mul))
 			fl_e = Vector3(-0.34, 0.0, 0.03)
 			fr_e = Vector3(-0.34, 0.0, -0.03)
 			bl_e = Vector3(0.52, 0.0, 0.08)
 			br_e = Vector3(0.52, 0.0, -0.08)
 
+		"npc_pet_happy":
+			# V13.0.0 Friendly reaction when an island NPC waves/pets Vang: turn head to NPC & wag tail fast!
+			var wag_np: float = sin(t * 14.5 * wag_freq_mul)
+			var nuz_np: float = sin(t * 5.2)
+			body_off = Vector3(0.0, -0.052 + breath * 0.004, 0.014)
+			body_e = Vector3(0.34, 0.0, nuz_np * 0.034)
+			head_e = Vector3(-0.24 + nuz_np * 0.04, _npc_pet_head_yaw + sin(t * 3.4) * 0.10, 0.08 + nuz_np * 0.06)
+			tail_e = Vector3(0.06, wag_np * minf(0.74, 0.64 * wag_amp_mul), wag_np * minf(0.48, 0.42 * wag_amp_mul))
+			fl_e = Vector3(-0.34, 0.0, 0.03)
+			fr_e = Vector3(-0.34, 0.0, -0.03)
+			bl_e = Vector3(0.52, 0.0, 0.08)
+			br_e = Vector3(0.52, 0.0, -0.08)
+
+		"family_greet_sit":
+			# V13.0.0 Warm affectionate greeting sit for Phuong Anh, Quoc Minh, Minh Anh with curious head tilt & lively wag!
+			var wag_fg: float = sin(t * 11.5 * wag_freq_mul)
+			body_off = Vector3(0.0, -0.052 + breath * 0.004, 0.014)
+			body_e = Vector3(0.34, 0.0, sin(t * 2.4) * 0.025)
+			head_e = Vector3(-0.26 + breath * 0.02, sin(t * 1.8) * 0.14, 0.18 + sin(t * 2.4) * 0.05)
+			tail_e = Vector3(0.05, wag_fg * minf(0.68, 0.54 * wag_amp_mul), wag_fg * minf(0.44, 0.36 * wag_amp_mul))
+			fl_e = Vector3(-0.34, 0.0, 0.03)
+			fr_e = Vector3(-0.34, 0.0, -0.03)
+			bl_e = Vector3(0.52, 0.0, 0.07)
+			br_e = Vector3(0.52, 0.0, -0.07)
+
 		"sit_wait", "sit":
-			# Attentive Phu Quoc sit (skull top Y=0.555m, paws planted flush on floor, friendly wag)
-			var wag_s := sin(t * 6.8)
+			# Attentive Phu Quoc sit (skull top Y=0.555m, paws planted flush on floor, bond-scaled friendly wag)
+			var wag_s := sin(t * 6.8 * wag_freq_mul)
 			body_off = Vector3(0.0, -0.052 + breath * 0.004, 0.014)
 			body_e = Vector3(0.34, 0.0, 0.0)
 			head_e = Vector3(-0.30 + breath * 0.02, sin(t * 1.1) * 0.15, sin(t * 0.85) * 0.05)
-			tail_e = Vector3(0.04, wag_s * 0.36, wag_s * 0.24)
+			tail_e = Vector3(0.04, wag_s * minf(0.58, 0.36 * wag_amp_mul), wag_s * minf(0.38, 0.24 * wag_amp_mul))
 			fl_e = Vector3(-0.34, 0.0, 0.03)
 			fr_e = Vector3(-0.34, 0.0, -0.03)
 			bl_e = Vector3(0.52, 0.0, 0.07)
@@ -1117,15 +1516,27 @@ func _apply_dog_pose(anim_name: String, t: float, blend: float) -> void:
 		"feed_happy", "bounce":
 			# Excited joyful bounce & vigorous tail wag when fed!
 			var hop := absf(sin(t * 8.5))
-			var wag_f := sin(t * 14.0)
+			var wag_f := sin(t * 14.0 * wag_freq_mul)
 			body_off = Vector3(0.0, hop * 0.052, 0.0)
 			body_e = Vector3(-0.10 + hop * 0.14, 0.0, sin(t * 4.2) * 0.04)
 			head_e = Vector3(0.10 - hop * 0.12, sin(t * 4.2) * 0.12, sin(t * 4.2) * 0.06)
-			tail_e = Vector3(-0.08, wag_f * 0.62, wag_f * 0.42)
+			tail_e = Vector3(-0.08, wag_f * minf(0.72, 0.62 * wag_amp_mul), wag_f * minf(0.48, 0.42 * wag_amp_mul))
 			fl_e = Vector3(0.18 - hop * 0.38, 0.0, 0.0)
 			fr_e = Vector3(0.18 - hop * 0.38, 0.0, 0.0)
 			bl_e = Vector3(-0.14 + hop * 0.28, 0.0, 0.0)
 			br_e = Vector3(-0.14 + hop * 0.28, 0.0, 0.0)
+
+		"rain_shelter":
+			# V13.0.0 Sheltered huddle beside doghouse / covered eaves during rain & storm (tucked low head & paws!)
+			var rb: float = sin(t * 1.6)
+			body_off = Vector3(0.0, -0.205 + rb * 0.004, 0.0)
+			body_e = Vector3(-0.04, 0.0, 0.08)
+			head_e = Vector3(-0.22 + rb * 0.015, sin(t * 0.55) * 0.14, 0.08)
+			tail_e = Vector3(-0.28, -0.42 + sin(t * 1.8) * 0.08, 0.20)
+			fl_e = Vector3(1.12, 0.0, 0.08)
+			fr_e = Vector3(1.12, 0.0, -0.06)
+			bl_e = Vector3(1.14, 0.0, -0.06)
+			br_e = Vector3(1.14, 0.0, 0.06)
 
 		"sleep", "curl_rug":
 			# Cozy curled-up rest on living room rug, pet cushion, or beside doghouse
@@ -1141,12 +1552,12 @@ func _apply_dog_pose(anim_name: String, t: float, blend: float) -> void:
 			br_e = Vector3(1.16, 0.0, 0.08)
 
 		_:
-			# Alert standing idle with friendly wag & curious head glance (skull top Y = 0.552m!)
-			var wag_i := sin(t * 5.2)
+			# Alert standing idle with bond-scaled friendly wag & curious head glance (skull top Y = 0.552m!)
+			var wag_i := sin(t * 5.2 * wag_freq_mul)
 			body_off = Vector3(0.0, breath * 0.005, 0.0)
 			body_e = Vector3(breath * 0.012, 0.0, 0.0)
 			head_e = Vector3(-0.03 + breath * 0.018, sin(t * 0.9) * 0.18, sin(t * 0.7) * 0.05)
-			tail_e = Vector3(0.0, wag_i * 0.26, wag_i * 0.18)
+			tail_e = Vector3(0.0, wag_i * minf(0.46, 0.26 * wag_amp_mul), wag_i * minf(0.32, 0.18 * wag_amp_mul))
 
 	# Smoothly apply all 7 bones (zero Dictionary lookups, zero allocations!)
 	var target_body_pos := BODY_REST_POS + body_off

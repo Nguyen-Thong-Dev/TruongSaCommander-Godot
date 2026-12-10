@@ -177,9 +177,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v12.0.0)
+	# Subtitle + Release Version Badge (v13.0.0)
 	var sub := Label.new()
-	sub.text = "v12.0.0 - Kỷ Cương Quân Lực, Sở Chỉ Huy 2 Tầng & Lịch Tác Chiến"
+	sub.text = "v13.0.0 - Trí Tuệ Đảo Sống: Utility AI 2.0 & Mạng Xã Hội"
 	sub.add_theme_font_size_override("font_size", 12)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -238,10 +238,10 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v12.0.0 — strictly 1 single line even at 667x375!)
+	# Footer badge (v13.0.0 -- strictly 1 single line even at 667x375!)
 	var footer := Label.new()
 	footer.name = "LblTitleFooter"
-	footer.text = "v12.0.0 · Metal 30/60 FPS · 144 NPC, SCH 2 Tầng & Lịch Họp"
+	footer.text = "v13.0.0 · Metal 30/60 FPS · Utility AI 2.0 & Mạng Xã Hội"
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -317,7 +317,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v12.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v13.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -398,12 +398,12 @@ func _build_modals() -> void:
 		[
 			"submarine",
 			"4. Tàu Ngầm Kilo 636 HQ-182, Phương Tiện & Phím Tắt PC",
-			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng (5 Tầng 15 Khoang Đi Bộ Liền Mạch): nhấn [E] tại Cầu Lên Tàu hoặc khi bơi để lên Boong 2 Tầng với HUD Đi Boong thoáng, hoặc nhấn [G] Cầm Lái Ngay; mở 3 cửa kín nước ngoại thất bước thẳng không màn hình tải qua 8 cầu thang bộ xuống trọn 5 tầng 15 khoang với Bảng Hỏa Lực CIC & Cam VLS Trực Tiếp; mở/đóng cửa hầm Ka-27PL [E], chạm 'Đẩy Ka-27' / 'Bay Ka-27' & phóng Flycam Hạm Đội HQ-179 ([F6]).\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift (hoặc giữ nút Chạy Nhanh đa chạm) · Nhảy: Space · Ống Nhòm Quân Sự 2x/4x: [B] · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái Xuồng / Cầm Lái Ngay HQ-179 & Kilo 636: [G].\n- Xe Vận Tải KamAZ-65224 6x6 (Lữ Đoàn 147 Bay 1): lái trực tiếp trên toàn đảo & cầu cảng, nhận 9 tuyến vận tải Kho Hậu Cần (#30) & Trạm Dầu Khí từ Tablet hoặc bàn điều vận và nhấn [E] tại điểm bốc/dỡ hàng.\n- Tablet Đại Tá Quốc Thông (7 Tab chuẩn hóa v12.0.0): [M] 0 Bản Đồ ECDIS 100% Hệ Mét (ngăn kéo Lớp | Tuyến | Hoạt Động, ghim GPS Nhà Khách Thủ Đô & toàn đảo, chấm tới 4 điểm GPS cho Biên Đội) · [Tab] 1 Hải Quân (Biên Đội & Tàu + 4 kịch bản Tập Trận BDA) · 2 Không Quân (Phi Đội & Bay + Điều Phối ATC 2 luồng cho đủ 10 máy bay) · 3 Quản Lý Đảo (Đảo & 9 tuyến Hậu Cần + Dầu Khí + Dân Vận & Bão + Quân Lực 88 theo 10 đơn vị) · 4 Nhiệm Vụ (Tuần Tra + Phê Duyệt 2 Cấp + Sự Kiện SAR 24/7 & Lịch Họp Tầng 2 / Đón Đoàn Đất Liền) · 5 Hồ Sơ (Đại Tá Quốc Thông 2 vạch 4 sao + Gia Đình + Tủ Đồ 4 Bộ Phương Anh + 7 Kỳ Quan Ghim GPS) · 6 Cài Đặt (Lịch Ngày/Tháng 72p ngày / 12p đêm, Gió 13 cấp Beaufort & Nhịp Sự Kiện).\n- Flycam Cá Nhân & Hạm Đội (CSB 8002 / HQ-179): [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
+			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng (5 Tầng 15 Khoang Đi Bộ Liền Mạch): nhấn [E] tại Cầu Lên Tàu hoặc khi bơi để lên Boong 2 Tầng với HUD Đi Boong thoáng, hoặc nhấn [G] Cầm Lái Ngay; mở 3 cửa kín nước ngoại thất bước thẳng không màn hình tải qua 8 cầu thang bộ xuống trọn 5 tầng 15 khoang với Bảng Hỏa Lực CIC & Cam VLS Trực Tiếp; mở/đóng cửa hầm Ka-27PL [E], chạm 'Đẩy Ka-27' / 'Bay Ka-27' & phóng Flycam Hạm Đội HQ-179 ([F6]).\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift (hoặc giữ nút Chạy Nhanh đa chạm) · Nhảy: Space · Ống Nhòm Quân Sự 2x/4x: [B] · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái Xuồng / Cầm Lái Ngay HQ-179 & Kilo 636: [G].\n- Xe Vận Tải KamAZ-65224 6x6 (Lữ Đoàn 147 Bay 1): lái trực tiếp trên toàn đảo & cầu cảng, nhận 9 tuyến vận tải Kho Hậu Cần (#30) & Trạm Dầu Khí từ Tablet hoặc bàn điều vận và nhấn [E] tại điểm bốc/dỡ hàng.\n- Tablet Đại Tá Quốc Thông (7 Tab chuẩn hóa v13.0.0): [M] 0 Bản Đồ ECDIS 100% Hệ Mét (ngăn kéo Lớp | Tuyến | Hoạt Động, ghim GPS Nhà Khách Thủ Đô & toàn đảo, chấm tới 4 điểm GPS cho Biên Đội) · [Tab] 1 Hải Quân (Biên Đội & Tàu + 4 kịch bản Tập Trận BDA) · 2 Không Quân (Phi Đội & Bay + Điều Phối ATC 2 luồng cho đủ 10 máy bay) · 3 Quản Lý Đảo (Đảo & 9 tuyến Hậu Cần + Dầu Khí + Dân Vận & Bão + Quân Lực 88 kèm huy hiệu Tâm trạng / Tính cách / Thân tình) · 4 Nhiệm Vụ (Tuần Tra + Phê Duyệt 2 Cấp + Sự Kiện SAR 24/7 & Lịch Họp Tầng 2 / Lịch Cuối Tuần T7-CN) · 5 Hồ Sơ (Đại Tá Quốc Thông 2 vạch 4 sao + Gia Đình + Tủ Đồ 4 Bộ Phương Anh + 7 Kỳ Quan Ghim GPS) · 6 Cài Đặt (Lịch Ngày/Tháng 72p ngày / 12p đêm, Gió 13 cấp Beaufort & Nhịp Sự Kiện).\n- Flycam Cá Nhân & Hạm Đội (CSB 8002 / HQ-179): [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
 		],
 		[
 			"star",
-			"5. Điểm Mới v12.0.0: Kỷ Cương Quân Lực, Sở Chỉ Huy 2 Tầng & Lịch Tác Chiến",
-			"- Điểm mới v12.0.0: (1) Quân Lực 88 quân nhân / 144 NPC sống động (Ban Chỉ Huy 13 cán bộ, kíp 4 tàu HQ-179 / CSB 8002 / CSB 8005 / Kilo 636 & 9 tổ bay lên-xuống phương tiện thật khi xuất kích và hòa nhịp đảo khi neo đậu); (2) Sở Chỉ Huy 2 tầng liền mạch (0 màn hình tải) nối thẳng Phòng Thủ Trưởng Cánh Đông, cầu thang chữ U lên Phòng Họp 14 ghế Tầng 2 & 4 phòng cán bộ P.201-P.204; (3) Đại Tá Quốc Thông đeo quân hàm 2 vạch 4 sao trên 3 bộ quân phục cùng cắt cảnh bắt tay 25 khớp song phương khi Thăm hỏi / Động viên cả quân dân đứng, ngồi, nằm viện; (4) Lịch Ngày/Tháng thực từ Thứ 2, 04/05/2026 + ban ngày chậm 2x (72 phút/ngày, 12 phút/đêm) & 3 loại họp Giao ban / Đảng ủy / Hiệp đồng Tác chiến (3 bước chỉ đạo + 5 buff đảo); (5) Nhà Khách Thủ Đô 3 tầng ngoại thất & 2 tầng nội thất đón tiếp Đoàn Công Tác Đất Liền (Thứ 3 & Thứ 6 hoặc khi HQ-571 / C-295M cập đảo).\n- Kế thừa trọn vẹn v11.0.0 (CSB 8005 Damen OPV 1800, SAR 24/7 5 bước, Cáp tời EC-225, Xe Cấp Cứu 115 & Bệnh Viện Quân Dân Y), v10.0.0 (5 Nhân Vật 25 Khớp Blender 5.3 & Tủ Đồ 4 Bộ Phương Anh) & v9.0.0 (Gió 13 cấp Beaufort, Biển Động 6 sóng pha liên tục, ATC 2 luồng 10 máy bay, 100% Hệ Mét).",
+			"5. Điểm Mới v13.0.0: Trí Tuệ Đảo Sống - Utility AI 2.0 & Mạng Xã Hội",
+			"- Điểm mới v13.0.0: (1) Utility AI 2.0 toàn diện Ngoài Trời + 36 Nội Thất với 6 nhu cầu sống x 5 tính cách riêng (khóa quyền chủ phòng P.201-P.204 Sở Chỉ Huy, đối đáp 2 lượt khi đang ngồi trong nhà, thăm khám 2 chiều Bệnh Viện Quân Dân Y & học sinh giơ tay phát biểu trên lớp); (2) Mạng xã hội sống động gồm ghế đá ghép đôi 2 người (lễ phép nhường chỗ khi Thủ trưởng tới), 10 cụm 3 vai đối đáp tự nhiên & lan truyền tin đồn 18 sự kiện nóng khắp đảo (tối đa 3 chặng); (3) Lưu bền vững 4 cấp Thân tình với Đại tá Quốc Thông & tình bạn đồng đội qua Save v13, hiển thị dòng Tâm trạng / Tính cách / Ý định cùng nút 'Hỏi tin tức đảo' ngay trong hộp thoại [E]; (4) Nhận thức sống toàn đảo: tránh & nhìn theo Xe Cấp Cứu 115, reo mừng SAR thành công, vẫy chào tàu chiến xuất/cập cảng, chúc mừng bắt tay đồng đội thăng quân hàm, lịch Cuối Tuần Thứ 7 - Chủ Nhật (học sinh nghỉ học dạo đảo), ngắm hoàng hôn / hoa Bàng Vuông đêm & chú chó Vàng Phú Quốc thông minh; (5) +14 Pose 25 khớp mới (120 hoạt ảnh toàn đảo) & CCTV 8 kênh sống động không đóng băng AI.\n- Kế thừa trọn vẹn v12.0.0 (Quân Lực 88 / 144 NPC lên-xuống 4 tàu & 9 máy bay thật, Sở Chỉ Huy 2 Tầng, Đại tá Quốc Thông 2 vạch 4 sao, Lịch Ngày/Tháng 72p & Nhà Khách Thủ Đô), v11.0.0 (CSB 8005 Damen OPV 1800, SAR 24/7, Cáp tời EC-225, Xe 115 & Bệnh Viện Quân Dân Y), v10.0.0 (5 Nhân Vật 25 Khớp Blender 5.3 & Tủ Đồ 4 Bộ Phương Anh) & v9.0.0 (Gió 13 cấp Beaufort, Biển Động 6 sóng pha liên tục, ATC 2 luồng 10 máy bay, 100% Hệ Mét).",
 		],
 	]
 	for sec: Array in guide_sections:

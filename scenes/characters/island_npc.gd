@@ -1,6 +1,9 @@
 extends CharacterBody3D
 class_name IslandNPC
 
+const _SOCIAL_DATA = preload("res://scenes/systems/npc_social_data.gd")
+const _SOCIAL_MEMORY = preload("res://scenes/systems/npc_social_memory.gd")
+
 ## V10.0.0 Lifelike Island NPC (`IslandNPC.tscn`):
 ## - CharacterBody3D on Jolt Physics Layer 4 (bit 8), colliding cleanly with World(1) + Player/Vehicles(2) + NPCs(4)
 ## - Moves via velocity + move_and_slide() with NavigationAgent3D RVO + multi-directional soft separation & Player yield
@@ -38,6 +41,54 @@ const NPC_MIN_SEP_DIST: float = 0.72
 const NPC_SOFT_SEP_DIST: float = 1.08
 const INDOOR_WALK_SPEED: float = 1.05
 const INDOOR_CHAT_DIST_SQ: float = 2.2 * 2.2
+const INDOOR_SEATED_CHAT_DIST_SQ: float = 3.8 * 3.8
+const INDOOR_TURN2_DELAY_SEC: float = 3.2
+const RAPPORT_COOLDOWN_SEC: float = 120.0
+const HQ_OFFICE_OWNER_MAP: Dictionary = {
+	"office_pol_1": "cmd_pol",
+	"office_pol_2": "cmd_dpol",
+	"office_cos_1": "cmd_cos",
+	"office_ops_1": "cmd_pol_chief",
+	"office_ops_2": "cmd_ops",
+	"office_log_1": "cmd_dlog",
+	"office_log_2": "cmd_log",
+	"office_c4isr_1": "hq_c4isr",
+}
+const CLINIC_DOC_ROUND_LINES: PackedStringArray = [
+	"Huyết áp và nhịp tim hôm nay ổn định rồi, anh chị cứ nghỉ ngơi yên tâm nhé!",
+	"Vết thương tiến triển rất tốt, nhớ uống đủ nước ấm và nghỉ điều độ nhé!",
+	"Đo thân nhiệt bình thường rồi, nghỉ thêm chút nữa là khỏe hẳn ngay thôi!",
+]
+const CLINIC_NURSE_ROUND_LINES: PackedStringArray = [
+	"Để tôi kiểm tra lại dây truyền dịch và đo nhiệt độ cho anh chị nhé!",
+	"Cữ thuốc mới đã chuẩn bị sẵn rồi, uống ấm bụng rồi nằm nghỉ thêm chút nha!",
+	"Tôi thay băng và kê lại gối cho thoải mái, có khó chịu cứ gọi điều dưỡng ngay nhé!",
+]
+const CLINIC_PATIENT_REPLY_LINES: PackedStringArray = [
+	"Cảm ơn bác sĩ và cô điều dưỡng tận tình chăm sóc, tôi thấy người nhẹ nhõm hẳn rồi!",
+	"Dạ vâng, có Bệnh viện Quân Dân Y trên đảo thế này bà con yên tâm lắm ạ!",
+	"Nghe bác sĩ báo tin tốt tôi mừng quá, cảm ơn đội ngũ quân y Trường Sa nhiều lắm!",
+]
+const SCHOOL_PRI_QUESTIONS: PackedStringArray = [
+	"Em nào cho cô biết ngọn Hải Đăng Trường Sa có tác dụng gì với tàu thuyền ban đêm?",
+	"Đố cả lớp, loài hoa nào trên đảo mình chỉ bung nở trắng muốt vào buổi tối?",
+	"Các em nhắc lại giúp cô tọa độ thiêng liêng khắc trên Cột Mốc Chủ Quyền nào?",
+]
+const SCHOOL_PRI_ANSWERS: PackedStringArray = [
+	"Thưa cô, đèn Hải Đăng chiếu sáng dẫn đường giúp tàu cá bà con về Âu Tàu an toàn ạ!",
+	"Thưa cô, đó là hoa Bàng Vuông có nhụy tím hồng và hương thơm dịu ạ!",
+	"Thưa cô, 8 độ 38 phút 30 giây Bắc, 111 độ 55 phút 55 giây Đông ạ!",
+]
+const SCHOOL_MS_QUESTIONS: PackedStringArray = [
+	"Bạn nào nêu nhanh vai trò của quần đảo Trường Sa đối với tuyến hàng hải Biển Đông?",
+	"Em hãy cho biết lực lượng nào phối hợp trực cứu hộ cứu nạn 24/7 quanh đảo mình?",
+	"Trong bài Địa lý hôm nay, hệ thống điện mặt trời và lọc nước RO giúp ích gì cho thị trấn?",
+]
+const SCHOOL_MS_ANSWERS: PackedStringArray = [
+	"Thưa thầy, Trường Sa nằm trên tuyến hàng hải huyết mạch và giữ vị trí chiến lược về quốc phòng - kinh tế biển ạ!",
+	"Thưa thầy, đó là biên đội CSB 8002, CSB 8005, trực thăng EC-225 và Bệnh viện Quân Dân Y ạ!",
+	"Thưa thầy, giúp đảo chủ động 100% nguồn điện sạch và nước ngọt sinh hoạt quanh năm giữa biển khơi ạ!",
+]
 const BRIGADE_WEST_GATE_PODIUM := Vector3(151.05, 2.78, -198.35)
 const OUTDOOR_CANTEEN_CENTER := Vector3(-218.5, 2.52, -198.0)
 const OUTDOOR_CANTEEN_STAND_FALLBACK := Vector3(-223.4, 2.52, -193.4)
@@ -259,6 +310,17 @@ var _indoor_target_alt_prop: String = "none"
 var _indoor_use_center_wp: bool = false
 var _indoor_chat_cooldown: float = 10.0
 var _indoor_chat_check_accum: float = 0.0
+var _indoor_reply_timer: float = 0.0
+var _indoor_reply_line: String = ""
+var _indoor_reply_partner_pos: Vector3 = Vector3.ZERO
+var _indoor_reply_partner_eye_h: float = 1.56
+var _indoor_reply_anim: String = ""
+var _indoor_reply_allow_bed: bool = false
+var _indoor_special_chat_cd: float = 10.0
+var _indoor_qa_seq: int = 0
+var _indoor_pose_override_timer: float = 0.0
+var _indoor_pose_override_anim: String = ""
+var _indoor_intent_text: String = ""
 var _indoor_walk_elapsed: float = 0.0
 var _indoor_departing: bool = false
 var _indoor_depart_timer: float = 0.0
@@ -333,7 +395,13 @@ var last_event_tag: String = ""
 var last_event_t: float = -999.0
 var last_player_greet_t: float = -999.0
 var mood_energy: float = 0.75
+var _last_synced_sleep_mood: float = -1.0
+var _was_sleeping_indoors: bool = false
 var _last_event_spoken_t: float = -999.0
+var _last_interact_rapport_t: float = -999.0
+var _last_news_rapport_t: float = -999.0
+var _last_greet_mem_tag: String = ""
+var _last_greet_mem_t: float = -999.0
 
 const RAIN_SHELTER_EAVES_CIVILIAN: Array[Vector3] = [
 	Vector3(-30.5, 2.52, -172.0),  # Guest House porch
@@ -538,6 +606,17 @@ func _exit_tree() -> void:
 	_indoor_wp_list.clear()
 	_indoor_wp_count = 0
 	_indoor_wp_idx = 0
+	_indoor_reply_timer = 0.0
+	_indoor_reply_line = ""
+	_indoor_reply_anim = ""
+	_indoor_reply_allow_bed = false
+	_indoor_pose_override_timer = 0.0
+	_indoor_pose_override_anim = ""
+	_last_greet_mem_tag = ""
+	_last_greet_mem_t = -999.0
+	_was_sleeping_indoors = false
+	_last_synced_sleep_mood = -1.0
+	_indoor_intent_text = ""
 
 
 func _enforce_npc_visual_hygiene() -> void:
@@ -861,7 +940,7 @@ func is_busy_locked() -> bool:
 		return true
 	if _staged_indoors or _indoor_state != 0:
 		return true
-	if goal_activity == "sleep_lie" or _current_slot_is_seated:
+	if _is_bed_lying_pose(goal_activity) or _current_slot_is_seated:
 		return true
 	if _is_exact_exercise_station(goal_activity) or _is_exact_exercise_station(_current_anim):
 		return true
@@ -894,11 +973,32 @@ func compute_duty_lock() -> float:
 		or faction_group == "hq_guard"
 		or faction_group == "radar"
 		or faction_group == "uav"
-		or faction_group == "uav_battalion"
-		or faction_group == "sub_crew"
 	):
 		duty_lock = 1.0
 		return 1.0
+	if faction_group == "uav_battalion":
+		if npc_id == "uav_crew_1":
+			# Allow uav_crew_1 to participate in Utility AI 2.0 when ashore away from UAV Ops / Barracks gates!
+			var dx_u1: float = goal_pos.x + 84.0
+			var dz_u1: float = goal_pos.z + 261.8
+			var dx_u2: float = goal_pos.x + 146.0
+			var dz_u2: float = goal_pos.z + 261.8
+			if (dx_u1 * dx_u1 + dz_u1 * dz_u1 <= 14.0 * 14.0) or (dx_u2 * dx_u2 + dz_u2 * dz_u2 <= 14.0 * 14.0):
+				duty_lock = 1.0
+				return 1.0
+		else:
+			duty_lock = 1.0
+			return 1.0
+	if faction_group == "sub_crew":
+		# Unlock off-watch submariners when ashore away from submarine pier / hatch so they join Utility AI 2.0!
+		var sub_door_pos: Vector3 = _get_building_return_pos("submarine_interior", Vector3(58.0, 2.85, 2.2))
+		var dx_s1: float = goal_pos.x - sub_door_pos.x
+		var dz_s1: float = goal_pos.z - sub_door_pos.z
+		var dx_s2: float = goal_pos.x - 58.0
+		var dz_s2: float = goal_pos.z - 2.2
+		if (dx_s1 * dx_s1 + dz_s1 * dz_s1 <= 14.0 * 14.0) or (dx_s2 * dx_s2 + dz_s2 * dz_s2 <= 14.0 * 14.0):
+			duty_lock = 1.0
+			return 1.0
 	if (
 		npc_id == "gate_guard_1"
 		or npc_id == "gate_guard_2"
@@ -909,6 +1009,29 @@ func compute_duty_lock() -> float:
 	):
 		duty_lock = 1.0
 		return 1.0
+	# Lock fixed service/performance/emergency roles so Utility AI never pulls them off station!
+	if npc_id == "cafe_owner":
+		var dx_cf: float = goal_pos.x - OUTDOOR_CANTEEN_CENTER.x
+		var dz_cf: float = goal_pos.z - OUTDOOR_CANTEEN_CENTER.z
+		var at_canteen_bar: bool = (dx_cf * dx_cf + dz_cf * dz_cf <= 12.0 * 12.0)
+		if (
+			goal_activity == "cook_stir_2hand"
+			or goal_activity == "carry_meal_tray"
+			or goal_activity == "barista"
+			or goal_alt_activity == "carry_meal_tray"
+			or at_canteen_bar
+		):
+			duty_lock = 1.0
+			return 1.0
+	if npc_id == "lib_guitar" and (goal_activity == "play_guitar" or _current_anim == "play_guitar"):
+		duty_lock = 1.0
+		return 1.0
+	if npc_id == "med_medic" and goal_activity == "inspect_cargo":
+		var dx_mc: float = goal_pos.x + 124.0
+		var dz_mc: float = goal_pos.z + 160.8
+		if dx_mc * dx_mc + dz_mc * dz_mc <= 22.0 * 22.0:
+			duty_lock = 1.0
+			return 1.0
 	if (
 		goal_building_id == "radar_ops"
 		or goal_building_id == "s400_ops_nw"
@@ -931,6 +1054,21 @@ func compute_duty_lock() -> float:
 	if faction_group == "marine" and GameState != null and GameState.time_of_day >= 13.5 and GameState.time_of_day < 14.85:
 		duty_lock = 1.0
 		return 1.0
+	# Lock night-shift officers (22:00..05:00) on flightline/apron or naval pier watch!
+	if is_military and GameState != null:
+		var hr_lock: float = GameState.time_of_day
+		if hr_lock >= 22.0 or hr_lock < 5.0:
+			var on_night_watch_zone: bool = (
+				goal_pos.z <= -245.0
+				or goal_pos.z >= 10.0
+				or goal_pos.x >= 340.0
+				or faction_group == "aviation"
+				or faction_group == "coast_guard"
+				or faction_group == "hq179"
+			)
+			if on_night_watch_zone:
+				duty_lock = 1.0
+				return 1.0
 	if _brain_director != null and is_instance_valid(_brain_director):
 		if _brain_director.is_duty_order_locked_for_npc(self):
 			duty_lock = 1.0
@@ -952,10 +1090,16 @@ func compute_duty_lock() -> float:
 
 
 func _is_reflex_seat_pose(pose_name: String) -> bool:
+	if HumanoidRigHelper.is_seated_activity(pose_name):
+		return true
 	return (
 		pose_name == "drink_tea"
 		or pose_name == "sit_talk"
 		or pose_name == "sit_chair"
+		or pose_name == "sit_idle_relaxed"
+		or pose_name == "pour_tea_seated"
+		or pose_name == "play_chess_seated"
+		or pose_name == "raise_hand_class"
 		or pose_name == "read_book"
 		or pose_name == "read_book_2hand"
 		or pose_name == "check_phone"
@@ -1011,7 +1155,7 @@ func _is_reflex_blocked(mode: String, priority: int) -> bool:
 		return true
 	if crew_duty_state == CREW_BOARDED_ON_DUTY or crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE:
 		return true
-	if goal_activity == "sleep_lie" or (_staged_indoors and _indoor_slot_activity == "sleep_lie"):
+	if _is_bed_lying_pose(goal_activity) or (_staged_indoors and _is_bed_lying_pose(_indoor_slot_activity)):
 		return true
 	if _is_exact_exercise_station(_current_anim) or _is_exact_exercise_station(goal_activity):
 		return true
@@ -1416,7 +1560,7 @@ func get_live_duty_status_text() -> String:
 		var b_lbl := _get_building_display_name(goal_building_id)
 		if _indoor_state == 1:
 			return "Đang di chuyển tới %s" % b_lbl
-		if goal_activity == "sleep_lie" or (_staged_indoors and _indoor_slot_activity == "sleep_lie"):
+		if _is_bed_lying_pose(goal_activity) or (_staged_indoors and _is_bed_lying_pose(_indoor_slot_activity)):
 			return "Đang nghỉ ngơi tại %s" % b_lbl
 		return "Đang trực tại %s" % b_lbl
 	if goal_mode == "offshore":
@@ -1797,7 +1941,7 @@ func sync_dynamic_outfit(hour: float, activity: String, is_outdoors: bool) -> vo
 		if override_id != "auto" and GameState != null and GameState.PHUONG_ANH_OUTFIT_IDS.has(override_id):
 			chosen_outfit = override_id
 		else:
-			if activity == "sleep_lie" or activity == "sleep_cuddle_wife":
+			if _is_bed_lying_pose(activity) or activity == "sleep_cuddle_wife":
 				chosen_outfit = "pa_evening_silk"
 			else:
 				var dx_p := global_position.x - PAGODA_POS_XZ.x
@@ -1829,7 +1973,7 @@ func sync_dynamic_outfit(hour: float, activity: String, is_outdoors: bool) -> vo
 			or activity == "sit_chair"
 			or activity == "drink_tea"
 			or activity == "sit_idle_relaxed"
-			or activity == "sleep_lie"
+			or _is_bed_lying_pose(activity)
 			or activity == "sleep_cuddle_wife"
 		)
 		var show_apron := false
@@ -1898,7 +2042,8 @@ func sync_dynamic_outfit(hour: float, activity: String, is_outdoors: bool) -> vo
 	# 3. 2 Commander Kids (fam_son Quốc Minh & fam_daughter Minh Anh) + all island students
 	if is_student:
 		if not school_appearance_spec.is_empty() and not casual_appearance_spec.is_empty():
-			var in_school_hours := (hour >= 6.25 and hour < 11.50)
+			var is_wknd: bool = (GameState != null and GameState.is_weekend())
+			var in_school_hours: bool = (hour >= 6.25 and hour < 11.50) and not is_wknd
 			var stu_key := "school" if in_school_hours else "casual"
 			if _dyn_outfit_id == stu_key and _dyn_vball_team < 0 and _active_outfit_mode == stu_key:
 				return
@@ -1931,8 +2076,9 @@ func sync_student_outfit_and_backpack(hour: float) -> void:
 	var is_outdoors_now := (not _staged_indoors) and (goal_mode != "offshore") and not (goal_mode == "indoor" and _indoor_state == 2)
 	sync_dynamic_outfit(hour, _get_effective_outfit_activity(), is_outdoors_now)
 
-	# 3D Backpack ONLY outdoors during commute to school (06:15-07:10) or walking home (11:15-11:45)!
-	var allow_bp := HumanoidRigHelper.should_child_wear_backpack(hour, is_outdoors_now)
+	# 3D Backpack ONLY outdoors during weekday commute to school (06:15-07:10) or walking home (11:15-11:45)!
+	var is_wknd_bp: bool = (GameState != null and GameState.is_weekend())
+	var allow_bp: bool = (not is_wknd_bp) and HumanoidRigHelper.should_child_wear_backpack(hour, is_outdoors_now)
 	HumanoidRigHelper.set_backpack_visible(_rig, allow_bp)
 
 
@@ -2480,6 +2626,21 @@ func _reset_indoor_walk_state() -> void:
 	_indoor_use_center_wp = false
 	_indoor_chat_cooldown = 6.0 + float(_rng_seed % 9)
 	_indoor_chat_check_accum = 0.0
+	_indoor_reply_timer = 0.0
+	_indoor_reply_line = ""
+	_indoor_reply_anim = ""
+	_indoor_reply_allow_bed = false
+	_indoor_special_chat_cd = 7.0 + float(_rng_seed % 7)
+	_indoor_pose_override_timer = 0.0
+	_indoor_pose_override_anim = ""
+	if _was_sleeping_indoors:
+		_was_sleeping_indoors = false
+		if absf(mood_energy - _last_synced_sleep_mood) > 0.001:
+			var sm_flush: _SOCIAL_MEMORY = _get_social_memory()
+			if sm_flush != null:
+				sm_flush.set_mood_energy(npc_id, mood_energy)
+	_last_synced_sleep_mood = -1.0
+	_indoor_intent_text = ""
 	_indoor_walk_elapsed = 0.0
 	_indoor_wp_count = 0
 	_indoor_wp_idx = 0
@@ -2515,11 +2676,14 @@ func _is_indoor_slot_claimed(slot_name: String) -> bool:
 	return false
 
 
+func _is_bed_lying_pose(anim_name: String) -> bool:
+	return anim_name == "sleep_lie" or anim_name == "bed_rest"
+
+
 func _is_bed_or_bunk_slot(slot_name: String, slot_act: String) -> bool:
 	return (
-		slot_act == "sleep_lie"
+		_is_bed_lying_pose(slot_act)
 		or slot_act == "sleep"
-		or slot_act == "bed_rest"
 		or slot_act == "barracks_rest"
 		or slot_name.begins_with("officer_bed_")
 		or slot_name.begins_with("vip_bed_")
@@ -2560,14 +2724,17 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 	var chosen_slot: Dictionary = {}
 	var used_fallback_slot := false
 	var same_slot_count := 0
-	var wants_sleep := (goal_activity == "sleep_lie") or _is_bed_or_bunk_slot(goal_slot_name, goal_activity)
+	var wants_sleep := _is_bed_lying_pose(goal_activity) or _is_bed_or_bunk_slot(goal_slot_name, goal_activity)
 	var cur_hr := GameState.time_of_day if GameState != null else 12.0
 	var is_night_hr := (cur_hr >= 21.5 or cur_hr < 5.25)
 
-	# 1. Exact preferred slot name match (prefer unclaimed so 2 NPCs never sit or sleep in the same slot!)
+	# 1. Exact preferred slot name match (prefer unclaimed & obey P.201-P.204 HQ room-owner locks!)
 	for entry in activity_slots:
 		if str(entry.get("name", "")) == goal_slot_name:
-			if not _is_indoor_slot_claimed(goal_slot_name):
+			var hq_owner_ok: bool = true
+			if goal_building_id == "hq_command" and HQ_OFFICE_OWNER_MAP.has(goal_slot_name):
+				hq_owner_ok = (str(HQ_OFFICE_OWNER_MAP[goal_slot_name]) == npc_id)
+			if hq_owner_ok and not _is_indoor_slot_claimed(goal_slot_name):
 				chosen_slot = entry
 			break
 
@@ -2673,7 +2840,7 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 
 	_indoor_current_slot_name = chosen_name
 	_indoor_slot_yaw = slot_yaw
-	var chosen_is_bed := _is_bed_or_bunk_slot(chosen_name, slot_default_act) or ((not used_fallback_slot) and goal_activity == "sleep_lie")
+	var chosen_is_bed := _is_bed_or_bunk_slot(chosen_name, slot_default_act) or ((not used_fallback_slot) and _is_bed_lying_pose(goal_activity))
 	_current_slot_is_seated = (not chosen_is_bed) and (slot_seat_h > 0.05)
 	_current_seat_height = slot_seat_h if _current_slot_is_seated else 0.46
 	if used_fallback_slot:
@@ -2703,6 +2870,8 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 	global_position = slot_pos
 	rotation.y = slot_yaw
 	_indoor_dwell_timer = 18.0 + float((_rng_seed * 7 + same_slot_count * 3) % 15)
+	_indoor_special_chat_cd = 2.5 if (goal_building_id == "medical_clinic" and (chosen_name == "ward_check_1" or chosen_name == "ward_check_2" or chosen_name == "iv_check")) else (7.0 + float(_rng_seed % 7))
+	_indoor_intent_text = _build_indoor_intent_text(chosen_name, _indoor_slot_activity)
 
 
 func _is_exact_exercise_station(act: String) -> bool:
@@ -2718,7 +2887,7 @@ func _sync_collider_enabled() -> void:
 		return
 	var vis := (_visual_root != null and _visual_root.visible)
 	var indoor_moving := _staged_indoors and (_indoor_move_state != 0 or _indoor_departing)
-	var disable_col := (not vis) or _in_family_scene or (_current_anim == "sleep_lie") or _is_bar_exercise_anim(_current_anim) or (goal_mode == "volleyball") or indoor_moving or _reflex_seated
+	var disable_col := (not vis) or _in_family_scene or _is_bed_lying_pose(_current_anim) or _is_bar_exercise_anim(_current_anim) or (goal_mode == "volleyball") or indoor_moving or _reflex_seated
 	if _body_collider.disabled != disable_col:
 		_body_collider.disabled = disable_col
 
@@ -3050,6 +3219,14 @@ func _update_staged_indoor(delta: float) -> void:
 
 	var suppress_in_bubble := GameState != null and (GameState.cinematic_playing or GameState.title_screen_open)
 
+	# Tick indoor pose override (e.g., student raise_hand_class during class Q&A) & delayed Turn 2 replies!
+	if _indoor_pose_override_timer > 0.0:
+		_indoor_pose_override_timer = maxf(0.0, _indoor_pose_override_timer - delta)
+		if _indoor_pose_override_timer <= 0.0:
+			_indoor_pose_override_anim = ""
+	if _indoor_reply_timer > 0.0:
+		_tick_delayed_indoor_reply(delta)
+
 	# Seamless Indoor Departure: say brief farewell & walk cleanly through hallways to room exit door!
 	if _indoor_departing:
 		_indoor_depart_timer -= delta
@@ -3131,6 +3308,9 @@ func _update_staged_indoor(delta: float) -> void:
 					_moving_speed = 0.0
 					_indoor_cycle_count += 1
 					_indoor_dwell_timer = 18.0 + float((_rng_seed * 13 + _indoor_cycle_count * 7) % 15)
+					_indoor_intent_text = _build_indoor_intent_text(_indoor_current_slot_name, _indoor_slot_activity)
+					if goal_building_id == "medical_clinic" and (_indoor_current_slot_name == "ward_check_1" or _indoor_current_slot_name == "ward_check_2" or _indoor_current_slot_name == "iv_check"):
+						_indoor_special_chat_cd = 1.8
 					if npc_id == "fam_wife" and GameState != null:
 						sync_dynamic_outfit(GameState.time_of_day, _indoor_slot_activity, false)
 		if _bubble_label != null:
@@ -3139,10 +3319,11 @@ func _update_staged_indoor(delta: float) -> void:
 		_sync_collider_enabled()
 		return
 
-	# State 0: Dwelling naturally at current indoor slot
+	# State 0: Dwelling naturally at current indoor slot (Indoor Utility AI 2.0)
 	_moving_speed = 0.0
-	var is_sleeping := (_indoor_slot_activity == "sleep_lie" or goal_activity == "sleep_lie")
+	var is_sleeping := (_is_bed_lying_pose(_indoor_slot_activity) or _is_bed_lying_pose(goal_activity))
 	var is_seated_here := _current_slot_is_seated
+	_tick_indoor_needs_drift(delta, is_sleeping, is_seated_here)
 	if _is_reflex_active():
 		if not is_sleeping and not is_seated_here and _reflex_has_look:
 			var rdx0 := _reflex_look_pos.x - global_position.x
@@ -3162,16 +3343,26 @@ func _update_staged_indoor(delta: float) -> void:
 			_micro_stage = (_micro_stage + 1) % 2
 			_micro_timer = 10.0 + float((_rng_seed + _micro_stage * 3) % 7)
 
-		# Spontaneous Indoor Pair Chats between standing/idle NPCs within < 2.2m!
+		# Medical Clinic Ward Rounds (doctors/nurses look toward bedridden patients & run 2-way checkup chat!)
+		if goal_building_id == "medical_clinic" and not is_sleeping:
+			_try_medical_ward_round_interaction(delta, dist_sq)
+
+		# School Class Interactive Q&A (teachers ask questions every 16-26s -> student raises hand raise_hand_class & answers!)
+		if goal_building_id == "school" and not is_sleeping:
+			_try_school_class_qa(delta, dist_sq)
+
+		# V13.0.0 Unlocked Seated & Standing Indoor 2-Turn Pair Chats within 3.8m (same floor!)
 		if _indoor_chat_cooldown > 0.0:
 			_indoor_chat_cooldown = maxf(0.0, _indoor_chat_cooldown - delta)
-		if not is_sleeping and not is_seated_here and _indoor_chat_cooldown <= 0.0:
+		var is_bed_slot: bool = _is_bed_or_bunk_slot(_indoor_current_slot_name, _indoor_slot_activity)
+		var skip_class_chatter: bool = (goal_building_id == "school" and is_student)
+		if not is_sleeping and not is_bed_slot and not skip_class_chatter and _indoor_reply_timer <= 0.0 and _indoor_chat_cooldown <= 0.0:
 			_indoor_chat_check_accum += delta
 			if _indoor_chat_check_accum >= 1.5:
 				_indoor_chat_check_accum = 0.0
 				_try_spontaneous_indoor_pair_chat(dist_sq)
 
-		# 18-32s Room-Local Activity Cycle: non-pinned NPCs pick another unoccupied ActivitySlot & walk there!
+		# 18-32s Room-Local Utility AI 2.0 Cycle: non-pinned NPCs score & walk to best unoccupied ActivitySlot!
 		if not is_sleeping and not _is_indoor_role_pinned() and _indoor_slots_cache.size() >= 2:
 			_indoor_dwell_timer -= delta
 			if _indoor_dwell_timer <= 0.0:
@@ -3249,7 +3440,7 @@ func _step_indoor_walk_toward(dest: Vector3, delta: float, arrive_radius: float)
 
 
 func _is_indoor_role_pinned() -> bool:
-	if goal_activity == "sleep_lie" or _indoor_slot_activity == "sleep_lie":
+	if _is_bed_lying_pose(goal_activity) or _is_bed_lying_pose(_indoor_slot_activity):
 		return true
 	if _indoor_current_slot_name.begins_with("ward_bed_") or goal_slot_name.begins_with("ward_bed_"):
 		return true
@@ -3321,6 +3512,14 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 				return false
 			if sname == "hq_personnel_slot":
 				return npc_id == "hq_personnel"
+			# V13.0.0 Strict P.201-P.204 HQ Officer Room-Owner Lock!
+			if HQ_OFFICE_OWNER_MAP.has(sname):
+				return str(HQ_OFFICE_OWNER_MAP[sname]) == npc_id
+			return true
+		"marine_barracks", "uav_barracks":
+			# Lock barracks duty_desk strictly to the soldier currently assigned duty_desk!
+			if sname == "duty_desk" or sname == "uav_duty_desk":
+				return goal_slot_name == sname
 			return true
 		"guest_house":
 			if sname.begins_with("delegation_"):
@@ -3328,14 +3527,22 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 			if sname == "reception":
 				return faction_group == "civilian" or npc_id == "term_1" or npc_id == "term_2"
 			if sname.begins_with("dining_"):
-				var gh_hr := GameState.time_of_day if GameState != null else 12.0
-				if (gh_hr >= 21.5 or gh_hr < 5.25) and goal_activity != "eat_meal":
+				var gh_hr: float = GameState.time_of_day if GameState != null else 12.0
+				var gh_meal_ok: bool = (gh_hr >= 5.5 and gh_hr < 8.25) or (gh_hr >= 11.25 and gh_hr < 13.75) or (gh_hr >= 17.5 and gh_hr < 20.75)
+				if not gh_meal_ok and goal_activity != "eat_meal":
 					return false
 			return true
 		"commander_home":
 			# Keep Living Room + Kitchen/Dining open zone roaming partition-safe (never cross Kids/Master walls or take Commander's seat!)
 			if sname == "sit_tea" or sname == "dining_commander" or sname == "read_diary" or sname == "study_son" or sname == "study_daughter":
 				return false
+			var ch_hr: float = GameState.time_of_day if GameState != null else 12.0
+			if sname == "cook" and (ch_hr >= 20.5 or ch_hr < 5.0):
+				return false
+			if sname.begins_with("dining_"):
+				var ch_meal_ok: bool = (ch_hr >= 5.5 and ch_hr < 8.25) or (ch_hr >= 11.25 and ch_hr < 13.75) or (ch_hr >= 17.5 and ch_hr < 20.75)
+				if not ch_meal_ok and goal_activity != "eat_meal":
+					return false
 			if npc_id == "fam_wife":
 				return sname == "cook" or sname == "sofa_wife" or sname == "armchair" or sname == "dining_wife"
 			if npc_id == "fam_son":
@@ -3401,6 +3608,13 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 			if goal_building_id.begins_with("civilian_house_"):
 				if sname == "study" and not is_student:
 					return false
+				var civ_hr: float = GameState.time_of_day if GameState != null else 12.0
+				if sname == "cook" and (civ_hr >= 20.5 or civ_hr < 5.0):
+					return false
+				if sname == "eat_dinner" or sname == "eat_dinner_2":
+					var civ_meal_ok: bool = (civ_hr >= 5.5 and civ_hr < 8.25) or (civ_hr >= 11.25 and civ_hr < 13.75) or (civ_hr >= 17.5 and civ_hr < 20.75)
+					if not civ_meal_ok and goal_activity != "eat_meal":
+						return false
 				return true
 			return true
 
@@ -3416,10 +3630,10 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		alt_act = "idle"
 		prop = "open_book"
 		alt_prop = "book"
-	elif slot_name == "sandtable_west" or slot_name == "sandtable_east" or slot_name == "plotting_west" or slot_name == "plotting_east" or slot_name == "chart_inspect":
-		act = "inspect_sandtable"
-		alt_act = "patrol_talk"
-		prop = "clipboard"
+	elif slot_name == "briefing_1" or slot_name == "chief_of_staff_stand" or slot_name == "sandtable_west" or slot_name == "sandtable_east" or slot_name == "plotting_west" or slot_name == "plotting_east" or slot_name == "chart_inspect" or slot_name == "uav_map_table":
+		act = "brief_tactical_map" if is_military else "inspect_sandtable"
+		alt_act = "inspect_sandtable" if is_military else "patrol_talk"
+		prop = "none" if act == "brief_tactical_map" else "clipboard"
 		alt_prop = "clipboard"
 	elif slot_name == "ops_console" or slot_name == "barometer_check" or slot_name == "rifle_rack_check":
 		act = "inspect_cargo"
@@ -3523,9 +3737,9 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		prop = "open_book"
 		alt_prop = "clipboard"
 	elif slot_name.begins_with("lounge_") or slot_name.begins_with("uav_tea_"):
-		act = "read_book_2hand" if goal_activity == "sleep_lie" else "drink_tea"
+		act = "read_book_2hand" if _is_bed_lying_pose(goal_activity) else "drink_tea"
 		alt_act = "sit_talk"
-		prop = "open_book" if goal_activity == "sleep_lie" else "tea_cup"
+		prop = "open_book" if _is_bed_lying_pose(goal_activity) else "tea_cup"
 		alt_prop = "tea_cup"
 	elif slot_name == "uav_board_inspect":
 		act = "patrol_talk"
@@ -3599,6 +3813,26 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 				alt_act = "sit_talk" if raw_act == "sit_chair" else "sit_chair"
 				prop = "clipboard" if is_military else "none"
 				alt_prop = prop
+			"brief_tactical_map":
+				act = "brief_tactical_map"
+				alt_act = "inspect_sandtable"
+				prop = "none"
+				alt_prop = "clipboard"
+			"bed_rest":
+				act = "bed_rest"
+				alt_act = "bed_rest"
+				prop = "none"
+				alt_prop = "none"
+			"barista":
+				act = "barista"
+				alt_act = "cook_stir_2hand"
+				prop = "tea_cup"
+				alt_prop = "tea_cup"
+			"sing":
+				act = "sing"
+				alt_act = "wave"
+				prop = "none"
+				alt_prop = "none"
 			_:
 				if is_seated:
 					act = "sit_talk"
@@ -4220,36 +4454,391 @@ func _build_indoor_departure_waypoints(bldg_id: String, room_node: Node3D, exit_
 	return total_len
 
 
+func _tick_indoor_needs_drift(delta: float, is_sleeping: bool, is_seated: bool) -> void:
+	if is_sleeping:
+		need_rest = maxf(0.05, need_rest - delta * 0.012)
+		mood_energy = minf(1.0, mood_energy + delta * 0.004)
+		if not _was_sleeping_indoors:
+			_was_sleeping_indoors = true
+			_last_synced_sleep_mood = mood_energy
+		if absf(mood_energy - _last_synced_sleep_mood) >= 0.02 or (mood_energy >= 0.999 and _last_synced_sleep_mood < 0.999):
+			_last_synced_sleep_mood = mood_energy
+			var sm_sleep: _SOCIAL_MEMORY = _get_social_memory()
+			if sm_sleep != null:
+				sm_sleep.set_mood_energy(npc_id, mood_energy)
+		return
+	if _was_sleeping_indoors:
+		_was_sleeping_indoors = false
+		if absf(mood_energy - _last_synced_sleep_mood) > 0.001:
+			_last_synced_sleep_mood = mood_energy
+			var sm_wake: _SOCIAL_MEMORY = _get_social_memory()
+			if sm_wake != null:
+				sm_wake.set_mood_energy(npc_id, mood_energy)
+	if is_seated:
+		need_rest = maxf(0.08, need_rest - delta * 0.006)
+	else:
+		need_rest = minf(1.0, need_rest + delta * 0.004)
+	if _indoor_slot_activity == "drink_tea" or _indoor_slot_activity == "eat_meal" or _indoor_slot_activity == "pour_tea_seated":
+		need_refreshment = maxf(0.06, need_refreshment - delta * 0.012)
+	else:
+		need_refreshment = minf(1.0, need_refreshment + delta * 0.003)
+	if _indoor_slot_activity == "read_book_2hand" or _indoor_slot_activity == "brief_tactical_map" or _indoor_slot_activity == "inspect_sandtable":
+		need_curiosity = maxf(0.08, need_curiosity - delta * 0.008)
+	else:
+		need_curiosity = minf(1.0, need_curiosity + delta * 0.0025)
+	if _pair_timer > 0.0:
+		need_social = maxf(0.06, need_social - delta * 0.015)
+	else:
+		need_social = minf(1.0, need_social + delta * 0.003)
+
+
+func _schedule_delayed_indoor_reply(
+	line: String,
+	delay_sec: float,
+	partner_pos: Vector3,
+	partner_eye_h: float,
+	pose_anim: String = "",
+	allow_bed: bool = false
+) -> void:
+	if line.is_empty():
+		return
+	_indoor_reply_line = line
+	_indoor_reply_timer = maxf(0.25, delay_sec)
+	_indoor_reply_partner_pos = partner_pos
+	_indoor_reply_partner_eye_h = partner_eye_h
+	_indoor_reply_anim = pose_anim
+	_indoor_reply_allow_bed = allow_bed
+
+
+func _tick_delayed_indoor_reply(delta: float) -> void:
+	_indoor_reply_timer -= delta
+	if _indoor_reply_timer > 0.0:
+		return
+	_indoor_reply_timer = 0.0
+	var line_to_say: String = _indoor_reply_line
+	var p_pos: Vector3 = _indoor_reply_partner_pos
+	var p_eye: float = _indoor_reply_partner_eye_h
+	var pose_opt: String = _indoor_reply_anim
+	var allow_bed: bool = _indoor_reply_allow_bed
+	_indoor_reply_line = ""
+	_indoor_reply_anim = ""
+	_indoor_reply_allow_bed = false
+	if line_to_say.is_empty() or not _staged_indoors or _indoor_departing or _reaction_timer > 0.0:
+		return
+	var is_bed_now: bool = _is_bed_lying_pose(_indoor_slot_activity) or _is_bed_lying_pose(goal_activity)
+	if is_bed_now and not allow_bed:
+		return
+	if not is_bed_now:
+		_pair_is_listener = false
+		_pair_timer = maxf(_pair_timer, 3.6)
+		set_gaze_override(Vector3(p_pos.x, p_pos.y + p_eye, p_pos.z), 3.6, 48)
+		if not pose_opt.is_empty():
+			_indoor_pose_override_anim = pose_opt
+			_indoor_pose_override_timer = maxf(_indoor_pose_override_timer, 3.4)
+	show_speech_bubble(line_to_say, 3.8)
+
+
+func _build_indoor_intent_text(slot_name: String, act_name: String) -> String:
+	if _is_bed_lying_pose(act_name):
+		if goal_building_id == "medical_clinic":
+			return "Đang nằm điều trị tại Bệnh viện Quân Dân Y"
+		return "Đang nghỉ ngơi tại %s" % _get_building_display_name(goal_building_id)
+	if goal_building_id == "hq_command":
+		if slot_name.begins_with("meeting_chair_"):
+			return "Đang họp giao ban Tầng 2 Sở Chỉ Huy"
+		if act_name == "brief_tactical_map" or act_name == "inspect_sandtable":
+			return "Đang duyệt bản đồ tác chiến bên sa bàn Sở Chỉ Huy"
+		if slot_name.begins_with("office_"):
+			return "Đang xử lý văn bản công tác tại phòng làm việc Tầng 2"
+		if slot_name == "hq_personnel_slot":
+			return "Đang rà soát hồ sơ quân lực toàn đảo"
+		return "Đang trực ban tác chiến tại Sở Chỉ Huy"
+	if goal_building_id == "medical_clinic":
+		if slot_name == "ward_check_1" or slot_name == "ward_check_2" or slot_name == "iv_check":
+			return "Đang thăm khám bệnh nhân tại phòng điều trị"
+		if faction_group == "medical":
+			return "Đang trực y tế tại Bệnh viện Quân Dân Y"
+		return "Đang chờ khám sức khỏe tại Bệnh viện Quân Dân Y"
+	if goal_building_id == "school":
+		if npc_id == "sch_teacher" or npc_id == "sch_teacher_2":
+			return "Đang giảng bài cho học sinh Trường Sa"
+		return "Đang học bài trên lớp"
+	if act_name == "cook_stir_2hand" or act_name == "cook_stir" or slot_name == "cook":
+		return "Đang chuẩn bị bữa cơm nóng trong bếp"
+	if act_name == "eat_meal" or slot_name.begins_with("dining_") or slot_name.begins_with("eat_dinner"):
+		return "Đang dùng bữa tại %s" % _get_building_display_name(goal_building_id)
+	if act_name == "sit_watch_tv" or slot_name == "watch_tv":
+		return "Đang xem thời sự cùng mọi người trong nhà"
+	if act_name == "drink_tea" or slot_name.contains("tea") or slot_name.begins_with("lounge_") or slot_name.contains("sofa"):
+		return "Đang thưởng trà và trò chuyện trong nhà"
+	if act_name == "read_book_2hand" or act_name == "read_book" or slot_name.contains("book"):
+		return "Đang đọc sách báo và nghiên cứu tài liệu"
+	if act_name == "type_console" or act_name == "type_radar":
+		return "Đang theo dõi màn hình trực tại %s" % _get_building_display_name(goal_building_id)
+	if act_name == "play_guitar":
+		return "Đang chơi đàn guitar giao lưu tại Nhà Văn Hóa"
+	return "Đang sinh hoạt tại %s" % _get_building_display_name(goal_building_id)
+
+
+func _score_indoor_slot_candidate(
+	cand: Dictionary,
+	room_node: Node3D,
+	hr: float,
+	period_id: String,
+	traits: Dictionary
+) -> float:
+	var sname: String = str(cand.get("name", ""))
+	var sact: String = str(cand.get("activity", ""))
+	var seat_h: float = float(cand.get("seat_height", 0.0))
+	var is_seated: bool = (seat_h > 0.05)
+	var ext: float = float(traits.get("extroversion", 0.55))
+	var dis: float = float(traits.get("discipline", 0.55))
+	var cur: float = float(traits.get("curiosity", 0.55))
+	var war: float = float(traits.get("warmth", 0.60))
+	var vit: float = float(traits.get("vitality", 0.60))
+
+	var score: float = 1.0 + float(absi(_rng_seed + _indoor_cycle_count * 11 + sname.hash()) % 17) * 0.015
+
+	# 1. Rest & Energy scoring (tired NPCs strongly prefer seated sofas/armchairs/chairs!)
+	if is_seated:
+		score += need_rest * 1.15 + (1.0 - mood_energy) * 0.65
+		if sname.contains("sofa") or sname == "armchair" or sname.begins_with("lounge_") or sname == "watch_tv":
+			score += 0.55 if (need_rest >= 0.55 or mood_energy < 0.48) else 0.15
+	else:
+		if need_rest >= 0.62 or mood_energy < 0.45:
+			score -= 0.55
+		elif vit >= 0.72:
+			score += 0.25
+
+	# 2. Refreshment scoring (tea/dining slots)
+	if sact == "drink_tea" or sname.contains("tea") or sname.begins_with("lounge_") or sname.begins_with("uav_tea_") or sname.begins_with("dining_") or sname.begins_with("eat_dinner"):
+		score += need_refreshment * 0.90
+
+	# 3. Social proximity scoring (gravitate toward occupied neighboring seats within 3.8m on same floor!)
+	var pose_info: Dictionary = _extract_slot_world_pose(cand, room_node)
+	var spos: Vector3 = pose_info["pos"] as Vector3
+	var has_near_peer: bool = false
+	for pi: int in range(_peer_npcs.size()):
+		var peer: IslandNPC = _peer_npcs[pi]
+		if peer == null or peer == self or not peer._staged_indoors or peer._indoor_departing:
+			continue
+		if absf(peer.global_position.y - spos.y) > 1.6:
+			continue
+		var pdx: float = peer.global_position.x - spos.x
+		var pdz: float = peer.global_position.z - spos.z
+		var pd2: float = pdx * pdx + pdz * pdz
+		if pd2 >= 0.36 and pd2 <= INDOOR_SEATED_CHAT_DIST_SQ:
+			has_near_peer = true
+			break
+	if has_near_peer:
+		score += need_social * 0.75 + ext * 0.40 + war * 0.25
+	if sact == "sit_talk" or sname.contains("sofa") or sname == "armchair" or sname.begins_with("lounge_"):
+		score += need_social * 0.40
+
+	# 4. Curiosity scoring (books, maps, boards, sandtables)
+	if (
+		sname.contains("book")
+		or sname == "showcase_view"
+		or sname.contains("board")
+		or sname.contains("sandtable")
+		or sname.contains("plotting")
+		or sname == "briefing_1"
+		or sname == "chief_of_staff_stand"
+		or sname == "uav_map_table"
+		or sname == "og_core_rack"
+	):
+		score += need_curiosity * 0.85 + cur * 0.45
+
+	# 5. Discipline & Duty scoring (work consoles, tactical maps, medical ward rounds, office owners)
+	if sact == "type_console" or sact == "examine_med" or sact == "brief_tactical_map" or sname.begins_with("ward_check_") or sname == "iv_check" or sname.begins_with("crate_check_") or sname.begins_with("office_"):
+		score += dis * 0.55
+	if goal_building_id == "hq_command":
+		if HQ_OFFICE_OWNER_MAP.has(sname) and str(HQ_OFFICE_OWNER_MAP[sname]) == npc_id:
+			score += 0.55
+		elif is_military and (sname == "briefing_1" or sname == "chief_of_staff_stand"):
+			score += 0.45
+	if goal_building_id == "medical_clinic" and faction_group == "medical":
+		if sname == "ward_check_1" or sname == "ward_check_2" or sname == "iv_check":
+			score += 0.90
+
+	# 6. Time-of-day preferences for homes & guest house
+	if goal_building_id == "commander_home" or goal_building_id.begins_with("civilian_house_") or goal_building_id == "guest_house":
+		var is_meal_win: bool = (hr >= 5.5 and hr < 8.25) or (hr >= 11.25 and hr < 13.75) or (hr >= 17.5 and hr < 20.5)
+		var is_cook_win: bool = (hr >= 5.25 and hr < 7.0) or (hr >= 10.75 and hr < 12.75) or (hr >= 17.0 and hr < 19.75)
+		if period_id == "dawn" or period_id == "morning":
+			if sname == "sofa_tea" or sname == "bookcase_browse" or sname == "armchair" or sname == "sofa_wife" or sname.begins_with("lounge_"):
+				score += 0.85
+			elif sname == "watch_tv":
+				score -= 0.35
+		elif period_id == "noon":
+			if is_meal_win and (sname.begins_with("dining_") or sname.begins_with("eat_dinner")):
+				score += 1.15
+			elif is_cook_win and sname == "cook":
+				score += 0.90
+		elif period_id == "sunset" or period_id == "evening":
+			if is_meal_win and (sname.begins_with("dining_") or sname.begins_with("eat_dinner")):
+				score += 1.10
+			elif is_cook_win and sname == "cook":
+				score += 0.85
+			elif sname == "watch_tv" or sname.contains("sofa") or sname == "armchair":
+				score += 1.00
+		elif period_id == "night":
+			if sname.contains("sofa") or sname == "armchair" or sname == "watch_tv" or sname.begins_with("lounge_"):
+				score += 0.70
+
+	return score
+
+
+func _try_medical_ward_round_interaction(delta: float, player_dist_sq: float) -> void:
+	if npc_id != "med_doc" and npc_id != "med_doc_2" and npc_id != "med_nurse" and npc_id != "med_nurse_2":
+		return
+	if _indoor_current_slot_name != "ward_check_1" and _indoor_current_slot_name != "ward_check_2" and _indoor_current_slot_name != "iv_check":
+		return
+
+	var target_bed: String = ""
+	if _indoor_current_slot_name == "ward_check_1":
+		target_bed = "ward_bed_1"
+	elif _indoor_current_slot_name == "ward_check_2":
+		target_bed = "ward_bed_2"
+
+	var patient: IslandNPC = null
+	var best_d2: float = 4.2 * 4.2
+	for i: int in range(_peer_npcs.size()):
+		var peer: IslandNPC = _peer_npcs[i]
+		if peer == null or peer == self or not peer._staged_indoors or peer._indoor_departing:
+			continue
+		if peer.faction_group == "medical":
+			continue
+		var is_pat_bed: bool = (
+			peer._indoor_current_slot_name.begins_with("ward_bed_")
+			or peer._indoor_current_slot_name == "exam_patient"
+			or _is_bed_lying_pose(peer._indoor_slot_activity)
+		)
+		if not is_pat_bed:
+			continue
+		var dx: float = peer.global_position.x - global_position.x
+		var dz: float = peer.global_position.z - global_position.z
+		var d2: float = dx * dx + dz * dz
+		if not target_bed.is_empty() and peer._indoor_current_slot_name == target_bed and d2 <= 5.0 * 5.0:
+			patient = peer
+			break
+		if d2 < best_d2:
+			best_d2 = d2
+			patient = peer
+
+	if patient == null:
+		return
+
+	# Actively face and gaze down toward the bedridden patient!
+	var ldx: float = patient.global_position.x - global_position.x
+	var ldz: float = patient.global_position.z - global_position.z
+	if ldx * ldx + ldz * ldz > 0.04:
+		_indoor_slot_yaw = atan2(-ldx, -ldz)
+		rotation.y = lerp_angle(rotation.y, _indoor_slot_yaw, clampf(delta * 5.5, 0.0, 1.0))
+	set_gaze_override(Vector3(patient.global_position.x, patient.global_position.y + 0.72, patient.global_position.z), 1.2, 46)
+
+	_indoor_special_chat_cd = maxf(0.0, _indoor_special_chat_cd - delta)
+	if _indoor_special_chat_cd > 0.0 or _reaction_timer > 0.0 or _bubble_timer > 0.0 or patient._indoor_reply_timer > 0.0 or patient._bubble_timer > 0.0:
+		return
+	if player_dist_sq > 18.0 * 18.0:
+		_indoor_special_chat_cd = 6.0
+		return
+
+	_indoor_qa_seq += 1
+	var is_doc: bool = (npc_id == "med_doc" or npc_id == "med_doc_2")
+	var staff_pool: PackedStringArray = CLINIC_DOC_ROUND_LINES if is_doc else CLINIC_NURSE_ROUND_LINES
+	var staff_line: String = staff_pool[absi(_rng_seed + _indoor_qa_seq) % staff_pool.size()]
+	var pat_line: String = CLINIC_PATIENT_REPLY_LINES[absi(patient._rng_seed + _indoor_qa_seq) % CLINIC_PATIENT_REPLY_LINES.size()]
+	show_speech_bubble(staff_line, 4.4)
+	patient._schedule_delayed_indoor_reply(pat_line, INDOOR_TURN2_DELAY_SEC, global_position, 1.58, "", true)
+	_indoor_special_chat_cd = 20.0 + float((_rng_seed + _indoor_qa_seq * 3) % 9)
+
+
+func _try_school_class_qa(delta: float, player_dist_sq: float) -> void:
+	if npc_id != "sch_teacher" and npc_id != "sch_teacher_2":
+		return
+	if GameState != null and GameState.is_weekend():
+		return
+	_indoor_special_chat_cd = maxf(0.0, _indoor_special_chat_cd - delta)
+	if _indoor_special_chat_cd > 0.0 or _reaction_timer > 0.0 or _bubble_timer > 0.0:
+		return
+
+	var want_middle: bool = (npc_id == "sch_teacher_2")
+	var students: Array[IslandNPC] = []
+	for i: int in range(_peer_npcs.size()):
+		var peer: IslandNPC = _peer_npcs[i]
+		if peer == null or peer == self or not peer._staged_indoors or peer._indoor_departing:
+			continue
+		if not peer.is_student or not peer._current_slot_is_seated or peer._indoor_move_state != 0:
+			continue
+		if peer._reaction_timer > 0.0 or peer._indoor_reply_timer > 0.0:
+			continue
+		var is_ms_desk: bool = peer._indoor_current_slot_name.begins_with("ms_desk_") or peer.school_level == "middle"
+		if want_middle != is_ms_desk:
+			continue
+		students.append(peer)
+
+	if students.is_empty():
+		_indoor_special_chat_cd = 10.0
+		return
+
+	_indoor_qa_seq += 1
+	var student: IslandNPC = students[absi(_rng_seed + _indoor_qa_seq) % students.size()]
+	if player_dist_sq <= 20.0 * 20.0:
+		var q_pool: PackedStringArray = SCHOOL_MS_QUESTIONS if want_middle else SCHOOL_PRI_QUESTIONS
+		var a_pool: PackedStringArray = SCHOOL_MS_ANSWERS if want_middle else SCHOOL_PRI_ANSWERS
+		var q_idx: int = absi(_rng_seed + _indoor_qa_seq) % q_pool.size()
+		var q_line: String = q_pool[q_idx]
+		var a_line: String = a_pool[q_idx % a_pool.size()]
+		var stu_eye_h: float = 1.05 if student.body_type == "child" else 1.32
+		set_gaze_override(Vector3(student.global_position.x, student.global_position.y + stu_eye_h, student.global_position.z), 5.0, 48)
+		show_speech_bubble(q_line, 4.6)
+		student._indoor_pose_override_anim = "raise_hand_class"
+		student._indoor_pose_override_timer = 6.4
+		student.set_gaze_override(Vector3(global_position.x, global_position.y + 1.56, global_position.z), 6.2, 48)
+		student._schedule_delayed_indoor_reply(a_line, INDOOR_TURN2_DELAY_SEC, global_position, 1.56, "raise_hand_class", false)
+
+	_indoor_special_chat_cd = 16.0 + float(absi(_rng_seed + _indoor_qa_seq * 5) % 11)
+
+
 func _begin_indoor_slot_transition() -> bool:
 	if _indoor_room_ref == null or not is_instance_valid(_indoor_room_ref) or _indoor_slots_cache.is_empty():
 		return false
 
-	var slot_count := _indoor_slots_cache.size()
-	var start_idx := (_rng_seed + _indoor_cycle_count * 3 + 1) % slot_count
+	var hr: float = GameState.time_of_day if GameState != null else 12.0
+	var period_id: String = GameState.get_time_period_id(hr) if GameState != null else "morning"
+	var sm: _SOCIAL_MEMORY = _get_social_memory()
+	var traits: Dictionary = sm.get_traits(npc_id) if sm != null else _SOCIAL_DATA.get_traits_for_npc(npc_id, faction_group, is_military, is_child, body_type)
+
+	var slot_count: int = _indoor_slots_cache.size()
+	var start_idx: int = (_rng_seed + _indoor_cycle_count * 3 + 1) % slot_count
 	var chosen: Dictionary = {}
-	for off in range(slot_count):
+	var best_score: float = -1e9
+	for off: int in range(slot_count):
 		var cand: Dictionary = _indoor_slots_cache[(start_idx + off) % slot_count]
-		var cname := str(cand.get("name", ""))
+		var cname: String = str(cand.get("name", ""))
 		if cname == _indoor_current_slot_name:
 			continue
 		if _is_indoor_slot_claimed(cname):
 			continue
 		if not _is_slot_allowed_for_npc(cand, _indoor_room_ref):
 			continue
-		chosen = cand
-		break
+		var sc: float = _score_indoor_slot_candidate(cand, _indoor_room_ref, hr, period_id, traits)
+		if sc > best_score:
+			best_score = sc
+			chosen = cand
 
 	if chosen.is_empty():
 		return false
 
-	var target_name := str(chosen.get("name", ""))
-	var target_seat_h := float(chosen.get("seat_height", 0.0))
-	var target_raw_act := str(chosen.get("activity", ""))
-	var target_is_seated := (target_seat_h > 0.05)
-	var pose_info := _extract_slot_world_pose(chosen, _indoor_room_ref)
-	var target_pos: Vector3 = pose_info["pos"]
+	var target_name: String = str(chosen.get("name", ""))
+	var target_seat_h: float = float(chosen.get("seat_height", 0.0))
+	var target_raw_act: String = str(chosen.get("activity", ""))
+	var target_is_seated: bool = (target_seat_h > 0.05)
+	var pose_info: Dictionary = _extract_slot_world_pose(chosen, _indoor_room_ref)
+	var target_pos: Vector3 = pose_info["pos"] as Vector3
 	var target_yaw: float = float(pose_info["yaw"])
-	var resolved := _resolve_indoor_slot_activity_and_prop(target_name, target_raw_act, target_is_seated)
+	var resolved: Dictionary = _resolve_indoor_slot_activity_and_prop(target_name, target_raw_act, target_is_seated)
 
 	_indoor_target_slot_name = target_name
 	_indoor_target_pos = target_pos
@@ -4262,18 +4851,18 @@ func _begin_indoor_slot_transition() -> bool:
 	_indoor_target_alt_prop = str(resolved["alt_prop"])
 
 	# Route via room-specific hallway waypoints (Hospital/School/Commander Home) or room-center clearance waypoint!
-	var center_local := _get_room_clearance_local_pos()
-	var center_world := _indoor_room_ref.global_transform * center_local
+	var center_local: Vector3 = _get_room_clearance_local_pos()
+	var center_world: Vector3 = _indoor_room_ref.global_transform * center_local
 	center_world.y = target_pos.y
 	_indoor_waypoint_pos = center_world
 
-	var cur_local := _indoor_room_ref.to_local(global_position)
-	var tgt_local := _indoor_room_ref.to_local(target_pos)
-	var has_hallway_wps := _build_indoor_slot_waypoints(
+	var cur_local: Vector3 = _indoor_room_ref.to_local(global_position)
+	var tgt_local: Vector3 = _indoor_room_ref.to_local(target_pos)
+	var has_hallway_wps: bool = _build_indoor_slot_waypoints(
 		goal_building_id, _indoor_current_slot_name, target_name, cur_local, tgt_local, _indoor_room_ref, _indoor_room_ref.global_position.y
 	)
-	var flat_dist := Vector2(target_pos.x - global_position.x, target_pos.z - global_position.z).length()
-	var opposite_sides := (cur_local.x * tgt_local.x < -0.6) or (cur_local.z * tgt_local.z < -0.6)
+	var flat_dist: float = Vector2(target_pos.x - global_position.x, target_pos.z - global_position.z).length()
+	var opposite_sides: bool = (cur_local.x * tgt_local.x < -0.6) or (cur_local.z * tgt_local.z < -0.6)
 	_indoor_use_center_wp = has_hallway_wps or ((flat_dist > 2.4 or opposite_sides) and (global_position.distance_to(center_world) > 0.85))
 	_indoor_walk_elapsed = 0.0
 
@@ -4287,38 +4876,113 @@ func _begin_indoor_slot_transition() -> bool:
 	return true
 
 
+func _get_hq_office_room_id(slot_name: String) -> String:
+	if slot_name.begins_with("office_pol_"):
+		return "p201"
+	if slot_name.begins_with("office_cos_"):
+		return "p202"
+	if slot_name.begins_with("office_ops_"):
+		return "p203"
+	if slot_name.begins_with("office_log_") or slot_name.begins_with("office_c4isr_"):
+		return "p204"
+	return ""
+
+
 func _try_spontaneous_indoor_pair_chat(player_dist_sq: float) -> void:
-	for i in range(_peer_npcs.size()):
-		var peer := _peer_npcs[i]
-		if peer == null or peer == self or not peer._staged_indoors:
+	var my_hq_room: String = _get_hq_office_room_id(_indoor_current_slot_name) if goal_building_id == "hq_command" else ""
+	for i: int in range(_peer_npcs.size()):
+		var peer: IslandNPC = _peer_npcs[i]
+		if peer == null or peer == self or not peer._staged_indoors or peer._indoor_departing:
 			continue
-		if peer._indoor_move_state != 0 or peer._current_slot_is_seated:
+		if peer._indoor_move_state != 0:
 			continue
-		if peer._indoor_slot_activity == "sleep_lie" or peer._reaction_timer > 0.0 or peer._pair_timer > 0.0:
+		if _is_bed_lying_pose(peer._indoor_slot_activity) or peer._is_bed_or_bunk_slot(peer._indoor_current_slot_name, peer._indoor_slot_activity):
+			continue
+		if peer._reaction_timer > 0.0 or peer._pair_timer > 0.0 or peer._indoor_reply_timer > 0.0:
 			continue
 		if peer._indoor_chat_cooldown > 0.0:
 			continue
-		var dx := global_position.x - peer.global_position.x
-		var dz := global_position.z - peer.global_position.z
-		var d2 := dx * dx + dz * dz
-		if d2 < 0.25 or d2 >= INDOOR_CHAT_DIST_SQ:
+		if goal_building_id == "school" and (is_student or peer.is_student):
 			continue
+		# Same floor check (critical for 2-story hq_command & guest_house!)
+		if absf(global_position.y - peer.global_position.y) > 1.6:
+			continue
+		# BUG-14: Zero-cost partition check between HQ Floor 2 offices (P.201..P.204, e.g. P.203 office_ops_* vs P.204 office_log_*)!
+		if goal_building_id == "hq_command":
+			var peer_hq_room: String = _get_hq_office_room_id(peer._indoor_current_slot_name)
+			if not my_hq_room.is_empty() and not peer_hq_room.is_empty() and my_hq_room != peer_hq_room:
+				continue
+		var dx: float = global_position.x - peer.global_position.x
+		var dz: float = global_position.z - peer.global_position.z
+		var d2: float = dx * dx + dz * dz
+		if d2 < 0.25 or d2 > INDOOR_SEATED_CHAT_DIST_SQ:
+			continue
+		# BUG-14: Line-of-sight Jolt raycast at head height (mask = 1 static walls only, runs only after distance/cooldown filters)
+		var w3d := get_world_3d()
+		if w3d != null:
+			var rq := PhysicsRayQueryParameters3D.create(
+				global_position + Vector3(0.0, 1.35, 0.0),
+				peer.global_position + Vector3(0.0, 1.35, 0.0),
+				1
+			)
+			var hit := w3d.direct_space_state.intersect_ray(rq)
+			if not hit.is_empty():
+				continue
 
-		# Found a nearby standing indoor partner -> face one another & play warm Vietnamese talk_pair!
-		var line := ""
-		if player_dist_sq <= 100.0:
-			if faction_group == "commander_family":
-				var fam_pool := INDOOR_COMMANDER_FAMILY_CHAT_LINES if npc_id == "fam_wife" else INDOOR_COMMANDER_KIDS_CHAT_LINES
-				line = fam_pool[(_rng_seed + _indoor_cycle_count + i) % fam_pool.size()]
+		# Found a nearby seated or standing indoor partner within 3.8m -> 2-turn rhythmic chat + rumor propagation!
+		var sm: _SOCIAL_MEMORY = _get_social_memory()
+		var now_t: float = _get_social_now_t()
+		var rumor_tag: String = ""
+		var rumor_subject: String = ""
+		if sm != null:
+			var prop_mem: Dictionary = sm.try_propagate_rumor(npc_id, [peer.npc_id], now_t, display_name)
+			if prop_mem.is_empty():
+				prop_mem = sm.try_propagate_rumor(peer.npc_id, [npc_id], now_t, peer.display_name)
+			if not prop_mem.is_empty():
+				rumor_tag = str(prop_mem.get("tag", ""))
+				rumor_subject = str(prop_mem.get("subject", ""))
 			else:
-				var is_home := goal_building_id == "commander_home" or goal_building_id.begins_with("civilian_house_") or goal_building_id == "guest_house"
-				var pool := INDOOR_FAMILY_CHAT_LINES if is_home else INDOOR_WORK_CHAT_LINES
-				line = pool[(_rng_seed + _indoor_cycle_count + i) % pool.size()]
-		var peer_eye_h := 1.10 if peer.body_type == "child" else (1.38 if (peer.body_type == "teen_male" or peer.body_type == "teen_female") else 1.58)
-		var my_eye_h := 1.10 if body_type == "child" else (1.38 if (body_type == "teen_male" or body_type == "teen_female") else 1.58)
-		start_pair_conversation(peer.global_position, line, 5.2, peer_eye_h)
-		peer.start_pair_conversation(global_position, "", 5.2, my_eye_h)
-		var cd := 22.0 + float((_rng_seed + i * 3) % 11)
+				var fresh_m: Dictionary = sm.get_freshest_memory(npc_id, now_t, 480.0)
+				if not fresh_m.is_empty():
+					rumor_tag = str(fresh_m.get("tag", ""))
+					rumor_subject = str(fresh_m.get("subject", ""))
+			sm.record_pair_interaction(npc_id, peer.npc_id, 0.04)
+
+		var line1: String = ""
+		var line2: String = ""
+		if player_dist_sq <= 16.0 * 16.0:
+			var period_id: String = GameState.get_time_period_id() if GameState != null else "morning"
+			var seed_v: int = _rng_seed + _indoor_cycle_count * 13 + i * 7 + int(now_t * 0.2)
+			var chat_lines: Array[String] = _SOCIAL_DATA.pick_indoor_seated_chat(
+				goal_building_id,
+				period_id,
+				faction_group,
+				peer.faction_group,
+				rumor_tag,
+				rumor_subject,
+				seed_v
+			)
+			if chat_lines.size() >= 1:
+				line1 = chat_lines[0]
+			if chat_lines.size() >= 2:
+				line2 = chat_lines[1]
+
+		var peer_eye_h: float = 1.10 if peer.body_type == "child" else (1.38 if (peer.body_type == "teen_male" or peer.body_type == "teen_female") else 1.58)
+		var my_eye_h: float = 1.10 if body_type == "child" else (1.38 if (body_type == "teen_male" or body_type == "teen_female") else 1.58)
+		start_pair_conversation(peer.global_position, line1, 6.8, peer_eye_h)
+		peer.start_pair_conversation(global_position, "", 6.8, my_eye_h)
+		if not line2.is_empty():
+			peer._schedule_delayed_indoor_reply(line2, INDOOR_TURN2_DELAY_SEC, global_position, my_eye_h, "", false)
+
+		need_social = maxf(0.08, need_social - 0.30)
+		peer.need_social = maxf(0.08, peer.need_social - 0.30)
+		mood_energy = minf(1.0, mood_energy + 0.04)
+		peer.mood_energy = minf(1.0, peer.mood_energy + 0.04)
+		if sm != null:
+			sm.set_mood_energy(npc_id, mood_energy)
+			sm.set_mood_energy(peer.npc_id, peer.mood_energy)
+
+		var cd: float = 22.0 + float((_rng_seed + i * 3) % 11)
 		_indoor_chat_cooldown = cd
 		peer._indoor_chat_cooldown = cd
 		return
@@ -4507,26 +5171,30 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 					_wall_stuck_timer = 0.0
 				return
 
-		# Reflex arrived (or look-in-place reflex): hold pose & face _reflex_look_pos cleanly
-		_moving_speed = 0.0
-		velocity = Vector3.ZERO
-		_cached_horiz_vel = Vector2.ZERO
-		_is_phys_stationary = true
-		_wall_stuck_timer = 0.0
-		if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
-			_nav_agent.set_velocity(Vector3.ZERO)
-		if _reflex_seated:
-			global_position = _reflex_seat_pos
-			rotation.y = _reflex_seat_yaw
-		elif _is_exact_podium_post(goal_pos):
-			global_position = goal_pos
-			rotation.y = goal_yaw
-		elif _reflex_has_look and not _current_slot_is_seated:
-			var ldx := _reflex_look_pos.x - global_position.x
-			var ldz := _reflex_look_pos.z - global_position.z
-			if ldx * ldx + ldz * ldz > 0.04:
-				rotation.y = lerp_angle(rotation.y, atan2(-ldx, -ldz), clampf(delta * 8.0, 0.0, 1.0))
-		return
+		# BUG-02: Allow walk_nod_greet passing greeting to keep walking smoothly without braking!
+		if _reflex_pose == "walk_nod_greet" and not _reflex_seated:
+			pass
+		else:
+			# Reflex arrived (or look-in-place reflex): hold pose & face _reflex_look_pos cleanly
+			_moving_speed = 0.0
+			velocity = Vector3.ZERO
+			_cached_horiz_vel = Vector2.ZERO
+			_is_phys_stationary = true
+			_wall_stuck_timer = 0.0
+			if use_rvo and _nav_agent != null and _nav_agent.avoidance_enabled:
+				_nav_agent.set_velocity(Vector3.ZERO)
+			if _reflex_seated:
+				global_position = _reflex_seat_pos
+				rotation.y = _reflex_seat_yaw
+			elif _is_exact_podium_post(goal_pos):
+				global_position = goal_pos
+				rotation.y = goal_yaw
+			elif _reflex_has_look and not _current_slot_is_seated:
+				var ldx := _reflex_look_pos.x - global_position.x
+				var ldz := _reflex_look_pos.z - global_position.z
+				if ldx * ldx + ldz * ldz > 0.04:
+					rotation.y = lerp_angle(rotation.y, atan2(-ldx, -ldz), clampf(delta * 8.0, 0.0, 1.0))
+			return
 
 	# Handle door entry arrival pause cleanly before stepping inside building!
 	if _indoor_state == 1:
@@ -4942,10 +5610,21 @@ func _compute_expression_mode(anim_name: String, player_dist_sq: float) -> int:
 		or anim_name == "handshake_bow_seated"
 		or anim_name == "sit_handshake"
 		or anim_name == "bed_handshake"
+		or anim_name == "pour_tea_seated"
+		or anim_name == "play_chess_seated"
+		or anim_name == "sing"
+		or anim_name == "shoulder_pat_buddy"
+		or anim_name == "admire_flower_night"
+		or anim_name == "walk_nod_greet"
 	):
 		return 1
 	if npc_id == "fam_wife" or npc_id == "fam_son" or npc_id == "fam_daughter":
 		if player_dist_sq <= 64.0 or anim_name == "eat_meal" or anim_name == "drink_tea" or anim_name == "sit_watch_tv" or anim_name == "wife_tie_apron":
+			return 1
+	if not _is_eyes_closed_pose(anim_name):
+		if mood_energy < 0.35:
+			return 2
+		if mood_energy >= 0.72:
 			return 1
 	return 0
 
@@ -5041,7 +5720,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 	var at_outdoor_seat := (not _staged_indoors) and _current_slot_is_seated and (_indoor_state == 0) and (not _weather_shelter_active) and (_moving_speed <= 0.22) and (global_position.distance_squared_to(goal_pos) <= 1.25 * 1.25)
 	var seated_now := (_staged_indoors and _current_slot_is_seated) or at_outdoor_seat
 
-	if _is_reflex_active() and base_anim != "sleep_lie":
+	if _is_reflex_active() and not _is_bed_lying_pose(base_anim):
 		if _reflex_has_target and not _reflex_arrived:
 			if _reflex_mode == "vehicle_evade":
 				target_anim = "dodge_sidestep"
@@ -5081,6 +5760,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 			target_prop = base_prop if base_prop == "rifle" else "none"
 		else:
 			target_anim = _reflex_pose if not _reflex_pose.is_empty() else ("salute" if is_military else "idle")
+			if target_anim == "walk_nod_greet":
+				stride_coupled = true
 			if (_reflex_mode == "weather_shelter" or _reflex_mode == "storm_shelter") and target_anim == "rain_dash_cover":
 				target_anim = "shelter_huddle"
 			if not _reflex_prop.is_empty():
@@ -5126,8 +5807,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		if _reaction_anim == "bed_handshake":
 			target_anim = "bed_handshake"
 			target_prop = "none"
-		elif base_anim == "sleep_lie":
-			target_anim = "sleep_lie"
+		elif _is_bed_lying_pose(base_anim):
+			target_anim = base_anim
 			target_prop = base_prop
 		elif _reaction_anim == "sit_handshake" or _reaction_anim == "handshake_bow_seated":
 			target_anim = _reaction_anim
@@ -5153,7 +5834,10 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 				target_prop = "none"
 			else:
 				target_prop = base_prop
-	elif _pair_timer > 0.0 and base_anim != "sleep_lie":
+	elif _staged_indoors and _indoor_move_state == 0 and _indoor_pose_override_timer > 0.0 and not _indoor_pose_override_anim.is_empty() and not _is_bed_lying_pose(base_anim):
+		target_anim = _indoor_pose_override_anim
+		target_prop = "none" if _indoor_pose_override_anim == "raise_hand_class" else base_prop
+	elif _pair_timer > 0.0 and not _is_bed_lying_pose(base_anim):
 		target_anim = "sit_talk" if seated_now else ("listen_nod" if _pair_is_listener else "talk_pair")
 		target_prop = base_prop
 	elif _moving_speed > 0.22:
@@ -5191,6 +5875,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		and not _is_exact_exercise_station(target_anim)
 		and not _is_bar_exercise_anim(target_anim)
 		and not _is_eyes_closed_pose(target_anim)
+		and not _is_bed_lying_pose(target_anim)
 		and target_prop != "rifle"
 		and target_prop != "fish_tray"
 	)
@@ -5206,7 +5891,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 			stride_coupled = (_moving_speed > 0.22)
 
 	if appearance_spec.get("gear", "") == "vendor_apron":
-		var show_apron_now := (target_anim != "sleep_lie") and (_weather_active_gear != "poncho")
+		var show_apron_now := (not _is_bed_lying_pose(target_anim)) and (_weather_active_gear != "poncho")
 		var gear_h := _rig.get("uniform_gear_holder") as Node3D
 		if gear_h != null and gear_h.visible != show_apron_now:
 			gear_h.visible = show_apron_now
@@ -5249,14 +5934,15 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 			"cook_stir", "cook_stir_2hand", "sort_fish", "sort_mail", "sweep_broom", "mend_fishing_net", "crouch_sort_produce", "laundry_hang", "pull_mooring_line": phase_speed = 2.4
 			"type_radar", "type_console", "study_class", "study_write": phase_speed = 2.8
 			"chalk_teach": phase_speed = 2.2
-			"doctor_exam", "inspect_cargo", "inspect_sandtable", "binoculars_look", "binocular_sweep", "fish_cast_reel", "read_tactical_map", "radio_shoulder_check": phase_speed = 1.65
-			"sit_talk", "listen_nod", "sit_phone", "read_book_2hand", "market_bargain", "hand_over_bag", "canteen_laugh_pat", "wife_greet_warm", "wife_tie_apron": phase_speed = 1.8
-			"sit_watch_tv", "sit_idle_relaxed", "elder_taichi", "incense_bow": phase_speed = 1.25
+			"doctor_exam", "inspect_cargo", "inspect_sandtable", "binoculars_look", "binocular_sweep", "fish_cast_reel", "read_tactical_map", "radio_shoulder_check", "brief_tactical_map", "press_camera_shoot", "check_wristwatch", "admire_flower_night": phase_speed = 1.65
+			"sit_talk", "listen_nod", "sit_phone", "read_book_2hand", "market_bargain", "hand_over_bag", "canteen_laugh_pat", "wife_greet_warm", "wife_tie_apron", "raise_hand_class", "pour_tea_seated", "play_chess_seated", "shoulder_pat_buddy", "walk_nod_greet": phase_speed = 1.8
+			"barista", "sing", "wipe_brow_heat": phase_speed = 2.2
+			"sit_watch_tv", "sit_idle_relaxed", "elder_taichi", "incense_bow", "yawn_stretch_tired": phase_speed = 1.25
 			"cheer_clap", "hand_fan_heat": phase_speed = 3.4
 			"dodge_sidestep", "rain_dash_cover": phase_speed = 3.2
 			"photo_pose", "monument_selfie", "check_phone", "stretch_relax", "shelter_huddle", "wind_hold_hat": phase_speed = 1.8
 			"watch_sky", "point_sky", "arms_crossed_brief", "salute_relax", "rifle_guard_shift", "carry_meal_tray", "hold_child_hand": phase_speed = 1.6
-			"meditate_pray", "sleep_lie": phase_speed = 1.0
+			"meditate_pray", "sleep_lie", "bed_rest": phase_speed = 1.0
 			_: phase_speed = 1.6
 		_anim_phase += delta * phase_speed
 
@@ -5318,7 +6004,19 @@ func clear_episodic_memory() -> void:
 	last_event_t = -999.0
 	last_player_greet_t = -999.0
 	_last_event_spoken_t = -999.0
+	_last_interact_rapport_t = -999.0
+	_last_news_rapport_t = -999.0
+	_last_greet_mem_tag = ""
+	_last_greet_mem_t = -999.0
+	_indoor_reply_timer = 0.0
+	_indoor_reply_line = ""
+	_indoor_reply_anim = ""
+	_indoor_reply_allow_bed = false
+	_indoor_pose_override_timer = 0.0
+	_indoor_pose_override_anim = ""
 	mood_energy = 0.75
+	_last_synced_sleep_mood = -1.0
+	_was_sleeping_indoors = false
 	need_rest = 0.30
 	need_social = 0.35
 	need_refreshment = 0.30
@@ -5476,14 +6174,255 @@ func get_interact_prompt() -> String:
 	return "[E] Trò chuyện: %s (%s)" % [display_name, role_title]
 
 
+func _get_social_memory() -> _SOCIAL_MEMORY:
+	if _brain_director != null and is_instance_valid(_brain_director):
+		var sm_b: _SOCIAL_MEMORY = _brain_director.get_social_memory()
+		if sm_b != null and is_instance_valid(sm_b):
+			return sm_b
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		var found: Node = tree.get_first_node_in_group("npc_social_memory")
+		if found is _SOCIAL_MEMORY and is_instance_valid(found):
+			return found as _SOCIAL_MEMORY
+	return null
+
+
+func _get_social_now_t() -> float:
+	if _brain_director != null and is_instance_valid(_brain_director):
+		return _brain_director._elapsed_t
+	return float(Time.get_ticks_msec()) * 0.001
+
+
+func _format_memory_for_commander_dialogue(mem: Dictionary) -> String:
+	var report: String = _SOCIAL_DATA.format_rumor_report_for_commander(mem)
+	if report.is_empty():
+		return ""
+	if faction_group == "commander_family":
+		if npc_id == "fam_wife":
+			if report.begins_with("Thủ trưởng ơi, tôi vừa"):
+				return "Anh Quốc Thông ơi, em vừa" + report.trim_prefix("Thủ trưởng ơi, tôi vừa")
+			if report.begins_with("Tôi vừa nghe"):
+				return "Anh Quốc Thông ơi, em vừa nghe" + report.trim_prefix("Tôi vừa nghe")
+			return "Anh Quốc Thông ơi! " + report
+		else:
+			if report.begins_with("Thủ trưởng ơi, tôi vừa"):
+				return "Bố ơi, con vừa" + report.trim_prefix("Thủ trưởng ơi, tôi vừa")
+			if report.begins_with("Tôi vừa nghe"):
+				return "Bố ơi, con vừa nghe" + report.trim_prefix("Tôi vừa nghe")
+			return "Bố ơi! " + report
+	elif is_child:
+		if report.begins_with("Thủ trưởng ơi, tôi vừa"):
+			return "Chú Thủ trưởng ơi, cháu vừa" + report.trim_prefix("Thủ trưởng ơi, tôi vừa")
+		if report.begins_with("Tôi vừa nghe"):
+			return "Chú Thủ trưởng ơi, cháu vừa nghe" + report.trim_prefix("Tôi vừa nghe")
+		return "Chú Thủ trưởng ơi, " + report
+	elif is_student:
+		if report.begins_with("Thủ trưởng ơi, tôi vừa"):
+			return "Thủ trưởng ơi, em vừa" + report.trim_prefix("Thủ trưởng ơi, tôi vừa")
+		if report.begins_with("Tôi vừa nghe"):
+			return "Thủ trưởng ơi, em vừa nghe" + report.trim_prefix("Tôi vừa nghe")
+		return "Thủ trưởng ơi, " + report
+	elif body_type == "monk_elder":
+		if report.begins_with("Thủ trưởng ơi, tôi vừa"):
+			return "A Di Đà Phật, Thủ trưởng ơi, thầy vừa" + report.trim_prefix("Thủ trưởng ơi, tôi vừa")
+		if report.begins_with("Tôi vừa nghe"):
+			return "A Di Đà Phật, nhà chùa vừa nghe" + report.trim_prefix("Tôi vừa nghe")
+		return "A Di Đà Phật, " + report
+	return report
+
+
+func _get_default_rapport_fallback() -> float:
+	if faction_group == "commander_family" or npc_id == "fam_wife" or npc_id == "fam_son" or npc_id == "fam_daughter":
+		return 92.0
+	if faction_group == "military" or faction_group == "hq":
+		return 48.0
+	if is_military:
+		return 22.0
+	return 18.0
+
+
+func _get_fallback_intent_label() -> String:
+	if _staged_indoors:
+		if not _indoor_intent_text.is_empty():
+			return _indoor_intent_text
+		return _build_indoor_intent_text(_indoor_current_slot_name, _indoor_slot_activity)
+	if is_military:
+		return get_live_duty_status_text()
+	if faction_group == "commander_family":
+		if GameState != null and GameState.is_weekend():
+			return "Đang vui chơi cuối tuần trên đảo"
+		return "Đang sinh hoạt cùng gia đình trên đảo"
+	if faction_group == "market_vendor":
+		return "Đang bán hàng phục vụ quân dân tại Chợ Thị Trấn"
+	if faction_group == "fisherman":
+		return "Đang chuẩn bị ngư cụ tại Âu Tàu Trường Sa"
+	if faction_group == "oil_gas":
+		return "Đang theo dõi vận hành cụm dầu khí Đại Hùng-TS"
+	if faction_group == "school":
+		if is_student:
+			return "Đang vui chơi cuối tuần trên đảo" if (GameState != null and GameState.is_weekend()) else "Đang học tập và sinh hoạt tại Trường Sa"
+		return "Đang công tác tại Trường Tiểu - Trung Học Trường Sa"
+	if body_type == "monk_elder":
+		return "Đang tụng kinh cầu bình an tại Chùa Trường Sa"
+	if faction_group == "visitor":
+		return "Đang tham quan và ghi chép đời sống quân dân đảo"
+	return "Đang sinh hoạt tại thị trấn Trường Sa"
+
+
+func get_dialogue_status_summary() -> Dictionary:
+	var sm: _SOCIAL_MEMORY = _get_social_memory()
+	var now_t: float = _get_social_now_t()
+	var m_energy: float = clampf(mood_energy, 0.0, 1.0)
+	var traits: Dictionary = {}
+	var rap_val: float = _get_default_rapport_fallback()
+	var rap_lbl: String = _SOCIAL_DATA.get_rapport_tier_label(rap_val)
+	var has_news: bool = false
+
+	if sm != null:
+		m_energy = clampf(sm.get_mood_energy(npc_id), 0.0, 1.0)
+		mood_energy = clampf(m_energy, 0.15, 1.0)
+		traits = sm.get_traits(npc_id)
+		rap_val = sm.get_commander_rapport(npc_id)
+		rap_lbl = sm.get_rapport_tier_label(npc_id)
+		var fresh_mem: Dictionary = sm.get_freshest_memory(npc_id, now_t, 720.0, true)
+		has_news = (not fresh_mem.is_empty()) and not bool(fresh_mem.get("spoken_to_cmd", false))
+	else:
+		traits = _SOCIAL_DATA.get_traits_for_npc(npc_id, faction_group, is_military, is_child, body_type)
+		var ticks_s: float = float(Time.get_ticks_msec()) * 0.001
+		has_news = (not last_event_tag.is_empty()) and ((ticks_s - last_event_t) <= 720.0)
+
+	var intent_lbl: String = ""
+	if _staged_indoors:
+		intent_lbl = _indoor_intent_text if not _indoor_intent_text.is_empty() else _build_indoor_intent_text(_indoor_current_slot_name, _indoor_slot_activity)
+	elif _brain_director != null and is_instance_valid(_brain_director):
+		intent_lbl = _brain_director.get_npc_intent_by_id(npc_id)
+	if intent_lbl.is_empty():
+		intent_lbl = _get_fallback_intent_label()
+
+	return {
+		"mood_label": _SOCIAL_DATA.get_mood_label(m_energy),
+		"mood_energy": m_energy,
+		"trait_label": str(traits.get("label", "Ấm áp")),
+		"rapport_label": rap_lbl,
+		"rapport_value": rap_val,
+		"intent_label": intent_lbl,
+		"has_island_news": has_news,
+	}
+
+
+func ask_island_news() -> Dictionary:
+	_reaction_anim = "sit_talk" if _current_slot_is_seated else "patrol_talk"
+	_reaction_timer = 4.2
+	var sm: _SOCIAL_MEMORY = _get_social_memory()
+	var now_t: float = _get_social_now_t()
+	var ticks_s: float = float(Time.get_ticks_msec()) * 0.001
+
+	if sm != null:
+		var mem: Dictionary = sm.get_freshest_memory(npc_id, now_t, 720.0, true)
+		if not mem.is_empty() and not bool(mem.get("spoken_to_cmd", false)):
+			var mtag: String = str(mem.get("tag", ""))
+			sm.mark_memory_spoken_to_commander(npc_id, mtag)
+			_last_greet_mem_tag = mtag
+			_last_greet_mem_t = float(mem.get("time_t", now_t))
+			var speech_news: String = _format_memory_for_commander_dialogue(mem)
+			if speech_news.is_empty():
+				speech_news = _pick_episodic_memory_line(mtag)
+			var hop: int = int(mem.get("hop", 0))
+			var src_hint: String = str(mem.get("source_hint", "")).strip_edges()
+			var badge: String = "Tận mắt chứng kiến" if hop <= 0 else ("Nghe %s kể lại" % (src_hint if not src_hint.is_empty() else "anh em trên đảo"))
+			var rap_delta: float = 0.0
+			if (ticks_s - _last_news_rapport_t) >= RAPPORT_COOLDOWN_SEC:
+				_last_news_rapport_t = ticks_s
+				sm.add_commander_rapport(npc_id, 2.0)
+				rap_delta = 2.0
+			show_speech_bubble(speech_news, 5.2)
+			return {
+				"speech": speech_news,
+				"source_badge": badge,
+				"rapport_delta": rap_delta,
+				"has_news": true,
+			}
+	elif not last_event_tag.is_empty() and (ticks_s - last_event_t) <= 720.0:
+		var syn_mem: Dictionary = {"tag": last_event_tag, "subject": "", "hop": 0, "source_hint": ""}
+		var syn_speech: String = _format_memory_for_commander_dialogue(syn_mem)
+		if syn_speech.is_empty():
+			syn_speech = _pick_episodic_memory_line(last_event_tag)
+		if not syn_speech.is_empty():
+			show_speech_bubble(syn_speech, 5.2)
+			return {
+				"speech": syn_speech,
+				"source_badge": "Tận mắt chứng kiến",
+				"rapport_delta": 0.0,
+				"has_news": true,
+			}
+
+	# Natural island-life tidbit when no fresh special event news is cached!
+	var is_wknd: bool = (GameState != null and GameState.is_weekend())
+	var weather_now: String = GameState.weather if GameState != null else "calm"
+	var period_now: String = GameState.get_time_period_id() if GameState != null else "morning"
+	var tidbit: String = ""
+	if weather_now == "storm":
+		tidbit = "Hiện ngoài khơi gió bão đang mạnh, các tàu cá đã neo an toàn trong Âu Tàu và toàn đảo giữ liên lạc thông suốt!"
+	elif weather_now == "rain":
+		tidbit = "Đảo đang có mưa rào mát dịu, bể nước ngọt với vườn rau tăng gia được tưới mát xanh mơn mởn luôn!"
+	elif is_wknd:
+		if npc_id == "fam_wife":
+			tidbit = "Anh Quốc Thông ơi, cuối tuần rồi nên hai con được nghỉ học vui lắm, bà con với anh em bộ đội cũng ra bờ kè câu cá và tụm quán nước rôm rả!"
+		elif npc_id == "fam_son" or npc_id == "fam_daughter":
+			tidbit = "Bố ơi! Con được nghỉ học cuối tuần thích lắm, lát bố đi dạo bờ kè và ra Quán Nước nghe các chú đàn guitar với mẹ con mình nhé!"
+		elif is_child:
+			tidbit = "Chú Thủ trưởng ơi! Hôm nay cuối tuần cháu được nghỉ học vui chơi khắp quảng trường, chiều còn được nghe các chú đàn guitar ở Quán Nước Quân Dân nữa ạ!"
+		elif body_type == "monk_elder":
+			tidbit = "A Di Đà Phật! Cuối tuần bà con và các cháu nhỏ được nghỉ ngơi vui tươi, quân dân sum vầy bên bờ biển thật an lạc!"
+		else:
+			tidbit = "Hôm nay cuối tuần nên các cháu học sinh được nghỉ học vui chơi khắp quảng trường, chiều còn có tiếng đàn guitar ở Quán Nước Quân Dân!"
+	elif period_now == "evening" or period_now == "night":
+		tidbit = "Tối nay biển lặng, hoa Bàng Vuông bung nở thơm dịu và đèn Hải Đăng Trường Sa quét sáng rõ cả vùng biển quanh đảo!"
+	elif period_now == "sunset":
+		tidbit = "Hoàng hôn hôm nay nhuộm vàng cả Quân Cảng, ngoài sân bóng chuyền khu Tây anh em quân dân đang cổ vũ rất sôi nổi!"
+	else:
+		tidbit = "Hôm nay đảo Trường Sa Lớn bình yên lắm, tàu HQ-179, CSB 8002, CSB 8005 và tàu cá ngư dân trong Âu Tàu đều vận hành nhịp nhàng!"
+
+	if faction_group == "commander_family":
+		var prefix_f: String = "Anh Quốc Thông ơi, " if npc_id == "fam_wife" else "Bố ơi, "
+		if not tidbit.begins_with("Anh Quốc Thông ơi") and not tidbit.begins_with("Bố ơi"):
+			tidbit = prefix_f + tidbit.substr(0, 1).to_lower() + tidbit.substr(1)
+	elif is_child:
+		if not tidbit.begins_with("Chú Thủ trưởng ơi") and not tidbit.begins_with("Chú ơi"):
+			tidbit = "Chú Thủ trưởng ơi, " + tidbit.substr(0, 1).to_lower() + tidbit.substr(1)
+	elif body_type == "monk_elder":
+		if not tidbit.begins_with("A Di Đà Phật"):
+			tidbit = "A Di Đà Phật, " + tidbit.substr(0, 1).to_lower() + tidbit.substr(1)
+	var fb_rap_delta: float = 0.0
+	if sm != null and (ticks_s - _last_news_rapport_t) >= RAPPORT_COOLDOWN_SEC:
+		_last_news_rapport_t = ticks_s
+		sm.add_commander_rapport(npc_id, 2.0)
+		fb_rap_delta = 2.0
+	show_speech_bubble(tidbit, 5.0)
+	return {
+		"speech": tidbit,
+		"source_badge": "Tin sinh hoạt đảo",
+		"rapport_delta": fb_rap_delta,
+		"has_news": false,
+	}
+
+
 func interact_with_commander(player_pos: Vector3) -> String:
 	if get_reflex_priority() < 90:
 		clear_brain_reflex()
-	last_player_greet_t = float(Time.get_ticks_msec()) * 0.001
+	var ticks_s: float = float(Time.get_ticks_msec()) * 0.001
+	last_player_greet_t = ticks_s
+	var sm: _SOCIAL_MEMORY = _get_social_memory()
+	if sm != null:
+		mood_energy = clampf(sm.get_mood_energy(npc_id), 0.15, 1.0)
+		if (ticks_s - _last_interact_rapport_t) >= RAPPORT_COOLDOWN_SEC:
+			_last_interact_rapport_t = ticks_s
+			sm.add_commander_rapport(npc_id, 3.0)
 	var dir := player_pos - global_position
 	_reaction_yaw = atan2(-dir.x, -dir.z)
 	_reaction_anim = "salute" if is_military else ("wife_greet_warm" if npc_id == "fam_wife" else "wave")
 	_reaction_timer = 4.2
+	_update_face_expression(0.016, _reaction_anim, true, 0.0)
 	var line := _pick_contextual_dialogue()
 	show_speech_bubble(line, 5.5)
 	return line
@@ -5504,42 +6443,49 @@ func get_dialogue_data(player_pos: Vector3) -> Dictionary:
 func respond_encourage() -> Dictionary:
 	_reaction_anim = "salute" if is_military else ("wife_greet_warm" if npc_id == "fam_wife" else "wave")
 	_reaction_timer = 3.6
-	var awarded := false
-	var merit_awarded := false
+	var awarded: bool = false
+	var merit_awarded: bool = false
+	var sm: _SOCIAL_MEMORY = _get_social_memory()
 	if _encouraged_day != GameState.day_count:
 		_encouraged_day = GameState.day_count
 		GameState.add_prestige(1.0)
 		GameState.add_morale(2.0)
 		awarded = true
+		mood_energy = clampf(mood_energy + 0.25, 0.15, 1.0)
+		if sm != null:
+			sm.add_commander_rapport(npc_id, 8.0)
+			sm.set_mood_energy(npc_id, mood_energy)
 		if is_military and IslandCommandManager != null and IslandCommandManager.has_method("record_soldier_merit"):
 			IslandCommandManager.call("record_soldier_merit", npc_id, 12, "Thủ trưởng thăm hỏi động viên")
 			merit_awarded = true
-
-	var reply := ""
-	if npc_id == "fam_wife":
-		reply = "Cảm ơn anh Quốc Thông lúc nào cũng thương yêu mẹ con em! Anh nhớ giữ gìn sức khỏe nhé!"
-	elif npc_id == "fam_son":
-		reply = "Con cảm ơn bố Quốc Thông ạ! Con hứa học thật giỏi lớp 7 để sau này nối nghiệp bố bảo vệ biển đảo!"
-	elif npc_id == "fam_daughter":
-		reply = "Con cảm ơn bố ơi! Hôm nay ở lớp con viết chữ đẹp được cô khen lắm đấy bố ạ!"
-	elif school_level == "middle":
-		reply = "Em cảm ơn chú Thủ Trưởng động viên ạ! Chúng em hứa học thật tốt môn Khoa học và Địa lý Biển Đảo!"
-	elif body_type == "child":
-		reply = "Cháu cảm ơn chú Thủ Trưởng nhiều ạ! Cháu hứa sẽ chăm ngoan, học thật giỏi!"
-	elif body_type == "monk_elder":
-		reply = "A Di Đà Phật! Cảm ơn tấm lòng của Thủ Trưởng, chúc quân dân toàn đảo bình an!"
-	elif is_military:
-		reply = "Rõ! Xin cảm ơn Thủ trưởng động viên — toàn đơn vị quyết tâm giữ vững chủ quyền biển đảo!"
 	else:
-		reply = "Cảm ơn Thủ Trưởng luôn quan tâm bà con! Quân dân Trường Sa một lòng gắn bó!"
+		mood_energy = clampf(mood_energy + 0.08, 0.15, 1.0)
+		if sm != null:
+			sm.set_mood_energy(npc_id, mood_energy)
 
+	var rap_val: float = sm.get_commander_rapport(npc_id) if sm != null else _get_default_rapport_fallback()
+	var rap_tier: int = _SOCIAL_DATA.get_rapport_tier_index(rap_val)
+	var enc_group: String = "monk" if body_type == "monk_elder" else faction_group
+	var enc_seed: int = _rng_seed + (GameState.day_count if GameState != null else 1) * 7 + _dialogue_cursor
+	var reply: String = _SOCIAL_DATA.pick_encourage_reply(enc_group, rap_tier, enc_seed, display_name)
+	if npc_id == "fam_son" or npc_id == "fam_daughter":
+		reply = reply.replace("Anh Quốc Thông", "Bố Quốc Thông")
+		reply = reply.replace("cùng vợ con", "cùng cả nhà mình")
+		reply = reply.replace("Hai con lúc nào cũng nhắc bố và tự hào kể về bố với các bạn đấy.", "Con lúc nào cũng tự hào kể về bố với các bạn ở trường đấy!")
+		reply = reply.replace("về anh!", "về bố!")
+		reply = reply.replace("anh hỏi thăm", "bố hỏi thăm")
+		reply = reply.replace("Có anh ở bên", "Có bố ở bên")
+		reply = reply.replace("Cảm ơn anh", "Con cảm ơn bố")
+		reply = reply.replace("cùng anh!", "cùng bố!")
+
+	_update_face_expression(0.016, _reaction_anim, true, 0.0)
 	show_speech_bubble(reply, 4.8)
-	var toast_txt := "[QUÂN DÂN] %s mỉm cười chào Thủ Trưởng!" % display_name
+	var toast_txt: String = "[QUÂN DÂN] %s mỉm cười chào Thủ Trưởng!" % display_name
 	if awarded:
 		if merit_awarded:
-			toast_txt = "[QUÂN DÂN] +1 Uy tín · +2 Tinh thần · +12 Thành tích — %s phấn khởi cảm ơn Thủ Trưởng!" % display_name
+			toast_txt = "[QUÂN DÂN] +1 Uy tín | +2 Tinh thần | +12 Thành tích | +8 Thân tình - %s phấn khởi cảm ơn Thủ Trưởng!" % display_name
 		else:
-			toast_txt = "[QUÂN DÂN] +1 Uy tín · +2 Tinh thần — %s phấn khởi cảm ơn Thủ Trưởng!" % display_name
+			toast_txt = "[QUÂN DÂN] +1 Uy tín | +2 Tinh thần | +8 Thân tình - %s phấn khởi cảm ơn Thủ Trưởng!" % display_name
 	return {
 		"reply": reply,
 		"awarded": awarded,
@@ -5747,8 +6693,40 @@ func _pick_commander_family_dialogue(hr: float, weather: String) -> String:
 
 
 func _pick_contextual_dialogue() -> String:
-	var hr := GameState.time_of_day
-	var weather := GameState.weather
+	var hr: float = GameState.time_of_day
+	var weather: String = GameState.weather
+
+	# V13.0.0 Check 4-event NPCSocialMemory FIRST for ALL 144 NPCs INCLUDING commander_family!
+	var sm: _SOCIAL_MEMORY = _get_social_memory()
+	var now_t: float = _get_social_now_t()
+	var now_sec: float = float(Time.get_ticks_msec()) * 0.001
+	if sm != null:
+		var fresh_mem: Dictionary = sm.get_freshest_memory(npc_id, now_t, 720.0, true)
+		if not fresh_mem.is_empty() and not bool(fresh_mem.get("spoken_to_cmd", false)):
+			var mtag: String = str(fresh_mem.get("tag", ""))
+			var mem_t: float = float(fresh_mem.get("time_t", -999.0))
+			var already_greeted: bool = (mtag == _last_greet_mem_tag) and (absf(mem_t - _last_greet_mem_t) <= 1.0)
+			if not already_greeted:
+				var mem_speech: String = _format_memory_for_commander_dialogue(fresh_mem)
+				if mem_speech.is_empty():
+					mem_speech = _pick_episodic_memory_line(mtag)
+				if not mem_speech.is_empty():
+					# Reserve sm.mark_memory_spoken_to_commander() strictly for ask_island_news() so [E] HUD keeps has_island_news == true!
+					_last_greet_mem_tag = mtag
+					_last_greet_mem_t = mem_t
+					_last_event_spoken_t = now_sec
+					return mem_speech
+
+	if not last_event_tag.is_empty() and (now_sec - last_event_t) <= 180.0 and _last_event_spoken_t < last_event_t:
+		var mem_line: String = _pick_episodic_memory_line(last_event_tag)
+		if not mem_line.is_empty():
+			if faction_group == "commander_family":
+				var fam_mem: Dictionary = {"tag": last_event_tag, "subject": "", "hop": 0, "source_hint": ""}
+				var fam_fmt: String = _format_memory_for_commander_dialogue(fam_mem)
+				if not fam_fmt.is_empty():
+					mem_line = fam_fmt
+			_last_event_spoken_t = now_sec
+			return mem_line
 
 	if faction_group == "commander_family":
 		# Alternate warm time/location-aware family line with curated personal lines on repeated talks!
@@ -5757,13 +6735,6 @@ func _pick_contextual_dialogue() -> String:
 		if use_ctx:
 			return _pick_commander_family_dialogue(hr, weather)
 		return dialogue_pool[(_dialogue_cursor / 2) % dialogue_pool.size()]
-
-	var now_sec := float(Time.get_ticks_msec()) * 0.001
-	if not last_event_tag.is_empty() and (now_sec - last_event_t) <= 180.0 and _last_event_spoken_t < last_event_t:
-		var mem_line := _pick_episodic_memory_line(last_event_tag)
-		if not mem_line.is_empty():
-			_last_event_spoken_t = now_sec
-			return mem_line
 
 	if weather == "storm":
 		if is_military:

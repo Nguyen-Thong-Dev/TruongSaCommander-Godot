@@ -439,7 +439,9 @@ func play_affection_scene(npc: Node, action_id: String) -> void:
 		bool(npc_3d.get("_current_slot_is_seated"))
 		or slot_name.begins_with("sleep_")
 		or indoor_act.begins_with("sleep_")
+		or indoor_act == "bed_rest"
 		or goal_act.begins_with("sleep_")
+		or goal_act == "bed_rest"
 	)
 	var pair := _resolve_clear_pair_positions(p_pos, n_raw, -npc_3d.global_basis.z, spacing, npc_in_furniture, _active_room)
 	var qt_pos: Vector3 = pair["qt_pos"] as Vector3
@@ -2098,16 +2100,16 @@ func _is_npc_lying_in_bed(npc: Node3D) -> bool:
 	if nm_lo.contains("sar_patient") or nm_lo.contains("sarpatient") or _safe_bool_prop(npc, "is_sar_patient") or _safe_bool_prop(npc, "is_bed_patient"):
 		return true
 	var cur_anim: String = _safe_str_prop(npc, "_current_anim").to_lower()
-	if cur_anim.begins_with("sleep_") or cur_anim == "bed_handshake":
+	if cur_anim.begins_with("sleep_") or cur_anim == "bed_rest" or cur_anim == "bed_handshake":
 		return true
 	var act_prop: String = _safe_str_prop(npc, "action").to_lower()
-	if act_prop.begins_with("sleep_") or act_prop == "bed_handshake":
+	if act_prop.begins_with("sleep_") or act_prop == "bed_rest" or act_prop == "bed_handshake":
 		return true
 	var staged: bool = _safe_bool_prop(npc, "_staged_indoors")
 	if staged and _safe_int_prop(npc, "_indoor_move_state", 0) == 0:
 		var in_act: String = _safe_str_prop(npc, "_indoor_slot_activity").to_lower()
 		var in_slot: String = _safe_str_prop(npc, "_indoor_current_slot_name").to_lower()
-		if in_act.begins_with("sleep_") or in_slot.contains("bed") or in_slot == "exam_patient":
+		if in_act.begins_with("sleep_") or in_act == "bed_rest" or in_slot.contains("bed") or in_slot == "exam_patient":
 			return true
 	return false
 

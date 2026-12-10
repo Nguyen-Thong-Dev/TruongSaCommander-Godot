@@ -773,13 +773,17 @@ var _btn_modal_close: Button = null
 var _dialogue_panel: PanelContainer = null
 var _lbl_dlg_name: Label = null
 var _lbl_dlg_role: Label = null
+var _lbl_dlg_mind_status: Label = null
 var _dlg_reward_badge: PanelContainer = null
 var _ico_dlg_reward: TextureRect = null
 var _lbl_dlg_reward: Label = null
 var _lbl_dlg_speech: Label = null
+var _dlg_btn_row: HBoxContainer = null
 var _btn_dlg_encourage: Button = null
+var _btn_dlg_news: Button = null
 var _btn_dlg_report: Button = null
 var _btn_dlg_close: Button = null
+var _dlg_news_asked_this_open: bool = false
 var _family_btn_row: HBoxContainer = null
 var _btn_dlg_fam_1: Button = null
 var _btn_dlg_fam_2: Button = null
@@ -814,6 +818,9 @@ var _style_interact: StyleBoxFlat = null
 var _style_modal: StyleBoxFlat = null
 var _style_modal_btn: StyleBoxFlat = null
 var _style_modal_btn_hi: StyleBoxFlat = null
+var _style_dlg_btn: StyleBoxFlat = null
+var _style_dlg_btn_hi: StyleBoxFlat = null
+var _style_dlg_news_hi: StyleBoxFlat = null
 var _style_family_btn: StyleBoxFlat = null
 var _style_wardrobe_chip: StyleBoxFlat = null
 var _style_wardrobe_chip_active: StyleBoxFlat = null
@@ -908,6 +915,13 @@ func _exit_tree() -> void:
 	_clear_hq_c4isr_modal_refs()
 	_active_dialogue_npc = null
 	_active_pet_dog = null
+	_lbl_dlg_mind_status = null
+	_dlg_btn_row = null
+	_btn_dlg_news = null
+	_dlg_news_asked_this_open = false
+	_style_dlg_btn = null
+	_style_dlg_btn_hi = null
+	_style_dlg_news_hi = null
 	_family_btn_row = null
 	_dlg_scroll = null
 	_wife_wardrobe_box = null
@@ -1212,6 +1226,22 @@ func _init_styles() -> void:
 	_style_modal_btn_hi = _style_modal_btn.duplicate() as StyleBoxFlat
 	_style_modal_btn_hi.bg_color = Color(0.10, 0.30, 0.22, 0.92)
 	_style_modal_btn_hi.border_color = Color(0.45, 0.96, 0.68, 0.95)
+
+	_style_dlg_btn = _style_modal_btn.duplicate() as StyleBoxFlat
+	_style_dlg_btn.content_margin_left = 8.0
+	_style_dlg_btn.content_margin_top = 6.0
+	_style_dlg_btn.content_margin_right = 8.0
+	_style_dlg_btn.content_margin_bottom = 6.0
+
+	_style_dlg_btn_hi = _style_modal_btn_hi.duplicate() as StyleBoxFlat
+	_style_dlg_btn_hi.content_margin_left = 8.0
+	_style_dlg_btn_hi.content_margin_top = 6.0
+	_style_dlg_btn_hi.content_margin_right = 8.0
+	_style_dlg_btn_hi.content_margin_bottom = 6.0
+
+	_style_dlg_news_hi = _style_dlg_btn.duplicate() as StyleBoxFlat
+	_style_dlg_news_hi.bg_color = Color(0.24, 0.17, 0.05, 0.94)
+	_style_dlg_news_hi.border_color = Color(1.0, 0.84, 0.32, 0.96)
 
 	_style_family_btn = _style_modal_btn.duplicate() as StyleBoxFlat
 	_style_family_btn.bg_color = Color(0.30, 0.14, 0.20, 0.94)
@@ -1956,7 +1986,7 @@ func _build_npc_dialogue_panel() -> void:
 	_dialogue_panel.add_child(marg)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
+	vb.add_theme_constant_override("separation", 6)
 	marg.add_child(vb)
 
 	var hdr := HBoxContainer.new()
@@ -2006,6 +2036,17 @@ func _build_npc_dialogue_panel() -> void:
 	_btn_dlg_close.pressed.connect(close_npc_dialogue)
 	hdr.add_child(_btn_dlg_close)
 
+	# V13.0.0 Subtle NPC Mind / Mood / Trait / Rapport / Intent Line (hidden for non-IslandNPCs)
+	_lbl_dlg_mind_status = Label.new()
+	_lbl_dlg_mind_status.name = "LblNPCMindStatus"
+	_lbl_dlg_mind_status.visible = false
+	_lbl_dlg_mind_status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lbl_dlg_mind_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_dlg_mind_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_dlg_mind_status.add_theme_font_size_override("font_size", 11)
+	_lbl_dlg_mind_status.add_theme_color_override("font_color", Color(0.68, 0.90, 0.96))
+	vb.add_child(_lbl_dlg_mind_status)
+
 	_dlg_scroll = ScrollContainer.new()
 	_dlg_scroll.name = "NPCDialogueScroll"
 	_dlg_scroll.scroll_deadzone = 18
@@ -2027,19 +2068,39 @@ func _build_npc_dialogue_panel() -> void:
 	_lbl_dlg_speech.add_theme_color_override("font_color", Color(0.97, 0.98, 1.0))
 	body_vb.add_child(_lbl_dlg_speech)
 
-	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 10)
-	body_vb.add_child(btn_row)
+	_dlg_btn_row = HBoxContainer.new()
+	_dlg_btn_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dlg_btn_row.add_theme_constant_override("separation", 8)
+	body_vb.add_child(_dlg_btn_row)
 
-	_btn_dlg_encourage = _make_btn("Thăm hỏi / Động viên (+Uy tín)", Vector2(0, 48), _style_modal_btn_hi, Color(0.94, 1.0, 0.95), "chat", Color(0.70, 1.0, 0.84))
+	_btn_dlg_encourage = _make_btn("Động viên (+Uy tín)", Vector2(0, 48), _style_dlg_btn_hi, Color(0.94, 1.0, 0.95), "chat", Color(0.70, 1.0, 0.84))
 	_btn_dlg_encourage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_dlg_encourage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_btn_dlg_encourage.add_theme_font_size_override("font_size", 12)
+	if UIIcons != null:
+		UIIcons.apply_button_icon(_btn_dlg_encourage, "chat", 16, Color(0.70, 1.0, 0.84))
 	_btn_dlg_encourage.pressed.connect(_on_dlg_encourage_pressed)
-	btn_row.add_child(_btn_dlg_encourage)
+	_dlg_btn_row.add_child(_btn_dlg_encourage)
 
-	_btn_dlg_report = _make_btn("Nghe báo cáo khu vực", Vector2(0, 48), _style_modal_btn, Color(0.92, 0.97, 1.0), "clipboard", Color(0.56, 0.92, 1.0))
+	_btn_dlg_news = _make_btn("Hỏi tin tức đảo", Vector2(0, 48), _style_dlg_btn, Color(0.92, 0.97, 1.0), "radio", Color(0.56, 0.92, 1.0))
+	_btn_dlg_news.name = "BtnDlgIslandNews"
+	_btn_dlg_news.visible = false
+	_btn_dlg_news.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_dlg_news.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_btn_dlg_news.add_theme_font_size_override("font_size", 12)
+	if UIIcons != null:
+		UIIcons.apply_button_icon(_btn_dlg_news, "radio", 16, Color(0.56, 0.92, 1.0))
+	_btn_dlg_news.pressed.connect(_on_dlg_news_pressed)
+	_dlg_btn_row.add_child(_btn_dlg_news)
+
+	_btn_dlg_report = _make_btn("Nghe báo cáo khu vực", Vector2(0, 48), _style_dlg_btn, Color(0.92, 0.97, 1.0), "clipboard", Color(0.56, 0.92, 1.0))
 	_btn_dlg_report.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_dlg_report.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_btn_dlg_report.add_theme_font_size_override("font_size", 12)
+	if UIIcons != null:
+		UIIcons.apply_button_icon(_btn_dlg_report, "clipboard", 16, Color(0.56, 0.92, 1.0))
 	_btn_dlg_report.pressed.connect(_on_dlg_report_pressed)
-	btn_row.add_child(_btn_dlg_report)
+	_dlg_btn_row.add_child(_btn_dlg_report)
 
 	# V8.2.0 Contextual Family Affection Row (visible ONLY for commander_family NPCs!)
 	_family_btn_row = HBoxContainer.new()
@@ -2178,14 +2239,16 @@ func _build_pet_dog_panel() -> void:
 func _sync_dialogue_panel_height() -> void:
 	if _dialogue_panel == null:
 		return
-	var fam_vis := (_family_btn_row != null and _family_btn_row.visible)
-	var wardrobe_vis := (_wife_wardrobe_box != null and _wife_wardrobe_box.visible)
-	var base_h := 196.0
+	var fam_vis: bool = (_family_btn_row != null and _family_btn_row.visible)
+	var wardrobe_vis: bool = (_wife_wardrobe_box != null and _wife_wardrobe_box.visible)
+	var mind_vis: bool = (_lbl_dlg_mind_status != null and _lbl_dlg_mind_status.visible)
+	var mind_extra: float = (26.0 if _last_safe_w < 740.0 else 20.0) if mind_vis else 0.0
+	var base_h: float = 196.0 + mind_extra
 	if wardrobe_vis:
-		base_h = 330.0 if _last_safe_w < 600.0 else 300.0
+		base_h = (330.0 if _last_safe_w < 600.0 else 300.0) + mind_extra
 	elif fam_vis:
-		base_h = 240.0
-	var max_h := maxf(180.0, _last_safe_h - 14.0)
+		base_h = 240.0 + mind_extra
+	var max_h: float = maxf(180.0, _last_safe_h - 14.0)
 	_dialogue_panel.offset_top = -minf(base_h, max_h)
 	_dialogue_panel.offset_bottom = -10.0
 
@@ -2219,6 +2282,7 @@ func _on_wife_wardrobe_chip_pressed(outfit_id: String) -> void:
 		_lbl_dlg_speech.text = "\"%s\"" % reply
 	var badge_lbl := GameState.get_phuong_anh_outfit_label(outfit_id) if (GameState != null and GameState.has_method("get_phuong_anh_outfit_label")) else outfit_id
 	_show_dlg_reward_badge(badge_lbl, "wardrobe")
+	_refresh_dlg_mind_status()
 
 
 func _on_dlg_family_action_pressed(slot: int) -> void:
@@ -2306,6 +2370,66 @@ func _show_dlg_reward_badge(badge_text: String, icon_id: String = "heart") -> vo
 	_dlg_reward_badge.visible = true
 
 
+func _refresh_dlg_mind_status() -> void:
+	var npc: Node = _active_dialogue_npc
+	var valid_npc: bool = (npc != null and is_instance_valid(npc))
+	var has_news_flag: bool = false
+
+	if _lbl_dlg_mind_status != null:
+		if valid_npc and npc.has_method("get_dialogue_status_summary"):
+			var sum_v: Variant = npc.call("get_dialogue_status_summary")
+			if sum_v is Dictionary:
+				var sd: Dictionary = sum_v as Dictionary
+				var mood_lbl: String = str(sd.get("mood_label", "")).strip_edges()
+				var trait_lbl: String = str(sd.get("trait_label", "")).strip_edges()
+				var rapport_lbl: String = str(sd.get("rapport_label", "")).strip_edges()
+				var rapport_pct: int = clampi(int(round(float(sd.get("rapport_value", 0.0)))), 0, 100)
+				var intent_lbl: String = str(sd.get("intent_label", "")).strip_edges()
+				has_news_flag = bool(sd.get("has_island_news", false))
+
+				var parts: PackedStringArray = PackedStringArray()
+				if not mood_lbl.is_empty():
+					parts.append("Tâm trạng: %s" % mood_lbl)
+				if not trait_lbl.is_empty():
+					parts.append("Tính cách: %s" % trait_lbl)
+				if not rapport_lbl.is_empty():
+					parts.append("Thân tình: %s (%d%%)" % [rapport_lbl, rapport_pct])
+				if not intent_lbl.is_empty():
+					parts.append(intent_lbl)
+
+				if not parts.is_empty():
+					_lbl_dlg_mind_status.text = " · ".join(parts)
+					_lbl_dlg_mind_status.visible = true
+				else:
+					_lbl_dlg_mind_status.visible = false
+			else:
+				_lbl_dlg_mind_status.visible = false
+		else:
+			_lbl_dlg_mind_status.visible = false
+
+	if _btn_dlg_news != null:
+		var can_ask_news: bool = valid_npc and npc.has_method("ask_island_news")
+		_btn_dlg_news.visible = can_ask_news
+		if can_ask_news:
+			var show_new_hi: bool = has_news_flag and (not _dlg_news_asked_this_open)
+			if show_new_hi:
+				_btn_dlg_news.text = "Hỏi tin tức đảo (Mới)"
+				_btn_dlg_news.add_theme_stylebox_override("normal", _style_dlg_news_hi)
+				_btn_dlg_news.add_theme_stylebox_override("hover", _style_dlg_news_hi)
+				_btn_dlg_news.add_theme_color_override("font_color", Color(1.0, 0.94, 0.62))
+				if UIIcons != null:
+					UIIcons.apply_button_icon(_btn_dlg_news, "radio", 16, Color(1.0, 0.86, 0.36))
+			else:
+				_btn_dlg_news.text = "Hỏi tin tức đảo"
+				_btn_dlg_news.add_theme_stylebox_override("normal", _style_dlg_btn)
+				_btn_dlg_news.add_theme_stylebox_override("hover", _style_dlg_btn)
+				_btn_dlg_news.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0))
+				if UIIcons != null:
+					UIIcons.apply_button_icon(_btn_dlg_news, "radio", 16, Color(0.56, 0.92, 1.0))
+
+	_sync_dialogue_panel_height()
+
+
 func open_npc_dialogue(data: Dictionary) -> void:
 	if _dialogue_panel == null:
 		return
@@ -2315,11 +2439,12 @@ func open_npc_dialogue(data: Dictionary) -> void:
 	_hide_toast_immediately()
 	GameState.release_mouse_capture()
 	_active_dialogue_npc = data.get("npc", null) as Node
+	_dlg_news_asked_this_open = false
 	_lbl_dlg_name.text = str(data.get("name", "Chiến sĩ Trường Sa"))
 	_lbl_dlg_role.text = "·  " + str(data.get("role", "Quân dân Đảo"))
 	_lbl_dlg_speech.text = "\"%s\"" % str(data.get("speech", ""))
 	var can_boost := bool(data.get("can_boost", true))
-	_btn_dlg_encourage.text = "Thăm hỏi / Động viên (+Uy tín)" if can_boost else "Thăm hỏi / Động viên"
+	_btn_dlg_encourage.text = "Động viên (+Uy tín)" if can_boost else "Động viên"
 	var init_badge := str(data.get("reward_badge", ""))
 	_show_dlg_reward_badge(init_badge, "star" if not init_badge.is_empty() else "heart")
 
@@ -2371,7 +2496,7 @@ func open_npc_dialogue(data: Dictionary) -> void:
 	if _dlg_scroll != null:
 		_dlg_scroll.scroll_vertical = 0
 		TouchScrollGuard.refresh_children(_dlg_scroll)
-	_sync_dialogue_panel_height()
+	_refresh_dlg_mind_status()
 
 	_dialogue_panel.visible = true
 	if GameState != null:
@@ -2394,6 +2519,11 @@ func close_npc_dialogue() -> void:
 	_fam_action_2 = ""
 	if _dlg_reward_badge != null:
 		_dlg_reward_badge.visible = false
+	if _lbl_dlg_mind_status != null:
+		_lbl_dlg_mind_status.visible = false
+	if _btn_dlg_news != null:
+		_btn_dlg_news.visible = false
+	_dlg_news_asked_this_open = false
 	_active_dialogue_npc = null
 	if GameState != null:
 		GameState.pop_modal("npc_dialogue")
@@ -2434,7 +2564,7 @@ func _on_dlg_encourage_pressed() -> void:
 					GameState.push_modal("npc_dialogue")
 
 		_lbl_dlg_speech.text = "\"%s\"" % reply_text
-		_btn_dlg_encourage.text = "Thăm hỏi / Động viên"
+		_btn_dlg_encourage.text = "Động viên"
 		var dp: int = int(round((GameState.prestige - p_before) if GameState != null else 0.0))
 		var dm: int = int(round((GameState.morale - m_before) if GameState != null else 0.0))
 		var awarded: bool = bool(res.get("awarded", false))
@@ -2452,6 +2582,7 @@ func _on_dlg_encourage_pressed() -> void:
 				badge_txt = "Đã thăm hỏi hôm nay"
 		_show_dlg_reward_badge(badge_txt, "heart" if (awarded or dp > 0 or dm > 0) else "check")
 		_refresh_pill_text()
+		_refresh_dlg_mind_status()
 	else:
 		if GameState != null:
 			GameState.add_morale(1.0)
@@ -2473,6 +2604,38 @@ func _on_dlg_encourage_pressed() -> void:
 		_lbl_dlg_speech.text = "\"%s\"" % fallback_reply
 		_show_dlg_reward_badge("+1 Tinh thần", "heart")
 		_refresh_pill_text()
+		_refresh_dlg_mind_status()
+
+
+func _on_dlg_news_pressed() -> void:
+	var target_npc: Node = _active_dialogue_npc
+	if target_npc == null or not is_instance_valid(target_npc) or not target_npc.has_method("ask_island_news"):
+		return
+	var res_v: Variant = target_npc.call("ask_island_news")
+	var res: Dictionary = res_v as Dictionary if res_v is Dictionary else {}
+	var speech_txt: String = str(res.get("speech", "")).strip_edges()
+	var source_badge: String = str(res.get("source_badge", "")).strip_edges()
+	var rapport_delta: float = float(res.get("rapport_delta", 0.0))
+	var has_news: bool = bool(res.get("has_news", false))
+
+	if speech_txt.is_empty():
+		speech_txt = "Báo cáo Thủ Trưởng: Hôm nay trên đảo mọi hoạt động đều bình yên, chưa có tin mới đột xuất ạ!"
+	var quoted_speech: String = speech_txt if (speech_txt.begins_with("\"") and speech_txt.ends_with("\"")) else ("\"%s\"" % speech_txt)
+	if _lbl_dlg_speech != null:
+		_lbl_dlg_speech.text = ("[%s] %s" % [source_badge, quoted_speech]) if not source_badge.is_empty() else quoted_speech
+
+	if rapport_delta > 0.0:
+		var r_delta_i: int = maxi(1, int(round(rapport_delta)))
+		_show_dlg_reward_badge("+%d Thân tình" % r_delta_i, "radio" if has_news else "heart")
+	elif not source_badge.is_empty():
+		_show_dlg_reward_badge(source_badge, "radio")
+	elif _dlg_reward_badge != null:
+		_dlg_reward_badge.visible = false
+
+	_dlg_news_asked_this_open = true
+	_refresh_dlg_mind_status()
+	if _dlg_scroll != null:
+		_dlg_scroll.scroll_vertical = 0
 
 
 func _on_dlg_report_pressed() -> void:
@@ -2483,6 +2646,7 @@ func _on_dlg_report_pressed() -> void:
 		_lbl_dlg_speech.text = "\"%s\"" % rep
 	else:
 		_lbl_dlg_speech.text = "\"Báo cáo Thủ Trưởng: Khu vực đảm bảo an toàn 100%, mọi hoạt động trực sẵn sàng chiến đấu bình thường!\""
+	_refresh_dlg_mind_status()
 
 
 func _make_btn(lbl: String, min_sz: Vector2, style: StyleBox, col: Color = Color(0.94, 0.98, 1.0), icon_id: String = "", icon_tint: Color = Color.WHITE) -> Button:
@@ -4774,9 +4938,16 @@ func _apply_safe_area() -> void:
 			_btn_sub_ext_pilot.add_theme_font_size_override("font_size", 13 if narrow else 14)
 	_update_modal_panel_bounds()
 	if _dialogue_panel != null:
-		var dlg_hw := minf(350.0, (safe_w - 20.0) * 0.5)
+		var dlg_hw: float = minf(360.0, (safe_w - 16.0) * 0.5)
 		_dialogue_panel.offset_left = -dlg_hw
 		_dialogue_panel.offset_right = dlg_hw
+		var dlg_narrow: bool = safe_w < 740.0
+		if _dlg_btn_row != null:
+			_dlg_btn_row.add_theme_constant_override("separation", 6 if dlg_narrow else 8)
+		var dlg_btn_fs: int = 12 if dlg_narrow else 13
+		for db: Button in [_btn_dlg_encourage, _btn_dlg_news, _btn_dlg_report]:
+			if db != null:
+				db.add_theme_font_size_override("font_size", dlg_btn_fs)
 		_sync_dialogue_panel_height()
 	if _pet_dog_panel != null:
 		var dog_hw := minf(280.0, (safe_w - 20.0) * 0.5)

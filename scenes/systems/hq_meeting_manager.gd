@@ -137,6 +137,8 @@ var _is_manual: bool = false
 var _is_storm_emergency: bool = false
 var _manual_cooldown_left: float = 0.0
 var _meetings_concluded_total: int = 0
+var _last_concluded_short_title: String = ""
+var _in_save_load_emit: bool = false
 
 var _tracked_day: int = 1
 var _concluded_types_today: Dictionary = {}
@@ -565,6 +567,8 @@ func get_meeting_state() -> Dictionary:
 		"type": _active_type if (_active or _reminding) else "",
 		"title": title_str,
 		"short_title": short_str,
+		"last_concluded_short_title": _last_concluded_short_title,
+		"from_save_load": _in_save_load_emit,
 		"start_hour": _start_hour,
 		"end_hour": _end_hour,
 		"attendees": attendees_arr,
@@ -1032,6 +1036,7 @@ func conclude_meeting(directive_idx: int) -> Dictionary:
 
 	# Always mark concluded today for BOTH manual & scheduled meetings so neither rewards nor scheduled sessions repeat same day!
 	_concluded_types_today[mtype] = true
+	_last_concluded_short_title = str(mdef.get("short_title", ""))
 
 	_active = false
 	_reminding = false
@@ -1099,6 +1104,7 @@ func get_delegation_state() -> Dictionary:
 		"received_today": _delegation_received_today,
 		"location_hint": DELEGATION_LOCATION_HINT,
 		"total_received": _delegation_total_received,
+		"from_save_load": _in_save_load_emit,
 	}
 
 
@@ -1310,6 +1316,7 @@ func import_save_dict(data: Dictionary) -> void:
 	_is_storm_emergency = false
 	_manual_cooldown_left = 0.0
 	_meetings_concluded_total = 0
+	_last_concluded_short_title = ""
 	_tracked_day = _get_cur_day()
 	_concluded_types_today.clear()
 	_rewarded_types_today.clear()
@@ -1387,9 +1394,11 @@ func import_save_dict(data: Dictionary) -> void:
 				_end_hour = fposmod(saved_end_abs, 24.0)
 
 	_prune_expired_buffs()
+	_in_save_load_emit = true
 	_evaluate_schedules(false)
 	meeting_state_changed.emit(get_meeting_state())
 	delegation_state_changed.emit(get_delegation_state())
+	_in_save_load_emit = false
 
 
 func reset_for_new_game() -> void:

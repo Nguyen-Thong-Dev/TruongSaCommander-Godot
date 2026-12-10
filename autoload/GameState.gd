@@ -916,6 +916,29 @@ func get_full_calendar_string(for_day_count: int = -1) -> String:
 	return "%s (Ngày %d)" % [str(cal["display_full"]), int(cal["day_count"])]
 
 
+func is_weekend(for_day_count: int = -1) -> bool:
+	var d: Dictionary = get_calendar_date(for_day_count)
+	return int(d.get("weekday_idx", 1)) >= 6
+
+
+func get_time_period_id(hr: float = -1.0) -> String:
+	var raw_hr: float = time_of_day if hr < 0.0 else hr
+	var h: float = fposmod(raw_hr if is_finite(raw_hr) else time_of_day, 24.0)
+	if h >= 5.0 and h < 6.75:
+		return "dawn"
+	if h >= 6.75 and h < 11.25:
+		return "morning"
+	if h >= 11.25 and h < 13.75:
+		return "noon"
+	if h >= 13.75 and h < 16.75:
+		return "afternoon"
+	if h >= 16.75 and h < 18.50:
+		return "sunset"
+	if h >= 18.50 and h < 21.50:
+		return "evening"
+	return "night"
+
+
 func get_weather_label_vi() -> String:
 	match weather:
 		"rain":
