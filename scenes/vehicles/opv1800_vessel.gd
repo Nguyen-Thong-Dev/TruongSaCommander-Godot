@@ -94,6 +94,9 @@ var _has_ukc: bool = false
 # Visual & Articulated Rig References
 var _model_root: Node3D = null
 var _mooring_rig: Node3D = null
+var _lower_interior_group: Node3D = null
+var _occluder_inst: OccluderInstance3D = null
+var _interior_lights: Array[OmniLight3D] = []
 var _flag_mi: MeshInstance3D = null
 var _flag_mat: ShaderMaterial = null
 var _gun_yaw: Node3D = null
@@ -114,6 +117,23 @@ var _propellers: Array[Node3D] = []
 var _rudders: Array[Node3D] = []
 var _deck_crew_group: Node3D = null
 var _crew_rigs: Array[Dictionary] = []
+var _crew_stations: Array[Dictionary] = []
+var _living_ai: Node = null
+var _crew_npc_map: Dictionary = {}
+var _crew_bound_once: bool = false
+var _walk_zones: Array[Dictionary] = []
+var _stairs: Array[Dictionary] = []
+var _walk_blockers: Array[Dictionary] = []
+var _cached_ocean_mesh: Node = null
+var _ocean_cutout_active: bool = false
+var _cached_player_node: Node3D = null
+var _player_hull_guard_active: bool = false
+var _player_onboard_foot_active: bool = false
+var _player_foot_local_pos: Vector3 = Vector3.ZERO
+var _last_cam_dist_sq: float = 999999.0
+
+const WALK_CAM_FAR_OUTDOOR: float = 11000.0
+const WALK_CAM_FAR_ENCLOSED: float = 48.0
 
 # VFX & Audio
 var _bow_wave_vfx: ShipBowWaveVFX = null
@@ -298,6 +318,14 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _ocean_cutout_active:
+		var ocean := _resolve_ocean_mesh()
+		if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
+			ocean.call("set_hull_cutout", false)
+		_ocean_cutout_active = false
+	if _player_hull_guard_active:
+		_sync_player_hull_guard(false)
+	_set_interior_lights_visible(false)
 	if _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
 		_ocean_physics.unregister_ship_footprint(VESSEL_ID)
 	if _binoculars_active:
@@ -342,6 +370,18 @@ func _exit_tree() -> void:
 	_flag_mi = null
 	_flag_mat = null
 	_mooring_rig = null
+	_lower_interior_group = null
+	_occluder_inst = null
+	_interior_lights.clear()
+	_walk_zones.clear()
+	_stairs.clear()
+	_walk_blockers.clear()
+	_crew_stations.clear()
+	_crew_npc_map.clear()
+	_living_ai = null
+	_crew_bound_once = false
+	_cached_ocean_mesh = null
+	_cached_player_node = null
 	_curved_wake = null
 	_bow_wave_vfx = null
 	_radars.clear()
@@ -403,6 +443,38 @@ func _build_vessel_visuals() -> void:
 			if ru is Node3D:
 				_rudders.append(ru as Node3D)
 	_deck_crew_group = refs.get("deck_crew_group") as Node3D
+	_lower_interior_group = refs.get("lower_interior_group") as Node3D
+	_occluder_inst = refs.get("occluder_inst") as OccluderInstance3D
+	_interior_lights.clear()
+	var il_v: Variant = refs.get("interior_lights")
+	if il_v is Array:
+		for ol in (il_v as Array):
+			if ol is OmniLight3D:
+				_interior_lights.append(ol as OmniLight3D)
+	_crew_stations.clear()
+	var cs_v: Variant = refs.get("crew_stations")
+	if cs_v is Array:
+		for cs in (cs_v as Array):
+			if cs is Dictionary:
+				_crew_stations.append(cs as Dictionary)
+	_walk_zones.clear()
+	var wz_v: Variant = refs.get("walk_zones")
+	if wz_v is Array:
+		for wz in (wz_v as Array):
+			if wz is Dictionary:
+				_walk_zones.append(wz as Dictionary)
+	_stairs.clear()
+	var st_v: Variant = refs.get("stairs")
+	if st_v is Array:
+		for st_d in (st_v as Array):
+			if st_d is Dictionary:
+				_stairs.append(st_d as Dictionary)
+	_walk_blockers.clear()
+	var wb_v: Variant = refs.get("walk_blockers")
+	if wb_v is Array:
+		for wb in (wb_v as Array):
+			if wb is Dictionary:
+				_walk_blockers.append(wb as Dictionary)
 	var crew_v: Variant = refs.get("crew_rigs")
 	if crew_v is Array:
 		for cr in (crew_v as Array):
@@ -1063,6 +1135,7 @@ func _physics_process(delta: float) -> void:
 				_sync_player_onboard_transform()
 				_update_cameras(dt)
 				_push_hud_telemetry(dt)
+			_sync_interior_ocean_and_lights()
 			return
 
 	# 2. Active Maritime SAR state machine tick
@@ -1098,7 +1171,7 @@ func _physics_process(delta: float) -> void:
 	_prev_world_pos = global_position
 	_sync_ocean_ship_footprint()
 
-	# 6. Subsystems, Crew, Weapons, Water Cannons, Cameras
+	# 6. Subsystems, Crew, Weapons, Water Cannons, Cameras, Interior Cutout & Lights
 	_apply_davit_pose(dt)
 	_update_visual_subsystems(dt)
 	_update_weapons_and_water_cannons(dt)
@@ -1108,6 +1181,7 @@ func _physics_process(delta: float) -> void:
 		_sync_player_onboard_transform()
 		_update_cameras(dt)
 		_push_hud_telemetry(dt)
+	_sync_interior_ocean_and_lights()
 
 
 func _push_hud_telemetry(dt: float) -> void:
@@ -1350,7 +1424,7 @@ func _push_point_out_obstacles(next_xz: Vector2) -> Vector2:
 	# Piers, Causeways, SW Fishing Lock & Breakwaters (leaves Finger Pier 3 West slip X in [165..202] open!)
 	var pier3_x0: float = 207.2 if _ap_phase == ApPhase.AP_BACK_IN_BERTH else 202.0
 	p = _push_rect(p, 2.0, 256.0, -24.0, 16.0)       # Main Naval Pier Spine
-	p = _push_rect(p, 126.0, 165.0, 6.0, 108.0)      # Finger Pier 2 + Kilo 183
+	p = _push_rect(p, 139.0, 165.0, 6.0, 108.0)      # Finger Pier 2 concrete [142..158] + margin (Kilo 636 at X=133.5)
 	p = _push_rect(p, pier3_x0, 234.0, 6.0, 114.0)   # Finger Pier 3 concrete (leaves HALF_BEAM_M=6.85m clearance!)
 	p = _push_rect(p, 248.0, 366.0, -20.0, 128.0)    # Zone B + Drydock + SE Breakwater
 	p = _push_rect(p, 352.0, 426.0, -16.0, 156.0)    # HQ-179 Trestle & Outer Pier
@@ -1488,14 +1562,181 @@ func _update_visual_subsystems(dt: float) -> void:
 	_update_crew_animations(dt)
 
 
+# ==============================================================================
+# REAL ISLANDNPC SHIPBOARD CREW SYNC (5 STATIONS, ZERO DUPLICATE CLONES)
+# ==============================================================================
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	_crew_npc_map.clear()
+	_crew_bound_once = false
+	_resolve_and_sync_crew_npcs(true)
+	_sync_lod_visibility(true)
+
+
+func get_nearest_interactable_crew(world_pos: Vector3, max_dist: float = 2.8) -> Node:
+	if _crew_stations.is_empty():
+		return null
+	var best_npc: Node = null
+	var best_d2: float = max_dist * max_dist
+	for i: int in range(_crew_stations.size()):
+		var entry: Dictionary = _crew_stations[i]
+		var anchor: Node3D = entry.get("node") as Node3D
+		if anchor == null or not is_instance_valid(anchor) or not anchor.is_visible_in_tree():
+			continue
+		var npc_id: String = str(entry.get("npc_id", ""))
+		var npc: Node = _crew_npc_map.get(npc_id, null) as Node
+		if npc == null or not is_instance_valid(npc):
+			continue
+		var gp: Vector3 = anchor.global_position
+		if absf(gp.y - world_pos.y) > 1.85:
+			continue
+		var d2: float = gp.distance_squared_to(world_pos)
+		if d2 <= best_d2:
+			best_d2 = d2
+			best_npc = npc
+	return best_npc
+
+
+func _resolve_and_sync_crew_npcs(force_refresh: bool) -> void:
+	if _crew_stations.is_empty():
+		return
+	if _living_ai == null or not is_instance_valid(_living_ai):
+		var par := get_parent()
+		if par != null:
+			var auto_ai := par.get_node_or_null("LivingIslandAI")
+			if auto_ai != null and is_instance_valid(auto_ai):
+				_living_ai = auto_ai
+	if _living_ai == null or not is_instance_valid(_living_ai):
+		return
+
+	if force_refresh or not _crew_bound_once:
+		var found_all: bool = true
+		var has_lookup: bool = _living_ai.has_method("get_npc_by_id")
+		var npcs_arr: Variant = null if has_lookup else _living_ai.get("npcs")
+		for i: int in range(_crew_stations.size()):
+			var entry: Dictionary = _crew_stations[i]
+			var npc_id: String = str(entry.get("npc_id", ""))
+			var npc: Node = null
+			if has_lookup:
+				npc = _living_ai.call("get_npc_by_id", npc_id) as Node
+			elif npcs_arr is Array:
+				for cand in (npcs_arr as Array):
+					if cand != null and is_instance_valid(cand) and str(cand.get("npc_id")) == npc_id:
+						npc = cand as Node
+						break
+			if npc != null and is_instance_valid(npc):
+				_crew_npc_map[npc_id] = npc
+				_ensure_station_rig_synced(entry, npc)
+			else:
+				found_all = false
+		if found_all:
+			_crew_bound_once = true
+
+
+func _ensure_station_rig_synced(entry: Dictionary, npc: Node) -> void:
+	var anchor: Node3D = entry.get("node") as Node3D
+	if anchor == null or not is_instance_valid(anchor):
+		return
+	var spec: Dictionary = entry.get("spec", {}) as Dictionary
+	var want_body: String = str(npc.get("body_type"))
+	if want_body.is_empty():
+		want_body = str(spec.get("default_body_type", "male_adult"))
+
+	var rig: Dictionary = entry.get("rig", {}) as Dictionary
+	var cur_body: String = str(entry.get("rig_body_type", ""))
+	if rig.is_empty() or cur_body != want_body:
+		for ch: Node in anchor.get_children():
+			ch.queue_free()
+		rig = HumanoidRigHelper.build_character_rig(anchor, false, want_body)
+		entry["rig"] = rig
+		entry["rig_body_type"] = want_body
+		entry["synced_rank_code"] = ""
+		entry["active_prop"] = "none"
+		_apply_crew_visual_hygiene(anchor, 90.0)
+
+	if rig.is_empty():
+		return
+
+	var app_v: Variant = npc.get("appearance_spec")
+	var app_spec: Dictionary = {}
+	if app_v is Dictionary and not (app_v as Dictionary).is_empty():
+		app_spec = (app_v as Dictionary).duplicate(true)
+	else:
+		var base_v: Variant = npc.get("_base_appearance_spec")
+		if base_v is Dictionary:
+			app_spec = (base_v as Dictionary).duplicate(true)
+	var r_code: String = str(npc.get("rank_code"))
+	if not r_code.is_empty():
+		app_spec["rank_code"] = r_code
+		app_spec["is_qncn"] = bool(npc.get("is_qncn"))
+	if not app_spec.is_empty():
+		HumanoidRigHelper.apply_appearance(rig, app_spec)
+		_apply_crew_visual_hygiene(anchor, 90.0)
+	entry["synced_rank_code"] = r_code
+
+	var init_prop: String = str(spec.get("prop", "none"))
+	HumanoidRigHelper.set_prop(rig, init_prop)
+	entry["active_prop"] = init_prop
+	var seated: bool = bool(spec.get("seated", false))
+	var seat_h: float = float(spec.get("seat_height", 0.525 if seated else 0.46))
+	HumanoidRigHelper.apply_pose(rig, str(spec.get("pose", "idle")), 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, seat_h)
+
+
+static func _apply_crew_visual_hygiene(node: Node, max_dist: float) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi.visibility_range_end = max_dist
+		gi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	for c: Node in node.get_children():
+		_apply_crew_visual_hygiene(c, max_dist)
+
+
 func _sync_lod_visibility(force: bool) -> void:
 	var vp := get_viewport()
 	var cam := vp.get_camera_3d() if vp != null else null
 	var dist_sq := 999999.0
 	if cam != null and is_instance_valid(cam):
 		dist_sq = cam.global_position.distance_squared_to(global_position)
+	_last_cam_dist_sq = dist_sq
+
+	if not _crew_bound_once:
+		_resolve_and_sync_crew_npcs(false)
+
+	var underway_or_mission: bool = (not _is_moored_at_berth) or autopilot_mission or is_busy_with_sar()
+	var near_crew: bool = (_is_controlling and not _drone_remote_paused) or _player_onboard_foot_active or (dist_sq <= 90.0 * 90.0)
 	if _deck_crew_group != null and is_instance_valid(_deck_crew_group):
-		_deck_crew_group.visible = (_is_controlling and not _drone_remote_paused) or (dist_sq <= 75.0 * 75.0)
+		_deck_crew_group.visible = near_crew
+
+	# Sync each of the 5 real IslandNPC stations (0 duplicate clones when moored!)
+	for i: int in range(_crew_stations.size()):
+		var entry: Dictionary = _crew_stations[i]
+		var anchor: Node3D = entry.get("node") as Node3D
+		if anchor == null or not is_instance_valid(anchor):
+			continue
+		var npc_id: String = str(entry.get("npc_id", ""))
+		var npc: Node = _crew_npc_map.get(npc_id, null) as Node
+		var rig: Dictionary = entry.get("rig", {}) as Dictionary
+		if npc != null and is_instance_valid(npc):
+			var live_rank: String = str(npc.get("rank_code"))
+			if rig.is_empty() or live_rank != str(entry.get("synced_rank_code", "")):
+				_ensure_station_rig_synced(entry, npc)
+				rig = entry.get("rig", {}) as Dictionary
+
+		var show_st: bool = false
+		if near_crew and not rig.is_empty():
+			if underway_or_mission:
+				show_st = true
+			elif npc != null and is_instance_valid(npc):
+				var duty_state: int = int(npc.get("crew_duty_state"))
+				var is_boarded: bool = (duty_state == IslandNPC.CREW_BOARDED_ON_DUTY)
+				var on_island_out: bool = (not is_boarded) and (npc as Node3D).visible
+				var on_island_in: bool = (not is_boarded) and (bool(npc.get("_staged_indoors")) or int(npc.get("_indoor_state")) != 0)
+				show_st = is_boarded or ((not on_island_out) and (not on_island_in))
+		if anchor.visible != show_st:
+			anchor.visible = show_st
+
 	if _underwater_group != null and is_instance_valid(_underwater_group):
 		_underwater_group.visible = (not _is_moored_at_berth) and (dist_sq <= 95.0 * 95.0)
 	if force and _mooring_rig != null and is_instance_valid(_mooring_rig):
@@ -1503,34 +1744,65 @@ func _sync_lod_visibility(force: bool) -> void:
 
 
 func _update_crew_animations(dt: float) -> void:
-	if _crew_rigs.is_empty() or _deck_crew_group == null or not _deck_crew_group.visible:
+	if _crew_stations.is_empty():
+		return
+	var deck_vis: bool = (_deck_crew_group != null and is_instance_valid(_deck_crew_group) and _deck_crew_group.visible)
+	var lower_vis: bool = (_lower_interior_group != null and is_instance_valid(_lower_interior_group) and _lower_interior_group.visible)
+	if not deck_vis and not lower_vis:
 		return
 	_crew_anim_accum += dt
-	var min_step: float = 0.033 if _is_controlling else 0.08
+	var min_step: float = 0.033 if (_is_controlling or _player_onboard_foot_active) else 0.08
 	if _crew_anim_accum < min_step:
 		return
 	var step_dt := _crew_anim_accum
 	_crew_anim_accum = 0.0
 	var blend := clampf(step_dt * 8.0, 0.14, 0.45)
+	var underway_or_mission: bool = (not _is_moored_at_berth) or autopilot_mission or is_busy_with_sar()
+	var cycle_alt: bool = (int(floor(_anim_t / 18.0)) % 2) == 1
 
-	for i: int in range(_crew_rigs.size()):
-		var entry: Dictionary = _crew_rigs[i]
+	for i: int in range(_crew_stations.size()):
+		var entry: Dictionary = _crew_stations[i]
+		var anchor: Node3D = entry.get("node") as Node3D
+		if anchor == null or not is_instance_valid(anchor) or not anchor.visible:
+			continue
+		var in_lower: bool = bool(entry.get("in_lower_interior", false))
+		if in_lower and not lower_vis:
+			continue
+		if (not in_lower) and not deck_vis:
+			continue
 		var rig: Dictionary = entry.get("rig", {}) as Dictionary
 		if rig.is_empty():
 			continue
-		var role := str(entry.get("role", ""))
-		var t_off := _anim_t + float(i) * 1.15
-		match role:
-			"helmsman":
-				var pose := "steer_wheel" if absf(_speed_mps) > 0.35 else "idle"
-				HumanoidRigHelper.apply_pose(rig, pose, t_off, 1.0, blend, 0.0, _rudder * 0.38, -0.04, _rudder * 0.60, 0.46, step_dt)
-			"radar_operator":
-				HumanoidRigHelper.apply_pose(rig, "type_radar", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.62) * 0.20, -0.06, 0.0, 0.525, step_dt)
-			"rescue_watch":
-				HumanoidRigHelper.apply_pose(rig, "binoculars_look", t_off, 1.0, blend, 0.0, sin(_anim_t * 0.42) * 0.45, 0.02, 0.0, 0.46, step_dt)
-			"deck_medic":
-				var mpose := "doctor_exam" if is_busy_with_sar() else "idle"
-				HumanoidRigHelper.apply_pose(rig, mpose, t_off, 1.0, blend, 0.0, sin(_anim_t * 0.50) * 0.25, -0.05, 0.0, 0.46, step_dt)
+		var spec: Dictionary = entry.get("spec", {}) as Dictionary
+		var npc_id: String = str(entry.get("npc_id", ""))
+
+		var use_alt: bool = false
+		match npc_id:
+			"csb8005_cpt":
+				use_alt = underway_or_mission
+			"csb8005_rhib":
+				use_alt = underway_or_mission and not is_busy_with_sar()
+			_:
+				use_alt = cycle_alt
+
+		if bool(entry.get("using_alt", false)) != use_alt:
+			entry["using_alt"] = use_alt
+			var want_pos: Vector3 = (spec["alt_pos"] as Vector3) if use_alt else (spec["pos"] as Vector3)
+			var want_yaw: float = float(spec["alt_yaw"]) if use_alt else float(spec["yaw"])
+			anchor.position = want_pos
+			anchor.rotation.y = want_yaw
+
+		var want_prop: String = str(spec["alt_prop"]) if use_alt else str(spec["prop"])
+		if str(entry.get("active_prop", "none")) != want_prop:
+			HumanoidRigHelper.set_prop(rig, want_prop)
+			entry["active_prop"] = want_prop
+
+		var pose: String = str(spec["alt_pose"]) if use_alt else str(spec["pose"])
+		var seated: bool = bool(spec.get("alt_seated", false)) if use_alt else bool(spec.get("seated", false))
+		var seat_h: float = float(spec.get("seat_height", 0.525)) if seated else 0.46
+		var t_off: float = _anim_t + float(i) * 1.35
+		var head_yaw: float = sin(t_off * 0.45) * (0.42 if pose == "binoculars_look" else 0.18)
+		HumanoidRigHelper.apply_pose(rig, pose, t_off, 1.0, blend, 0.0, head_yaw, -0.04, 0.0, seat_h, step_dt)
 
 
 # ==============================================================================
@@ -1677,6 +1949,14 @@ func _rebuild_water_stream(im: ImmediateMesh, nozzle: Node3D) -> void:
 # ==============================================================================
 
 func _step_onboard_walk(dt: float) -> void:
+	# Zero-trap gentle push-out if EC-225 lands onto Commander standing on aft helideck
+	if _is_ec225_blocking_deck_point(_onboard_local_pos.x, _onboard_local_pos.z, _onboard_local_pos.y):
+		var ec := _get_ec225_node()
+		if ec != null:
+			var h_loc := to_local(ec.global_position)
+			var push_x := 2.85 if _onboard_local_pos.x >= h_loc.x else -2.85
+			_onboard_local_pos.x = move_toward(_onboard_local_pos.x, clampf(push_x, -5.60, 5.60), 7.5 * dt)
+
 	if _game_state != null and bool(_game_state.call("is_gameplay_input_blocked")):
 		return
 	var in_x := float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT))
@@ -1695,85 +1975,235 @@ func _step_onboard_walk(dt: float) -> void:
 		var fwd := Vector3(-sin(_onboard_local_yaw), 0.0, -cos(_onboard_local_yaw))
 		var right := Vector3(cos(_onboard_local_yaw), 0.0, -sin(_onboard_local_yaw))
 		var delta_loc := (fwd * (-move_2d.y) + right * move_2d.x) * spd * dt
-		var cand := _onboard_local_pos + delta_loc
-		_onboard_local_pos = _clamp_onboard_walk_pos(cand)
-		_walk_bob_t += dt * (11.0 if _is_sprinting_now else 7.8)
-
-
-func _clamp_onboard_walk_pos(p: Vector3) -> Vector3:
-	# Smooth multi-deck walkable envelope covering Bridge (Y=11.40), Stairs, Upper Deck (8.80), Main Walkways, Foredeck & Open Helideck (4.65)!
-	var x := clampf(p.x, -6.50, 6.50)
-	var z := clampf(p.z, -38.50, 39.50)
-	var y := p.y
-
-	# 1. On Bridge Deck & Bridge Wings (Y >= 10.2)
-	if y >= 10.2:
-		if z > -2.1 and z <= 1.8 and absf(x) <= 0.90:
-			# Descending Aft Bridge Stairway (Z=-1.8 -> +1.65)
-			var u := clampf((z + 1.8) / 3.45, 0.0, 1.0)
-			return Vector3(clampf(x, -0.72, 0.72), lerpf(11.40, 8.80, u), z)
-		if z >= -9.4 and z <= -6.4:
-			x = clampf(x, -6.45, 6.45) # Bridge Wings open to full beam!
-		else:
-			x = clampf(x, -3.95, 3.95)
-		z = clampf(z, -10.85, -1.75)
-		return Vector3(x, 11.40, z)
-
-	# 2. On Upper Deck, Port Stair 1 Catwalk Landing Bridge & Open-Air Stair 2 (7.2 <= Y < 10.2)
-	if y >= 7.2:
-		if z >= -1.85 and z <= 1.75 and absf(x) <= 0.88:
-			var u := clampf((1.75 - z) / 3.60, 0.0, 1.0)
-			return Vector3(clampf(x, -0.72, 0.72), lerpf(8.80, 11.40, u), z)
-		# Stair 1 Top Catwalk Landing Bridge (Z in [+1.45..+5.70]): seamless walk from Stair 1 top (Z=+5.60) onto Upper Deck (Z=+1.45..+2.20)!
-		if x < -4.55 and z >= 1.45 and z <= 2.35:
-			return Vector3(clampf(x, -6.00, -4.55), 8.80, clampf(z, 1.48, 2.30))
-		if x <= -4.95 and z > 2.35 and z <= 5.70:
-			return Vector3(clampf(x, -6.00, -5.08), 8.80, z)
-		if x <= -4.95 and z > 5.70 and z <= 10.55:
-			# Descending Port Exterior Stairway #1 (Z=+5.60, Y=8.80 -> Z=+10.40, Y=4.65)
-			var u := clampf((z - 5.60) / 4.80, 0.0, 1.0)
-			return Vector3(clampf(x, -6.00, -5.08), lerpf(8.80, 4.65, u), z)
-		var ux := clampf(x, -4.55, 4.55)
-		var uz := clampf(z, -16.60, 2.20)
-		# Walk cleanly around recessed Tier 2 solid cabin (X in [-3.45..+3.45], Z in [-12.85..-1.75])
-		if absf(ux) < 3.45 and uz > -12.85 and uz < -1.75:
-			var d_side := 3.45 - absf(ux)
-			var d_aft := -1.75 - uz
-			var d_fwd := uz - (-12.85)
-			if d_side <= d_aft and d_side <= d_fwd:
-				ux = -3.45 if ux < 0.0 else 3.45
-			elif d_aft <= d_fwd:
-				uz = -1.75
-			else:
-				uz = -12.85
-		return Vector3(ux, 8.80, uz)
-
-	# 3. Main Deck, Foredeck & Open Aft Helideck (Y < 7.2)
-	# Relocated Port Exterior Stair #1 (Z=+10.40, Y=4.65 -> Z=+5.60, Y=8.80); boarding gate Z=+-0.50 stays strictly at Y=4.65m!
-	if x <= -4.95 and z >= 5.55 and z <= 10.55 and p.y >= 4.55 and (_onboard_local_pos.y > 4.95 or _onboard_local_pos.z > z):
-		var u := clampf((10.40 - z) / 4.80, 0.0, 1.0)
-		return Vector3(clampf(x, -6.00, -5.08), lerpf(4.65, 8.80, u), z)
-
-	# Open Aft Helideck (Z >= 18.0): full open landing area with dynamic EC-225 hull collision push-out!
-	if z >= 18.0:
-		var max_hx: float = lerpf(6.10, 5.20, clampf((z - 18.0) / 22.0, 0.0, 1.0))
-		var h_pos := Vector3(clampf(x, -max_hx, max_hx), 4.65, clampf(z, 18.0, 39.2))
-		h_pos = _push_out_docked_ec225(h_pos)
-		var max_hx2: float = lerpf(6.10, 5.20, clampf((h_pos.z - 18.0) / 22.0, 0.0, 1.0))
-		return Vector3(clampf(h_pos.x, -max_hx2, max_hx2), 4.65, clampf(h_pos.z, 18.0, 39.2))
-
-	# Sea Axe Foredeck (Z <= -18.8)
-	if z <= -18.8:
-		var max_fx: float = lerpf(5.45, 0.90, clampf((-18.8 - z) / 20.0, 0.0, 1.0))
-		var fy: float = lerpf(4.78, 5.36, clampf((-18.8 - z) / 20.0, 0.0, 1.0))
-		return Vector3(clampf(x, -max_fx, max_fx), fy, clampf(z, -38.0, -18.8))
-
-	# Midships Side Walkways around faceted stealth superstructure (X in [-6.5..-5.35] or [+5.35..+6.5])
-	if x < 0.0:
-		x = clampf(x, -6.45, -5.35)
+		var resolved := _resolve_onboard_position(_onboard_local_pos, _onboard_local_pos + delta_loc)
+		var moved_sq := (resolved.x - _onboard_local_pos.x) * (resolved.x - _onboard_local_pos.x) + (resolved.z - _onboard_local_pos.z) * (resolved.z - _onboard_local_pos.z)
+		_onboard_local_pos.x = resolved.x
+		_onboard_local_pos.z = resolved.z
+		_onboard_local_pos.y = lerpf(_onboard_local_pos.y, resolved.y, clampf(dt * 18.0, 0.0, 1.0))
+		if moved_sq > 0.000004:
+			_walk_bob_t += dt * (11.0 if _is_sprinting_now else 7.8)
 	else:
-		x = clampf(x, 5.35, 6.45)
-	return Vector3(x, 4.65, z)
+		var floor_y := _sample_onboard_floor_y(_onboard_local_pos.x, _onboard_local_pos.z, _onboard_local_pos.y)
+		if not is_nan(floor_y):
+			_onboard_local_pos.y = lerpf(_onboard_local_pos.y, floor_y, clampf(dt * 16.0, 0.0, 1.0))
+
+
+func _resolve_onboard_position(cur_pos: Vector3, cand_pos: Vector3) -> Vector3:
+	# CSB-8002 Standard Multi-Zone + Stairs + Furniture Wall-Slide Solver (0 teleporting!)
+	var y_full := _sample_onboard_floor_y(cand_pos.x, cand_pos.z, cur_pos.y)
+	if not is_nan(y_full):
+		return Vector3(cand_pos.x, y_full, cand_pos.z)
+	var y_x := _sample_onboard_floor_y(cand_pos.x, cur_pos.z, cur_pos.y)
+	if not is_nan(y_x):
+		return Vector3(cand_pos.x, y_x, cur_pos.z)
+	var y_z := _sample_onboard_floor_y(cur_pos.x, cand_pos.z, cur_pos.y)
+	if not is_nan(y_z):
+		return Vector3(cur_pos.x, y_z, cand_pos.z)
+	var y_stay := _sample_onboard_floor_y(cur_pos.x, cur_pos.z, cur_pos.y)
+	if not is_nan(y_stay):
+		return Vector3(cur_pos.x, y_stay, cur_pos.z)
+	return cur_pos
+
+
+func _is_ec225_blocking_deck_point(lx: float, lz: float, cur_y: float) -> bool:
+	if cur_y < 3.6 or cur_y > 7.8 or lz < 17.5:
+		return false
+	var ec225 := _get_ec225_node()
+	if ec225 == null or not is_instance_valid(ec225):
+		return false
+	var heli_loc := to_local(ec225.global_position)
+	if heli_loc.z < 18.0 or heli_loc.z > 41.0 or heli_loc.y < 3.8 or heli_loc.y > 8.6 or absf(heli_loc.x) > 7.5:
+		return false
+	var h_loc := ec225.to_local(to_global(Vector3(lx, cur_y, lz)))
+	var bx: float = 2.35 if h_loc.z <= 3.25 else 1.25
+	return absf(h_loc.x) < bx and h_loc.z > -6.85 and h_loc.z < 8.45
+
+
+func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
+	# 0. Dynamic EC-225 helicopter hull blocker when landed on Open Aft Helideck
+	if _is_ec225_blocking_deck_point(lx, lz, cur_y):
+		return NAN
+
+	# 1. Interior & Exterior Furniture Blockers (Bridge, Wings, Foredeck, RHIB, all 5 interior rooms)
+	for i: int in range(_walk_blockers.size()):
+		var wb: Dictionary = _walk_blockers[i]
+		if lx >= float(wb["min_x"]) and lx <= float(wb["max_x"]) and lz >= float(wb["min_z"]) and lz <= float(wb["max_z"]) and cur_y >= float(wb["min_y"]) and cur_y <= float(wb["max_y"]):
+			return NAN
+
+	# 2. Continuous Inclined Stairs (Exterior 1 & 2, Interior Flights A, B, C & Aft Helideck Ramp)
+	var best_stair_y := NAN
+	var best_stair_dy := 0.96
+	for i: int in range(_stairs.size()):
+		var st: Dictionary = _stairs[i]
+		var min_x: float = float(st["min_x"])
+		var max_x: float = float(st["max_x"])
+		var z_a: float = float(st["z_a"])
+		var z_b: float = float(st["z_b"])
+		var y_a: float = float(st["y_a"])
+		var y_b: float = float(st["y_b"])
+		var z_lo := minf(z_a, z_b)
+		var z_hi := maxf(z_a, z_b)
+		if lx >= min_x and lx <= max_x and lz >= z_lo and lz <= z_hi:
+			var t := 0.0
+			if absf(z_b - z_a) > 0.05:
+				t = clampf((lz - z_a) / (z_b - z_a), 0.0, 1.0)
+			else:
+				t = clampf((lx - min_x) / maxf(max_x - min_x, 0.05), 0.0, 1.0)
+			var sy := lerpf(y_a, y_b, t)
+			var dy := absf(sy - cur_y)
+			if dy < best_stair_dy:
+				best_stair_dy = dy
+				best_stair_y = sy
+	if not is_nan(best_stair_y):
+		return best_stair_y
+
+	# 3. Walkable Deck & Interior Compartment Zones (supports bow sheer y_z_min/max & hull taper x_half_z_min/max!)
+	var best_y := NAN
+	var best_dy := 1.28
+	for i: int in range(_walk_zones.size()):
+		var wz: Dictionary = _walk_zones[i]
+		var min_z: float = float(wz["min_z"])
+		var max_z: float = float(wz["max_z"])
+		if lz < min_z or lz > max_z:
+			continue
+		var z_span: float = maxf(max_z - min_z, 0.001)
+		var tz: float = clampf((lz - min_z) / z_span, 0.0, 1.0)
+		var min_x: float
+		var max_x: float
+		if wz.has("x_half_z_min") or wz.has("x_half_z_max"):
+			var xh_min: float = float(wz.get("x_half_z_min", 4.0))
+			var xh_max: float = float(wz.get("x_half_z_max", xh_min))
+			var xh: float = lerpf(xh_min, xh_max, tz)
+			min_x = -xh
+			max_x = xh
+		else:
+			min_x = float(wz["min_x"])
+			max_x = float(wz["max_x"])
+		if lx >= min_x and lx <= max_x:
+			var fy: float
+			if wz.has("y_z_min") or wz.has("y_z_max"):
+				var y_min: float = float(wz.get("y_z_min", float(wz.get("floor_y", 4.65))))
+				var y_max: float = float(wz.get("y_z_max", y_min))
+				fy = lerpf(y_min, y_max, tz)
+			else:
+				fy = float(wz.get("floor_y", 4.65))
+			var dy := absf(fy - cur_y)
+			if dy < best_dy:
+				best_dy = dy
+				best_y = fy
+	return best_y
+
+
+func _resolve_ocean_mesh() -> Node:
+	if _cached_ocean_mesh == null or not is_instance_valid(_cached_ocean_mesh):
+		var tree: SceneTree = get_tree()
+		if tree != null:
+			_cached_ocean_mesh = tree.get_first_node_in_group("radial_ocean")
+	return _cached_ocean_mesh
+
+
+func _resolve_player_commander() -> Node3D:
+	if _cached_player_node == null or not is_instance_valid(_cached_player_node):
+		var tree: SceneTree = get_tree()
+		if tree != null:
+			var found := tree.get_first_node_in_group("player")
+			if found is Node3D:
+				_cached_player_node = found as Node3D
+	return _cached_player_node
+
+
+func _is_local_pos_in_lower_interior(p: Vector3) -> bool:
+	if p.y < 4.45:
+		return absf(p.x) <= 4.60 and p.z >= -10.80 and p.z <= 16.30
+	if p.y < 8.40:
+		return absf(p.x) <= 4.30 and p.z >= -11.80 and p.z <= 17.45
+	if p.y < 11.15:
+		return p.x >= 0.05 and p.x <= 3.20 and p.z >= -6.60 and p.z <= -1.95
+	return false
+
+
+func _set_interior_lights_visible(show_lights: bool) -> void:
+	for i: int in range(_interior_lights.size()):
+		var ol := _interior_lights[i]
+		if ol != null and is_instance_valid(ol):
+			ol.visible = show_lights
+
+
+func _sync_player_hull_guard(in_hull: bool) -> void:
+	_player_hull_guard_active = in_hull
+	var pl: Node3D = _player_ref if (_player_ref != null and is_instance_valid(_player_ref)) else _resolve_player_commander()
+	if pl != null and is_instance_valid(pl):
+		pl.set("is_inside_ship_hull", in_hull)
+
+
+func _sync_interior_ocean_and_lights() -> void:
+	var walk_onboard: bool = _is_controlling and not _drone_remote_paused and _camera_mode == 2
+	_player_onboard_foot_active = false
+	if not _is_controlling:
+		var pl := _resolve_player_commander()
+		if pl != null and is_instance_valid(pl) and pl.visible:
+			var pl_loc := to_local(pl.global_position)
+			if absf(pl_loc.x) <= 7.80 and pl_loc.z >= -42.0 and pl_loc.z <= 42.0 and pl_loc.y >= 0.40 and pl_loc.y <= 15.20:
+				_player_onboard_foot_active = true
+				_player_foot_local_pos = pl_loc
+
+	var show_lower_int: bool = walk_onboard or _player_onboard_foot_active
+	if _lower_interior_group != null and is_instance_valid(_lower_interior_group):
+		if _lower_interior_group.visible != show_lower_int:
+			_lower_interior_group.visible = show_lower_int
+	if _occluder_inst != null and is_instance_valid(_occluder_inst):
+		var want_occ: bool = not show_lower_int
+		if _occluder_inst.visible != want_occ:
+			_occluder_inst.visible = want_occ
+
+	# Metal-Safe RadialOcean Hull Cutout: keeps Engine Room (Y=1.95m) 100% DRY even in Beaufort 12 storm!
+	var ocean := _resolve_ocean_mesh()
+	if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
+		if show_lower_int:
+			var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+			ocean.call(
+				"set_hull_cutout",
+				true,
+				Vector2(global_position.x, global_position.z),
+				fwd_xz,
+				5.6,
+				36.0,
+				38.0,
+				-14.0
+			)
+			_ocean_cutout_active = true
+		elif _ocean_cutout_active:
+			ocean.call("set_hull_cutout", false)
+			_ocean_cutout_active = false
+
+	var active_p: Vector3 = _onboard_local_pos if walk_onboard else _player_foot_local_pos
+	var inside_lower: bool = show_lower_int and _is_local_pos_in_lower_interior(active_p)
+	if inside_lower != _player_hull_guard_active:
+		_sync_player_hull_guard(inside_lower)
+
+	# Max 2 shadowless OmniLight3D: STRICTLY OFF outdoors, ON ONLY when player steps inside lower interior!
+	if not inside_lower:
+		_set_interior_lights_visible(false)
+	else:
+		var in_machinery: bool = active_p.y < 4.20
+		for i: int in range(_interior_lights.size()):
+			var ol := _interior_lights[i]
+			if ol == null or not is_instance_valid(ol):
+				continue
+			if ol.name == "OPVInteriorLight_Lower":
+				ol.visible = in_machinery
+				if in_machinery:
+					ol.position = Vector3(0.0, 4.35, clampf(active_p.z, -8.0, 13.5))
+			else:
+				ol.visible = not in_machinery
+				if not in_machinery:
+					ol.position = Vector3(0.0, 7.65, clampf(active_p.z, -9.0, 14.0))
+
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		var enclosed_far: bool = walk_onboard and (not _binoculars_active) and inside_lower and active_p.y < 8.40 and absf(active_p.x) < 3.95 and active_p.z < 15.80
+		var want_far: float = WALK_CAM_FAR_ENCLOSED if enclosed_far else WALK_CAM_FAR_OUTDOOR
+		if absf(_walk_cam.far - want_far) > 0.5:
+			_walk_cam.far = want_far
 
 
 func _get_ec225_node() -> Node3D:
@@ -1790,38 +2220,6 @@ func _get_ec225_node() -> Node3D:
 			_cached_ec225 = n as Node3D
 			return _cached_ec225
 	return null
-
-
-func _push_out_docked_ec225(cand: Vector3) -> Vector3:
-	var ec225 := _get_ec225_node()
-	if ec225 == null or not is_instance_valid(ec225):
-		return cand
-	var heli_loc := to_local(ec225.global_position)
-	if heli_loc.z < 18.0 or heli_loc.z > 41.0 or heli_loc.y < 3.8 or heli_loc.y > 8.6 or absf(heli_loc.x) > 7.5:
-		return cand
-	var cand_w := to_global(cand)
-	var h_loc := ec225.to_local(cand_w)
-	# Cabin + nose + main gear sponsons: |x| <= 2.35, z in [-6.85 .. +3.25]; tail boom: |x| <= 1.25, z in [+3.25 .. +8.45]
-	var bx: float = 2.35 if h_loc.z <= 3.25 else 1.25
-	var z_min: float = -6.85
-	var z_max: float = 8.45
-	if absf(h_loc.x) < bx and h_loc.z > z_min and h_loc.z < z_max:
-		var d_left := h_loc.x - (-bx)
-		var d_right := bx - h_loc.x
-		var d_fwd := h_loc.z - z_min
-		var d_aft := z_max - h_loc.z
-		var m := minf(minf(d_left, d_right), minf(d_fwd, d_aft))
-		if m == d_left:
-			h_loc.x = -bx
-		elif m == d_right:
-			h_loc.x = bx
-		elif m == d_fwd:
-			h_loc.z = z_min
-		else:
-			h_loc.z = z_max
-		var pushed_loc := to_local(ec225.to_global(h_loc))
-		return Vector3(pushed_loc.x, cand.y, pushed_loc.z)
-	return cand
 
 
 func _sync_player_onboard_transform() -> void:
@@ -1936,17 +2334,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _handle_onboard_walk_interact() -> void:
-	# Check context points: Bridge Helm, Gangway (when moored), RHIB Davit Panel
-	if _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(0.0, 11.40, -10.2)) < 3.6:
+	# Check context points: Bridge Helm, Bridge Chart Table, RHIB Davit Panel, Gangway (when moored)
+	if _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(0.0, 11.40, -10.35)) < 2.25:
 		_camera_mode = 1
 		_refresh_active_camera()
 		walk_mode_changed.emit(false)
 		vessel_announcement.emit("[CSB 8005] Vào vị trí Đài Chỉ Huy Kính 360°!")
 		return
-	if _onboard_local_pos.distance_to(Vector3(5.40, 4.65, 4.25)) < 4.5:
+	if _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(-2.35, 11.40, -4.90)) < 2.10:
+		nautical_chart_requested.emit()
+		return
+	if _onboard_local_pos.y < 6.2 and _onboard_local_pos.distance_to(Vector3(5.60, 4.65, 4.25)) < 3.6:
 		port_davit_panel_requested.emit()
 		return
-	if _is_moored_at_berth and _onboard_local_pos.distance_to(Vector3(-5.90, 4.65, -0.50)) < 4.2:
+	if _is_moored_at_berth and _onboard_local_pos.y < 6.2 and _onboard_local_pos.distance_to(Vector3(-5.90, 4.65, -0.50)) < 3.6:
 		disembark_requested.emit()
 		return
 
@@ -2066,6 +2467,7 @@ func trigger_action(action_id: String) -> void:
 			var was_walk := (_camera_mode == 2)
 			_camera_mode = (_camera_mode + 1) % 3
 			_refresh_active_camera()
+			_sync_interior_ocean_and_lights()
 			if was_walk != (_camera_mode == 2):
 				walk_mode_changed.emit(_camera_mode == 2)
 			var c_names: Array[String] = ["Camera 360° Theo Tàu", "Đài Chỉ Huy Kính 360°", "Đi Bộ Tự Do Trên Boong"]
@@ -2073,6 +2475,7 @@ func trigger_action(action_id: String) -> void:
 		"walk_toggle", "toggle_walk", "walk_mode":
 			_camera_mode = 0 if _camera_mode == 2 else 2
 			_refresh_active_camera()
+			_sync_interior_ocean_and_lights()
 			walk_mode_changed.emit(_camera_mode == 2)
 			vessel_announcement.emit("[CSB 8005] %s" % ("Chế độ Đi Bộ Tự Do trên boong Damen OPV 1800!" if _camera_mode == 2 else "Quay về góc nhìn điều khiển tàu CSB 8005."))
 		"fire_76mm", "fire_primary", "autocannon", "fire_23mm":
@@ -2184,16 +2587,18 @@ func enter_vehicle(player: Node3D, initial_cam_mode: int = 0) -> void:
 	_sync_lod_visibility(true)
 	_sync_player_onboard_transform()
 	_refresh_active_camera()
+	_sync_interior_ocean_and_lights()
 	vessel_announcement.emit("[CSB 8005] Thủ Trưởng đã lên tàu tuần tra Damen OPV 1800 CSB 8005! [V] Đổi góc nhìn/Đi bộ · [Space] Pháo mũi · [Q] Vòi rồng.")
 
 
 func board_from_rhib_hoist(player: Node3D) -> void:
 	enter_vehicle(player, 2)
-	_onboard_local_pos = Vector3(5.65, 4.65, 4.60)
+	_onboard_local_pos = Vector3(5.85, 4.65, 3.80)
 	_onboard_local_yaw = PI * 0.5
 	_onboard_local_pitch = -0.04
 	_sync_player_onboard_transform()
 	_update_cameras(0.016)
+	_sync_interior_ocean_and_lights()
 	walk_mode_changed.emit(true)
 	vessel_announcement.emit("[CSB 8005] Đã cẩu xuồng CSB 8005-01 lên boong! Thủ Trưởng đứng cạnh bảng điều khiển cần cẩu (Chế độ Đi Bộ).")
 
@@ -2215,15 +2620,17 @@ func enter_onboard_walk_from_helideck(player_node: Node3D, world_pos: Vector3) -
 		_prev_camera = vp.get_camera_3d()
 	var loc := to_local(world_pos)
 	loc.y = 4.65
-	loc.z = clampf(loc.z, 18.2, 38.8)
-	loc.x = clampf(loc.x, -5.6, 5.6)
-	_onboard_local_pos = _clamp_onboard_walk_pos(loc)
+	loc.z = clampf(loc.z, 18.4, 38.8)
+	loc.x = clampf(loc.x, -5.4, 5.4)
+	var resolved_loc := _resolve_onboard_position(Vector3(0.0, 4.65, 28.5), loc)
+	_onboard_local_pos = resolved_loc
 	_onboard_local_yaw = 0.0
 	_onboard_local_pitch = -0.04
 	_sync_lod_visibility(true)
 	_sync_player_onboard_transform()
 	_update_cameras(0.016)
 	_refresh_active_camera()
+	_sync_interior_ocean_and_lights()
 	walk_mode_changed.emit(true)
 	vessel_announcement.emit("[CSB 8005] Thủ Trưởng đã xuống sân đáp trực thăng CSB 8005 (Chế độ Đi Bộ Trên Tàu)!")
 	return true
@@ -2235,6 +2642,20 @@ func exit_vehicle() -> Vector3:
 	_touch_move = Vector2.ZERO
 	_touch_rudder = 0.0
 	_touch_sprint_active = false
+	if _ocean_cutout_active:
+		var ocean := _resolve_ocean_mesh()
+		if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
+			ocean.call("set_hull_cutout", false)
+		_ocean_cutout_active = false
+	if _player_hull_guard_active:
+		_sync_player_hull_guard(false)
+	_set_interior_lights_visible(false)
+	if _lower_interior_group != null and is_instance_valid(_lower_interior_group):
+		_lower_interior_group.visible = false
+	if _occluder_inst != null and is_instance_valid(_occluder_inst):
+		_occluder_inst.visible = true
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		_walk_cam.far = WALK_CAM_FAR_OUTDOOR
 	if _binoculars_active:
 		set_binoculars_view(false)
 	if _rmb_looking:
@@ -2335,13 +2756,16 @@ func get_hud_telemetry_dict() -> Dictionary:
 	var onboard_prompt := ""
 	var onboard_action := ""
 	if _camera_mode == 2:
-		if _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(0.0, 11.40, -10.2)) < 3.6:
+		if _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(0.0, 11.40, -10.35)) < 2.25:
 			onboard_prompt = "[E] Vào Đài Chỉ Huy Kính 360°"
 			onboard_action = "onboard_interact"
-		elif _onboard_local_pos.distance_to(Vector3(5.40, 4.65, 4.25)) < 4.5:
+		elif _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(-2.35, 11.40, -4.90)) < 2.10:
+			onboard_prompt = "[E] Xem Hải Đồ Chiến Thuật"
+			onboard_action = "onboard_interact"
+		elif _onboard_local_pos.y < 6.2 and _onboard_local_pos.distance_to(Vector3(5.60, 4.65, 4.25)) < 3.6:
 			onboard_prompt = "[E] Bảng Điều Khiển Cần Cẩu RHIB CSB 8005-01"
 			onboard_action = "port_davit_panel"
-		elif _is_moored_at_berth and _onboard_local_pos.distance_to(Vector3(-5.90, 4.65, -0.50)) < 4.2:
+		elif _is_moored_at_berth and _onboard_local_pos.y < 6.2 and _onboard_local_pos.distance_to(Vector3(-5.90, 4.65, -0.50)) < 3.6:
 			onboard_prompt = "[E] Rời Tàu Lên Cầu Cảng 3 Tây"
 			onboard_action = "onboard_disembark"
 	_telemetry_cache["vessel_id"] = VESSEL_ID
@@ -2349,7 +2773,7 @@ func get_hud_telemetry_dict() -> Dictionary:
 	_telemetry_cache["vessel_subtitle"] = "DAMEN OPV 1800"
 	_telemetry_cache["has_ship_heli"] = false
 	_telemetry_cache["has_rope_ladder"] = false
-	_telemetry_cache["has_interior_rooms"] = false
+	_telemetry_cache["has_interior_rooms"] = true
 	_telemetry_cache["rhib_callsign"] = "CSB 8005-01"
 	_telemetry_cache["speed_kmh"] = spd_kmh
 	_telemetry_cache["speed_mps"] = _speed_mps
@@ -2383,7 +2807,7 @@ func get_hud_telemetry_dict() -> Dictionary:
 	_telemetry_cache["gun76_cooldown_pct"] = clampf(1.0 - (_gun_cooldown / GUN_COOLDOWN_S), 0.0, 1.0)
 	_telemetry_cache["gun_ready"] = (_gun_cooldown <= 0.01)
 	_telemetry_cache["firing_23mm"] = false
-	_telemetry_cache["in_engine_room"] = false
+	_telemetry_cache["in_engine_room"] = (_camera_mode == 2 and _onboard_local_pos.y < 3.60 and _onboard_local_pos.z >= 3.20)
 	_telemetry_cache["engine_rpm"] = int(round(lerpf(500.0, 1920.0, spd_norm))) if not _is_moored_at_berth else 450
 	_telemetry_cache["engine_load_pct"] = int(round(lerpf(10.0, 95.0, spd_norm))) if not _is_moored_at_berth else 6
 	_telemetry_cache["engine_temp_c"] = lerpf(58.0, 82.0, spd_norm) if not _is_moored_at_berth else 54.0
@@ -2447,6 +2871,7 @@ func set_binoculars_look_delta(delta_px: Vector2) -> void:
 func set_drone_remote_handover(paused: bool) -> void:
 	_drone_remote_paused = paused
 	_refresh_active_camera()
+	_sync_interior_ocean_and_lights()
 
 
 func is_drone_remote_paused() -> bool:
