@@ -82,7 +82,7 @@ const INDOOR_SEAT_CATALOG: Dictionary = {
 		},
 		"hq_meeting_chair": {
 			"seat_name": "Ghế Chủ Tọa Phòng Họp Tầng 2",
-			"prompt": "[E] Ngồi Ghế Chủ Tọa Phòng Họp Tầng 2",
+			"prompt": "[E] Ngồi Ghế Chủ Tọa Phòng Họp",
 			"pos": Vector3(-4.52, 4.80, 1.80),
 			"rot_y": -PI * 0.5,
 			"seat_height": 0.52,
@@ -482,24 +482,164 @@ func _is_seat_occupied_by_npc(seat_pos: Vector3) -> bool:
 	return false
 
 
-func sit_on_anchor(seat_data: Dictionary) -> bool:
-	if _is_sitting or seat_data.is_empty() or _player == null or not is_instance_valid(_player):
+func resolve_indoor_seat_by_id(seat_id: String, building_id_hint: String = "") -> Dictionary:
+	var clean_id: String = seat_id.strip_edges()
+	if clean_id.is_empty():
+		return {}
+	if InteriorManager == null or not InteriorManager.is_in_interior():
+		return {}
+	var room: Node3D = InteriorManager.current_room
+	if room == null or not is_instance_valid(room):
+		return {}
+	var bid: String = building_id_hint.strip_edges()
+	if bid.is_empty():
+		bid = str(InteriorManager.current_building_id)
+	var allowed_slots: Dictionary = INDOOR_SEAT_CATALOG.get(bid, {}) as Dictionary if INDOOR_SEAT_CATALOG.has(bid) else {}
+	var spec: Dictionary = allowed_slots.get(clean_id, {}) as Dictionary if allowed_slots.has(clean_id) else {}
+
+	# 1. Prefer registered room ActivitySlot marker/transform (exact world coordinates, 0 approach clipping!)
+	if room.has_method("get_activity_slots"):
+		var slots_v: Variant = room.call("get_activity_slots")
+		if slots_v is Array:
+			for entry_v: Variant in (slots_v as Array):
+				if not (entry_v is Dictionary):
+					continue
+				var entry := entry_v as Dictionary
+				if str(entry.get("name", "")) != clean_id:
+					continue
+				var seat_pos: Vector3 = room.global_position
+				var seat_yaw: float = room.global_rotation.y
+				var marker := entry.get("marker") as Marker3D
+				if marker != null and is_instance_valid(marker):
+					seat_pos = marker.global_position
+					seat_yaw = marker.global_rotation.y
+				elif entry.has("transform"):
+					var xf: Transform3D = room.global_transform * (entry["transform"] as Transform3D)
+					seat_pos = xf.origin
+					seat_yaw = xf.basis.get_euler().y
+				var slot_h: float = float(entry.get("seat_height", float(spec.get("seat_height", 0.52))))
+				if slot_h <= 0.05:
+					slot_h = float(spec.get("seat_height", 0.52))
+				var seat_name: String = str(spec.get("seat_name", clean_id))
+				var act_str: String = str(spec.get("activity", str(entry.get("activity", "sit_talk"))))
+				var prop_str: String = str(spec.get("prop", str(entry.get("prop", "none"))))
+				var res_slot: Dictionary = {
+					"node": marker,
+					"building_id": bid,
+					"seat_id": clean_id,
+					"slot_name": clean_id,
+					"seat_pos": seat_pos,
+					"yaw": seat_yaw,
+					"seat_height": slot_h,
+					"seat_type": "%s/%s" % [bid, clean_id],
+					"seat_name": seat_name,
+					"activity": act_str,
+					"prop": prop_str,
+					"status": str(spec.get("status", OUTDOOR_STATUS_TEXT)),
+					"prompt": str(spec.get("prompt", "[E] Ngồi %s" % seat_name)),
+					"is_indoor": true,
+					"dist_sq": 0.0,
+				}
+				if spec.has("cam_yaw"):
+					res_slot["cam_yaw"] = float(spec["cam_yaw"])
+				if spec.has("cam_pitch"):
+					res_slot["cam_pitch"] = float(spec["cam_pitch"])
+				if spec.has("cam_arm"):
+					res_slot["cam_arm"] = float(spec["cam_arm"])
+				if spec.has("cam_pivot_offset"):
+					res_slot["cam_pivot_offset"] = spec["cam_pivot_offset"]
+				return res_slot
+
+	# 2. Catalog direct local position fallback (e.g. hq_meeting_chair at (-4.52, 4.80, 1.80), rot_y = -PI * 0.5)
+	if not spec.is_empty() and spec.has("pos"):
+		var seat_pos_fb: Vector3 = room.to_global(spec["pos"] as Vector3)
+		var seat_yaw_fb: float = room.global_rotation.y + float(spec.get("rot_y", 0.0))
+		var seat_name_fb: String = str(spec.get("seat_name", clean_id))
+		var res_fb: Dictionary = {
+			"node": null,
+			"building_id": bid,
+			"seat_id": clean_id,
+			"slot_name": clean_id,
+			"seat_pos": seat_pos_fb,
+			"yaw": seat_yaw_fb,
+			"seat_height": float(spec.get("seat_height", 0.52)),
+			"seat_type": "%s/%s" % [bid, clean_id],
+			"seat_name": seat_name_fb,
+			"activity": str(spec.get("activity", "sit_talk")),
+			"prop": str(spec.get("prop", "none")),
+			"status": str(spec.get("status", OUTDOOR_STATUS_TEXT)),
+			"prompt": str(spec.get("prompt", "[E] Ngồi %s" % seat_name_fb)),
+			"is_indoor": true,
+			"dist_sq": 0.0,
+		}
+		if spec.has("cam_yaw"):
+			res_fb["cam_yaw"] = float(spec["cam_yaw"])
+		if spec.has("cam_pitch"):
+			res_fb["cam_pitch"] = float(spec["cam_pitch"])
+		if spec.has("cam_arm"):
+			res_fb["cam_arm"] = float(spec["cam_arm"])
+		if spec.has("cam_pivot_offset"):
+			res_fb["cam_pivot_offset"] = spec["cam_pivot_offset"]
+		return res_fb
+
+	return {}
+
+
+func sit_on_anchor(seat_data: Variant, use_external_camera: bool = false) -> bool:
+	if _player == null or not is_instance_valid(_player):
 		return false
-	if GameState != null and (GameState.cinematic_playing or GameState.modal_open or GameState.title_screen_open or GameState.tablet_open or GameState.minigame_active):
+
+	var resolved_data: Dictionary = {}
+	var direct_seat_id: String = ""
+	if seat_data is String:
+		direct_seat_id = (seat_data as String).strip_edges()
+		resolved_data = resolve_indoor_seat_by_id(direct_seat_id)
+	elif seat_data is Dictionary:
+		var raw_d := seat_data as Dictionary
+		direct_seat_id = str(raw_d.get("seat_id", raw_d.get("slot_name", ""))).strip_edges()
+		if not raw_d.has("seat_pos") and not direct_seat_id.is_empty():
+			resolved_data = resolve_indoor_seat_by_id(direct_seat_id, str(raw_d.get("building_id", "")))
+			for k: Variant in raw_d.keys():
+				if not resolved_data.has(k) or k == "use_external_camera" or k == "allow_during_modal":
+					resolved_data[k] = raw_d[k]
+		else:
+			resolved_data = raw_d.duplicate()
+	else:
 		return false
+
+	if resolved_data.is_empty():
+		return false
+
+	var slot_id_norm: String = str(resolved_data.get("slot_name", resolved_data.get("seat_id", direct_seat_id))).strip_edges()
+	var is_hq_meeting_chair: bool = (slot_id_norm == "hq_meeting_chair")
+	if _is_sitting:
+		if is_hq_meeting_chair and str(_current_seat.get("slot_name", _current_seat.get("seat_id", ""))) == "hq_meeting_chair":
+			return true
+		return false
+
+	var allow_modal: bool = is_hq_meeting_chair or bool(resolved_data.get("allow_during_modal", false))
+	if GameState != null:
+		if GameState.cinematic_playing or GameState.title_screen_open or GameState.tablet_open or GameState.minigame_active:
+			return false
+		if GameState.modal_open and not allow_modal:
+			return false
 	if InteriorManager != null and InteriorManager.is_transitioning:
 		return false
 
-	var seat_pos: Vector3 = seat_data.get("seat_pos", _player.global_position)
-	var seat_yaw: float = float(seat_data.get("yaw", _player.rotation.y))
-	var seat_height: float = float(seat_data.get("seat_height", 0.49))
-	var activity: String = str(seat_data.get("activity", "sit_chair"))
-	var prop_id: String = str(seat_data.get("prop", "none"))
-	var is_indoor: bool = bool(seat_data.get("is_indoor", InteriorManager != null and InteriorManager.is_in_interior()))
+	var seat_pos: Vector3 = resolved_data.get("seat_pos", _player.global_position)
+	var seat_yaw: float = float(resolved_data.get("yaw", _player.rotation.y))
+	var seat_height: float = float(resolved_data.get("seat_height", 0.52 if is_hq_meeting_chair else 0.49))
+	var activity: String = str(resolved_data.get("activity", "sit_talk" if is_hq_meeting_chair else "sit_chair"))
+	var prop_id: String = str(resolved_data.get("prop", "clipboard" if is_hq_meeting_chair else "none"))
+	var is_indoor: bool = bool(resolved_data.get("is_indoor", InteriorManager != null and InteriorManager.is_in_interior()))
+	var ext_cam: bool = use_external_camera or bool(resolved_data.get("use_external_camera", false))
 
 	_pre_sit_pos = _player.global_position
 	_pre_sit_yaw = _player.rotation.y
-	_current_seat = seat_data.duplicate()
+	_current_seat = resolved_data.duplicate()
+	if not slot_id_norm.is_empty():
+		_current_seat["slot_name"] = slot_id_norm
+		_current_seat["seat_id"] = slot_id_norm
 	_is_indoor_seat = is_indoor
 	_is_sitting = true
 	_mouse_dragging = false
@@ -508,23 +648,25 @@ func sit_on_anchor(seat_data: Dictionary) -> bool:
 
 	var vp := get_viewport()
 	if vp != null:
-		_prev_camera = vp.get_camera_3d()
-		if _prev_camera != null and is_instance_valid(_prev_camera):
-			_blend_start_xform = _prev_camera.global_transform
+		var cur_cam := vp.get_camera_3d()
+		if cur_cam != null and is_instance_valid(cur_cam) and cur_cam.name != "HQMeetingCamera":
+			_prev_camera = cur_cam
+			_blend_start_xform = cur_cam.global_transform
 		else:
+			_prev_camera = null
 			_blend_start_xform = Transform3D(Basis(Vector3.UP, seat_yaw), seat_pos + Vector3(0.0, 1.5, 0.0))
 
 	if _player.has_method("enter_sit_chill"):
 		_player.call("enter_sit_chill", seat_pos, seat_yaw, seat_height, activity, prop_id)
 
 	# Position scenic orbit camera at flattering 3/4 front-side vista framing Thu Truong + horizon/room
-	_target_arm_length = float(seat_data.get("cam_arm", INDOOR_ARM_LENGTH if is_indoor else OUTDOOR_ARM_LENGTH))
-	if seat_data.has("cam_yaw"):
-		_orbit_yaw = wrapf(seat_yaw + float(seat_data["cam_yaw"]), -PI, PI)
+	_target_arm_length = float(resolved_data.get("cam_arm", INDOOR_ARM_LENGTH if is_indoor else OUTDOOR_ARM_LENGTH))
+	if resolved_data.has("cam_yaw"):
+		_orbit_yaw = wrapf(seat_yaw + float(resolved_data["cam_yaw"]), -PI, PI)
 	else:
 		_orbit_yaw = wrapf(seat_yaw + PI + 0.65, -PI, PI)
-	_orbit_pitch = float(seat_data.get("cam_pitch", -0.15 if is_indoor else -0.18))
-	var pivot_ofs: Vector3 = seat_data.get("cam_pivot_offset", Vector3(0.0, 1.08, 0.0)) as Vector3
+	_orbit_pitch = float(resolved_data.get("cam_pitch", -0.15 if is_indoor else -0.18))
+	var pivot_ofs: Vector3 = resolved_data.get("cam_pivot_offset", Vector3(0.0, 1.08, 0.0)) as Vector3
 	if _cam_pivot != null:
 		_cam_pivot.global_position = seat_pos + pivot_ofs
 		_cam_pivot.rotation = Vector3(_orbit_pitch, _orbit_yaw, 0.0)
@@ -543,10 +685,14 @@ func sit_on_anchor(seat_data: Dictionary) -> bool:
 			_chill_cam.cull_mask = 1
 			_chill_cam.environment = null
 		_chill_cam.fov = 54.0 if is_indoor else 58.0
-		_chill_cam.top_level = true
-		_chill_cam.global_transform = _blend_start_xform
-		_chill_cam.current = true
-		_chill_cam.make_current()
+		if not ext_cam:
+			_chill_cam.top_level = true
+			_chill_cam.global_transform = _blend_start_xform
+			_chill_cam.current = true
+			_chill_cam.make_current()
+		else:
+			_chill_cam.current = false
+			_cam_blend_t = 1.0
 
 	sit_started.emit(_current_seat)
 	return true
@@ -582,7 +728,7 @@ func stand_up(immediate: bool = false, keep_current_pos: bool = false) -> Vector
 			_player.global_position = stand_pos
 			_player.rotation.y = seat_yaw
 
-	if _prev_camera != null and is_instance_valid(_prev_camera):
+	if _prev_camera != null and is_instance_valid(_prev_camera) and _prev_camera.name != "HQMeetingCamera":
 		_prev_camera.current = true
 		if immediate:
 			_prev_camera.make_current()
@@ -617,15 +763,26 @@ func _compute_safe_stand_pos() -> Vector3:
 	var right := Vector3(cos(seat_yaw), 0.0, -sin(seat_yaw)).normalized()
 
 	# Primary candidate is ALWAYS exact +0.75m directly in front of the seat along facing direction!
-	# Secondary candidates only activate if a desk/table collider sits directly ahead (e.g., commander_office).
-	var candidates: Array[Vector3] = [
-		seat_pos + fwd * STAND_UP_FORWARD_OFFSET,
-		seat_pos + fwd * 0.62,
-		seat_pos - fwd * 0.82,
-		seat_pos + right * 1.08,
-		seat_pos - right * 1.08,
-		_pre_sit_pos,
-	]
+	# For hq_meeting_chair, the grand mahogany table sits directly ahead (+X), so prioritize clear rear/side carpet spots first!
+	var slot_nm: String = str(_current_seat.get("slot_name", _current_seat.get("seat_id", "")))
+	var candidates: Array[Vector3]
+	if slot_nm == "hq_meeting_chair":
+		candidates = [
+			seat_pos - fwd * 0.98,
+			seat_pos - right * 1.15 - fwd * 0.20,
+			seat_pos + right * 1.15 - fwd * 0.20,
+			seat_pos - fwd * 1.35,
+			_pre_sit_pos,
+		]
+	else:
+		candidates = [
+			seat_pos + fwd * STAND_UP_FORWARD_OFFSET,
+			seat_pos + fwd * 0.62,
+			seat_pos - fwd * 0.82,
+			seat_pos + right * 1.08,
+			seat_pos - right * 1.08,
+			_pre_sit_pos,
+		]
 
 	var world := get_world_3d()
 	if world == null or _stand_shape_query == null or _stand_ray_query == null:
@@ -659,6 +816,11 @@ func _compute_safe_stand_pos() -> Vector3:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _is_sitting:
+		return
+	if _chill_cam == null or not _chill_cam.current:
+		if _mouse_dragging:
+			_mouse_dragging = false
+			GameState.release_mouse_capture()
 		return
 	if GameState.is_gameplay_input_blocked():
 		if _mouse_dragging:
@@ -710,7 +872,7 @@ func _process(delta: float) -> void:
 		_orbit_resume_ramp = minf(1.0, _orbit_resume_ramp + delta * 0.75)
 		_orbit_yaw = wrapf(_orbit_yaw + AUTO_ORBIT_SPEED_RAD * _orbit_resume_ramp * delta, -PI, PI)
 
-	if _cam_pivot != null and _spring_arm != null and _chill_cam != null:
+	if _cam_pivot != null and _spring_arm != null and _chill_cam != null and _chill_cam.current:
 		var seat_pos: Vector3 = _current_seat.get("seat_pos", _pre_sit_pos)
 		var pivot_ofs: Vector3 = _current_seat.get("cam_pivot_offset", Vector3(0.0, 1.08, 0.0)) as Vector3
 		_cam_pivot.global_position = seat_pos + pivot_ofs

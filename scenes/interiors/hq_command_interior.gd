@@ -330,6 +330,23 @@ var _mat_meeting_scr: StandardMaterial3D = null
 var _mesh_meeting_scr: MeshInstance3D = null
 var _meeting_scr_accum: float = 0.0
 
+## V14.0.0 Floor 2 Live 3D Meeting Camera, Chair Prompt & Debate Projection (Layer 2, 0 alloc in _process!)
+const MEETING_CHAIR_PROMPT_ACTIVE: String = "[E] Ngồi Ghế Chủ Tọa - Chủ Trì Cuộc Họp"
+const MEETING_CHAIR_PROMPT_IDLE: String = "[E] Ngồi Ghế Chủ Tọa Phòng Họp"
+var _meeting_cam: Camera3D = null
+var _meeting_cam_active: bool = false
+var _meeting_cam_snapped: bool = false
+var _meeting_cam_target_pos: Vector3 = Vector3(-6.15, FLOOR2_Y + 2.18, 0.45)
+var _meeting_cam_target_basis: Basis = Basis.IDENTITY
+var _meeting_cam_target_fov: float = 52.0
+var _meeting_prev_cam: Camera3D = null
+var _meeting_speaker_npc: Node = null
+var _meeting_gaze_npcs: Array[Node] = []
+var _meeting_debate_override_active: bool = false
+var _meeting_chair_interact_entry: Dictionary = {}
+var _meeting_sig_connected: bool = false
+var _meeting_chair_last_active: int = -1
+
 ## V6.3.1 Live 3D Sandtable LED Marker Pool (6 reusable emissive dots, 1 MultiMesh DC, 0 dynamic lights, 0 alloc!)
 var _sandtable_led_inst: MultiMeshInstance3D = null
 var _sandtable_led_mm: MultiMesh = null
@@ -365,7 +382,12 @@ func _ready() -> void:
 		if not _cmd_mgr.is_connected("personnel_changed", Callable(self, "refresh_personnel_org_board")):
 			_cmd_mgr.connect("personnel_changed", Callable(self, "refresh_personnel_org_board"))
 			_personnel_sig_connected = true
+	if _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_signal("meeting_state_changed"):
+		if not _meeting_mgr.is_connected("meeting_state_changed", Callable(self, "_on_meeting_state_changed")):
+			_meeting_mgr.connect("meeting_state_changed", Callable(self, "_on_meeting_state_changed"))
+			_meeting_sig_connected = true
 
+	_refresh_meeting_chair_prompt()
 	_refresh_live_tactical_screens()
 	refresh_personnel_org_board()
 	_refresh_office_status_monitor()
@@ -389,6 +411,25 @@ func _exit_tree() -> void:
 		if _cmd_mgr.has_signal("personnel_changed") and _cmd_mgr.is_connected("personnel_changed", Callable(self, "refresh_personnel_org_board")):
 			_cmd_mgr.disconnect("personnel_changed", Callable(self, "refresh_personnel_org_board"))
 	_personnel_sig_connected = false
+
+	if _meeting_sig_connected and _meeting_mgr != null and is_instance_valid(_meeting_mgr):
+		if _meeting_mgr.has_signal("meeting_state_changed") and _meeting_mgr.is_connected("meeting_state_changed", Callable(self, "_on_meeting_state_changed")):
+			_meeting_mgr.disconnect("meeting_state_changed", Callable(self, "_on_meeting_state_changed"))
+	_meeting_sig_connected = false
+
+	_clear_meeting_officer_overrides()
+	_meeting_cam_active = false
+	_meeting_cam_snapped = false
+	_meeting_debate_override_active = false
+	if _meeting_cam != null and is_instance_valid(_meeting_cam):
+		_meeting_cam.current = false
+		_meeting_cam.environment = null
+	_meeting_cam = null
+	_meeting_prev_cam = null
+	_meeting_speaker_npc = null
+	_meeting_gaze_npcs.clear()
+	_meeting_chair_interact_entry = {}
+	_meeting_chair_last_active = -1
 
 	# Full SubViewport & ViewportTexture teardown -> 0 VRAM retention, 0 ObjectDB leaks!
 	if _vp_hero != null and is_instance_valid(_vp_hero):
@@ -538,6 +579,13 @@ func _process(delta: float) -> void:
 	var dt := minf(delta, 0.08)
 	_radar_sweep_rad = fposmod(_radar_sweep_rad + dt * 1.15, TAU)
 	_led_blink_t += dt
+
+	# V14.0.0 Smooth 3D Meeting Camera lerp (0 heap allocations!)
+	if _meeting_cam_active and _meeting_cam != null and is_instance_valid(_meeting_cam):
+		var cam_blend: float = 1.0 - exp(-dt * 6.5)
+		_meeting_cam.position = _meeting_cam.position.lerp(_meeting_cam_target_pos, cam_blend)
+		_meeting_cam.basis = _meeting_cam.basis.slerp(_meeting_cam_target_basis, cam_blend).orthonormalized()
+		_meeting_cam.fov = lerpf(_meeting_cam.fov, _meeting_cam_target_fov, cam_blend)
 
 	# Check which HQ wing/floor player occupies to cull off-screen SubViewport/CPU redraws!
 	_update_west_wing_culling()
@@ -792,6 +840,7 @@ func get_activity_slots() -> Array[Dictionary]:
 
 
 func get_interactables() -> Array[Dictionary]:
+	_refresh_meeting_chair_prompt()
 	return _interactables
 
 
@@ -1038,19 +1087,22 @@ func _add_sphere(parent: Node3D, pos: Vector3, rad: float, h: float, mat: Materi
 	return mi
 
 
-func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0) -> void:
+func _register_slot(slot_name: String, activity: String, pos: Vector3, rot_y: float, seat_height: float = 0.0, prop: String = "") -> void:
 	var m := Marker3D.new()
 	m.name = "ActivitySlot_" + slot_name
 	m.position = pos
 	m.rotation.y = rot_y
 	add_child(m)
-	_activity_slots.append({
+	var slot_entry: Dictionary = {
 		"name": slot_name,
 		"activity": activity,
 		"marker": m,
 		"transform": m.transform,
 		"seat_height": seat_height,
-	})
+	}
+	if not prop.is_empty():
+		slot_entry["prop"] = prop
+	_activity_slots.append(slot_entry)
 
 
 func _register_interactable(action_id: String, prompt: String, pos: Vector3, radius: float) -> Node3D:
@@ -3486,6 +3538,22 @@ func _build_f2_meeting_hall(parent: Node3D) -> void:
 	_add_leather_chair(Vector3(4.48, fy, 1.80), PI * 0.5)
 	_add_conference_place_setting(tbl, Vector3(3.45, 0.79, 0.0), PI * 0.5, m_steel, m_inox, m_white, m_red)
 
+	# V14.0.0 Dedicated Floor 2 Live 3D Meeting Camera (Visual Layer 2, default current = false!)
+	_meeting_cam = Camera3D.new()
+	_meeting_cam.name = "HQMeetingCamera"
+	_meeting_cam.cull_mask = 2
+	_meeting_cam.environment = _camera_env
+	_meeting_cam.fov = 54.0
+	_meeting_cam.near = 0.08
+	_meeting_cam.far = 65.0
+	_meeting_cam.current = false
+	_meeting_cam.position = Vector3(-6.15, fy + 2.18, 0.45)
+	_meeting_cam.basis = _compute_look_basis(_meeting_cam.position, Vector3(1.15, fy + 1.52, 2.95))
+	_meeting_cam_target_pos = _meeting_cam.position
+	_meeting_cam_target_basis = _meeting_cam.basis
+	_meeting_cam_target_fov = 54.0
+	hall.add_child(_meeting_cam)
+
 
 func _add_conference_place_setting(parent: Node3D, pos: Vector3, yaw: float, m_steel: Material, m_inox: Material, m_white: Material, m_red: Material) -> void:
 	var ps := Node3D.new()
@@ -3660,6 +3728,9 @@ func _build_meeting_screen_template() -> Image:
 
 
 func _refresh_meeting_hall_screen() -> void:
+	_refresh_meeting_chair_prompt()
+	if _meeting_debate_override_active:
+		return
 	if _img_meeting_scr == null or _bg_meeting_scr == null or _tex_meeting_scr == null:
 		return
 	_resolve_world_live_refs()
@@ -3743,6 +3814,349 @@ func _refresh_meeting_hall_screen() -> void:
 	_tex_meeting_scr.update(_img_meeting_scr)
 
 
+# ==============================================================================
+# V14.0.0 LIVE 3D MEETING CAMERA, OFFICER GAZE & DEBATE PROJECTION SCREEN API
+# ==============================================================================
+
+static func _compute_look_basis(from_pos: Vector3, target_pos: Vector3) -> Basis:
+	var diff: Vector3 = target_pos - from_pos
+	if diff.length_squared() < 0.0001:
+		return Basis.IDENTITY
+	return Basis.looking_at(diff.normalized(), Vector3.UP)
+
+
+func _on_meeting_state_changed(_state: Dictionary) -> void:
+	_refresh_meeting_chair_prompt()
+	if not _meeting_debate_override_active:
+		_refresh_meeting_hall_screen()
+
+
+func _is_hq_meeting_live_or_reminding() -> bool:
+	if _meeting_mgr == null or not is_instance_valid(_meeting_mgr):
+		_resolve_world_live_refs()
+		if _meeting_mgr == null or not is_instance_valid(_meeting_mgr):
+			return false
+	var act_v: Variant = _meeting_mgr.get("_active")
+	var rem_v: Variant = _meeting_mgr.get("_reminding")
+	return (act_v != null and bool(act_v)) or (rem_v != null and bool(rem_v))
+
+
+func _refresh_meeting_chair_prompt() -> void:
+	if _meeting_chair_interact_entry.is_empty():
+		return
+	var live_now: int = 1 if _is_hq_meeting_live_or_reminding() else 0
+	if live_now == _meeting_chair_last_active:
+		return
+	_meeting_chair_last_active = live_now
+	_meeting_chair_interact_entry["prompt"] = MEETING_CHAIR_PROMPT_ACTIVE if live_now == 1 else MEETING_CHAIR_PROMPT_IDLE
+
+
+func _clear_meeting_officer_overrides() -> void:
+	if _meeting_speaker_npc != null and is_instance_valid(_meeting_speaker_npc):
+		_meeting_speaker_npc.set("_indoor_pose_override_timer", 0.0)
+		_meeting_speaker_npc.set("_indoor_pose_override_anim", "")
+	_meeting_speaker_npc = null
+	for i: int in range(_meeting_gaze_npcs.size()):
+		var n: Node = _meeting_gaze_npcs[i]
+		if n != null and is_instance_valid(n):
+			n.set("_gaze_override_timer", 0.0)
+			n.set("_gaze_override_priority", 0)
+	_meeting_gaze_npcs.clear()
+
+
+func _find_meeting_hall_npcs() -> Array[Node]:
+	var out: Array[Node] = []
+	var tree := get_tree()
+	if tree == null:
+		return out
+	for n: Node in tree.get_nodes_in_group("island_npcs"):
+		if n == null or not is_instance_valid(n) or not (n is Node3D):
+			continue
+		var n3 := n as Node3D
+		if not n3.visible:
+			continue
+		var lp: Vector3 = to_local(n3.global_position)
+		if lp.y >= FLOOR2_Y - 0.55 and lp.y <= FLOOR2_CEIL_Y and lp.x >= -6.9 and lp.x <= 6.9 and lp.z >= -2.9 and lp.z <= 7.5:
+			out.append(n)
+	return out
+
+
+func _find_slot_local_pos(slot_name: String) -> Vector3:
+	for entry: Dictionary in _activity_slots:
+		if str(entry.get("name", "")) == slot_name:
+			var m_v: Variant = entry.get("marker", null)
+			if m_v is Marker3D and is_instance_valid(m_v):
+				return (m_v as Marker3D).position
+			if entry.has("transform"):
+				return (entry["transform"] as Transform3D).origin
+	return Vector3(-3.00, FLOOR2_Y, -0.18)
+
+
+func enter_meeting_3d_camera(speaker_npc_id: String = "", mode: String = "wide") -> void:
+	if _meeting_cam == null or not is_instance_valid(_meeting_cam):
+		return
+	_resolve_world_live_refs()
+	var tree := get_tree()
+	if (_player_ref == null or not is_instance_valid(_player_ref)) and tree != null:
+		var p := tree.get_first_node_in_group("player")
+		if p is Node3D:
+			_player_ref = p as Node3D
+
+	var vp := get_viewport()
+	if not _meeting_cam_active and vp != null:
+		var cur_c := vp.get_camera_3d()
+		if cur_c != null and is_instance_valid(cur_c) and cur_c != _meeting_cam:
+			_meeting_prev_cam = cur_c
+
+	_meeting_cam.cull_mask = 2
+	_meeting_cam.environment = _camera_env
+
+	var norm_mode: String = mode.strip_edges().to_lower()
+	var fy: float = FLOOR2_Y
+	var cam_pos: Vector3 = Vector3(-6.15, fy + 2.18, 0.45)
+	var look_tgt: Vector3 = Vector3(1.15, fy + 1.52, 2.95)
+	var target_fov: float = 54.0
+
+	var hall_npcs: Array[Node] = _find_meeting_hall_npcs()
+	var cmd_eye_world: Vector3 = to_global(Vector3(-4.52, fy + 1.32, 1.80))
+
+	if norm_mode == "commander":
+		cam_pos = Vector3(-2.35, fy + 1.46, 1.05)
+		look_tgt = Vector3(-4.52, fy + 1.24, 1.80)
+		target_fov = 42.0
+		_clear_meeting_officer_overrides()
+		for npc_n: Node in hall_npcs:
+			if npc_n.has_method("set_gaze_override"):
+				npc_n.call("set_gaze_override", cmd_eye_world, 45.0, 82)
+				_meeting_gaze_npcs.append(npc_n)
+	elif norm_mode == "speaker":
+		var clean_id: String = speaker_npc_id.strip_edges()
+		var speaker_node: Node = null
+		var sp_loc: Vector3 = Vector3(-3.00, fy, -0.18)
+		var found_loc: bool = false
+
+		if not clean_id.is_empty():
+			for npc_n: Node in hall_npcs:
+				if str(npc_n.get("npc_id")) == clean_id:
+					speaker_node = npc_n
+					sp_loc = to_local((npc_n as Node3D).global_position)
+					found_loc = true
+					break
+			if not found_loc and _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("get_meeting_seat_slot"):
+				var slot_nm: String = str(_meeting_mgr.call("get_meeting_seat_slot", clean_id))
+				if not slot_nm.is_empty():
+					sp_loc = _find_slot_local_pos(slot_nm)
+					found_loc = true
+		if not found_loc and not hall_npcs.is_empty():
+			speaker_node = hall_npcs[0]
+			sp_loc = to_local((speaker_node as Node3D).global_position)
+
+		if sp_loc.x > 3.5:
+			cam_pos = Vector3(sp_loc.x - 2.20, fy + 1.48, sp_loc.z - 0.50)
+		elif sp_loc.z < 1.80:
+			cam_pos = Vector3(sp_loc.x + clampf(-sp_loc.x * 0.16, -0.55, 0.55), fy + 1.48, sp_loc.z + 2.15)
+		else:
+			cam_pos = Vector3(sp_loc.x + clampf(-sp_loc.x * 0.16, -0.55, 0.55), fy + 1.48, sp_loc.z - 2.15)
+
+		cam_pos.x = clampf(cam_pos.x, -6.25, 6.25)
+		cam_pos.y = clampf(cam_pos.y, fy + 1.15, FLOOR2_CEIL_Y - 0.65)
+		cam_pos.z = clampf(cam_pos.z, -2.35, 5.45)
+		look_tgt = Vector3(sp_loc.x, fy + 1.24, sp_loc.z)
+		target_fov = 42.0
+
+		_clear_meeting_officer_overrides()
+		var sp_seated: bool = true
+		if speaker_node != null and is_instance_valid(speaker_node):
+			var seated_v: Variant = speaker_node.get("_current_slot_is_seated")
+			sp_seated = (seated_v != null and bool(seated_v))
+			var speak_anim: String = "sit_talk" if sp_seated else "brief_tactical_map"
+			speaker_node.set("_indoor_pose_override_anim", speak_anim)
+			speaker_node.set("_indoor_pose_override_timer", 45.0)
+			_meeting_speaker_npc = speaker_node
+			if speaker_node.has_method("set_gaze_override"):
+				speaker_node.call("set_gaze_override", cmd_eye_world, 45.0, 82)
+				_meeting_gaze_npcs.append(speaker_node)
+
+		var speaker_eye_world: Vector3 = to_global(Vector3(sp_loc.x, fy + (1.32 if sp_seated else 1.56), sp_loc.z))
+		for npc_n: Node in hall_npcs:
+			if npc_n == speaker_node:
+				continue
+			if npc_n.has_method("set_gaze_override"):
+				npc_n.call("set_gaze_override", speaker_eye_world, 45.0, 82)
+				_meeting_gaze_npcs.append(npc_n)
+	else:
+		# "wide": Over-the-shoulder wide shot behind Commander across the oval 14-seat table & 4.2x2.1m screen
+		cam_pos = Vector3(-6.15, fy + 2.18, 0.45)
+		look_tgt = Vector3(1.15, fy + 1.52, 2.95)
+		target_fov = 54.0
+		_clear_meeting_officer_overrides()
+		for npc_n: Node in hall_npcs:
+			if npc_n.has_method("set_gaze_override"):
+				npc_n.call("set_gaze_override", cmd_eye_world, 45.0, 75)
+				_meeting_gaze_npcs.append(npc_n)
+
+	_meeting_cam_target_pos = cam_pos
+	_meeting_cam_target_basis = _compute_look_basis(cam_pos, look_tgt)
+	_meeting_cam_target_fov = target_fov
+
+	if not _meeting_cam_snapped:
+		var started_from_prev: bool = false
+		if _meeting_prev_cam != null and is_instance_valid(_meeting_prev_cam):
+			var prev_loc: Vector3 = to_local(_meeting_prev_cam.global_position)
+			if prev_loc.y >= fy + 0.35 and prev_loc.y <= FLOOR2_CEIL_Y - 0.25 and absf(prev_loc.x) <= 6.8 and prev_loc.z >= -2.9 and prev_loc.z <= 7.5:
+				_meeting_cam.position = prev_loc
+				_meeting_cam.basis = (global_transform.basis.inverse() * _meeting_prev_cam.global_transform.basis).orthonormalized()
+				_meeting_cam.fov = _meeting_prev_cam.fov
+				started_from_prev = true
+		if not started_from_prev:
+			_meeting_cam.position = _meeting_cam_target_pos
+			_meeting_cam.basis = _meeting_cam_target_basis
+			_meeting_cam.fov = _meeting_cam_target_fov
+		_meeting_cam_snapped = true
+
+	_meeting_cam_active = true
+	_meeting_cam.current = true
+	_meeting_cam.make_current()
+
+
+func exit_meeting_3d_camera() -> void:
+	_meeting_cam_active = false
+	_meeting_cam_snapped = false
+	_meeting_debate_override_active = false
+	_clear_meeting_officer_overrides()
+
+	if _meeting_cam != null and is_instance_valid(_meeting_cam):
+		_meeting_cam.current = false
+
+	var restored: bool = false
+	if _player_ref == null or not is_instance_valid(_player_ref):
+		var tree := get_tree()
+		if tree != null:
+			var p := tree.get_first_node_in_group("player")
+			if p is Node3D:
+				_player_ref = p as Node3D
+
+	if _player_ref != null and is_instance_valid(_player_ref):
+		var pcam_v: Variant = _player_ref.get("_camera")
+		var pcam: Camera3D = pcam_v as Camera3D if pcam_v is Camera3D else (_player_ref.get_node_or_null("CameraPivot/SpringArm3D/Camera3D") as Camera3D)
+		if pcam != null and is_instance_valid(pcam):
+			pcam.current = true
+			pcam.make_current()
+			restored = true
+
+	if not restored and _meeting_prev_cam != null and is_instance_valid(_meeting_prev_cam) and _meeting_prev_cam != _meeting_cam:
+		_meeting_prev_cam.current = true
+		_meeting_prev_cam.make_current()
+
+	_meeting_prev_cam = null
+	_refresh_meeting_hall_screen()
+
+
+func _draw_meeting_scr_wrapped(img: Image, text: String, x0: int, y0: int, max_w: int, max_lines: int, col: Color) -> int:
+	var words: PackedStringArray = text.strip_edges().split(" ", false)
+	if words.is_empty():
+		return y0
+	var line: String = ""
+	var cy: int = y0
+	var lines_drawn: int = 0
+	for i: int in range(words.size()):
+		var w: String = words[i]
+		var cand: String = w if line.is_empty() else (line + " " + w)
+		if _measure_text_px(cand, 1) <= max_w or line.is_empty():
+			line = cand
+		else:
+			_draw_text(img, line, x0, cy, 1, col)
+			cy += 14
+			lines_drawn += 1
+			if lines_drawn >= max_lines:
+				return cy
+			line = w
+	if not line.is_empty() and lines_drawn < max_lines:
+		if _measure_text_px(line, 1) > max_w:
+			var max_chars: int = maxi(8, int(max_w / 6) - 3)
+			line = line.left(max_chars) + "..."
+		_draw_text(img, line, x0, cy, 1, col)
+		cy += 14
+	return cy
+
+
+func update_meeting_projection_debate(state: Dictionary) -> void:
+	if _img_meeting_scr == null or _bg_meeting_scr == null or _tex_meeting_scr == null:
+		return
+	if state.is_empty() or not bool(state.get("active", false)):
+		_meeting_debate_override_active = false
+		_refresh_meeting_hall_screen()
+		return
+
+	_meeting_debate_override_active = true
+	_img_meeting_scr.blit_rect(_bg_meeting_scr, Rect2i(0, 0, MEETING_SCR_W, MEETING_SCR_H), Vector2i.ZERO)
+
+	var phase_i: int = int(state.get("phase", 1))
+	var m_short: String = str(state.get("meeting_short_title", "PHÒNG HỌP SỞ CHỈ HUY"))
+	var topic_t: String = str(state.get("topic_title", "THẢO LUẬN NGHỊ QUYẾT ĐẢO TRƯỜNG SA"))
+	var phase_lbl: String = str(state.get("phase_label", "PHIÊN HỌP TRỰC TIẾP"))
+	var sp_name: String = str(state.get("speaker_name", ""))
+	var third_req: bool = bool(state.get("third_requested", false))
+
+	var hdr_text: String = "%s | %s" % [m_short, phase_lbl]
+	var hdr_sc: int = 2 if _measure_text_px(hdr_text, 2) <= (MEETING_SCR_W - 24) else 1
+	var hdr_w: int = _measure_text_px(hdr_text, hdr_sc)
+	var hdr_x: int = maxi(12, (MEETING_SCR_W - hdr_w) >> 1)
+	_draw_text(_img_meeting_scr, hdr_text, hdr_x, 12 if hdr_sc == 2 else 16, hdr_sc, Color(1.0, 0.94, 0.52, 1.0))
+
+	# Topic Banner Box
+	var box_bg: Color = Color(0.10, 0.36, 0.22, 1.0) if phase_i == 5 else Color(0.52, 0.12, 0.10, 1.0)
+	var box_bd: Color = Color(0.46, 1.0, 0.68, 1.0) if phase_i == 5 else Color(1.0, 0.84, 0.28, 1.0)
+	_img_meeting_scr.fill_rect(Rect2i(14, 46, MEETING_SCR_W - 28, 42), box_bg)
+	_draw_rect_outline(_img_meeting_scr, 14, 46, MEETING_SCR_W - 28, 42, box_bd)
+	_draw_meeting_scr_wrapped(_img_meeting_scr, "CHỦ ĐỀ: " + topic_t, 22, 54, MEETING_SCR_W - 44, 2, Color(1.0, 0.96, 0.72, 1.0))
+
+	if phase_i == 5:
+		var dir_title: String = str(state.get("chosen_directive_title", "NGHỊ QUYẾT ĐÃ BAN HÀNH"))
+		var dir_sum: String = str(state.get("chosen_summary", ""))
+		_img_meeting_scr.fill_rect(Rect2i(14, 102, MEETING_SCR_W - 28, 60), Color(0.06, 0.24, 0.18, 1.0))
+		_draw_rect_outline(_img_meeting_scr, 14, 102, MEETING_SCR_W - 28, 60, Color(0.42, 1.0, 0.64, 1.0))
+		_draw_text(_img_meeting_scr, "NGHỊ QUYẾT ĐÃ THÔNG QUA:", 22, 110, 1, Color(0.46, 1.0, 0.70, 1.0))
+		_draw_meeting_scr_wrapped(_img_meeting_scr, dir_title, 22, 126, MEETING_SCR_W - 44, 2, Color(1.0, 0.94, 0.56, 1.0))
+		_draw_meeting_scr_wrapped(_img_meeting_scr, dir_sum, 16, 174, MEETING_SCR_W - 32, 3, Color(0.78, 0.96, 1.0, 1.0))
+	else:
+		var sp_banner: String = ("ĐANG PHÁT BIỂU: " + sp_name) if not sp_name.is_empty() else "CHỦ TỌA: ĐẠI TÁ QUỐC THÔNG TỔNG HỢP"
+		_draw_text(_img_meeting_scr, sp_banner, 16, 104, 1, Color(0.48, 0.96, 1.0, 1.0))
+
+		var choices_v: Variant = state.get("choices", [])
+		var choices_arr: Array = choices_v as Array if choices_v is Array else []
+		var row_y: int = 124
+		for ci: int in range(mini(3, choices_arr.size())):
+			if not (choices_arr[ci] is Dictionary):
+				continue
+			var ch: Dictionary = choices_arr[ci] as Dictionary
+			var lbl: String = str(ch.get("label", ""))
+			var is_hi: bool = (
+				(phase_i == 2 and ci == 0)
+				or (phase_i == 3 and ci == 1)
+				or (phase_i == 4 and ci == 2 and third_req)
+			)
+			var row_col: Color = Color(1.0, 0.92, 0.44, 1.0) if is_hi else Color(0.84, 0.92, 0.98, 1.0)
+			if is_hi:
+				_img_meeting_scr.fill_rect(Rect2i(14, row_y - 3, MEETING_SCR_W - 28, 17), Color(0.14, 0.28, 0.40, 1.0))
+			_draw_meeting_scr_wrapped(_img_meeting_scr, lbl, 18, row_y, MEETING_SCR_W - 36, 1, row_col)
+			row_y += 22
+
+		var hint_txt: String = "NHẤN TIẾP TỤC ĐỂ NGHE Ý KIẾN CÁC SĨ QUAN" if phase_i < 4 else "MỜI THỦ TRƯỞNG CHỐT PHƯƠNG ÁN A / B / C"
+		_draw_text(_img_meeting_scr, hint_txt, 16, 198, 1, Color(0.54, 1.0, 0.72, 1.0))
+
+	var metrics_v: Variant = state.get("live_metrics", {})
+	var metrics: Dictionary = metrics_v as Dictionary if metrics_v is Dictionary else {}
+	var footer_txt: String = "DẦU DO: %d%% | LƯƠNG THỰC: %d%% | QUÂN DÂN: %d | %s" % [
+		int(metrics.get("fuel", 80)),
+		int(metrics.get("rations", 85)),
+		int(metrics.get("morale", 80)),
+		str(metrics.get("weather", "Biển lặng")).left(18),
+	]
+	_draw_text(_img_meeting_scr, footer_txt, 14, MEETING_SCR_H - 19, 1, Color(0.56, 0.98, 0.88, 1.0))
+	_tex_meeting_scr.update(_img_meeting_scr)
+
+
 func _register_hq_activity_slots_and_interactables() -> void:
 	# Primary Named ActivitySlots matching living_island_ai.gd 1:1 (exact seat_height = 0.50 or 0.0!)
 	# 1. Tham Mưu Trưởng (cmd_cos) standing/briefing at the North rim of the 3D Sandtable
@@ -3769,7 +4183,8 @@ func _register_hq_activity_slots_and_interactables() -> void:
 	_register_slot("briefing_guest_2", "sit_talk", Vector3(19.35, 0.0, 2.18), 0.0, 0.47)
 	_register_slot("chief_of_staff_stand", "brief_tactical_map", Vector3(22.65, 0.0, 1.00), -PI * 0.5, 0.0)
 
-	# Floor 2 Grand Meeting Hall — 14 Officer Chairs around Oval Mahogany Table (seat_height = 0.50, facing center!)
+	# Floor 2 Grand Meeting Hall — Executive Commander Chair + 14 Officer Chairs around Oval Mahogany Table!
+	_register_slot("hq_meeting_chair", "sit_talk", Vector3(-4.52, FLOOR2_Y, 1.80), -PI * 0.5, 0.52, "clipboard")
 	var north_xs: Array[float] = [-3.00, -2.00, -1.00, 0.00, 1.00, 2.00, 3.00]
 	for ni: int in range(north_xs.size()):
 		_register_slot("meeting_chair_%02d" % (ni + 1), "sit_talk", Vector3(north_xs[ni], FLOOR2_Y, -0.18), PI, 0.50)
@@ -3798,7 +4213,11 @@ func _register_hq_activity_slots_and_interactables() -> void:
 	_register_interactable("exit_to_island_west", "[E] Ra Ngoài Đảo (Cánh Tây Sở Chỉ Huy)", Vector3(-14.60, 1.20, 7.20), 3.0)
 	_register_interactable("commander_desk", "[E] Bàn Làm Việc Đại Tá Quốc Thông", Vector3(18.40, 1.05, 1.95), 3.0)
 	_register_interactable("exit_to_island_east", "[E] Ra Sân Cánh Đông Sở Chỉ Huy", Vector3(18.40, 1.20, 7.20), 3.0)
-	_register_interactable("hq_meeting_chair", "[E] Ngồi Ghế Chủ Tọa · Chủ Trì Cuộc Họp", Vector3(-4.52, FLOOR2_Y + 1.05, 1.80), 3.2)
+	_register_interactable("hq_meeting_chair", MEETING_CHAIR_PROMPT_IDLE, Vector3(-4.52, FLOOR2_Y + 1.05, 1.80), 3.2)
+	if not _interactables.is_empty():
+		_meeting_chair_interact_entry = _interactables[_interactables.size() - 1]
+	_meeting_chair_last_active = -1
+	_refresh_meeting_chair_prompt()
 
 
 # ==============================================================================

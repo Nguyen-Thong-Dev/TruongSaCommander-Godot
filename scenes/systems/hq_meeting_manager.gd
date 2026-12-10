@@ -15,9 +15,34 @@ class_name HQMeetingManager
 signal meeting_state_changed(state: Dictionary)
 signal delegation_state_changed(state: Dictionary)
 
+const _AGENDA_DATA := preload("res://scenes/systems/hq_meeting_agenda_data.gd")
+
 const MANUAL_SUMMON_COOLDOWN_SEC: float = 60.0
 const MANUAL_MEETING_WINDOW_HOURS: float = 1.5
 const SCHEDULE_POLL_INTERVAL_SEC: float = 1.0
+const RECENT_ISSUE_HISTORY_MAX: int = 8
+
+const OFFICER_FALLBACK_PROFILES: Dictionary = {
+	"cmd_pol": {"rank": "Thượng tá", "base_name": "Trần Văn Bình", "title": "Chính ủy Quần đảo Trường Sa"},
+	"cmd_cos": {"rank": "Trung tá", "base_name": "Nguyễn Quang Hùng", "title": "Phó Chỉ huy trưởng kiêm Tham mưu trưởng"},
+	"cmd_dpol": {"rank": "Trung tá", "base_name": "Đỗ Mạnh Cường", "title": "Phó Chính ủy Đảo"},
+	"cmd_dlog": {"rank": "Trung tá", "base_name": "Vũ Văn Quyết", "title": "Phó Chỉ huy trưởng Hậu cần - Kỹ thuật"},
+	"cmd_pol_chief": {"rank": "Thiếu tá", "base_name": "Ngô Thanh Hải", "title": "Chủ nhiệm Chính trị · Sở Chỉ Huy"},
+	"cmd_ops": {"rank": "Thiếu tá", "base_name": "Lê Minh Tuấn", "title": "Trưởng ban Tác chiến · Sở Chỉ Huy"},
+	"hq_personnel": {"rank": "Thiếu tá", "base_name": "Hoàng Minh Đức", "title": "Trưởng ban Quân lực · Sở Chỉ Huy"},
+	"cmd_log": {"rank": "Thiếu tá", "base_name": "Phạm Quốc Khánh", "title": "Trưởng ban Hậu cần · Kho Tiếp Tế"},
+	"hq_c4isr": {"rank": "Đại úy", "base_name": "Bùi Quốc Anh", "title": "Trưởng ban Thông tin - C4ISR"},
+	"hq_duty_off": {"rank": "Đại úy", "base_name": "Nguyễn Văn Hưng", "title": "Sĩ quan Trực ban Tác chiến · SCH"},
+	"hq179_cpt": {"rank": "Trung tá", "base_name": "Phạm Minh Dũng", "title": "Thuyền trưởng Kỳ Hạm HQ-179"},
+	"hq179_pol": {"rank": "Thiếu tá", "base_name": "Trần Quốc Thắng", "title": "Chính trị viên Tàu HQ-179"},
+	"csb8002_cpt": {"rank": "Thiếu tá", "base_name": "Nguyễn Hữu Tùng", "title": "Thuyền trưởng CSB 8002"},
+	"csb8002_pol": {"rank": "Đại úy", "base_name": "Phan Văn Khoa", "title": "Chính trị viên CSB 8002"},
+	"csb8005_cpt": {"rank": "Thiếu tá", "base_name": "Đinh Xuân Trường", "title": "Thuyền trưởng CSB 8005 (OPV 1800)"},
+	"csb8005_pol": {"rank": "Đại úy", "base_name": "Võ Hoàng Phúc", "title": "Chính trị viên CSB 8005"},
+	"sub_6": {"rank": "Thiếu tá", "base_name": "Nguyễn Trọng Nghĩa", "title": "Thuyền trưởng Tàu Ngầm Kilo 636 HQ-182"},
+	"pil_su30_8581_1": {"rank": "Trung tá", "base_name": "Vũ Quốc Khánh", "title": "Phi đội trưởng Tiêm kích Su-30MK2 8581"},
+	"pil_ec225_1": {"rank": "Thiếu tá", "base_name": "Trần Hải Đăng", "title": "Cơ trưởng Trực thăng SAR EC-225"},
+}
 
 const MEETING_TYPE_ORDER: PackedStringArray = [
 	"daily_briefing",
@@ -150,6 +175,17 @@ var _storm_meeting_triggered_today: bool = false
 # buff_id -> {"id": String, "label": String, "expires_day": int, "expires_hour": float}
 var _active_buffs: Dictionary = {}
 
+# --- V14.0.0 Live Debate FSM & Topic Ring Buffer ---
+var _recent_issue_ids: PackedStringArray = PackedStringArray()
+var _debate_active: bool = false
+var _debate_phase: int = 0 # 0=idle, 1=Opener, 2=Proposal A, 3=Counter B, 4=Third C / Decision Ready, 5=Reaction & Ratified
+var _debate_meeting_type: String = ""
+var _debate_topic: Dictionary = {}
+var _debate_third_requested: bool = false
+var _debate_chosen_idx: int = -1
+var _debate_commit_result: Dictionary = {}
+var _debate_live_metrics: Dictionary = {}
+
 # --- Mainland Delegation State ---
 var _delegation_active: bool = false
 var _delegation_manual_active: bool = false
@@ -176,6 +212,15 @@ func _exit_tree() -> void:
 	_auto_closed_types_today.clear()
 	_reminded_types_today.clear()
 	_active_buffs.clear()
+	_recent_issue_ids = PackedStringArray()
+	_debate_active = false
+	_debate_phase = 0
+	_debate_meeting_type = ""
+	_debate_topic.clear()
+	_debate_third_requested = false
+	_debate_chosen_idx = -1
+	_debate_commit_result.clear()
+	_debate_live_metrics.clear()
 
 
 func _connect_signals() -> void:
@@ -370,7 +415,8 @@ func _evaluate_schedules(allow_announce: bool) -> void:
 	var meeting_changed: bool = buffs_pruned
 
 	# 1. Check active meeting auto-close if window expired without Commander concluding
-	if _active:
+	# Keep meeting alive while Commander is actively presiding over a live debate session (phases 1..4)!
+	if _active and not (_debate_active and _debate_phase >= 1 and _debate_phase <= 4):
 		if cur_abs >= _active_end_abs_hour:
 			var closed_type: String = _active_type
 			var closed_def: Dictionary = _get_meeting_def(closed_type)
@@ -1085,6 +1131,702 @@ func get_active_buffs() -> Dictionary:
 
 
 # ==============================================================================
+# V14.0.0 LIVE DEBATE FSM (24 CONTEXTUAL TOPICS, 3-OPTION DECISION & REACTIONS)
+# ==============================================================================
+func _gather_live_debate_metrics() -> Dictionary:
+	var fuel_pct: int = GameState.get_warehouse_stock("fuel") if (GameState != null and GameState.has_method("get_warehouse_stock")) else 80
+	var rations_pct: int = GameState.get_warehouse_stock("rations") if (GameState != null and GameState.has_method("get_warehouse_stock")) else 85
+	var water_pct: int = GameState.get_warehouse_stock("water") if (GameState != null and GameState.has_method("get_warehouse_stock")) else 90
+	var prestige_i: int = int(roundf(GameState.prestige)) if GameState != null else 85
+	var morale_i: int = int(roundf(GameState.morale)) if GameState != null else 80
+	var weather_vi: String = GameState.get_weather_label_vi() if (GameState != null and GameState.has_method("get_weather_label_vi")) else "Biển lặng"
+	var wind_vi: String = GameState.get_wind_beaufort_label() if (GameState != null and GameState.has_method("get_wind_beaufort_label")) else "Cấp 4 Gió Vừa"
+	var wind_bf: int = 4
+	if GameState != null:
+		var bf_v: Variant = GameState.get("wind_beaufort_level")
+		if bf_v != null:
+			wind_bf = int(bf_v)
+	var wave_m: float = GameState.get_display_wave_height_m() if (GameState != null and GameState.has_method("get_display_wave_height_m")) else 1.2
+
+	var promo_cnt: int = 0
+	var active_patrols: int = 0
+	var urgent_cnt: int = 0
+	if IslandCommandManager != null and is_instance_valid(IslandCommandManager):
+		if IslandCommandManager.has_method("get_personnel_summary"):
+			var ps_v: Variant = IslandCommandManager.call("get_personnel_summary")
+			if ps_v is Dictionary:
+				var ps := ps_v as Dictionary
+				promo_cnt = int(ps.get("eligible_count", 0))
+		if IslandCommandManager.has_method("get_approval_counts"):
+			var ac_v: Variant = IslandCommandManager.call("get_approval_counts")
+			if ac_v is Dictionary:
+				urgent_cnt = int((ac_v as Dictionary).get("urgent", 0))
+		if IslandCommandManager.has_method("get_fleet_snapshot"):
+			var fs_v: Variant = IslandCommandManager.call("get_fleet_snapshot")
+			if fs_v is Dictionary:
+				var ap_v: Variant = (fs_v as Dictionary).get("active_patrol_missions")
+				if ap_v is Array:
+					active_patrols = (ap_v as Array).size()
+
+	var storm_st: int = 0
+	var medevac_active: bool = false
+	var has_sar_patient: bool = false
+	if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+		var st_v: Variant = IslandLifeEvents.get("storm_stage")
+		if st_v != null:
+			storm_st = int(st_v)
+		if IslandLifeEvents.has_method("has_active_medevac"):
+			medevac_active = bool(IslandLifeEvents.call("has_active_medevac"))
+		if IslandLifeEvents.has_method("get_active_sar_patient"):
+			var sp_v: Variant = IslandLifeEvents.call("get_active_sar_patient")
+			has_sar_patient = (sp_v is Dictionary) and not (sp_v as Dictionary).is_empty()
+
+	var sar_active: bool = false
+	var tree: SceneTree = get_tree() if is_inside_tree() else null
+	if tree != null:
+		var sar_node: Node = tree.get_first_node_in_group("maritime_sar_manager")
+		if sar_node != null and is_instance_valid(sar_node) and sar_node.has_method("is_mission_active"):
+			sar_active = bool(sar_node.call("is_mission_active"))
+
+	var fso_pct: float = 0.0
+	var fso_exporting: bool = false
+	if OilGasManager != null and is_instance_valid(OilGasManager):
+		var fso_v: Variant = OilGasManager.get("fso_cargo_pct")
+		if fso_v != null:
+			fso_pct = float(fso_v)
+		var off_v: Variant = OilGasManager.get("fso_offloading")
+		var exp_v: Variant = OilGasManager.get("fso_export_active")
+		fso_exporting = (off_v != null and bool(off_v)) or (exp_v != null and bool(exp_v))
+
+	return {
+		"fuel": fuel_pct,
+		"rations": rations_pct,
+		"water": water_pct,
+		"prestige": prestige_i,
+		"morale": morale_i,
+		"weather": weather_vi,
+		"wind": wind_vi,
+		"wind_beaufort": wind_bf,
+		"wave_m": snappedf(wave_m, 0.1),
+		"promo_cnt": promo_cnt,
+		"active_patrols": active_patrols,
+		"urgent_cnt": urgent_cnt,
+		"storm_stage": storm_st,
+		"sar_active": sar_active or medevac_active or has_sar_patient,
+		"fso_pct": snappedf(fso_pct, 0.1),
+		"fso_export_active": fso_exporting,
+		"delegation_active": _delegation_active and not _delegation_received_today,
+	}
+
+
+func _format_debate_tokens(raw_line: String, metrics: Dictionary) -> String:
+	if raw_line.is_empty():
+		return ""
+	var out: String = raw_line
+	out = out.replace("{fuel}", str(int(metrics.get("fuel", 80))))
+	out = out.replace("{rations}", str(int(metrics.get("rations", 85))))
+	out = out.replace("{morale}", str(int(metrics.get("morale", 80))))
+	out = out.replace("{weather}", str(metrics.get("weather", "Biển lặng")))
+	out = out.replace("{promo_cnt}", str(int(metrics.get("promo_cnt", 0))))
+	return out
+
+
+func _resolve_attending_npc_id(raw_npc_id: String, attendees: Array, used_ids: Array[String]) -> String:
+	var clean_id: String = raw_npc_id.strip_edges()
+	if not clean_id.is_empty() and attendees.has(clean_id):
+		return clean_id
+	for att_v: Variant in attendees:
+		var att_id: String = str(att_v).strip_edges()
+		if not att_id.is_empty() and not used_ids.has(att_id):
+			return att_id
+	if not attendees.is_empty():
+		return str(attendees[0])
+	return "cmd_cos"
+
+
+func _resolve_officer_profile(npc_id: String) -> Dictionary:
+	var cid: String = npc_id.strip_edges()
+	var fb: Dictionary = OFFICER_FALLBACK_PROFILES.get(cid, {}) as Dictionary if OFFICER_FALLBACK_PROFILES.has(cid) else {}
+	var rank_str: String = str(fb.get("rank", "Sĩ quan"))
+	var base_name: String = str(fb.get("base_name", "Chỉ huy đơn vị"))
+	var title_str: String = str(fb.get("title", "Cán bộ Ban Chỉ Huy Đảo"))
+	var display_name: String = ("%s %s" % [rank_str, base_name]).strip_edges()
+
+	if IslandCommandManager != null and is_instance_valid(IslandCommandManager):
+		var recs_v: Variant = IslandCommandManager.get("_personnel_records")
+		if recs_v is Dictionary and (recs_v as Dictionary).has(cid):
+			var rec_v: Variant = (recs_v as Dictionary)[cid]
+			if rec_v is Dictionary:
+				var rec := rec_v as Dictionary
+				var live_disp: String = str(rec.get("display_name", "")).strip_edges()
+				var live_rank: String = str(rec.get("rank_label", "")).strip_edges()
+				var live_base: String = str(rec.get("base_name", "")).strip_edges()
+				var live_role: String = str(rec.get("role_title", "")).strip_edges()
+				if not live_disp.is_empty():
+					display_name = live_disp
+				if not live_rank.is_empty():
+					rank_str = live_rank
+				if not live_base.is_empty():
+					base_name = live_base
+				if not live_role.is_empty():
+					title_str = live_role
+
+	var tree: SceneTree = get_tree() if is_inside_tree() else null
+	if tree != null and title_str == "Cán bộ Ban Chỉ Huy Đảo":
+		for n: Node in tree.get_nodes_in_group("island_npcs"):
+			if n == null or not is_instance_valid(n):
+				continue
+			if str(n.get("npc_id")) == cid:
+				var nr: String = str(n.get("npc_role")).strip_edges()
+				var nn: String = str(n.get("npc_name")).strip_edges()
+				if not nr.is_empty():
+					title_str = nr
+				if not nn.is_empty() and fb.is_empty():
+					display_name = nn
+				break
+
+	return {
+		"npc_id": cid,
+		"name": display_name,
+		"rank": rank_str,
+		"base_name": base_name,
+		"title": title_str,
+	}
+
+
+func _record_recent_issue_id(topic_id: String) -> void:
+	var clean_id: String = topic_id.strip_edges()
+	if clean_id.is_empty():
+		return
+	var next_arr: PackedStringArray = PackedStringArray()
+	for i: int in range(_recent_issue_ids.size()):
+		if _recent_issue_ids[i] != clean_id:
+			next_arr.append(_recent_issue_ids[i])
+	next_arr.append(clean_id)
+	while next_arr.size() > RECENT_ISSUE_HISTORY_MAX:
+		next_arr.remove_at(0)
+	_recent_issue_ids = next_arr
+
+
+func _is_recent_issue(topic_id: String) -> bool:
+	for i: int in range(_recent_issue_ids.size()):
+		if _recent_issue_ids[i] == topic_id:
+			return true
+	return false
+
+
+func _select_contextual_issue(mtype: String) -> Dictionary:
+	var norm_type: String = mtype.strip_edges().to_lower()
+	if not MEETING_DEFS.has(norm_type):
+		norm_type = "daily_briefing"
+
+	var topics: Array[Dictionary] = _AGENDA_DATA.get_topics_for_type(norm_type)
+	if topics.is_empty():
+		return {}
+
+	var metrics: Dictionary = _gather_live_debate_metrics()
+	var fuel_pct: int = int(metrics.get("fuel", 80))
+	var morale_i: int = int(metrics.get("morale", 80))
+	var prestige_i: int = int(metrics.get("prestige", 85))
+	var storm_st: int = int(metrics.get("storm_stage", 0))
+	var wind_bf: int = int(metrics.get("wind_beaufort", 4))
+	var wave_m: float = float(metrics.get("wave_m", 1.2))
+	var promo_cnt: int = int(metrics.get("promo_cnt", 0))
+	var sar_now: bool = bool(metrics.get("sar_active", false))
+	var fso_pct: float = float(metrics.get("fso_pct", 0.0))
+	var fso_exporting: bool = bool(metrics.get("fso_export_active", false))
+	var deleg_now: bool = bool(metrics.get("delegation_active", false))
+	var active_patrols: int = int(metrics.get("active_patrols", 0))
+	var seed_salt: int = _get_cur_day() * 31 + _meetings_concluded_total * 17
+
+	var eligible: Array[Dictionary] = []
+	for t: Dictionary in topics:
+		var tid: String = str(t.get("id", ""))
+		if not _is_recent_issue(tid):
+			eligible.append(t)
+
+	# Safety fallback if all 8 topics of this category somehow sit in the 8-item ring buffer
+	if eligible.is_empty():
+		var last_id: String = _recent_issue_ids[_recent_issue_ids.size() - 1] if _recent_issue_ids.size() > 0 else ""
+		for t2: Dictionary in topics:
+			if str(t2.get("id", "")) != last_id:
+				eligible.append(t2)
+		if eligible.is_empty():
+			eligible = topics
+
+	var best_topic: Dictionary = eligible[0]
+	var best_score: float = -1e9
+	for idx: int in range(eligible.size()):
+		var cand: Dictionary = eligible[idx]
+		var tag: String = str(cand.get("context_tag", "general"))
+		var score: float = 14.0
+		match tag:
+			"low_fuel":
+				if fuel_pct <= 55:
+					score += 46.0
+				elif fuel_pct <= 70:
+					score += 24.0
+				else:
+					score += 8.0
+			"storm":
+				if storm_st >= 1 or wind_bf >= 7 or wave_m >= 3.0:
+					score += 52.0
+				elif wind_bf >= 6 or wave_m >= 2.2:
+					score += 22.0
+				else:
+					score += 6.0
+			"sar":
+				if sar_now:
+					score += 52.0
+				else:
+					score += 10.0
+			"promo_ready":
+				if promo_cnt >= 3:
+					score += 48.0
+				elif promo_cnt >= 1:
+					score += 36.0
+				else:
+					score += 8.0
+			"oil_ops":
+				if fso_exporting or fso_pct >= 65.0:
+					score += 44.0
+				elif active_patrols >= 1:
+					score += 20.0
+				else:
+					score += 10.0
+			"delegation":
+				if deleg_now:
+					score += 46.0
+				else:
+					score += 8.0
+			"morale":
+				if morale_i <= 72 or prestige_i <= 75:
+					score += 42.0
+				elif morale_i <= 84:
+					score += 18.0
+				else:
+					score += 9.0
+			_:
+				score += 16.0
+
+		var tid_hash: int = absi((str(cand.get("id", "")) + "_" + str(seed_salt)).hash())
+		score += float(tid_hash % 11) * 0.75 + float(idx) * 0.05
+		if score > best_score:
+			best_score = score
+			best_topic = cand
+
+	# Deep duplicate & sanitize every speaker_npc_id strictly against active meeting attendees
+	var sanitized: Dictionary = best_topic.duplicate(true)
+	var attendees: Array = _get_attendees_for_type(norm_type)
+	var used_ids: Array[String] = []
+	for key_name: String in ["opener_npc_id", "speaker_a_npc_id", "speaker_b_npc_id", "speaker_c_npc_id"]:
+		var resolved_id: String = _resolve_attending_npc_id(str(sanitized.get(key_name, "")), attendees, used_ids)
+		sanitized[key_name] = resolved_id
+		if not used_ids.has(resolved_id):
+			used_ids.append(resolved_id)
+	return sanitized
+
+
+func _choose_default_debate_meeting_type(preferred_type: String = "") -> String:
+	var pref: String = preferred_type.strip_edges().to_lower()
+	if not pref.is_empty() and MEETING_DEFS.has(pref):
+		return pref
+	if (_active or _reminding) and MEETING_DEFS.has(_active_type):
+		return _active_type
+
+	var metrics: Dictionary = _gather_live_debate_metrics()
+	if int(metrics.get("storm_stage", 0)) >= 2 or bool(metrics.get("sar_active", false)):
+		return "joint_ops_briefing"
+
+	var cur_day: int = _get_cur_day()
+	var cur_hour: float = _get_cur_hour()
+	var cal: Dictionary = _get_calendar_for_day(cur_day)
+	var weekday_idx: int = int(cal.get("weekday_idx", 1))
+	var dom: int = int(cal.get("day", 4))
+
+	if cur_hour < 11.5 and not bool(_concluded_types_today.get("daily_briefing", false)):
+		return "daily_briefing"
+	if _is_type_scheduled_on_date("party_committee", weekday_idx, dom) and not bool(_concluded_types_today.get("party_committee", false)):
+		return "party_committee"
+	if _is_type_scheduled_on_date("joint_ops_briefing", weekday_idx, dom) and not bool(_concluded_types_today.get("joint_ops_briefing", false)):
+		return "joint_ops_briefing"
+	for mtype: String in MEETING_TYPE_ORDER:
+		if not bool(_concluded_types_today.get(mtype, false)):
+			return mtype
+	return "daily_briefing"
+
+
+func start_live_debate_session(preferred_type: String = "") -> Dictionary:
+	var target_type: String = _choose_default_debate_meeting_type(preferred_type)
+	var cur_day: int = _get_cur_day()
+	var cur_hour: float = _get_cur_hour()
+
+	# If idle or still in reminder window, convene/activate cleanly from the Commander Chair
+	if not _active:
+		_active = true
+		_reminding = false
+		_active_type = target_type
+		_start_hour = cur_hour
+		_end_hour = fposmod(cur_hour + MANUAL_MEETING_WINDOW_HOURS, 24.0)
+		_active_start_abs_hour = float(cur_day) * 24.0 + cur_hour
+		_active_end_abs_hour = _active_start_abs_hour + MANUAL_MEETING_WINDOW_HOURS
+		_is_manual = true
+		_is_storm_emergency = false
+		meeting_state_changed.emit(get_meeting_state())
+	else:
+		target_type = _active_type if MEETING_DEFS.has(_active_type) else target_type
+
+	_debate_meeting_type = target_type
+	_debate_live_metrics = _gather_live_debate_metrics()
+	_debate_topic = _select_contextual_issue(target_type)
+	_debate_active = not _debate_topic.is_empty()
+	_debate_phase = 1 if _debate_active else 0
+	_debate_third_requested = false
+	_debate_chosen_idx = -1
+	_debate_commit_result.clear()
+	return get_live_debate_state()
+
+
+func get_live_debate_state() -> Dictionary:
+	if not _debate_active or _debate_topic.is_empty():
+		return {
+			"active": false,
+			"phase": 0,
+			"phase_label": "Chưa bắt đầu phiên thảo luận",
+			"meeting_type": _active_type if _active else "",
+			"meeting_title": "",
+			"meeting_short_title": "",
+			"topic_id": "",
+			"topic_title": "",
+			"context_tag": "",
+			"speaker_npc_id": "",
+			"speaker_name": "",
+			"speaker_rank": "",
+			"speaker_base_name": "",
+			"speaker_title": "",
+			"dialogue_line": "",
+			"camera_mode": "wide",
+			"can_ask_third": false,
+			"third_requested": false,
+			"choices": [],
+			"chosen_idx": -1,
+			"live_metrics": _gather_live_debate_metrics(),
+			"attendees": _get_attendees_for_type(_active_type) if _active else [],
+		}
+
+	var mtype: String = _debate_meeting_type if MEETING_DEFS.has(_debate_meeting_type) else "daily_briefing"
+	var mdef: Dictionary = _get_meeting_def(mtype)
+	var metrics: Dictionary = _debate_live_metrics if not _debate_live_metrics.is_empty() else _gather_live_debate_metrics()
+
+	var opener_id: String = str(_debate_topic.get("opener_npc_id", "cmd_cos"))
+	var sp_a_id: String = str(_debate_topic.get("speaker_a_npc_id", "cmd_ops"))
+	var sp_b_id: String = str(_debate_topic.get("speaker_b_npc_id", "cmd_log"))
+	var sp_c_id: String = str(_debate_topic.get("speaker_c_npc_id", "cmd_pol"))
+
+	var opener_prof: Dictionary = _resolve_officer_profile(opener_id)
+	var sp_a_prof: Dictionary = _resolve_officer_profile(sp_a_id)
+	var sp_b_prof: Dictionary = _resolve_officer_profile(sp_b_id)
+	var sp_c_prof: Dictionary = _resolve_officer_profile(sp_c_id)
+
+	var opener_line: String = _format_debate_tokens(str(_debate_topic.get("opener_line", "")), metrics)
+	var line_a: String = _format_debate_tokens(str(_debate_topic.get("speaker_a_line", "")), metrics)
+	var line_b: String = _format_debate_tokens(str(_debate_topic.get("speaker_b_line", "")), metrics)
+	var line_c: String = _format_debate_tokens(str(_debate_topic.get("speaker_c_line", "")), metrics)
+
+	var raw_choices_v: Variant = _debate_topic.get("choices", [])
+	var raw_choices: Array = raw_choices_v as Array if raw_choices_v is Array else []
+	var formatted_choices: Array[Dictionary] = []
+	var choice_keys: PackedStringArray = ["A", "B", "C"]
+	for ci: int in range(mini(3, raw_choices.size())):
+		if not (raw_choices[ci] is Dictionary):
+			continue
+		var ch: Dictionary = raw_choices[ci] as Dictionary
+		var eff_d: Dictionary = (ch.get("effects", {}) as Dictionary).duplicate(true) if ch.get("effects") is Dictionary else {}
+		formatted_choices.append({
+			"idx": ci,
+			"key": choice_keys[ci],
+			"label": str(ch.get("label", "Phương án %s" % choice_keys[ci])),
+			"directive_title": str(ch.get("directive_title", "")),
+			"summary": str(ch.get("summary", "")),
+			"reaction_a": _format_debate_tokens(str(ch.get("reaction_a", "")), metrics),
+			"reaction_b": _format_debate_tokens(str(ch.get("reaction_b", "")), metrics),
+			"effects": eff_d,
+			"highlighted_by_third": (ci == 2 and _debate_third_requested),
+		})
+
+	var active_prof: Dictionary = opener_prof
+	var active_line: String = opener_line
+	var phase_label: String = "1. Báo Cáo Tình Hình"
+	var cam_mode: String = "speaker"
+	var cmd_title: String = GameState.get_commander_titled_name() if (GameState != null and GameState.has_method("get_commander_titled_name")) else "Đại tá Quốc Thông"
+
+	match _debate_phase:
+		1:
+			phase_label = "1. Báo Cáo Mở Đầu"
+			active_prof = opener_prof
+			active_line = opener_line
+			cam_mode = "speaker"
+		2:
+			phase_label = "2. Đề Xuất Phương Án A"
+			active_prof = sp_a_prof
+			active_line = line_a
+			cam_mode = "speaker"
+		3:
+			phase_label = "3. Phản Biện & Phương Án B"
+			active_prof = sp_b_prof
+			active_line = line_b
+			cam_mode = "speaker"
+		4:
+			if _debate_third_requested:
+				phase_label = "4. Ý Kiến Thứ 3 & Chốt Nghị Quyết"
+				active_prof = sp_c_prof
+				active_line = line_c
+				cam_mode = "speaker"
+			else:
+				phase_label = "4. Tổng Hợp & Quyết Định Chủ Tọa"
+				active_prof = {
+					"npc_id": "",
+					"name": cmd_title,
+					"rank": "Đại tá",
+					"base_name": "Quốc Thông",
+					"title": "Chỉ huy trưởng Quần đảo Trường Sa",
+				}
+				active_line = "Các đồng chí đã nêu rõ hai luồng ý kiến. Chủ tọa có thể nghe thêm ý kiến thứ 3 hoặc quyết định ban hành Phương án A, B, C ngay lúc này."
+				cam_mode = "commander"
+		5:
+			phase_label = "5. Đã Thông Qua Nghị Quyết"
+			active_prof = {
+				"npc_id": "",
+				"name": cmd_title,
+				"rank": "Đại tá",
+				"base_name": "Quốc Thông",
+				"title": "Chỉ huy trưởng Quần đảo Trường Sa",
+			}
+			active_line = str(_debate_commit_result.get("toast", ""))
+			cam_mode = "wide"
+
+	var react_a_dict: Dictionary = {}
+	var react_b_dict: Dictionary = {}
+	if _debate_phase == 5 and _debate_chosen_idx >= 0 and _debate_chosen_idx < formatted_choices.size():
+		var chosen_ch: Dictionary = formatted_choices[_debate_chosen_idx]
+		react_a_dict = {
+			"npc_id": sp_a_id,
+			"name": str(sp_a_prof["name"]),
+			"rank": str(sp_a_prof["rank"]),
+			"title": str(sp_a_prof["title"]),
+			"line": str(chosen_ch["reaction_a"]),
+		}
+		react_b_dict = {
+			"npc_id": sp_b_id,
+			"name": str(sp_b_prof["name"]),
+			"rank": str(sp_b_prof["rank"]),
+			"title": str(sp_b_prof["title"]),
+			"line": str(chosen_ch["reaction_b"]),
+		}
+
+	var opener_pack: Dictionary = opener_prof.duplicate()
+	opener_pack["line"] = opener_line
+	var sp_a_pack: Dictionary = sp_a_prof.duplicate()
+	sp_a_pack["line"] = line_a
+	var sp_b_pack: Dictionary = sp_b_prof.duplicate()
+	sp_b_pack["line"] = line_b
+	var sp_c_pack: Dictionary = sp_c_prof.duplicate()
+	sp_c_pack["line"] = line_c
+
+	return {
+		"active": _debate_active,
+		"phase": _debate_phase,
+		"phase_label": phase_label,
+		"meeting_type": mtype,
+		"meeting_title": str(mdef["title"]),
+		"meeting_short_title": str(mdef["short_title"]),
+		"topic_id": str(_debate_topic.get("id", "")),
+		"topic_title": str(_debate_topic.get("title", "")),
+		"context_tag": str(_debate_topic.get("context_tag", "general")),
+		"speaker_npc_id": str(active_prof.get("npc_id", "")),
+		"speaker_name": str(active_prof.get("name", "")),
+		"speaker_rank": str(active_prof.get("rank", "")),
+		"speaker_base_name": str(active_prof.get("base_name", "")),
+		"speaker_title": str(active_prof.get("title", "")),
+		"dialogue_line": active_line,
+		"camera_mode": cam_mode,
+		"can_ask_third": ((_debate_phase == 3 or _debate_phase == 4) and not _debate_third_requested),
+		"third_requested": _debate_third_requested,
+		"opener": opener_pack,
+		"speaker_a": sp_a_pack,
+		"speaker_b": sp_b_pack,
+		"speaker_c": sp_c_pack,
+		"choices": formatted_choices,
+		"chosen_idx": _debate_chosen_idx,
+		"chosen_directive_title": str(_debate_commit_result.get("directive_title", "")),
+		"chosen_summary": str(_debate_commit_result.get("summary", "")),
+		"reaction_a": react_a_dict,
+		"reaction_b": react_b_dict,
+		"already_rewarded_today": bool(_debate_commit_result.get("already_rewarded_today", false)),
+		"toast": str(_debate_commit_result.get("toast", "")),
+		"live_metrics": metrics.duplicate(true),
+		"attendees": _get_attendees_for_type(mtype),
+	}
+
+
+func advance_debate_step() -> Dictionary:
+	if not _debate_active or _debate_topic.is_empty():
+		return get_live_debate_state()
+	if _debate_phase < 4:
+		_debate_phase += 1
+	return get_live_debate_state()
+
+
+func request_third_opinion() -> Dictionary:
+	if not _debate_active or _debate_topic.is_empty():
+		return get_live_debate_state()
+	if _debate_phase >= 1 and _debate_phase <= 4:
+		_debate_third_requested = true
+		_debate_phase = 4
+	return get_live_debate_state()
+
+
+func commit_debate_decision(choice_idx: int) -> Dictionary:
+	if not _debate_active or _debate_topic.is_empty():
+		return {
+			"ok": false,
+			"phase": 0,
+			"toast": "[PHÒNG HỌP TẦNG 2] Chưa có phiên thảo luận trực tiếp nào đang mở.",
+		}
+	if _debate_phase == 5 and not _debate_commit_result.is_empty():
+		var already_out: Dictionary = get_live_debate_state()
+		already_out["ok"] = true
+		already_out["directive_title"] = str(_debate_commit_result.get("directive_title", ""))
+		already_out["summary"] = str(_debate_commit_result.get("summary", ""))
+		already_out["diary_id"] = str(_debate_commit_result.get("diary_id", ""))
+		already_out["already_rewarded_today"] = bool(_debate_commit_result.get("already_rewarded_today", false))
+		already_out["toast"] = str(_debate_commit_result.get("toast", ""))
+		return already_out
+
+	var raw_choices_v: Variant = _debate_topic.get("choices", [])
+	var raw_choices: Array = raw_choices_v as Array if raw_choices_v is Array else []
+	if raw_choices.is_empty():
+		return {
+			"ok": false,
+			"phase": _debate_phase,
+			"toast": "[PHÒNG HỌP TẦNG 2] Dữ liệu phương án nghị quyết không hợp lệ.",
+		}
+
+	var mtype: String = _debate_meeting_type if MEETING_DEFS.has(_debate_meeting_type) else "daily_briefing"
+	var mdef: Dictionary = _get_meeting_def(mtype)
+	var clamped_idx: int = clampi(choice_idx, 0, raw_choices.size() - 1)
+	var chosen: Dictionary = raw_choices[clamped_idx] as Dictionary
+	var dir_title: String = str(chosen.get("directive_title", chosen.get("label", "Nghị quyết Sở Chỉ Huy")))
+	var effect_summary: String = str(chosen.get("summary", ""))
+	var diary_id: String = str(mdef.get("diary_id", "d39"))
+	var topic_id: String = str(_debate_topic.get("id", ""))
+	var already_rewarded_today: bool = bool(_rewarded_types_today.get(mtype, false)) or bool(_concluded_types_today.get(mtype, false))
+
+	if not already_rewarded_today:
+		var eff_v: Variant = chosen.get("effects", {})
+		var eff: Dictionary = eff_v as Dictionary if eff_v is Dictionary else {}
+		var p_delta: float = float(eff.get("prestige", 0.0))
+		var m_delta: float = float(eff.get("morale", 0.0))
+		var fuel_d: int = int(eff.get("fuel_delta", 0))
+		var rat_d: int = int(eff.get("rations_delta", 0))
+		var wat_d: int = int(eff.get("water_delta", 0))
+		var buff_id: String = str(eff.get("buff_id", "")).strip_edges()
+		var buff_days: int = int(eff.get("buff_days", 0))
+		var merit_amt: int = int(eff.get("merit_amount", 0))
+		var merit_grp: String = str(eff.get("merit_group", "all")).strip_edges()
+		var radar_sec: float = float(eff.get("radar_scan_sec", 0.0))
+
+		if GameState != null:
+			if absf(p_delta) > 0.001:
+				GameState.add_prestige(p_delta)
+			if absf(m_delta) > 0.001:
+				GameState.add_morale(m_delta)
+			if fuel_d != 0:
+				GameState.add_warehouse_stock("fuel", fuel_d)
+			if rat_d != 0:
+				GameState.add_warehouse_stock("rations", rat_d)
+			if wat_d != 0:
+				GameState.add_warehouse_stock("water", wat_d)
+			if radar_sec > 0.0:
+				GameState.trigger_radar_long_scan(radar_sec)
+		if merit_amt != 0 and IslandCommandManager != null and is_instance_valid(IslandCommandManager):
+			if IslandCommandManager.has_method("grant_bulk_merit"):
+				IslandCommandManager.call("grant_bulk_merit", merit_amt, merit_grp if not merit_grp.is_empty() else "all", dir_title)
+		if not buff_id.is_empty() and buff_days > 0:
+			_grant_buff(buff_id, buff_days)
+
+		if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
+			if IslandLifeEvents.has_method("unlock_diary_entry"):
+				IslandLifeEvents.call("unlock_diary_entry", diary_id)
+			elif IslandLifeEvents.has_method("unlock_diary"):
+				IslandLifeEvents.call("unlock_diary", diary_id)
+		_rewarded_types_today[mtype] = true
+		_meetings_concluded_total += 1
+	else:
+		effect_summary = "Đã hoàn thành chỉ đạo trong ngày - không cộng thưởng lặp lại"
+
+	_record_recent_issue_id(topic_id)
+	_concluded_types_today[mtype] = true
+	_last_concluded_short_title = str(mdef.get("short_title", ""))
+
+	_active = false
+	_reminding = false
+	_active_type = ""
+	_start_hour = 0.0
+	_end_hour = 0.0
+	_active_start_abs_hour = 0.0
+	_active_end_abs_hour = 0.0
+	_is_manual = false
+	_is_storm_emergency = false
+
+	var cmd_lbl: String = GameState.get_commander_titled_name() if (GameState != null and GameState.has_method("get_commander_titled_name")) else "Thủ Trưởng"
+	var toast_msg: String = (
+		"[NGHỊ QUYẾT %s] %s tổng kết phiên bổ sung: %s (%s)."
+		if already_rewarded_today
+		else "[NGHỊ QUYẾT %s] %s ban hành: %s (%s)!"
+	) % [
+		str(mdef["short_title"]).to_upper(),
+		cmd_lbl,
+		dir_title,
+		effect_summary,
+	]
+	_debate_chosen_idx = clamped_idx
+	_debate_phase = 5
+	_debate_commit_result = {
+		"ok": true,
+		"type": mtype,
+		"topic_id": topic_id,
+		"directive_title": dir_title,
+		"diary_id": diary_id,
+		"summary": effect_summary,
+		"already_rewarded_today": already_rewarded_today,
+		"toast": toast_msg,
+	}
+	_announce(toast_msg)
+	meeting_state_changed.emit(get_meeting_state())
+
+	var state_out: Dictionary = get_live_debate_state()
+	state_out["ok"] = true
+	state_out["directive_title"] = dir_title
+	state_out["summary"] = effect_summary
+	state_out["diary_id"] = diary_id
+	state_out["already_rewarded_today"] = already_rewarded_today
+	state_out["toast"] = toast_msg
+	return state_out
+
+
+func cancel_live_debate_session() -> void:
+	_debate_active = false
+	_debate_phase = 0
+	_debate_meeting_type = ""
+	_debate_topic.clear()
+	_debate_third_requested = false
+	_debate_chosen_idx = -1
+	_debate_commit_result.clear()
+	_debate_live_metrics.clear()
+
+
+# ==============================================================================
 # PUBLIC API — MAINLAND DELEGATION SCHEDULE (CAPITAL GUEST HOUSE)
 # ==============================================================================
 func _get_delegation_theme_for_day(day_num: int) -> Dictionary:
@@ -1284,6 +2026,9 @@ func export_save_dict() -> Dictionary:
 	for k_v: Variant in _auto_closed_types_today.keys():
 		if bool(_auto_closed_types_today[k_v]):
 			closed_list.append(str(k_v))
+	var recent_issues_list: Array[String] = []
+	for ri: int in range(_recent_issue_ids.size()):
+		recent_issues_list.append(_recent_issue_ids[ri])
 	return {
 		"tracked_day": _tracked_day,
 		"concluded_types_today": concluded_list,
@@ -1292,6 +2037,7 @@ func export_save_dict() -> Dictionary:
 		"storm_meeting_triggered_today": _storm_meeting_triggered_today,
 		"meetings_concluded_total": _meetings_concluded_total,
 		"active_buffs": _active_buffs.duplicate(true),
+		"recent_issue_ids": recent_issues_list,
 		"delegation_received_today": _delegation_received_today,
 		"delegation_manual_active": _delegation_manual_active,
 		"delegation_manual_start_abs_hour": _delegation_manual_start_abs_hour,
@@ -1324,6 +2070,8 @@ func import_save_dict(data: Dictionary) -> void:
 	_reminded_types_today.clear()
 	_storm_meeting_triggered_today = false
 	_active_buffs.clear()
+	_recent_issue_ids = PackedStringArray()
+	cancel_live_debate_session()
 	_delegation_active = false
 	_delegation_manual_active = false
 	_delegation_manual_start_abs_hour = -1.0
@@ -1337,6 +2085,18 @@ func import_save_dict(data: Dictionary) -> void:
 		var saved_day: int = maxi(1, int(data.get("tracked_day", _tracked_day)))
 		_meetings_concluded_total = maxi(0, int(data.get("meetings_concluded_total", 0)))
 		_delegation_total_received = maxi(0, int(data.get("delegation_total_received", 0)))
+
+		var ri_v: Variant = data.get("recent_issue_ids")
+		if ri_v is Array:
+			for ri_item: Variant in (ri_v as Array):
+				var ri_str: String = str(ri_item).strip_edges()
+				if not ri_str.is_empty():
+					_record_recent_issue_id(ri_str)
+		elif ri_v is PackedStringArray:
+			for ri_item2: String in (ri_v as PackedStringArray):
+				var ri_str2: String = ri_item2.strip_edges()
+				if not ri_str2.is_empty():
+					_record_recent_issue_id(ri_str2)
 
 		var buffs_v: Variant = data.get("active_buffs")
 		if buffs_v is Dictionary:
