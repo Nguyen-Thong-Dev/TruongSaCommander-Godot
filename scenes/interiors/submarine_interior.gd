@@ -13,7 +13,7 @@ class_name SubmarineInterior
 ##   2 green torpedoes & 2 Klub-S (3M-54E) cruise missiles, hydraulic reload rails & overhead chain-hoist
 ## - Compartment 2 (z in [4.5, 15.5]): Forward-Facing CIC & Helm (+Z bow) — 2 forward-facing helm & depth-plane
 ##   seats at X = +-0.98, Z = +11.20 (rot_y = PI, seat_h = 0.50), split forward control consoles w/ dual aircraft
-##   yokes & clear 1.20m walkway to Bulkhead #1, LIVE Bow Camera Screen (KiloBowLiveScreen, 2.20m x 1.15m,
+##   yokes & clear 1.20m walkway to Bulkhead #1, LIVE Bow Camera Screen (KiloBowLiveScreen, 2.08m x 0.94m,
 ##   384x240 @ 8 Hz Layer-1 SubViewport with 3 camera views cycled via [E] "cycle_sub_bow_cam"), aft-center
 ##   attack periscope & Captain's command chair, aft-port East Sea chart table, aft-starboard live CPU Sonar &
 ##   Klub-S console, and offset conning tower escape ladder at X = +1.35, Z = +14.00
@@ -588,13 +588,13 @@ func _sync_bow_live_feed(force_hud: bool) -> void:
 	var cam_tgt: Vector3
 	match _bow_cam_mode:
 		1:
-			# Periscope vantage atop sail (-13.35 local Z, +11.4 local Y) looking straight forward (-Z bow)
-			cam_pos = sub_xf * Vector3(0.0, 11.40, -13.35)
+			# Periscope vantage atop sail (-13.85 local Z, +11.40 local Y clears optical hood) looking straight forward (-Z bow)
+			cam_pos = sub_xf * Vector3(0.0, 11.40, -13.85)
 			cam_tgt = sub_xf * Vector3(0.0, 7.60, -155.0)
 		2:
-			# Stern aft observation camera (+32.0 local Z, +3.45 local Y clears tail fin) looking astern (+Z)
-			cam_pos = sub_xf * Vector3(0.0, 3.45, 32.0)
-			cam_tgt = sub_xf * Vector3(0.0, 2.00, 135.0)
+			# Stern aft observation camera (+33.90 local Z, +4.95 local Y clears towed-sonar pod <= 4.44m & upper rudder) looking astern (+Z)
+			cam_pos = sub_xf * Vector3(0.0, 4.95, 33.90)
+			cam_tgt = sub_xf * Vector3(0.0, 2.20, 135.0)
 		_:
 			# Default Bow Camera atop bow sonar dome (-31.5 local Z, +3.18 local Y clears bow deck skin 2.57m + near 0.5m)
 			cam_pos = sub_xf * Vector3(0.0, 3.18, -31.5)
@@ -1361,7 +1361,7 @@ func _build_compartment_2_cic_and_exit() -> void:
 	# Compartment 2 — Forward-Facing Central Command & Control CIC (z in [4.5, 15.5]):
 	# - 2 Forward-Facing Helm & Depth-Plane Control Seats (X = -0.98 & +0.98, Z = +11.20, rot_y = PI, seat_h = 0.50)
 	# - Split Angled Forward Control Consoles (Z = +12.15) w/ Dual Aircraft Control Yokes & 1.20m clear central aisle!
-	# - LIVE Bow Camera Screen (KiloBowLiveScreen, 2.20m x 1.15m, Layer-1 SubViewport 384x240 @ 8 Hz, 3 camera views!)
+	# - LIVE Bow Camera Screen (KiloBowLiveScreen, 2.08m x 0.94m, Layer-1 SubViewport 384x240 @ 8 Hz, 3 camera views!)
 	# - Central Attack Periscope Mast & Captain's Command Chair (Z = +8.80..9.05)
 	# - Aft-Port East Sea Nautical Chart Table + Aft-Starboard MGK-400EM Live Sonar & Klub-S Console (Z = +7.15)
 	# - Offset Conning Tower Escape Hatch & Vertical Steel Ladder at X = +1.35, Z = +14.00!
@@ -1419,9 +1419,9 @@ func _build_compartment_2_cic_and_exit() -> void:
 		InteriorVisualUtils.add_cyl(cic, Vector3(cons_x + side_x * 0.40, 1.10, 11.90), 0.030, 0.030, 0.09, _m_pipe_red if side_x < 0.0 else _m_brass, false, false, 8).rotation.z = PI * 0.5
 
 	# ==========================================================================
-	# 2. LIVE BOW CAMERA SCREEN ("KiloBowLiveScreen", 2.20m x 1.15m, Layer-1 384x240 @ 8 Hz!)
-	#    Centered at (0.0, 2.18, +12.75) tilted gently toward CIC: clears 1.58m eye height underneath
-	#    so Commander walks straight to Bulkhead #1 AND enjoys panoramic live ocean/seabed view!
+	# 2. LIVE BOW CAMERA SCREEN ("KiloBowLiveScreen", 2.08m x 0.94m, Layer-1 384x240 @ 8 Hz!)
+	#    Centered at (0.0, 2.38, +12.75) tilted 0.10 rad toward CIC: bottom housing sits at Y = 1.823m
+	#    (+24.3cm above 1.58m FPP eye height & > 0.12m near plane) with full ceiling vault clearance!
 	# ==========================================================================
 	_build_live_bow_camera_screen(cic)
 
@@ -1574,32 +1574,33 @@ func _build_live_bow_camera_screen(cic: Node3D) -> void:
 	vp.add_child(cam)
 	_bow_cam = cam
 
-	# 2. Overhead Panoramic Bridge Display Mount centered at (0.0, 2.18, +12.75), tilted gently toward CIC!
-	var scr_w := 2.20
-	var scr_h := 1.15
+	# 2. Overhead Panoramic Bridge Display Mount centered at (0.0, 2.38, +12.75), tilted 0.10 rad toward CIC!
+	#    Bottom back-housing clears 1.823m (+24.3cm over 1.58m FPP eye height) & stays cleanly under 3.06m vault!
+	var scr_w := 2.08
+	var scr_h := 0.94
 	var mount := Node3D.new()
 	mount.name = "KiloBowScreenMount"
-	mount.position = Vector3(0.0, 2.23, 12.75)
+	mount.position = Vector3(0.0, 2.38, 12.75)
 	# rotation.y = PI faces -Z (back into CIC); positive local X rotation tilts screen normal slightly downward!
-	mount.rotation = Vector3(0.11, PI, 0.0)
+	mount.rotation = Vector3(0.10, PI, 0.0)
 	cic.add_child(mount)
 
 	# Heavy dark-steel wrap bezel & overhead twin suspension struts (0 collider -> unobstructed central aisle!)
 	InteriorVisualUtils.add_box(mount, Vector3(0.0, 0.0, -0.055), Vector3(scr_w + 0.16, scr_h + 0.18, 0.08), _m_console_dark, false, false)
-	InteriorVisualUtils.add_box(mount, Vector3(0.0,  scr_h * 0.5 + 0.065, 0.012), Vector3(scr_w + 0.18, 0.095, 0.05), _m_hull_rib, false, false)
-	InteriorVisualUtils.add_box(mount, Vector3(0.0, -scr_h * 0.5 - 0.032, 0.012), Vector3(scr_w + 0.18, 0.055, 0.05), _m_hull_rib, false, false)
-	InteriorVisualUtils.add_box(mount, Vector3(-scr_w * 0.5 - 0.055, 0.0, 0.012), Vector3(0.08, scr_h + 0.08, 0.05), _m_hull_rib, false, false)
-	InteriorVisualUtils.add_box(mount, Vector3( scr_w * 0.5 + 0.055, 0.0, 0.012), Vector3(0.08, scr_h + 0.08, 0.05), _m_hull_rib, false, false)
-	# Twin vertical ceiling suspension brackets into curved steel vault
-	for sx_st: float in [-0.72, 0.72]:
-		InteriorVisualUtils.add_box(cic, Vector3(sx_st, 2.88, 12.70), Vector3(0.08, 0.34, 0.08), _m_hull_rib, false, false)
+	InteriorVisualUtils.add_box(mount, Vector3(0.0,  scr_h * 0.5 + 0.055, 0.012), Vector3(scr_w + 0.16, 0.088, 0.05), _m_hull_rib, false, false)
+	InteriorVisualUtils.add_box(mount, Vector3(0.0, -scr_h * 0.5 - 0.032, 0.012), Vector3(scr_w + 0.16, 0.055, 0.05), _m_hull_rib, false, false)
+	InteriorVisualUtils.add_box(mount, Vector3(-scr_w * 0.5 - 0.045, 0.0, 0.012), Vector3(0.07, scr_h + 0.08, 0.05), _m_hull_rib, false, false)
+	InteriorVisualUtils.add_box(mount, Vector3( scr_w * 0.5 + 0.045, 0.0, 0.012), Vector3(0.07, scr_h + 0.08, 0.05), _m_hull_rib, false, false)
+	# Twin vertical ceiling suspension brackets into curved steel vault crown (Y in [2.91..3.07], clear of screen quad!)
+	for sx_st: float in [-0.68, 0.68]:
+		InteriorVisualUtils.add_box(cic, Vector3(sx_st, 2.99, 12.76), Vector3(0.08, 0.16, 0.08), _m_hull_rib, false, false)
 
-	# Glowing LIVE red indicator dot + cyan tactical corner pips on bezel
-	var dot_mi := InteriorVisualUtils.add_box(mount, Vector3(-scr_w * 0.5 + 0.08, scr_h * 0.5 + 0.065, 0.044), Vector3(0.055, 0.055, 0.02), _live_dot_mat, false, false)
+	# Glowing LIVE red indicator dot + cyan tactical corner pips on upper bezel
+	var dot_mi := InteriorVisualUtils.add_box(mount, Vector3(-scr_w * 0.5 + 0.08, scr_h * 0.5 + 0.055, 0.044), Vector3(0.050, 0.050, 0.02), _live_dot_mat, false, false)
 	dot_mi.set_meta("no_batch", true)
-	InteriorVisualUtils.add_box(mount, Vector3(scr_w * 0.5 - 0.08, scr_h * 0.5 + 0.065, 0.044), Vector3(0.14, 0.028, 0.02), _m_cyan_glow, false, false)
+	InteriorVisualUtils.add_box(mount, Vector3(scr_w * 0.5 - 0.08, scr_h * 0.5 + 0.055, 0.044), Vector3(0.13, 0.026, 0.02), _m_cyan_glow, false, false)
 
-	# Live Feed QuadMesh (2.20m x 1.15m, unshaded ViewportTexture, marked no_batch!)
+	# Live Feed QuadMesh (2.08m x 0.94m, unshaded ViewportTexture, marked no_batch!)
 	var scr_mat := StandardMaterial3D.new()
 	scr_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	scr_mat.albedo_color = Color.WHITE
@@ -1623,9 +1624,9 @@ func _build_live_bow_camera_screen(cic: Node3D) -> void:
 	var lbl := Label3D.new()
 	lbl.name = "KiloBowTelemetryLabel"
 	lbl.text = "[LIVE] CAM MŨI TÀU · SÂU 0.0m · 0.0 km/h · HDG 180° · [E] ĐỔI GÓC"
-	lbl.position = Vector3(0.02, scr_h * 0.5 + 0.065, 0.045)
+	lbl.position = Vector3(0.02, scr_h * 0.5 + 0.055, 0.045)
 	lbl.font_size = 28
-	lbl.pixel_size = 0.0020
+	lbl.pixel_size = 0.00185
 	lbl.outline_size = 5
 	lbl.modulate = Color(0.76, 0.98, 1.0)
 	lbl.outline_modulate = Color(0.03, 0.07, 0.12)

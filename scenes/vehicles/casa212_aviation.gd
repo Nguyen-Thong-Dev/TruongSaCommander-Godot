@@ -195,6 +195,49 @@ func bind_living_ai(living_ai: Node) -> void:
 		_crew_mount.bind_living_ai(living_ai)
 
 
+func reset_for_new_game() -> void:
+	if _atc != null and is_instance_valid(_atc):
+		_atc.set_aircraft_landing_state(AIRCRAFT_ID, false, false)
+		_atc.release_runway(CALLSIGN)
+	_has_takeoff_clearance = false
+	_has_landing_clearance = false
+	_waiting_atc = false
+	_go_around_holding = false
+	_go_around_idx = 0
+	_go_around_hb_t = 0.0
+	_clearance_retry_t = 0.0
+	_telem_accum = 0.0
+	_touchdown_pitch_rad = 0.0
+	_taxi_in_stage = 0
+	_taxi_out_turn_stage = 0
+	_rwy_turn_phi = 0.0
+	_rwy_turn_start = Vector3.ZERO
+	_backtrack_turn_x = 20.0
+	_backtrack_turn_phi = 0.0
+	_phase = Phase.PARKED_APRON
+	_phase_t = 0.0
+	_wp_idx = 0
+	_speed = 0.0
+	_prop_rpm_norm = 0.14
+	_cur_yaw = PI * 0.5
+	_cur_pitch = 0.0
+	_cur_roll = 0.0
+	if _aircraft_root != null and is_instance_valid(_aircraft_root):
+		_aircraft_root.position = APRON_STAND
+	_apply_aircraft_pose()
+	AircraftColliderUtils.set_compound_enabled(_hull_collider_data, true)
+	if _landing_beam != null and is_instance_valid(_landing_beam):
+		_landing_beam.visible = false
+	if _prop_disc_mat != null:
+		_prop_disc_mat.albedo_color = Color(0.18, 0.20, 0.22, 0.0)
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.set_slot_visibility_override("pilot_left", 0)
+		_crew_mount.set_slot_visibility_override("copilot_right", 0)
+		_crew_mount.sync_tick(0.0, Vector3.ZERO, true)
+	_push_atc_telemetry()
+	flight_phase_changed.emit(get_flight_phase())
+
+
 func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	_anim_t += dt

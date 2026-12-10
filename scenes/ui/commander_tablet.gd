@@ -7430,7 +7430,7 @@ func _build_kilo636_fleet_card(parent: VBoxContainer) -> void:
 	_lbl_kilo636_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl_kilo636_status.add_theme_font_size_override("font_size", 12)
 	_lbl_kilo636_status.add_theme_color_override("font_color", Color(0.76, 0.96, 0.90))
-	_lbl_kilo636_status.text = "Trạng thái: Neo Cầu Cảng 1 · HDG 270° · 0.0 km/h · Lặn 0 m"
+	_lbl_kilo636_status.text = "Trạng thái: Neo Cầu Nhánh 2 Tây · HDG 180° · 0.0 km/h · Lặn 0 m"
 	vb.add_child(_lbl_kilo636_status)
 
 	var flow := HFlowContainer.new()
@@ -7450,7 +7450,7 @@ func _build_kilo636_fleet_card(parent: VBoxContainer) -> void:
 	for a in [
 		["Tuần Tra Tuyến Bắc", "ssn189", "north_patrol", _style_btn_compact, "compass"],
 		["Cứu Hộ Ngoài Khơi", "ssn189", "rescue", _style_btn_compact_gold, "sos"],
-		["Về Neo Cầu Cảng 1", "ssn189", "recall", _style_btn_compact, "anchor"],
+		["Về Neo Cầu Nhánh 2 Tây", "ssn189", "recall", _style_btn_compact, "anchor"],
 	]:
 		var uid: String = str(a[1])
 		var mid: String = str(a[2])

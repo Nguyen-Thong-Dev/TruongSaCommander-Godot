@@ -118,6 +118,10 @@ var _style_pressed: StyleBoxFlat = null
 var _last_onboard_prompt: String = ""
 var _onboard_crew_prompt: String = ""
 var _onboard_showing_crew: bool = false
+var _last_vessel_onboard_prompt: String = ""
+var _last_vessel_onboard_action: String = ""
+var _last_vessel_davit_dist: float = INF
+var _last_vessel_crew_dist: float = INF
 var _last_davit_key: String = ""
 var _last_bot_bar_key: String = ""
 
@@ -805,6 +809,10 @@ func show_for_vessel(vessel: Node) -> void:
 	_vessel_ref = vessel
 	_last_btn_visual_key = ""
 	_last_onboard_prompt = ""
+	_last_vessel_onboard_prompt = ""
+	_last_vessel_onboard_action = ""
+	_last_vessel_davit_dist = INF
+	_last_vessel_crew_dist = INF
 	_last_davit_key = ""
 	_last_bot_bar_key = ""
 	_last_ukc_tier = -1
@@ -836,27 +844,53 @@ func hide_hud() -> void:
 	_onboard_crew_prompt = ""
 	_onboard_showing_crew = false
 	_last_onboard_prompt = ""
+	_last_vessel_onboard_prompt = ""
+	_last_vessel_onboard_action = ""
+	_last_vessel_davit_dist = INF
+	_last_vessel_crew_dist = INF
 	if _cic_reticle != null:
 		_cic_reticle.visible = false
 	if _cic_bar_root != null:
 		_cic_bar_root.visible = false
 
 
+func _should_prefer_onboard_crew() -> bool:
+	if _onboard_crew_prompt.is_empty():
+		return false
+	if _last_vessel_onboard_prompt.is_empty():
+		return true
+	if _last_vessel_onboard_action == "port_davit_panel":
+		if _last_vessel_davit_dist >= 1.85:
+			return true
+		if _last_vessel_crew_dist < _last_vessel_davit_dist:
+			return true
+	return false
+
+
+func _sync_onboard_interact_button() -> void:
+	if _btn_onboard_interact == null:
+		return
+	var in_cic := not _cic_station_state.is_empty()
+	var can_show := _is_walking_state and (not in_cic)
+	var use_crew_ob := can_show and _should_prefer_onboard_crew()
+	var eff_ob_prompt := _onboard_crew_prompt if use_crew_ob else _last_vessel_onboard_prompt
+	var show_ob := can_show and (not eff_ob_prompt.is_empty())
+	_onboard_showing_crew = show_ob and use_crew_ob
+	if _btn_onboard_interact.visible != show_ob:
+		_btn_onboard_interact.visible = show_ob
+	if show_ob and eff_ob_prompt != _last_onboard_prompt:
+		_last_onboard_prompt = eff_ob_prompt
+		_btn_onboard_interact.text = eff_ob_prompt
+		UIIcons.apply_button_icon(_btn_onboard_interact, "chat" if use_crew_ob else UIIcons.infer_icon_from_text(eff_ob_prompt), 18, Color(0.75, 1.0, 0.86) if use_crew_ob else Color(1.0, 0.92, 0.50))
+	elif not show_ob:
+		_last_onboard_prompt = ""
+
+
 func set_onboard_crew_prompt(prompt: String) -> void:
 	if _onboard_crew_prompt == prompt:
 		return
 	_onboard_crew_prompt = prompt
-	if _btn_onboard_interact != null and _is_walking_state and _cic_station_state.is_empty():
-		if _onboard_showing_crew or not _btn_onboard_interact.visible:
-			var show_c := not _onboard_crew_prompt.is_empty()
-			_onboard_showing_crew = show_c
-			_btn_onboard_interact.visible = show_c
-			if show_c:
-				_last_onboard_prompt = _onboard_crew_prompt
-				_btn_onboard_interact.text = _onboard_crew_prompt
-				UIIcons.apply_button_icon(_btn_onboard_interact, "chat", 18, Color(0.75, 1.0, 0.86))
-			else:
-				_last_onboard_prompt = ""
+	_sync_onboard_interact_button()
 
 
 func update_telemetry(tel: Dictionary) -> void:
@@ -876,6 +910,9 @@ func update_telemetry(tel: Dictionary) -> void:
 	var in_eng := bool(tel.get("in_engine_room", false))
 	var heli_state := str(tel.get("heli_state", "parked"))
 	var onboard_prompt := str(tel.get("onboard_prompt", ""))
+	var onboard_action := str(tel.get("onboard_action", ""))
+	var davit_panel_dist := float(tel.get("davit_panel_dist", INF))
+	var nearest_crew_dist := float(tel.get("nearest_crew_dist", INF))
 	var rudder_norm := float(tel.get("rudder", 0.0))
 	var heel_deg := float(tel.get("heel_deg", 0.0))
 	var drift_deg := float(tel.get("drift_deg", 0.0))
@@ -948,19 +985,11 @@ func update_telemetry(tel: Dictionary) -> void:
 		_surface_radar.ship_heading_deg = hdg
 		_refresh_surface_radar_feed()
 
-	if _btn_onboard_interact != null:
-		var use_crew_ob := walking and (not in_cic) and onboard_prompt.is_empty() and (not _onboard_crew_prompt.is_empty())
-		var eff_ob_prompt := _onboard_crew_prompt if use_crew_ob else onboard_prompt
-		var show_ob := walking and (not in_cic) and (not eff_ob_prompt.is_empty())
-		_onboard_showing_crew = show_ob and use_crew_ob
-		if _btn_onboard_interact.visible != show_ob:
-			_btn_onboard_interact.visible = show_ob
-		if show_ob and eff_ob_prompt != _last_onboard_prompt:
-			_last_onboard_prompt = eff_ob_prompt
-			_btn_onboard_interact.text = eff_ob_prompt
-			UIIcons.apply_button_icon(_btn_onboard_interact, "chat" if use_crew_ob else UIIcons.infer_icon_from_text(eff_ob_prompt), 18, Color(0.75, 1.0, 0.86) if use_crew_ob else Color(1.0, 0.92, 0.50))
-		elif not show_ob:
-			_last_onboard_prompt = ""
+	_last_vessel_onboard_prompt = onboard_prompt
+	_last_vessel_onboard_action = onboard_action
+	_last_vessel_davit_dist = davit_panel_dist
+	_last_vessel_crew_dist = nearest_crew_dist
+	_sync_onboard_interact_button()
 
 	var vis_key := "%d_%d_%d_%d" % [1 if walking else 0, cam_mode, 1 if _is_compact_w else 0, 1 if _is_ultra_narrow else 0]
 	var ico_sz := 15 if _is_compact_w else 17

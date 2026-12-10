@@ -220,6 +220,68 @@ func set_sar_victim_appearance_seed(seed_val: int) -> void:
 		_sar_hoist_kit.call("set_victim_appearance_seed", seed_val)
 
 
+func reset_for_new_game() -> void:
+	_release_helipad_clearance()
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit):
+		_sar_hoist_kit.cancel_hoist()
+		_sar_hoist_kit.set_rotor_rpm(0.0)
+	_sar_active = false
+	_sar_hoist_started = false
+	_sar_victim_secured = false
+	_sar_hover_stable_t = 0.0
+	_sar_target_xz = Vector2.ZERO
+	_sar_victim_info.clear()
+	_sar_on_victim_attached = Callable()
+	_active_dest_id = "dk1"
+	_active_mission_kind = "supply"
+	_phase = "parked_island"
+	_phase_timer = 0.0
+	_sub_phase = 0
+	_sub_timer = 0.0
+	_deliveries_count = 0
+	_delivery_done_this_sortie = false
+	_pallet_dropped = false
+	_use_hover_sling = false
+	_last_morning_sortie_day = -1
+	_last_afternoon_sortie_day = -1
+	_return_cleared_dk1 = false
+	_atc_retry_t = 0.0
+	_atc_lock_refresh_t = 0.0
+	_hold_orbit_angle = 0.0
+	_hold_announced = false
+	_rotor_rpm = 0.0
+	_cur_yaw = PARKED_YAW_ISLAND
+	_cur_yaw_rate = 0.0
+	_cur_pitch = 0.0
+	_cur_roll = 0.0
+	_torque_shake_pitch = 0.0
+	_torque_shake_roll = 0.0
+	_vel = Vector3.ZERO
+	_accel = Vector3.ZERO
+	_cur_speed_mps = 0.0
+	_obs_parked_blend = 1.0
+	_sling_len = 0.0
+	global_position = PAD_TRUONG_SA_SUPPLY
+	_prev_pos = PAD_TRUONG_SA_SUPPLY
+	_apply_pose()
+	_sync_compound_collider()
+	_update_sling_visual(0.0, false)
+	if _rotor_blur_disc != null and is_instance_valid(_rotor_blur_disc):
+		_rotor_blur_disc.visible = false
+	if _nav_lamps_root != null and is_instance_valid(_nav_lamps_root):
+		_nav_lamps_root.visible = false
+	if _rotor_audio_3d != null and is_instance_valid(_rotor_audio_3d):
+		if _rotor_audio_3d.playing:
+			_rotor_audio_3d.stop()
+		_rotor_audio_3d.volume_db = -68.0
+	_hoist_copilot_hidden = false
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.set_slot_visibility_override("pilot_left", 0)
+		_crew_mount.set_slot_visibility_override("copilot_right", 0)
+		_crew_mount.sync_tick(0.0, Vector3.ZERO, true)
+	phase_changed.emit(_phase)
+
+
 # ==============================================================================
 # PUBLIC SETUP & COMMAND API
 # ==============================================================================

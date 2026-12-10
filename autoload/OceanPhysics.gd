@@ -1434,7 +1434,7 @@ func is_marine_point_clear(pt: Vector2, is_small_boat: bool = false, is_shallow_
 			return false
 		if _point_in_rect_xz(pt, 7.6, 252.4, -14.8, 8.4):
 			return false
-		if _point_in_rect_xz(pt, 139.6, 174.5, 6.0, 102.5):
+		if _point_in_rect_xz(pt, 139.6, 160.4, 6.0, 102.5):
 			return false
 		if _point_in_rect_xz(pt, 193.5, 228.5, 6.0, 110.5):
 			return false

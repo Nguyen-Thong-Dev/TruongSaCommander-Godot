@@ -221,6 +221,7 @@ var _player_ref: Node3D = null
 var _cached_psv: Node3D = null
 var _psv_lookup_t: float = 0.0
 var _sar_heli: CSBSarHeli = null
+var _standalone_heli_rescue_seq: int = 0
 var _cached_missile_sim: Node = null
 var _cached_exercise_dir: Node = null
 
@@ -552,6 +553,7 @@ func _exit_tree() -> void:
 	_underwater_drive_group = null
 	_berth_mooring_root = null
 	_sar_heli = null
+	_standalone_heli_rescue_seq = 0
 	_game_state = null
 	_ocean_physics = null
 	_audio_mgr = null
@@ -5526,6 +5528,7 @@ func trigger_action(action_id: String) -> void:
 				_sar_heli.command_patrol()
 		"heli_rescue":
 			if _sar_heli != null:
+				_prepare_sar_heli_rescue_seed()
 				_sar_heli.command_rescue(RESCUE_BOAT_XZ)
 		"heli_recall":
 			if _sar_heli != null:
@@ -5757,6 +5760,43 @@ func get_sar_heli() -> CSBSarHeli:
 	return _sar_heli
 
 
+func _prepare_sar_heli_rescue_seed() -> void:
+	if _sar_heli == null or not is_instance_valid(_sar_heli):
+		return
+	# 1) Never overwrite victim appearance seed while CSB SAR-01 is airborne or already spooling up a rescue sortie
+	if _sar_heli.has_method("is_airborne") and bool(_sar_heli.call("is_airborne")):
+		return
+	if _sar_heli.has_method("get_state"):
+		var h_state: String = str(_sar_heli.call("get_state"))
+		if h_state != "parked" and (h_state != "spool_up" or str(_sar_heli.get("_pending_mission")) == "rescue"):
+			return
+	# 2) Preserve active SAR mission victim appearance_seed from local mission or MaritimeSarManager when > 0
+	var active_seed: int = 0
+	if _sar_stage != SarMissionStage.SAR_IDLE and not _sar_victim_info.is_empty():
+		active_seed = int(_sar_victim_info.get("appearance_seed", 0))
+	if active_seed <= 0 and is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			var sar_mgr := tree.get_first_node_in_group("maritime_sar_manager")
+			if sar_mgr != null and is_instance_valid(sar_mgr) and sar_mgr.has_method("is_mission_active") and bool(sar_mgr.call("is_mission_active")):
+				if sar_mgr.has_method("get_sar_ui_snapshot"):
+					var snap_v: Variant = sar_mgr.call("get_sar_ui_snapshot")
+					if snap_v is Dictionary:
+						active_seed = int((snap_v as Dictionary).get("appearance_seed", 0))
+				if active_seed <= 0:
+					var raw_v: Variant = sar_mgr.get("_active_victim_seed")
+					if raw_v != null:
+						active_seed = int(raw_v)
+	var chosen_seed: int = active_seed
+	if chosen_seed <= 0:
+		# 3) Deterministic standalone boat-rescue seed from GameState.day_count + monotonic sortie counter (no wall-clock ticks)
+		_standalone_heli_rescue_seq += 1
+		var cur_day: int = maxi(1, int(_game_state.get("day_count"))) if (_game_state != null and is_instance_valid(_game_state)) else 1
+		chosen_seed = ((cur_day * 7919 + _standalone_heli_rescue_seq * 104729 + 8002) & 0x7FFFFFFF) % 89999 + 10001
+	if _sar_heli.has_method("set_victim_appearance_seed"):
+		_sar_heli.set_victim_appearance_seed(chosen_seed)
+
+
 func get_save_state() -> Dictionary:
 	var in_eng_room := is_in_engine_room()
 	_in_engine_room = in_eng_room
@@ -5897,6 +5937,7 @@ func restore_save_state(data: Dictionary) -> void:
 		_ap_route.clear()
 		_ap_mission_label = "Neo Cầu Cảng 3"
 		_rescue_arrival_announced = false
+		_standalone_heli_rescue_seq = 0
 		_set_moored_at_berth(true)
 		_prev_world_pos = BERTH_POS
 		_world_vel = Vector3.ZERO
@@ -5926,6 +5967,7 @@ func restore_save_state(data: Dictionary) -> void:
 	_active_throttle = 0.0
 	_world_vel = Vector3.ZERO
 	_rescue_arrival_announced = false
+	_standalone_heli_rescue_seq = 0
 	if _hydro != null:
 		_hydro.reset_motion(false)
 	if _curved_wake != null and is_instance_valid(_curved_wake):

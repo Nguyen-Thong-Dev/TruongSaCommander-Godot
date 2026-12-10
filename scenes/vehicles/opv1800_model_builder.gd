@@ -94,7 +94,7 @@ const SHIPBOARD_CREW_STATIONS: Array[Dictionary] = [
 		"npc_id": "csb8005_rhib",
 		"role": "Si quan Tuan tra & RHIB",
 		"station_label": "RHIB Deck / Port Wing",
-		"pos": Vector3(5.85, 4.65, 3.20),
+		"pos": Vector3(5.85, 4.65, 2.25),
 		"yaw": -1.42,
 		"pose": "patrol_talk",
 		"prop": "none",
@@ -118,10 +118,10 @@ const SHIPBOARD_CREW_STATIONS: Array[Dictionary] = [
 		"prop": "stethoscope",
 		"seated": false,
 		"seat_height": 0.46,
-		"alt_pos": Vector3(-2.15, 5.05, 10.60),
-		"alt_yaw": 1.57,
+		"alt_pos": Vector3(-2.15, 5.05, 5.80),
+		"alt_yaw": 1.52,
 		"alt_pose": "inspect_cargo",
-		"alt_prop": "none",
+		"alt_prop": "clipboard",
 		"alt_seated": false,
 		"in_lower_interior": true,
 		"default_body_type": "female_adult",
@@ -2431,8 +2431,8 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	_add_col_box(sb, Vector3(-5.55, 6.72, 8.00), Vector3(0.95, 0.20, 6.45), Vector3(0.713, 0.0, 0.0))
 	#    Exterior Stair #2 (Upper Z=1.65 -> Bridge Threshold Z=-2.05: +Z descends -> rx > 0)
 	_add_col_box(sb, Vector3(0.0, 10.06, -0.18), Vector3(1.52, 0.20, 4.58), Vector3(0.618, 0.0, 0.0))
-	#    Interior Stair Flight A (Bridge Z=-6.20, Y=11.40 -> Mid-Landing Z=-3.15, Y=8.25: +Z descends -> rx = +0.802!)
-	_add_col_box(sb, Vector3(2.325, 9.70, -4.675), Vector3(1.36, 0.18, 4.50), Vector3(0.802, 0.0, 0.0))
+	#    Interior Stair Flight A (Bridge Z=-6.25, Y=11.40 -> Mid-Landing Z=-2.765, Y=8.25: +Z descends -> rx = +0.735 rad / 42.1 deg, >3.8 deg below Jolt 46 deg limit!)
+	_add_col_box(sb, Vector3(2.325, 9.758, -4.568), Vector3(1.36, 0.18, 4.70), Vector3(0.735, 0.0, 0.0))
 	#    Interior Mid-Landing (Y=8.25, Z=-3.26..-2.10)
 	_add_col_box(sb, Vector3(1.60, MID_LANDING_Y - 0.10, -2.68), Vector3(2.90, 0.20, 1.16))
 	#    Interior Stair Flight B (Mid-Landing Z=-3.15, Y=8.25 -> CIC Z=-6.40, Y=5.05: +Z ascends -> rx = -0.778!)
@@ -2455,6 +2455,9 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	_add_col_box(sb, Vector3( 3.04, 6.60, -4.24), Vector3(0.16, 3.10, 4.24))
 	_add_col_box(sb, Vector3( 0.16, 6.60, -4.24), Vector3(0.16, 3.10, 4.24))
 	_add_col_box(sb, Vector3( 2.30, 6.60, -6.32), Vector3(1.50, 3.10, 0.16))
+	#    CIC Flight C stairwell guardrails (X=-2.28 inboard, Z=-2.15 aft; matches Mode-2 walk_blockers so Jolt walk cannot fall in!)
+	_add_col_box(sb, Vector3(-2.28, MAIN_DECK_INT_Y + 0.50, -3.88), Vector3(0.12, 1.00, 3.56))
+	_add_col_box(sb, Vector3(-3.05, MAIN_DECK_INT_Y + 0.50, -2.15), Vector3(1.64, 1.00, 0.12))
 	_add_col_box(sb, Vector3(-1.40, 5.55, -7.80), Vector3(1.98, 1.00, 1.36)) # Tactical map table
 	_add_col_box(sb, Vector3(-2.15, 5.80, -10.85), Vector3(2.15, 1.50, 0.92)) # Radar console
 	_add_col_box(sb, Vector3( 1.65, 5.80, -10.85), Vector3(2.15, 1.50, 0.92)) # AIS console
@@ -2466,7 +2469,7 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	_add_col_box(sb, Vector3( 3.32, 6.05,  2.95), Vector3(1.14, 2.00, 1.96)) # Bunk 1
 	_add_col_box(sb, Vector3( 3.32, 6.05,  7.35), Vector3(1.14, 2.00, 1.96)) # Bunk 2
 	_add_col_box(sb, Vector3( 2.48, 6.05,  1.54), Vector3(2.30, 2.00, 0.60)) # Lockers
-	_add_col_box(sb, Vector3( 2.60, 5.55, 10.60), Vector3(1.66, 1.00, 1.72)) # Mess table + benches
+	_add_col_box(sb, Vector3( 2.60, 5.55, 10.60), Vector3(1.15, 1.00, 1.72)) # Mess table (1.15m X -> 0.895m aisle > 0.72m capsule!)
 	_add_col_box(sb, Vector3( 3.52, 5.95, 14.80), Vector3(0.90, 1.80, 2.90)) # Galley side counter
 	_add_col_box(sb, Vector3( 2.45, 5.95, 15.86), Vector3(2.20, 1.80, 0.90)) # Galley aft counter/fridge
 
@@ -2623,7 +2626,7 @@ static func _build_walk_navigation_data() -> Dictionary:
 		{"id": "qtr_bunk_1",               "min_x":  2.66, "max_x":  3.95, "min_z":   1.90, "max_z":   4.00, "min_y":  4.65, "max_y":  7.50},
 		{"id": "qtr_bunk_2",               "min_x":  2.66, "max_x":  3.95, "min_z":   6.30, "max_z":   8.40, "min_y":  4.65, "max_y":  7.50},
 		{"id": "qtr_lockers",              "min_x":  1.30, "max_x":  3.90, "min_z":   1.22, "max_z":   1.92, "min_y":  4.65, "max_y":  7.50},
-		{"id": "mess_table_benches",       "min_x":  1.62, "max_x":  3.58, "min_z":   9.68, "max_z":  11.52, "min_y":  4.65, "max_y":  7.00},
+		{"id": "mess_table_benches",       "min_x":  2.02, "max_x":  3.18, "min_z":   9.68, "max_z":  11.52, "min_y":  4.65, "max_y":  7.00},
 		{"id": "galley_side_counter",      "min_x":  3.00, "max_x":  3.95, "min_z":  13.28, "max_z":  16.35, "min_y":  4.65, "max_y":  7.50},
 		{"id": "galley_aft_counter",       "min_x":  1.22, "max_x":  3.95, "min_z":  15.32, "max_z":  16.35, "min_y":  4.65, "max_y":  7.50},
 
@@ -2631,7 +2634,7 @@ static func _build_walk_navigation_data() -> Dictionary:
 		{"id": "log_lifejacket_racks",     "min_x":  3.34, "max_x":  4.42, "min_z":  -8.72, "max_z":  -3.28, "min_y":  1.50, "max_y":  4.50},
 		{"id": "log_diving_rack",          "min_x":  3.34, "max_x":  4.42, "min_z":  -1.46, "max_z":   2.26, "min_y":  1.50, "max_y":  4.50},
 		{"id": "log_supply_shelves",       "min_x": -4.42, "max_x": -3.32, "min_z":  -9.92, "max_z":  -6.08, "min_y":  1.50, "max_y":  4.50},
-		{"id": "log_under_flightc",        "min_x": -3.82, "max_x": -2.28, "min_z":  -5.68, "max_z":  -4.05, "min_y":  1.50, "max_y":  2.55},
+		{"id": "log_under_flightc",        "min_x": -3.82, "max_x": -2.28, "min_z":  -4.05, "max_z":  -2.65, "min_y":  1.50, "max_y":  2.01},
 		{"id": "eng_mtu_port",             "min_x": -3.60, "max_x": -1.50, "min_z":   6.82, "max_z":  14.55, "min_y":  1.50, "max_y":  4.50},
 		{"id": "eng_mtu_stbd",             "min_x":  1.50, "max_x":  3.60, "min_z":   6.82, "max_z":  14.55, "min_y":  1.50, "max_y":  4.50},
 		{"id": "eng_switchboard",          "min_x": -4.42, "max_x": -3.48, "min_z":   3.54, "max_z":   6.36, "min_y":  1.50, "max_y":  4.50},

@@ -952,6 +952,10 @@ func restore_to_pad(pad_i: int) -> void:
 	_sync_compound_collider()
 	if _rotor_blur_disc != null:
 		_rotor_blur_disc.visible = false
+	_hoist_copilot_hidden = false
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.set_override_commander_on_slot("pilot_1", false)
+		_crew_mount.set_slot_visibility_override("pilot_2", 0)
 	action_buttons_changed.emit()
 
 

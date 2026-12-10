@@ -156,6 +156,12 @@ func get_world_pos() -> Vector3:
 	return global_position
 
 
+func get_fso_yaw() -> float:
+	if _vessel_pivot != null and is_instance_valid(_vessel_pivot):
+		return rotation.y + _vessel_pivot.rotation.y
+	return rotation.y + FSO_YAW
+
+
 func get_spm_world_pos() -> Vector3:
 	return global_position + (FSO_SPM_POS - FSO_POS)
 
@@ -351,9 +357,26 @@ func _build_fso_hull_and_details() -> void:
 	_st_box(st_t2, Vector3(0.0, 15.55, 33.54), Vector3(13.0, 0.36, 0.10), c_pv_blue)
 	_st_box(st_t2, Vector3(0.0, 15.16, 33.54), Vector3(13.0, 0.32, 0.10), c_pv_yellow)
 
-	# Raised Stern Helideck Structural Platform on Poop Deck (X = -1.4, Z = +52.2, Radius 4.55m, clear of lifeboat!)
-	var heli_c := Vector3(-1.40, 4.66, 52.20)
-	_st_cyl(st_t2, heli_c, 4.55, 4.55, 0.16, c_heli_pad, 20)
+	# Elevated Stern Helideck Structural Platform on 4-Column Steel Truss (X = -1.60, Y = 7.85m, Z = 53.80, R = 4.15m)
+	# Clears Tier 1 roof (7.50m), Tier 2 aft bulkhead (Z = 48.2m), stern fairlead (Y <= 6.21m) & starboard lifeboat (X >= 5.52m)!
+	var heli_c := Vector3(-1.60, 7.85, 53.80)
+	var heli_r := 4.15
+	_st_cyl(st_t2, heli_c, heli_r, heli_r, 0.18, c_heli_pad, 20)
+	var hc_fl := Vector3(-4.20, 7.64, 51.85)
+	var hc_fr := Vector3( 1.85, 7.64, 51.85)
+	var hc_al := Vector3(-4.20, 7.64, 55.35)
+	var hc_ar := Vector3( 1.85, 7.64, 55.35)
+	for col_top: Vector3 in [hc_fl, hc_fr, hc_al, hc_ar]:
+		_st_cyl(st_t2, Vector3(col_top.x, 6.18, col_top.z), 0.19, 0.17, 3.20, c_steel_dark, 8)
+	_st_beam(st_t2, hc_fl, hc_fr, 0.22, 0.24, c_steel_dark)
+	_st_beam(st_t2, hc_al, hc_ar, 0.22, 0.24, c_steel_dark)
+	_st_beam(st_t2, hc_fl, hc_al, 0.22, 0.24, c_steel_dark)
+	_st_beam(st_t2, hc_fr, hc_ar, 0.22, 0.24, c_steel_dark)
+	# Diagonal knee braces under elevated truss deck (all >= Y = 6.45m -> completely clear of stern fairlead & hose!)
+	_st_beam(st_t2, Vector3(hc_fl.x, 6.45, hc_fl.z), hc_fl.lerp(hc_fr, 0.35), 0.13, 0.13, c_steel_dark)
+	_st_beam(st_t2, Vector3(hc_fr.x, 6.45, hc_fr.z), hc_fr.lerp(hc_fl, 0.35), 0.13, 0.13, c_steel_dark)
+	_st_beam(st_t2, Vector3(hc_al.x, 6.45, hc_al.z), hc_al.lerp(hc_ar, 0.35), 0.13, 0.13, c_steel_dark)
+	_st_beam(st_t2, Vector3(hc_ar.x, 6.45, hc_ar.z), hc_ar.lerp(hc_al, 0.35), 0.13, 0.13, c_steel_dark)
 
 	# --------------------------------------------------------------------------
 	# C. TIER 1 CARGO DECK, PIPING, 2 LATTICE CRANES, STAIRS, RAILINGS, LIFEBOATS
@@ -393,9 +416,17 @@ func _build_fso_hull_and_details() -> void:
 		_add_exterior_stair(st_t1_deck, Vector3(sx * 7.55, 10.30, 35.8), Vector3(sx * 6.90, 13.10, 39.4), c_accom_shade, c_accom_white)
 		_add_exterior_stair(st_t1_deck, Vector3(sx * 6.85, 13.10, 39.8), Vector3(sx * 7.65, 15.80, 36.4), c_accom_shade, c_accom_white)
 
-	# 3. White Safety Railings wrapping superstructure walkways, bridge wings, and main deck perimeter
-	_add_railing_run(st_t1_deck, [Vector3(-10.25, 4.52, -38.0), Vector3(-10.25, 4.52, 48.0)], 1.05, c_accom_white, 5.5)
-	_add_railing_run(st_t1_deck, [Vector3( 10.25, 4.52, -38.0), Vector3( 10.25, 4.52, 48.0)], 1.05, c_accom_white, 5.5)
+	# 3. White Safety Railings wrapping superstructure walkways, bridge wings, and curved main deck perimeter (0 ocean overhang!)
+	var fso_port_rail: Array[Vector3] = []
+	var fso_stbd_rail: Array[Vector3] = []
+	for rz: float in [-40.2, -35.5, 31.0, 38.0, 44.0, 49.0]:
+		var edge_bd_dy := _sample_hull_deck_edge(stations, rz)
+		var rx := maxf(edge_bd_dy.x - 0.20, 1.0)
+		var ry := edge_bd_dy.y + 0.02
+		fso_port_rail.append(Vector3(-rx, ry, rz))
+		fso_stbd_rail.append(Vector3( rx, ry, rz))
+	_add_railing_run(st_t1_deck, fso_port_rail, 1.05, c_accom_white, 5.5)
+	_add_railing_run(st_t1_deck, fso_stbd_rail, 1.05, c_accom_white, 5.5)
 	_add_railing_run(st_t1_deck, [Vector3(-8.6, 7.52, 31.3), Vector3(8.6, 7.52, 31.3)], 1.00, c_accom_white, 3.6)
 	_add_railing_run(st_t1_deck, [Vector3(-7.9, 10.32, 32.1), Vector3(7.9, 10.32, 32.1)], 1.00, c_accom_white, 3.4)
 	_add_railing_run(st_t1_deck, [Vector3(-7.2, 13.12, 32.9), Vector3(7.2, 13.12, 32.9)], 1.00, c_accom_white, 3.2)
@@ -439,15 +470,15 @@ func _build_fso_hull_and_details() -> void:
 	_st_box(st_t1_deck, Vector3(-9.25, 10.72, 41.5), Vector3(1.75, 0.92, 5.20), c_lifeboat_org)
 	_st_box(st_t1_deck, Vector3(-9.25, 11.02, 41.5), Vector3(1.92, 0.28, 5.35), c_steel_dark)
 
-	# 6. Stern Helideck Perimeter Safety Net (angled outward mesh frame around helideck!)
+	# 6. Stern Helideck Perimeter Safety Net (inner R = 4.15m, outer R = 4.75m -> front edge Z = 49.05m clears Tier 2!)
 	var net_segs := 16
 	for ns in range(net_segs):
 		var a0 := (float(ns) / float(net_segs)) * TAU
 		var a1 := (float(ns + 1) / float(net_segs)) * TAU
-		var p_in0 := heli_c + Vector3(cos(a0) * 4.55, 0.05, sin(a0) * 4.55)
-		var p_in1 := heli_c + Vector3(cos(a1) * 4.55, 0.05, sin(a1) * 4.55)
-		var p_out0 := heli_c + Vector3(cos(a0) * 5.45, 0.35, sin(a0) * 5.45)
-		var p_out1 := heli_c + Vector3(cos(a1) * 5.45, 0.35, sin(a1) * 5.45)
+		var p_in0 := heli_c + Vector3(cos(a0) * heli_r, 0.06, sin(a0) * heli_r)
+		var p_in1 := heli_c + Vector3(cos(a1) * heli_r, 0.06, sin(a1) * heli_r)
+		var p_out0 := heli_c + Vector3(cos(a0) * 4.75, 0.34, sin(a0) * 4.75)
+		var p_out1 := heli_c + Vector3(cos(a1) * 4.75, 0.34, sin(a1) * 4.75)
 		_st_beam(st_t1_deck, p_in0, p_out0, 0.06, 0.06, c_heli_net)
 		_st_beam(st_t1_deck, p_out0, p_out1, 0.07, 0.07, c_heli_net)
 		_st_beam(st_t1_deck, p_in0.lerp(p_out0, 0.5), p_in1.lerp(p_out1, 0.5), 0.05, 0.05, c_heli_net)
@@ -530,7 +561,7 @@ func _build_fso_hull_and_details() -> void:
 	# Helideck perimeter green status beads
 	for hi in range(8):
 		var ha := (float(hi) / 8.0) * TAU
-		_st_sphere(st_t1_nav, heli_c + Vector3(cos(ha) * 4.52, 0.16, sin(ha) * 4.52), Vector3(0.14, 0.14, 0.14), c_nav_grn, 6, 4)
+		_st_sphere(st_t1_nav, heli_c + Vector3(cos(ha) * (heli_r - 0.03), 0.15, sin(ha) * (heli_r - 0.03)), Vector3(0.14, 0.14, 0.14), c_nav_grn, 6, 4)
 
 	# --- COMMIT MESHES (STRICT cast_shadow = OFF, VISIBILITY_RANGE_FADE_DISABLED!) ---
 	var t2_mi := MeshInstance3D.new()
@@ -735,11 +766,11 @@ func _build_livery_atlas_mesh() -> void:
 		Vector2(uv_plim_0.x, uv_plim_0.y), Vector2(uv_plim_1.x, uv_plim_0.y),
 		Vector2(uv_plim_1.x, uv_plim_1.y), Vector2(uv_plim_0.x, uv_plim_1.y))
 
-	# 6. Stern Helideck 'H' Marking Circle flush on poop helideck (center -1.4, 4.76, 52.2, radius 4.45m)
-	var hx := -1.40
-	var hy := 4.77
-	var hz := 52.20
-	var hr := 4.45
+	# 6. Stern Helideck 'H' Marking Circle flush on raised stern helideck (center -1.60, 7.96, 53.80, radius 4.05m)
+	var hx := -1.60
+	var hy := 7.96
+	var hz := 53.80
+	var hr := 4.05
 	_st_quad_uv(st,
 		Vector3(hx - hr, hy, hz - hr), Vector3(hx + hr, hy, hz - hr),
 		Vector3(hx + hr, hy, hz + hr), Vector3(hx - hr, hy, hz + hr),
@@ -1020,6 +1051,26 @@ func _add_exterior_stair(st: SurfaceTool, p_bot: Vector3, p_top: Vector3, c_step
 		var sp := p_bot.lerp(p_top, u)
 		var tread_sz := Vector3(half_w * 2.0, 0.06, 0.28) if side == Vector3.RIGHT else Vector3(0.28, 0.06, half_w * 2.0)
 		_st_box(st, sp, tread_sz, c_step)
+
+
+static func _sample_hull_deck_edge(stations: Array[Array], z_query: float) -> Vector2:
+	if stations.is_empty():
+		return Vector2(HULL_HALF_BEAM, 4.50)
+	var first_s: Array = stations[0]
+	if z_query <= float(first_s[0]):
+		return Vector2(float(first_s[4]), float(first_s[5]))
+	var last_s: Array = stations[stations.size() - 1]
+	if z_query >= float(last_s[0]):
+		return Vector2(float(last_s[4]), float(last_s[5]))
+	for i in range(stations.size() - 1):
+		var s0: Array = stations[i]
+		var s1: Array = stations[i + 1]
+		var z0 := float(s0[0])
+		var z1 := float(s1[0])
+		if z_query >= z0 and z_query <= z1:
+			var t := clampf((z_query - z0) / maxf(z1 - z0, 0.0001), 0.0, 1.0)
+			return Vector2(lerpf(float(s0[4]), float(s1[4]), t), lerpf(float(s0[5]), float(s1[5]), t))
+	return Vector2(float(last_s[4]), float(last_s[5]))
 
 
 func _add_railing_run(st: SurfaceTool, pts: Array[Vector3], height: float, col: Color, stanchion_step: float = 4.0) -> void:

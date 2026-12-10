@@ -714,6 +714,8 @@ func _exit_tree() -> void:
 			_csb8005.gps_pin_needed.disconnect(_on_marine_gps_pin_needed)
 		if _csb8005.port_davit_panel_requested.is_connected(_on_csb_davit_toggle_requested):
 			_csb8005.port_davit_panel_requested.disconnect(_on_csb_davit_toggle_requested)
+		if _csb8005.has_signal("nautical_chart_requested") and _csb8005.is_connected("nautical_chart_requested", _on_csb8005_nautical_chart_requested):
+			_csb8005.disconnect("nautical_chart_requested", _on_csb8005_nautical_chart_requested)
 	if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
 		if hud_valid and _csb8005_rhib.rhib_announcement.is_connected(_hud.show_toast):
 			_csb8005_rhib.rhib_announcement.disconnect(_hud.show_toast)
@@ -2308,6 +2310,8 @@ func _reset_world_for_new_game() -> void:
 				"ap_label": "Neo Cầu Cảng 3",
 			})
 	if _csb8005 != null and is_instance_valid(_csb8005):
+		if _csb8005.has_method("reset_hull_cutout_for_session"):
+			_csb8005.call("reset_hull_cutout_for_session")
 		if _csb8005.has_method("clear_active_projectiles"):
 			_csb8005.call("clear_active_projectiles")
 		if _csb8005.has_method("restore_save_state"):
@@ -2344,6 +2348,14 @@ func _reset_world_for_new_game() -> void:
 			_psv_vessel.call("reset_to_port")
 		elif _psv_vessel.has_method("import_save_dict"):
 			_psv_vessel.call("import_save_dict", {"state": "BERT_PORT"})
+	if _oil_export_tanker != null and is_instance_valid(_oil_export_tanker) and _oil_export_tanker.has_method("reset_for_new_game"):
+		_oil_export_tanker.call("reset_for_new_game")
+	if _oil_ahts_vessel != null and is_instance_valid(_oil_ahts_vessel) and _oil_ahts_vessel.has_method("reset_for_new_game"):
+		_oil_ahts_vessel.call("reset_for_new_game")
+	if _casa212 != null and is_instance_valid(_casa212) and _casa212.has_method("reset_for_new_game"):
+		_casa212.call("reset_for_new_game")
+	if _dk1_resupply_heli != null and is_instance_valid(_dk1_resupply_heli) and _dk1_resupply_heli.has_method("reset_for_new_game"):
+		_dk1_resupply_heli.call("reset_for_new_game")
 	if _helicopter != null and is_instance_valid(_helicopter):
 		if _helicopter.has_method("restore_to_pad"):
 			_helicopter.call("restore_to_pad", 0)
@@ -3192,6 +3204,8 @@ func _connect_ui_and_player() -> void:
 			_csb8005.gps_pin_needed.connect(_on_marine_gps_pin_needed)
 		if not _csb8005.port_davit_panel_requested.is_connected(_on_csb_davit_toggle_requested):
 			_csb8005.port_davit_panel_requested.connect(_on_csb_davit_toggle_requested)
+		if _csb8005.has_signal("nautical_chart_requested") and not _csb8005.is_connected("nautical_chart_requested", _on_csb8005_nautical_chart_requested):
+			_csb8005.connect("nautical_chart_requested", _on_csb8005_nautical_chart_requested)
 
 	if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
 		if _csb_rhib_cano.has_signal("gps_pin_needed") and not _csb_rhib_cano.gps_pin_needed.is_connected(_on_marine_gps_pin_needed):
@@ -8472,6 +8486,10 @@ func _on_csb8005_crew_talk_requested() -> void:
 		_open_csb8005_crew_dialogue(crew_npc)
 
 
+func _on_csb8005_nautical_chart_requested() -> void:
+	_open_tablet_tab(0)
+
+
 func _on_rhib_davit_state_changed(_new_state: int) -> void:
 	_sync_csb8002_rhib_hud_state()
 
@@ -8657,7 +8675,7 @@ func _on_hud_modal_closed(modal_id: String) -> void:
 			var ds_v: Variant = _meeting_mgr.call("get_live_debate_state")
 			if ds_v is Dictionary:
 				var dph: int = int((ds_v as Dictionary).get("phase", 0))
-				if dph >= 1 and dph <= 4 and _meeting_mgr.has_method("cancel_live_debate_session"):
+				if dph >= 1 and _meeting_mgr.has_method("cancel_live_debate_session"):
 					_meeting_mgr.call("cancel_live_debate_session")
 		_exit_hq_meeting_3d_view(true)
 	if modal_id == "sleep_picker":
@@ -9124,6 +9142,10 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 			_c295_aewc.reset_for_new_game()
 		if _su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("reset_for_new_game"):
 			_su30_squadron.call("reset_for_new_game")
+		if _casa212 != null and is_instance_valid(_casa212) and _casa212.has_method("reset_for_new_game"):
+			_casa212.call("reset_for_new_game")
+		if _dk1_resupply_heli != null and is_instance_valid(_dk1_resupply_heli) and _dk1_resupply_heli.has_method("reset_for_new_game"):
+			_dk1_resupply_heli.call("reset_for_new_game")
 		if _patrol_mgr != null and is_instance_valid(_patrol_mgr) and _patrol_mgr.has_method("reset_for_new_game"):
 			_patrol_mgr.call("reset_for_new_game")
 		if _maritime_sar_mgr != null and is_instance_valid(_maritime_sar_mgr) and _maritime_sar_mgr.has_method("reset_for_new_game"):

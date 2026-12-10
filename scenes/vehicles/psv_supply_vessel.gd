@@ -763,8 +763,9 @@ func _build_psv_model() -> void:
 		_add_exterior_stair(st_detail, Vector3(sx * 5.60, 7.70, -11.8), Vector3(sx * 5.35, 10.25, -15.2), c_shade, c_white)
 		_add_exterior_stair(st_detail, Vector3(sx * 5.30, 10.25, -15.6), Vector3(sx * 5.90, 12.80, -12.6), c_shade, c_white)
 	_add_railing_run(st_detail, [Vector3(-5.8, 16.08, -18.2), Vector3(5.8, 16.08, -18.2), Vector3(5.8, 16.08, -9.4), Vector3(-5.8, 16.08, -9.4), Vector3(-5.8, 16.08, -18.2)], 1.00, c_white, 3.0)
-	_add_railing_run(st_detail, [Vector3(-5.4, 12.82, -19.8), Vector3(5.4, 12.82, -19.8)], 0.96, c_white, 2.8)
-	_add_railing_run(st_detail, [Vector3(-5.8, 10.26, -21.2), Vector3(5.8, 10.26, -21.2)], 0.96, c_white, 2.8)
+	# Tier 3 & Tier 2 forward superstructure balconies tucked strictly inside tier roof slabs (0 overhang!)
+	_add_railing_run(st_detail, [Vector3(-5.02, 12.78, -18.05), Vector3(-5.02, 12.78, -19.50), Vector3(5.02, 12.78, -19.50), Vector3(5.02, 12.78, -18.05)], 0.96, c_white, 2.8)
+	_add_railing_run(st_detail, [Vector3(-5.42, 10.23, -19.62), Vector3(-5.42, 10.23, -20.52), Vector3(5.42, 10.23, -20.52), Vector3(5.42, 10.23, -19.62)], 0.96, c_white, 2.8)
 
 	# Radar Mast, SATCOM Dome & Rescue Searchlight Housings (0 dynamic lights!)
 	_st_cyl(st_detail, Vector3(0.0, 18.4, -13.8), 0.32, 0.18, 4.9, c_white, 8)
@@ -788,7 +789,7 @@ func _build_psv_model() -> void:
 	_st_box(st_detail, Vector3(-5.85, 11.20, -10.2), Vector3(0.85, 0.55, 1.05), c_white)
 
 	# Heavy Tropical Anti-Slip Wooden Aft Working Deck + Inner Tubular Steel Crash Rails!
-	_st_box(st_detail, Vector3(0.0, 3.70, 11.6), Vector3(12.2, 0.08, 36.2), c_wood_deck)
+	_st_box(st_detail, Vector3(0.0, 3.70, 11.6), Vector3(11.8, 0.08, 36.2), c_wood_deck)
 	for side_cr: float in [-5.85, 5.85]:
 		_st_cyl(st_detail, Vector3(side_cr, 4.85, 11.8), 0.16, 0.16, 35.0, c_steel_lt, 8, Vector3(PI * 0.5, 0.0, 0.0))
 		_st_cyl(st_detail, Vector3(side_cr, 4.25, 11.8), 0.14, 0.14, 35.0, c_steel_lt, 8, Vector3(PI * 0.5, 0.0, 0.0))
@@ -860,11 +861,11 @@ func _build_psv_model() -> void:
 	# Starboard Offshore Lattice Crane Pedestal Base at (5.35, 3.7, 2.2)
 	_st_cyl(st_detail, Vector3(5.35, 5.05, 2.2), 0.80, 0.64, 2.7, c_cont_yel, 10)
 
-	# Heavy Black Rubber Marine D-Fenders wrapping Hull Sides (twin horizontal strakes cleanly flanking "PETROVIETNAM" band + rub blocks outside Z[1..21])
+	# Heavy Black Rubber Marine D-Fenders hugging parallel midbody hull flanks (clears "PETROVIETNAM" band Y[1.38..2.36] & curved bow/stern!)
 	for side_f: float in [-6.82, 6.82]:
-		_st_box(st_detail, Vector3(side_f, 2.75, 6.2), Vector3(0.28, 0.32, 44.5), c_rubber)
-		_st_box(st_detail, Vector3(side_f, 1.00, 6.2), Vector3(0.26, 0.30, 43.0), c_rubber)
-		for fz_b: float in [-12.0, -4.0, 24.0]:
+		_st_box(st_detail, Vector3(side_f, 2.75, 4.5), Vector3(0.28, 0.32, 35.0), c_rubber)
+		_st_box(st_detail, Vector3(side_f, 1.00, 4.5), Vector3(0.26, 0.30, 34.0), c_rubber)
+		for fz_b: float in [-12.0, -4.0, 21.5]:
 			_st_box(st_detail, Vector3(side_f, 1.88, fz_b), Vector3(0.32, 1.48, 0.42), c_rubber)
 
 	# Emissive Navigation Lights, Rescue Searchlight Lenses & Aft Deck Lamps (0 dynamic lights!)

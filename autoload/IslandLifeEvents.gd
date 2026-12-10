@@ -931,6 +931,7 @@ func set_active_sar_patient(victim_info: Dictionary, rescue_unit_label: String =
 		"rescue_unit_id": str(victim_info.get("rescue_unit_id", "")),
 		"rescue_unit_label": unit_lbl,
 		"victim_count": maxi(1, int(victim_info.get("victim_count", 1))),
+		"appearance_seed": maxi(1, int(victim_info.get("appearance_seed", 14001))),
 		"visited": false,
 		"remaining_sec": maxf(1.0, duration_sec),
 	}
@@ -1152,6 +1153,7 @@ func import_save_dict(d: Dictionary) -> void:
 				"rescue_unit_id": str(spd.get("rescue_unit_id", "")),
 				"rescue_unit_label": str(spd.get("rescue_unit_label", "Lực lượng SAR Trường Sa")),
 				"victim_count": maxi(1, int(spd.get("victim_count", 1))),
+				"appearance_seed": maxi(1, int(spd.get("appearance_seed", 14001))),
 				"visited": bool(spd.get("visited", false)),
 				"remaining_sec": rem_restored,
 			}

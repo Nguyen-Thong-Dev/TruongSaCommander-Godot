@@ -1067,8 +1067,8 @@ func _step_ai_autopilot(delta: float) -> void:
 		return
 
 	if _ap_phase == 5:
-		# Phase 2.5 (Open-Channel Thruster Pivot at South Channel Z >= 139.5 or West Basin X <= 104):
-		# brake surge -> 0, pivot bow straight South to BERTH_YAW = PI (< 0.14 rad) with zero Finger Pier 2 scrapes!
+		# Phase 2.5 (Open-Channel Thruster Pivot at South Channel Z >= 141.5 or West Basin X <= 104.0, Z >= 56.0):
+		# brake surge -> 0, glide smoothly to safe swing pocket (0 hard-clamp teleport), then pivot bow South to BERTH_YAW = PI!
 		_target_depth = 0.0
 		var cur := Vector2(global_position.x, global_position.z)
 		var yaw_err := wrapf(BERTH_YAW - _yaw, -PI, PI)
@@ -1078,8 +1078,8 @@ func _step_ai_autopilot(delta: float) -> void:
 		var brake_thr := clampf(-_speed_mps * 0.50, -0.75, 0.45) if absf(_speed_mps) > 0.20 else 0.0
 		_active_throttle = brake_thr
 		var next_xz := cur
-		# 360-deg swing clear of Finger Pier 2 [137..166, 6..108] when Z >= 139.5 OR (X <= 104.0 and Z >= 54.0)!
-		var safe_to_pivot := (abs_yaw_err < 0.22) or (cur.y >= 139.5) or (cur.x <= 104.0 and cur.y >= 54.0)
+		# Keep safe_to_pivot = false until hull has smoothly reached safe swing pocket (Z >= 141.5 OR X <= 104.0 & Z >= 56.0)!
+		var safe_to_pivot := (abs_yaw_err < 0.22) or (cur.y >= 141.5) or (cur.x <= 104.0 and cur.y >= 56.0)
 		if _hydro != null:
 			_hydro.set_external_wind_wave(Vector2.ZERO, 0.0, 0.0, true)
 			_hydro.step(dt, brake_thr, 0.0, fwd2, right2, Vector4.ZERO, 0.0, 0.15)
@@ -1105,27 +1105,34 @@ func _step_ai_autopilot(delta: float) -> void:
 				_yaw = wrapf(_yaw + clampf(yaw_err, -0.48 * dt, 0.48 * dt), -PI, PI)
 			next_xz = cur + fwd2 * _speed_mps * dt
 
+		var max_step := maxf(absf(_speed_mps), 4.5) * dt
 		var max_geo_x_piv := BERTH_POS.x - maxf(0.0, absf(sin(_yaw)) * 31.0 - 2.0)
 		if abs_yaw_err >= 0.22:
-			if cur.y >= 118.0:
-				# Slide smoothly to open South channel swing pocket (133.5, 141.5) south of Finger Pier 2!
-				next_xz.x = move_toward(next_xz.x, BERTH_POS.x, 3.4 * dt)
-				next_xz.y = move_toward(next_xz.y, maxf(cur.y, 141.5), 3.8 * dt)
-				if next_xz.y < 139.5:
-					next_xz.x = minf(next_xz.x, max_geo_x_piv)
+			if cur.y >= 112.0 or cur.x > 136.5:
+				# Slide smoothly to open South channel swing pocket (133.5, >= 141.5) south of Finger Pier 2!
+				var pivot_target_x := BERTH_POS.x if cur.y >= 141.5 else minf(BERTH_POS.x, max_geo_x_piv)
+				next_xz.x = move_toward(next_xz.x, pivot_target_x, minf(3.6 * dt, max_step))
+				next_xz.y = move_toward(next_xz.y, maxf(cur.y, 142.0), minf(4.2 * dt, max_step))
 			else:
-				# Inside inner basin west of Finger Pier 2: slide cleanly west to X <= 102.0, Z >= 56.0 before pivoting!
-				next_xz.x = minf(move_toward(next_xz.x, minf(cur.x, 102.0), 3.8 * dt), max_geo_x_piv)
-				next_xz.y = maxf(move_toward(next_xz.y, maxf(cur.y, 56.0), 3.4 * dt), 54.0)
+				# Inside inner basin west of Finger Pier 2: glide smoothly west to X <= 104.0, Z >= 56.0 before pivoting!
+				var basin_target_x := minf(cur.x, minf(102.0, max_geo_x_piv))
+				var basin_target_z := maxf(cur.y, 58.0)
+				next_xz.x = move_toward(next_xz.x, basin_target_x, minf(4.0 * dt, max_step))
+				next_xz.y = move_toward(next_xz.y, basin_target_z, minf(3.6 * dt, max_step))
 		else:
-			next_xz.x = move_toward(next_xz.x, BERTH_POS.x, 3.2 * dt)
-			if next_xz.y < 139.5:
-				next_xz.x = minf(next_xz.x, max_geo_x_piv)
+			var align_target_x := BERTH_POS.x if cur.y >= 141.5 else minf(BERTH_POS.x, max_geo_x_piv)
+			next_xz.x = move_toward(next_xz.x, align_target_x, minf(3.4 * dt, max_step))
+			if cur.x > BERTH_POS.x + 1.0 and cur.y < 141.5:
+				next_xz.y = move_toward(next_xz.y, 142.0, minf(3.8 * dt, max_step))
+
+		var step_delta := next_xz - cur
+		if step_delta.length() > max_step:
+			next_xz = cur + step_delta.normalized() * max_step
 
 		var safe_xz := _resolve_nav_boundaries(cur, next_xz)
 		global_position.x = safe_xz.x
 		global_position.z = safe_xz.y
-		if absf(wrapf(BERTH_YAW - _yaw, -PI, PI)) < 0.14 and absf(_speed_mps) < 0.85 and (safe_xz.y >= 138.0 or safe_xz.x <= BERTH_POS.x + 0.5):
+		if absf(wrapf(BERTH_YAW - _yaw, -PI, PI)) < 0.14 and absf(_speed_mps) < 0.85 and safe_xz.x <= BERTH_POS.x + 0.5:
 			_ap_phase = 3
 		return
 
@@ -1153,19 +1160,26 @@ func _step_ai_autopilot(delta: float) -> void:
 			return
 		_active_throttle = 0.0
 		_yaw = lerp_angle(_yaw, BERTH_YAW, clampf(dt * 2.8, 0.0, 1.0))
-		# Geometric Finger Pier 2 West clearance: X <= 133.5 - max(0, |sin(yaw)| * 31.0 - 2.0) whenever Z < 139.5
+		# Geometric Finger Pier 2 West clearance: smooth velocity-capped glide (0 hard-clamp teleport!)
+		var cur := Vector2(global_position.x, global_position.z)
+		var max_step := maxf(absf(_speed_mps), 4.5) * dt
 		var max_safe_x := BERTH_POS.x - maxf(0.0, absf(sin(_yaw)) * 31.0 - 2.0)
-		var target_x := minf(BERTH_POS.x, max_safe_x)
-		var dx_rem := absf(global_position.x - target_x)
-		var dz_rem := absf(global_position.z - BERTH_POS.z)
-		var glide_vx := clampf(dx_rem * 0.42, 0.75, 3.6)
-		var glide_vz := clampf(dz_rem * 0.38, 1.20, 4.8)
-		var next_x := move_toward(global_position.x, target_x, glide_vx * dt)
-		var next_z := move_toward(global_position.z, BERTH_POS.z, glide_vz * dt)
-		if next_z < 139.5:
-			next_x = minf(next_x, target_x)
-		global_position.x = next_x
-		global_position.z = next_z
+		var target_x := BERTH_POS.x if cur.y >= 141.5 else minf(BERTH_POS.x, max_safe_x)
+		var target_z := maxf(cur.y, 142.0) if (cur.x > BERTH_POS.x + 1.5 and cur.y > 110.0) else BERTH_POS.z
+		var dx_rem := absf(cur.x - target_x)
+		var dz_rem := absf(cur.y - target_z)
+		var glide_vx := minf(clampf(dx_rem * 0.42, 0.75, 3.6) * dt, max_step)
+		var glide_vz := minf(clampf(dz_rem * 0.38, 1.20, 4.5) * dt, max_step)
+		var next_xz := Vector2(
+			move_toward(cur.x, target_x, glide_vx),
+			move_toward(cur.y, target_z, glide_vz)
+		)
+		var step_delta := next_xz - cur
+		if step_delta.length() > max_step:
+			next_xz = cur + step_delta.normalized() * max_step
+		var safe_xz := _resolve_nav_boundaries(cur, next_xz)
+		global_position.x = safe_xz.x
+		global_position.z = safe_xz.y
 		_speed_mps = move_toward(_speed_mps, 0.0, 4.0 * dt)
 		_rudder = lerpf(_rudder, 0.0, clampf(dt * 4.0, 0.0, 1.0))
 		if _hydro != null:
@@ -1179,7 +1193,7 @@ func _step_ai_autopilot(delta: float) -> void:
 			_hydro.target_turn_heel_rad = lerpf(_hydro.target_turn_heel_rad, 0.0, clampf(dt * 5.0, 0.0, 1.0))
 
 		var d_berth := Vector2(global_position.x - BERTH_POS.x, global_position.z - BERTH_POS.z).length()
-		if d_berth < 0.55 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.04 and _current_depth < 0.25:
+		if d_berth < 0.25 and absf(angle_difference(_yaw, BERTH_YAW)) < 0.04 and _current_depth < 0.25:
 			global_position = BERTH_POS
 			_yaw = BERTH_YAW
 			rotation = Vector3(0.0, BERTH_YAW, 0.0)
@@ -2337,6 +2351,14 @@ func clear_interior_walk_and_throttle() -> void:
 func enter_interior_walk_mode() -> void:
 	_is_controlling = false
 	_is_walking_interior = true
+	_periscope_mode = false
+	_periscope_ext = 0.0
+	_periscope_yaw = 0.0
+	_periscope_pitch = 0.0
+	if _periscope_mast != null and is_instance_valid(_periscope_mast):
+		_periscope_mast.position.y = 4.20
+		_periscope_mast.rotation.y = 0.0
+		_periscope_mast.visible = false
 	_rmb_looking = false
 	GameState.release_mouse_capture()
 	_touch_move = Vector2.ZERO
@@ -2345,6 +2367,7 @@ func enter_interior_walk_mode() -> void:
 		_chase_cam.current = false
 	if _periscope_cam != null:
 		_periscope_cam.current = false
+		_periscope_cam.rotation.x = 0.0
 	if not autopilot_mission and absf(_speed_mps) > 0.45 and not _use_throttle_override:
 		if _speed_mps < 0.0:
 			var rev_r := clampf(absf(_speed_mps) / MAX_REVERSE_MPS, 0.0, 1.0)

@@ -4090,6 +4090,8 @@ func update_meeting_projection_debate(state: Dictionary) -> void:
 
 	_meeting_debate_override_active = true
 	_img_meeting_scr.blit_rect(_bg_meeting_scr, Rect2i(0, 0, MEETING_SCR_W, MEETING_SCR_H), Vector2i.ZERO)
+	# Clear body canvas (x=10..502, y=92..226) to erase template horizontal dividers (y=96, y=166) and prevent ghosting
+	_img_meeting_scr.fill_rect(Rect2i(10, 92, 492, 134), Color(0.04, 0.09, 0.16, 1.0))
 
 	var phase_i: int = int(state.get("phase", 1))
 	var m_short: String = str(state.get("meeting_short_title", "PHÒNG HỌP SỞ CHỈ HUY"))
@@ -4360,7 +4362,7 @@ func _refresh_live_tactical_screens() -> void:
 	var wind_compass: String = GameState.get_wind_compass_label(GameState.wind_from_deg) if GameState != null else "ĐB"
 	var wind_bf: int = clampi(GameState.wind_beaufort_level, 0, 12) if GameState != null else 4
 	var wave_m: float = GameState.get_display_wave_height_m() if GameState != null else 1.3
-	var sub_pos: Vector2 = _game_state.get("sub_pos") if (_game_state != null and _game_state.get("sub_pos") is Vector2) else Vector2(68.0, 16.5)
+	var sub_pos: Vector2 = _game_state.get("sub_pos") if (_game_state != null and _game_state.get("sub_pos") is Vector2) else Vector2(133.5, 58.0)
 
 	var csb_pos: Vector2 = snap.get("csb8002_pos", Vector2(236.5, 58.0)) as Vector2
 	var csb_state: String = str(snap.get("csb8002_state", "Neo Cầu Cảng 3"))

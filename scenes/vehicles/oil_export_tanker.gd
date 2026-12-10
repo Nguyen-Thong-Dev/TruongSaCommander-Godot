@@ -126,8 +126,7 @@ func _ready() -> void:
 	_build_tandem_transfer_rig()
 
 	if _is_export_active():
-		_state = STATE_APPROACHING_FSO
-		_export_finished_flag = false
+		_begin_or_resume_export()
 
 	_apply_transform(0.016, true)
 
@@ -169,37 +168,40 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	if not is_visible_in_tree():
+	if _game_state != null and (
+		bool(_game_state.get("title_screen_open"))
+		or bool(_game_state.get("cinematic_playing"))
+		or bool(_game_state.get("time_paused"))
+	):
 		return
-	if _game_state != null and (bool(_game_state.get("title_screen_open")) or bool(_game_state.get("cinematic_playing"))):
-		return
-
-	var vp := get_viewport()
-	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
-	var dist_sq := INF
-	if cam != null and is_instance_valid(cam):
-		var cam_xz := Vector2(cam.global_position.x, cam.global_position.z)
-		dist_sq = cam_xz.distance_squared_to(_pos_xz)
 
 	var export_live := _is_export_active()
 	if export_live and (_state == STATE_STANDBY_HOLD or _state == STATE_DEPARTING):
-		_state = STATE_APPROACHING_FSO
-		_export_finished_flag = false
-		_load_progress = 0.0
-		_loading_elapsed = 0.0
+		_begin_or_resume_export()
 
-	# Strict 0-CPU sleep when player is > 2400m away (e.g. on Truong Sa Lon) and tanker is idle!
-	if dist_sq > SLEEP_DIST_SQ:
+	var hidden_in_tree := not is_visible_in_tree()
+	var dist_sq := INF
+	if not hidden_in_tree:
+		var vp := get_viewport()
+		var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+		if cam != null and is_instance_valid(cam):
+			var cam_xz := Vector2(cam.global_position.x, cam.global_position.z)
+			dist_sq = cam_xz.distance_squared_to(_pos_xz)
+
+	# Strict 0-CPU sleep when hidden/far (> 2400m) AND tanker is idle in STANDBY_HOLD!
+	# When active (including indoors in SCADA room oil_gas_hq or hq_command), still step kinematic FSM
+	# at 2 Hz (_far_accum) so PVTrans reaches FSO & calls notify_export_tanker_hooked(), skipping ocean wave visuals.
+	if hidden_in_tree or dist_sq > SLEEP_DIST_SQ:
 		if _wake != null and _wake.visible:
 			_wake.clear_trail()
+		if _tandem_rig_mi != null and _tandem_rig_mi.visible:
+			_tandem_rig_mi.visible = false
 		if _state == STATE_STANDBY_HOLD and not export_live:
-			if _tandem_rig_mi != null and _tandem_rig_mi.visible:
-				_tandem_rig_mi.visible = false
 			if _footprint_registered and _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
 				_ocean_physics.unregister_ship_footprint(FOOTPRINT_ID)
 				_footprint_registered = false
 			return
-		# Low-rate scalar catch-up only during active export while player is far away
+		# Low-rate 2 Hz scalar catch-up while hidden indoors or far from oilfield
 		_far_accum += minf(delta, 0.10)
 		if _far_accum < 0.50:
 			return
@@ -244,15 +246,39 @@ func get_draw_call_estimate() -> Dictionary:
 	}
 
 
+func reset_for_new_game() -> void:
+	_state = STATE_STANDBY_HOLD
+	_pos_xz = STANDBY_SPAWN_XZ
+	_yaw = 2.15
+	_prev_yaw = 2.15
+	_yaw_rate_smooth = 0.0
+	_speed_mps = LOITER_SPEED_MPS
+	_orbit_angle = 0.56
+	_load_progress = 0.0
+	_loading_elapsed = 0.0
+	_export_finished_flag = false
+	_depart_clear_timer = 0.0
+	_rig_deploy_t = 0.0
+	_far_accum = 0.0
+	_cur_draft_y = DRAFT_BALLAST_Y
+	_heave_y = 0.0
+	_pitch_rad = 0.0
+	_roll_rad = 0.0
+	if _tandem_rig_mi != null and is_instance_valid(_tandem_rig_mi):
+		_tandem_rig_mi.visible = false
+	if _wake != null and is_instance_valid(_wake):
+		_wake.clear_trail()
+	if _footprint_registered and _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("unregister_ship_footprint"):
+		_ocean_physics.unregister_ship_footprint(FOOTPRINT_ID)
+	_footprint_registered = false
+	_apply_transform(0.016, true)
+
+
 # ==============================================================================
 # OIL GAS MANAGER SIGNALS & HELPERS
 # ==============================================================================
 func _on_fso_export_started(_barrels: float) -> void:
-	_export_finished_flag = false
-	_load_progress = 0.0
-	_loading_elapsed = 0.0
-	if _state != STATE_TANDEM_LOADING:
-		_state = STATE_APPROACHING_FSO
+	_begin_or_resume_export()
 
 
 func _on_fso_export_finished() -> void:
@@ -263,6 +289,50 @@ func _is_export_active() -> bool:
 	if _oil_mgr == null or not is_instance_valid(_oil_mgr):
 		return false
 	return bool(_oil_mgr.get("fso_export_active")) or bool(_oil_mgr.get("fso_offloading"))
+
+
+func _is_awaiting_tanker_hookup() -> bool:
+	if _oil_mgr == null or not is_instance_valid(_oil_mgr):
+		return true
+	if _oil_mgr.has_method("is_awaiting_tanker_hookup"):
+		return bool(_oil_mgr.call("is_awaiting_tanker_hookup"))
+	return true
+
+
+func _begin_or_resume_export() -> void:
+	_export_finished_flag = false
+	if _state == STATE_TANDEM_LOADING:
+		return
+	# When loading a save that was already mid-offload (not awaiting hookup), snap cleanly onto FSO tandem station
+	if _state == STATE_STANDBY_HOLD and not _is_awaiting_tanker_hookup():
+		_snap_to_tandem_loading()
+		return
+	_load_progress = 0.0
+	_loading_elapsed = 0.0
+	_state = STATE_APPROACHING_FSO
+
+
+func _snap_to_tandem_loading() -> void:
+	var station_xz := _get_tandem_station_xz()
+	var fso_yaw := _get_fso_yaw()
+	_pos_xz = station_xz
+	_yaw = fso_yaw
+	_prev_yaw = fso_yaw
+	_yaw_rate_smooth = 0.0
+	_speed_mps = 0.0
+	_export_finished_flag = false
+	_loading_elapsed = MIN_LOADING_DWELL_SEC
+	_rig_deploy_t = 1.0
+	var vis_pct := 50.0
+	if _oil_mgr != null and is_instance_valid(_oil_mgr):
+		var vp_v: Variant = _oil_mgr.get("fso_visual_cargo_pct")
+		if vp_v != null:
+			vis_pct = clampf(float(vp_v), 0.0, 100.0)
+	_load_progress = clampf(1.0 - vis_pct / 100.0, 0.0, 1.0)
+	_state = STATE_TANDEM_LOADING
+	_apply_transform(0.016, true)
+	if is_visible_in_tree():
+		_update_tandem_rig()
 
 
 func _get_fso_stern_world() -> Vector3:
@@ -280,9 +350,12 @@ func _get_fso_stern_world() -> Vector3:
 
 func _get_fso_yaw() -> float:
 	if _fso_node != null and is_instance_valid(_fso_node):
-		var yv: Variant = _fso_node.get("FSO_YAW")
-		if yv != null:
-			return float(yv)
+		if _fso_node.has_method("get_fso_yaw"):
+			return float(_fso_node.call("get_fso_yaw"))
+		var vp_node := _fso_node.get_node_or_null("FSOVesselPivot") as Node3D
+		if vp_node != null:
+			return _fso_node.rotation.y + vp_node.rotation.y
+		return _fso_node.rotation.y
 	return FALLBACK_FSO_YAW
 
 
@@ -319,6 +392,10 @@ func _step_fsm(dt: float, export_live: bool) -> void:
 
 		STATE_APPROACHING_FSO:
 			_rig_deploy_t = move_toward(_rig_deploy_t, 0.0, dt / RIG_RETRACT_SEC)
+			if not export_live or _export_finished_flag:
+				_depart_clear_timer = 0.0
+				_state = STATE_DEPARTING
+				return
 			var station_xz := _get_tandem_station_xz()
 			var to_st := station_xz - _pos_xz
 			var dist := to_st.length()
@@ -406,7 +483,7 @@ func _apply_transform(dt: float, skip_buoyancy: bool) -> void:
 	var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
 	var right2 := Vector2(cos(_yaw), -sin(_yaw))
 
-	if _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("register_ship_footprint"):
+	if not skip_buoyancy and _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("register_ship_footprint"):
 		_ocean_physics.register_ship_footprint(FOOTPRINT_ID, _pos_xz, fwd2, HULL_HALF_LEN, HULL_HALF_BEAM)
 		_footprint_registered = true
 
@@ -698,9 +775,17 @@ func _build_tanker_model() -> void:
 	_st_box(st_detail, Vector3(6.8, 8.6, -4.0), Vector3(1.6, 1.3, 2.2), c_pv_orange)
 	_st_beam(st_detail, Vector3(6.8, 8.9, -4.5), Vector3(2.8, 13.8, -14.2), 0.34, 0.34, c_pv_orange)
 	_st_strut(st_detail, Vector3(2.8, 13.8, -14.2), Vector3(2.8, 8.8, -14.2), 0.04, c_pipe_silv, 5)
-	# Perimeter White Safety Railings along cargo deck & bridge roof
-	_add_railing_run(st_detail, [Vector3(-9.05, 4.28, -34.0), Vector3(-9.05, 4.28, 42.0)], 1.02, c_white, 6.0)
-	_add_railing_run(st_detail, [Vector3( 9.05, 4.28, -34.0), Vector3( 9.05, 4.28, 42.0)], 1.02, c_white, 6.0)
+	# Perimeter White Safety Railings curving tightly along hull half_beam(z) from forecastle to aft deck (0 overhang!)
+	var port_rail_pts: Array[Vector3] = []
+	var stbd_rail_pts: Array[Vector3] = []
+	for rz: float in [-35.0, -30.0, 27.0, 34.0, 40.0, 42.0]:
+		var edge_bd_dy := _sample_hull_deck_edge(stations, rz)
+		var rx := maxf(edge_bd_dy.x - 0.20, 1.0)
+		var ry := edge_bd_dy.y + 0.02
+		port_rail_pts.append(Vector3(-rx, ry, rz))
+		stbd_rail_pts.append(Vector3( rx, ry, rz))
+	_add_railing_run(st_detail, port_rail_pts, 1.02, c_white, 6.0)
+	_add_railing_run(st_detail, stbd_rail_pts, 1.02, c_white, 6.0)
 
 	# Emissive Nav Lights & Bow Loading Floodlights (0 dynamic lights!)
 	_st_sphere(st_nav, Vector3(-10.10, 14.50, 32.8), Vector3(0.24, 0.24, 0.24), c_nav_red, 8, 5)
@@ -944,6 +1029,26 @@ func _add_framed_window_row(
 		var off := Vector3(frac * total_w, 0.0, 0.0) if along_x else Vector3(0.0, 0.0, frac * total_w)
 		var m_sz := Vector3(0.08, h + 0.04, 0.14) if along_x else Vector3(0.14, h + 0.04, 0.08)
 		_st_box(st, center + off + normal_dir * 0.04, m_sz, c_frame)
+
+
+static func _sample_hull_deck_edge(stations: Array[Array], z_query: float) -> Vector2:
+	if stations.is_empty():
+		return Vector2(HULL_HALF_BEAM, 4.25)
+	var first_s: Array = stations[0]
+	if z_query <= float(first_s[0]):
+		return Vector2(float(first_s[4]), float(first_s[5]))
+	var last_s: Array = stations[stations.size() - 1]
+	if z_query >= float(last_s[0]):
+		return Vector2(float(last_s[4]), float(last_s[5]))
+	for i in range(stations.size() - 1):
+		var s0: Array = stations[i]
+		var s1: Array = stations[i + 1]
+		var z0 := float(s0[0])
+		var z1 := float(s1[0])
+		if z_query >= z0 and z_query <= z1:
+			var t := clampf((z_query - z0) / maxf(z1 - z0, 0.0001), 0.0, 1.0)
+			return Vector2(lerpf(float(s0[4]), float(s1[4]), t), lerpf(float(s0[5]), float(s1[5]), t))
+	return Vector2(float(last_s[4]), float(last_s[5]))
 
 
 func _add_railing_run(st: SurfaceTool, pts: Array[Vector3], height: float, col: Color, stanchion_step: float = 5.0) -> void:

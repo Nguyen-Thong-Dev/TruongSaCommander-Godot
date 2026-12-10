@@ -1024,7 +1024,7 @@ func _update_hoist_visual(cable_len: float) -> void:
 		_hoist_cable.scale = Vector3(1.0, cable_len, 1.0)
 		_hoist_cable.position = Vector3(0.0, -cable_len * 0.5, 0.0)
 	if _hoist_basket != null:
-		_hoist_basket.position = Vector3(0.0, -cable_len - 0.32, 0.0)
+		_hoist_basket.position = Vector3(0.0, -cable_len - 0.96, 0.0)
 		_hoist_basket.rotation.y = sin(_anim_t * 1.1) * 0.18
 	if _hoist_swimmer_holder != null and is_instance_valid(_hoist_swimmer_holder):
 		_hoist_swimmer_holder.visible = active
@@ -1254,24 +1254,73 @@ void fragment() {
 	_hoist_cable.name = "HoistCable"
 	_hoist_cable.mesh = cable_mesh
 	_hoist_cable.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hoist_cable.visibility_range_end = 85.0
+	_hoist_cable.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_hoist_root.add_child(_hoist_cable)
 
 	_hoist_basket = Node3D.new()
 	_hoist_basket.name = "RescueBasket"
 	_hoist_root.add_child(_hoist_basket)
-	# Bright orange Coast Guard rescue litter/basket with white floatation collar & sling bridle
+	# Bright orange Coast Guard rescue litter/basket with white floatation collar & 4 open bridle cables
 	WorldBuilderUtils.add_box(_hoist_basket, Vector3(0.0, 0.0, 0.0), Vector3(0.82, 0.12, 1.65), _mat_cg_orange, false, false)
 	WorldBuilderUtils.add_box(_hoist_basket, Vector3(-0.39, 0.22, 0.0), Vector3(0.06, 0.36, 1.65), _mat_cg_orange, false, false)
 	WorldBuilderUtils.add_box(_hoist_basket, Vector3( 0.39, 0.22, 0.0), Vector3(0.06, 0.36, 1.65), _mat_cg_orange, false, false)
 	WorldBuilderUtils.add_box(_hoist_basket, Vector3(0.0, 0.22, -0.80), Vector3(0.82, 0.36, 0.06), _mat_cg_white, false, false)
 	WorldBuilderUtils.add_box(_hoist_basket, Vector3(0.0, 0.22,  0.80), Vector3(0.82, 0.36, 0.06), _mat_cg_white, false, false)
-	WorldBuilderUtils.add_cylinder(_hoist_basket, Vector3(0.0, 0.56, 0.0), 0.04, 0.42, 0.56, m_steel, false, false, 6)
+	# 4 open steel bridle cables (radius=0.015m) from upper corners (+-0.38, 0.36, +-0.66) to hook apex (0, 0.96, 0) (1 DC, 0 chest clip!)
+	var bridle_st := SurfaceTool.new()
+	bridle_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bridle_apex := Vector3(0.0, 0.96, 0.0)
+	var bridle_corners: Array[Vector3] = [
+		Vector3(-0.38, 0.36, -0.66),
+		Vector3( 0.38, 0.36, -0.66),
+		Vector3(-0.38, 0.36,  0.66),
+		Vector3( 0.38, 0.36,  0.66),
+	]
+	for ci in range(bridle_corners.size()):
+		var p0: Vector3 = bridle_corners[ci]
+		var diff_v: Vector3 = bridle_apex - p0
+		var seg_len: float = diff_v.length()
+		var dir_v: Vector3 = diff_v / maxf(seg_len, 0.001)
+		var ref_v: Vector3 = Vector3.RIGHT if absf(dir_v.x) < 0.9 else Vector3.FORWARD
+		var x_ax: Vector3 = dir_v.cross(ref_v).normalized()
+		var z_ax: Vector3 = x_ax.cross(dir_v).normalized()
+		var b_mat := Basis(x_ax, dir_v, z_ax)
+		var xform := Transform3D(b_mat, (p0 + bridle_apex) * 0.5)
+		var seg_cm := CylinderMesh.new()
+		seg_cm.top_radius = 0.015
+		seg_cm.bottom_radius = 0.015
+		seg_cm.height = seg_len
+		seg_cm.radial_segments = 6
+		seg_cm.rings = 1
+		var arrs := seg_cm.get_mesh_arrays()
+		var verts := arrs[Mesh.ARRAY_VERTEX] as PackedVector3Array
+		var nrms := arrs[Mesh.ARRAY_NORMAL] as PackedVector3Array
+		var uvs := arrs[Mesh.ARRAY_TEX_UV] as PackedVector2Array
+		var idxs := arrs[Mesh.ARRAY_INDEX] as PackedInt32Array
+		for ki in range(idxs.size()):
+			var vi := idxs[ki]
+			if uvs.size() > vi:
+				bridle_st.set_uv(uvs[vi])
+			bridle_st.set_normal((b_mat * nrms[vi]).normalized())
+			bridle_st.add_vertex(xform * verts[vi])
+	var bridle_mi := MeshInstance3D.new()
+	bridle_mi.name = "HoistBridleCables"
+	bridle_mi.mesh = bridle_st.commit()
+	bridle_mi.material_override = m_steel
+	_hoist_basket.add_child(bridle_mi)
+	for child in _hoist_basket.get_children():
+		if child is MeshInstance3D:
+			var bmi := child as MeshInstance3D
+			bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			bmi.visibility_range_end = 85.0
+			bmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 	# V14.0.0 Real 25-bone Rescue Swimmer (pil_csbsar_2) & Survivor (victim_appearance_seed) on hoist basket
 	_hoist_swimmer_holder = Node3D.new()
 	_hoist_swimmer_holder.name = "HoistSwimmer25Bone"
-	_hoist_swimmer_holder.position = Vector3(0.46, 0.18, 0.06)
-	_hoist_swimmer_holder.rotation.y = -PI * 0.5
+	_hoist_swimmer_holder.position = Vector3(0.56, -0.42, 0.04)
+	_hoist_swimmer_holder.rotation.y = PI * 0.5
 	_hoist_swimmer_holder.scale = Vector3(0.90, 0.90, 0.90)
 	_hoist_swimmer_holder.visible = false
 	_hoist_swimmer_holder.set_meta("no_batch", true)

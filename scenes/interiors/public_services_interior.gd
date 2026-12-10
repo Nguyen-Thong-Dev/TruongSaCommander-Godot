@@ -212,6 +212,7 @@ var _sar_patient_info: Dictionary = {}
 var _sar_patient_visited_local: bool = false
 var _sar_patient_last_key: String = ""
 var _sar_patient_last_rem_sec: float = -1.0
+var _sar_patient_applied_seed: int = -1
 var _sar_patient_poll_accum: float = 0.0
 var _sar_patient_pose_accum: float = 0.0
 var _family_director_ref: Node = null
@@ -265,6 +266,7 @@ func _exit_tree() -> void:
 	_sar_patient_visited_local = false
 	_sar_patient_last_key = ""
 	_sar_patient_last_rem_sec = -1.0
+	_sar_patient_applied_seed = -1
 	_family_director_ref = null
 	_sar_handshake_was_playing = false
 	_game_state = null
@@ -609,37 +611,15 @@ func _build_sar_patient_bed1(m_blanket: Material, m_glass: Material) -> void:
 
 	_sar_patient_rig = HumanoidRigHelper.build_character_rig(_sar_patient_actor, false, "male_adult")
 	_sar_patient_actor._rig = _sar_patient_rig
+	_sar_patient_applied_seed = -1
 	if not _sar_patient_rig.is_empty():
-		HumanoidRigHelper.apply_appearance(_sar_patient_rig, {
-			"uniform_style": "civ_fisherman_sunshirt",
-			"skin_tone": "male_tanned",
-			"shirt": Color(0.26, 0.48, 0.68),
-			"trousers": Color(0.18, 0.24, 0.30),
-			"shoes": Color(0.84, 0.88, 0.90),
-			"hat": "none",
-		})
-		var bm := _sar_patient_rig.get("body_mesh") as MeshInstance3D
-		if bm != null:
-			bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# Collapse protruding shoe tips cleanly into ankles under the medical blanket (0mm poke-through, 0 discard!)
-		var skel := _sar_patient_rig.get("skeleton") as Skeleton3D
-		var bone_ids: PackedInt32Array = _sar_patient_rig.get("bone_ids", PackedInt32Array())
-		if skel != null and bone_ids.size() > HumanoidRigHelper.BoneSlot.TOE_R:
-			for slot_id: int in [
-				HumanoidRigHelper.BoneSlot.FOOT_L,
-				HumanoidRigHelper.BoneSlot.FOOT_R,
-			]:
-				var bid := bone_ids[slot_id]
-				if bid >= 0:
-					skel.set_bone_pose_scale(bid, Vector3(0.18, 0.18, 0.18))
-			for slot_id: int in [
-				HumanoidRigHelper.BoneSlot.TOE_L,
-				HumanoidRigHelper.BoneSlot.TOE_R,
-			]:
-				var bid := bone_ids[slot_id]
-				if bid >= 0:
-					skel.set_bone_pose_scale(bid, Vector3(0.01, 0.01, 0.01))
-		HumanoidRigHelper.apply_pose(_sar_patient_rig, "sleep_lie", 0.0, 0.0, 0.0, 0.0, 1.0)
+		var init_app: Dictionary = VehicleCrewVisualMount._build_deterministic_seed_appearance(14001, {"sar_swimmer": false})
+		init_app["hat"] = "none"
+		init_app["gear"] = "none"
+		init_app["shoes"] = Color(0.84, 0.88, 0.90)
+		HumanoidRigHelper.apply_appearance(_sar_patient_rig, init_app)
+		_apply_sar_patient_bed1_hygiene()
+		HumanoidRigHelper.apply_pose(_sar_patient_rig, "sleep_lie", 0.0, 0.0, 1.0, 0.0, 0.0)
 
 	# Draped teal-blue medical recovery blanket (+0.04m raised top, snug chest-to-ankle coverage -> 0mm belt/knee/shoe clip!)
 	var blank_mesh := BoxMesh.new()
@@ -679,6 +659,41 @@ func _build_sar_patient_bed1(m_blanket: Material, m_glass: Material) -> void:
 		"node": _sar_visit_anchor,
 		"radius": 2.6,
 	}
+
+
+func _apply_sar_patient_bed1_hygiene() -> void:
+	if _sar_patient_rig.is_empty():
+		return
+	var bm := _sar_patient_rig.get("body_mesh") as MeshInstance3D
+	if bm != null and is_instance_valid(bm):
+		bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _sar_patient_actor != null and is_instance_valid(_sar_patient_actor):
+		_disable_subtree_shadows(_sar_patient_actor)
+	# Collapse protruding shoe tips cleanly into ankles under the medical blanket (0mm poke-through, 0 discard!)
+	var skel := _sar_patient_rig.get("skeleton") as Skeleton3D
+	var bone_ids: PackedInt32Array = _sar_patient_rig.get("bone_ids", PackedInt32Array())
+	if skel != null and bone_ids.size() > HumanoidRigHelper.BoneSlot.TOE_R:
+		for slot_id: int in [
+			HumanoidRigHelper.BoneSlot.FOOT_L,
+			HumanoidRigHelper.BoneSlot.FOOT_R,
+		]:
+			var bid := bone_ids[slot_id]
+			if bid >= 0:
+				skel.set_bone_pose_scale(bid, Vector3(0.18, 0.18, 0.18))
+		for slot_id: int in [
+			HumanoidRigHelper.BoneSlot.TOE_L,
+			HumanoidRigHelper.BoneSlot.TOE_R,
+		]:
+			var bid := bone_ids[slot_id]
+			if bid >= 0:
+				skel.set_bone_pose_scale(bid, Vector3(0.01, 0.01, 0.01))
+
+
+func _disable_subtree_shadows(node: Node) -> void:
+	if node is MeshInstance3D:
+		(node as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child in node.get_children():
+		_disable_subtree_shadows(child)
 
 
 func _fetch_active_sar_patient_safe() -> Dictionary:
@@ -722,14 +737,24 @@ func _sync_sar_patient_state(force: bool = false) -> void:
 	if is_active:
 		_sar_patient_last_rem_sec = rem_sec
 
+	var seed_val: int = maxi(1, int(info.get("appearance_seed", 14001)))
 	var is_visited := bool(info.get("visited", false)) or _sar_patient_visited_local
-	var sig_key := "%d|%d|%s|%s|%d" % [1 if is_active else 0, case_seq, pname, unit_id, 1 if is_visited else 0]
-	if not force and sig_key == _sar_patient_last_key:
+	var sig_key := "%d|%d|%s|%s|%d|%d" % [1 if is_active else 0, case_seq, pname, unit_id, 1 if is_visited else 0, seed_val]
+	if not force and sig_key == _sar_patient_last_key and (not is_active or seed_val == _sar_patient_applied_seed):
 		return
 
 	_sar_patient_last_key = sig_key
 	_sar_patient_active = is_active
 	_sar_patient_info = info
+
+	if is_active and seed_val != _sar_patient_applied_seed and not _sar_patient_rig.is_empty():
+		var app_dict: Dictionary = VehicleCrewVisualMount._build_deterministic_seed_appearance(seed_val, {"sar_swimmer": false})
+		app_dict["hat"] = "none"
+		app_dict["gear"] = "none"
+		app_dict["shoes"] = Color(0.84, 0.88, 0.90)
+		HumanoidRigHelper.apply_appearance(_sar_patient_rig, app_dict)
+		_apply_sar_patient_bed1_hygiene()
+		_sar_patient_applied_seed = seed_val
 
 	if _sar_patient_root != null and is_instance_valid(_sar_patient_root):
 		_sar_patient_root.visible = is_active
@@ -955,6 +980,8 @@ func _clear_previous_room() -> void:
 	_sar_patient_info.clear()
 	_sar_patient_visited_local = false
 	_sar_patient_last_key = ""
+	_sar_patient_last_rem_sec = -1.0
+	_sar_patient_applied_seed = -1
 	_sar_patient_poll_accum = 0.0
 	_sar_patient_pose_accum = 0.0
 	_sar_handshake_was_playing = false

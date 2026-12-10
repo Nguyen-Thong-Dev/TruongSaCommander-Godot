@@ -442,6 +442,7 @@ func _fill_snapshot_in_place(online_cnt: int, overpress_cnt: int) -> void:
 	_snapshot["fso_visual_cargo_pct"] = fso_visual_cargo_pct
 	_snapshot["fso_offloading"] = fso_offloading
 	_snapshot["fso_export_active"] = fso_offloading
+	_snapshot["fso_awaiting_tanker_hookup"] = _fso_awaiting_tanker_hookup
 	_snapshot["exports_completed"] = exports_completed
 	_snapshot["energy_fund_bn_vnd"] = energy_fund_bn_vnd
 	_snapshot["blowout_alert_active"] = blowout_alert_active
@@ -673,6 +674,10 @@ func notify_export_tanker_hooked() -> void:
 	oil_state_changed.emit()
 
 
+func is_awaiting_tanker_hookup() -> bool:
+	return _fso_awaiting_tanker_hookup
+
+
 func start_fso_export() -> bool:
 	if fso_offloading or fso_cargo_pct < MIN_FSO_EXPORT_PCT:
 		return false
@@ -830,6 +835,7 @@ func serialize_state() -> Dictionary:
 		"fso_visual_cargo_pct": snappedf(fso_visual_cargo_pct, 0.01),
 		"fso_offloading": fso_offloading,
 		"fso_awaiting_tanker_hookup": _fso_awaiting_tanker_hookup,
+		"fso_offload_timer": snappedf(_fso_offload_timer, 0.1),
 		"exports_completed": exports_completed,
 		"energy_fund_bn_vnd": snappedf(energy_fund_bn_vnd, 0.1),
 		"blowout_alert_active": blowout_alert_active,
@@ -848,6 +854,8 @@ func deserialize_state(d: Dictionary) -> void:
 		return
 	var prev_blowout := blowout_alert_active
 	var prev_well_id := WELL_IDS[blowout_well_idx] if (blowout_well_idx >= 0 and blowout_well_idx < WELL_COUNT) else ""
+	var prev_offloading := fso_offloading
+	var should_emit_export_started := false
 
 	_init_wells_if_needed()
 	_sim_accum = 0.0
@@ -864,17 +872,29 @@ func deserialize_state(d: Dictionary) -> void:
 	fso_visual_cargo_pct = clampf(float(d.get("fso_visual_cargo_pct", fso_cargo_pct)), 0.0, 100.0)
 	fso_offloading = bool(d.get("fso_offloading", false))
 	if fso_offloading:
-		var was_waiting := bool(d.get("fso_awaiting_tanker_hookup", false))
-		if was_waiting and _export_tanker_registered:
-			_fso_awaiting_tanker_hookup = true
-			_fso_hookup_wait_timer = FSO_HOOKUP_FALLBACK_SEC
-			_fso_offload_timer = 0.0
-			_fso_export_drain_rate_pct_per_sec = maxf(fso_visual_cargo_pct, 0.0) / FSO_OFFLOAD_VISUAL_SEC
-		else:
+		if fso_visual_cargo_pct <= 0.1:
+			# Already drained when saved -> finish offload cleanly with zero ghost pumping
+			fso_offloading = false
+			fso_visual_cargo_pct = fso_cargo_pct
 			_fso_awaiting_tanker_hookup = false
 			_fso_hookup_wait_timer = 0.0
-			_fso_offload_timer = 18.0
-			_fso_export_drain_rate_pct_per_sec = maxf(fso_visual_cargo_pct, 0.0) / 18.0
+			_fso_offload_timer = 0.0
+			_fso_export_drain_rate_pct_per_sec = 0.0
+		else:
+			var was_waiting := bool(d.get("fso_awaiting_tanker_hookup", false))
+			if was_waiting and _export_tanker_registered:
+				_fso_awaiting_tanker_hookup = true
+				_fso_hookup_wait_timer = FSO_HOOKUP_FALLBACK_SEC
+				_fso_offload_timer = 0.0
+				_fso_export_drain_rate_pct_per_sec = maxf(fso_visual_cargo_pct, 0.0) / FSO_OFFLOAD_VISUAL_SEC
+			else:
+				var saved_rem := float(d.get("fso_offload_timer", -1.0))
+				var rem_t := clampf(saved_rem, 2.0, FSO_OFFLOAD_VISUAL_SEC) if saved_rem > 0.0 else clampf(FSO_OFFLOAD_VISUAL_SEC * (fso_visual_cargo_pct / 100.0), 8.0, FSO_OFFLOAD_VISUAL_SEC)
+				_fso_awaiting_tanker_hookup = false
+				_fso_hookup_wait_timer = 0.0
+				_fso_offload_timer = rem_t
+				_fso_export_drain_rate_pct_per_sec = maxf(fso_visual_cargo_pct, 0.0) / rem_t
+			should_emit_export_started = true
 	else:
 		fso_visual_cargo_pct = fso_cargo_pct
 	exports_completed = maxi(0, int(d.get("exports_completed", 0)))
@@ -923,6 +943,11 @@ func deserialize_state(d: Dictionary) -> void:
 		_well_stress[i] = clampf(float(src.get("stress", 0.0)), 0.0, 1.0)
 
 	_recompute_totals_and_snapshot()
+	if should_emit_export_started:
+		var rem_barrels := snappedf((fso_visual_cargo_pct / 100.0) * FSO_CAPACITY_BARRELS, 1.0)
+		fso_export_started.emit(rem_barrels)
+	elif prev_offloading and not fso_offloading:
+		fso_export_finished.emit()
 	var blowout_well_id := WELL_IDS[blowout_well_idx] if (blowout_alert_active and blowout_well_idx >= 0 and blowout_well_idx < WELL_COUNT) else ""
 	if blowout_alert_active != prev_blowout or blowout_well_id != prev_well_id:
 		var emit_id := blowout_well_id if blowout_alert_active else prev_well_id
@@ -933,6 +958,7 @@ func deserialize_state(d: Dictionary) -> void:
 func reset_for_new_game() -> void:
 	var prev_blowout := blowout_alert_active
 	var prev_well_id := WELL_IDS[blowout_well_idx] if (blowout_well_idx >= 0 and blowout_well_idx < WELL_COUNT) else ""
+	var prev_offloading := fso_offloading
 
 	esd_active = false
 	flare_lit = true
@@ -962,6 +988,8 @@ func reset_for_new_game() -> void:
 	_init_wells_if_needed()
 	_recompute_totals_and_snapshot()
 
+	if prev_offloading:
+		fso_export_finished.emit()
 	if prev_blowout:
 		blowout_alert_changed.emit(false, prev_well_id)
 	oil_state_changed.emit()

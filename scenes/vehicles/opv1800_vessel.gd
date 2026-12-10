@@ -41,6 +41,8 @@ const FSO_SPM_CENTER_XZ := Vector2(475.0, 2690.0)
 const RHIB_STOWED_LOCAL := Vector3(6.25, 7.35, 8.20)
 const RHIB_OUTBOARD_LOCAL := Vector3(9.10, 7.25, 8.20)
 const RHIB_PICKUP_LOCAL := Vector3(11.60, 0.0, 8.20)
+const DAVIT_PANEL_LOCAL := Vector3(5.50, 4.65, 4.75)
+const DAVIT_PANEL_INTERACT_RADIUS: float = 1.85
 
 # Damen OPV 1800 Naval Kinematics (100% Metric)
 const MAX_FORWARD_MPS: float = 13.8     # ~49.7 km/h Damen OPV 1800 sprint
@@ -318,11 +320,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	if _ocean_cutout_active:
-		var ocean := _resolve_ocean_mesh()
-		if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
-			ocean.call("set_hull_cutout", false)
-		_ocean_cutout_active = false
+	_set_ocean_hull_cutout(false)
 	if _player_hull_guard_active:
 		_sync_player_hull_guard(false)
 	_set_interior_lights_visible(false)
@@ -1709,7 +1707,8 @@ func _sync_lod_visibility(force: bool) -> void:
 	if _deck_crew_group != null and is_instance_valid(_deck_crew_group):
 		_deck_crew_group.visible = near_crew
 
-	# Sync each of the 5 real IslandNPC stations (0 duplicate clones when moored!)
+	var has_watch_api: bool = (_living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("is_npc_assigned_onboard_ship_watch"))
+	# Sync each of the 5 real IslandNPC stations (0 duplicate clones when moored or scrambling!)
 	for i: int in range(_crew_stations.size()):
 		var entry: Dictionary = _crew_stations[i]
 		var anchor: Node3D = entry["node"] as Node3D
@@ -1727,15 +1726,24 @@ func _sync_lod_visibility(force: bool) -> void:
 		var show_st: bool = false
 		if near_crew and not rig.is_empty():
 			if underway_or_mission:
-				show_st = true
+				if npc == null or not is_instance_valid(npc):
+					show_st = true
+				else:
+					var duty_state: int = int(npc.get("crew_duty_state"))
+					var boarded_ref: Variant = npc.get("_boarded_vehicle_ref")
+					var is_boarded_here: bool = (duty_state == IslandNPC.CREW_BOARDED_ON_DUTY) and (boarded_ref == null or boarded_ref == self)
+					var npc_vis: bool = (npc as Node3D).visible
+					# Never show shipboard rig while the real IslandNPC is still scrambling down Pier 3 West!
+					show_st = is_boarded_here or (duty_state != IslandNPC.CREW_SCRAMBLE_TO_VEHICLE and not npc_vis and (boarded_ref == null or boarded_ref == self))
 			elif npc != null and is_instance_valid(npc):
 				var duty_state: int = int(npc.get("crew_duty_state"))
 				var boarded_ref: Variant = npc.get("_boarded_vehicle_ref")
 				var is_boarded_here: bool = (duty_state == IslandNPC.CREW_BOARDED_ON_DUTY) and (boarded_ref == null or boarded_ref == self)
-				var is_boarded_elsewhere: bool = (duty_state == IslandNPC.CREW_BOARDED_ON_DUTY) and (boarded_ref != null and boarded_ref != self)
-				var on_island_out: bool = (duty_state != IslandNPC.CREW_BOARDED_ON_DUTY) and (npc as Node3D).visible
-				var on_island_in: bool = (duty_state != IslandNPC.CREW_BOARDED_ON_DUTY) and (bool(npc.get("_staged_indoors")) or int(npc.get("_indoor_state")) != 0)
-				show_st = is_boarded_here or ((not is_boarded_elsewhere) and (not on_island_out) and (not on_island_in))
+				if has_watch_api:
+					var on_watch: bool = bool(_living_ai.call("is_npc_assigned_onboard_ship_watch", npc_id))
+					show_st = on_watch and is_boarded_here
+				else:
+					show_st = is_boarded_here
 		if anchor.visible != show_st:
 			anchor.visible = show_st
 
@@ -1784,6 +1792,9 @@ func _update_crew_animations(dt: float) -> void:
 				use_alt = underway_or_mission
 			"csb8005_rhib":
 				use_alt = underway_or_mission and not is_busy_with_sar()
+			"csb8005_med":
+				# Alternate clinical exam / clipboard logging IN PLACE inside SAR Medical Room (0m teleport!)
+				use_alt = cycle_alt
 			_:
 				use_alt = cycle_alt
 
@@ -1791,6 +1802,10 @@ func _update_crew_animations(dt: float) -> void:
 			entry["using_alt"] = use_alt
 			var want_pos: Vector3 = (spec["alt_pos"] as Vector3) if use_alt else (spec["pos"] as Vector3)
 			var want_yaw: float = float(spec["alt_yaw"]) if use_alt else float(spec["yaw"])
+			if npc_id == "csb8005_med":
+				var base_pos: Vector3 = spec["pos"] as Vector3
+				if want_pos.distance_squared_to(base_pos) > 0.05 * 0.05:
+					want_pos = base_pos
 			anchor.position = want_pos
 			anchor.rotation.y = want_yaw
 
@@ -2138,6 +2153,48 @@ func _sync_player_hull_guard(in_hull: bool) -> void:
 		pl.set("is_inside_ship_hull", in_hull)
 
 
+func _set_ocean_hull_cutout(active: bool, force_disable: bool = false) -> void:
+	if active:
+		var ocean := _resolve_ocean_mesh()
+		if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
+			var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
+			ocean.call(
+				"set_hull_cutout",
+				true,
+				Vector2(global_position.x, global_position.z),
+				fwd_xz,
+				5.4,
+				13.5,
+				18.5,
+				-12.0
+			)
+			_ocean_cutout_active = true
+	else:
+		if _ocean_cutout_active or force_disable:
+			var ocean := _resolve_ocean_mesh()
+			if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
+				ocean.call("set_hull_cutout", false)
+		_ocean_cutout_active = false
+
+
+func reset_hull_cutout_for_session() -> void:
+	_set_ocean_hull_cutout(false, true)
+	_set_interior_lights_visible(false)
+	if _player_hull_guard_active:
+		_sync_player_hull_guard(false)
+	else:
+		var pl: Node3D = _player_ref if (_player_ref != null and is_instance_valid(_player_ref)) else _resolve_player_commander()
+		if pl != null and is_instance_valid(pl) and "is_inside_ship_hull" in pl and bool(pl.get("is_inside_ship_hull")):
+			pl.set("is_inside_ship_hull", false)
+	_player_onboard_foot_active = false
+	if _lower_interior_group != null and is_instance_valid(_lower_interior_group):
+		_lower_interior_group.visible = false
+	if _occluder_inst != null and is_instance_valid(_occluder_inst):
+		_occluder_inst.visible = true
+	if _walk_cam != null and is_instance_valid(_walk_cam):
+		_walk_cam.far = WALK_CAM_FAR_OUTDOOR
+
+
 func _sync_interior_ocean_and_lights() -> void:
 	var walk_onboard: bool = _is_controlling and not _drone_remote_paused and _camera_mode == 2
 	_player_onboard_foot_active = false
@@ -2158,30 +2215,18 @@ func _sync_interior_ocean_and_lights() -> void:
 		if _occluder_inst.visible != want_occ:
 			_occluder_inst.visible = want_occ
 
-	# Metal-Safe RadialOcean Hull Cutout: keeps Engine Room (Y=1.95m) 100% DRY even in Beaufort 12 storm!
-	var ocean := _resolve_ocean_mesh()
-	if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
-		if show_lower_int:
-			var fwd_xz := Vector2(-sin(_yaw), -cos(_yaw))
-			ocean.call(
-				"set_hull_cutout",
-				true,
-				Vector2(global_position.x, global_position.z),
-				fwd_xz,
-				5.6,
-				36.0,
-				38.0,
-				-14.0
-			)
-			_ocean_cutout_active = true
-		elif _ocean_cutout_active:
-			ocean.call("set_hull_cutout", false)
-			_ocean_cutout_active = false
-
 	var active_p: Vector3 = _onboard_local_pos if walk_onboard else _player_foot_local_pos
 	var inside_lower: bool = show_lower_int and _is_local_pos_in_lower_interior(active_p)
 	if inside_lower != _player_hull_guard_active:
 		_sync_player_hull_guard(inside_lower)
+
+	# Metal-Safe RadialOcean Hull Cutout: ONLY active when player actually steps inside enclosed
+	# Main Deck / Machinery Deck (inside_lower == true), tightly hugging Machinery Deck (Z in [-10.5..+16.0])
+	# so Engine Room (Y=1.95m) stays 100% DRY in Beaufort 12 while Sea Axe bow waterline stays 100% intact!
+	if inside_lower:
+		_set_ocean_hull_cutout(true)
+	elif _ocean_cutout_active:
+		_set_ocean_hull_cutout(false)
 
 	# Max 2 shadowless OmniLight3D: STRICTLY OFF outdoors, ON ONLY when player steps inside lower interior!
 	if not inside_lower:
@@ -2335,6 +2380,38 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 
 
+func _get_nearest_crew_dist_local(local_pos: Vector3) -> float:
+	var best_d2: float = INF
+	for i: int in range(_crew_stations.size()):
+		var entry: Dictionary = _crew_stations[i]
+		var anchor: Node3D = entry.get("node") as Node3D
+		if anchor == null or not is_instance_valid(anchor) or not anchor.is_visible_in_tree():
+			continue
+		var npc_id: String = str(entry.get("npc_id", ""))
+		var npc: Node = _crew_npc_map.get(npc_id, null) as Node
+		if npc == null or not is_instance_valid(npc):
+			continue
+		var ap: Vector3 = anchor.position
+		if absf(ap.y - local_pos.y) > 1.85:
+			continue
+		var d2: float = ap.distance_squared_to(local_pos)
+		if d2 < best_d2:
+			best_d2 = d2
+	return sqrt(best_d2) if best_d2 < INF else INF
+
+
+func _is_davit_panel_in_range() -> bool:
+	if _onboard_local_pos.y >= 6.2:
+		return false
+	var davit_dist := _onboard_local_pos.distance_to(DAVIT_PANEL_LOCAL)
+	if davit_dist >= DAVIT_PANEL_INTERACT_RADIUS:
+		return false
+	var crew_dist := _get_nearest_crew_dist_local(_onboard_local_pos)
+	if crew_dist <= 2.8 and crew_dist < davit_dist:
+		return false
+	return true
+
+
 func _handle_onboard_walk_interact() -> void:
 	# Check context points: Bridge Helm, Bridge Chart Table, RHIB Davit Panel, Gangway (when moored)
 	if _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(0.0, 11.40, -10.35)) < 2.25:
@@ -2346,7 +2423,7 @@ func _handle_onboard_walk_interact() -> void:
 	if _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(-2.35, 11.40, -4.90)) < 2.10:
 		nautical_chart_requested.emit()
 		return
-	if _onboard_local_pos.y < 6.2 and _onboard_local_pos.distance_to(Vector3(5.60, 4.65, 4.25)) < 3.6:
+	if _is_davit_panel_in_range():
 		port_davit_panel_requested.emit()
 		return
 	if _is_moored_at_berth and _onboard_local_pos.y < 6.2 and _onboard_local_pos.distance_to(Vector3(-5.90, 4.65, -0.50)) < 3.6:
@@ -2644,11 +2721,7 @@ func exit_vehicle() -> Vector3:
 	_touch_move = Vector2.ZERO
 	_touch_rudder = 0.0
 	_touch_sprint_active = false
-	if _ocean_cutout_active:
-		var ocean := _resolve_ocean_mesh()
-		if ocean != null and is_instance_valid(ocean) and ocean.has_method("set_hull_cutout"):
-			ocean.call("set_hull_cutout", false)
-		_ocean_cutout_active = false
+	_set_ocean_hull_cutout(false)
 	if _player_hull_guard_active:
 		_sync_player_hull_guard(false)
 	_set_interior_lights_visible(false)
@@ -2757,14 +2830,18 @@ func get_hud_telemetry_dict() -> Dictionary:
 	var spd_norm := clampf(absf(_speed_mps) / MAX_FORWARD_MPS, 0.0, 1.0)
 	var onboard_prompt := ""
 	var onboard_action := ""
+	var davit_panel_dist := INF
+	var nearest_crew_dist := INF
 	if _camera_mode == 2:
+		davit_panel_dist = _onboard_local_pos.distance_to(DAVIT_PANEL_LOCAL) if _onboard_local_pos.y < 6.2 else INF
+		nearest_crew_dist = _get_nearest_crew_dist_local(_onboard_local_pos)
 		if _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(0.0, 11.40, -10.35)) < 2.25:
 			onboard_prompt = "[E] Vào Đài Chỉ Huy Kính 360°"
 			onboard_action = "onboard_interact"
 		elif _onboard_local_pos.y >= 10.5 and _onboard_local_pos.distance_to(Vector3(-2.35, 11.40, -4.90)) < 2.10:
 			onboard_prompt = "[E] Xem Hải Đồ Chiến Thuật"
 			onboard_action = "onboard_interact"
-		elif _onboard_local_pos.y < 6.2 and _onboard_local_pos.distance_to(Vector3(5.60, 4.65, 4.25)) < 3.6:
+		elif _is_davit_panel_in_range():
 			onboard_prompt = "[E] Bảng Điều Khiển Cần Cẩu RHIB CSB 8005-01"
 			onboard_action = "port_davit_panel"
 		elif _is_moored_at_berth and _onboard_local_pos.y < 6.2 and _onboard_local_pos.distance_to(Vector3(-5.90, 4.65, -0.50)) < 3.6:
@@ -2818,6 +2895,8 @@ func get_hud_telemetry_dict() -> Dictionary:
 	_telemetry_cache["heli_airborne"] = false
 	_telemetry_cache["onboard_prompt"] = onboard_prompt
 	_telemetry_cache["onboard_action"] = onboard_action
+	_telemetry_cache["davit_panel_dist"] = davit_panel_dist
+	_telemetry_cache["nearest_crew_dist"] = nearest_crew_dist
 	_telemetry_cache["rope_ladder_deployed"] = false
 	_telemetry_cache["port_davit_deployed"] = _port_davit_deployed
 	_telemetry_cache["rhib_state_label"] = _rhib_state_label
@@ -2931,6 +3010,7 @@ func get_save_state() -> Dictionary:
 
 
 func restore_save_state(data: Dictionary) -> void:
+	reset_hull_cutout_for_session()
 	abort_maritime_sar(false)
 	_water_cannon_on = false
 	if _wc_mi_l != null:

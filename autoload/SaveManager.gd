@@ -45,6 +45,8 @@ var _exercise_director: Node = null
 var _oil_rig: Node = null
 var _fso_tanker: Node = null
 var _psv_vessel: Node = null
+var _oil_export_tanker: Node = null
+var _oil_ahts_vessel: Node = null
 var last_loaded_active_vehicle: String = ""
 
 
@@ -70,6 +72,8 @@ func _exit_tree() -> void:
 	_oil_rig = null
 	_fso_tanker = null
 	_psv_vessel = null
+	_oil_export_tanker = null
+	_oil_ahts_vessel = null
 
 
 func register_world_refs(
@@ -158,6 +162,42 @@ func _resolve_psv_node() -> Node:
 		if psv != null and is_instance_valid(psv):
 			_psv_vessel = psv
 			return _psv_vessel
+	return null
+
+
+func _resolve_oil_export_tanker_node() -> Node:
+	if _oil_export_tanker != null and is_instance_valid(_oil_export_tanker):
+		return _oil_export_tanker
+	var tree := get_tree()
+	if tree != null:
+		var tanker := tree.get_first_node_in_group("oil_export_tanker")
+		if tanker != null and is_instance_valid(tanker):
+			_oil_export_tanker = tanker
+			return _oil_export_tanker
+		var cur_scene := tree.current_scene
+		if cur_scene != null:
+			var by_name := cur_scene.get_node_or_null("OilExportTanker")
+			if by_name != null and is_instance_valid(by_name):
+				_oil_export_tanker = by_name
+				return _oil_export_tanker
+	return null
+
+
+func _resolve_oil_ahts_node() -> Node:
+	if _oil_ahts_vessel != null and is_instance_valid(_oil_ahts_vessel):
+		return _oil_ahts_vessel
+	var tree := get_tree()
+	if tree != null:
+		var ahts := tree.get_first_node_in_group("oil_ahts_vessel")
+		if ahts != null and is_instance_valid(ahts):
+			_oil_ahts_vessel = ahts
+			return _oil_ahts_vessel
+		var cur_scene := tree.current_scene
+		if cur_scene != null:
+			var by_name := cur_scene.get_node_or_null("OilAHTSVessel")
+			if by_name != null and is_instance_valid(by_name):
+				_oil_ahts_vessel = by_name
+				return _oil_ahts_vessel
 	return null
 
 
@@ -729,6 +769,22 @@ func load_game() -> bool:
 		for amb_n: Node in sar_reset_tree.get_nodes_in_group("hospital_ambulance"):
 			if amb_n != null and is_instance_valid(amb_n) and amb_n.has_method("reset_for_new_game"):
 				amb_n.call("reset_for_new_game")
+		var cur_sc := sar_reset_tree.current_scene
+		if cur_sc != null and is_instance_valid(cur_sc):
+			var casa_n: Node = cur_sc.get_node_or_null("Casa212Aviation")
+			if casa_n == null or not is_instance_valid(casa_n):
+				var casa_v: Variant = cur_sc.get("_casa212")
+				if casa_v is Node and is_instance_valid(casa_v):
+					casa_n = casa_v as Node
+			if casa_n != null and is_instance_valid(casa_n) and casa_n.has_method("reset_for_new_game"):
+				casa_n.call("reset_for_new_game")
+			var dk1_heli_n: Node = cur_sc.get_node_or_null("DK1ResupplyHeli")
+			if dk1_heli_n == null or not is_instance_valid(dk1_heli_n):
+				var dk1_v: Variant = cur_sc.get("_dk1_resupply_heli")
+				if dk1_v is Node and is_instance_valid(dk1_v):
+					dk1_heli_n = dk1_v as Node
+			if dk1_heli_n != null and is_instance_valid(dk1_heli_n) and dk1_heli_n.has_method("reset_for_new_game"):
+				dk1_heli_n.call("reset_for_new_game")
 
 	# Exit interior cleanly before restoring exterior positions without overwriting the save file!
 	var kmz := _resolve_kamaz_node()
@@ -1192,21 +1248,24 @@ func load_game() -> bool:
 			rhib_data = (vv as Dictionary)["csb_rhib"] as Dictionary
 		_csb_rhib_cano.call("restore_save_state", rhib_data)
 
-	if is_instance_valid(_csb8005) and _csb8005.has_method("restore_save_state"):
-		var csb5_data: Dictionary = {}
-		if vv is Dictionary and (vv as Dictionary).get("csb8005") is Dictionary:
-			csb5_data = (vv as Dictionary)["csb8005"] as Dictionary
-		elif d.get("csb8005") is Dictionary:
-			csb5_data = d["csb8005"] as Dictionary
-		if csb5_data.is_empty():
-			# 100% backward compatible with legacy saves lacking "csb8005": berth cleanly at Finger Pier 3 West!
-			csb5_data = {
-				"moored": true,
-				"autopilot": false,
-				"ap_mode": "",
-				"ap_label": "Neo Cầu Cảng 3 Tây",
-			}
-		_csb8005.call("restore_save_state", csb5_data)
+	if is_instance_valid(_csb8005):
+		if _csb8005.has_method("reset_hull_cutout_for_session"):
+			_csb8005.call("reset_hull_cutout_for_session")
+		if _csb8005.has_method("restore_save_state"):
+			var csb5_data: Dictionary = {}
+			if vv is Dictionary and (vv as Dictionary).get("csb8005") is Dictionary:
+				csb5_data = (vv as Dictionary)["csb8005"] as Dictionary
+			elif d.get("csb8005") is Dictionary:
+				csb5_data = d["csb8005"] as Dictionary
+			if csb5_data.is_empty():
+				# 100% backward compatible with legacy saves lacking "csb8005": berth cleanly at Finger Pier 3 West!
+				csb5_data = {
+					"moored": true,
+					"autopilot": false,
+					"ap_mode": "",
+					"ap_label": "Neo Cầu Cảng 3 Tây",
+				}
+			_csb8005.call("restore_save_state", csb5_data)
 
 	if is_instance_valid(_csb8005_rhib) and _csb8005_rhib.has_method("restore_save_state"):
 		var rhib5_data: Dictionary = {}
@@ -1320,7 +1379,14 @@ func load_game() -> bool:
 	if IslandLifeEvents != null:
 		IslandLifeEvents.import_save_dict(le_v as Dictionary if le_v is Dictionary else {})
 
-	# 7. OilGasManager & PSVSupplyVessel (V8.4.0 Schema v8 — 100% backwards-compatible with v1-v7 saves!)
+	# 7. OilGasManager & Offshore Oil Fleet (V8.4.0 + V14.0.0 Schema v14 - 100% backwards-compatible with v1-v13 saves!)
+	var export_tanker_load := _resolve_oil_export_tanker_node()
+	if is_instance_valid(export_tanker_load) and export_tanker_load.has_method("reset_for_new_game"):
+		export_tanker_load.call("reset_for_new_game")
+	var ahts_load := _resolve_oil_ahts_node()
+	if is_instance_valid(ahts_load) and ahts_load.has_method("reset_for_new_game"):
+		ahts_load.call("reset_for_new_game")
+
 	var og_v: Variant = d.get("oil_gas")
 	if OilGasManager != null:
 		if og_v is Dictionary and not (og_v as Dictionary).is_empty():

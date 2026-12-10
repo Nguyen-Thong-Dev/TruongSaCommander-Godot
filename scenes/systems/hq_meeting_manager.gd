@@ -185,6 +185,7 @@ var _debate_third_requested: bool = false
 var _debate_chosen_idx: int = -1
 var _debate_commit_result: Dictionary = {}
 var _debate_live_metrics: Dictionary = {}
+var _pending_phase5_dismiss_emit: bool = false
 
 # --- Mainland Delegation State ---
 var _delegation_active: bool = false
@@ -221,6 +222,7 @@ func _exit_tree() -> void:
 	_debate_chosen_idx = -1
 	_debate_commit_result.clear()
 	_debate_live_metrics.clear()
+	_pending_phase5_dismiss_emit = false
 
 
 func _connect_signals() -> void:
@@ -439,8 +441,10 @@ func _evaluate_schedules(allow_announce: bool) -> void:
 				else:
 					_announce("[SỞ CHỈ HUY] Tham mưu trưởng đã chủ trì kết luận thay %s để các đơn vị về vị trí trực chiến đúng giờ." % closed_title)
 
+	var holding_phase5: bool = (_debate_active and _debate_phase == 5)
+
 	# 2. Check Storm Stage >= 2 automatic emergency Joint Ops meeting
-	if not _active and not _storm_meeting_triggered_today:
+	if not _active and not holding_phase5 and not _storm_meeting_triggered_today:
 		if IslandLifeEvents != null and is_instance_valid(IslandLifeEvents):
 			var st: int = int(IslandLifeEvents.get("storm_stage"))
 			if st >= 2 and st <= 3:
@@ -448,7 +452,7 @@ func _evaluate_schedules(allow_announce: bool) -> void:
 					meeting_changed = false # already emitted inside _try_trigger_storm_joint_ops
 
 	# 3. Check calendar-scheduled meetings when not currently in an active meeting
-	if not _active:
+	if not _active and not holding_phase5:
 		var cal: Dictionary = _get_calendar_for_day(cur_day)
 		var weekday_idx: int = int(cal.get("weekday_idx", 1))
 		var dom: int = int(cal.get("day", 4))
@@ -539,7 +543,7 @@ func _evaluate_schedules(allow_announce: bool) -> void:
 
 
 func _try_trigger_storm_joint_ops(allow_announce: bool) -> bool:
-	if _active or _storm_meeting_triggered_today:
+	if _active or (_debate_active and _debate_phase == 5) or _storm_meeting_triggered_today:
 		return false
 	var cur_day: int = _get_cur_day()
 	var cur_hour: float = _get_cur_hour()
@@ -636,12 +640,14 @@ func get_active_meeting_type() -> String:
 
 
 func get_meeting_seat_slot(npc_id: String) -> String:
-	if not _active and not _reminding:
+	var holding_phase5: bool = (_debate_active and _debate_phase == 5)
+	if not _active and not _reminding and not holding_phase5:
 		return ""
 	var clean_id: String = npc_id.strip_edges()
-	if clean_id.is_empty() or not MEETING_DEFS.has(_active_type):
+	var seat_type: String = _active_type if (_active or _reminding) else _debate_meeting_type
+	if clean_id.is_empty() or not MEETING_DEFS.has(seat_type):
 		return ""
-	var mdef: Dictionary = MEETING_DEFS[_active_type] as Dictionary
+	var mdef: Dictionary = MEETING_DEFS[seat_type] as Dictionary
 	var att_v: Variant = mdef.get("attendees", [])
 	if att_v is Array:
 		var att_arr: Array = att_v as Array
@@ -684,6 +690,16 @@ func summon_manual_meeting(meeting_type: String = "joint_ops_briefing") -> Dicti
 	var cur_day: int = _get_cur_day()
 	var cur_hour: float = _get_cur_hour()
 	var mdef: Dictionary = MEETING_DEFS[norm_type] as Dictionary
+	_pending_phase5_dismiss_emit = false
+	if _debate_active and _debate_phase == 5:
+		_debate_active = false
+		_debate_phase = 0
+		_debate_meeting_type = ""
+		_debate_topic.clear()
+		_debate_third_requested = false
+		_debate_chosen_idx = -1
+		_debate_commit_result.clear()
+		_debate_live_metrics.clear()
 	_active = true
 	_reminding = false
 	_active_type = norm_type
@@ -1093,6 +1109,15 @@ func conclude_meeting(directive_idx: int) -> Dictionary:
 	_active_end_abs_hour = 0.0
 	_is_manual = false
 	_is_storm_emergency = false
+	_debate_active = false
+	_debate_phase = 0
+	_debate_meeting_type = ""
+	_debate_topic.clear()
+	_debate_third_requested = false
+	_debate_chosen_idx = -1
+	_debate_commit_result.clear()
+	_debate_live_metrics.clear()
+	_pending_phase5_dismiss_emit = false
 
 	var cmd_lbl: String = GameState.get_commander_titled_name() if (GameState != null and GameState.has_method("get_commander_titled_name")) else "Thủ Trưởng"
 	var toast_msg: String = (
@@ -1462,6 +1487,7 @@ func start_live_debate_session(preferred_type: String = "") -> Dictionary:
 	var cur_hour: float = _get_cur_hour()
 
 	# If idle or still in reminder window, convene/activate cleanly from the Commander Chair
+	_pending_phase5_dismiss_emit = false
 	if not _active:
 		_active = true
 		_reminding = false
@@ -1792,6 +1818,7 @@ func commit_debate_decision(choice_idx: int) -> Dictionary:
 	]
 	_debate_chosen_idx = clamped_idx
 	_debate_phase = 5
+	_pending_phase5_dismiss_emit = true
 	_debate_commit_result = {
 		"ok": true,
 		"type": mtype,
@@ -1803,7 +1830,6 @@ func commit_debate_decision(choice_idx: int) -> Dictionary:
 		"toast": toast_msg,
 	}
 	_announce(toast_msg)
-	meeting_state_changed.emit(get_meeting_state())
 
 	var state_out: Dictionary = get_live_debate_state()
 	state_out["ok"] = true
@@ -1816,6 +1842,8 @@ func commit_debate_decision(choice_idx: int) -> Dictionary:
 
 
 func cancel_live_debate_session() -> void:
+	var should_emit_dismiss: bool = _pending_phase5_dismiss_emit
+	_pending_phase5_dismiss_emit = false
 	_debate_active = false
 	_debate_phase = 0
 	_debate_meeting_type = ""
@@ -1824,6 +1852,8 @@ func cancel_live_debate_session() -> void:
 	_debate_chosen_idx = -1
 	_debate_commit_result.clear()
 	_debate_live_metrics.clear()
+	if should_emit_dismiss:
+		meeting_state_changed.emit(get_meeting_state())
 
 
 # ==============================================================================
@@ -2071,6 +2101,7 @@ func import_save_dict(data: Dictionary) -> void:
 	_storm_meeting_triggered_today = false
 	_active_buffs.clear()
 	_recent_issue_ids = PackedStringArray()
+	_pending_phase5_dismiss_emit = false
 	cancel_live_debate_session()
 	_delegation_active = false
 	_delegation_manual_active = false

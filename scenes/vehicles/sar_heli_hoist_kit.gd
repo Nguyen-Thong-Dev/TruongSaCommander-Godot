@@ -578,7 +578,7 @@ func _update_cable_and_swimmer(tip_world: Vector3, sea_y: float, dt: float, targ
 			if not _swimmer_rig.is_empty():
 				HumanoidRigHelper.apply_pose(_swimmer_rig, "sar_hoist_rappel", _anim_t, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.46, dt, far_lod)
 			if _victim_in_basket and not _victim_rig.is_empty():
-				HumanoidRigHelper.apply_pose(_victim_rig, "sit_chair", _anim_t + 0.6, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.22, dt, far_lod)
+				HumanoidRigHelper.apply_pose(_victim_rig, "bed_rest", _anim_t + 0.6, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.46, dt, far_lod)
 
 
 func _tick_searchlight(_dt: float) -> void:
@@ -803,9 +803,9 @@ func _build_kit_nodes() -> void:
 
 	_victim_holder = Node3D.new()
 	_victim_holder.name = "HoistVictim25Bone"
-	_victim_holder.position = Vector3(0.0, BASKET_FLOOR_LOCAL_Y + 0.05, 0.20)
-	_victim_holder.rotation.y = 0.0
-	_victim_holder.scale = Vector3(0.86, 0.86, 0.86)
+	_victim_holder.position = Vector3(0.0, BASKET_FLOOR_LOCAL_Y + 0.06, 0.05)
+	_victim_holder.rotation.y = PI
+	_victim_holder.scale = Vector3(0.84, 0.84, 0.84)
 	_victim_holder.visible = false
 	_victim_holder.set_meta("no_batch", true)
 	_hook_crew_pivot.add_child(_victim_holder)
@@ -908,7 +908,7 @@ func _rebuild_victim_rig() -> void:
 	for c in _victim_holder.get_children():
 		c.queue_free()
 	_victim_rig.clear()
-	_victim_rig = VehicleCrewVisualMount.build_standalone_avatar(_victim_holder, _victim_appearance_seed, "sit_chair", "solas_lifejacket")
+	_victim_rig = VehicleCrewVisualMount.build_standalone_avatar(_victim_holder, _victim_appearance_seed, "bed_rest", "solas_lifejacket")
 	_victim_built_seed = _victim_appearance_seed
 
 
@@ -1119,7 +1119,7 @@ static func _append_swimmer_and_basket(st: SurfaceTool) -> void:
 	# 4 Stainless Bridle Cables suspending Inox-Orange Rescue Basket at Y = -1.28m
 	var basket_y := BASKET_FLOOR_LOCAL_Y
 	var b_hw := 0.44
-	var b_hl := 0.68
+	var b_hl := 0.88
 	var hook_pt := Vector3(0.0, -0.24, 0.0)
 	for cx: float in [-b_hw, b_hw]:
 		for cz: float in [-b_hl, b_hl]:

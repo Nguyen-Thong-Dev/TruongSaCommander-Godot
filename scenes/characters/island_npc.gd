@@ -1589,6 +1589,13 @@ func exit_boarded_disembark(spawn_pos: Vector3, yaw: float = 0.0) -> void:
 	_boarded_vehicle_ref = null
 	collision_layer = 8
 	visible = true
+	if _staged_indoors:
+		_staged_indoors = false
+		_reset_indoor_walk_state()
+		if InteriorManager != null and InteriorManager.has_method("unregister_live_layer_npc"):
+			InteriorManager.call("unregister_live_layer_npc", self)
+		else:
+			_set_visual_layer_recursive(self, 1)
 	if was_boarded or global_position.y < 2.0 or global_position.distance_squared_to(spawn_pos) > 400.0:
 		var safe_pos := _snap_to_navmesh(spawn_pos)
 		global_position = safe_pos

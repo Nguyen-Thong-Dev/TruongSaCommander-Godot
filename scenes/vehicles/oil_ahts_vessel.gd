@@ -142,24 +142,31 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	if not is_visible_in_tree():
+	if _game_state != null and (
+		bool(_game_state.get("title_screen_open"))
+		or bool(_game_state.get("cinematic_playing"))
+		or bool(_game_state.get("time_paused"))
+	):
 		return
-	if _game_state != null and (bool(_game_state.get("title_screen_open")) or bool(_game_state.get("cinematic_playing"))):
-		return
-
-	var vp := get_viewport()
-	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
-	var dist_sq := INF
-	if cam != null and is_instance_valid(cam):
-		var cam_xz := Vector2(cam.global_position.x, cam.global_position.z)
-		dist_sq = cam_xz.distance_squared_to(_pos_xz)
 
 	var emergency := _is_emergency_active()
+	var hidden_in_tree := not is_visible_in_tree()
+	var dist_sq := INF
+	if not hidden_in_tree:
+		var vp := get_viewport()
+		var cam: Camera3D = vp.get_camera_3d() if vp != null else null
+		if cam != null and is_instance_valid(cam):
+			var cam_xz := Vector2(cam.global_position.x, cam.global_position.z)
+			dist_sq = cam_xz.distance_squared_to(_pos_xz)
 
-	# Strict 0-CPU sleep beyond 2400m (e.g. on Truong Sa Lon) when not in emergency!
-	if dist_sq > SLEEP_DIST_SQ and not emergency:
+	# Strict 0-CPU sleep beyond 2400m (e.g. on Truong Sa Lon) when visible-far & not in emergency!
+	# When hidden indoors (e.g. ESD triggered from SCADA room oil_gas_hq) or far during emergency,
+	# continue stepping patrol / FiFi approach FSM at 2 Hz (_far_accum) while skipping wave/wake visuals!
+	if not hidden_in_tree and dist_sq > SLEEP_DIST_SQ and not emergency:
 		if _wake != null and _wake.visible:
 			_wake.clear_trail()
+		if _fifi_jets_pivot != null and _fifi_jets_pivot.visible:
+			_fifi_jets_pivot.visible = false
 		if _fifi_jets_mi != null and _fifi_jets_mi.visible:
 			_fifi_jets_mi.visible = false
 		if _footprint_registered and _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
@@ -170,10 +177,12 @@ func _process(delta: float) -> void:
 			_state = STATE_PATROL
 		return
 
-	# Throttle cleanly past 2200m (0 DC on Truong Sa Lon) during far emergency catch-up
-	if dist_sq > BUOY_ACTIVE_DIST_SQ:
+	# Throttle cleanly at 2 Hz when hidden indoors or past 2200m (0 DC on Truong Sa Lon)
+	if hidden_in_tree or dist_sq > BUOY_ACTIVE_DIST_SQ:
 		if _wake != null and _wake.visible:
 			_wake.clear_trail()
+		if _fifi_jets_pivot != null and _fifi_jets_pivot.visible:
+			_fifi_jets_pivot.visible = false
 		if _fifi_jets_mi != null and _fifi_jets_mi.visible:
 			_fifi_jets_mi.visible = false
 		if _footprint_registered and _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
@@ -217,6 +226,40 @@ func get_draw_call_estimate() -> Dictionary:
 		"macro_dc": 1,   # AHTS_MacroHull (vis_end = 2200m)
 		"detail_dc": 5,  # Details + LiveryAtlas + NavLights + FiFiWaterJets(emergency) / Wake(patrol) <= 6 DC max
 	}
+
+
+func reset_for_new_game() -> void:
+	_state = STATE_PATROL
+	_orbit_angle = 0.85
+	_pos_xz = _sample_orbit_point(_orbit_angle)
+	var next_p := _sample_orbit_point(_orbit_angle + 0.05)
+	var tang := next_p - _pos_xz
+	_yaw = atan2(-tang.x, -tang.y)
+	_prev_yaw = _yaw
+	_yaw_rate_smooth = 0.0
+	_speed_mps = PATROL_SPEED_MPS
+	_standoff_target_xz = STANDOFF_SW_XZ
+	_approach_gate_xz = GATE_SW_XZ
+	_emg_stage = 0
+	_emg_orbit_dir = 1.0
+	_emg_use_north = false
+	_emg_stage_timer = 0.0
+	_far_accum = 0.0
+	_heave_y = 0.0
+	_pitch_rad = 0.0
+	_roll_rad = 0.0
+	if _fifi_jets_pivot != null and is_instance_valid(_fifi_jets_pivot):
+		_fifi_jets_pivot.visible = false
+		_fifi_jets_pivot.rotation = Vector3.ZERO
+		_fifi_jets_pivot.scale = Vector3.ONE
+	if _fifi_jets_mi != null and is_instance_valid(_fifi_jets_mi):
+		_fifi_jets_mi.visible = false
+	if _wake != null and is_instance_valid(_wake):
+		_wake.clear_trail()
+	if _footprint_registered and _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("unregister_ship_footprint"):
+		_ocean_physics.unregister_ship_footprint(FOOTPRINT_ID)
+	_footprint_registered = false
+	_apply_transform(0.016, true)
 
 
 # ==============================================================================
@@ -434,10 +477,14 @@ func _update_fifi_jets() -> void:
 		return
 	var active := (_state == STATE_EMERGENCY_FIFI)
 	if not active:
+		if _fifi_jets_pivot.visible:
+			_fifi_jets_pivot.visible = false
 		if _fifi_jets_mi.visible:
 			_fifi_jets_mi.visible = false
 		return
 
+	if not _fifi_jets_pivot.visible:
+		_fifi_jets_pivot.visible = true
 	if not _fifi_jets_mi.visible:
 		_fifi_jets_mi.visible = true
 
@@ -621,14 +668,14 @@ func _build_ahts_model() -> void:
 		_st_beam(st_macro, Vector3(sx * 5.65, 11.85, -14.6), Vector3(sx * 7.90, 13.30, -14.6), 0.20, 0.20, c_shade)
 		_st_box(st_macro, Vector3(sx * 7.60, 14.25, -14.6), Vector3(0.60, 0.85, 0.60), c_steel_dk)
 
-	# 2 Tall Twin Funnels Aft of Bridge (X = +/-4.90, Z = -6.8, rising to Y = 17.8m!) mounting FiFi-1 Platforms
+	# 2 Tall Twin Funnels Aft of Bridge (X = +/-4.90, Z = -6.8, rising to Y = 17.8m!) mounting Roof FiFi-1 Platforms
 	for fx: float in [-4.90, 4.90]:
 		_st_box(st_macro, Vector3(fx,  9.80, -6.8), Vector3(2.10, 4.80, 3.10), c_hull_navy)
 		_st_box(st_macro, Vector3(fx, 14.20, -6.8), Vector3(2.00, 4.20, 2.90), c_hull_org)
 		_st_box(st_macro, Vector3(fx, 16.75, -6.8), Vector3(2.05, 0.95, 2.95), c_steel_dk)
-		_st_cyl(st_macro, Vector3(fx, 17.65, -6.8), 0.42, 0.44, 1.10, c_steel_dk, 8)
-		# Elevated FiFi-1 Fire Monitor Gallery Platform on forward face of each tall funnel (Y = 14.4m)
-		_st_box(st_macro, Vector3(fx, 14.25, -8.55), Vector3(2.25, 0.22, 1.70), c_shade)
+		_st_cyl(st_macro, Vector3(fx, 17.65, -5.85), 0.40, 0.42, 1.10, c_steel_dk, 8)
+		# High FiFi-1 Fire Monitor Platform atop forward half of funnel roof (Y = 17.35m > bridge roof 16.69m, Z = -7.20m)
+		_st_box(st_macro, Vector3(fx, 17.35, -7.20), Vector3(2.25, 0.26, 1.70), c_shade)
 
 	# --------------------------------------------------------------------------
 	# 3. DETAILS: DUAL-ASPECT GLASS, TOWING WINCH, CRASH RAILS, FiFi-1 MONITORS, MAST & FRC
@@ -647,12 +694,13 @@ func _build_ahts_model() -> void:
 		_add_framed_window_row(st_detail, Vector3(-sx_w, wy, -14.1), 9.4, 0.74, 5, Vector3(-1, 0, 0), c_win_frame, c_glass)
 		_add_framed_window_row(st_detail, Vector3( sx_w, wy, -14.1), 9.4, 0.74, 5, Vector3( 1, 0, 0), c_win_frame, c_glass)
 
-	# Twin FiFi-1 Fire Monitors mounted atop Funnel Platforms (X = +/-4.90, Y = 14.36..15.5, Z = -8.6)!
+	# Twin FiFi-1 Fire Monitors mounted atop High Funnel Roof Platforms (X = +/-4.90, Z = -7.20, clearing bridge roof 16.69m!)
+	# Rotated -PI * 0.42 around X so barrel rises UP & FORWARD (-Z) with r_bot > r_top seamlessly from swivel ball to yellow nozzle!
 	for fx: float in [-4.90, 4.90]:
-		_st_cyl(st_detail, Vector3(fx, 14.78, -8.65), 0.30, 0.24, 0.90, c_fifi_red, 10)
-		_st_sphere(st_detail, Vector3(fx, 15.22, -8.65), Vector3(0.28, 0.28, 0.28), c_white, 8, 6)
-		_st_cyl(st_detail, Vector3(fx, 15.42, -9.35), 0.14, 0.19, 1.55, c_fifi_red, 8, Vector3(PI * 0.42, 0.0, 0.0))
-		_st_cyl(st_detail, Vector3(fx, 15.62, -10.10), 0.11, 0.14, 0.32, c_pv_yel, 8, Vector3(PI * 0.42, 0.0, 0.0))
+		_st_cyl(st_detail, Vector3(fx, 17.78, -7.20), 0.28, 0.22, 0.64, c_fifi_red, 10)
+		_st_sphere(st_detail, Vector3(fx, 18.12, -7.20), Vector3(0.25, 0.25, 0.25), c_white, 8, 6)
+		_st_cyl(st_detail, Vector3(fx, 18.263, -7.757), 0.19, 0.14, 1.15, c_fifi_red, 8, Vector3(-PI * 0.42, 0.0, 0.0))
+		_st_cyl(st_detail, Vector3(fx, 18.441, -8.449), 0.14, 0.11, 0.28, c_pv_yel, 8, Vector3(-PI * 0.42, 0.0, 0.0))
 
 	# Heavy Timber Aft Working Deck + Heavy Double-Drum Anchor-Handling / Towing Winch + Shark Jaws + Crash Rails!
 	_st_box(st_detail, Vector3(0.0, 3.74, 13.5), Vector3(13.6, 0.10, 39.2), c_wood_deck)
@@ -690,13 +738,21 @@ func _build_ahts_model() -> void:
 	_st_cyl(st_detail, Vector3(3.1, 17.2, -13.6), 0.24, 0.28, 1.1, c_shade, 8)
 	_st_sphere(st_detail, Vector3(3.1, 18.2, -13.6), Vector3(0.72, 0.74, 0.72), c_white, 10, 7)
 	_add_railing_run(st_detail, [Vector3(-6.2, 16.70, -18.5), Vector3(6.2, 16.70, -18.5), Vector3(6.2, 16.70, -9.2), Vector3(-6.2, 16.70, -9.2), Vector3(-6.2, 16.70, -18.5)], 1.00, c_white, 3.2)
-	# Heavy Black Rubber Marine D-Fenders wrapping Hull Sides (spaced cleanly outside "PETROVIETNAM" band Y[1.25..2.35]!)
+	# Heavy Black Rubber Marine D-Fenders hugging parallel midbody hull flanks (clears "PETROVIETNAM" band Y[1.25..2.35] & curved bow/stern!)
 	for side_f: float in [-7.58, 7.58]:
-		_st_box(st_detail, Vector3(side_f, 2.95, 6.5), Vector3(0.30, 0.34, 48.0), c_rubber)
-		_st_box(st_detail, Vector3(side_f, 0.88, 6.5), Vector3(0.28, 0.30, 46.0), c_rubber)
-	# Port Fast Rescue Craft on Davit (X = -6.1, Z = -9.6)
-	_st_box(st_detail, Vector3(-6.15, 10.95, -9.6), Vector3(1.65, 0.78, 4.70), c_hull_org)
-	_st_box(st_detail, Vector3(-6.15, 11.22, -9.6), Vector3(1.86, 0.28, 4.86), c_rubber)
+		_st_box(st_detail, Vector3(side_f, 2.95, 5.0), Vector3(0.30, 0.34, 38.0), c_rubber)
+		_st_box(st_detail, Vector3(side_f, 0.88, 5.0), Vector3(0.28, 0.30, 36.0), c_rubber)
+	# Port Fast Rescue Craft on Twin Steel Gravity Davits aft of Port Funnel (X = -6.55, Y = 7.45, Z = -2.20, 0 extra DC!)
+	for dz: float in [-1.65, 1.65]:
+		_st_box(st_detail, Vector3(-5.35, 3.94, -2.20 + dz), Vector3(0.55, 0.40, 0.55), c_steel_dk)
+		_st_box(st_detail, Vector3(-5.35, 6.35, -2.20 + dz), Vector3(0.24, 5.22, 0.26), c_white)
+		_st_beam(st_detail, Vector3(-5.35, 8.75, -2.20 + dz), Vector3(-6.75, 9.15, -2.20 + dz), 0.20, 0.24, c_white)
+		_st_beam(st_detail, Vector3(-5.35, 7.95, -2.20 + dz), Vector3(-6.20, 8.95, -2.20 + dz), 0.14, 0.14, c_shade)
+		_st_cyl(st_detail, Vector3(-6.55, 8.42, -2.20 + dz), 0.04, 0.04, 1.35, c_steel_dk, 5)
+	_st_beam(st_detail, Vector3(-5.35, 8.40, -3.85), Vector3(-5.35, 8.40, -0.55), 0.16, 0.18, c_white)
+	_st_box(st_detail, Vector3(-6.55, 7.45, -2.20), Vector3(1.65, 0.78, 4.70), c_hull_org)
+	_st_box(st_detail, Vector3(-6.55, 7.72, -2.20), Vector3(1.86, 0.28, 4.86), c_rubber)
+	_st_box(st_detail, Vector3(-6.55, 7.98, -2.65), Vector3(0.82, 0.48, 0.95), c_white)
 
 	# Emissive Nav Lights, Towing Masthead Lights & Deck Work Floodlights (0 dynamic lights!)
 	_st_sphere(st_nav, Vector3(-8.18, 14.85, -14.6), Vector3(0.24, 0.24, 0.24), c_nav_red, 8, 5)
@@ -875,7 +931,9 @@ func _build_livery_atlas_mesh() -> void:
 func _build_fifi_water_jets() -> void:
 	_fifi_jets_pivot = Node3D.new()
 	_fifi_jets_pivot.name = "AHTSFiFiJetsPivot"
-	_fifi_jets_pivot.position = Vector3(0.0, 15.62, -10.10)
+	# Exact tip of twin elevated yellow FiFi-1 nozzles (X = +/-4.90, Y = 18.48m, Z = -8.58m -> clears bridge roof 16.69m cleanly!)
+	_fifi_jets_pivot.position = Vector3(0.0, 18.48, -8.58)
+	_fifi_jets_pivot.visible = false
 	_hull_pivot.add_child(_fifi_jets_pivot)
 
 	var st := SurfaceTool.new()

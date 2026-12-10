@@ -1114,6 +1114,8 @@ func _on_hq_meeting_state_changed(_state: Dictionary) -> void:
 		_render_hq_debate_bar()
 	elif _active_modal_id == "hq_meeting_console" and _modal_panel != null and _modal_panel.visible and _meeting_step != 3:
 		_render_hq_meeting_console()
+	if _hq_chair_idle_convene and _btn_sit_convene != null:
+		_refresh_sit_convene_button_label()
 
 
 func _on_hq_delegation_state_changed(_state: Dictionary) -> void:
@@ -1766,7 +1768,7 @@ func _build_sit_chill_overlay() -> void:
 	_btn_sit_convene.name = "BtnSitChillConveneMeeting"
 	_btn_sit_convene.visible = false
 	_btn_sit_convene.clip_text = true
-	_btn_sit_convene.pressed.connect(open_hq_debate_picker)
+	_btn_sit_convene.pressed.connect(_on_sit_convene_pressed)
 	row.add_child(_btn_sit_convene)
 
 	_btn_sit_photo = _make_btn("", Vector2(52, 48), _style_btn, Color(0.94, 0.98, 1.0), "photo", Color.WHITE)
@@ -2687,6 +2689,14 @@ func close_hq_debate_bar(emit_close: bool = true) -> void:
 	_update_joystick_visibility()
 	if was_open and emit_close:
 		modal_closed.emit("hq_meeting_console")
+	if was_open:
+		var mgr_close: Node = _get_meeting_manager()
+		if mgr_close != null and is_instance_valid(mgr_close) and mgr_close.has_method("cancel_live_debate_session"):
+			var pend_v: Variant = mgr_close.get("_pending_phase5_dismiss_emit")
+			if pend_v != null and bool(pend_v):
+				mgr_close.call("cancel_live_debate_session")
+	if _hq_chair_idle_convene and _btn_sit_convene != null:
+		_refresh_sit_convene_button_label()
 
 
 func _emit_debate_focus(state: Dictionary) -> void:
@@ -3738,10 +3748,47 @@ func set_sit_chill_status(status_text: String) -> void:
 	_refresh_sit_chill_label()
 
 
+func _is_hq_meeting_currently_active() -> bool:
+	var mgr: Node = _get_meeting_manager()
+	if mgr == null or not is_instance_valid(mgr):
+		return false
+	if mgr.has_method("is_meeting_active") and bool(mgr.call("is_meeting_active")):
+		return true
+	var act_v: Variant = mgr.get("_active")
+	if act_v != null and bool(act_v):
+		return true
+	var rem_v: Variant = mgr.get("_reminding")
+	return rem_v != null and bool(rem_v)
+
+
+func _refresh_sit_convene_button_label() -> void:
+	if _btn_sit_convene == null:
+		return
+	var safe_w: float = maxf(320.0, _last_safe_w)
+	var safe_h: float = maxf(240.0, _last_safe_h)
+	var narrow_sit: bool = safe_w < 780.0
+	if _is_hq_meeting_currently_active():
+		_btn_sit_convene.text = "Chủ trì Họp"
+		_btn_sit_convene.custom_minimum_size = Vector2(118.0 if narrow_sit else 150.0, 44.0 if safe_h < 420.0 else 48.0)
+	else:
+		_btn_sit_convene.text = "Triệu tập Họp" if narrow_sit else "Triệu tập Họp ngay"
+		_btn_sit_convene.custom_minimum_size = Vector2(126.0 if narrow_sit else 164.0, 44.0 if safe_h < 420.0 else 48.0)
+	_btn_sit_convene.add_theme_font_size_override("font_size", 11 if narrow_sit else 13)
+
+
+func _on_sit_convene_pressed() -> void:
+	if _is_hq_meeting_currently_active():
+		open_hq_debate_bar()
+	else:
+		open_hq_debate_picker()
+
+
 func set_hq_chairman_idle_convene(active: bool) -> void:
 	_hq_chair_idle_convene = active
 	if _btn_sit_convene != null:
 		_btn_sit_convene.visible = active
+		if active:
+			_refresh_sit_convene_button_label()
 	if _safe_root != null and is_inside_tree():
 		_apply_safe_area()
 
@@ -3907,7 +3954,7 @@ func _sync_subtitle_bar_layout() -> void:
 	var free_r := safe_w - 12.0
 	var want_w := minf(540.0, safe_w * 0.62)
 
-	var bottom_panel_active := is_npc_dialogue_open() or is_pet_dog_menu_open()
+	var bottom_panel_active := is_npc_dialogue_open() or is_pet_dog_menu_open() or is_hq_debate_bar_open()
 	var bottom_overlay_active := (not bottom_panel_active) and (_tablet_open or (GameState != null and (GameState.tablet_open or GameState.modal_open)))
 	var has_gps_pill := (GameState != null and GameState.gps_active)
 	if bottom_overlay_active:
@@ -5611,9 +5658,7 @@ func _apply_safe_area() -> void:
 		_sit_chill_panel.offset_right = sit_hw
 		var narrow_sit := safe_w < 780.0
 		if _btn_sit_convene != null:
-			_btn_sit_convene.text = "Triệu tập Họp" if narrow_sit else "Triệu tập Họp ngay"
-			_btn_sit_convene.custom_minimum_size = Vector2(126.0 if narrow_sit else 164.0, 44.0 if safe_h < 420.0 else 48.0)
-			_btn_sit_convene.add_theme_font_size_override("font_size", 11 if narrow_sit else 13)
+			_refresh_sit_convene_button_label()
 		if _btn_sit_stand != null:
 			_btn_sit_stand.text = "Đứng Dậy" if (narrow_sit and _hq_chair_idle_convene) else "Đứng Dậy (E / Space)"
 			_btn_sit_stand.custom_minimum_size = Vector2(106.0 if (narrow_sit and _hq_chair_idle_convene) else 184.0, 44.0 if safe_h < 420.0 else 48.0)

@@ -254,8 +254,12 @@ var _stretcher_rear_rig: Dictionary = {}
 var _stretcher_victim_rig: Dictionary = {}
 var _stretcher_front_from_npc: bool = false
 var _stretcher_rear_from_npc: bool = false
+var _stretcher_front_synced_rank: String = ""
+var _stretcher_front_synced_qncn: bool = false
+var _stretcher_rear_synced_rank: String = ""
+var _stretcher_rear_synced_qncn: bool = false
 var _stretcher_npc_retry_accum: float = 0.0
-var _victim_appearance_seed: int = 11501
+var _victim_appearance_seed: int = 14001
 var _stretcher_victim_built_seed: int = -1
 var _nav_obstacle: NavigationObstacle3D = null
 var _siren_audio: AudioStreamPlayer3D = null
@@ -342,6 +346,10 @@ func _exit_tree() -> void:
 	_stretcher_victim_holder = null
 	_stretcher_front_from_npc = false
 	_stretcher_rear_from_npc = false
+	_stretcher_front_synced_rank = ""
+	_stretcher_front_synced_qncn = false
+	_stretcher_rear_synced_rank = ""
+	_stretcher_rear_synced_qncn = false
 	_stretcher_victim_built_seed = -1
 	_driver_crew_mount = null
 	_driver_vis_mode_cached = -2
@@ -424,8 +432,8 @@ func bind_living_ai(living_ai: Node) -> void:
 
 
 func set_victim_appearance_seed(seed_val: int) -> void:
-	var clean_seed: int = absi(seed_val) if seed_val != 0 else 11501
-	if clean_seed == _victim_appearance_seed and not _stretcher_victim_rig.is_empty():
+	var clean_seed: int = absi(seed_val) if seed_val != 0 else 14001
+	if clean_seed == _victim_appearance_seed and _stretcher_victim_built_seed == clean_seed and not _stretcher_victim_rig.is_empty():
 		return
 	_victim_appearance_seed = clean_seed
 	if _stretcher_victim_holder != null and is_instance_valid(_stretcher_victim_holder):
@@ -439,6 +447,12 @@ func reset_for_new_game() -> void:
 	_pickup_label = ""
 	_victim_info.clear()
 	_patient_onboard = false
+	_victim_appearance_seed = 14001
+	_stretcher_victim_built_seed = -1
+	_stretcher_front_synced_rank = ""
+	_stretcher_front_synced_qncn = false
+	_stretcher_rear_synced_rank = ""
+	_stretcher_rear_synced_qncn = false
 	_sub_legs.clear()
 	_sub_leg_idx = 0
 	_route_pts = PackedVector3Array()
@@ -1927,10 +1941,19 @@ func _lookup_living_npc(npc_id: String) -> Object:
 	return null
 
 
+func _sync_stretcher_crew_rank(rig: Dictionary, holder: Node3D, npc: Object) -> void:
+	if rig.is_empty() or holder == null or not is_instance_valid(holder) or npc == null or not is_instance_valid(npc):
+		return
+	var spec: Dictionary = VehicleCrewVisualMount._extract_npc_appearance_copy(npc)
+	spec["gear"] = "medical_coat"
+	HumanoidRigHelper.apply_appearance(rig, spec)
+	VehicleCrewVisualMount._enforce_subtree_metal_hygiene(holder, VehicleCrewVisualMount.VIS_RANGE_END_M)
+
+
 func _ensure_stretcher_crew_rigs() -> void:
 	if _stretcher_front_holder != null and is_instance_valid(_stretcher_front_holder):
+		var npc_nurse: Object = _lookup_living_npc("med_nurse_2")
 		if not _stretcher_front_from_npc:
-			var npc_nurse: Object = _lookup_living_npc("med_nurse_2")
 			if npc_nurse != null or _stretcher_front_rig.is_empty():
 				for c in _stretcher_front_holder.get_children():
 					c.queue_free()
@@ -1938,10 +1961,19 @@ func _ensure_stretcher_crew_rigs() -> void:
 				var src_f: Variant = npc_nurse if npc_nurse != null else 11502
 				_stretcher_front_rig = VehicleCrewVisualMount.build_standalone_avatar(_stretcher_front_holder, src_f, "carry_meal_tray", "medic_coat")
 				_stretcher_front_from_npc = (npc_nurse != null)
+				_stretcher_front_synced_rank = str(npc_nurse.get("rank_code")) if npc_nurse != null else ""
+				_stretcher_front_synced_qncn = bool(npc_nurse.get("is_qncn")) if npc_nurse != null else false
+		elif npc_nurse != null and not _stretcher_front_rig.is_empty():
+			var cur_rank_f: String = str(npc_nurse.get("rank_code"))
+			var cur_qncn_f: bool = bool(npc_nurse.get("is_qncn"))
+			if cur_rank_f != _stretcher_front_synced_rank or cur_qncn_f != _stretcher_front_synced_qncn:
+				_sync_stretcher_crew_rank(_stretcher_front_rig, _stretcher_front_holder, npc_nurse)
+				_stretcher_front_synced_rank = cur_rank_f
+				_stretcher_front_synced_qncn = cur_qncn_f
 
 	if _stretcher_rear_holder != null and is_instance_valid(_stretcher_rear_holder):
+		var npc_medic: Object = _lookup_living_npc("med_medic")
 		if not _stretcher_rear_from_npc:
-			var npc_medic: Object = _lookup_living_npc("med_medic")
 			if npc_medic != null or _stretcher_rear_rig.is_empty():
 				for c in _stretcher_rear_holder.get_children():
 					c.queue_free()
@@ -1949,6 +1981,15 @@ func _ensure_stretcher_crew_rigs() -> void:
 				var src_r: Variant = npc_medic if npc_medic != null else 11503
 				_stretcher_rear_rig = VehicleCrewVisualMount.build_standalone_avatar(_stretcher_rear_holder, src_r, "carry_meal_tray", "medic_coat")
 				_stretcher_rear_from_npc = (npc_medic != null)
+				_stretcher_rear_synced_rank = str(npc_medic.get("rank_code")) if npc_medic != null else ""
+				_stretcher_rear_synced_qncn = bool(npc_medic.get("is_qncn")) if npc_medic != null else false
+		elif npc_medic != null and not _stretcher_rear_rig.is_empty():
+			var cur_rank_r: String = str(npc_medic.get("rank_code"))
+			var cur_qncn_r: bool = bool(npc_medic.get("is_qncn"))
+			if cur_rank_r != _stretcher_rear_synced_rank or cur_qncn_r != _stretcher_rear_synced_qncn:
+				_sync_stretcher_crew_rank(_stretcher_rear_rig, _stretcher_rear_holder, npc_medic)
+				_stretcher_rear_synced_rank = cur_rank_r
+				_stretcher_rear_synced_qncn = cur_qncn_r
 
 
 func _rebuild_stretcher_victim_rig() -> void:
@@ -2064,7 +2105,7 @@ func _set_handoff_visible(show_stretcher: bool, show_crew: bool, with_patient: b
 	if _stretcher_pivot != null:
 		_stretcher_pivot.visible = show_stretcher
 	if show_stretcher and (show_crew or with_patient):
-		if show_crew and (_stretcher_front_rig.is_empty() or _stretcher_rear_rig.is_empty()):
+		if show_crew:
 			_ensure_stretcher_crew_rigs()
 		if with_patient and (_stretcher_victim_rig.is_empty() or _stretcher_victim_built_seed != _victim_appearance_seed):
 			_rebuild_stretcher_victim_rig()
@@ -2122,7 +2163,7 @@ func _update_stretcher_and_crew_pose(s_pos: Vector3, s_yaw: float, show_crew: bo
 	if show_crew:
 		if _stretcher_front_rig.is_empty() or _stretcher_rear_rig.is_empty():
 			_ensure_stretcher_crew_rigs()
-		elif (not _stretcher_front_from_npc or not _stretcher_rear_from_npc) and _living_ai != null:
+		elif _living_ai != null:
 			_stretcher_npc_retry_accum += dt
 			if _stretcher_npc_retry_accum >= 0.5:
 				_stretcher_npc_retry_accum = 0.0

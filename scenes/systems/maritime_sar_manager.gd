@@ -804,6 +804,8 @@ func reset_for_new_game() -> void:
 	_ambulance_fallback_timer = -1.0
 	_completed_count = 0
 	_mission_seq = 0
+	_active_victim_seed = 14001
+	_propagate_victim_appearance_seed(14001)
 	_auto_spawn_timer = _compute_next_spawn_delay_sec()
 	_sync_map_marker_cache()
 	sar_state_changed.emit(get_sar_ui_snapshot())

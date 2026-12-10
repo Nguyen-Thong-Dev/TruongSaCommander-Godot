@@ -113,7 +113,7 @@ const VEHICLE_BOARDING_POINTS: Dictionary = {
 	"csb_sar": Vector3(223.5, 2.95, 54.0),
 	"csb8005": Vector3(212.5, 2.95, 54.0),
 	"ssn189": Vector3(144.2, 2.85, 52.0),
-	"ambulance_115": Vector3(-124.0, 2.48, -160.8),
+	"ambulance_115": Vector3(-124.0, 2.48, -158.25),
 }
 const VEHICLE_SYNC_IDS: PackedStringArray = [
 	"ec225", "vn8618", "su30_8581", "su30_8582",
@@ -124,6 +124,8 @@ const VEHICLE_SYNC_IDS: PackedStringArray = [
 const VEHICLE_POLL_INTERVAL: float = 0.50 # 2 Hz zero-alloc vehicle deployment sync
 const VEHICLE_BOARD_RADIUS_SQ: float = 3.5 * 3.5
 const VEHICLE_AUTO_BOARD_TIMEOUT_SEC: float = 18.0
+const AMBULANCE_NIGHT_AUTO_BOARD_TIMEOUT_SEC: float = 1.2
+const CREW_DISEMBARK_FREE_TIMEOUT_SEC: float = 4.0
 const SHIP_WATCH_BOARD_TIMEOUT_SEC: float = 28.0
 
 const VBALL_SHOUTS: PackedStringArray = [
@@ -185,6 +187,8 @@ var _family_npcs: Array[IslandNPC] = []
 # OPT-4 Zero-allocation caches & reusable scratch buffers (cleared in _exit_tree)
 var _student_npcs: Array[IslandNPC] = []
 var _crew_npcs: Array[IslandNPC] = []
+var _crew_npc_world_indices: PackedInt32Array = PackedInt32Array()
+var _crew_disembark_timers: PackedFloat32Array = PackedFloat32Array()
 
 # V12.0.0 + V14.0.0 Vehicle-Sync & HQMeetingManager Integration State (cleared in _exit_tree -> 0 leaks)
 var _vehicle_refs: Dictionary = {}
@@ -217,6 +221,8 @@ func _exit_tree() -> void:
 	_family_npcs.clear()
 	_student_npcs.clear()
 	_crew_npcs.clear()
+	_crew_npc_world_indices.clear()
+	_crew_disembark_timers.clear()
 	_assigned_post_counts.clear()
 	_npcs_by_id.clear()
 	_vehicle_refs.clear()
@@ -586,6 +592,10 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 	var guard_shift := int(floor(hr / 4.0)) % 2
 	var any_staged_scrambled: bool = false
 	var any_sub_sync_needed: bool = false
+	var any_clinic_sync_needed: bool = false
+
+	if _crew_disembark_timers.size() != _crew_npcs.size():
+		_crew_disembark_timers.resize(_crew_npcs.size())
 
 	for i in range(_crew_npcs.size()):
 		var npc := _crew_npcs[i]
@@ -601,6 +611,7 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 		var v_node := _resolve_vehicle_node(vid)
 
 		if want_boarded:
+			_crew_disembark_timers[i] = 0.0
 			if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY:
 				npc._boarded_vehicle_ref = v_node
 				if moored_ship_watch:
@@ -637,7 +648,12 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 					timed_out = w_el > SHIP_WATCH_BOARD_TIMEOUT_SEC
 				else:
 					var dep_elapsed := float(_vehicle_deploy_elapsed.get(vid, 0.0))
-					timed_out = dep_elapsed > VEHICLE_AUTO_BOARD_TIMEOUT_SEC
+					var auto_timeout := VEHICLE_AUTO_BOARD_TIMEOUT_SEC
+					if vid == "ambulance_115":
+						var amb_en_route := (v_node != null and int(v_node.get("_state")) == 1)
+						if amb_en_route and (npc._staged_indoors or npc._indoor_state != 0 or npc._indoor_departing or hr < 6.25 or hr >= 18.25 or npc.npc_id == "med_nurse_2"):
+							auto_timeout = AMBULANCE_NIGHT_AUTO_BOARD_TIMEOUT_SEC
+					timed_out = dep_elapsed >= auto_timeout
 				if ((not npc._staged_indoors) and d2_b <= VEHICLE_BOARD_RADIUS_SQ) or timed_out:
 					npc.enter_boarded_on_duty(v_node)
 					if moored_ship_watch:
@@ -648,27 +664,43 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 			if vid == "csb8005":
 				_csb8005_watch_scramble_elapsed.erase(npc.npc_id)
 			if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY:
+				var world_idx: int = _crew_npc_world_indices[i] if i < _crew_npc_world_indices.size() else -1
+				if world_idx < 0 or world_idx >= npcs.size() or npcs[world_idx] != npc:
+					world_idx = npcs.find(npc)
 				var spread_x := (float(i % 3) - 1.0) * 1.15
 				var spread_z := (float((i / 3) % 2) - 0.5) * 1.10
+				if vid == "ambulance_115":
+					spread_z = float(i % 2) * 0.75
 				var spawn_pt := board_pt + Vector3(spread_x, 0.0, spread_z)
 				npc.exit_boarded_disembark(spawn_pt, 0.0)
-				var normal_goal := _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
+				_crew_disembark_timers[i] = 0.0
+				var normal_goal := _resolve_goal_for_npc(npc, world_idx, phase, radar_shift, guard_shift, hr)
 				npc.set_schedule_goal(normal_goal, false)
 				npc.compute_duty_lock()
 				if vid == "ssn189" and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "submarine_interior":
 					any_sub_sync_needed = true
+				elif vid == "ambulance_115" and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "medical_clinic":
+					any_clinic_sync_needed = true
 			elif npc.crew_duty_state == IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
+				var world_idx_a: int = _crew_npc_world_indices[i] if i < _crew_npc_world_indices.size() else -1
+				if world_idx_a < 0 or world_idx_a >= npcs.size() or npcs[world_idx_a] != npc:
+					world_idx_a = npcs.find(npc)
 				npc.crew_duty_state = IslandNPC.CREW_ASHORE_FREE
-				var abort_goal := _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
+				_crew_disembark_timers[i] = 0.0
+				var abort_goal := _resolve_goal_for_npc(npc, world_idx_a, phase, radar_shift, guard_shift, hr)
 				npc.set_schedule_goal(abort_goal, false)
 				npc.compute_duty_lock()
+				if vid == "ambulance_115" and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "medical_clinic":
+					any_clinic_sync_needed = true
 			elif npc.crew_duty_state == IslandNPC.CREW_DISEMBARKING:
+				_crew_disembark_timers[i] += step_dt
 				var dx_d := npc.global_position.x - board_pt.x
 				var dz_d := npc.global_position.z - board_pt.z
-				if npc._staged_indoors or npc._indoor_state == 2 or (dx_d * dx_d + dz_d * dz_d > 5.0 * 5.0):
+				if npc._staged_indoors or npc._indoor_state == 2 or (dx_d * dx_d + dz_d * dz_d > 5.0 * 5.0) or _crew_disembark_timers[i] >= CREW_DISEMBARK_FREE_TIMEOUT_SEC:
 					npc.crew_duty_state = IslandNPC.CREW_ASHORE_FREE
+					_crew_disembark_timers[i] = 0.0
 
-	if (any_staged_scrambled or any_sub_sync_needed) and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_room != null:
+	if (any_staged_scrambled or any_sub_sync_needed or any_clinic_sync_needed) and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_room != null:
 		var scr_slots: Array = []
 		if InteriorManager.current_room.has_method("get_activity_slots"):
 			scr_slots = InteriorManager.current_room.call("get_activity_slots")
@@ -747,6 +779,8 @@ func reset_for_session() -> void:
 	_vball_shout_cd = 5.0
 	_vehicle_deploy_elapsed.clear()
 	_csb8005_watch_scramble_elapsed.clear()
+	for ci in range(_crew_disembark_timers.size()):
+		_crew_disembark_timers[ci] = 0.0
 	_vehicle_poll_accum = 0.0
 
 	var hr := GameState.time_of_day if GameState != null else 6.75
@@ -2864,9 +2898,9 @@ func _resolve_goal_for_npc(
 				if phase == "night_watch" or phase == "hq561_morning" or phase == "fleet_return" or phase == "cultural_night":
 					return _indoor("medical_clinic", "iv_check", "inspect_cargo", "patrol_talk", "clipboard", "clipboard", cli_door)
 				return _indoor("medical_clinic", "triage_desk", "sit_talk", "read_book_2hand", "clipboard", "open_book", cli_door)
-			_: # med_medic — daytime duty at exterior MEDEVAC ambulance canopy (-124.0, -160.8), night backup inside clinic!
+			_: # med_medic - daytime duty at exterior MEDEVAC ambulance canopy (-121.0, -158.25), night backup inside clinic!
 				if eff_hr >= 6.25 and eff_hr < 18.25:
-					return _outdoor(Vector3(-124.0, 2.48, -160.8), PI, "inspect_cargo", "patrol_talk", "clipboard", 1.6)
+					return _outdoor(Vector3(-121.0, 2.48, -158.25), PI, "inspect_cargo", "patrol_talk", "clipboard", 1.6)
 				return _indoor("medical_clinic", "stretcher_prep", "inspect_cargo", "patrol_talk", "clipboard", "clipboard", cli_door)
 
 	if grp == "school":
@@ -4464,6 +4498,8 @@ func _spawn_all_56_npcs() -> void:
 	_family_npcs.clear()
 	_student_npcs.clear()
 	_crew_npcs.clear()
+	_crew_npc_world_indices.clear()
+	_crew_disembark_timers.clear()
 	_npcs_by_id.clear()
 	_hq_patrol_loop_guard3.clear()
 	_hq_patrol_loop_guard4.clear()
@@ -4503,6 +4539,8 @@ func _spawn_all_56_npcs() -> void:
 			_student_npcs.append(npc)
 		if not npc.assigned_vehicle_id.is_empty():
 			_crew_npcs.append(npc)
+			_crew_npc_world_indices.append(npcs.size() - 1)
+			_crew_disembark_timers.append(0.0)
 		if npc.faction_group == "airfield_guard" or npc.npc_id == "hq_guard_1" or npc.npc_id == "hq_guard_2":
 			_gate_guards.append(npc)
 			_gate_guard_cd.append(0.0)
