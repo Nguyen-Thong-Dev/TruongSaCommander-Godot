@@ -1635,15 +1635,15 @@ func _resolve_and_sync_crew_npcs(force_refresh: bool) -> void:
 
 
 func _ensure_station_rig_synced(entry: Dictionary, npc: Node) -> void:
-	var anchor: Node3D = entry.get("node") as Node3D
+	var anchor: Node3D = entry["node"] as Node3D
 	if anchor == null or not is_instance_valid(anchor):
 		return
-	var spec: Dictionary = entry.get("spec", {}) as Dictionary
+	var spec: Dictionary = entry["spec"] as Dictionary
 	var want_body: String = str(npc.get("body_type"))
 	if want_body.is_empty():
 		want_body = str(spec.get("default_body_type", "male_adult"))
 
-	var rig: Dictionary = entry.get("rig", {}) as Dictionary
+	var rig: Dictionary = entry["rig"] as Dictionary
 	var cur_body: String = str(entry.get("rig_body_type", ""))
 	if rig.is_empty() or cur_body != want_body:
 		for ch: Node in anchor.get_children():
@@ -1712,17 +1712,17 @@ func _sync_lod_visibility(force: bool) -> void:
 	# Sync each of the 5 real IslandNPC stations (0 duplicate clones when moored!)
 	for i: int in range(_crew_stations.size()):
 		var entry: Dictionary = _crew_stations[i]
-		var anchor: Node3D = entry.get("node") as Node3D
+		var anchor: Node3D = entry["node"] as Node3D
 		if anchor == null or not is_instance_valid(anchor):
 			continue
-		var npc_id: String = str(entry.get("npc_id", ""))
+		var npc_id: String = str(entry["npc_id"])
 		var npc: Node = _crew_npc_map.get(npc_id, null) as Node
-		var rig: Dictionary = entry.get("rig", {}) as Dictionary
+		var rig: Dictionary = entry["rig"] as Dictionary
 		if npc != null and is_instance_valid(npc):
 			var live_rank: String = str(npc.get("rank_code"))
-			if rig.is_empty() or live_rank != str(entry.get("synced_rank_code", "")):
+			if rig.is_empty() or live_rank != str(entry["synced_rank_code"]):
 				_ensure_station_rig_synced(entry, npc)
-				rig = entry.get("rig", {}) as Dictionary
+				rig = entry["rig"] as Dictionary
 
 		var show_st: bool = false
 		if near_crew and not rig.is_empty():
@@ -1730,10 +1730,12 @@ func _sync_lod_visibility(force: bool) -> void:
 				show_st = true
 			elif npc != null and is_instance_valid(npc):
 				var duty_state: int = int(npc.get("crew_duty_state"))
-				var is_boarded: bool = (duty_state == IslandNPC.CREW_BOARDED_ON_DUTY)
-				var on_island_out: bool = (not is_boarded) and (npc as Node3D).visible
-				var on_island_in: bool = (not is_boarded) and (bool(npc.get("_staged_indoors")) or int(npc.get("_indoor_state")) != 0)
-				show_st = is_boarded or ((not on_island_out) and (not on_island_in))
+				var boarded_ref: Variant = npc.get("_boarded_vehicle_ref")
+				var is_boarded_here: bool = (duty_state == IslandNPC.CREW_BOARDED_ON_DUTY) and (boarded_ref == null or boarded_ref == self)
+				var is_boarded_elsewhere: bool = (duty_state == IslandNPC.CREW_BOARDED_ON_DUTY) and (boarded_ref != null and boarded_ref != self)
+				var on_island_out: bool = (duty_state != IslandNPC.CREW_BOARDED_ON_DUTY) and (npc as Node3D).visible
+				var on_island_in: bool = (duty_state != IslandNPC.CREW_BOARDED_ON_DUTY) and (bool(npc.get("_staged_indoors")) or int(npc.get("_indoor_state")) != 0)
+				show_st = is_boarded_here or ((not is_boarded_elsewhere) and (not on_island_out) and (not on_island_in))
 		if anchor.visible != show_st:
 			anchor.visible = show_st
 
@@ -1762,19 +1764,19 @@ func _update_crew_animations(dt: float) -> void:
 
 	for i: int in range(_crew_stations.size()):
 		var entry: Dictionary = _crew_stations[i]
-		var anchor: Node3D = entry.get("node") as Node3D
+		var anchor: Node3D = entry["node"] as Node3D
 		if anchor == null or not is_instance_valid(anchor) or not anchor.visible:
 			continue
-		var in_lower: bool = bool(entry.get("in_lower_interior", false))
+		var in_lower: bool = bool(entry["in_lower_interior"])
 		if in_lower and not lower_vis:
 			continue
 		if (not in_lower) and not deck_vis:
 			continue
-		var rig: Dictionary = entry.get("rig", {}) as Dictionary
+		var rig: Dictionary = entry["rig"] as Dictionary
 		if rig.is_empty():
 			continue
-		var spec: Dictionary = entry.get("spec", {}) as Dictionary
-		var npc_id: String = str(entry.get("npc_id", ""))
+		var spec: Dictionary = entry["spec"] as Dictionary
+		var npc_id: String = str(entry["npc_id"])
 
 		var use_alt: bool = false
 		match npc_id:
@@ -2032,7 +2034,7 @@ func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
 
 	# 2. Continuous Inclined Stairs (Exterior 1 & 2, Interior Flights A, B, C & Aft Helideck Ramp)
 	var best_stair_y := NAN
-	var best_stair_dy := 0.96
+	var best_stair_dy := 0.45
 	for i: int in range(_stairs.size()):
 		var st: Dictionary = _stairs[i]
 		var min_x: float = float(st["min_x"])
@@ -2059,7 +2061,7 @@ func _sample_onboard_floor_y(lx: float, lz: float, cur_y: float) -> float:
 
 	# 3. Walkable Deck & Interior Compartment Zones (supports bow sheer y_z_min/max & hull taper x_half_z_min/max!)
 	var best_y := NAN
-	var best_dy := 1.28
+	var best_dy := 0.45
 	for i: int in range(_walk_zones.size()):
 		var wz: Dictionary = _walk_zones[i]
 		var min_z: float = float(wz["min_z"])
@@ -2200,7 +2202,7 @@ func _sync_interior_ocean_and_lights() -> void:
 					ol.position = Vector3(0.0, 7.65, clampf(active_p.z, -9.0, 14.0))
 
 	if _walk_cam != null and is_instance_valid(_walk_cam):
-		var enclosed_far: bool = walk_onboard and (not _binoculars_active) and inside_lower and active_p.y < 8.40 and absf(active_p.x) < 3.95 and active_p.z < 15.80
+		var enclosed_far: bool = walk_onboard and (not _binoculars_active) and inside_lower and active_p.y < 4.45
 		var want_far: float = WALK_CAM_FAR_ENCLOSED if enclosed_far else WALK_CAM_FAR_OUTDOOR
 		if absf(_walk_cam.far - want_far) > 0.5:
 			_walk_cam.far = want_far

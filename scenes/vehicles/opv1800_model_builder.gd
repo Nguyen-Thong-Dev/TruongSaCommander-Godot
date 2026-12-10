@@ -1102,7 +1102,7 @@ static func _get_or_build_livery_texture() -> ImageTexture:
 	# Wide Orange-Red forward + transparent white gap + narrow Navy Blue aft (NO 3rd red stripe!)
 	for py: int in range(2, 238):
 		var ty: float = float(py) / 240.0
-		var slant: float = (1.0 - ty) * 85.5
+		var slant: float = (1.0 - ty) * 88.6
 		for px: int in range(2, 446):
 			var fx: float = float(px) - slant
 			if fx >= 28.0 and fx <= 90.0:
@@ -2307,25 +2307,37 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	sb.collision_mask = 0
 	parent.add_child(sb)
 
-	# 1. Watertight Lower Hull Colliders (Y = -3.60 .. +4.65) matching hull beam, leaving Machinery Deck HOLLOW!
-	#    Bow solid hull below foredeck (Z in [-41.2 .. -10.6])
-	_add_col_box(sb, Vector3(0.0, 0.80, -37.85), Vector3(2.40, 8.80, 6.70))
-	_add_col_box(sb, Vector3(0.0, 0.70, -29.75), Vector3(7.20, 8.60, 9.50))
-	_add_col_box(sb, Vector3(0.0, 0.55, -20.75), Vector3(10.80, 8.30, 8.50))
-	_add_col_box(sb, Vector3(0.0, 0.52, -13.60), Vector3(12.60, 8.25, 6.00))
+	# 1. Watertight Lower Hull + Bow Foredeck Slabs (Y = -3.60 .. deck_y) matching exact hull beam every 2.0m (0 edge holes!)
+	var z_bow: float = -41.0
+	while z_bow < -10.6:
+		var z_next: float = minf(z_bow + 2.0, -10.6)
+		var st_a := _sample_hull_station(z_bow)
+		var st_b := _sample_hull_station(z_next)
+		var st_m := _sample_hull_station((z_bow + z_next) * 0.5)
+		var slab_w: float = maxf(float(st_a["hb_deck"]), float(st_b["hb_deck"])) * 2.02
+		var top_y: float = float(st_m["deck_y"])
+		var dy_a: float = float(st_a["deck_y"])
+		var dy_b: float = float(st_b["deck_y"])
+		var slab_h: float = top_y + 3.60
+		var slab_len: float = (z_next - z_bow) + 0.14
+		var slope_x: float = atan2(dy_a - dy_b, maxf(z_next - z_bow, 0.01))
+		_add_col_box(sb, Vector3(0.0, top_y - slab_h * 0.5, (z_bow + z_next) * 0.5), Vector3(slab_w, slab_h, slab_len), Vector3(slope_x, 0.0, 0.0))
+		z_bow = z_next
 	#    Midships HOLLOW hull around Machinery Deck (Z in [-10.60 .. +16.10], interior X in [-4.45..+4.45], Y in [1.95..4.90])
 	_add_col_box(sb, Vector3( 0.00, -0.825,  2.75), Vector3(13.60, 5.55, 26.70)) # Keel & Machinery Deck floor top = 1.95m
 	_add_col_box(sb, Vector3(-5.68,  0.525,  2.75), Vector3( 2.34, 8.25, 26.70)) # Port watertight outer hull wall
 	_add_col_box(sb, Vector3( 5.68,  0.525,  2.75), Vector3( 2.34, 8.25, 26.70)) # Stbd watertight outer hull wall
-	#    Stern solid hull below Open Aft Helideck (Z in [+16.10 .. +41.30], top exact at Y = 4.65m for EC-225!)
-	_add_col_box(sb, Vector3(0.0, 0.525, 24.10), Vector3(13.00, 8.25, 16.00))
-	_add_col_box(sb, Vector3(0.0, 0.525, 36.70), Vector3(11.60, 8.25,  9.20))
+	#    Stern solid hull below Open Aft Helideck (Z in [+16.10 .. +41.30], exact hull beam every 4.2m, top exact at Y = 4.65m!)
+	var z_aft: float = 16.10
+	while z_aft < 41.30:
+		var z_an: float = minf(z_aft + 4.2, 41.30)
+		var sa_a := _sample_hull_station(z_aft)
+		var sa_b := _sample_hull_station(z_an)
+		var sw: float = maxf(float(sa_a["hb_deck"]), float(sa_b["hb_deck"])) * 2.02
+		_add_col_box(sb, Vector3(0.0, 0.525, (z_aft + z_an) * 0.5), Vector3(sw, 8.25, (z_an - z_aft) + 0.14))
+		z_aft = z_an
 
-	# 2. Sea Axe Bow Foredeck Matching Hull Beam Precisely + Bow Bulwarks + Bow Gun + Anchor Winches
-	_add_col_box(sb, Vector3(0.0, 4.68, -21.75), Vector3(10.60, 0.42, 6.00), Vector3(0.032, 0.0, 0.0))
-	_add_col_box(sb, Vector3(0.0, 4.92, -29.50), Vector3( 6.80, 0.42, 9.60), Vector3(0.026, 0.0, 0.0))
-	_add_col_box(sb, Vector3(0.0, 5.14, -37.50), Vector3( 2.90, 0.42, 6.60), Vector3(0.028, 0.0, 0.0))
-	#    Angled bow bulwarks (Port & Starboard)
+	# 2. Bow Bulwarks + Bow Gun + Anchor Winches (Foredeck surface covered continuously by Step 1 hull-beam slabs!)
 	for sx: float in [-1.0, 1.0]:
 		_add_col_box(sb, Vector3(sx * 1.40, 5.80, -37.80), Vector3(0.24, 1.12, 7.20), Vector3(0.0, sx * 0.34, 0.0))
 		_add_col_box(sb, Vector3(sx * 3.85, 5.60, -29.50), Vector3(0.24, 1.12, 10.60), Vector3(0.0, sx * 0.25, 0.0))
@@ -2335,22 +2347,25 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	#    Bow gun barbette + cupola mount
 	_add_col_box(sb, Vector3(0.0, 5.95, -26.20), Vector3(3.40, 2.20, 3.80))
 
-	# 3. Main Deck Interior Floor (Y = 5.05, split around Flight C stairwell X in [-3.82..-2.28], Z in [-5.65..-2.15])
-	_add_col_box(sb, Vector3( 0.00, 4.95, -8.575), Vector3(8.10, 0.20, 5.85))
-	_add_col_box(sb, Vector3( 0.90, 4.95, -3.900), Vector3(6.30, 0.20, 3.50))
+	# 3. Main Deck Interior Floor (Y = 5.05, split around Flight C stairwell X in [-3.80..-2.28], Z in [-5.58..-2.15])
+	_add_col_box(sb, Vector3( 0.00, 4.95, -8.540), Vector3(8.10, 0.20, 5.92))
+	_add_col_box(sb, Vector3(-3.92, 4.95, -3.865), Vector3(0.28, 0.20, 3.43)) # Port flanking strip outside Flight C
+	_add_col_box(sb, Vector3( 0.90, 4.95, -3.865), Vector3(6.30, 0.20, 3.43))
 	_add_col_box(sb, Vector3( 0.00, 4.95,  7.125), Vector3(8.10, 0.20, 18.55))
 	#    Port/Stbd Main Deck side doorway ramps & Aft Helideck threshold ramp
 	for sx: float in [-1.0, 1.0]:
 		_add_col_box(sb, Vector3(sx * 4.65, 4.82, -1.15), Vector3(1.36, 0.18, 1.44), Vector3(0.0, 0.0, -sx * 0.28))
 	_add_col_box(sb, Vector3(0.0, 4.78, 17.20), Vector3(1.90, 0.18, 1.66), Vector3(0.245, 0.0, 0.0))
 
-	# 4. Superstructure Tier 1 & Hangar Outer Walls (HOLLOW around Main Deck interior; doors cleanly open!)
-	_add_col_box(sb, Vector3(0.0, 6.72, -15.40), Vector3(10.00, 4.15, 7.60)) # Forward solid nose/breakwater (Z=-19.2..-11.6)
+	# 4. Superstructure Tier 1 & Hangar Outer Walls (HOLLOW around Main Deck interior; doors & Upper Deck catwalk cleanly open!)
+	_add_col_box(sb, Vector3(0.0, 6.725, -14.90), Vector3(10.00, 4.15, 6.60)) # Forward Tier 1 nose (Z=-18.2..-11.6, top=8.80)
+	_add_col_box(sb, Vector3(0.0, 6.725, -19.30), Vector3( 9.50, 4.15, 2.20)) # Forward stealth breakwater wedge (Z=-20.4..-18.2)
 	for sx: float in [-1.0, 1.0]:
 		# Outer walls between X=+-4.02 and +-5.22 (leaving side doorways Z in [-1.85..-0.45] open!)
-		_add_col_box(sb, Vector3(sx * 4.62, 6.72, -6.70), Vector3(1.18, 4.15, 9.70))
-		_add_col_box(sb, Vector3(sx * 4.62, 7.95, -1.15), Vector3(1.18, 1.65, 1.44)) # Door header
-		_add_col_box(sb, Vector3(sx * 4.62, 6.95,  8.52), Vector3(1.18, 4.60, 17.95))
+		_add_col_box(sb, Vector3(sx * 4.62, 6.725, -6.70), Vector3(1.18, 4.15,  9.70)) # Fwd of door (top=8.80)
+		_add_col_box(sb, Vector3(sx * 4.62, 7.975, -1.15), Vector3(1.18, 1.65,  1.44)) # Door header (top=8.80)
+		_add_col_box(sb, Vector3(sx * 4.62, 6.725,  1.375), Vector3(1.18, 4.15, 3.65)) # Tier 1 aft (Z=-0.45..+3.20, flush top=8.80!)
+		_add_col_box(sb, Vector3(sx * 4.62, 7.050, 10.35), Vector3(1.18, 4.80, 14.30)) # Hangar wall (Z=+3.20..+17.50, top=9.45)
 	#    Hangar Aft Bulkhead flanking center Helideck doorway (X in [-0.95..+0.95] open!)
 	_add_col_box(sb, Vector3(-3.08, 7.05, 17.00), Vector3(4.24, 4.80, 1.16))
 	_add_col_box(sb, Vector3( 3.08, 7.05, 17.00), Vector3(4.24, 4.80, 1.16))
@@ -2359,7 +2374,7 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	_add_col_box(sb, Vector3(0.0, 9.35, 10.35), Vector3(9.40, 0.32, 14.30))
 	for sx: float in [-1.0, 1.0]:
 		_add_col_box(sb, Vector3(sx * 2.55, 10.85, 5.60), Vector3(1.50, 2.80, 3.40))  # Twin Funnels
-		_add_col_box(sb, Vector3(sx * 4.92, UPPER_DECK_Y + 0.48, -0.40), Vector3(0.75, 0.90, 3.90)) # Liferafts
+		_add_col_box(sb, Vector3(sx * 4.92, UPPER_DECK_Y + 0.48, -0.45), Vector3(0.75, 0.90, 3.70)) # Liferafts (Z=-2.30..+1.40, clears catwalk turn!)
 	_add_col_box(sb, Vector3(5.05, 6.00, 8.20), Vector3(0.90, 2.80, 5.40)) # RHIB crane pedestals & cradle
 	_add_col_box(sb, Vector3(4.85, 5.30, 4.25), Vector3(0.55, 1.35, 0.65)) # RHIB control console
 
@@ -2383,7 +2398,7 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	_add_col_box(sb, Vector3( 3.65, BRIDGE_FLOOR_Y - 0.14, -4.675), Vector3(1.20, 0.28, 3.15))
 	_add_col_box(sb, Vector3( 0.00, BRIDGE_FLOOR_Y - 0.14, -2.600), Vector3(8.50, 0.28, 1.00))
 	#    Close 0.34m gap between top of Stair #2 (Z=-1.76) and Bridge Deck (Z=-2.10) completely!
-	_add_col_box(sb, Vector3( 0.00, BRIDGE_FLOOR_Y - 0.14, -1.900), Vector3(1.70, 0.28, 0.65))
+	_add_col_box(sb, Vector3( 0.00, BRIDGE_FLOOR_Y - 0.14, -1.900), Vector3(2.00, 0.28, 0.68))
 	#    Bridge Roof & Integrated I-Mast solid core
 	_add_col_box(sb, Vector3(0.0, BRIDGE_ROOF_Y + 0.08, -7.40), Vector3(9.40, 0.26, 11.45))
 	_add_col_box(sb, Vector3(0.0, 17.50, -4.50), Vector3(3.60, 6.40, 4.40))
@@ -2411,19 +2426,19 @@ static func _build_walkable_colliders(parent: Node3D) -> void:
 	_add_col_box(sb, Vector3( 3.05, BRIDGE_FLOOR_Y + 0.50,  -4.66), Vector3(0.10, 1.00, 3.16)) # Flight A stbd rail
 	_add_col_box(sb, Vector3( 2.30, BRIDGE_FLOOR_Y + 0.50,  -3.10), Vector3(1.56, 1.00, 0.10)) # Flight A aft rail
 
-	# 7. Exterior & Interior Stair Ramps (100% Continuous, Zero Gaps!)
-	#    Exterior Stair #1 (Port Main Z=10.40 -> Upper Z=5.60)
+	# 7. Exterior & Interior Stair Ramps (100% Continuous, Correct Right-Handed X Pitch Sign, Zero Gaps!)
+	#    Exterior Stair #1 (Port Main Z=10.40 -> Upper Z=5.60: +Z descends -> rx > 0)
 	_add_col_box(sb, Vector3(-5.55, 6.72, 8.00), Vector3(0.95, 0.20, 6.45), Vector3(0.713, 0.0, 0.0))
-	#    Exterior Stair #2 (Upper Z=1.65 -> Bridge Threshold Z=-2.05, closes 0.34m gap!)
+	#    Exterior Stair #2 (Upper Z=1.65 -> Bridge Threshold Z=-2.05: +Z descends -> rx > 0)
 	_add_col_box(sb, Vector3(0.0, 10.06, -0.18), Vector3(1.52, 0.20, 4.58), Vector3(0.618, 0.0, 0.0))
-	#    Interior Stair Flight A (Bridge Z=-6.20, Y=11.40 -> Mid-Landing Z=-3.15, Y=8.25)
-	_add_col_box(sb, Vector3(2.325, 9.74, -4.675), Vector3(1.36, 0.18, 4.44), Vector3(-0.802, 0.0, 0.0))
-	#    Interior Mid-Landing (Y=8.25)
-	_add_col_box(sb, Vector3(1.60, MID_LANDING_Y - 0.10, -2.66), Vector3(2.90, 0.20, 1.08))
-	#    Interior Stair Flight B (Mid-Landing Z=-3.15, Y=8.25 -> CIC Z=-6.40, Y=5.05)
-	_add_col_box(sb, Vector3(0.875, 6.56, -4.775), Vector3(1.36, 0.18, 4.62), Vector3(0.778, 0.0, 0.0))
-	#    Interior Stair Flight C (CIC Z=-5.60, Y=5.05 -> Machinery Deck Z=-2.20, Y=1.95)
-	_add_col_box(sb, Vector3(-3.05, 3.42, -3.90), Vector3(1.40, 0.18, 4.66), Vector3(-0.740, 0.0, 0.0))
+	#    Interior Stair Flight A (Bridge Z=-6.20, Y=11.40 -> Mid-Landing Z=-3.15, Y=8.25: +Z descends -> rx = +0.802!)
+	_add_col_box(sb, Vector3(2.325, 9.70, -4.675), Vector3(1.36, 0.18, 4.50), Vector3(0.802, 0.0, 0.0))
+	#    Interior Mid-Landing (Y=8.25, Z=-3.26..-2.10)
+	_add_col_box(sb, Vector3(1.60, MID_LANDING_Y - 0.10, -2.68), Vector3(2.90, 0.20, 1.16))
+	#    Interior Stair Flight B (Mid-Landing Z=-3.15, Y=8.25 -> CIC Z=-6.40, Y=5.05: +Z ascends -> rx = -0.778!)
+	_add_col_box(sb, Vector3(0.875, 6.53, -4.775), Vector3(1.36, 0.18, 4.66), Vector3(-0.778, 0.0, 0.0))
+	#    Interior Stair Flight C (CIC Z=-5.60, Y=5.05 -> Machinery Deck Z=-2.20, Y=1.95: +Z descends -> rx = +0.740!)
+	_add_col_box(sb, Vector3(-3.05, 3.38, -3.90), Vector3(1.40, 0.18, 4.70), Vector3(0.740, 0.0, 0.0))
 
 	# 8. Main Deck Interior Partition Walls & Furniture Colliders (for on-foot Jolt collision!)
 	#    CIC <-> Corridor bulkhead (Z=1.20, doorway X in [-1.05..+1.05] open)
@@ -2488,16 +2503,16 @@ static func _build_walk_navigation_data() -> Dictionary:
 	var walk_zones: Array[Dictionary] = [
 		# --- DECK 1: 360-DEG PANORAMIC BRIDGE & BOTH BRIDGE WINGS (Y = 11.40m) ---
 		{"id": "bridge_fwd",           "min_x": -4.02, "max_x":  4.02, "min_z": -10.75, "max_z": -6.20, "floor_y": 11.40},
-		{"id": "bridge_port_aft",      "min_x": -4.02, "max_x":  1.54, "min_z":  -6.28, "max_z": -2.05, "floor_y": 11.40},
-		{"id": "bridge_stbd_aft",      "min_x":  3.06, "max_x":  4.02, "min_z":  -6.28, "max_z": -2.05, "floor_y": 11.40},
-		{"id": "bridge_rear_strip",    "min_x":  1.48, "max_x":  3.12, "min_z":  -3.12, "max_z": -2.05, "floor_y": 11.40},
-		# Side wing doors (Z in [-8.25..-7.00]) -> Both Bridge Wings (|X| in [4.25..6.45], Z in [-9.40..-6.35])!
-		{"id": "bridge_door_port",     "min_x": -4.35, "max_x": -3.95, "min_z":  -8.25, "max_z": -7.00, "floor_y": 11.40},
-		{"id": "bridge_door_stbd",     "min_x":  3.95, "max_x":  4.35, "min_z":  -8.25, "max_z": -7.00, "floor_y": 11.40},
-		{"id": "bridge_wing_port",     "min_x": -6.45, "max_x": -4.25, "min_z":  -9.40, "max_z": -6.35, "floor_y": 11.40},
-		{"id": "bridge_wing_stbd",     "min_x":  4.25, "max_x":  6.45, "min_z":  -9.40, "max_z": -6.35, "floor_y": 11.40},
+		{"id": "bridge_port_aft",      "min_x": -4.02, "max_x":  1.54, "min_z":  -6.28, "max_z": -2.15, "floor_y": 11.40},
+		{"id": "bridge_stbd_aft",      "min_x":  3.06, "max_x":  4.02, "min_z":  -6.28, "max_z": -2.15, "floor_y": 11.40},
+		{"id": "bridge_rear_strip",    "min_x":  1.48, "max_x":  3.12, "min_z":  -3.12, "max_z": -2.15, "floor_y": 11.40},
+		# Side wing doors (Z in [-8.25..-7.00]) -> Both Bridge Wings (|X| in [4.38..6.45], Z in [-9.40..-6.35]; clear of wall at 4.36!)
+		{"id": "bridge_door_port",     "min_x": -4.44, "max_x": -3.95, "min_z":  -8.25, "max_z": -7.00, "floor_y": 11.40},
+		{"id": "bridge_door_stbd",     "min_x":  3.95, "max_x":  4.44, "min_z":  -8.25, "max_z": -7.00, "floor_y": 11.40},
+		{"id": "bridge_wing_port",     "min_x": -6.45, "max_x": -4.38, "min_z":  -9.40, "max_z": -6.35, "floor_y": 11.40},
+		{"id": "bridge_wing_stbd",     "min_x":  4.38, "max_x":  6.45, "min_z":  -9.40, "max_z": -6.35, "floor_y": 11.40},
 		# Bridge aft door threshold closing 0.34m gap seamlessly into Exterior Stair #2!
-		{"id": "bridge_aft_door",      "min_x": -0.92, "max_x":  0.92, "min_z":  -2.18, "max_z": -1.72, "floor_y": 11.40},
+		{"id": "bridge_aft_door",      "min_x": -0.92, "max_x":  0.92, "min_z":  -2.22, "max_z": -1.72, "floor_y": 11.40},
 
 		# --- INTERMEDIATE INTERIOR STAIRWELL LANDING (Y = 8.25m) ---
 		{"id": "int_mid_landing",      "min_x":  0.22, "max_x":  2.98, "min_z":  -3.22, "max_z": -2.18, "floor_y":  8.25},
@@ -2511,11 +2526,11 @@ static func _build_walk_navigation_data() -> Dictionary:
 		{"id": "upper_catwalk_aft",    "min_x": -5.95, "max_x": -5.06, "min_z":   2.22, "max_z":  5.72, "floor_y":  8.80},
 
 		# --- DECK 2: MAIN DECK INTERIOR (Y = 5.05m): CIC, CORRIDOR, SAR MEDICAL, QUARTERS/GALLEY ---
-		{"id": "cic_fwd",              "min_x": -3.88, "max_x":  3.88, "min_z": -11.30, "max_z": -6.30, "floor_y":  5.05},
-		{"id": "cic_port_fwd_gap",     "min_x": -3.88, "max_x":  0.14, "min_z":  -6.38, "max_z": -5.56, "floor_y":  5.05},
-		{"id": "cic_center_aisle",     "min_x": -2.26, "max_x":  0.14, "min_z":  -5.65, "max_z": -2.10, "floor_y":  5.05},
-		{"id": "cic_stbd_aisle",       "min_x":  3.08, "max_x":  3.88, "min_z":  -6.38, "max_z": -2.10, "floor_y":  5.05},
-		{"id": "cic_aft",              "min_x": -3.88, "max_x":  3.88, "min_z":  -2.20, "max_z":  1.12, "floor_y":  5.05},
+		{"id": "cic_fwd",              "min_x": -3.88, "max_x":  3.88, "min_z": -11.30, "max_z": -6.42, "floor_y":  5.05},
+		{"id": "cic_port_fwd_gap",     "min_x": -3.88, "max_x":  0.06, "min_z":  -6.48, "max_z": -5.58, "floor_y":  5.05},
+		{"id": "cic_center_aisle",     "min_x": -2.26, "max_x":  0.06, "min_z":  -5.65, "max_z": -2.02, "floor_y":  5.05},
+		{"id": "cic_stbd_aisle",       "min_x":  3.14, "max_x":  3.88, "min_z":  -6.48, "max_z": -2.02, "floor_y":  5.05},
+		{"id": "cic_aft",              "min_x": -3.88, "max_x":  3.88, "min_z":  -2.02, "max_z":  1.12, "floor_y":  5.05},
 		# Port & Starboard Main Deck side doorways (Y=4.65 <-> 4.85 <-> 5.05)
 		{"id": "door_port_main",       "min_x": -5.45, "max_x": -3.80, "min_z":  -1.80, "max_z": -0.50, "floor_y":  4.85},
 		{"id": "door_stbd_main",       "min_x":  3.80, "max_x":  5.45, "min_z":  -1.80, "max_z": -0.50, "floor_y":  4.85},
@@ -2536,15 +2551,17 @@ static func _build_walk_navigation_data() -> Dictionary:
 		{"id": "door_ecr_booth",       "min_x":  1.30, "max_x":  1.68, "min_z":   4.28, "max_z":  5.42, "floor_y":  1.95},
 		{"id": "ecr_booth",            "min_x":  1.60, "max_x":  4.22, "min_z":   3.48, "max_z":  6.26, "floor_y":  1.95},
 
-		# --- EXTERIOR MAIN DECK, SEA AXE FOREDECK & OPEN AFT HELIDECK (Y = 4.65m..sheer) ---
+		# --- EXTERIOR MAIN DECK, SEA AXE FOREDECK & OPEN AFT HELIDECK (Y = 4.65m..sheer, strictly inside hull beam!) ---
 		{"id": "bow_foredeck_tip",     "min_z": -39.60, "max_z": -34.40, "x_half_z_min": 0.55, "x_half_z_max": 2.25, "y_z_min": 5.40, "y_z_max": 5.24},
 		{"id": "bow_foredeck_mid",     "min_z": -34.55, "max_z": -24.40, "x_half_z_min": 2.20, "x_half_z_max": 4.80, "y_z_min": 5.24, "y_z_max": 4.98},
-		{"id": "bow_foredeck_aft",     "min_z": -24.55, "max_z": -18.70, "x_half_z_min": 4.75, "x_half_z_max": 6.10, "y_z_min": 4.98, "y_z_max": 4.78},
-		{"id": "port_walkway_fwd",     "min_x": -6.50, "max_x": -5.32, "min_z": -19.00, "max_z":  5.70, "floor_y":  4.65},
-		{"id": "port_walkway_bypass",  "min_x": -6.52, "max_x": -6.02, "min_z":   5.45, "max_z": 10.60, "floor_y":  4.65},
-		{"id": "port_walkway_aft",     "min_x": -6.50, "max_x": -5.32, "min_z":  10.30, "max_z": 18.40, "floor_y":  4.65},
-		{"id": "stbd_walkway_fwd",     "min_x":  5.32, "max_x":  6.50, "min_z": -19.00, "max_z":  4.80, "floor_y":  4.65},
-		{"id": "stbd_walkway_rhib",    "min_x":  5.45, "max_x":  6.50, "min_z":   4.65, "max_z": 18.40, "floor_y":  4.65},
+		{"id": "bow_foredeck_aft",     "min_z": -24.55, "max_z": -18.70, "x_half_z_min": 4.75, "x_half_z_max": 5.92, "y_z_min": 4.98, "y_z_max": 4.78},
+		{"id": "port_walkway_taper",   "min_x": -5.96, "max_x": -5.32, "min_z": -19.00, "max_z": -12.80, "y_z_min": 4.80, "y_z_max": 4.65},
+		{"id": "port_walkway_fwd",     "min_x": -6.50, "max_x": -5.32, "min_z": -13.00, "max_z":   5.70, "floor_y": 4.65},
+		{"id": "port_walkway_bypass",  "min_x": -6.52, "max_x": -6.02, "min_z":   5.45, "max_z":  10.60, "floor_y": 4.65},
+		{"id": "port_walkway_aft",     "min_x": -6.50, "max_x": -5.32, "min_z":  10.30, "max_z":  18.40, "floor_y": 4.65},
+		{"id": "stbd_walkway_taper",   "min_x":  5.32, "max_x":  5.96, "min_z": -19.00, "max_z": -12.80, "y_z_min": 4.80, "y_z_max": 4.65},
+		{"id": "stbd_walkway_fwd",     "min_x":  5.32, "max_x":  6.50, "min_z": -13.00, "max_z":   4.80, "floor_y": 4.65},
+		{"id": "stbd_walkway_rhib",    "min_x":  5.45, "max_x":  6.50, "min_z":   4.65, "max_z":  18.40, "floor_y": 4.65},
 		{"id": "aft_helideck_fwd",     "min_z":  18.00, "max_z":  31.10, "x_half_z_min": 6.38, "x_half_z_max": 6.02, "floor_y": 4.65},
 		{"id": "aft_helideck_aft",     "min_z":  30.90, "max_z":  40.20, "x_half_z_min": 6.02, "x_half_z_max": 5.38, "floor_y": 4.65},
 	]
@@ -2556,8 +2573,8 @@ static func _build_walk_navigation_data() -> Dictionary:
 		{"id": "ext_stair_2",      "min_x": -0.78, "max_x":  0.78, "z_a":  1.65, "y_a":  8.80, "z_b": -2.05, "y_b": 11.40},
 		# Interior Flight A: Bridge (Z=-6.20, Y=11.40) -> Mid-Landing (Z=-3.15, Y=8.25)
 		{"id": "int_stair_a",      "min_x":  1.60, "max_x":  3.00, "z_a": -6.20, "y_a": 11.40, "z_b": -3.15, "y_b":  8.25},
-		# Interior Flight B: Mid-Landing (Z=-3.15, Y=8.25) -> Main Deck CIC (Z=-6.40, Y=5.05)
-		{"id": "int_stair_b",      "min_x":  0.22, "max_x":  1.56, "z_a": -3.15, "y_a":  8.25, "z_b": -6.40, "y_b":  5.05},
+		# Interior Flight B: Mid-Landing (Z=-3.15, Y=8.25) -> Main Deck CIC (Z=-6.46, Y=5.05)
+		{"id": "int_stair_b",      "min_x":  0.25, "max_x":  1.54, "z_a": -3.15, "y_a":  8.25, "z_b": -6.46, "y_b":  5.05},
 		# Interior Flight C: Main Deck CIC (Z=-5.60, Y=5.05) -> Machinery Deck (Z=-2.20, Y=1.95)
 		{"id": "int_stair_c",      "min_x": -3.75, "max_x": -2.35, "z_a": -5.60, "y_a":  5.05, "z_b": -2.20, "y_b":  1.95},
 		# Aft Corridor Threshold Ramp: Main Deck Corridor (Z=16.40, Y=5.05) -> Open Aft Helideck (Z=18.10, Y=4.65)
@@ -2580,6 +2597,7 @@ static func _build_walk_navigation_data() -> Dictionary:
 		{"id": "bridge_flighta_rail_aft",  "min_x":  1.48, "max_x":  3.12, "min_z":  -3.16, "max_z":  -3.02, "min_y": 10.90, "max_y": 14.00},
 
 		# --- EXTERIOR FOREDECK, UPPER DECK & RHIB CRANE BLOCKERS ---
+		{"id": "ext_breakwater",           "min_x": -4.95, "max_x":  4.95, "min_z": -20.45, "max_z": -18.00, "min_y":  4.30, "max_y":  9.00},
 		{"id": "ext_bow_gun_mount",        "min_x": -2.15, "max_x":  2.15, "min_z": -28.45, "max_z": -23.95, "min_y":  4.60, "max_y":  8.20},
 		{"id": "ext_anchor_winch_port",    "min_x": -1.96, "max_x": -0.94, "min_z": -34.95, "max_z": -32.65, "min_y":  4.60, "max_y":  7.40},
 		{"id": "ext_anchor_winch_stbd",    "min_x":  0.94, "max_x":  1.96, "min_z": -34.95, "max_z": -32.65, "min_y":  4.60, "max_y":  7.40},
