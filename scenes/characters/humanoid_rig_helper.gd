@@ -1552,6 +1552,7 @@ static func is_seated_activity(activity: String) -> bool:
 	return (
 		activity == "sit_chair"
 		or activity == "sit_talk"
+		or activity == "sit_handshake"
 		or activity == "sit_phone"
 		or activity == "sit_watch_tv"
 		or activity == "sit_idle_relaxed"
@@ -1775,6 +1776,7 @@ static func _append_vpa_shoulder_boards(
 	y_ofs: float = 0.024
 ) -> void:
 	var c_gold := Color(0.95, 0.78, 0.22)
+	var c_gold_hi := Color(0.99, 0.84, 0.26)
 	var c_red := Color(0.84, 0.14, 0.16)
 	var c_qncn := Color(0.92, 0.30, 0.48)
 	var c_board := Color(0.08, 0.14, 0.28)
@@ -1791,7 +1793,7 @@ static func _append_vpa_shoulder_boards(
 			c_board = Color(0.08, 0.14, 0.28)
 
 	var s_len: float = (0.86 if is_fem else (0.78 if is_child else 1.0)) * (0.93 if compact else 1.0)
-	var board_len: float = 0.106 * s_len
+	var board_len: float = 0.118 * s_len
 	var board_w: float = 0.046 * s_len
 	var is_enlisted := (rank_code == "binh_nhi" or rank_code == "binh_nhat")
 	var is_nco := (rank_code == "ha_si" or rank_code == "trung_si" or rank_code == "thuong_si")
@@ -1809,7 +1811,7 @@ static func _append_vpa_shoulder_boards(
 		_append_box_xform(st, ep_xf, Vector3(0.0, 0.0058, 0.0), Vector3(board_len - 0.008, 0.0042, board_w - 0.008), c_board)
 
 		# Brass uniform button at collar end (-sx_e)
-		_append_cyl_xform(st, ep_xf, Vector3(-sx_e * (board_len * 0.39), 0.0102, 0.0), 0.0064 * s_len, 0.0068 * s_len, 0.0052, c_gold, 8)
+		_append_cyl_xform(st, ep_xf, Vector3(-sx_e * (board_len * 0.41), 0.0102, 0.0), 0.0058 * s_len, 0.0060 * s_len, 0.0052, c_gold_hi, 8)
 
 		# QNCN (Quan nhan chuyen nghiep) subtle pink/crimson longitudinal center stripe
 		if is_qncn:
@@ -1868,30 +1870,35 @@ static func _append_vpa_shoulder_boards(
 					bar_count = 2; star_count = 2
 
 			var bar_w: float = board_w - 0.008
-			var bar_thk: float = 0.0068 * s_len
+			var bar_thk: float = (0.0056 if star_count == 4 else 0.0064) * s_len
+			var bar_h: float = 0.0044
 			if bar_count >= 1:
-				_append_box_xform(st, ep_xf, Vector3(sx_e * (board_len * 0.35), 0.0104, 0.0), Vector3(bar_thk, 0.0038, bar_w), c_gold)
+				_append_box_xform(st, ep_xf, Vector3(sx_e * (board_len * 0.36), 0.0108, 0.0), Vector3(bar_thk, bar_h, bar_w), c_gold_hi)
 			if bar_count >= 2:
-				_append_box_xform(st, ep_xf, Vector3(sx_e * (board_len * 0.23), 0.0104, 0.0), Vector3(bar_thk, 0.0038, bar_w), c_gold)
+				_append_box_xform(st, ep_xf, Vector3(sx_e * (board_len * 0.255), 0.0108, 0.0), Vector3(bar_thk, bar_h, bar_w), c_gold_hi)
 
-			var star_mid_x: float = -sx_e * (0.007 if bar_count >= 2 else 0.001) * s_len
-			var star_r: float = (0.0074 if bar_count == 0 else 0.0058) * s_len
-			var star_y: float = 0.0110
+			var star_mid_x: float = -sx_e * (0.0095 if bar_count >= 2 else 0.002) * s_len
+			var star_r: float = (0.0076 if bar_count == 0 else 0.0062) * s_len
+			var star_y: float = 0.0114
+			var star_h: float = 0.0052
 			match star_count:
 				1:
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x, star_y, 0.0), star_r * 0.90, star_r, 0.0044, c_gold, 5)
+					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x, star_y, 0.0), star_r * 0.90, star_r, star_h, c_gold_hi, 5)
 				2:
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x - sx_e * 0.009 * s_len, star_y, 0.0), star_r * 0.90, star_r, 0.0044, c_gold, 5)
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x + sx_e * 0.009 * s_len, star_y, 0.0), star_r * 0.90, star_r, 0.0044, c_gold, 5)
+					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x - sx_e * 0.010 * s_len, star_y, 0.0), star_r * 0.90, star_r, star_h, c_gold_hi, 5)
+					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x + sx_e * 0.010 * s_len, star_y, 0.0), star_r * 0.90, star_r, star_h, c_gold_hi, 5)
 				3:
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x - sx_e * 0.010 * s_len, star_y, 0.0), star_r * 0.88, star_r, 0.0044, c_gold, 5)
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x + sx_e * 0.008 * s_len, star_y, -0.0085 * s_len), star_r * 0.88, star_r, 0.0044, c_gold, 5)
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x + sx_e * 0.008 * s_len, star_y,  0.0085 * s_len), star_r * 0.88, star_r, 0.0044, c_gold, 5)
+					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x - sx_e * 0.011 * s_len, star_y, 0.0), star_r * 0.88, star_r, star_h, c_gold_hi, 5)
+					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x + sx_e * 0.009 * s_len, star_y, -0.0085 * s_len), star_r * 0.88, star_r, star_h, c_gold_hi, 5)
+					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x + sx_e * 0.009 * s_len, star_y,  0.0085 * s_len), star_r * 0.88, star_r, star_h, c_gold_hi, 5)
 				4:
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x - sx_e * 0.0135 * s_len, star_y, 0.0), star_r * 0.85, star_r * 0.96, 0.0044, c_gold, 5)
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x, star_y, -0.0086 * s_len), star_r * 0.85, star_r * 0.96, 0.0044, c_gold, 5)
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x, star_y,  0.0086 * s_len), star_r * 0.85, star_r * 0.96, 0.0044, c_gold, 5)
-					_append_cyl_xform(st, ep_xf, Vector3(star_mid_x + sx_e * 0.0135 * s_len, star_y, 0.0), star_r * 0.85, star_r * 0.96, 0.0044, c_gold, 5)
+					# Authentic QĐNDVN 4-star straight centerline layout (Dai Uy / Dai Ta: 2 parallel bars + 4 crisp inline stars!)
+					var r4: float = star_r * 0.78
+					var x0_4: float = sx_e * 0.0135 * s_len
+					var step_4: float = -sx_e * 0.0160 * s_len
+					for si_4 in range(4):
+						var sx_4: float = x0_4 + float(si_4) * step_4
+						_append_cyl_xform(st, ep_xf, Vector3(sx_4, star_y + 0.0002, 0.0), r4 * 0.86, r4, star_h + 0.0002, c_gold_hi, 5)
 
 
 static func _append_marine_chest_rank_patch(
@@ -1903,13 +1910,14 @@ static func _append_marine_chest_rank_patch(
 	# Compact Velcro VPA rank patch mounted cleanly on upper chest admin panel (clear of straps & radio!)
 	var c_patch := Color(0.14, 0.19, 0.12)
 	var c_gold := Color(0.92, 0.76, 0.24)
+	var c_gold_hi := Color(0.98, 0.83, 0.26)
 	var c_red := Color(0.80, 0.16, 0.16)
 	var c_qncn := Color(0.90, 0.30, 0.48)
 	var px: float = 0.016
 	var py: float = 0.078
 	var pz: float = -chest_rz - 0.041
-	var pw: float = 0.062
-	var ph: float = 0.038
+	var pw: float = 0.068
+	var ph: float = 0.040
 
 	_append_box_colored(st, Vector3(px, py, pz), Vector3(pw + 0.005, ph + 0.005, 0.004), c_gold)
 	_append_box_colored(st, Vector3(px, py, pz - 0.0015), Vector3(pw, ph, 0.004), c_patch)
@@ -1951,30 +1959,34 @@ static func _append_marine_chest_rank_patch(
 				bars = 2; stars = 3
 			"dai_ta":
 				bars = 2; stars = 4
+			"thieu_tuong", "chuan_do_doc":
+				bars = 0; stars = 1
 			_:
 				bars = 2; stars = 2
-		if bars >= 1:
-			_append_box_colored(st, Vector3(px - 0.022, py, pz - 0.0045), Vector3(0.0052, ph - 0.006, 0.0028), c_gold)
-		if bars >= 2:
-			_append_box_colored(st, Vector3(px - 0.013, py, pz - 0.0045), Vector3(0.0052, ph - 0.006, 0.0028), c_gold)
-		var sx0: float = px + (0.008 if bars >= 2 else 0.005)
-		var sr: float = 0.0046
+		# Horizontal lower bars + crisp straight row of stars above (standard K20 Velcro rank tab)
+		if bars == 1:
+			_append_box_colored(st, Vector3(px, py - 0.0115, pz - 0.0045), Vector3(pw - 0.008, 0.0046, 0.0030), c_gold_hi)
+		elif bars >= 2:
+			_append_box_colored(st, Vector3(px, py - 0.0135, pz - 0.0045), Vector3(pw - 0.008, 0.0044, 0.0030), c_gold_hi)
+			_append_box_colored(st, Vector3(px, py - 0.0055, pz - 0.0045), Vector3(pw - 0.008, 0.0044, 0.0030), c_gold_hi)
+		var sy: float = py if bars == 0 else (py + (0.0082 if bars >= 2 else 0.0058))
+		var sr: float = 0.0062 if bars == 0 else 0.0046
 		var star_rot := Vector3(PI * 0.5, 0.0, 0.0)
 		match stars:
 			1:
-				_append_cyl_colored(st, Vector3(sx0, py, pz - 0.0050), sr, sr, 0.0032, c_gold, 5, star_rot)
+				_append_cyl_colored(st, Vector3(px, sy, pz - 0.0050), sr, sr, 0.0036, c_gold_hi, 5, star_rot)
 			2:
-				_append_cyl_colored(st, Vector3(sx0 - 0.006, py, pz - 0.0050), sr, sr, 0.0032, c_gold, 5, star_rot)
-				_append_cyl_colored(st, Vector3(sx0 + 0.006, py, pz - 0.0050), sr, sr, 0.0032, c_gold, 5, star_rot)
+				_append_cyl_colored(st, Vector3(px - 0.0095, sy, pz - 0.0050), sr, sr, 0.0036, c_gold_hi, 5, star_rot)
+				_append_cyl_colored(st, Vector3(px + 0.0095, sy, pz - 0.0050), sr, sr, 0.0036, c_gold_hi, 5, star_rot)
 			3:
-				_append_cyl_colored(st, Vector3(sx0 - 0.007, py + 0.006, pz - 0.0050), sr, sr, 0.0032, c_gold, 5, star_rot)
-				_append_cyl_colored(st, Vector3(sx0 - 0.007, py - 0.006, pz - 0.0050), sr, sr, 0.0032, c_gold, 5, star_rot)
-				_append_cyl_colored(st, Vector3(sx0 + 0.007, py, pz - 0.0050), sr, sr, 0.0032, c_gold, 5, star_rot)
+				_append_cyl_colored(st, Vector3(px - 0.0155, sy, pz - 0.0050), sr, sr, 0.0036, c_gold_hi, 5, star_rot)
+				_append_cyl_colored(st, Vector3(px, sy, pz - 0.0050), sr, sr, 0.0036, c_gold_hi, 5, star_rot)
+				_append_cyl_colored(st, Vector3(px + 0.0155, sy, pz - 0.0050), sr, sr, 0.0036, c_gold_hi, 5, star_rot)
 			4:
-				_append_cyl_colored(st, Vector3(sx0 - 0.009, py, pz - 0.0050), sr * 0.92, sr * 0.92, 0.0032, c_gold, 5, star_rot)
-				_append_cyl_colored(st, Vector3(sx0, py + 0.0068, pz - 0.0050), sr * 0.92, sr * 0.92, 0.0032, c_gold, 5, star_rot)
-				_append_cyl_colored(st, Vector3(sx0, py - 0.0068, pz - 0.0050), sr * 0.92, sr * 0.92, 0.0032, c_gold, 5, star_rot)
-				_append_cyl_colored(st, Vector3(sx0 + 0.009, py, pz - 0.0050), sr * 0.92, sr * 0.92, 0.0032, c_gold, 5, star_rot)
+				var sr4: float = sr * 0.96
+				for si_p in range(4):
+					var sx_p: float = px - 0.0216 + float(si_p) * 0.0144
+					_append_cyl_colored(st, Vector3(sx_p, sy, pz - 0.0050), sr4, sr4, 0.0038, c_gold_hi, 5, star_rot)
 
 
 static func _get_or_build_gear_mesh(
@@ -3821,7 +3833,20 @@ static func apply_pose(
 	var is_seated_act := is_seated_activity(activity)
 	var is_bar_exercise := (activity == "pull_up" or activity == "pull_up_high" or activity == "parallel_dips")
 	var is_swimming_act := (activity == "swim_tread" or activity == "swim_stroke")
-	var is_sleep_act := (activity == "sleep_lie" or activity == "sleep_cuddle_husband" or activity == "sleep_cuddle_wife")
+	var is_bed_handshake := (activity == "bed_handshake")
+	var is_handshake_act := (
+		activity == "handshake_giver"
+		or activity == "handshake_receiver"
+		or activity == "handshake_bow_seated"
+		or activity == "sit_handshake"
+		or is_bed_handshake
+	)
+	var is_sleep_act := (
+		activity == "sleep_lie"
+		or activity == "sleep_cuddle_husband"
+		or activity == "sleep_cuddle_wife"
+		or is_bed_handshake
+	)
 	var is_affection_act := (
 		activity == "kiss_forehead_giver"
 		or activity == "kiss_forehead_receiver"
@@ -3881,6 +3906,7 @@ static func apply_pose(
 			is_salute_like
 			or is_sleep_act
 			or is_affection_act
+			or is_handshake_act
 			or is_empty_hand_v10_act
 			or (active_prop_name == "volleyball" and activity == "wave")
 		)
@@ -3909,7 +3935,7 @@ static func apply_pose(
 				or activity == "crouch_sort_produce"
 				or activity == "mend_fishing_net"
 			)
-			show_l = (not is_salute_like) and (not is_sleep_act) and (not is_affection_act) and (not is_empty_l_act)
+			show_l = (not is_salute_like) and (not is_sleep_act) and (not is_affection_act) and (not is_handshake_act) and (not is_empty_l_act)
 		elif off_rule == "study":
 			show_l = (activity == "study_write" or activity == "study_class")
 		elif off_rule == "doctor":
@@ -5993,6 +6019,135 @@ static func apply_pose(
 			thigh_l_e = Vector3(0.02, 0.0, 0.04)
 			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
 
+		"handshake_giver":
+			# V12.0.0 FK-verified bilateral standing handshake (Commander): straight palm at (+0.043, 1.098, -0.506) for actor_sep=1.03m
+			var hs_shake := sin(t * 8.5) * 0.11
+			spine_e = Vector3(-0.05 + breath * 0.008, 0.0, 0.0)
+			chest_e = Vector3(-0.02 + breath * 0.012, 0.10, 0.0)
+			shld_l_e = Vector3(0.0, -0.02, -breath * 0.015)
+			shld_r_e = Vector3(0.0, 0.08, -0.02 + hs_shake * 0.15)
+			arm_r_e = Vector3(0.88 - hs_shake * 0.50, 0.0, 0.02)
+			fore_r_e = Vector3(0.40 + hs_shake * 1.65, 0.0, 0.16)
+			hand_r_e = Vector3(-0.04 - hs_shake * 0.50, 0.0, -0.04)
+			finger_r_e = Vector3(0.14, 0.0, 0.58)
+			arm_l_e = Vector3(0.06, 0.0, 0.07)
+			fore_l_e = Vector3(0.22, 0.0, -0.04)
+			hand_l_e = Vector3(0.05, 0.0, 0.04)
+			finger_l_e = Vector3(0.04, 0.0, -0.18)
+			neck_e = Vector3(-0.02, -0.04, 0.0)
+			head_e = Vector3(-0.03 + sin(t * 3.0) * 0.03, -0.05, 0.0)
+			thigh_l_e = Vector3(0.02, 0.0, 0.04)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+
+		"handshake_receiver":
+			# V12.0.0 FK-verified bilateral standing handshake (NPC facing Commander): synchronized straight clasp + respectful nod
+			var hr_shake := sin(t * 8.5) * 0.11
+			var hr_nod := sin(t * 3.2) * 0.04
+			var is_fem_hr := (rig_btype == "female_adult" or rig_btype == "teen_female" or rig_btype == "phuong_anh")
+			spine_e = Vector3(-0.05 + breath * 0.008, 0.0, 0.0)
+			chest_e = Vector3(-0.02 + breath * 0.012, 0.10, 0.0)
+			shld_l_e = Vector3(0.0, -0.02, -breath * 0.015)
+			shld_r_e = Vector3(0.0, 0.08, -0.02 + hr_shake * 0.15)
+			if is_fem_hr:
+				arm_r_e = Vector3(0.96 - hr_shake * 0.50, 0.0, 0.01)
+				fore_r_e = Vector3(0.38 + hr_shake * 1.65, 0.0, 0.10)
+			else:
+				arm_r_e = Vector3(0.88 - hr_shake * 0.50, 0.0, 0.02)
+				fore_r_e = Vector3(0.40 + hr_shake * 1.65, 0.0, 0.16)
+			hand_r_e = Vector3(-0.04 - hr_shake * 0.50, 0.0, -0.04)
+			finger_r_e = Vector3(0.14, 0.0, 0.58)
+			arm_l_e = Vector3(0.06, 0.0, 0.07)
+			fore_l_e = Vector3(0.22, 0.0, -0.04)
+			hand_l_e = Vector3(0.05, 0.0, 0.04)
+			finger_l_e = Vector3(0.04, 0.0, -0.18)
+			neck_e = Vector3(-0.03 + hr_nod * 0.4, -0.04, 0.0)
+			head_e = Vector3(-0.06 + hr_nod, -0.05, 0.0)
+			thigh_l_e = Vector3(0.02, 0.0, 0.04)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.04)
+
+		"handshake_bow_seated":
+			# V12.0.0 Commander warm slight bow shaking hand of seated or bedridden NPC (palm at Y ~= 0.97m, reach 0.44m!)
+			var hb_shake := sin(t * 7.5) * 0.09
+			spine_e = Vector3(-0.14 + breath * 0.008, 0.0, 0.0)
+			chest_e = Vector3(-0.07 + breath * 0.010, 0.10, 0.0)
+			shld_l_e = Vector3(0.0, -0.02, -breath * 0.012)
+			shld_r_e = Vector3(0.0, 0.10, -0.02 + hb_shake * 0.14)
+			arm_r_e = Vector3(0.76 + hb_shake * 0.55, 0.0, 0.02)
+			fore_r_e = Vector3(0.36 + hb_shake * 0.80, 0.0, 0.18)
+			hand_r_e = Vector3(-0.06 - hb_shake * 0.30, 0.0, -0.04)
+			finger_r_e = Vector3(0.14, 0.0, 0.58)
+			arm_l_e = Vector3(0.08, 0.0, 0.08)
+			fore_l_e = Vector3(0.28, 0.0, -0.04)
+			hand_l_e = Vector3(0.05, 0.0, 0.04)
+			finger_l_e = Vector3(0.04, 0.0, -0.18)
+			neck_e = Vector3(-0.06, -0.04, 0.0)
+			head_e = Vector3(-0.16 + sin(t * 2.8) * 0.025, -0.05, 0.0)
+			thigh_l_e = Vector3(0.04, 0.0, 0.05)
+			thigh_r_e = Vector3(-0.02, 0.0, -0.05)
+
+		"sit_handshake":
+			# V12.0.0 Seated NPC reaching right hand warmly to Commander (exact sit_chair hips/legs -> 0mm chair clipping!)
+			var sh_shake := sin(t * 7.5) * 0.09
+			var is_fem_sh := (rig_btype == "female_adult" or rig_btype == "teen_female" or rig_btype == "phuong_anh")
+			hips_off = Vector3(0.0, seat_drop, 0.02)
+			thigh_l_e = Vector3(sit_thigh_x, 0.0, 0.04)
+			thigh_r_e = Vector3(sit_thigh_x, 0.0, -0.04)
+			shin_l_e = Vector3(sit_shin_x, 0.0, 0.0)
+			shin_r_e = Vector3(sit_shin_x, 0.0, 0.0)
+			foot_l_e = Vector3(sit_foot_x, 0.0, 0.0)
+			foot_r_e = Vector3(sit_foot_x, 0.0, 0.0)
+			spine_e = Vector3(-0.10 + breath * 0.010, 0.0, 0.0)
+			chest_e = Vector3(-0.04 + breath * 0.012, 0.10, 0.0)
+			shld_l_e = Vector3(0.0, 0.0, -breath * 0.012)
+			shld_r_e = Vector3(0.0, 0.08, 0.02 + sh_shake * 0.14)
+			if is_fem_sh:
+				arm_r_e = Vector3(1.12 + sh_shake * 0.55, 0.0, 0.01)
+				fore_r_e = Vector3(0.70 + sh_shake * 0.80, 0.0, 0.14)
+			else:
+				arm_r_e = Vector3(1.00 + sh_shake * 0.55, 0.0, 0.02)
+				fore_r_e = Vector3(0.76 + sh_shake * 0.80, 0.0, 0.24)
+			hand_r_e = Vector3(-0.14 - sh_shake * 0.30, 0.0, -0.06)
+			finger_r_e = Vector3(0.14, 0.0, 0.58)
+			arm_l_e = Vector3(0.36, 0.0, 0.08)
+			fore_l_e = Vector3(0.84, 0.0, -0.18)
+			hand_l_e = Vector3(0.12, 0.0, 0.0)
+			neck_e = Vector3(0.08, -0.04, 0.0)
+			head_e = Vector3(0.12 + sin(t * 2.8) * 0.03, -0.05, 0.0)
+
+		"bed_handshake":
+			# V12.0.0 Bedridden/hospital patient lifting right arm upward toward Commander's bedside (supports right +1 & left -1 bedside -> <= 0.19m palm contact, exact sleep_lie hips/legs -> 0mm bed clip!)
+			var bh_shake := sin(t * 7.5) * 0.08
+			var bh_side: float = float(rig.get("bed_handshake_side", 1.0))
+			var is_left_side: bool = bh_side < 0.0
+			hips_off = Vector3(0.0, (-hips_rest_y + 0.13 * rig_scale) * inv_scale, 0.0)
+			hips_e = Vector3(PI * 0.5, 0.0, 0.0)
+			spine_e = Vector3(breath * 0.015, 0.0, 0.0)
+			arm_l_e = Vector3(0.06, 0.0, 0.16)
+			fore_l_e = Vector3(0.28, 0.0, -0.18)
+			if is_left_side:
+				chest_e = Vector3(breath * 0.022, -0.06, 0.0)
+				neck_e = Vector3(0.05, 0.18, 0.06)
+				head_e = Vector3(0.08 + sin(t * 2.6) * 0.03, 0.28, 0.10)
+				shld_r_e = Vector3(0.0, 0.16, 0.04 + bh_shake * 0.14)
+				arm_r_e = Vector3(1.18 + bh_shake * 0.55, -0.82, 0.05)
+				fore_r_e = Vector3(0.35 + bh_shake * 0.85, 0.0, 0.40)
+				hand_r_e = Vector3(-0.08 - bh_shake * 0.30, 0.0, 0.04)
+			else:
+				chest_e = Vector3(breath * 0.022, 0.04, 0.0)
+				neck_e = Vector3(0.05, -0.18, -0.06)
+				head_e = Vector3(0.08 + sin(t * 2.6) * 0.03, -0.28, -0.10)
+				shld_r_e = Vector3(0.0, 0.06, 0.02 + bh_shake * 0.14)
+				arm_r_e = Vector3(1.18 + bh_shake * 0.55, 0.74, -0.08)
+				fore_r_e = Vector3(0.35 + bh_shake * 0.85, 0.0, -0.26)
+				hand_r_e = Vector3(-0.08 - bh_shake * 0.30, 0.0, -0.04)
+			finger_r_e = Vector3(0.14, 0.0, 0.58)
+			thigh_l_e = Vector3(0.08, 0.0, 0.04)
+			shin_l_e = Vector3(-0.16, 0.0, 0.0)
+			foot_l_e = Vector3(-0.22, 0.0, 0.0)
+			thigh_r_e = Vector3(0.05, 0.0, -0.04)
+			shin_r_e = Vector3(-0.10, 0.0, 0.0)
+			foot_r_e = Vector3(-0.22, 0.0, 0.0)
+
 		"sit_idle_relaxed":
 			# Comfortable relaxed seated idle on porch bench, living room sofa, or outdoor canteen!
 			hips_off = Vector3(0.0, seat_drop, 0.02)
@@ -6237,7 +6392,7 @@ static func apply_pose(
 		b_a = clampf(1.0 - exp(-k_stiff * eff_dt), 0.02, 1.0)
 
 	# Smooth Head Look-At (clamped safely to ±42° = ±0.7330 rad, split 35% Neck + 65% Head!)
-	if not is_lod_far and not is_sleep_act and not is_affection_act and activity != "pushup" and activity != "binoculars_look" and activity != "binocular_sweep" and not is_bar_exercise and not is_swimming_act:
+	if not is_lod_far and not is_sleep_act and not is_affection_act and not is_handshake_act and activity != "pushup" and activity != "binoculars_look" and activity != "binocular_sweep" and not is_bar_exercise and not is_swimming_act:
 		var clamped_yaw := clampf(look_yaw, -0.7330, 0.7330)
 		var clamped_pitch := clampf(look_pitch, -0.52, 0.65)
 		var look_a := 1.0 if b_a >= 0.99 else clampf(1.0 - exp(-8.5 * eff_dt), 0.05, 1.0)
@@ -6260,6 +6415,7 @@ static func apply_pose(
 			(not is_seated_act)
 			and (not is_sleep_act)
 			and (not is_affection_act)
+			and (not is_handshake_act)
 			and activity != "volleyball_play"
 			and activity != "volleyball_dig"
 			and activity != "volleyball_set"
@@ -6399,6 +6555,7 @@ static func apply_pose(
 		and (activity != "pushup")
 		and (not is_salute_like)
 		and (not is_affection_act)
+		and (not is_handshake_act)
 		and (activity != "binoculars_look")
 		and (activity != "binocular_sweep")
 		and (activity != "swim_stroke")

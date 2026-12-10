@@ -5,6 +5,7 @@ extends Node
 
 signal weather_changed(weather_name: String)
 signal day_changed(day_number: int)
+signal calendar_date_changed(date_dict: Dictionary)
 signal stamina_changed(new_stamina: float)
 signal commander_stats_changed()
 signal outfit_changed(outfit_idx: int, outfit_name: String)
@@ -30,6 +31,32 @@ const COMMANDER_NAME := "Quốc Thông"
 const COMMANDER_WIFE := "Phương Anh"
 const COMMANDER_SON := "Quốc Minh"
 const COMMANDER_DAUGHTER := "Minh Anh"
+
+const COMMANDER_RANK_CODE: String = "dai_ta"
+const COMMANDER_RANK_LABEL: String = "Đại tá"
+const COMMANDER_RANK_DETAIL: String = "2 vạch · 4 sao"
+const CALENDAR_START_YEAR: int = 2026
+const CALENDAR_START_MONTH: int = 5
+const CALENDAR_START_DAY: int = 4 # Thứ 2 · 04/05/2026 chuẩn lịch dương thật 100%, Ngày 1 = Thứ 2
+const CALENDAR_START_WEEKDAY: int = 1 # 1=Thứ 2 .. 7=Chủ Nhật
+const CALENDAR_WEEKDAY_LABELS: PackedStringArray = [
+	"Thứ 2",
+	"Thứ 3",
+	"Thứ 4",
+	"Thứ 5",
+	"Thứ 6",
+	"Thứ 7",
+	"Chủ Nhật",
+]
+const CALENDAR_WEEKDAY_SHORTS: PackedStringArray = [
+	"T2",
+	"T3",
+	"T4",
+	"T5",
+	"T6",
+	"T7",
+	"CN",
+]
 
 const DEFAULT_WAREHOUSE_STOCK: Dictionary = {
 	"rations": 85,
@@ -402,6 +429,7 @@ func reset_session_for_new_game() -> void:
 	stamina_changed.emit(stamina)
 	family_bond_changed.emit(family_bond)
 	buff_changed.emit("", 0.0)
+	calendar_date_changed.emit(get_calendar_date())
 	commander_stats_changed.emit()
 	settings_changed.emit()
 
@@ -495,13 +523,14 @@ func _process(delta: float) -> void:
 
 	if not time_paused and not title_screen_open and not cinematic_playing:
 		_session_play_time_s += delta
-		# 3x slower daytime (06:00..18:00 -> 36 real min at 1x), normal nighttime (18:00..06:00 -> 12 real min at 1x)
-		var clock_rate := (1.0 / 3.0) if (time_of_day >= 6.0 and time_of_day < 18.0) else 1.0
+		# 6x slower daytime (06:00..18:00 -> 72.0 real min at 1x), normal nighttime (18:00..06:00 -> 12.0 real min at 1x; total 24h = 84.0 min)
+		var clock_rate := (1.0 / 6.0) if (time_of_day >= 6.0 and time_of_day < 18.0) else 1.0
 		time_of_day += (delta * time_speed_minutes_per_sec * clock_rate) / 60.0
 		if time_of_day >= 24.0:
 			time_of_day -= 24.0
 			day_count += 1
 			day_changed.emit(day_count)
+			calendar_date_changed.emit(get_calendar_date())
 
 		if buff_timer > 0.0:
 			buff_timer = maxf(0.0, buff_timer - delta)
@@ -580,6 +609,7 @@ func advance_time_hours(delta_hours: float) -> void:
 		for _i in range(days_crossed):
 			day_count += 1
 			day_changed.emit(day_count)
+			calendar_date_changed.emit(get_calendar_date())
 
 
 func advance_time_with_sleep(target_hour: float) -> bool:
@@ -588,6 +618,7 @@ func advance_time_with_sleep(target_hour: float) -> bool:
 	if new_day:
 		day_count += 1
 		day_changed.emit(day_count)
+		calendar_date_changed.emit(get_calendar_date())
 	set_time_hours(norm_target)
 	return new_day
 
@@ -819,6 +850,72 @@ func get_time_string() -> String:
 	return "%02d:%02d" % [hh, mm]
 
 
+static func _days_in_month(year: int, month: int) -> int:
+	match month:
+		1, 3, 5, 7, 8, 10, 12:
+			return 31
+		4, 6, 9, 11:
+			return 30
+		2:
+			var is_leap := ((year % 4 == 0) and (year % 100 != 0)) or (year % 400 == 0)
+			return 29 if is_leap else 28
+		_:
+			return 30
+
+
+func get_calendar_date(for_day_count: int = -1) -> Dictionary:
+	var d: int = maxi(1, day_count if for_day_count < 0 else for_day_count)
+	var offset: int = d - 1
+	var year: int = CALENDAR_START_YEAR
+	var month: int = CALENDAR_START_MONTH
+	var day: int = CALENDAR_START_DAY
+	var rem: int = offset
+	while rem > 0:
+		var dim: int = _days_in_month(year, month)
+		var left_in_month: int = dim - day
+		if rem <= left_in_month:
+			day += rem
+			rem = 0
+		else:
+			rem -= (left_in_month + 1)
+			day = 1
+			month += 1
+			if month > 12:
+				month = 1
+				year += 1
+	var weekday_idx: int = (((CALENDAR_START_WEEKDAY - 1) + offset) % 7) + 1
+	var w_idx: int = clampi(weekday_idx - 1, 0, CALENDAR_WEEKDAY_LABELS.size() - 1)
+	var weekday_label: String = CALENDAR_WEEKDAY_LABELS[w_idx]
+	var weekday_short: String = CALENDAR_WEEKDAY_SHORTS[w_idx]
+	var date_short: String = "%02d/%02d" % [day, month]
+	var date_full: String = "%02d/%02d/%04d" % [day, month, year]
+	var display_short: String = "%s · %s" % [weekday_short, date_short]
+	var display_full: String = "%s, %s" % [weekday_label, date_full]
+	return {
+		"day_count": d,
+		"weekday_idx": weekday_idx,
+		"weekday_label": weekday_label,
+		"weekday_short": weekday_short,
+		"day": day,
+		"month": month,
+		"year": year,
+		"date_short": date_short,
+		"date_full": date_full,
+		"display_short": display_short,
+		"display_full": display_full,
+	}
+
+
+func get_short_calendar_string(for_day_count: int = -1) -> String:
+	var cal: Dictionary = get_calendar_date(for_day_count)
+	return str(cal["display_short"])
+
+
+func get_full_calendar_string(for_day_count: int = -1) -> String:
+	var cal: Dictionary = get_calendar_date(for_day_count)
+	return "%s (Ngày %d)" % [str(cal["display_full"]), int(cal["day_count"])]
+
+
 func get_weather_label_vi() -> String:
 	match weather:
 		"rain":
@@ -890,6 +987,10 @@ func add_inventory(item_key: String, delta_amount: int) -> int:
 func get_commander_display_name() -> String:
 	var trimmed := commander_name.strip_edges()
 	return trimmed if not trimmed.is_empty() else COMMANDER_NAME
+
+
+func get_commander_titled_name() -> String:
+	return "%s %s" % [COMMANDER_RANK_LABEL, get_commander_display_name()]
 
 
 func get_family_members() -> Dictionary:

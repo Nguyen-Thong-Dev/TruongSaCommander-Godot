@@ -42,7 +42,7 @@ const VPA_RANKS: Array[Dictionary] = [
 	{"code": "dai_ta", "label": "Đại tá", "index": 12, "tier": "ta", "merit_req": 110},
 ]
 
-## V8.2.0 10 Reassignable Island Duty Posts (shared contract with LivingIslandAI & CommanderTablet)
+## V12.0.0 12 Reassignable Island Duty Posts (shared contract with LivingIslandAI & CommanderTablet)
 const ASSIGNABLE_POSTS: Array[Dictionary] = [
 	{"id": "default", "label": "Đơn vị gốc", "pos": Vector3(0.0, 2.52, -138.0)},
 	{"id": "guard_monument", "label": "Chốt Cột Mốc Chủ Quyền", "pos": Vector3(6.8, 2.52, -138.0)},
@@ -54,18 +54,22 @@ const ASSIGNABLE_POSTS: Array[Dictionary] = [
 	{"id": "post_aewc", "label": "Hầm AEW&C", "pos": Vector3(-20.0, 2.65, -361.0)},
 	{"id": "post_logistics", "label": "Kho Hậu Cần", "pos": Vector3(44.0, 2.52, -127.8)},
 	{"id": "post_clinic", "label": "Bệnh Viện Quân Dân Y", "pos": Vector3(-134.8, 2.62, -168.0)},
+	{"id": "post_guest_house", "label": "Trực Nhà Khách Thủ Đô", "pos": Vector3(-31.8, 2.52, -172.0)},
+	{"id": "post_pier_3", "label": "Cầu Cảng CSB 8002/8005", "pos": Vector3(218.0, 2.95, 54.0)},
 ]
 
-## V8.2.0 Canonical Unit Filter Categories for Phòng Quân Lực (48 Military Personnel)
+## V12.0.0 Canonical Unit Filter Categories for Phòng Quân Lực (88 Military Personnel · 10 Units)
 const PERSONNEL_UNITS: Array[Dictionary] = [
 	{"id": "all", "label": "Tất Cả"},
 	{"id": "hq", "label": "Sở Chỉ Huy"},
+	{"id": "hq179", "label": "Tàu HQ-179"},
+	{"id": "coast_guard", "label": "Cảnh Sát Biển"},
+	{"id": "sub_crew", "label": "Tàu Ngầm"},
+	{"id": "aviation", "label": "Không Quân"},
 	{"id": "marine", "label": "Lữ 147 HQĐB"},
 	{"id": "radar", "label": "Radar"},
 	{"id": "uav", "label": "UAV"},
-	{"id": "sub_crew", "label": "Tàu Ngầm"},
 	{"id": "medical", "label": "Quân Y"},
-	{"id": "aviation", "label": "Không Quân"},
 	{"id": "guard", "label": "Vệ Binh"},
 ]
 
@@ -77,7 +81,8 @@ const PERSONNEL_TITLE_PREFIXES: PackedStringArray = [
 ]
 
 const DAY1_PROMOTION_SEED_IDS: PackedStringArray = [
-	"mar_7",
+	"mar_4",
+	"hq_duty_off",
 ]
 
 ## 9 Paved-Road KamAZ-65224 Logistics Hauling Routes (6 Island + 3 Oil & Gas Fuel Depot Routes — 100% unobstructed aprons & asphalt roads)
@@ -585,6 +590,8 @@ var _personnel_dossiers: Array[Dictionary] = []
 var _personnel_dossier_seq: int = 1
 var _promotion_history: Array[Dictionary] = []
 var _pending_personnel_save: Dictionary = {}
+var _last_tracked_morale: float = -1.0
+var _morale_shield_refunding: bool = false
 
 
 func _ready() -> void:
@@ -615,6 +622,9 @@ func _connect_life_event_signals() -> void:
 			GameState.connect("day_changed", _on_day_changed)
 		if GameState.has_signal("settings_changed") and not GameState.is_connected("settings_changed", _on_life_events_changed):
 			GameState.connect("settings_changed", _on_life_events_changed)
+		if GameState.has_signal("commander_stats_changed") and not GameState.is_connected("commander_stats_changed", _on_commander_stats_changed):
+			GameState.connect("commander_stats_changed", _on_commander_stats_changed)
+		_last_tracked_morale = float(GameState.morale)
 	if OilGasManager != null and is_instance_valid(OilGasManager):
 		if OilGasManager.has_signal("oil_state_changed") and not OilGasManager.is_connected("oil_state_changed", _on_oil_state_changed):
 			OilGasManager.connect("oil_state_changed", _on_oil_state_changed)
@@ -663,6 +673,8 @@ func _exit_tree() -> void:
 			GameState.disconnect("day_changed", _on_day_changed)
 		if GameState.has_signal("settings_changed") and GameState.is_connected("settings_changed", _on_life_events_changed):
 			GameState.disconnect("settings_changed", _on_life_events_changed)
+		if GameState.has_signal("commander_stats_changed") and GameState.is_connected("commander_stats_changed", _on_commander_stats_changed):
+			GameState.disconnect("commander_stats_changed", _on_commander_stats_changed)
 	if OilGasManager != null and is_instance_valid(OilGasManager):
 		if OilGasManager.has_signal("oil_state_changed") and OilGasManager.is_connected("oil_state_changed", _on_oil_state_changed):
 			OilGasManager.disconnect("oil_state_changed", _on_oil_state_changed)
@@ -3567,6 +3579,10 @@ func _resolve_unit_info(faction_group: String) -> Dictionary:
 	match grp:
 		"military", "cultural", "hq":
 			return {"unit_id": "hq", "unit_label": "Sở Chỉ Huy"}
+		"hq179", "hq_179", "frigate":
+			return {"unit_id": "hq179", "unit_label": "Tàu HQ-179"}
+		"coast_guard", "csb", "csb8002", "csb8005":
+			return {"unit_id": "coast_guard", "unit_label": "Cảnh Sát Biển"}
 		"marine":
 			return {"unit_id": "marine", "unit_label": "Lữ 147 HQĐB"}
 		"radar":
@@ -3592,6 +3608,10 @@ func _normalize_unit_filter(unit_filter: String) -> String:
 	match f:
 		"hq", "military", "hq_command", "cultural":
 			return "hq"
+		"hq179", "hq_179", "frigate":
+			return "hq179"
+		"coast_guard", "csb", "csb8002", "csb8005":
+			return "coast_guard"
 		"marine", "b147", "brigade_147":
 			return "marine"
 		"radar":
@@ -3677,23 +3697,112 @@ func _parse_military_identity(raw_name: String) -> Dictionary:
 	}
 
 
-func _resolve_role_rank_cap(npc_id: String, init_rank_idx: int, role_title: String, is_qncn: bool) -> int:
-	# Island Chief of Staff & Political Commissar can rise up to Đại tá (12)
-	if npc_id == "cmd_cos" or npc_id == "cmd_pol":
-		return 12
-	# Battalion, Company, Airspace, Medical & HQ department commanders up to Trung tá (10)
-	if npc_id in ["hq_personnel", "cmd_ops", "cmd_log", "mar_1", "av_1", "uav_cmd_1", "med_doc", "med_doc_2", "sub_5"]:
-		return 10
-	if init_rank_idx >= 9:
-		return 10
-	# Company/platoon officers & QNCN specialists up to Thiếu tá (9)
-	if init_rank_idx >= 5 or is_qncn:
-		return 9
-	# Senior NCOs (Trung sĩ / Thượng sĩ) up to Trung úy (6)
-	if init_rank_idx >= 3 or role_title.contains("Tiểu đội trưởng") or role_title.contains("Quân y"):
-		return 6
-	# Junior enlisted (Binh nhì / Binh nhất / Hạ sĩ) up to Thiếu úy (5)
-	return 5
+func _resolve_role_rank_cap(npc_id: String, init_rank_idx: int, _role_title: String, is_qncn: bool) -> int:
+	var cap: int = 4
+	# 1. Chính ủy Đảo: Đại tá (12 — đồng cấp Thủ Trưởng)
+	if npc_id == "cmd_pol":
+		cap = 12
+	# 2. Phó CHT/Tham mưu trưởng, Phó Chính ủy, Phó CHT Hậu cần-Kỹ thuật: Thượng tá (11)
+	elif npc_id in ["cmd_cos", "cmd_dpol", "cmd_dlog"]:
+		cap = 11
+	# 3. Chủ nhiệm ban / Trưởng ban chủ chốt / Thuyền trưởng & CTV HQ-179 / Phi đội trưởng Su-30 / ĐĐT HQĐB / Bệnh xá trưởng / TĐT UAV: Trung tá (10)
+	elif npc_id in [
+		"cmd_pol_chief",
+		"cmd_ops",
+		"cmd_log",
+		"hq_personnel",
+		"hq179_cpt",
+		"hq179_pol",
+		"pil_su30_8581_1",
+		"mar_1",
+		"med_doc",
+		"uav_cmd_1",
+	]:
+		cap = 10
+	# 4. Thuyền trưởng & CTV CSB 8002/8005 & Tàu ngầm, Phó TT/Trưởng ngành HQ-179, Trưởng ban TT-C4ISR, SQ Trực ban, Phi công chính/Cơ trưởng, Bác sĩ 2: Thiếu tá (9)
+	elif npc_id in [
+		"csb8002_cpt",
+		"csb8002_pol",
+		"csb8005_cpt",
+		"csb8005_pol",
+		"sub_6",
+		"sub_5",
+		"hq179_nav",
+		"hq179_wpn",
+		"hq_c4isr",
+		"hq_duty_off",
+		"pil_ec225_1",
+		"pil_vn8618_1",
+		"pil_su30_8581_2",
+		"pil_su30_8582_1",
+		"pil_c295m_1",
+		"pil_aewc_1",
+		"pil_casa_1",
+		"pil_ka27_1",
+		"pil_csbsar_1",
+		"av_1",
+		"med_doc_2",
+	]:
+		cap = 9
+	# 5. Quân nhân chuyên nghiệp (QNCN): Thiếu tá QNCN (9)
+	elif is_qncn:
+		cap = 9
+	# 6. Sĩ quan phụ / Phó TT CSB / SQ RHIB / Cơ phó / SQ Cơ điện-CIC / Trung đội trưởng / Đài trưởng Radar / Trắc thủ SQ UAV / SQ Tàu ngầm: Đại úy (8)
+	elif (
+		npc_id in [
+			"csb8002_xo",
+			"csb8002_rhib",
+			"csb8005_xo",
+			"csb8005_rhib",
+			"hq179_eng",
+			"hq179_cic",
+			"mar_2",
+			"mar_6",
+			"radar_s1a",
+			"radar_s2a",
+			"radar_s3a",
+			"uav_op_1",
+			"uav_op_2",
+			"sub_1",
+			"sub_2",
+			"sub_3",
+			"lib_guitar",
+		]
+		or (npc_id.begins_with("pil_") and npc_id.ends_with("_2"))
+	):
+		cap = 8
+	# 7. Hạ sĩ quan - Chiến sĩ (định danh biên chế HSQ-CS hoặc init_rank_idx <= 4, không phải sĩ quan/QNCN): Thượng sĩ (4)
+	elif (
+		npc_id in [
+			"hq_comms",
+			"hq_aide",
+			"hq_guard_1",
+			"hq_guard_2",
+			"hq_guard_3",
+			"hq_guard_4",
+			"gate_guard_1",
+			"gate_guard_2",
+			"mar_3",
+			"mar_4",
+			"mar_5",
+			"mar_7",
+			"mar_8",
+			"mar_9",
+			"mar_10",
+			"radar_s1b",
+			"radar_s2b",
+			"radar_s3b",
+			"uav_crew_1",
+			"med_medic",
+			"sub_4",
+		]
+		or init_rank_idx <= 4
+	):
+		cap = 4
+	# Fallback cho sĩ quan cấp úy khác: Đại úy (8)
+	else:
+		cap = 8
+	return maxi(init_rank_idx, cap)
 
 
 func _upgrade_role_title_on_promotion(old_role: String, old_rank_code: String, new_rank_code: String) -> String:
@@ -3748,13 +3857,18 @@ func _build_fresh_personnel_record(base: Dictionary, npc_ref: Node) -> Dictionar
 	var unit_id := str(base["unit_id"])
 	var unit_label := str(base["unit_label"])
 	var cap_idx := int(base["max_rank_index"])
+	var cap_def := _get_rank_def_by_index(cap_idx)
+	var assigned_veh := str(base.get("assigned_vehicle_id", ""))
 
 	var h := absi(npc_id.hash())
 	var duty_days := 18
 	var merit := 20
-	if npc_id == "mar_7":
-		duty_days = 142
-		merit = 68
+	if npc_id == "mar_4":
+		duty_days = 112
+		merit = 66
+	elif npc_id == "hq_duty_off":
+		duty_days = 164
+		merit = 86
 	elif npc_id == "radar_s1a":
 		duty_days = 156
 		merit = 74
@@ -3770,8 +3884,6 @@ func _build_fresh_personnel_record(base: Dictionary, npc_ref: Node) -> Dictionar
 			duty_days = 18 + (h % 78)
 		if npc_id == "cmd_ops":
 			merit = 74
-		elif npc_id == "med_medic":
-			merit = 54
 		elif npc_id == "hq_guard_3":
 			merit = 55
 		else:
@@ -3787,10 +3899,14 @@ func _build_fresh_personnel_record(base: Dictionary, npc_ref: Node) -> Dictionar
 		"rank_label": rank_label,
 		"rank_index": init_idx,
 		"max_rank_index": cap_idx,
+		"rank_cap_index": cap_idx,
+		"rank_cap_label": str(cap_def["label"]),
+		"is_at_rank_cap": init_idx >= cap_idx,
 		"is_qncn": is_qncn,
 		"unit_id": unit_id,
 		"unit_label": unit_label,
 		"role_title": role_title,
+		"assigned_vehicle_id": assigned_veh,
 		"assigned_post_id": "default",
 		"assigned_post_label": _get_post_label("default"),
 		"duty_days": duty_days,
@@ -3880,6 +3996,8 @@ func register_military_roster(npcs: Array) -> void:
 		if npc_id.is_empty():
 			continue
 
+		var npc_veh_id: String = str(npc.get("assigned_vehicle_id")).strip_edges() if ("assigned_vehicle_id" in npc) else ""
+
 		if not _personnel_baselines.has(npc_id):
 			var raw_name := str(npc.get("display_name"))
 			var raw_role := str(npc.get("role_title"))
@@ -3887,7 +4005,9 @@ func register_military_roster(npcs: Array) -> void:
 			var parsed := _parse_military_identity(raw_name)
 			var uinfo := _resolve_unit_info(raw_grp)
 			var init_idx := int(parsed["rank_index"])
-			var init_qncn := bool(parsed["is_qncn"])
+			var npc_qncn := bool(npc.get("is_qncn")) if ("is_qncn" in npc) else false
+			var init_qncn := bool(parsed["is_qncn"]) or npc_qncn
+			var resolved_cap := _resolve_role_rank_cap(npc_id, init_idx, raw_role, init_qncn)
 			_personnel_baselines[npc_id] = {
 				"npc_id": npc_id,
 				"title_prefix": str(parsed["title_prefix"]),
@@ -3899,7 +4019,8 @@ func register_military_roster(npcs: Array) -> void:
 				"role_title": raw_role,
 				"unit_id": str(uinfo["unit_id"]),
 				"unit_label": str(uinfo["unit_label"]),
-				"max_rank_index": _resolve_role_rank_cap(npc_id, init_idx, raw_role, init_qncn),
+				"assigned_vehicle_id": npc_veh_id,
+				"max_rank_index": resolved_cap,
 			}
 
 		if not _personnel_order.has(npc_id):
@@ -3916,11 +4037,18 @@ func register_military_roster(npcs: Array) -> void:
 				var saved_rc := str(sd.get("rank_code", rec["rank_code"]))
 				var rdef := _get_rank_def_by_code(saved_rc)
 				var cap_i := int(rec["max_rank_index"])
-				var r_idx := clampi(int(rdef["index"]), 0, cap_i)
+				var saved_idx := int(rdef["index"])
+				var eff_cap := maxi(cap_i, saved_idx)
+				var r_idx := clampi(saved_idx, 0, eff_cap)
 				rdef = _get_rank_def_by_index(r_idx)
+				var eff_cap_def := _get_rank_def_by_index(eff_cap)
 				rec["rank_code"] = str(rdef["code"])
 				rec["rank_label"] = str(rdef["label"])
 				rec["rank_index"] = r_idx
+				rec["max_rank_index"] = eff_cap
+				rec["rank_cap_index"] = eff_cap
+				rec["rank_cap_label"] = str(eff_cap_def["label"])
+				rec["is_at_rank_cap"] = (r_idx >= eff_cap)
 				rec["is_qncn"] = bool(sd.get("is_qncn", rec["is_qncn"]))
 				var saved_role := str(sd.get("role_title", rec["role_title"])).strip_edges()
 				if not saved_role.is_empty():
@@ -3940,12 +4068,15 @@ func register_military_roster(npcs: Array) -> void:
 					bool(rec["is_qncn"]),
 					str(rec["base_name"])
 				)
+			rec["assigned_vehicle_id"] = npc_veh_id
 			_personnel_records[npc_id] = rec
 			force_sync = true
 			created_any_record = true
 		else:
 			rec = _personnel_records[npc_id] as Dictionary
 			rec["npc_ref"] = npc
+			if not npc_veh_id.is_empty():
+				rec["assigned_vehicle_id"] = npc_veh_id
 
 		_sync_record_to_npc(rec, force_sync)
 
@@ -3963,6 +4094,12 @@ func _resolve_soldier_world_pos(rec: Dictionary) -> Vector3:
 	var npc_v: Variant = rec.get("npc_ref", null)
 	if npc_v != null and is_instance_valid(npc_v) and npc_v is Node3D:
 		var npc := npc_v as Node3D
+		if npc.has_method("get_gps_world_position"):
+			var gps_v: Variant = npc.call("get_gps_world_position")
+			if gps_v is Vector3:
+				var gps_pos := gps_v as Vector3
+				if gps_pos.is_finite() and gps_pos.y > -50.0:
+					return gps_pos
 		var is_in := bool(npc.get("_staged_indoors")) or (str(npc.get("goal_mode")) == "indoor" and int(npc.get("_indoor_state")) == 2)
 		if is_in:
 			var bldg := str(npc.get("goal_building_id"))
@@ -4103,33 +4240,129 @@ func _check_auto_promotion_proposals(emit_signals: bool = true, max_new: int = -
 	return added
 
 
+func _has_meeting_buff(buff_id: String) -> bool:
+	if not is_inside_tree():
+		return false
+	var tree_b: SceneTree = get_tree()
+	if tree_b == null:
+		return false
+	var mm_b: Node = tree_b.get_first_node_in_group("hq_meeting_manager")
+	if mm_b != null and is_instance_valid(mm_b) and mm_b.has_method("has_active_buff"):
+		return bool(mm_b.call("has_active_buff", buff_id))
+	return false
+
+
+func apply_morale_delta(delta: float, reason: String = "") -> float:
+	if GameState == null or not is_instance_valid(GameState):
+		return 0.0
+	var eff_delta: float = delta
+	var shielded: bool = false
+	if eff_delta < 0.0 and _has_meeting_buff("morale_shield"):
+		eff_delta = snappedf(eff_delta * 0.5, 0.1)
+		shielded = true
+	_morale_shield_refunding = true
+	GameState.add_morale(eff_delta)
+	_last_tracked_morale = float(GameState.morale)
+	_morale_shield_refunding = false
+	if shielded:
+		var reason_txt := (" (%s)" % reason) if not reason.is_empty() else ""
+		command_announced.emit("[LÁ CHẮN TINH THẦN] Nghị quyết giữ vững sĩ khí giảm 50%% mức tụt Tình Quân Dân%s (%.1f -> %.1f)!" % [reason_txt, delta, eff_delta])
+	return eff_delta
+
+
+func _on_commander_stats_changed() -> void:
+	if _morale_shield_refunding or GameState == null or not is_instance_valid(GameState):
+		return
+	var cur_m: float = float(GameState.morale)
+	if _last_tracked_morale >= 0.0 and cur_m < _last_tracked_morale - 0.05:
+		var drop: float = _last_tracked_morale - cur_m
+		if drop <= 20.0 and _has_meeting_buff("morale_shield"):
+			var refund: float = snappedf(drop * 0.5, 0.1)
+			if refund > 0.0:
+				_morale_shield_refunding = true
+				GameState.add_morale(refund)
+				_last_tracked_morale = float(GameState.morale)
+				_morale_shield_refunding = false
+				command_announced.emit("[LÁ CHẮN TINH THẦN] Nghị quyết bảo vệ tinh thần quân dân: giảm 50%% mức tụt Sĩ khí (+%.1f bù bảo vệ)!" % refund)
+				return
+	_last_tracked_morale = cur_m
+
+
 func _on_day_changed(new_day: int) -> void:
-	# V8.4.0 Daily Fuel Economy Loop: gentle island consumption (-9 fuel) offset by +OilGasManager.get_daily_fuel_feed() (+6..+16 when rig online!)
+	var has_fuel_saver: bool = false
+	var has_promo_drive: bool = false
+	var has_morale_shield: bool = false
+	var tree_day: SceneTree = get_tree() if is_inside_tree() else null
+	if tree_day != null:
+		var mm_node: Node = tree_day.get_first_node_in_group("hq_meeting_manager")
+		if mm_node != null and is_instance_valid(mm_node) and mm_node.has_method("has_active_buff"):
+			has_fuel_saver = bool(mm_node.call("has_active_buff", "fuel_saver"))
+			has_promo_drive = bool(mm_node.call("has_active_buff", "promotion_drive"))
+			has_morale_shield = bool(mm_node.call("has_active_buff", "morale_shield"))
+
+	if has_morale_shield and GameState != null and GameState.has_method("add_morale"):
+		_morale_shield_refunding = true
+		GameState.add_morale(2.0)
+		_last_tracked_morale = float(GameState.morale)
+		_morale_shield_refunding = false
+		command_announced.emit("[LÁ CHẮN TINH THẦN · NGÀY %d] Nghị quyết giữ vững đoàn kết quân dân: +2 Tình Quân Dân buổi sáng & giảm 50%% tụt Sĩ khí khi xảy ra sự cố!" % new_day)
+
+	# V8.4.0 + V12.0.0 Daily Fuel Economy Loop: gentle island consumption (-9 fuel, or -6 with fuel_saver -30% buff) offset by +OilGasManager.get_daily_fuel_feed()
 	if GameState != null and GameState.has_method("add_warehouse_stock"):
 		var oil_feed := 0
 		if OilGasManager != null and is_instance_valid(OilGasManager) and OilGasManager.has_method("get_daily_fuel_feed"):
 			oil_feed = int(OilGasManager.call("get_daily_fuel_feed"))
-		var net_fuel := oil_feed - 9
+		var base_consume: int = 9
+		var daily_consume: int = int(roundf(float(base_consume) * 0.7)) if has_fuel_saver else base_consume
+		var net_fuel := oil_feed - daily_consume
 		if net_fuel != 0:
 			GameState.add_warehouse_stock("fuel", net_fuel)
 		var cur_fuel := int(GameState.warehouse_stock.get("fuel", 0)) if GameState.get("warehouse_stock") is Dictionary else 0
+		var saver_tag := " (Tiết kiệm -30% Nghị quyết)" if has_fuel_saver else ""
 		if oil_feed > 0:
-			command_announced.emit("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -9%% Dầu DO, Cụm Giàn Đại Hùng-TS cấp bù +%d%% (Ròng %+d%% -> Tồn kho %d%%)." % [new_day, oil_feed, net_fuel, cur_fuel])
+			command_announced.emit("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -%d%% Dầu DO%s, Cụm Giàn Đại Hùng-TS cấp bù +%d%% (Ròng %+d%% -> Tồn kho %d%%)." % [new_day, daily_consume, saver_tag, oil_feed, net_fuel, cur_fuel])
 		else:
-			command_announced.emit("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -9%% Dầu DO (Giàn Đại Hùng-TS tạm khóa ESD -> Tồn kho %d%%)." % [new_day, cur_fuel])
+			command_announced.emit("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -%d%% Dầu DO%s (Giàn Đại Hùng-TS tạm khóa ESD -> Tồn kho %d%%)." % [new_day, daily_consume, saver_tag, cur_fuel])
 
 	if _personnel_records.is_empty():
 		return
+	var promo_bonus: int = 5 if has_promo_drive else 0
 	for npc_id: String in _personnel_order:
 		if not _personnel_records.has(npc_id):
 			continue
 		var rec := _personnel_records[npc_id] as Dictionary
 		rec["duty_days"] = int(rec["duty_days"]) + 1
-		var daily_gain := 12 + (absi(("%s_%d" % [npc_id, new_day]).hash()) % 7)
+		var daily_gain := 12 + promo_bonus + (absi(("%s_%d" % [npc_id, new_day]).hash()) % 7)
 		rec["merit"] = clampi(int(rec["merit"]) + daily_gain, 0, 999)
 	_check_auto_promotion_proposals(false)
 	_emit_personnel_changed()
 	_sync_approval_counts_if_changed(true)
+
+
+func grant_bulk_merit(amount: int, unit_filter: String = "all", reason: String = "") -> int:
+	if amount == 0 or _personnel_records.is_empty():
+		return 0
+	var norm_filter := _normalize_unit_filter(unit_filter)
+	var affected: int = 0
+	for npc_id: String in _personnel_order:
+		if not _personnel_records.has(npc_id):
+			continue
+		var rec := _personnel_records[npc_id] as Dictionary
+		if norm_filter != "all" and str(rec.get("unit_id", "")) != norm_filter:
+			continue
+		rec["merit"] = clampi(int(rec.get("merit", 0)) + amount, 0, 999)
+		if amount > 0 and not reason.is_empty():
+			rec["last_merit_reason"] = reason
+		affected += 1
+	if affected > 0:
+		_check_auto_promotion_proposals(false)
+		_emit_personnel_changed()
+		_sync_approval_counts_if_changed(true)
+	return affected
+
+
+func get_personnel_count() -> int:
+	return _personnel_records.size()
 
 
 func record_soldier_merit(npc_id: String, delta: int, reason: String = "") -> void:
@@ -4222,10 +4455,15 @@ func _handle_personnel_dossier_action(p_idx: int, clean_id: String, clean_action
 		var cooldown_days := 1 if clean_action == "defer" else 3
 		rec["rejected_until_day"] = cur_day + cooldown_days
 		_personnel_dossiers.remove_at(p_idx)
+		var shield_note := ""
+		if clean_action == "reject":
+			var m_eff: float = apply_morale_delta(-2.0, "chưa xét thăng hàm %s" % old_disp)
+			if _has_meeting_buff("morale_shield"):
+				shield_note = " (Lá chắn tinh thần giảm 50%% tụt Sĩ khí: %.1f)" % m_eff
 		var rej_msg := (
 			"[PHÒNG QUÂN LỰC] Đã hoãn (1 ngày) tờ trình thăng hàm cho %s (sẽ rà soát lại vào ngày mai)." % old_disp
 			if cooldown_days == 1 else
-			"[PHÒNG QUÂN LỰC] Chưa xét thăng hàm đợt này cho %s (sẽ rà soát lại sau 3 ngày)." % old_disp
+			"[PHÒNG QUÂN LỰC] Chưa xét thăng hàm đợt này cho %s (sẽ rà soát lại sau 3 ngày).%s" % [old_disp, shield_note]
 		)
 		command_announced.emit(rej_msg)
 		_emit_personnel_changed()
@@ -4256,6 +4494,7 @@ func _handle_personnel_dossier_action(p_idx: int, clean_id: String, clean_action
 	rec["rank_index"] = new_idx
 	rec["rank_code"] = new_code
 	rec["rank_label"] = new_label
+	rec["is_at_rank_cap"] = (new_idx >= cap_idx)
 	rec["merit"] = maxi(0, int(rec["merit"]) - merit_req)
 	rec["promoted_count"] = int(rec["promoted_count"]) + 1
 	rec["rejected_until_day"] = -1
@@ -4351,6 +4590,19 @@ func get_personnel_roster(unit_filter: String = "all") -> Array[Dictionary]:
 		var cap_def := _get_rank_def_by_index(cap_idx)
 		var merit_req := _get_merit_req_for_index(r_idx)
 		var merit := int(rec["merit"])
+		var assigned_veh: String = str(rec.get("assigned_vehicle_id", ""))
+		var live_status: String = str(rec["assigned_post_label"])
+		var npc_v: Variant = rec.get("npc_ref", null)
+		if npc_v != null and is_instance_valid(npc_v):
+			var npc_node: Node = npc_v as Node
+			if assigned_veh.is_empty() and ("assigned_vehicle_id" in npc_node):
+				assigned_veh = str(npc_node.get("assigned_vehicle_id")).strip_edges()
+			if npc_node.has_method("get_live_duty_status_text"):
+				var live_txt: String = str(npc_node.call("get_live_duty_status_text")).strip_edges()
+				if not live_txt.is_empty():
+					live_status = live_txt
+		var cap_label: String = str(cap_def["label"])
+		var at_cap: bool = (r_idx >= cap_idx)
 		out.append({
 			"npc_id": npc_id,
 			"display_name": str(rec["display_name"]),
@@ -4362,14 +4614,19 @@ func get_personnel_roster(unit_filter: String = "all") -> Array[Dictionary]:
 			"next_rank_code": str(next_def.get("code", "")) if has_next else "",
 			"next_rank_label": str(next_def.get("label", "")) if has_next else "",
 			"max_rank_code": str(cap_def["code"]),
-			"max_rank_label": str(cap_def["label"]),
+			"max_rank_label": cap_label,
+			"rank_cap_index": cap_idx,
+			"rank_cap_label": cap_label,
+			"is_at_rank_cap": at_cap,
 			"at_max_rank": not has_next,
 			"is_qncn": bool(rec["is_qncn"]),
 			"unit_id": str(rec["unit_id"]),
 			"unit_label": str(rec["unit_label"]),
 			"role_title": str(rec["role_title"]),
+			"assigned_vehicle_id": assigned_veh,
 			"assigned_post_id": str(rec["assigned_post_id"]),
 			"assigned_post_label": str(rec["assigned_post_label"]),
+			"live_status_text": live_status,
 			"duty_days": int(rec["duty_days"]),
 			"merit": merit,
 			"merit_req": merit_req,
@@ -4405,12 +4662,14 @@ func get_personnel_summary() -> Dictionary:
 	var eligible_count := 0
 	var unit_breakdown: Dictionary = {
 		"hq": 0,
+		"hq179": 0,
+		"coast_guard": 0,
+		"sub_crew": 0,
+		"aviation": 0,
 		"marine": 0,
 		"radar": 0,
 		"uav": 0,
-		"sub_crew": 0,
 		"medical": 0,
-		"aviation": 0,
 		"guard": 0,
 	}
 
@@ -4674,6 +4933,8 @@ func deserialize_state(data: Dictionary) -> void:
 	_deferred_urgent_tokens.clear()
 	_approval_elapsed = 0.0
 	_approval_poll_accum = 0.0
+	_morale_shield_refunding = false
+	_last_tracked_morale = float(GameState.morale) if (GameState != null and is_instance_valid(GameState)) else -1.0
 
 	if data.is_empty():
 		for t: Dictionary in civic_tasks:

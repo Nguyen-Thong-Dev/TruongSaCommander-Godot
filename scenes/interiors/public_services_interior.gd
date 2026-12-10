@@ -168,10 +168,41 @@ var _ferry_led_accum: float = 0.0
 var _live_feed_paused: bool = false
 
 # V11.0.0: Live SAR Rescued Fisherman Patient on Inpatient Bed 1 (1 Hz safe IslandLifeEvents sync, 0 per-frame allocs!)
+class _SARPatientBedActor extends Node3D:
+	var is_sar_patient: bool = true
+	var is_bed_patient: bool = true
+	var is_military: bool = false
+	var body_type: String = "male_adult"
+	var display_name: String = "Ngư dân cứu hộ"
+	var _rig: Dictionary = {}
+	var _current_anim: String = "sleep_lie"
+	var _anim_phase: float = 0.0
+	var _in_family_scene: bool = false
+	var _family_scene_pose: String = "sleep_lie"
+
+	func enter_family_scene_pose(_world_pos: Vector3, _yaw: float, pose_name: String) -> void:
+		_in_family_scene = true
+		_family_scene_pose = pose_name if not pose_name.is_empty() else "bed_handshake"
+		_current_anim = _family_scene_pose
+		_anim_phase = 0.0
+		if not _rig.is_empty():
+			HumanoidRigHelper.apply_pose(_rig, _family_scene_pose, 0.0, 0.0, 0.35, 0.0, 0.0, 0.0, 0.0, 0.46, 0.016)
+			HumanoidRigHelper.set_face_expression(_rig, 0.0, 1)
+
+	func exit_family_scene_pose() -> void:
+		_in_family_scene = false
+		_family_scene_pose = "sleep_lie"
+		_current_anim = "sleep_lie"
+		if not _rig.is_empty():
+			HumanoidRigHelper.set_face_expression(_rig, 0.0, 0)
+			HumanoidRigHelper.apply_pose(_rig, "sleep_lie", 0.0, 0.0, 0.35, 0.0, 0.0, 0.0, 0.0, 0.46, 0.016)
+
+
 const SAR_PATIENT_POLL_INTERVAL: float = 1.0
 const WARD_BED_1_POS := Vector3(6.05, 0.60, -4.15)
 const WARD_BED_3_POS := Vector3(6.05, 0.60,  1.25)
 var _sar_patient_root: Node3D = null
+var _sar_patient_actor: _SARPatientBedActor = null
 var _sar_patient_rig: Dictionary = {}
 var _sar_iv_drop: MeshInstance3D = null
 var _sar_visit_anchor: Marker3D = null
@@ -183,6 +214,8 @@ var _sar_patient_last_key: String = ""
 var _sar_patient_last_rem_sec: float = -1.0
 var _sar_patient_poll_accum: float = 0.0
 var _sar_patient_pose_accum: float = 0.0
+var _family_director_ref: Node = null
+var _sar_handshake_was_playing: bool = false
 
 
 # ==============================================================================
@@ -219,6 +252,9 @@ func _exit_tree() -> void:
 	_globe_rotor = null
 	_room_root = null
 	_spawn_point = null
+	if _sar_patient_actor != null and is_instance_valid(_sar_patient_actor):
+		_sar_patient_actor._rig.clear()
+	_sar_patient_actor = null
 	_sar_patient_root = null
 	_sar_patient_rig.clear()
 	_sar_iv_drop = null
@@ -229,6 +265,8 @@ func _exit_tree() -> void:
 	_sar_patient_visited_local = false
 	_sar_patient_last_key = ""
 	_sar_patient_last_rem_sec = -1.0
+	_family_director_ref = null
+	_sar_handshake_was_playing = false
 	_game_state = null
 	_atc_ref = null
 	_c295_ref = null
@@ -340,11 +378,41 @@ func _process(delta: float) -> void:
 				var dp := fposmod(_anim_time * 0.82, 1.0)
 				_sar_iv_drop.position.y = lerpf(1.615, 1.505, dp * dp)
 			if not _sar_patient_rig.is_empty():
-				_sar_patient_pose_accum += delta
-				if _sar_patient_pose_accum >= 0.10:
-					var pdt := _sar_patient_pose_accum
-					_sar_patient_pose_accum = 0.0
-					HumanoidRigHelper.apply_pose(_sar_patient_rig, "sleep_lie", _anim_time, 0.0, 0.0, 0.0, pdt)
+				var fam_playing: bool = _is_family_director_playing()
+				var actor_in_scene: bool = (
+					_sar_patient_actor != null
+					and is_instance_valid(_sar_patient_actor)
+					and _sar_patient_actor._in_family_scene
+				)
+				if fam_playing or actor_in_scene:
+					_sar_handshake_was_playing = true
+					if actor_in_scene:
+						_sar_patient_actor._anim_phase += delta
+						HumanoidRigHelper.apply_pose(
+							_sar_patient_rig,
+							_sar_patient_actor._family_scene_pose,
+							_sar_patient_actor._anim_phase,
+							0.0,
+							clampf(delta * 10.0, 0.0, 1.0),
+							0.0,
+							0.0,
+							0.0,
+							0.0,
+							0.46,
+							delta
+						)
+				else:
+					if _sar_handshake_was_playing:
+						_sar_handshake_was_playing = false
+						_sar_patient_pose_accum = 0.0
+						HumanoidRigHelper.set_face_expression(_sar_patient_rig, 0.0, 0)
+						HumanoidRigHelper.apply_pose(_sar_patient_rig, "sleep_lie", _anim_time, 0.0, 0.35, 0.0, 0.0, 0.0, 0.0, 0.46, delta)
+					else:
+						_sar_patient_pose_accum += delta
+						if _sar_patient_pose_accum >= 0.10:
+							var pdt := _sar_patient_pose_accum
+							_sar_patient_pose_accum = 0.0
+							HumanoidRigHelper.apply_pose(_sar_patient_rig, "sleep_lie", _anim_time, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0, 0.46, pdt)
 
 	# Live CPU ImageTexture 512x256 Mainland Port HQ-571 & C-295M LED Board (~3 Hz, 0 SubViewport!)
 	if not _live_feed_paused and _ferry_led_tex != null and _ferry_led_img != null and _ferry_led_bg != null:
@@ -532,14 +600,15 @@ func _build_sar_patient_bed1(m_blanket: Material, m_glass: Material) -> void:
 	_sar_patient_root.visible = false
 	_room_root.add_child(_sar_patient_root)
 
-	var holder := Node3D.new()
-	holder.name = "RescuedFishermanHolder"
+	_sar_patient_actor = _SARPatientBedActor.new()
+	_sar_patient_actor.name = "SARPatientBed1Actor"
 	# Shifted +0.18m East toward pillow (6.23 vs 6.05) so feet stay >= 0.14m inside Bed 1 footboard (X=5.17)!
-	holder.position = Vector3(6.23, 0.60, -4.15)
-	holder.rotation.y = PI * 0.5 # Head resting cleanly on East pillow (6.87, 0.655, -4.15), legs extending West
-	_sar_patient_root.add_child(holder)
+	_sar_patient_actor.position = Vector3(6.23, 0.60, -4.15)
+	_sar_patient_actor.rotation.y = PI * 0.5 # Head resting cleanly on East pillow (6.87, 0.655, -4.15), legs extending West
+	_sar_patient_root.add_child(_sar_patient_actor)
 
-	_sar_patient_rig = HumanoidRigHelper.build_character_rig(holder, false, "male_adult")
+	_sar_patient_rig = HumanoidRigHelper.build_character_rig(_sar_patient_actor, false, "male_adult")
+	_sar_patient_actor._rig = _sar_patient_rig
 	if not _sar_patient_rig.is_empty():
 		HumanoidRigHelper.apply_appearance(_sar_patient_rig, {
 			"uniform_style": "civ_fisherman_sunshirt",
@@ -754,17 +823,74 @@ func _handle_visit_sar_patient() -> Dictionary:
 		suffix = " (%s)" % province
 
 	var already_visited := bool(info.get("visited", false)) or _sar_patient_visited_local
+	var reply_line := ""
 	if not already_visited:
 		_sar_patient_visited_local = true
 		if _life_events != null and is_instance_valid(_life_events) and _life_events.has_method("mark_sar_patient_visited"):
 			_life_events.call("mark_sar_patient_visited")
 		result["morale_delta"] = 10.0
-		result["toast"] = "[BỆNH VIỆN QUÂN DÂN Y] Ngư dân %s%s xúc động nắm tay Thủ Trưởng: 'Cảm ơn %s cùng đội ngũ quân y Trường Sa đã kịp thời cứu sống tôi giữa biển khơi!' (+10 Tình Quân Dân)" % [pname, suffix, unit_lbl]
+		reply_line = "Cảm ơn %s cùng đội ngũ quân y Trường Sa đã kịp thời cứu sống tôi giữa biển khơi!" % unit_lbl
+		result["toast"] = "[BỆNH VIỆN QUÂN DÂN Y] Ngư dân %s%s xúc động nắm tay Thủ Trưởng: '%s' (+10 Tình Quân Dân)" % [pname, suffix, reply_line]
 	else:
+		reply_line = "Cảm ơn Thủ Trưởng đã ân cần thăm hỏi! Tôi đang hồi phục ổn định nhờ đội ngũ quân y trên đảo."
 		result["toast"] = "[BỆNH VIỆN QUÂN DÂN Y] Ngư dân %s%s đang nghỉ ngơi hồi phục ổn định (76 BPM) sau khi được %s đưa về cấp cứu kịp thời." % [pname, suffix, unit_lbl]
 
 	_sync_sar_patient_state(true)
+	if _sar_patient_root != null and is_instance_valid(_sar_patient_root) and _sar_patient_root.visible:
+		_trigger_sar_patient_handshake(pname, reply_line)
 	return result
+
+
+func _resolve_family_director() -> Node:
+	if _family_director_ref != null and is_instance_valid(_family_director_ref):
+		return _family_director_ref
+	var tree: SceneTree = get_tree() if is_inside_tree() else (Engine.get_main_loop() as SceneTree)
+	if tree == null or tree.root == null:
+		return null
+	var cur_scene: Node = tree.current_scene
+	if cur_scene != null and is_instance_valid(cur_scene) and cur_scene.has_method("get_family_director"):
+		var fd_v: Variant = cur_scene.call("get_family_director")
+		if fd_v is Node and is_instance_valid(fd_v as Node):
+			_family_director_ref = fd_v as Node
+			return _family_director_ref
+	var found: Node = tree.root.find_child("FamilyLifeDirector", true, false)
+	if found != null and is_instance_valid(found):
+		_family_director_ref = found
+		return _family_director_ref
+	return null
+
+
+func _is_family_director_playing() -> bool:
+	var director: Node = _resolve_family_director()
+	if director == null or not is_instance_valid(director):
+		return false
+	var playing_v: Variant = director.get("is_playing")
+	return playing_v is bool and bool(playing_v)
+
+
+func _trigger_sar_patient_handshake(patient_name: String, reply_line: String) -> bool:
+	var target_node: Node3D = _sar_patient_actor if (_sar_patient_actor != null and is_instance_valid(_sar_patient_actor)) else _sar_patient_root
+	if target_node == null or not is_instance_valid(target_node):
+		return false
+	if _sar_patient_actor != null and is_instance_valid(_sar_patient_actor):
+		var clean_nm := patient_name.strip_edges()
+		if not clean_nm.is_empty():
+			var has_prefix := clean_nm.begins_with("Ngư dân") or clean_nm.begins_with("ngư dân")
+			_sar_patient_actor.display_name = clean_nm if has_prefix else ("Ngư dân %s" % clean_nm)
+	var tree: SceneTree = get_tree() if is_inside_tree() else (Engine.get_main_loop() as SceneTree)
+	if tree != null and tree.current_scene != null and is_instance_valid(tree.current_scene):
+		if tree.current_scene.has_method("play_sar_patient_handshake"):
+			var ok_mw: Variant = tree.current_scene.call("play_sar_patient_handshake", target_node, reply_line)
+			if ok_mw is bool and bool(ok_mw):
+				_sar_handshake_was_playing = true
+				return true
+	var director: Node = _resolve_family_director()
+	if director != null and is_instance_valid(director) and director.has_method("play_handshake_scene"):
+		var ok_fd: Variant = director.call("play_handshake_scene", target_node, reply_line)
+		if ok_fd is bool and bool(ok_fd):
+			_sar_handshake_was_playing = true
+			return true
+	return false
 
 
 func _build_ferry_status_toast() -> String:
@@ -817,6 +943,9 @@ func _clear_previous_room() -> void:
 	_local_mats.clear()
 	_globe_rotor = null
 	_last_medevac_stage_prompt = -1
+	if _sar_patient_actor != null and is_instance_valid(_sar_patient_actor):
+		_sar_patient_actor._rig.clear()
+	_sar_patient_actor = null
 	_sar_patient_root = null
 	_sar_patient_rig.clear()
 	_sar_iv_drop = null
@@ -828,6 +957,7 @@ func _clear_previous_room() -> void:
 	_sar_patient_last_key = ""
 	_sar_patient_poll_accum = 0.0
 	_sar_patient_pose_accum = 0.0
+	_sar_handshake_was_playing = false
 
 	if _room_root != null:
 		if _room_root.get_parent() == self:

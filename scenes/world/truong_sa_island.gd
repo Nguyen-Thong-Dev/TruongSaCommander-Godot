@@ -42,6 +42,7 @@ var _last_papi27_whites: int = -1
 var _stele_tex: ImageTexture = null
 var _hq_sign_tex: ImageTexture = null
 var _west_wing_plaque_tex: ImageTexture = null
+var _guest_house_sign_tex: ImageTexture = null
 var _lighthouse_sign_tex: ImageTexture = null
 var _warehouse_sign_tex: ImageTexture = null
 var _anim_t: float = 0.0
@@ -90,6 +91,7 @@ func _exit_tree() -> void:
 	_stele_tex = null
 	_hq_sign_tex = null
 	_west_wing_plaque_tex = null
+	_guest_house_sign_tex = null
 	_lighthouse_sign_tex = null
 	_warehouse_sign_tex = null
 	occluder_boxes.clear()
@@ -976,40 +978,135 @@ func _build_central_landmarks() -> void:
 	occluder_boxes.append(AABB(Vector3(-8.8, g + 9.4, -224.2), Vector3(17.6, 4.2, 12.6)))
 
 	# ------------------------------------------------------------------
-	# 4. Nha Khach Thu Do (-46, -172) — 2-story coastal guesthouse, hipped
-	#    red-tile roof, East portico & 2F balcony, 4-sided shuttered windows
-	#    (East door (-34.2, -172.0) = local (+11.8, 0) stays 100% clear!)
+	# 4. Nha Khach Thu Do (-46, -172) — V12.0.0 Dignified 3-Story Military-Civilian
+	#    Capital Guest House (20.0m x 11.8m x 14.6m, X[-56..-36], Z[-179.3..-164.7],
+	#    2-tier hipped red-tile roof peaking ~14.8m, 4-column 2-story East portico,
+	#    smooth ramp tam cap steps, 2F & 3F balconies, CPU signboard, flowerbeds,
+	#    veranda tea sets & emissive uplights; East door (-34.2, -172.0) = local (+11.8, 0) 100% clear!)
 	# ------------------------------------------------------------------
 	var gh := Node3D.new()
 	gh.name = "CapitalGuestHouse"
 	gh.position = Vector3(-46.0, g, -172.0)
 	add_child(gh)
-	WorldBuilderUtils.add_box(gh, Vector3(0, 4.1, 0), Vector3(20.0, 8.2, 13.0), m_cream, true, true)
-	WorldBuilderUtils.add_building_trim(gh, 20.0, 8.2, 13.0, m_white, 0.52, 4.15)
-	WorldBuilderUtils.add_hip_roof(gh, Vector3(0.0, 8.2, 0.0), 20.0, 13.0, 2.75, m_roof, 1.0, true)
-	# East entrance doorway + 2nd-floor columned balcony + crisp Nha Khach Thu Do signboard
-	WorldBuilderUtils.add_framed_doorway(gh, Vector3(10.0, 0.0, 0.0), PI * 0.5, 2.3, 2.65, true, "wood", false, true, 0.56)
-	WorldBuilderUtils.add_balcony(gh, Vector3(10.0, 4.15, 0.0), PI * 0.5, 6.2, 1.35, true, 4.05)
-	WorldBuilderUtils.add_framed_doorway(gh, Vector3(10.0, 4.26, 0.0), PI * 0.5, 1.85, 2.18, true, "glass", false, false)
-	WorldBuilderUtils.add_framed_sign(gh, Vector3(10.01, 7.28, 0.0), Vector2(4.2, 1.05), "signs/sign_guest_house.png", PI * 0.5, m_gold)
-	# Recessed shuttered windows on ALL 4 facades
-	for wz in [-4.2, 4.2]:
-		WorldBuilderUtils.add_recessed_window(gh, Vector3( 10.0, 2.25, wz),  PI * 0.5, 1.65, 1.45, true, false)
-		WorldBuilderUtils.add_recessed_window(gh, Vector3( 10.0, 5.95, wz),  PI * 0.5, 1.65, 1.45, true, false)
-		WorldBuilderUtils.add_recessed_window(gh, Vector3(-10.0, 2.25, wz), -PI * 0.5, 1.65, 1.45, true, false)
-		WorldBuilderUtils.add_recessed_window(gh, Vector3(-10.0, 5.95, wz), -PI * 0.5, 1.65, 1.45, true, false)
-	for wx in [-6.0, 0.0, 6.0]:
-		WorldBuilderUtils.add_recessed_window(gh, Vector3(wx, 2.25,  6.5), 0.0, 1.75, 1.45, true, false)
-		WorldBuilderUtils.add_recessed_window(gh, Vector3(wx, 5.95,  6.5), 0.0, 1.75, 1.45, true, false)
-		WorldBuilderUtils.add_recessed_window(gh, Vector3(wx, 2.25, -6.5), PI,  1.75, 1.45, true, false)
-		WorldBuilderUtils.add_recessed_window(gh, Vector3(wx, 5.95, -6.5), PI,  1.75, 1.45, true, false)
-	# Rooftop mechanical box + stainless water tank + wall AC units
-	WorldBuilderUtils.add_box(gh, Vector3(-6.2, 9.10, -3.4), Vector3(3.4, 1.9, 2.6), m_white, false, false)
-	WorldBuilderUtils.add_rooftop_water_tank(gh, Vector3(-6.2, 10.05, -3.4), 0.0, 0.90)
-	WorldBuilderUtils.add_ac_unit(gh, Vector3(-3.0, 3.6,  6.5), 0.0)
-	WorldBuilderUtils.add_ac_unit(gh, Vector3( 3.0, 3.6, -6.5), PI)
-	WorldBuilderUtils.add_ac_unit(gh, Vector3(-10.0, 3.6, 0.0), -PI * 0.5)
-	occluder_boxes.append(AABB(Vector3(-55.5, g, -178.0), Vector3(19.0, 8.0, 12.2)))
+
+	# 3-Story Main Massing (20.0m x 11.8m x 14.6m -> world X[-56.0..-36.0], Z[-179.3..-164.7], West trim -56.12 >= -56.2!)
+	WorldBuilderUtils.add_box(gh, Vector3(0.0, 5.90, 0.0), Vector3(20.0, 11.80, 14.6), m_cream, true, true)
+	WorldBuilderUtils.add_building_trim(gh, 20.0, 11.80, 14.6, m_white, 0.56, 4.00)
+	# Additional 3-story white-red-gold horizontal belt courses matching CommandHQ architectural language
+	WorldBuilderUtils.add_box(gh, Vector3(0.0, 7.90, 0.0), Vector3(20.22, 0.20, 14.82), m_white, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(0.0, 7.74, 0.0), Vector3(20.18, 0.09, 14.78), m_red, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(0.0, 11.58, 0.0), Vector3(20.24, 0.14, 14.84), m_red, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(0.0, 11.72, 0.0), Vector3(20.32, 0.09, 14.92), m_gold, false, false)
+
+	# Authentic 2-Tier Hipped Red-Tile Roof (Y = 11.80 -> lower ridge 13.45 -> upper ridge 14.80m!)
+	WorldBuilderUtils.add_hip_roof(gh, Vector3(0.0, 11.80, 0.0), 20.2, 14.8, 1.65, m_roof, 0.85, true)
+	WorldBuilderUtils.add_box(gh, Vector3(0.0, 13.05, 0.0), Vector3(12.6, 0.80, 8.2), m_white, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(0.0, 13.05, 0.0), Vector3(12.74, 0.14, 8.34), m_red, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(0.0, 13.42, 0.0), Vector3(12.80, 0.08, 8.40), m_gold, false, false)
+	WorldBuilderUtils.add_hip_roof(gh, Vector3(0.0, 13.45, 0.0), 12.8, 8.4, 1.35, m_roof, 0.65, true)
+
+	# Grand East Portico (+X) Granite Steps + Red Carpet + Smooth Collider Ramp (door_pos local (+11.8, 0, 0) 100% clear!)
+	WorldBuilderUtils.add_box(gh, Vector3(10.82, 0.14, 0.0), Vector3(1.66, 0.28, 6.80), m_granite, true, false)
+	WorldBuilderUtils.add_box(gh, Vector3(11.84, 0.09, 0.0), Vector3(0.38, 0.18, 7.10), m_granite, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(12.22, 0.045, 0.0), Vector3(0.38, 0.09, 7.40), m_granite, false, false)
+	WorldBuilderUtils.add_collider_ramp(gh, Vector3(12.48, 0.0, 0.0), Vector3(11.60, 0.28, 0.0), 6.60, 0.08)
+	# Ceremonial red carpet runner + gold borders up East portico steps
+	WorldBuilderUtils.add_box(gh, Vector3(10.84, 0.292, 0.0), Vector3(1.66, 0.022, 2.40), m_red, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(11.84, 0.192, 0.0), Vector3(0.40, 0.022, 2.40), m_red, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(12.22, 0.102, 0.0), Vector3(0.40, 0.022, 2.40), m_red, false, false)
+	for gh_rz: float in [-1.14, 1.14]:
+		WorldBuilderUtils.add_box(gh, Vector3(10.84, 0.298, gh_rz), Vector3(1.64, 0.020, 0.07), m_gold, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(11.84, 0.198, gh_rz), Vector3(0.39, 0.020, 0.07), m_gold, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(12.22, 0.108, gh_rz), Vector3(0.39, 0.020, 0.07), m_gold, false, false)
+
+	# 4 Tall 2-Story Round White Portico Columns (non-colliding, cast_shadow = OFF!)
+	for gh_cz: float in [-2.95, -1.48, 1.48, 2.95]:
+		WorldBuilderUtils.add_box(gh, Vector3(11.42, 0.42, gh_cz), Vector3(0.50, 0.28, 0.50), m_granite, false, false)
+		WorldBuilderUtils.add_cylinder(gh, Vector3(11.42, 4.08, gh_cz), 0.17, 0.20, 7.06, m_white, false, false, 10)
+		WorldBuilderUtils.add_box(gh, Vector3(11.42, 7.66, gh_cz), Vector3(0.48, 0.18, 0.48), m_white, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(11.42, 7.52, gh_cz), Vector3(0.44, 0.06, 0.44), m_gold, false, false)
+
+	# Formal East Entrance Doorway + 2F & 3F White Baluster Balconies + Overhead Arched Pediment Canopy
+	WorldBuilderUtils.add_framed_doorway(gh, Vector3(10.0, 0.28, 0.0), PI * 0.5, 2.40, 2.72, true, "wood", false, false)
+	WorldBuilderUtils.add_balcony(gh, Vector3(10.0, 4.00, 0.0), PI * 0.5, 6.20, 1.32, false, 0.0)
+	WorldBuilderUtils.add_framed_doorway(gh, Vector3(10.0, 4.12, 0.0), PI * 0.5, 1.90, 2.25, true, "glass", false, false)
+	WorldBuilderUtils.add_balcony(gh, Vector3(10.0, 7.90, 0.0), PI * 0.5, 6.80, 1.66, false, 0.0)
+	WorldBuilderUtils.add_framed_doorway(gh, Vector3(10.0, 8.02, 0.0), PI * 0.5, 1.90, 2.25, true, "glass", false, false)
+	# Overhead Arched/Gabled Portico Canopy crowning the 3F East Balcony (Y = 10.65..11.80)
+	WorldBuilderUtils.add_box(gh, Vector3(10.80, 10.72, 0.0), Vector3(1.66, 0.34, 6.90), m_white, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(10.80, 10.92, 0.0), Vector3(1.74, 0.08, 7.00), m_gold, false, false)
+	WorldBuilderUtils.add_pitched_gable_roof(gh, Vector3(10.80, 10.96, 0.0), 1.68, 6.84, 1.05, m_roof, m_white, 0.28, false, false)
+
+	# Crisp CPU-Rasterized Signboard "NHÀ KHÁCH THỦ ĐÔ · QUÂN DÂN TRƯỜNG SA" mounted on Portico Entablature Fascia
+	_guest_house_sign_tex = _generate_guest_house_signboard_tex()
+	var gh_sign_mat := StandardMaterial3D.new()
+	gh_sign_mat.albedo_color = Color(0.96, 0.95, 0.93)
+	gh_sign_mat.albedo_texture = _guest_house_sign_tex
+	gh_sign_mat.roughness = 0.70
+	gh_sign_mat.metallic_specular = 0.22
+	gh_sign_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	WorldBuilderUtils.add_box(gh, Vector3(11.68, 7.66, 0.0), Vector3(0.08, 0.98, 5.56), m_gold, false, false)
+	var gh_sign_qm := QuadMesh.new()
+	gh_sign_qm.size = Vector2(5.42, 0.86)
+	gh_sign_qm.material = gh_sign_mat
+	var gh_sign_mi := MeshInstance3D.new()
+	gh_sign_mi.mesh = gh_sign_qm
+	gh_sign_mi.position = Vector3(11.735, 7.66, 0.0)
+	gh_sign_mi.rotation.y = PI * 0.5
+	gh_sign_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	gh.add_child(gh_sign_mi)
+
+	# 2 Symmetrical Porch Flowerbeds (Z = +-5.02, clearing door_pos & street pots at (+11.6, +-4.0)!)
+	# + 2 Outdoor Veranda Tea Table Sets shifted North/West to (10.52, +-6.12) clearing IslandStreetLife trash bin at (-35.0, -164.5) = local (+11.0, +7.5) by >= 0.72m!
+	for gh_sz: float in [-1.0, 1.0]:
+		var gh_fz := gh_sz * 5.02
+		WorldBuilderUtils.add_box(gh, Vector3(10.64, 0.22, gh_fz), Vector3(1.16, 0.44, 1.12), m_white, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(10.64, 0.45, gh_fz), Vector3(1.22, 0.05, 1.16), m_red, false, false)
+		WorldBuilderUtils.add_box(gh, Vector3(10.64, 0.42, gh_fz), Vector3(0.98, 0.08, 0.96), m_soil, false, false)
+		for gh_boff: float in [-0.28, 0.0, 0.28]:
+			var gh_bmi := MeshInstance3D.new()
+			var gh_bsm := SphereMesh.new()
+			gh_bsm.radius = 0.28 if absf(gh_boff) > 0.1 else 0.34
+			gh_bsm.height = gh_bsm.radius * 1.75
+			gh_bsm.radial_segments = 10
+			gh_bsm.rings = 6
+			gh_bsm.material = m_bush
+			gh_bmi.mesh = gh_bsm
+			gh_bmi.position = Vector3(10.64, 0.65, gh_fz + gh_boff)
+			gh_bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			gh.add_child(gh_bmi)
+		# Outdoor coastal wooden tea table + 2 stools flanking veranda corners (local (10.52, +-6.12), >=0.72m clear of trash bin!)
+		var gh_tz := gh_sz * 6.12
+		WorldBuilderUtils.add_cylinder(gh, Vector3(10.52, 0.36, gh_tz), 0.06, 0.08, 0.70, m_wood, false, false, 8)
+		WorldBuilderUtils.add_cylinder(gh, Vector3(10.52, 0.72, gh_tz), 0.40, 0.40, 0.05, m_wood, false, false, 12)
+		WorldBuilderUtils.add_cylinder(gh, Vector3(11.08, 0.24, gh_tz - gh_sz * 0.26), 0.17, 0.17, 0.46, m_wood, false, false, 8)
+		WorldBuilderUtils.add_cylinder(gh, Vector3(11.08, 0.24, gh_tz + gh_sz * 0.26), 0.17, 0.17, 0.46, m_wood, false, false, 8)
+
+	# Recessed Shuttered Windows across ALL 3 Stories on ALL 4 Facades (cast_shadow = OFF!)
+	var gh_floor_ys: Array[float] = [2.15, 5.95, 9.78]
+	for gh_wy: float in gh_floor_ys:
+		for gh_wz: float in [-4.9, 4.9]:
+			WorldBuilderUtils.add_recessed_window(gh, Vector3( 10.0, gh_wy, gh_wz),  PI * 0.5, 1.65, 1.45, true, false)
+			WorldBuilderUtils.add_recessed_window(gh, Vector3(-10.0, gh_wy, gh_wz), -PI * 0.5, 1.65, 1.45, true, false)
+		WorldBuilderUtils.add_recessed_window(gh, Vector3(-10.0, gh_wy, 0.0), -PI * 0.5, 1.75, 1.45, true, false)
+		for gh_wx: float in [-6.2, 0.0, 6.2]:
+			WorldBuilderUtils.add_recessed_window(gh, Vector3(gh_wx, gh_wy,  7.3), 0.0, 1.75, 1.45, true, false)
+			WorldBuilderUtils.add_recessed_window(gh, Vector3(gh_wx, gh_wy, -7.3), PI,  1.75, 1.45, true, false)
+
+	# Nocturnal Architectural Emissive Facade Uplight Strips (0 dynamic lights!)
+	WorldBuilderUtils.add_box(gh, Vector3(11.62, 7.12, 0.0), Vector3(0.08, 0.06, 6.20), _night_uplight_mat, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(11.62, 10.68, 0.0), Vector3(0.08, 0.06, 6.60), _night_uplight_mat, false, false)
+	WorldBuilderUtils.add_box(gh, Vector3(10.08, 11.46, 0.0), Vector3(0.08, 0.06, 13.80), _night_uplight_mat, false, false)
+	for gh_czu: float in [-2.95, -1.48, 1.48, 2.95]:
+		WorldBuilderUtils.add_box(gh, Vector3(11.42, 0.58, gh_czu), Vector3(0.56, 0.05, 0.56), _night_uplight_mat, false, false)
+
+	# Rooftop mechanical box + stainless water tank + split AC condensers
+	WorldBuilderUtils.add_box(gh, Vector3(-6.2, 12.60, -3.4), Vector3(3.4, 1.6, 2.6), m_white, false, false)
+	WorldBuilderUtils.add_rooftop_water_tank(gh, Vector3(-6.2, 13.42, -3.4), 0.0, 0.88)
+	WorldBuilderUtils.add_ac_unit(gh, Vector3(-3.0, 3.6,  7.3), 0.0)
+	WorldBuilderUtils.add_ac_unit(gh, Vector3( 3.0, 3.6, -7.3), PI)
+	WorldBuilderUtils.add_ac_unit(gh, Vector3(-10.0, 3.6, 2.2), -PI * 0.5)
+	occluder_boxes.append(AABB(Vector3(-55.6, g, -179.0), Vector3(19.2, 11.4, 14.0)))
 
 	# ------------------------------------------------------------------
 	# 5. Tram Radar (-64, -226) — Reinforced ops bunker, framed naval door
@@ -3633,6 +3730,35 @@ static func _generate_west_wing_plaque_tex() -> ImageTexture:
 	_lm_draw_text_centered(img, "QUẢN LÝ QUÂN SỐ · PHONG THĂNG CẤP BẬC", 512.0, 168.0, 14.0, 28.0, 3.8, 3.0, c_cream)
 
 	# 2x supersampled Lanczos downsample -> 512x128 for crisp Vietnamese lettering & minimal Metal VRAM!
+	img.resize(512, 128, Image.INTERPOLATE_LANCZOS)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+static func _generate_guest_house_signboard_tex() -> ImageTexture:
+	const W := 1024
+	const H := 256
+	var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
+
+	var c_crimson := Color(0.64, 0.09, 0.10, 1.0)
+	var c_navy := Color(0.08, 0.16, 0.30, 1.0)
+	var c_gold := Color(0.98, 0.84, 0.24, 1.0)
+	var c_cream := Color(0.98, 0.94, 0.82, 1.0)
+
+	img.fill(c_crimson)
+	img.fill_rect(Rect2i(0, 0, W, 18), c_navy)
+	img.fill_rect(Rect2i(0, H - 18, W, 18), c_navy)
+	img.fill_rect(Rect2i(12, 22, W - 24, 5), c_gold)
+	img.fill_rect(Rect2i(12, H - 27, W - 24, 5), c_gold)
+	img.fill_rect(Rect2i(12, 22, 5, H - 44), c_gold)
+	img.fill_rect(Rect2i(W - 17, 22, 5, H - 44), c_gold)
+
+	_lm_fill_star5(img, 54.0, 128.0, 23.0, 10.0, c_gold)
+	_lm_fill_star5(img, 970.0, 128.0, 23.0, 10.0, c_gold)
+
+	_lm_draw_text_centered(img, "NHÀ KHÁCH THỦ ĐÔ · QUÂN DÂN TRƯỜNG SA", 512.0, 68.0, 18.0, 52.0, 4.6, 4.6, c_gold)
+	_lm_draw_text_centered(img, "ĐÓN TIẾP ĐOÀN CÔNG TÁC ĐẤT LIỀN & SĨ QUAN ĐẢO", 512.0, 168.0, 12.6, 28.0, 3.4, 2.8, c_cream)
+
 	img.resize(512, 128, Image.INTERPOLATE_LANCZOS)
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)

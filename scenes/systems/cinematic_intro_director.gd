@@ -1867,8 +1867,8 @@ func _init_timeline_data() -> void:
 		},
 		{
 			"tag": "3B-2", "start": 40.0, "end": 44.0, "mode": DynamicMode.INTERIOR_LOCAL, "interior_id": "commander_office",
-			"pos_start": Vector3(-2.20, 2.05, 3.20), "pos_end": Vector3(0.65, 1.82, 1.55),
-			"look_start": Vector3(0.15, 1.55, -3.20), "look_end": Vector3(0.10, 1.78, -4.40),
+			"pos_start": Vector3(15.80, 2.10, 5.10), "pos_end": Vector3(19.15, 1.86, 3.15),
+			"look_start": Vector3(18.40, 1.52, 0.55), "look_end": Vector3(18.40, 1.85, -1.85),
 			"fov_start": 46.0, "fov_end": 42.0, "ease": 1, "sway": 0.03, "fade_in_dur": 0.34, "fade_out_lead": 0.32,
 		},
 		# --- ACT 4 (44..62s) ---
@@ -2117,8 +2117,8 @@ func _init_timeline_data() -> void:
 			"line": "Dưới tán phượng vĩ đỏ rực giữa trùng khơi, tiếng trẻ thơ đọc bài và vui đùa là niềm tin tươi sáng nhất của đảo xa.",
 		},
 		{
-			"start": 139.6, "end": 144.2, "speaker": "Bác sĩ Trạm Y Tế", "role": "Thị Trấn & Âu Tàu Trường Sa", "is_military": false,
-			"line": "Bệnh xá quân dân y, chợ thị trấn và Âu tàu tránh bão luôn rộng mở vòng tay chở che mọi tàu cá ngư dân bám biển.",
+			"start": 139.6, "end": 144.2, "speaker": "Bác sĩ Bệnh Viện Quân Dân Y", "role": "Thị Trấn & Âu Tàu Trường Sa", "is_military": false,
+			"line": "Bệnh Viện Quân Dân Y, chợ thị trấn và Âu tàu tránh bão luôn rộng mở vòng tay chở che mọi tàu cá ngư dân bám biển.",
 		},
 		{
 			"start": 144.8, "end": 149.6, "speaker": "Thuyết Minh", "role": "Chùa Trường Sa Lớn", "is_military": false,

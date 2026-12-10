@@ -20,10 +20,16 @@ const MODE_AFFECTION: int = 1
 const MODE_PET_DOG: int = 2
 const MODE_SLEEP: int = 3
 const MODE_DINNER: int = 4
+const MODE_HANDSHAKE: int = 5
 
 const AFFECTION_DURATION: float = 3.8
 const PET_DOG_DURATION: float = 3.0
 const DINNER_DURATION: float = 6.5
+const HANDSHAKE_DURATION: float = 2.25
+const DEFAULT_CAM_FOV: float = 52.0
+const HANDSHAKE_CAM_FOV: float = 46.0
+const HANDSHAKE_BED_CAM_FOV: float = 48.0
+const HANDSHAKE_CAM_MIN_DIST: float = 0.85
 
 const SLEEP_PAN_END: float = 4.2
 const SLEEP_FADE_OUT_END: float = 5.1
@@ -122,6 +128,10 @@ var _active_wife_npc: Node3D = null
 var _active_dog: Node3D = null
 var _manual_staged_npcs: Array[Node3D] = []
 var _used_living_ai_home_stage: bool = false
+var _handshake_is_lying: bool = false
+var _custom_npc_rig: Dictionary = {}
+var _custom_npc_pose: String = ""
+var _custom_npc_phase: float = 0.0
 
 # Camera interpolation anchors (world space)
 var _cam_start: Vector3 = Vector3.ZERO
@@ -175,6 +185,10 @@ func _exit_tree() -> void:
 	_active_wife_npc = null
 	_active_dog = null
 	_manual_staged_npcs.clear()
+	_custom_npc_rig.clear()
+	_custom_npc_pose = ""
+	_custom_npc_phase = 0.0
+	_handshake_is_lying = false
 	_cur_lines = []
 	_ray_query = null
 	_style_card = null
@@ -682,6 +696,258 @@ func play_family_dinner_scene(room: Node) -> void:
 	scene_started.emit(_scene_kind)
 
 
+func play_handshake_scene(npc: Node3D, reply_text: String = "") -> bool:
+	if is_playing:
+		return false
+	if _player == null or not is_instance_valid(_player):
+		return false
+	if npc == null or not is_instance_valid(npc):
+		return false
+	if GameState != null:
+		if (
+			GameState.cinematic_playing
+			or GameState.title_screen_open
+			or GameState.tablet_open
+			or GameState.minigame_active
+			or GameState.photo_mode_open
+			or GameState.aircraft_observer_open
+		):
+			return false
+		var dlg_open: bool = (
+			_hud != null
+			and is_instance_valid(_hud)
+			and _hud.has_method("is_npc_dialogue_open")
+			and bool(_hud.call("is_npc_dialogue_open"))
+		)
+		if GameState.modal_open and not dlg_open:
+			return false
+
+	# Reject safely whenever player is piloting/driving/passenger/swimming/using binoculars/inactive
+	if _player.has_method("is_player_active") and not bool(_player.call("is_player_active")):
+		return false
+	if not _player.visible:
+		return false
+	if _safe_bool_prop(_player, "is_chauffeur_passenger"):
+		return false
+	if _safe_bool_prop(_player, "is_in_family_scene"):
+		return false
+	if _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
+		return false
+	if _player.has_method("is_binoculars_active") and bool(_player.call("is_binoculars_active")):
+		return false
+	if _safe_bool_prop(_player, "is_sitting_chill") and _safe_str_prop(_player, "_sit_anim") == "steer_wheel":
+		return false
+
+	# Smart NPC context detection (child, wife Phuong Anh, seated on chair/bench, lying in hospital bed)
+	var is_child_npc: bool = _is_npc_child(npc)
+	var is_wife_npc: bool = _is_npc_wife(npc)
+	var is_lying_npc: bool = _is_npc_lying_in_bed(npc)
+	var is_seated_npc: bool = (not is_lying_npc) and _is_npc_seated(npc)
+	var is_mil_npc: bool = _safe_bool_prop(npc, "is_military")
+	var body_type: String = _safe_str_prop(npc, "body_type")
+	var npc_id: String = _safe_str_prop(npc, "npc_id")
+
+	# Capture stationary NPC seat height BEFORE _begin_common_scene / enter_family_scene_pose clears any utility bench reflex!
+	var saved_reflex_seat_h: float = 0.0
+	if is_seated_npc and _safe_bool_prop(npc, "_reflex_seated"):
+		saved_reflex_seat_h = _safe_float_prop(npc, "_reflex_seat_height", 0.0)
+
+	var room_3d: Node3D = _resolve_active_room(null)
+	_begin_common_scene(MODE_HANDSHAKE, "handshake", "handshake", HANDSHAKE_DURATION, room_3d)
+	_active_npc = npc
+	_handshake_is_lying = is_lying_npc
+	_custom_npc_rig.clear()
+	_custom_npc_pose = ""
+	_custom_npc_phase = 0.0
+
+	# Support composite non-IslandNPC holders (e.g. SARPatientBed1 -> SARPatientBed1Actor / RescuedFishermanHolder on Hospital Bed 1)
+	var actor_node: Node3D = npc
+	var holder_v: Node = npc.get_node_or_null("SARPatientBed1Actor")
+	if holder_v == null:
+		holder_v = npc.get_node_or_null("RescuedFishermanHolder")
+	if holder_v is Node3D and is_instance_valid(holder_v):
+		actor_node = holder_v as Node3D
+
+	var p_pos: Vector3 = _player.global_position
+	var npc_pos: Vector3 = actor_node.global_position
+	var npc_yaw: float = actor_node.rotation.y
+	var qt_pos: Vector3 = p_pos
+	var qt_yaw: float = _player.rotation.y
+	var qt_pose: String = "handshake_giver"
+	var npc_pose: String = "handshake_receiver"
+	var focus_y: float = 1.24
+	var cam_npc_pos: Vector3 = npc_pos
+
+	if is_lying_npc or is_seated_npc:
+		# STRICT: NEVER move or stand up a seated or bedridden NPC! Keep exact position & yaw on chair/bed.
+		npc_pos = actor_node.global_position
+		npc_yaw = actor_node.rotation.y
+		qt_pose = "handshake_bow_seated"
+		npc_pose = "bed_handshake" if is_lying_npc else "sit_handshake"
+		focus_y = 1.18 if is_lying_npc else 1.12
+
+		var npc_fwd: Vector3 = -actor_node.global_basis.z
+		npc_fwd.y = 0.0
+		if npc_fwd.length_squared() < 0.0004:
+			npc_fwd = Vector3(-sin(npc_yaw), 0.0, -cos(npc_yaw))
+		else:
+			npc_fwd = npc_fwd.normalized()
+
+		# For lying bed patients, anchor beside chest/shoulder (-npc_fwd * 0.34 toward pillow) instead of hips!
+		var stand_anchor: Vector3 = (npc_pos - npc_fwd * 0.34) if is_lying_npc else npc_pos
+		var stand_dist: float = 0.90 if is_lying_npc else 0.92
+		qt_pos = _resolve_clear_stand_near_stationary_npc(p_pos, stand_anchor, npc_fwd, stand_dist, is_lying_npc, _active_room)
+		cam_npc_pos = stand_anchor
+
+		var to_npc_x: float = stand_anchor.x - qt_pos.x
+		var to_npc_z: float = stand_anchor.z - qt_pos.z
+		if (to_npc_x * to_npc_x + to_npc_z * to_npc_z) > 0.0004:
+			qt_yaw = atan2(-to_npc_x, -to_npc_z)
+		else:
+			qt_yaw = atan2(npc_fwd.x, npc_fwd.z)
+
+		if saved_reflex_seat_h > 0.05:
+			npc.set("_current_seat_height", saved_reflex_seat_h)
+	elif is_child_npc:
+		var is_small_child: bool = (body_type == "child")
+		var child_spacing: float = 0.88 if is_small_child else 0.52
+		qt_pose = "wave" if is_small_child else "pat_head_son"
+		npc_pose = "wave"
+		focus_y = 1.12 if is_small_child else 1.24
+		var pair_c: Dictionary = _resolve_clear_pair_positions(p_pos, npc_pos, -actor_node.global_basis.z, child_spacing, false, _active_room)
+		qt_pos = _snap_y_to_ground(pair_c["qt_pos"] as Vector3)
+		npc_pos = _snap_y_to_ground(pair_c["other_pos"] as Vector3)
+		cam_npc_pos = npc_pos
+		var dir_c: Vector2 = pair_c["dir_xz"] as Vector2
+		if absf(npc_pos.y - qt_pos.y) <= 0.35:
+			var lvl_c: float = maxf(npc_pos.y, qt_pos.y)
+			npc_pos.y = lvl_c
+			qt_pos.y = lvl_c
+		qt_yaw = atan2(dir_c.x, dir_c.y)
+		npc_yaw = atan2(-dir_c.x, -dir_c.y)
+	elif is_wife_npc:
+		qt_pose = "wave"
+		npc_pose = "wife_greet_warm"
+		focus_y = 1.24
+		var pair_w: Dictionary = _resolve_clear_pair_positions(p_pos, npc_pos, -actor_node.global_basis.z, 0.92, false, _active_room)
+		qt_pos = _snap_y_to_ground(pair_w["qt_pos"] as Vector3)
+		npc_pos = _snap_y_to_ground(pair_w["other_pos"] as Vector3)
+		cam_npc_pos = npc_pos
+		var dir_w: Vector2 = pair_w["dir_xz"] as Vector2
+		if absf(npc_pos.y - qt_pos.y) <= 0.35:
+			var lvl_w: float = maxf(npc_pos.y, qt_pos.y)
+			npc_pos.y = lvl_w
+			qt_pos.y = lvl_w
+		qt_yaw = atan2(dir_w.x, dir_w.y)
+		npc_yaw = atan2(-dir_w.x, -dir_w.y)
+	else:
+		# Standing military / civilian / mainland guest bilateral handshake at 1.03m spacing + 0.08m Commander left shift!
+		qt_pose = "handshake_giver"
+		npc_pose = "handshake_receiver"
+		focus_y = 1.24
+		var pair_s: Dictionary = _resolve_clear_pair_positions(p_pos, npc_pos, -actor_node.global_basis.z, 1.03, false, _active_room)
+		qt_pos = _snap_y_to_ground(pair_s["qt_pos"] as Vector3)
+		npc_pos = _snap_y_to_ground(pair_s["other_pos"] as Vector3)
+		cam_npc_pos = npc_pos
+		var dir_s: Vector2 = pair_s["dir_xz"] as Vector2
+		if absf(npc_pos.y - qt_pos.y) <= 0.35:
+			var lvl_s: float = maxf(npc_pos.y, qt_pos.y)
+			npc_pos.y = lvl_s
+			qt_pos.y = lvl_s
+		qt_yaw = atan2(dir_s.x, dir_s.y)
+		npc_yaw = atan2(-dir_s.x, -dir_s.y)
+
+		# Shift Commander 0.08m to Commander's left (-dir_s.y, 0, +dir_s.x) so both right palms align dead-on!
+		var qt_left := Vector3(-dir_s.y, 0.0, dir_s.x)
+		var shifted_qt := qt_pos + qt_left * 0.08
+		var w3d_s := _player.get_world_3d()
+		var sp_s: PhysicsDirectSpaceState3D = w3d_s.direct_space_state if w3d_s != null else null
+		if sp_s == null or _is_standing_spot_clear(sp_s, shifted_qt, _active_room):
+			qt_pos = shifted_qt
+
+	# Synchronize handshake animation phase to 0.0 on BOTH actors for lockstep clasp motion!
+	if npc.get("_anim_phase") != null:
+		npc.set("_anim_phase", 0.0)
+	# Tell bed_handshake which bedside (+1 right / -1 left) Commander stands on so both walls & open beds clasp cleanly!
+	if is_lying_npc:
+		var local_qt_bed: Vector3 = actor_node.to_local(qt_pos)
+		var bed_side: float = 1.0 if local_qt_bed.x >= 0.0 else -1.0
+		var bed_rig_v: Variant = npc.get("_rig")
+		if (not (bed_rig_v is Dictionary) or (bed_rig_v as Dictionary).is_empty()) and _active_room != null and is_instance_valid(_active_room):
+			bed_rig_v = _active_room.get("_sar_patient_rig")
+		if bed_rig_v is Dictionary and not (bed_rig_v as Dictionary).is_empty():
+			(bed_rig_v as Dictionary)["bed_handshake_side"] = bed_side
+	_enter_player_scene_pose(qt_pos, qt_yaw, qt_pose, "none", 0.47)
+	if npc.has_method("enter_family_scene_pose"):
+		_enter_npc_scene_pose(npc, npc_pos, npc_yaw, npc_pose)
+	else:
+		# Custom non-IslandNPC rig (e.g. Hospital Bed 1 SAR Patient fallback): preserve exact transform & drive rig directly!
+		if actor_node == npc and not is_lying_npc and not is_seated_npc:
+			npc.global_position = npc_pos
+			npc.rotation.y = npc_yaw
+		var custom_rig_v: Variant = npc.get("_rig")
+		if (not (custom_rig_v is Dictionary) or (custom_rig_v as Dictionary).is_empty()) and is_lying_npc and _active_room != null and is_instance_valid(_active_room):
+			custom_rig_v = _active_room.get("_sar_patient_rig")
+		if custom_rig_v is Dictionary and not (custom_rig_v as Dictionary).is_empty():
+			_custom_npc_rig = custom_rig_v as Dictionary
+			_custom_npc_pose = npc_pose
+			_custom_npc_phase = 0.0
+			HumanoidRigHelper.apply_pose(_custom_npc_rig, _custom_npc_pose, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.46, -1.0)
+			HumanoidRigHelper.set_face_expression(_custom_npc_rig, 0.0, 1)
+	# Ensure IslandNPC rigs also display a warm smile during the handshake
+	var npc_rig_v: Variant = npc.get("_rig")
+	if npc_rig_v is Dictionary and not (npc_rig_v as Dictionary).is_empty():
+		HumanoidRigHelper.set_face_expression(npc_rig_v as Dictionary, 0.0, 1)
+	_sync_actors_visual_layer()
+
+	# 3/4 over-the-shoulder close-up camera (FOV 48 bed / 46 stand, wall-safe, framing full Colonel head/kepi/epaulettes & clasped hands!)
+	_setup_handshake_shoulder_camera(qt_pos, cam_npc_pos, focus_y, is_lying_npc)
+	_activate_director_camera()
+
+	var cmd_title: String = _get_commander_titled_name()
+	var npc_name: String = _get_npc_display_name(npc)
+	var line_txt: String = reply_text.strip_edges()
+	if line_txt.is_empty():
+		if is_wife_npc:
+			line_txt = "Anh công tác cả ngày vất vả rồi, về nhà có em và các con luôn đợi anh!"
+		elif is_child_npc:
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				line_txt = "Dạ con chào bố! Con sẽ ngoan và học thật giỏi ạ!"
+			else:
+				line_txt = "Cháu chào bác %s ạ! Cháu chúc bác luôn mạnh khỏe!" % cmd_title
+		elif is_lying_npc:
+			line_txt = "Cảm ơn %s cùng đội ngũ quân y Trường Sa đã ân cần thăm hỏi và chăm sóc tôi!" % cmd_title
+		elif is_mil_npc:
+			line_txt = "Báo cáo %s! Cán bộ, chiến sĩ đơn vị luôn vững tay súng, sẵn sàng nhận nhiệm vụ!" % cmd_title
+		else:
+			line_txt = "Chào %s! Cảm ơn Thủ trưởng đã luôn quan tâm động viên quân dân trên đảo!" % cmd_title
+
+	_cur_lines = [
+		["%s · %s" % [cmd_title, npc_name], line_txt],
+	]
+	_cur_icon_id = "heart" if (is_wife_npc or is_child_npc or is_lying_npc) else ("salute" if is_mil_npc else "chat")
+	_cur_finish_icon = _cur_icon_id
+	_cur_finish_toast = ""
+	_set_dialogue_turn(0)
+
+	if AudioManager != null:
+		if (is_wife_npc or is_child_npc) and AudioManager.has_method("play_family_affection_chime"):
+			AudioManager.call("play_family_affection_chime")
+		elif AudioManager.has_method("play_cinematic_dialogue_chime"):
+			AudioManager.call("play_cinematic_dialogue_chime", is_mil_npc)
+
+	scene_started.emit(_scene_kind)
+	return true
+
+
+func set_pending_finish_toast(msg: String, icon_id: String = "heart") -> void:
+	if not is_playing or msg.is_empty():
+		return
+	_cur_finish_toast = msg
+	if not icon_id.is_empty():
+		_cur_finish_icon = icon_id
+
+
 func cancel_or_skip() -> void:
 	if not is_playing:
 		return
@@ -698,16 +964,20 @@ func _process(delta: float) -> void:
 
 	_elapsed += delta
 	match _mode:
-		MODE_AFFECTION, MODE_PET_DOG, MODE_DINNER:
-			_tick_standard_scene()
+		MODE_AFFECTION, MODE_PET_DOG, MODE_DINNER, MODE_HANDSHAKE:
+			_tick_standard_scene(delta)
 		MODE_SLEEP:
 			_tick_sleep_scene()
 
 
-func _tick_standard_scene() -> void:
+func _tick_standard_scene(delta: float) -> void:
 	var t := clampf(_elapsed / maxf(_duration, 0.01), 0.0, 1.0)
 	var smooth_t := t * t * (3.0 - 2.0 * t)
 	_update_camera_along_curve(smooth_t)
+
+	if _mode == MODE_HANDSHAKE and not _custom_npc_rig.is_empty() and not _custom_npc_pose.is_empty():
+		_custom_npc_phase += delta * 1.35
+		HumanoidRigHelper.apply_pose(_custom_npc_rig, _custom_npc_pose, _custom_npc_phase, 0.0, clampf(delta * 10.0, 0.0, 1.0), 0.0, 0.0, 0.0, 0.0, 0.46, delta)
 
 	var line_cnt := _cur_lines.size()
 	if line_cnt > 1:
@@ -914,6 +1184,7 @@ func _finish_active_scene(was_skipped: bool, external_abort: bool) -> void:
 
 	if GameState != null:
 		GameState.cinematic_playing = _prev_cinematic_flag
+		GameState.release_mouse_capture()
 
 	if _hud_hidden_by_director and _hud != null and is_instance_valid(_hud) and _hud.has_method("set_minigame_hidden"):
 		_hud.call("set_minigame_hidden", false)
@@ -965,8 +1236,23 @@ func _apply_scene_rewards() -> void:
 
 func _release_all_actors(return_pos: Vector3, return_yaw: float) -> void:
 	if _active_npc != null and is_instance_valid(_active_npc):
+		var rel_rig_v: Variant = _active_npc.get("_rig")
+		if rel_rig_v is Dictionary:
+			(rel_rig_v as Dictionary).erase("bed_handshake_side")
 		_exit_npc_scene_pose(_active_npc)
 	_active_npc = null
+
+	if not _custom_npc_rig.is_empty():
+		_custom_npc_rig.erase("bed_handshake_side")
+		var skel_v: Variant = _custom_npc_rig.get("skeleton")
+		if skel_v is Node and is_instance_valid(skel_v as Node):
+			if _custom_npc_pose == "bed_handshake":
+				HumanoidRigHelper.apply_pose(_custom_npc_rig, "sleep_lie", 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.46, -1.0)
+			HumanoidRigHelper.set_face_expression(_custom_npc_rig, 0.0, 0)
+		_custom_npc_rig.clear()
+	_custom_npc_pose = ""
+	_custom_npc_phase = 0.0
+	_handshake_is_lying = false
 
 	if _active_wife_npc != null and is_instance_valid(_active_wife_npc):
 		_exit_npc_scene_pose(_active_wife_npc)
@@ -1004,7 +1290,19 @@ func _release_all_actors(return_pos: Vector3, return_yaw: float) -> void:
 func _activate_director_camera() -> void:
 	if _cam == null or not is_instance_valid(_cam):
 		return
-	if _used_live_layer2:
+	if _mode == MODE_HANDSHAKE:
+		_cam.fov = HANDSHAKE_BED_CAM_FOV if _handshake_is_lying else HANDSHAKE_CAM_FOV
+	else:
+		_cam.fov = DEFAULT_CAM_FOV
+	if _mode == MODE_HANDSHAKE and _prev_cam != null and is_instance_valid(_prev_cam):
+		# Mirror exact active camera cull_mask & environment (Outdoor Layer 1 / Standard Indoor / Live Layer 2 / Ships!)
+		_cam.cull_mask = _prev_cam.cull_mask
+		_cam.environment = _prev_cam.environment
+		_cam.far = clampf(_prev_cam.far, 80.0, 11000.0)
+		if _used_live_layer2 and _cam.environment == null:
+			if _active_room != null and is_instance_valid(_active_room) and _active_room.has_method("get_camera_environment"):
+				_cam.environment = _active_room.call("get_camera_environment") as Environment
+	elif _used_live_layer2:
 		_cam.cull_mask = 2
 		var room_env: Environment = null
 		if _active_room != null and is_instance_valid(_active_room) and _active_room.has_method("get_camera_environment"):
@@ -1029,6 +1327,7 @@ func _deactivate_director_camera() -> void:
 		_cam.current = false
 		_cam.environment = null
 		_cam.cull_mask = 1
+		_cam.fov = DEFAULT_CAM_FOV
 	if _prev_cam != null and is_instance_valid(_prev_cam) and not _prev_cam.current:
 		_prev_cam.current = true
 		_prev_cam.make_current()
@@ -1076,6 +1375,10 @@ func _setup_closeup_arc_camera(
 
 
 func _resolve_wall_safe_cam_pos(from_pos: Vector3, desired_pos: Vector3) -> Vector3:
+	return _resolve_wall_safe_cam_pos_min(from_pos, desired_pos, 0.55)
+
+
+func _resolve_wall_safe_cam_pos_min(from_pos: Vector3, desired_pos: Vector3, min_dist: float) -> Vector3:
 	if _ray_query == null or _player == null or not is_instance_valid(_player):
 		return desired_pos
 	var w3d := _player.get_world_3d()
@@ -1096,9 +1399,264 @@ func _resolve_wall_safe_cam_pos(from_pos: Vector3, desired_pos: Vector3) -> Vect
 	var dist := to_cam.length()
 	if dist < 0.001:
 		return desired_pos
+	var dir_n := to_cam / dist
 	var hit_dist := hit_p.distance_to(from_pos)
-	var clamped_d := maxf(0.55, hit_dist - 0.22)
-	return from_pos + (to_cam / dist) * clamped_d
+	var wall_safe_d := hit_dist - 0.20
+	if wall_safe_d >= min_dist:
+		return from_pos + dir_n * wall_safe_d
+	# Tight room corner: try slightly higher camera angle to clear desk/chair backrest while keeping >= min_dist
+	var high_desired := desired_pos + Vector3(0.0, 0.28, 0.0)
+	_ray_query.from = from_pos
+	_ray_query.to = high_desired
+	var hit_hi := space.intersect_ray(_ray_query)
+	if hit_hi.is_empty():
+		return high_desired
+	var hi_dist := (hit_hi["position"] as Vector3).distance_to(from_pos)
+	var hi_safe := hi_dist - 0.18
+	if hi_safe >= wall_safe_d:
+		var to_hi := high_desired - from_pos
+		var hi_len := to_hi.length()
+		if hi_len > 0.001:
+			return from_pos + (to_hi / hi_len) * clampf(hi_safe, minf(min_dist, maxf(0.45, hi_dist - 0.12)), hi_len)
+	return from_pos + dir_n * minf(maxf(0.45, hit_dist - 0.14), maxf(min_dist, wall_safe_d))
+
+
+func _setup_handshake_shoulder_camera(qt_pos: Vector3, npc_pos: Vector3, focus_y: float, is_lying: bool) -> void:
+	var to_npc := Vector3(npc_pos.x - qt_pos.x, 0.0, npc_pos.z - qt_pos.z)
+	if to_npc.length_squared() < 0.0004:
+		to_npc = Vector3(-sin(_player.rotation.y), 0.0, -cos(_player.rotation.y))
+	else:
+		to_npc = to_npc.normalized()
+	# Commander's right vector: forward x UP = (-dz, 0, dx)
+	var qt_right := Vector3(-to_npc.z, 0.0, to_npc.x)
+	var mid_t: float = 0.46 if is_lying else 0.50
+	var base_y: float = minf(qt_pos.y, npc_pos.y)
+	var eff_focus_y: float = 1.18 if is_lying else focus_y
+	var mid := Vector3(
+		lerpf(qt_pos.x, npc_pos.x, mid_t),
+		base_y + eff_focus_y,
+		lerpf(qt_pos.z, npc_pos.z, mid_t)
+	)
+
+	var r_start_raw: Vector3
+	var r_end_raw: Vector3
+	var l_start_raw: Vector3
+	var l_end_raw: Vector3
+	if is_lying:
+		# Wider 2.05m 3/4 bedside framing (FOV 48.0, target Y = base_floor_y + 1.18m) keeps full Colonel head + kepi + epaulettes + clasped hands + patient face inside frustum!
+		r_start_raw = mid + qt_right * 1.85 - to_npc * 0.85 + Vector3(0.0, 0.30, 0.0)
+		r_end_raw = mid + qt_right * 1.98 - to_npc * 0.45 + Vector3(0.0, 0.24, 0.0)
+		l_start_raw = mid - qt_right * 1.85 - to_npc * 0.85 + Vector3(0.0, 0.30, 0.0)
+		l_end_raw = mid - qt_right * 1.98 - to_npc * 0.45 + Vector3(0.0, 0.24, 0.0)
+	else:
+		# Prefer right-shoulder 3/4 view (showcases full Colonel kepi, 2 bars + 4 stars epaulette, clasped hands & NPC smile!)
+		r_start_raw = mid + qt_right * 1.32 - to_npc * 0.82 + Vector3(0.0, 0.24, 0.0)
+		r_end_raw = mid + qt_right * 1.44 - to_npc * 0.42 + Vector3(0.0, 0.16, 0.0)
+		l_start_raw = mid - qt_right * 1.32 - to_npc * 0.82 + Vector3(0.0, 0.24, 0.0)
+		l_end_raw = mid - qt_right * 1.44 - to_npc * 0.42 + Vector3(0.0, 0.16, 0.0)
+
+	var r_start := _resolve_wall_safe_cam_pos_min(mid, r_start_raw, HANDSHAKE_CAM_MIN_DIST)
+	var r_end := _resolve_wall_safe_cam_pos_min(mid, r_end_raw, HANDSHAKE_CAM_MIN_DIST)
+	var l_start := _resolve_wall_safe_cam_pos_min(mid, l_start_raw, HANDSHAKE_CAM_MIN_DIST)
+	var l_end := _resolve_wall_safe_cam_pos_min(mid, l_end_raw, HANDSHAKE_CAM_MIN_DIST)
+
+	var r_min_d: float = minf(r_start.distance_to(mid), r_end.distance_to(mid))
+	var l_min_d: float = minf(l_start.distance_to(mid), l_end.distance_to(mid))
+	var prefer_d: float = 1.65 if is_lying else 1.15
+
+	if r_min_d >= prefer_d or r_min_d >= l_min_d - 0.12:
+		_cam_start = r_start
+		_cam_end = r_end
+	else:
+		_cam_start = l_start
+		_cam_end = l_end
+	_cam_target = mid
+	_cam_use_mid = false
+
+
+func _is_spot_horiz_clear_for_actor(
+	space: PhysicsDirectSpaceState3D,
+	spot: Vector3,
+	base_floor_y: float,
+	half_extent: float = 0.28
+) -> bool:
+	_ray_query.collision_mask = 1
+	_ray_query.hit_from_inside = true
+	for h: float in [0.35, 0.60, 0.95]:
+		var y_p: float = base_floor_y + h
+		_ray_query.from = Vector3(spot.x - half_extent, y_p, spot.z)
+		_ray_query.to = Vector3(spot.x + half_extent, y_p, spot.z)
+		if not space.intersect_ray(_ray_query).is_empty():
+			_ray_query.hit_from_inside = false
+			return false
+		_ray_query.from = Vector3(spot.x, y_p, spot.z - half_extent)
+		_ray_query.to = Vector3(spot.x, y_p, spot.z + half_extent)
+		if not space.intersect_ray(_ray_query).is_empty():
+			_ray_query.hit_from_inside = false
+			return false
+	_ray_query.hit_from_inside = false
+	return true
+
+
+func _resolve_clear_stand_near_stationary_npc(
+	p_pos: Vector3,
+	npc_pos: Vector3,
+	npc_fwd: Vector3,
+	desired_dist: float,
+	is_bed: bool,
+	room_3d: Node3D
+) -> Vector3:
+	var space: PhysicsDirectSpaceState3D = null
+	if _ray_query != null and _player != null and is_instance_valid(_player):
+		var w3d := _player.get_world_3d()
+		if w3d != null:
+			space = w3d.direct_space_state
+
+	var base_floor_y: float = p_pos.y
+	if not is_bed and absf(npc_pos.y - p_pos.y) <= 0.25:
+		base_floor_y = minf(p_pos.y, npc_pos.y)
+
+	var fwd_2d := Vector2(npc_fwd.x, npc_fwd.z)
+	if fwd_2d.length_squared() < 0.0004:
+		fwd_2d = Vector2(0.0, -1.0)
+	else:
+		fwd_2d = fwd_2d.normalized()
+
+	var approach_2d := Vector2(p_pos.x - npc_pos.x, p_pos.z - npc_pos.z)
+	var has_approach := approach_2d.length_squared() > 0.01
+	if has_approach:
+		approach_2d = approach_2d.normalized()
+
+	# Candidate directions:
+	# - Bed patient: prefer patient's right bedside (+90 deg from fwd -> local +X), fallback clear left bedside
+	# - Seated NPC: STRICTLY forbid standing behind backrest (dot(fwd_2d) < 0.08)! Prioritize intimate front-side angles (+/-1.05, +/-1.30, +/-0.70, 0.0)
+	var cand_dirs: Array[Vector2] = []
+	if is_bed:
+		var bed_right := Vector2(-fwd_2d.y, fwd_2d.x)
+		cand_dirs.append(bed_right)
+		cand_dirs.append(bed_right.rotated(0.22))
+		cand_dirs.append(bed_right.rotated(-0.22))
+		cand_dirs.append(-bed_right)
+		cand_dirs.append(-bed_right.rotated(0.22))
+		cand_dirs.append(-bed_right.rotated(-0.22))
+		cand_dirs.append(bed_right.rotated(0.45))
+		cand_dirs.append(bed_right.rotated(-0.45))
+		if has_approach:
+			cand_dirs.append(approach_2d)
+	else:
+		# Prefer the player's approach side first within each front-side angular tier
+		var pref_sgn: float = 1.0
+		if has_approach:
+			var side_cross: float = fwd_2d.x * approach_2d.y - fwd_2d.y * approach_2d.x
+			if side_cross < 0.0:
+				pref_sgn = -1.0
+		cand_dirs.append(fwd_2d.rotated(pref_sgn * 1.05))
+		cand_dirs.append(fwd_2d.rotated(-pref_sgn * 1.05))
+		cand_dirs.append(fwd_2d.rotated(pref_sgn * 1.30))
+		cand_dirs.append(fwd_2d.rotated(-pref_sgn * 1.30))
+		cand_dirs.append(fwd_2d.rotated(pref_sgn * 0.70))
+		cand_dirs.append(fwd_2d.rotated(-pref_sgn * 0.70))
+		cand_dirs.append(fwd_2d)
+		cand_dirs.append(fwd_2d.rotated(pref_sgn * 0.40))
+		cand_dirs.append(fwd_2d.rotated(-pref_sgn * 0.40))
+		cand_dirs.append(fwd_2d.rotated(pref_sgn * 1.44))
+		cand_dirs.append(fwd_2d.rotated(-pref_sgn * 1.44))
+		if has_approach and approach_2d.dot(fwd_2d) >= 0.08:
+			cand_dirs.append(approach_2d)
+
+	var dists: PackedFloat32Array
+	if is_bed:
+		dists = PackedFloat32Array([0.90, 0.86, 0.96, 1.04, 1.16, 1.26])
+	else:
+		dists = PackedFloat32Array([0.88, 0.96, 1.04, 1.10, 0.85])
+
+	if space != null:
+		for di in range(dists.size()):
+			var d_try: float = dists[di]
+			for ci in range(cand_dirs.size()):
+				var dir_c: Vector2 = cand_dirs[ci].normalized()
+				if not is_bed and dir_c.dot(fwd_2d) < 0.08:
+					continue
+				var raw_spot := Vector3(npc_pos.x + dir_c.x * d_try, base_floor_y, npc_pos.z + dir_c.y * d_try)
+				var spot := _snap_y_to_ground(raw_spot)
+				# Strict <= 0.18m floor tolerance blocks climbing onto desks (0.78m), tables (0.49m), chairs (0.50m) & beds (0.54m)!
+				if absf(spot.y - base_floor_y) > 0.18:
+					continue
+				if not _is_standing_spot_clear(space, spot, room_3d):
+					continue
+				if not _is_spot_horiz_clear_for_actor(space, spot, base_floor_y, 0.28):
+					continue
+				# Check chest-level line-of-sight so Commander never stands on the other side of a solid wall!
+				_ray_query.collision_mask = 1
+				_ray_query.hit_from_inside = false
+				_ray_query.from = Vector3(spot.x, spot.y + 1.22, spot.z)
+				_ray_query.to = Vector3(npc_pos.x, maxf(spot.y + 0.95, npc_pos.y + 0.55), npc_pos.z)
+				if not space.intersect_ray(_ray_query).is_empty():
+					continue
+				var perp := Vector3(-dir_c.y, 0.0, dir_c.x) * 0.22
+				if not _is_horizontal_ray_clear_multi_height(space, spot - perp, spot + perp):
+					continue
+				return spot
+
+		# Tight conference-row fallback (e.g. middle HQ Level-2 chairs spaced 1.0m apart with conference table 0.58m ahead):
+		# Probe the clear aisle gap between adjacent chairs (r = 0.54..0.82m, side-front angles +/-1.15..+/-1.48 rad, half_extent = 0.16m)
+		# while STRICTLY enforcing dot(fwd_2d) >= 0.08 and floor delta <= 0.18m so Commander NEVER falls back behind backrest!
+		if not is_bed:
+			var pref_t: float = 1.0
+			if has_approach:
+				var sc_t: float = fwd_2d.x * approach_2d.y - fwd_2d.y * approach_2d.x
+				if sc_t < 0.0:
+					pref_t = -1.0
+			var tight_angles: PackedFloat32Array = PackedFloat32Array([
+				pref_t * 1.15, -pref_t * 1.15,
+				pref_t * 1.28, -pref_t * 1.28,
+				pref_t * 1.40, -pref_t * 1.40,
+				pref_t * 1.48, -pref_t * 1.48,
+				pref_t * 1.02, -pref_t * 1.02,
+				pref_t * 0.88, -pref_t * 0.88,
+			])
+			for d_tight: float in [0.58, 0.64, 0.54, 0.72, 0.82]:
+				for tai in range(tight_angles.size()):
+					var dir_t: Vector2 = fwd_2d.rotated(tight_angles[tai]).normalized()
+					if dir_t.dot(fwd_2d) < 0.08:
+						continue
+					var raw_t := Vector3(npc_pos.x + dir_t.x * d_tight, base_floor_y, npc_pos.z + dir_t.y * d_tight)
+					var spot_t := _snap_y_to_ground(raw_t)
+					if absf(spot_t.y - base_floor_y) > 0.18:
+						continue
+					if not _is_standing_spot_clear(space, spot_t, room_3d):
+						continue
+					if not _is_spot_horiz_clear_for_actor(space, spot_t, base_floor_y, 0.16):
+						continue
+					_ray_query.collision_mask = 1
+					_ray_query.hit_from_inside = false
+					_ray_query.from = Vector3(spot_t.x, spot_t.y + 1.22, spot_t.z)
+					_ray_query.to = Vector3(npc_pos.x, maxf(spot_t.y + 0.95, npc_pos.y + 0.55), npc_pos.z)
+					if not space.intersect_ray(_ray_query).is_empty():
+						continue
+					return spot_t
+
+			# Wide-corner seated fallback (1.18..1.28m) while STILL enforcing dot(fwd_2d) >= 0.08 & floor <= 0.18m!
+			for d_wide: float in [1.18, 1.28]:
+				for ci2 in range(cand_dirs.size()):
+					var dir_w: Vector2 = cand_dirs[ci2].normalized()
+					if dir_w.dot(fwd_2d) < 0.08:
+						continue
+					var raw_w := Vector3(npc_pos.x + dir_w.x * d_wide, base_floor_y, npc_pos.z + dir_w.y * d_wide)
+					var spot_w := _snap_y_to_ground(raw_w)
+					if absf(spot_w.y - base_floor_y) > 0.18:
+						continue
+					if _is_standing_spot_clear(space, spot_w, room_3d) and _is_spot_horiz_clear_for_actor(space, spot_w, base_floor_y, 0.22):
+						return spot_w
+
+	# Safe fallback: keep player's own guaranteed-clear standing spot (only if front-side for seated NPCs!)
+	if has_approach and (is_bed or approach_2d.dot(fwd_2d) >= 0.08):
+		var cur_d := Vector2(p_pos.x - npc_pos.x, p_pos.z - npc_pos.z).length()
+		if cur_d > 1.35 and space != null:
+			var closer := _snap_y_to_ground(Vector3(npc_pos.x + approach_2d.x * 1.02, base_floor_y, npc_pos.z + approach_2d.y * 1.02))
+			if absf(closer.y - base_floor_y) <= 0.18 and _is_standing_spot_clear(space, closer, room_3d) and _is_spot_horiz_clear_for_actor(space, closer, base_floor_y):
+				return closer
+	return p_pos
 
 
 func _is_horizontal_ray_clear_multi_height(space: PhysicsDirectSpaceState3D, p_from: Vector3, p_to: Vector3) -> bool:
@@ -1485,3 +2043,151 @@ func _add_pet_dog_bond(delta_val: float) -> void:
 func _show_hud_toast(msg: String, duration: float, icon_id: String) -> void:
 	if _hud != null and is_instance_valid(_hud) and _hud.has_method("show_toast"):
 		_hud.call("show_toast", msg, duration, icon_id)
+
+
+# ==============================================================================
+# V12.0.0 HANDSHAKE CONTEXT & IDENTITY HELPERS
+# ==============================================================================
+
+func _safe_str_prop(obj: Object, prop_name: String) -> String:
+	if obj == null or not is_instance_valid(obj):
+		return ""
+	var v: Variant = obj.get(prop_name)
+	return str(v) if v != null else ""
+
+
+func _safe_bool_prop(obj: Object, prop_name: String, default_val: bool = false) -> bool:
+	if obj == null or not is_instance_valid(obj):
+		return default_val
+	var v: Variant = obj.get(prop_name)
+	return bool(v) if v != null else default_val
+
+
+func _safe_int_prop(obj: Object, prop_name: String, default_val: int = 0) -> int:
+	if obj == null or not is_instance_valid(obj):
+		return default_val
+	var v: Variant = obj.get(prop_name)
+	return int(v) if v != null else default_val
+
+
+func _safe_float_prop(obj: Object, prop_name: String, default_val: float = 0.0) -> float:
+	if obj == null or not is_instance_valid(obj):
+		return default_val
+	var v: Variant = obj.get(prop_name)
+	return float(v) if v != null else default_val
+
+
+func _is_npc_child(npc: Node3D) -> bool:
+	if npc == null or not is_instance_valid(npc):
+		return false
+	if _safe_bool_prop(npc, "is_child"):
+		return true
+	return _safe_str_prop(npc, "body_type") == "child"
+
+
+func _is_npc_wife(npc: Node3D) -> bool:
+	if npc == null or not is_instance_valid(npc):
+		return false
+	return _safe_str_prop(npc, "npc_id") == "fam_wife"
+
+
+func _is_npc_lying_in_bed(npc: Node3D) -> bool:
+	if npc == null or not is_instance_valid(npc):
+		return false
+	var nm_lo: String = npc.name.to_lower()
+	if nm_lo.contains("sar_patient") or nm_lo.contains("sarpatient") or _safe_bool_prop(npc, "is_sar_patient") or _safe_bool_prop(npc, "is_bed_patient"):
+		return true
+	var cur_anim: String = _safe_str_prop(npc, "_current_anim").to_lower()
+	if cur_anim.begins_with("sleep_") or cur_anim == "bed_handshake":
+		return true
+	var act_prop: String = _safe_str_prop(npc, "action").to_lower()
+	if act_prop.begins_with("sleep_") or act_prop == "bed_handshake":
+		return true
+	var staged: bool = _safe_bool_prop(npc, "_staged_indoors")
+	if staged and _safe_int_prop(npc, "_indoor_move_state", 0) == 0:
+		var in_act: String = _safe_str_prop(npc, "_indoor_slot_activity").to_lower()
+		var in_slot: String = _safe_str_prop(npc, "_indoor_current_slot_name").to_lower()
+		if in_act.begins_with("sleep_") or in_slot.contains("bed") or in_slot == "exam_patient":
+			return true
+	return false
+
+
+func _is_seated_action_str(act: String) -> bool:
+	if act.is_empty():
+		return false
+	if HumanoidRigHelper.is_seated_activity(act):
+		return true
+	var lo: String = act.to_lower()
+	if lo == "read_tactical_map":
+		return false
+	return (
+		lo.contains("sit")
+		or lo.contains("study")
+		or lo.contains("eat")
+		or lo.contains("drink")
+		or lo.contains("type")
+		or lo.contains("read")
+		or lo.contains("steer")
+	)
+
+
+func _is_npc_seated(npc: Node3D) -> bool:
+	if npc == null or not is_instance_valid(npc):
+		return false
+	if _is_npc_lying_in_bed(npc):
+		return false
+	if _safe_bool_prop(npc, "_reflex_seated"):
+		return true
+	var staged: bool = _safe_bool_prop(npc, "_staged_indoors")
+	var slot_seated: bool = _safe_bool_prop(npc, "_current_slot_is_seated")
+	if staged:
+		if _safe_int_prop(npc, "_indoor_move_state", 0) == 0:
+			if slot_seated:
+				return true
+			if _is_seated_action_str(_safe_str_prop(npc, "_indoor_slot_activity")):
+				return true
+	else:
+		var spd: float = _safe_float_prop(npc, "_moving_speed", 0.0)
+		if slot_seated and spd <= 0.25:
+			var gp_v: Variant = npc.get("goal_pos")
+			if gp_v is Vector3:
+				if npc.global_position.distance_squared_to(gp_v as Vector3) <= 1.65 * 1.65:
+					return true
+			else:
+				return true
+	if _is_seated_action_str(_safe_str_prop(npc, "_current_anim")):
+		return true
+	if _is_seated_action_str(_safe_str_prop(npc, "action")):
+		return true
+	return false
+
+
+func _get_commander_titled_name() -> String:
+	if GameState != null:
+		if GameState.has_method("get_commander_titled_name"):
+			var titled: String = str(GameState.call("get_commander_titled_name")).strip_edges()
+			if not titled.is_empty():
+				return titled
+		var cname: String = str(GameState.commander_name).strip_edges()
+		if not cname.is_empty():
+			return "Đại tá %s" % cname
+	return "Đại tá Quốc Thông"
+
+
+func _get_npc_display_name(npc: Node3D) -> String:
+	if npc != null and is_instance_valid(npc):
+		for key_name: String in ["display_name", "npc_name", "patient_name"]:
+			var s: String = _safe_str_prop(npc, key_name).strip_edges()
+			if not s.is_empty():
+				return s
+		var nm_lo: String = npc.name.to_lower()
+		if (nm_lo.contains("sarpatient") or nm_lo.contains("sar_patient")) and _active_room != null and is_instance_valid(_active_room):
+			var info_v: Variant = _active_room.get("_sar_patient_info")
+			if info_v is Dictionary:
+				var pname: String = str((info_v as Dictionary).get("name", "")).strip_edges()
+				if not pname.is_empty():
+					return "Ngư dân %s" % pname
+			return "Ngư dân vừa cứu hộ"
+		if not npc.name.is_empty():
+			return npc.name
+	return "Đồng chí"

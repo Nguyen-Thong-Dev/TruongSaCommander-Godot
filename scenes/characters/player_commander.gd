@@ -22,7 +22,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"face_style": "male_medium",
 		"skin_tone": "medium",
 		"uniform_style": "ceremonial_white",
-		"rank_code": "trung_ta",
+		"rank_code": "dai_ta",
 		"gear": "officer_k08",
 		"shirt": Color(0.96, 0.97, 0.99),
 		"trousers": Color(0.08, 0.14, 0.26),
@@ -42,7 +42,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"face_style": "male_medium",
 		"skin_tone": "medium",
 		"uniform_style": "navy_k82",
-		"rank_code": "trung_ta",
+		"rank_code": "dai_ta",
 		"gear": "none",
 		"shirt": Color(0.14, 0.24, 0.38),
 		"trousers": Color(0.08, 0.14, 0.26),
@@ -62,7 +62,7 @@ const OUTFIT_SPECS: Array[Dictionary] = [
 		"face_style": "male_tanned",
 		"skin_tone": "tanned",
 		"uniform_style": "marine_camo",
-		"rank_code": "trung_ta",
+		"rank_code": "dai_ta",
 		"gear": "marine_rig",
 		"shirt": Color(0.24, 0.36, 0.20),
 		"trousers": Color(0.20, 0.30, 0.17),
@@ -767,16 +767,33 @@ func enter_family_scene(
 		_camera.current = false
 
 	_apply_handheld_prop(_family_scene_prop)
+	if _family_scene_anim == "handshake_giver" or _family_scene_anim == "handshake_bow_seated":
+		_anim_phase = 0.0
 	if not _rig.is_empty():
 		var eff_scene_h := _get_scale_compensated_seat_height(_family_scene_seat_h)
 		HumanoidRigHelper.apply_pose(_rig, _family_scene_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_scene_h, 0.016)
+		_last_pushed_expr = -1
+		_update_commander_face_expression(0.016, _family_scene_anim)
+
+
+func set_family_scene_pose(pose_name: String, prop_name: String = "") -> void:
+	_family_scene_anim = pose_name if not pose_name.is_empty() else "idle"
+	_family_scene_prop = prop_name if not prop_name.is_empty() else "none"
+	if _avatar_root != null:
+		_avatar_root.visible = true
+		_avatar_root.rotation = Vector3.ZERO
+	_apply_handheld_prop(_family_scene_prop)
+	if _family_scene_anim == "handshake_giver" or _family_scene_anim == "handshake_bow_seated":
+		_anim_phase = 0.0
+	if not _rig.is_empty():
+		var eff_scene_h := _get_scale_compensated_seat_height(_family_scene_seat_h)
+		HumanoidRigHelper.apply_pose(_rig, _family_scene_anim, _anim_phase, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, eff_scene_h, 0.016)
+		_last_pushed_expr = -1
 		_update_commander_face_expression(0.016, _family_scene_anim)
 
 
 func update_family_scene_pose(pose_name: String, prop_name: String = "") -> void:
-	_family_scene_anim = pose_name if not pose_name.is_empty() else "idle"
-	_family_scene_prop = prop_name if not prop_name.is_empty() else "none"
-	_apply_handheld_prop(_family_scene_prop)
+	set_family_scene_pose(pose_name, prop_name)
 
 
 func exit_family_scene(return_pos: Vector3 = Vector3.INF, return_yaw: float = NAN) -> void:
@@ -804,6 +821,8 @@ func exit_family_scene(return_pos: Vector3 = Vector3.INF, return_yaw: float = NA
 		_nav_obstacle.velocity = Vector3.ZERO
 	if not _rig.is_empty():
 		HumanoidRigHelper.apply_pose(_rig, "idle", _anim_phase, 1.0, 0.35, 0.0, 0.0, 0.0, 0.0, 0.46, 0.016)
+		_last_pushed_expr = -1
+		_update_commander_face_expression(0.016, "idle")
 
 	is_third_person = _pre_scene_tpp
 	_apply_camera_mode(true)
@@ -1107,6 +1126,8 @@ func _apply_camera_mode(immediate: bool) -> void:
 	if _spring_arm != null and immediate:
 		var target_arm := _desired_spring_length()
 		_spring_arm.spring_length = target_arm
+		if target_arm <= 0.001 and _camera != null:
+			_camera.position = Vector3.ZERO
 	if _camera != null:
 		_camera.fov = _get_base_camera_fov()
 
@@ -1133,7 +1154,8 @@ func _physics_process(delta: float) -> void:
 				_avatar_root.visible = true
 			_avatar_root.rotation.y = 0.0
 		if not _rig.is_empty():
-			_anim_phase += delta
+			var hs_rate: float = 1.35 if (_family_scene_anim == "handshake_giver" or _family_scene_anim == "handshake_bow_seated") else 1.0
+			_anim_phase += delta * hs_rate
 			var eff_scene_h := _get_scale_compensated_seat_height(_family_scene_seat_h)
 			HumanoidRigHelper.apply_pose(
 				_rig,
@@ -1509,7 +1531,7 @@ func _is_commander_eyes_closed(anim_name: String) -> bool:
 
 
 func _compute_commander_expr_mode(anim_name: String) -> int:
-	if is_in_family_scene:
+	if is_in_family_scene or anim_name == "handshake_giver" or anim_name == "handshake_bow_seated":
 		return 1
 	var is_combat_alert := IslandCommandManager != null and IslandCommandManager.active_garrison_order == "combat_alert"
 	var is_storm := GameState != null and (GameState.weather == "storm" or GameState.wind_beaufort_level >= 9)
@@ -1599,6 +1621,11 @@ func _detect_footstep_surface() -> String:
 		var bid := InteriorManager.current_building_id
 		if bid == "commander_home" or bid == "commander_office" or bid.begins_with("civilian_house_") or bid == "guest_house" or bid == "library_hall":
 			return "wood"
+		if bid == "hq_command":
+			var room: Node3D = InteriorManager.current_room
+			var loc: Vector3 = room.to_local(global_position) if (room != null and is_instance_valid(room)) else (global_position - Vector3(0.0, -180.0, 0.0))
+			if (loc.x > 12.4 and loc.y < 3.5) or (absf(loc.x) > 7.2 and loc.y >= 4.4):
+				return "wood"
 		return "concrete"
 	var p := global_position
 	# Commander Residence wooden porch & sea-view deck

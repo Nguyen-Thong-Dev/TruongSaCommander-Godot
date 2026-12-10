@@ -5,7 +5,7 @@ extends Node
 ## 2. HQ-571 Mainland Gifts & Letters Chain (4 heartfelt hand-deliveries: School, 11 Town Families, Fishermen, DK1/15)
 ## 3. 10 Organic Civic Outreach & Civil-Military Aviation Situations ("Sổ Dân Vận", incl. C-295M Airlift & MEDEVAC!)
 ## 4. Relaxing Island Life (Cafe Wonder Clues, Cultural Night Guitar, Pier/Lock Fishing)
-## 5. 38-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 5, incl. Oil & Gas, Su-30MK2 & Maritime SAR 115 Milestones!)
+## 5. 42-Entry Auto-Unlocking "Nhật Ký Thủ Trưởng" (displayed in Commander Home & Tablet Tab 5, incl. Oil & Gas, Su-30MK2, Maritime SAR 115 & HQ Conferences!)
 
 signal life_event_announced(msg: String)
 signal storm_stage_changed(stage: int, label: String)
@@ -29,7 +29,7 @@ const MEDEVAC_STAGE_NAMES: PackedStringArray = [
 
 const MEDEVAC_STAGE_LABELS_VI: PackedStringArray = [
 	"Bình thường (Trực sẵn sàng MEDEVAC 24/7)",
-	"Chờ xác nhận chuyển tuyến MEDEVAC (Trạm Y Tế -> Nhà Ga C-295M)",
+	"Chờ xác nhận chuyển tuyến MEDEVAC (Bệnh Viện Quân Dân Y -> Nhà Ga C-295M)",
 	"C-295M 8901 đã xuất kích chuyển bệnh nhân về đất liền",
 ]
 
@@ -61,7 +61,7 @@ const WONDER_CLUES: PackedStringArray = [
 	"[QUÁN NƯỚC] \"Bay EC-225 ra Nhà Giàn DK1/15 (1555, 1315) hoặc ghé Đảo Song Tử Tây (-720, -1650) ngắm Hải đăng 36m đẹp lắm!\"",
 ]
 
-## 38-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
+## 42-Entry Nhật Ký Thủ Trưởng catalog (unlocked dynamically by gameplay + milestones!)
 const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d01", "title": "01. Bình Minh Đầu Tiên Trên Hiên Nhà Gia Đình Quốc Thông", "text": "06:45 sáng, Chỉ Huy Trưởng Quốc Thông cùng vợ Phương Anh và hai con Quốc Minh, Minh Anh đứng trên hiên gỗ Nhà Công Vụ nhìn ra tàu ngầm Kilo 636 HQ-182 Hà Nội neo uy nghi giữa nắng vàng Trường Sa."},
 	{"id": "d02", "title": "02. Lễ Chào Cờ Dưới Cột Mốc Chủ Quyền", "text": "Toàn quân dân trang nghiêm chào Quốc kỳ giữa gió biển. Lời thề giữ biển khắc sâu trong tim mỗi người lính đảo."},
@@ -94,13 +94,17 @@ const DIARY_CATALOG: Array[Dictionary] = [
 	{"id": "d29", "title": "29. Chuyến Bay Trực Thăng EC-225 Qua Các Đảo Vệ Tinh", "text": "Nhìn từ trên cao, Song Tử Tây, Sinh Tồn, Nam Yết và Trường Sa Lớn như chuỗi ngọc xanh của Tổ quốc."},
 	{"id": "d30", "title": "30. Kỷ Niệm Chương Chỉ Huy Trưởng Quốc Thông", "text": "Ghi dấu hành trình gắn bó trọn vẹn của Chỉ Huy Trưởng Quốc Thông cùng gia đình Phương Anh, Quốc Minh và Minh Anh nơi đầu sóng ngọn gió — Trường Sa mãi là quê hương thân thương trong trái tim mỗi người Việt Nam!"},
 	{"id": "d31", "title": "31. Cầu Hàng Không C-295M Chở Quà & Báo Xuân Đất Liền", "text": "Cánh quạt đôi C-295M 8901 hạ cánh êm ái xuống Đường băng 09/27 Trường Sa, mang theo nhu yếu phẩm, thuốc men và những số báo xuân ấm áp từ đất liền."},
-	{"id": "d32", "title": "32. Chuyến Bay Cấp Cứu Đường Không MEDEVAC Giữa Trùng Khơi", "text": "Hiệp đồng thần tốc giữa Trạm Y Tế Quân Dân Y, Nhà Ga Hàng Không và kíp bay C-295M 8901 đưa ngư dân gặp nạn về đất liền điều trị kịp thời — mệnh lệnh từ trái tim người lính đảo!"},
+	{"id": "d32", "title": "32. Chuyến Bay Cấp Cứu Đường Không MEDEVAC Giữa Trùng Khơi", "text": "Hiệp đồng thần tốc giữa Bệnh Viện Quân Dân Y, Nhà Ga Hàng Không và kíp bay C-295M 8901 đưa ngư dân gặp nạn về đất liền điều trị kịp thời — mệnh lệnh từ trái tim người lính đảo!"},
 	{"id": "d33", "title": "33. Chuyến Xuất Bán Dầu Thô Đầu Tiên Từ FSO Trường Sa-01", "text": "Lô dầu thô đầu tiên từ Cụm Giàn Đại Hùng-TS qua tàu kho nổi FSO Trường Sa-01 được xuất bán thành công, đóng góp nguồn lực năng lượng và tiếp thêm nhiên liệu ổn định cho toàn đảo Trường Sa Lớn!"},
 	{"id": "d34", "title": "34. Khống Chế Thành Công Sự Cố Áp Suất Giàn Đại Hùng-TS", "text": "Phối hợp chặt chẽ giữa Phòng SCADA, đội kỹ sư HSE và hệ thống van chống phun trào BOP đã kịp thời khống chế áp suất đầu giếng, bảo vệ an toàn tuyệt đối cho Giàn Đại Hùng-TS và môi trường Biển Đông!"},
 	{"id": "d35", "title": "35. Lệnh Khóa ESD & Sơ Tán An Toàn Kíp Kỹ Sư Trước Bão Lớn", "text": "Trước cơn sóng dữ Biển Đông, lệnh khóa khẩn cấp ESD và chuyến bay sơ tán khẩn cấp đưa toàn bộ kỹ sư từ Giàn Đại Hùng-TS về Đảo Trường Sa Lớn an toàn tuyệt đối — tính mạng con người là trên hết!"},
 	{"id": "d36", "title": "36. Hổ Mang Chúa Su-30MK2 Cất Cánh Từ Trường Sa", "text": "Từ Sân đỗ Trực chiến QRA Lô P-I phía Bắc đường băng 09/27, cặp tiêm kích đa năng Su-30MK2 số hiệu 8581 và 8582 rền vang hai động cơ đốt tăng lực AL-31FP lao vút lên bầu trời xanh Trường Sa, mở rộng lưới radar Bars N011M bảo vệ vững chắc vùng trời Tổ quốc!"},
 	{"id": "d37", "title": "37. Hiệp Đồng Tuần Tra Không - Hải Quân Toàn Quần Đảo", "text": "Biên đội tiêm kích Su-30MK2 gầm vang trên không hiệp đồng chặt chẽ cùng Kỳ Hạm HQ-179 Đinh Tiên Hoàng, Tàu CSB 8002 và Tàu Ngầm Kilo 636 HQ-182 rẽ sóng tuần tra khắp quần đảo Trường Sa - thế trận phòng thủ liên hoàn vững như bàn thạch nơi đầu sóng ngọn gió!"},
 	{"id": "d38", "title": "38. Cứu Hộ Ngư Dân Biển Xa · Hợp Đồng Quân - Dân Y 115", "text": "Giữa sóng gió trùng khơi Trường Sa, lực lượng Trực thăng SAR và Tàu Cảnh Sát Biển kịp thời cẩu vớt ngư dân gặp nạn, bàn giao thẳng cho Xe Cấp Cứu 115 đưa về Bệnh Viện Quân Dân Y Trường Sa điều trị an toàn - không để bất kỳ ngư dân nào bị bỏ lại trên biển!"},
+	{"id": "d39", "title": "39. Chủ Trì Họp Giao Ban Tại Phòng Họp Tầng 2 Sở Chỉ Huy", "text": "Đại tá Quốc Thông chủ trì phiên Họp Giao Ban Đảo tại Phòng Họp Tầng 2 Sở Chỉ Huy, nắm chắc tình hình khí tượng, dự trữ hậu cần, cứu hộ SAR và ban hành chỉ đạo điều hành toàn đảo."},
+	{"id": "d40", "title": "40. Chủ Trì Hội Nghị Đảng Ủy / Sinh Hoạt Cấp Ủy Trường Sa", "text": "Hội Nghị Đảng Ủy Trường Sa họp nghiêm túc tại Phòng Họp Tầng 2 Sở Chỉ Huy, thống nhất Nghị quyết thi đua quyết thắng, chăm lo đời sống 11 hộ dân Thị trấn và bồi dưỡng đội ngũ cán bộ chiến sĩ."},
+	{"id": "d41", "title": "41. Chủ Trì Họp Hiệp Đồng Tác Chiến Hải - Không Quân", "text": "14 chỉ huy Kỳ Hạm HQ-179, Tàu Ngầm Kilo 636, CSB 8002, CSB 8005, Su-30MK2 và các ban ngành hội tụ tại Phòng Họp Tầng 2 thống nhất phương án hiệp đồng bảo vệ vững chắc vùng biển trời Trường Sa."},
+	{"id": "d42", "title": "42. Đón Tiếp Đoàn Công Tác Đất Liền Tại Nhà Khách Thủ Đô", "text": "Tại Phòng Tiếp Khách Tầng 1 Nhà Khách Thủ Đô, Đại tá Quốc Thông đón tiếp trọng thị đoàn công tác từ đất liền ra thăm Trường Sa, thắt chặt tình cảm thiêng liêng giữa đất liền và đảo xa."},
 ]
 
 # --- 4-Stage Tropical Storm State ---
@@ -137,7 +141,7 @@ var gift_parcels: Dictionary = {
 
 # --- 10 Organic Civic Outreach & Civil-Military Aviation Situations ("Sổ Dân Vận") ---
 var civic_situations: Array[Dictionary] = [
-	{"id": "fever_fisherman", "icon": "clinic", "title": "1. Khám cho ngư dân bị sốt cùng Bác sĩ", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d05", "desc": "Ghé Trạm Y Tế (-132, -168) thăm hỏi ngư dân bị sốt và hỗ trợ Bác sĩ Phước cấp thuốc."},
+	{"id": "fever_fisherman", "icon": "clinic", "title": "1. Khám cho ngư dân bị sốt cùng Bác sĩ", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d05", "desc": "Ghé Bệnh Viện Quân Dân Y (-132, -168) thăm hỏi ngư dân bị sốt và hỗ trợ Bác sĩ Phước cấp thuốc."},
 	{"id": "solar_ro_check", "icon": "sun", "title": "2. Kiểm tra sự cố Trạm Điện Mặt Trời / Lọc RO", "pos": Vector3(-242.0, 2.52, -246.0), "done": false, "diary": "d06", "desc": "Tới khu Điện Mặt Trời & Lọc RO Tây Bắc (-242, -246) kiểm tra áp suất lọc nước ngọt cho Thị trấn."},
 	{"id": "school_story", "icon": "school", "title": "3. Kể chuyện biển đảo tại Trường Tiểu - Trung Học Trường Sa", "pos": Vector3(-142.0, 2.65, -230.0), "done": false, "diary": "d07", "desc": "Ghé Trường Tiểu - Trung Học Trường Sa (-142, -232) giao lưu kể chuyện chủ quyền cùng thầy cô, hai bé Quốc Minh - Minh Anh và các em học sinh."},
 	{"id": "ice_fuel_lock", "icon": "fuel", "title": "4. Cấp đá lạnh & dầu diesel tại Âu Tàu", "pos": Vector3(-204.0, 2.65, -124.0), "done": false, "diary": "d08", "desc": "Tới Trạm Đá Lạnh & Dầu Âu Tàu (-204, -128) duyệt lệnh cấp đá miễn phí cho tàu cá."},
@@ -146,7 +150,7 @@ var civic_situations: Array[Dictionary] = [
 	{"id": "seafood_feast", "icon": "cook", "title": "7. Mua hải sản Âu Tàu + hái rau nấu liên hoan", "pos": Vector3(-187.0, 2.50, -228.5), "done": false, "diary": "d11", "desc": "Thu hoạch rau xanh tại Khu Vườn Tăng Gia Thị Trấn Tây (-187, -234) hoặc nấu cá tươi trong Bếp Nhà Riêng tổ chức liên hoan quân dân."},
 	{"id": "boat_rescue_choice", "icon": "sos", "title": "8. Tàu cá hỏng máy ngoài khơi (-480, 140)", "pos": Vector3(-480.0, 0.0, 140.0), "done": false, "diary": "d12", "desc": "Tàu cá QNg-918 báo hỏng máy! Chọn đích thân lái CSB 8002 / CQ-01 ra cứu HOẶC ra lệnh cử Tàu CSB 8002 & Trực Thăng SAR đi cứu!"},
 	{"id": "airlift_mainland_cargo", "icon": "plane", "title": "9. Đón chuyến bay C-295M tiếp tế đất liền", "pos": Vector3(76.0, 2.65, -242.0), "done": false, "diary": "d31", "desc": "Đón chuyến bay C-295M chở nhu yếu phẩm, thuốc men & báo xuân từ đất liền hạ cánh giao hàng tại Stand 1 (Nhà Ga Hàng Không)."},
-	{"id": "air_medevac_emergency", "icon": "sos", "title": "10. Cấp cứu đường không MEDEVAC C-295M", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d32", "desc": "Cấp cứu đường không MEDEVAC: Chuyển ngư dân gặp nạn từ Trạm Y Tế (-135, -168) ra Nhà Ga Hàng Không lên C-295M về đất liền."},
+	{"id": "air_medevac_emergency", "icon": "sos", "title": "10. Cấp cứu đường không MEDEVAC C-295M", "pos": Vector3(-134.8, 2.62, -168.0), "done": false, "diary": "d32", "desc": "Cấp cứu đường không MEDEVAC: Chuyển ngư dân gặp nạn từ Bệnh Viện Quân Dân Y (-135, -168) ra Nhà Ga Hàng Không lên C-295M về đất liền."},
 ]
 
 # --- Civil-Military Aviation Events State (C-295M Airlift & MEDEVAC) ---
@@ -716,7 +720,7 @@ func get_medevac_patient_label() -> String:
 
 func start_or_trigger_medevac_event(is_organic: bool = false) -> Dictionary:
 	if medevac_stage == MedevacStage.WAITING_TRANSFER:
-		var active_msg := "[MEDEVAC KHẨN] Đang chờ xác nhận chuyển tuyến %s từ Trạm Y Tế Quân Dân Y ra Nhà Ga Hàng Không lên C-295M 8901!" % get_medevac_patient_label()
+		var active_msg := "[MEDEVAC KHẨN] Đang chờ xác nhận chuyển tuyến %s từ Bệnh Viện Quân Dân Y ra Nhà Ga Hàng Không lên C-295M 8901!" % get_medevac_patient_label()
 		return {
 			"ok": true,
 			"already_active": true,
@@ -733,7 +737,7 @@ func start_or_trigger_medevac_event(is_organic: bool = false) -> Dictionary:
 	if is_organic and GameState != null:
 		_last_medevac_auto_day = GameState.day_count
 
-	var msg := "[MEDEVAC KHẨN] Trạm Y Tế Quân Dân Y tiếp nhận %s! Thủ Trưởng hãy vào Trạm Y Tế hoặc Nhà Ga Hàng Không xác nhận chuyển cấp cứu đường không lên C-295M 8901!" % medevac_patient_label
+	var msg := "[MEDEVAC KHẨN] Bệnh Viện Quân Dân Y tiếp nhận %s! Thủ Trưởng hãy vào Bệnh Viện Quân Dân Y hoặc Nhà Ga Hàng Không xác nhận chuyển cấp cứu đường không lên C-295M 8901!" % medevac_patient_label
 	medevac_stage_changed.emit(medevac_stage, get_medevac_stage_name())
 	life_event_announced.emit(msg)
 	life_data_changed.emit()
@@ -753,10 +757,10 @@ func confirm_medevac_transfer(source_room: String = "medical_clinic") -> Diction
 		clean_source = "medical_clinic"
 	var room_vi_map: Dictionary = {
 		"air_terminal": "Nhà Ga Hàng Không Trường Sa",
-		"medical_clinic": "Trạm Y Tế Quân Dân Y",
+		"medical_clinic": "Bệnh Viện Quân Dân Y",
 		"tablet": "Tablet Thủ Trưởng",
 	}
-	var room_vi: String = str(room_vi_map.get(clean_source, "Trạm Y Tế Quân Dân Y"))
+	var room_vi: String = str(room_vi_map.get(clean_source, "Bệnh Viện Quân Dân Y"))
 
 	if medevac_patient_label.is_empty():
 		var c: Dictionary = MEDEVAC_CASES[medevac_case_index % MEDEVAC_CASES.size()]
@@ -963,7 +967,7 @@ func clear_active_sar_patient() -> void:
 
 
 # ==============================================================================
-# 5. 38-ENTRY NHẬT KÝ THỦ TRƯỞNG
+# 5. 42-ENTRY NHẬT KÝ THỦ TRƯỞNG
 # ==============================================================================
 func unlock_diary(diary_id: String) -> void:
 	if diary_id.is_empty() or unlocked_diary_ids.has(diary_id):
@@ -978,6 +982,10 @@ func unlock_diary(diary_id: String) -> void:
 		unlocked_diary_ids.append("d30")
 		GameState.add_trophy_entry("Nhật Ký Thủ Trưởng", str(DIARY_CATALOG[29]["title"]), str(DIARY_CATALOG[29]["text"]))
 	life_data_changed.emit()
+
+
+func unlock_diary_entry(diary_id: String) -> void:
+	unlock_diary(diary_id)
 
 
 func _on_wonder_unlocked(wid: String, _title: String) -> void:

@@ -1,7 +1,7 @@
 extends CanvasLayer
 class_name ExplorationHUD
 
-## v11.0.0 Minimalist GTA-Style Exploration HUD (`ExplorationHUD.tscn`):
+## v12.0.0 Minimalist GTA-Style Exploration HUD (`ExplorationHUD.tscn`):
 ## - >90% clean unobstructed 3D viewport on iPhone Landscape Safe-Area (min 44x44pt touch buttons!)
 ## - Top-Left: Single sleek pill (Time + Vector Weather Icon + Location + Stamina/Prestige/Morale)
 ## - Top-Right: 4 compact vector icon buttons (Tablet, Photo, View, Settings) + Rotating Circular Minimap (tap -> Map!)
@@ -616,6 +616,12 @@ var _hq_c4_lbl_tracks: Label = null
 var _hq_c4_lbl_assets: Label = null
 var _hq_c4_btn_atc: Button = null
 var _hq_c4_btn_civil: Button = null
+var _meeting_mgr_ref: Node = null
+var _family_director_ref: Node = null
+var _pending_handshake_toast: String = ""
+var _meeting_step: int = 1
+var _meeting_selected_dir_idx: int = 0
+var _meeting_conclude_res: Dictionary = {}
 var _sibling_huds: Array[CanvasLayer] = []
 var _player_is_tpp: bool = false
 var _exploration_visible: bool = true
@@ -826,6 +832,8 @@ func _ready() -> void:
 		GameState.settings_changed.connect(_on_settings_changed)
 	if GameState.has_signal("phuong_anh_outfit_changed") and not GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
 		GameState.phuong_anh_outfit_changed.connect(_on_phuong_anh_outfit_changed)
+	if GameState.has_signal("calendar_date_changed") and not GameState.is_connected("calendar_date_changed", _on_calendar_date_changed):
+		GameState.connect("calendar_date_changed", _on_calendar_date_changed)
 	if IslandCommandManager != null and IslandCommandManager.has_signal("approvals_changed"):
 		if not IslandCommandManager.is_connected("approvals_changed", _on_approvals_changed):
 			IslandCommandManager.connect("approvals_changed", _on_approvals_changed)
@@ -834,6 +842,7 @@ func _ready() -> void:
 			IslandLifeEvents.connect("medevac_stage_changed", _on_medevac_stage_changed)
 		elif IslandLifeEvents.has_signal("medevac_state_changed") and not IslandLifeEvents.is_connected("medevac_state_changed", _on_medevac_stage_changed):
 			IslandLifeEvents.connect("medevac_state_changed", _on_medevac_stage_changed)
+	call_deferred("_bind_meeting_manager_if_ready")
 	_apply_safe_area()
 	_is_inside_interior = InteriorManager.is_inside_interior if InteriorManager != null else false
 	_sync_flycam_button_visibility()
@@ -861,6 +870,20 @@ func _exit_tree() -> void:
 		GameState.settings_changed.disconnect(_on_settings_changed)
 	if GameState != null and GameState.has_signal("phuong_anh_outfit_changed") and GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
 		GameState.phuong_anh_outfit_changed.disconnect(_on_phuong_anh_outfit_changed)
+	if GameState != null and GameState.has_signal("calendar_date_changed") and GameState.is_connected("calendar_date_changed", _on_calendar_date_changed):
+		GameState.disconnect("calendar_date_changed", _on_calendar_date_changed)
+	if _meeting_mgr_ref != null and is_instance_valid(_meeting_mgr_ref):
+		if _meeting_mgr_ref.has_signal("meeting_state_changed") and _meeting_mgr_ref.is_connected("meeting_state_changed", _on_hq_meeting_state_changed):
+			_meeting_mgr_ref.disconnect("meeting_state_changed", _on_hq_meeting_state_changed)
+		if _meeting_mgr_ref.has_signal("delegation_state_changed") and _meeting_mgr_ref.is_connected("delegation_state_changed", _on_hq_delegation_state_changed):
+			_meeting_mgr_ref.disconnect("delegation_state_changed", _on_hq_delegation_state_changed)
+	_meeting_mgr_ref = null
+	if _family_director_ref != null and is_instance_valid(_family_director_ref):
+		if _family_director_ref.has_signal("scene_finished") and _family_director_ref.is_connected("scene_finished", _on_family_director_scene_finished):
+			_family_director_ref.disconnect("scene_finished", _on_family_director_scene_finished)
+	_family_director_ref = null
+	_pending_handshake_toast = ""
+	_meeting_conclude_res.clear()
 	if IslandCommandManager != null and IslandCommandManager.has_signal("approvals_changed") and IslandCommandManager.is_connected("approvals_changed", _on_approvals_changed):
 		IslandCommandManager.disconnect("approvals_changed", _on_approvals_changed)
 	if IslandLifeEvents != null:
@@ -931,6 +954,105 @@ func _clear_hq_c4isr_modal_refs() -> void:
 	_hq_c4_lbl_assets = null
 	_hq_c4_btn_atc = null
 	_hq_c4_btn_civil = null
+
+
+func _bind_meeting_manager_if_ready() -> void:
+	_get_meeting_manager()
+
+
+func _get_meeting_manager() -> Node:
+	if _meeting_mgr_ref != null and is_instance_valid(_meeting_mgr_ref):
+		return _meeting_mgr_ref
+	var found: Node = null
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		found = tree.get_first_node_in_group("hq_meeting_manager")
+	if found == null:
+		var par: Node = get_parent()
+		if par != null and is_instance_valid(par):
+			if par.has_method("get_meeting_manager"):
+				var mv: Variant = par.call("get_meeting_manager")
+				if mv is Node and is_instance_valid(mv as Node):
+					found = mv as Node
+			if found == null:
+				found = par.get_node_or_null("HQMeetingManager")
+	if found == null and tree != null and tree.current_scene != null:
+		var cur_sc: Node = tree.current_scene
+		if cur_sc.has_method("get_meeting_manager"):
+			var mv2: Variant = cur_sc.call("get_meeting_manager")
+			if mv2 is Node and is_instance_valid(mv2 as Node):
+				found = mv2 as Node
+		if found == null:
+			found = cur_sc.get_node_or_null("HQMeetingManager")
+	if found != null and is_instance_valid(found):
+		_meeting_mgr_ref = found
+		if _meeting_mgr_ref.has_signal("meeting_state_changed") and not _meeting_mgr_ref.is_connected("meeting_state_changed", _on_hq_meeting_state_changed):
+			_meeting_mgr_ref.connect("meeting_state_changed", _on_hq_meeting_state_changed)
+		if _meeting_mgr_ref.has_signal("delegation_state_changed") and not _meeting_mgr_ref.is_connected("delegation_state_changed", _on_hq_delegation_state_changed):
+			_meeting_mgr_ref.connect("delegation_state_changed", _on_hq_delegation_state_changed)
+		return _meeting_mgr_ref
+	return null
+
+
+func _connect_family_director_signals(dir_node: Node) -> void:
+	if dir_node == null or not is_instance_valid(dir_node):
+		return
+	if dir_node.has_signal("scene_finished") and not dir_node.is_connected("scene_finished", _on_family_director_scene_finished):
+		dir_node.connect("scene_finished", _on_family_director_scene_finished)
+
+
+func _get_family_director() -> Node:
+	if _family_director_ref != null and is_instance_valid(_family_director_ref):
+		return _family_director_ref
+	var found: Node = null
+	var par: Node = get_parent()
+	if par != null and is_instance_valid(par):
+		if par.has_method("get_family_director"):
+			var fd_v: Variant = par.call("get_family_director")
+			if fd_v is Node and is_instance_valid(fd_v as Node):
+				found = fd_v as Node
+		if found == null:
+			found = par.get_node_or_null("FamilyLifeDirector")
+	var tree: SceneTree = get_tree()
+	if found == null and tree != null:
+		found = tree.get_first_node_in_group("family_life_director")
+		if found == null and tree.current_scene != null:
+			var cur_sc: Node = tree.current_scene
+			if cur_sc.has_method("get_family_director"):
+				var fd2_v: Variant = cur_sc.call("get_family_director")
+				if fd2_v is Node and is_instance_valid(fd2_v as Node):
+					found = fd2_v as Node
+			if found == null:
+				found = cur_sc.find_child("FamilyLifeDirector", true, false)
+	if found != null and is_instance_valid(found):
+		_family_director_ref = found
+		_connect_family_director_signals(_family_director_ref)
+		return _family_director_ref
+	return null
+
+
+func _on_family_director_scene_finished(scene_kind: String) -> void:
+	if scene_kind == "handshake" and not _pending_handshake_toast.is_empty():
+		var msg: String = _pending_handshake_toast
+		_pending_handshake_toast = ""
+		show_toast(msg, 3.8, "heart")
+	elif scene_kind == "handshake":
+		_pending_handshake_toast = ""
+
+
+func _on_calendar_date_changed(_cal: Dictionary) -> void:
+	_refresh_pill_text()
+
+
+func _on_hq_meeting_state_changed(_state: Dictionary) -> void:
+	# HQMeetingManager._announce() already delivers the single detailed toast via IslandCommandManager.command_announced -> MainWorld!
+	if _active_modal_id == "hq_meeting_console" and _modal_panel != null and _modal_panel.visible and _meeting_step != 3:
+		_render_hq_meeting_console()
+
+
+func _on_hq_delegation_state_changed(_state: Dictionary) -> void:
+	# HQMeetingManager._announce() is the single toast channel for delegation arrival & reception; refresh HUD pill only.
+	_refresh_pill_text()
 
 
 func _on_settings_changed() -> void:
@@ -1159,7 +1281,7 @@ func _build_ui_tree() -> void:
 	_lbl_pill_time = Label.new()
 	_lbl_pill_time.add_theme_font_size_override("font_size", 14)
 	_lbl_pill_time.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
-	_lbl_pill_time.text = "06:45"
+	_lbl_pill_time.text = "06:45 · T2 · 04/05"
 	_lbl_pill_time.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill_row.add_child(_lbl_pill_time)
 
@@ -1710,7 +1832,7 @@ func _build_camera_photo_overlay() -> void:
 	_lbl_photo_wonder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lbl_photo_wonder.add_theme_font_size_override("font_size", 14)
 	_lbl_photo_wonder.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44))
-	_lbl_photo_wonder.text = "CHẾ ĐỘ MÁY ẢNH · Thủ Trưởng Quốc Thông & 7 Kỳ Quan"
+	_lbl_photo_wonder.text = "CHẾ ĐỘ MÁY ẢNH · Thủ Trưởng · Đại tá Quốc Thông & 7 Kỳ Quan"
 	wp_row.add_child(_lbl_photo_wonder)
 
 	var bar := HBoxContainer.new()
@@ -1780,6 +1902,7 @@ func _build_interior_modals() -> void:
 
 	_lbl_modal_title = Label.new()
 	_lbl_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lbl_modal_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl_modal_title.add_theme_font_size_override("font_size", 16)
 	_lbl_modal_title.add_theme_color_override("font_color", Color(0.98, 0.86, 0.36))
 	hdr.add_child(_lbl_modal_title)
@@ -2283,16 +2406,39 @@ func is_npc_dialogue_open() -> bool:
 
 
 func _on_dlg_encourage_pressed() -> void:
-	if _active_dialogue_npc != null and is_instance_valid(_active_dialogue_npc) and _active_dialogue_npc.has_method("respond_encourage"):
-		var p_before := GameState.prestige if GameState != null else 0.0
-		var m_before := GameState.morale if GameState != null else 0.0
-		var res: Dictionary = _active_dialogue_npc.call("respond_encourage")
-		_lbl_dlg_speech.text = "\"%s\"" % str(res.get("reply", ""))
+	var target_npc: Node = _active_dialogue_npc
+	if target_npc != null and is_instance_valid(target_npc) and target_npc.has_method("respond_encourage"):
+		var p_before: float = GameState.prestige if GameState != null else 0.0
+		var m_before: float = GameState.morale if GameState != null else 0.0
+		var res_v: Variant = target_npc.call("respond_encourage")
+		var res: Dictionary = res_v as Dictionary if res_v is Dictionary else {}
+		var reply_text: String = str(res.get("reply", ""))
+		var toast_text: String = str(res.get("toast", ""))
+		_refresh_pill_text()
+
+		var handshake_started: bool = false
+		if target_npc is Node3D:
+			var director: Node = _get_family_director()
+			if director != null and is_instance_valid(director) and director.has_method("play_handshake_scene"):
+				var had_dlg: bool = is_npc_dialogue_open()
+				if had_dlg and GameState != null:
+					GameState.pop_modal("npc_dialogue")
+				handshake_started = bool(director.call("play_handshake_scene", target_npc as Node3D, reply_text))
+				if handshake_started:
+					if is_npc_dialogue_open():
+						close_npc_dialogue()
+					if not toast_text.is_empty():
+						_pending_handshake_toast = toast_text
+					return
+				elif had_dlg and GameState != null:
+					GameState.push_modal("npc_dialogue")
+
+		_lbl_dlg_speech.text = "\"%s\"" % reply_text
 		_btn_dlg_encourage.text = "Thăm hỏi / Động viên"
-		var dp := int(round((GameState.prestige - p_before) if GameState != null else 0.0))
-		var dm := int(round((GameState.morale - m_before) if GameState != null else 0.0))
-		var awarded := bool(res.get("awarded", false))
-		var badge_txt := str(res.get("badge", ""))
+		var dp: int = int(round((GameState.prestige - p_before) if GameState != null else 0.0))
+		var dm: int = int(round((GameState.morale - m_before) if GameState != null else 0.0))
+		var awarded: bool = bool(res.get("awarded", false))
+		var badge_txt: String = str(res.get("badge", ""))
 		if badge_txt.is_empty():
 			if dp > 0 and dm > 0:
 				badge_txt = "+%d Uy tín · +%d Tinh thần" % [dp, dm]
@@ -2307,8 +2453,24 @@ func _on_dlg_encourage_pressed() -> void:
 		_show_dlg_reward_badge(badge_txt, "heart" if (awarded or dp > 0 or dm > 0) else "check")
 		_refresh_pill_text()
 	else:
-		GameState.add_morale(1.0)
-		_lbl_dlg_speech.text = "\"Cảm ơn Thủ Trưởng Quốc Thông đã quan tâm động viên! Quân dân Trường Sa luôn vững tin!\""
+		if GameState != null:
+			GameState.add_morale(1.0)
+		var fallback_reply: String = "Cảm ơn Thủ Trưởng · Đại tá Quốc Thông đã quan tâm động viên! Quân dân Trường Sa luôn vững tin!"
+		if target_npc != null and is_instance_valid(target_npc) and target_npc is Node3D:
+			var director_fb: Node = _get_family_director()
+			if director_fb != null and is_instance_valid(director_fb) and director_fb.has_method("play_handshake_scene"):
+				var had_dlg_fb: bool = is_npc_dialogue_open()
+				if had_dlg_fb and GameState != null:
+					GameState.pop_modal("npc_dialogue")
+				var started_fb: bool = bool(director_fb.call("play_handshake_scene", target_npc as Node3D, fallback_reply))
+				if started_fb:
+					if is_npc_dialogue_open():
+						close_npc_dialogue()
+					_refresh_pill_text()
+					return
+				elif had_dlg_fb and GameState != null:
+					GameState.push_modal("npc_dialogue")
+		_lbl_dlg_speech.text = "\"%s\"" % fallback_reply
 		_show_dlg_reward_badge("+1 Tinh thần", "heart")
 		_refresh_pill_text()
 
@@ -3115,6 +3277,9 @@ func close_modal() -> void:
 		return
 	var prev_id := _active_modal_id
 	_active_modal_id = ""
+	_meeting_step = 1
+	_meeting_selected_dir_idx = 0
+	_meeting_conclude_res.clear()
 	_clear_atc_modal_refs()
 	_clear_hq_c4isr_modal_refs()
 	_modal_panel.visible = false
@@ -3125,10 +3290,558 @@ func close_modal() -> void:
 	for c in _modal_body_vbox.get_children():
 		_modal_body_vbox.remove_child(c)
 		c.queue_free()
+	_update_modal_panel_bounds()
 	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 	if not prev_id.is_empty():
 		modal_closed.emit(prev_id)
+
+
+func _update_modal_panel_bounds() -> void:
+	if _modal_panel == null:
+		return
+	var safe_w: float = maxf(320.0, _last_safe_w)
+	var safe_h: float = maxf(240.0, _last_safe_h)
+	var want_hw: float = 340.0 if _active_modal_id == "hq_meeting_console" else 290.0
+	var want_hh: float = 265.0 if _active_modal_id == "hq_meeting_console" else 210.0
+	var pad_x: float = 16.0 if safe_w < 720.0 else 24.0
+	var pad_y: float = 14.0 if safe_h < 420.0 else 24.0
+	var modal_hw: float = minf(want_hw, (safe_w - pad_x) * 0.5)
+	var modal_hh: float = minf(want_hh, (safe_h - pad_y) * 0.5)
+	_modal_panel.offset_left = -modal_hw
+	_modal_panel.offset_right = modal_hw
+	_modal_panel.offset_top = -modal_hh
+	_modal_panel.offset_bottom = modal_hh
+
+
+func _format_meeting_hour_hm(hour_val: float) -> String:
+	var wrapped: float = fposmod(hour_val, 24.0)
+	var total_mins: int = int(floor(wrapped * 60.0 + 0.001)) % 1440
+	var hh: int = int(total_mins / 60)
+	var mm: int = total_mins % 60
+	return "%02d:%02d" % [hh, mm]
+
+
+func _resolve_meeting_attendee_names(attendee_ids: Array) -> PackedStringArray:
+	var lookup: Dictionary = {}
+	if IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_roster"):
+		var rv: Variant = IslandCommandManager.call("get_personnel_roster", "all")
+		if rv is Array:
+			for item_v: Variant in (rv as Array):
+				if item_v is Dictionary:
+					var d: Dictionary = item_v as Dictionary
+					var nid: String = str(d.get("npc_id", ""))
+					if not nid.is_empty():
+						var dname: String = str(d.get("display_name", nid))
+						var rtitle: String = str(d.get("role_title", ""))
+						lookup[nid] = ("%s (%s)" % [dname, rtitle]) if not rtitle.is_empty() else dname
+	var fallback_names: Dictionary = {
+		"cmd_pol": "Chính ủy Đảo",
+		"cmd_cos": "Phó CHT / Tham mưu trưởng",
+		"cmd_dpol": "Phó Chính ủy Đảo",
+		"cmd_dlog": "Phó CHT Hậu cần - Kỹ thuật",
+		"cmd_pol_chief": "Chủ nhiệm Chính trị",
+		"cmd_ops": "Trưởng ban Tác chiến",
+		"hq_personnel": "Trợ lý Quân lực",
+		"cmd_log": "Chủ nhiệm Hậu cần",
+		"hq_c4isr": "Trưởng ban TT-C4ISR",
+		"hq_duty_off": "Trực ban Sở Chỉ Huy",
+		"hq179_cpt": "Thuyền trưởng Kỳ Hạm HQ-179",
+		"hq179_pol": "Chính trị viên HQ-179",
+		"csb8002_cpt": "Thuyền trưởng CSB 8002",
+		"csb8002_pol": "Chính trị viên CSB 8002",
+		"csb8005_cpt": "Thuyền trưởng CSB 8005",
+		"csb8005_pol": "Chính trị viên CSB 8005",
+		"sub_6": "Chỉ huy Tàu ngầm Kilo 636",
+		"pil_su30_8581_1": "Phi đội trưởng Su-30MK2",
+		"pil_ec225_1": "Cơ trưởng Trực thăng EC-225",
+	}
+	var out: PackedStringArray = PackedStringArray()
+	for id_v: Variant in attendee_ids:
+		var aid: String = str(id_v).strip_edges()
+		if aid.is_empty():
+			continue
+		if lookup.has(aid):
+			out.append(str(lookup[aid]))
+		elif fallback_names.has(aid):
+			out.append(str(fallback_names[aid]))
+		else:
+			out.append(aid)
+	return out
+
+
+func _render_hq_meeting_console() -> void:
+	if _modal_body_vbox == null:
+		return
+	for c: Node in _modal_body_vbox.get_children():
+		_modal_body_vbox.remove_child(c)
+		c.queue_free()
+
+	var mgr: Node = _get_meeting_manager()
+	var time_s: String = GameState.get_time_string() if GameState != null else "06:45"
+	var cal_full: String = GameState.get_full_calendar_string() if (GameState != null and GameState.has_method("get_full_calendar_string")) else "Thứ 2, 04/05/2026 (Ngày 1)"
+	var cmd_titled: String = GameState.get_commander_titled_name() if (GameState != null and GameState.has_method("get_commander_titled_name")) else "Đại tá Quốc Thông"
+
+	if mgr == null or not is_instance_valid(mgr):
+		_lbl_modal_title.text = "PHÒNG HỌP TẦNG 2 · SỞ CHỈ HUY TRƯỜNG SA"
+		_lbl_modal_subtitle.text = "%s · %s" % [time_s, cal_full]
+		var err_lbl: Label = Label.new()
+		err_lbl.text = "Hệ thống điều phối Phòng Họp Tầng 2 đang khởi động, vui lòng thử lại sau giây lát."
+		err_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		err_lbl.add_theme_font_size_override("font_size", 13)
+		_modal_body_vbox.add_child(err_lbl)
+		_apply_scroll_pass_filters(_modal_body_vbox)
+		if _modal_scroll != null:
+			_modal_scroll.scroll_vertical = 0
+			TouchScrollGuard.refresh_children(_modal_scroll)
+		return
+
+	var mstate_v: Variant = mgr.call("get_meeting_state") if mgr.has_method("get_meeting_state") else {}
+	var mstate: Dictionary = mstate_v as Dictionary if mstate_v is Dictionary else {}
+	var is_active: bool = bool(mstate.get("active", false))
+	var is_reminding: bool = bool(mstate.get("reminding", false))
+	var cd_left: float = float(mstate.get("cooldown_left", 0.0))
+
+	# Step 3 Conclusion view remains visible right after conclude_meeting() transitions manager to idle!
+	if _meeting_step == 3 and not _meeting_conclude_res.is_empty():
+		_render_hq_meeting_step3(mgr, cmd_titled, time_s, cal_full)
+		_apply_scroll_pass_filters(_modal_body_vbox)
+		if _modal_scroll != null:
+			_modal_scroll.scroll_vertical = 0
+			TouchScrollGuard.refresh_children(_modal_scroll)
+		return
+
+	# Idle state: allow immediate manual summon of any of the 3 official meeting types
+	if not is_active and not is_reminding:
+		_meeting_step = 1
+		_lbl_modal_title.text = "PHÒNG HỌP TẦNG 2 · SỞ CHỈ HUY TRƯỜNG SA"
+		_lbl_modal_subtitle.text = "%s · %s  |  Chủ tọa: %s · Hiện chưa có phiên họp — Triệu tập ngay:" % [time_s, cal_full, cmd_titled]
+
+		if cd_left > 0.1:
+			var cd_card: PanelContainer = PanelContainer.new()
+			cd_card.add_theme_stylebox_override("panel", _style_modal_btn)
+			var cd_lbl: Label = Label.new()
+			cd_lbl.text = "Các chỉ huy vừa hoàn tất phiên trước — vui lòng chờ %d giây để triệu tập phiên mới." % maxi(1, int(ceilf(cd_left)))
+			cd_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			cd_lbl.add_theme_font_size_override("font_size", 12)
+			cd_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.44))
+			cd_card.add_child(cd_lbl)
+			_modal_body_vbox.add_child(cd_card)
+
+		var summon_defs: Array[Dictionary] = [
+			{
+				"type": "daily_briefing",
+				"icon": "clipboard",
+				"tint": Color(0.46, 0.94, 1.0),
+				"title": "Triệu Tập Ngay: Họp Giao Ban Đảo Trường Sa",
+				"desc": "10 sĩ quan Ban Chỉ Huy & Tham mưu · Khung 1.5g · Buff Tuần tra / Tiết kiệm -30% Dầu DO / SAR 115",
+			},
+			{
+				"type": "party_committee",
+				"icon": "star",
+				"tint": Color(1.0, 0.86, 0.34),
+				"title": "Triệu Tập Ngay: Hội Nghị Đảng Ủy / Sinh Hoạt Cấp Ủy",
+				"desc": "10 đồng chí Đảng ủy & Chính trị viên tàu · Khung 1.5g · Thi đua thăng hàm / Lá chắn tinh thần",
+			},
+			{
+				"type": "joint_ops_briefing",
+				"icon": "radar",
+				"tint": Color(0.46, 1.0, 0.72),
+				"title": "Triệu Tập Ngay: Họp Hiệp Đồng Tác Chiến Hải - Không Quân",
+				"desc": "14 chỉ huy HQ-179, CSB 8002/8005, Kilo 636, Su-30MK2 & EC-225 · Quét Radar / SAR / Hậu cần",
+			},
+		]
+		for sdef: Dictionary in summon_defs:
+			var cap_type: String = str(sdef["type"])
+			var b_sum: Button = _make_btn(
+				"%s\n%s" % [str(sdef["title"]), str(sdef["desc"])],
+				Vector2(0.0, 56.0),
+				_style_modal_btn_hi if cap_type == "joint_ops_briefing" else _style_modal_btn,
+				Color(0.95, 0.99, 1.0),
+				str(sdef["icon"]),
+				sdef["tint"] as Color
+			)
+			b_sum.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b_sum.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			b_sum.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_sum.add_theme_font_size_override("font_size", 12)
+			b_sum.disabled = (cd_left > 0.1)
+			b_sum.pressed.connect(func() -> void:
+				var mm: Node = _get_meeting_manager()
+				if mm == null or not mm.has_method("summon_manual_meeting"):
+					return
+				var sres_v: Variant = mm.call("summon_manual_meeting", cap_type)
+				var sres: Dictionary = sres_v as Dictionary if sres_v is Dictionary else {}
+				if bool(sres.get("ok", false)):
+					_meeting_step = 1
+					_meeting_selected_dir_idx = 0
+					_meeting_conclude_res.clear()
+					_render_hq_meeting_console()
+				else:
+					var t_s: String = str(sres.get("toast", ""))
+					if not t_s.is_empty():
+						show_toast(t_s, 4.2, "warning")
+					_render_hq_meeting_console()
+			)
+			_modal_body_vbox.add_child(b_sum)
+
+		var buffs_v: Variant = mstate.get("active_buffs", {})
+		var buffs_d: Dictionary = buffs_v as Dictionary if buffs_v is Dictionary else {}
+		var info_card: PanelContainer = PanelContainer.new()
+		info_card.add_theme_stylebox_override("panel", _style_modal_btn)
+		var info_vb: VBoxContainer = VBoxContainer.new()
+		info_vb.add_theme_constant_override("separation", 4)
+		info_card.add_child(info_vb)
+		var sched_lbl: Label = Label.new()
+		sched_lbl.text = "Lịch định kỳ: T2/T4/T6 07:30 Giao Ban | T6 & mùng 1/15 14:00 Đảng Ủy | T4 14:00 & Bão >= C2 Hiệp Đồng."
+		sched_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sched_lbl.add_theme_font_size_override("font_size", 11)
+		sched_lbl.add_theme_color_override("font_color", Color(0.76, 0.92, 0.98))
+		info_vb.add_child(sched_lbl)
+		if not buffs_d.is_empty():
+			var b_parts: PackedStringArray = PackedStringArray()
+			for bk_v: Variant in buffs_d.keys():
+				var bv: Variant = buffs_d[bk_v]
+				if bv is Dictionary:
+					var b_ent: Dictionary = bv as Dictionary
+					b_parts.append("%s (hết Ngày %d)" % [str(b_ent.get("label", bk_v)), int(b_ent.get("expires_day", 1))])
+			var buff_lbl: Label = Label.new()
+			buff_lbl.text = "Nghị quyết đang hiệu lực: %s" % " | ".join(b_parts)
+			buff_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			buff_lbl.add_theme_font_size_override("font_size", 11)
+			buff_lbl.add_theme_color_override("font_color", Color(0.56, 1.0, 0.76))
+			info_vb.add_child(buff_lbl)
+		_modal_body_vbox.add_child(info_card)
+
+		_apply_scroll_pass_filters(_modal_body_vbox)
+		if _modal_scroll != null:
+			_modal_scroll.scroll_vertical = 0
+			TouchScrollGuard.refresh_children(_modal_scroll)
+		return
+
+	# Active or Reminding Meeting -> 3-Step Presiding Wizard
+	var rep_v: Variant = mgr.call("get_meeting_briefing_report") if mgr.has_method("get_meeting_briefing_report") else {}
+	var report: Dictionary = rep_v as Dictionary if rep_v is Dictionary else {}
+	var m_title: String = str(report.get("title", mstate.get("title", "Họp Sở Chỉ Huy Trường Sa")))
+	var m_cal: String = str(report.get("calendar_label", cal_full))
+	var start_s: String = _format_meeting_hour_hm(float(mstate.get("start_hour", 7.5)))
+	var end_s: String = _format_meeting_hour_hm(float(mstate.get("end_hour", 8.5)))
+
+	_lbl_modal_title.text = "CHỦ TRÌ · %s" % m_title.to_upper()
+	_lbl_modal_subtitle.text = "%s · %s (%s - %s)  |  Chủ tọa: %s" % [time_s, m_cal, start_s, end_s, cmd_titled]
+
+	# Step Indicator Strip (ASCII arrows ->)
+	var step_flow: HFlowContainer = HFlowContainer.new()
+	step_flow.add_theme_constant_override("h_separation", 4)
+	step_flow.add_theme_constant_override("v_separation", 4)
+	_modal_body_vbox.add_child(step_flow)
+	var step_labels: PackedStringArray = PackedStringArray([
+		"1. Điểm Danh & Báo Cáo",
+		"2. Chọn Chỉ Đạo",
+		"3. Kết Luận",
+	])
+	for si: int in range(step_labels.size()):
+		var step_num: int = si + 1
+		var sp_panel: PanelContainer = PanelContainer.new()
+		sp_panel.add_theme_stylebox_override("panel", _style_modal_btn_hi if step_num == _meeting_step else (_style_wardrobe_chip_active if step_num < _meeting_step else _style_wardrobe_chip))
+		var sp_lbl: Label = Label.new()
+		sp_lbl.text = step_labels[si]
+		sp_lbl.add_theme_font_size_override("font_size", 11)
+		sp_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.68) if step_num == _meeting_step else (Color(0.62, 1.0, 0.78) if step_num < _meeting_step else Color(0.76, 0.88, 0.96)))
+		sp_panel.add_child(sp_lbl)
+		step_flow.add_child(sp_panel)
+		if si < step_labels.size() - 1:
+			var arr_l: Label = Label.new()
+			arr_l.text = "->"
+			arr_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			arr_l.add_theme_font_size_override("font_size", 11)
+			arr_l.add_theme_color_override("font_color", Color(0.72, 0.88, 0.98))
+			step_flow.add_child(arr_l)
+
+	if _meeting_step == 1:
+		# STEP 1: Roll-call + 3 Live Island Metric & Officer Briefing Cards
+		var att_v: Variant = report.get("attendees", mstate.get("attendees", []))
+		var att_arr: Array = att_v as Array if att_v is Array else []
+		var att_names: PackedStringArray = _resolve_meeting_attendee_names(att_arr)
+		var att_card: PanelContainer = PanelContainer.new()
+		att_card.add_theme_stylebox_override("panel", _style_modal_btn)
+		var att_vb: VBoxContainer = VBoxContainer.new()
+		att_vb.add_theme_constant_override("separation", 4)
+		att_card.add_child(att_vb)
+		att_vb.add_child(UIIcons.make_icon_label("soldier", "ĐIỂM DANH ĐẠI BIỂU CÓ MẶT (%d ĐỒNG CHÍ)" % att_arr.size(), 12, Color(1.0, 0.88, 0.38), Color(1.0, 0.88, 0.38), 15))
+		var att_lbl: Label = Label.new()
+		att_lbl.text = " · ".join(att_names) if not att_names.is_empty() else "Các chỉ huy đơn vị đã có mặt đầy đủ tại Phòng Họp Tầng 2."
+		att_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		att_lbl.add_theme_font_size_override("font_size", 11)
+		att_lbl.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0))
+		att_vb.add_child(att_lbl)
+		_modal_body_vbox.add_child(att_card)
+
+		# Live Snapshot for 3 Tactical Situation Cards
+		var pers_total: int = IslandCommandManager.get_personnel_count() if (IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_count")) else 88
+		if pers_total <= 0:
+			pers_total = 88
+		var pers_elig: int = 0
+		var pend_n: int = 0
+		var urg_n: int = 0
+		var su30_rdy: int = 2
+		var hq179_st: String = "Neo Cầu Cảng HQ-179"
+		var csb8002_st: String = "Neo Cầu Cảng 3"
+		var csb8005_st: String = "Neo Cầu Cảng 3 Tây"
+		if IslandCommandManager != null:
+			if IslandCommandManager.has_method("get_personnel_summary"):
+				var ps_v: Variant = IslandCommandManager.call("get_personnel_summary")
+				if ps_v is Dictionary:
+					pers_elig = int((ps_v as Dictionary).get("eligible_count", 0))
+			if IslandCommandManager.has_method("get_approval_counts"):
+				var ac_v: Variant = IslandCommandManager.call("get_approval_counts")
+				if ac_v is Dictionary:
+					pend_n = int((ac_v as Dictionary).get("pending", 0))
+					urg_n = int((ac_v as Dictionary).get("urgent", 0))
+			if IslandCommandManager.has_method("get_fleet_snapshot"):
+				var fs_v: Variant = IslandCommandManager.call("get_fleet_snapshot")
+				if fs_v is Dictionary:
+					var fs: Dictionary = fs_v as Dictionary
+					su30_rdy = int(fs.get("su30_ready_count", 2))
+					hq179_st = str(fs.get("hq179_state", hq179_st))
+					csb8002_st = str(fs.get("csb8002_state", csb8002_st))
+					csb8005_st = str(fs.get("csb8005_state", csb8005_st))
+
+		var fuel_pct: int = GameState.get_warehouse_stock("fuel") if (GameState != null and GameState.has_method("get_warehouse_stock")) else 80
+		var rations_pct: int = GameState.get_warehouse_stock("rations") if (GameState != null and GameState.has_method("get_warehouse_stock")) else 85
+		var water_pct: int = GameState.get_warehouse_stock("water") if (GameState != null and GameState.has_method("get_warehouse_stock")) else 90
+		var wx_vi: String = GameState.get_weather_label_vi() if (GameState != null and GameState.has_method("get_weather_label_vi")) else "Biển lặng"
+		var wind_vi: String = GameState.get_wind_beaufort_label() if (GameState != null and GameState.has_method("get_wind_beaufort_label")) else "Cấp 4 Gió Vừa"
+		var wave_m: float = GameState.get_display_wave_height_m() if (GameState != null and GameState.has_method("get_display_wave_height_m")) else 1.2
+		var prestige_i: int = int(roundf(GameState.prestige)) if GameState != null else 85
+		var morale_i: int = int(roundf(GameState.morale)) if GameState != null else 80
+
+		var sar_txt: String = "Ứng trực 24/7"
+		var tree_m: SceneTree = get_tree()
+		if tree_m != null:
+			var sar_n: Node = tree_m.get_first_node_in_group("maritime_sar_manager")
+			if sar_n != null and is_instance_valid(sar_n):
+				var sar_act: bool = sar_n.has_method("is_mission_active") and bool(sar_n.call("is_mission_active"))
+				var sar_done: int = int(sar_n.call("get_completed_count")) if sar_n.has_method("get_completed_count") else 0
+				sar_txt = ("%s · Đã cứu %d ca" % ["Đang triển khai SOS" if sar_act else "Sẵn sàng 24/7", sar_done])
+
+		var live_cards: Array[Dictionary] = [
+			{
+				"icon": "rank_star",
+				"tint": Color(1.0, 0.86, 0.36),
+				"title": "Quân Số & Quân Lực",
+				"line": "Quân số: %d quân nhân (%d đủ ĐK thăng hàm) · Hồ sơ chờ duyệt: %d (%d khẩn) · Uy tín %d | Quân Dân %d" % [pers_total, pers_elig, pend_n, urg_n, prestige_i, morale_i],
+			},
+			{
+				"icon": "warehouse",
+				"tint": Color(0.46, 0.94, 1.0),
+				"title": "Hậu Cần & Thời Tiết Biển",
+				"line": "Kho đảo: Lương thực %d%% · Nước RO %d%% · Dầu DO %d%% | %s · %s · Sóng %.1f m" % [rations_pct, water_pct, fuel_pct, wx_vi, wind_vi, wave_m],
+			},
+			{
+				"icon": "ship",
+				"tint": Color(0.48, 1.0, 0.74),
+				"title": "Tàu Chiến, Không Quân & Cứu Hộ SAR",
+				"line": "HQ-179: %s | CSB 8002: %s | CSB 8005: %s | Su-30MK2 trực: %d/2 | SAR 115: %s" % [hq179_st, csb8002_st, csb8005_st, su30_rdy, sar_txt],
+			},
+		]
+		for lc: Dictionary in live_cards:
+			var card: PanelContainer = PanelContainer.new()
+			card.add_theme_stylebox_override("panel", _style_modal_btn)
+			var cvb: VBoxContainer = VBoxContainer.new()
+			cvb.add_theme_constant_override("separation", 3)
+			card.add_child(cvb)
+			cvb.add_child(UIIcons.make_icon_label(str(lc["icon"]), str(lc["title"]), 12, lc["tint"] as Color, lc["tint"] as Color, 15))
+			var clbl: Label = Label.new()
+			clbl.text = str(lc["line"])
+			clbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			clbl.add_theme_font_size_override("font_size", 11)
+			clbl.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0))
+			cvb.add_child(clbl)
+			_modal_body_vbox.add_child(card)
+
+		# Live Officer Briefing Reports from HQMeetingManager
+		var ritems_v: Variant = report.get("report_items", [])
+		if ritems_v is Array and not (ritems_v as Array).is_empty():
+			var rep_card: PanelContainer = PanelContainer.new()
+			rep_card.add_theme_stylebox_override("panel", _style_modal_btn)
+			var rep_vb: VBoxContainer = VBoxContainer.new()
+			rep_vb.add_theme_constant_override("separation", 4)
+			rep_card.add_child(rep_vb)
+			rep_vb.add_child(UIIcons.make_icon_label("chat", "BÁO CÁO TRỰC TIẾP TẠI HỘI NGHỊ", 12, Color(0.56, 0.96, 1.0), Color(0.56, 0.96, 1.0), 15))
+			for item_v: Variant in (ritems_v as Array):
+				if not (item_v is Dictionary):
+					continue
+				var it: Dictionary = item_v as Dictionary
+				var r_l: Label = Label.new()
+				r_l.text = "- %s (%s): %s" % [str(it.get("section", "")), str(it.get("speaker", "")), str(it.get("text", ""))]
+				r_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				r_l.add_theme_font_size_override("font_size", 11)
+				r_l.add_theme_color_override("font_color", Color(0.86, 0.94, 0.98))
+				rep_vb.add_child(r_l)
+			_modal_body_vbox.add_child(rep_card)
+
+		var btn_next: Button = _make_btn("Tiếp Tục -> Chọn Chỉ Đạo", Vector2(0.0, 50.0), _style_modal_btn_hi, Color(0.95, 1.0, 0.96), "check", Color(0.50, 1.0, 0.72))
+		btn_next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn_next.pressed.connect(func() -> void:
+			_meeting_step = 2
+			_render_hq_meeting_console()
+		)
+		_modal_body_vbox.add_child(btn_next)
+
+	elif _meeting_step == 2:
+		# STEP 2: Commander chooses 1 of 3 tactical directives / resolutions
+		var prompt_lbl: Label = Label.new()
+		prompt_lbl.text = "%s chọn 1 Nghị quyết / Chỉ đạo chiến thuật để ban hành toàn đảo:" % cmd_titled
+		prompt_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		prompt_lbl.add_theme_font_size_override("font_size", 13)
+		prompt_lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
+		_modal_body_vbox.add_child(prompt_lbl)
+
+		var dirs_v: Variant = report.get("directives", [])
+		var dirs_arr: Array = dirs_v as Array if dirs_v is Array else []
+		if dirs_arr.size() > 0:
+			_meeting_selected_dir_idx = clampi(_meeting_selected_dir_idx, 0, dirs_arr.size() - 1)
+		for i: int in range(dirs_arr.size()):
+			var dv: Variant = dirs_arr[i]
+			if not (dv is Dictionary):
+				continue
+			var dd: Dictionary = dv as Dictionary
+			var d_idx: int = int(dd.get("idx", i))
+			var is_sel: bool = (d_idx == _meeting_selected_dir_idx)
+			var sel_tag: String = " [ĐANG CHỌN]" if is_sel else ""
+			var b_dir: Button = _make_btn(
+				"Phương án %d: %s%s\n%s\nHiệu ứng: %s" % [i + 1, str(dd.get("title", "")), sel_tag, str(dd.get("desc", "")), str(dd.get("effect_summary", ""))],
+				Vector2(0.0, 74.0),
+				_style_modal_btn_hi if is_sel else _style_modal_btn,
+				Color(1.0, 0.98, 0.88) if is_sel else Color(0.92, 0.97, 1.0),
+				"check" if is_sel else "star",
+				Color(0.52, 1.0, 0.72) if is_sel else Color(1.0, 0.86, 0.36)
+			)
+			b_dir.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b_dir.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			b_dir.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_dir.add_theme_font_size_override("font_size", 12)
+			var cap_idx: int = d_idx
+			b_dir.pressed.connect(func() -> void:
+				_meeting_selected_dir_idx = cap_idx
+				_render_hq_meeting_console()
+			)
+			_modal_body_vbox.add_child(b_dir)
+
+		var nav_row: HBoxContainer = HBoxContainer.new()
+		nav_row.add_theme_constant_override("separation", 8)
+		_modal_body_vbox.add_child(nav_row)
+
+		var btn_back: Button = _make_btn("<- Quay Lại", Vector2(114.0, 48.0), _style_modal_btn, Color(0.92, 0.97, 1.0))
+		btn_back.pressed.connect(func() -> void:
+			_meeting_step = 1
+			_render_hq_meeting_console()
+		)
+		nav_row.add_child(btn_back)
+
+		var btn_enact: Button = _make_btn("Ban Hành Nghị Quyết -> Kết Luận", Vector2(0.0, 48.0), _style_btn_gold, Color(1.0, 0.96, 0.72), "hq", Color(1.0, 0.88, 0.38))
+		btn_enact.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn_enact.pressed.connect(func() -> void:
+			var mm: Node = _get_meeting_manager()
+			if mm == null or not mm.has_method("conclude_meeting"):
+				return
+			var cres_v: Variant = mm.call("conclude_meeting", _meeting_selected_dir_idx)
+			var cres: Dictionary = cres_v as Dictionary if cres_v is Dictionary else {}
+			if bool(cres.get("ok", false)):
+				_meeting_conclude_res = cres
+				_meeting_step = 3
+				_refresh_pill_text()
+				_render_hq_meeting_console()
+			else:
+				var ctoast: String = str(cres.get("toast", ""))
+				if not ctoast.is_empty():
+					show_toast(ctoast, 4.2, "warning")
+				_meeting_step = 1
+				_render_hq_meeting_console()
+		)
+		nav_row.add_child(btn_enact)
+
+	_apply_scroll_pass_filters(_modal_body_vbox)
+	if _modal_scroll != null:
+		_modal_scroll.scroll_vertical = 0
+		TouchScrollGuard.refresh_children(_modal_scroll)
+
+
+func _render_hq_meeting_step3(mgr: Node, cmd_titled: String, time_s: String, cal_full: String) -> void:
+	var m_title: String = str(_meeting_conclude_res.get("title", "Họp Sở Chỉ Huy Trường Sa"))
+	var dir_title: String = str(_meeting_conclude_res.get("directive_title", ""))
+	var summary_s: String = str(_meeting_conclude_res.get("summary", ""))
+	var diary_id: String = str(_meeting_conclude_res.get("diary_id", ""))
+
+	_lbl_modal_title.text = "KẾT LUẬN & BAN HÀNH NGHỊ QUYẾT"
+	_lbl_modal_subtitle.text = "%s · %s  |  %s đã kết luận %s" % [time_s, cal_full, cmd_titled, m_title]
+
+	var res_card: PanelContainer = PanelContainer.new()
+	res_card.add_theme_stylebox_override("panel", _style_modal_btn_hi)
+	var rvb: VBoxContainer = VBoxContainer.new()
+	rvb.add_theme_constant_override("separation", 6)
+	res_card.add_child(rvb)
+
+	rvb.add_child(UIIcons.make_icon_label("check", "NGHỊ QUYẾT ĐÃ BAN HÀNH: %s" % dir_title, 13, Color(1.0, 0.94, 0.56), Color(0.52, 1.0, 0.72), 17))
+
+	var r_sum: Label = Label.new()
+	r_sum.text = "Phần thưởng & Hiệu lực triển khai:\n%s" % summary_s
+	r_sum.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	r_sum.add_theme_font_size_override("font_size", 12)
+	r_sum.add_theme_color_override("font_color", Color(0.92, 1.0, 0.94))
+	rvb.add_child(r_sum)
+
+	if GameState != null:
+		var r_stats: Label = Label.new()
+		r_stats.text = "Chỉ số đảo hiện tại: Uy tín %d/100 · Tình Quân Dân %d/100 · Dầu DO %d%%" % [
+			int(roundf(GameState.prestige)),
+			int(roundf(GameState.morale)),
+			GameState.get_warehouse_stock("fuel") if GameState.has_method("get_warehouse_stock") else 80,
+		]
+		r_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		r_stats.add_theme_font_size_override("font_size", 12)
+		r_stats.add_theme_color_override("font_color", Color(0.68, 0.96, 1.0))
+		rvb.add_child(r_stats)
+
+	if not diary_id.is_empty():
+		var r_diary: Label = Label.new()
+		r_diary.text = "Đã ghi nhận biên bản vào Nhật Ký Thủ Trưởng (%s)." % diary_id.to_upper()
+		r_diary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		r_diary.add_theme_font_size_override("font_size", 11)
+		r_diary.add_theme_color_override("font_color", Color(1.0, 0.88, 0.48))
+		rvb.add_child(r_diary)
+
+	_modal_body_vbox.add_child(res_card)
+
+	var buffs_v: Variant = mgr.call("get_active_buffs") if mgr.has_method("get_active_buffs") else {}
+	if buffs_v is Dictionary and not (buffs_v as Dictionary).is_empty():
+		var b_card: PanelContainer = PanelContainer.new()
+		b_card.add_theme_stylebox_override("panel", _style_modal_btn)
+		var bvb: VBoxContainer = VBoxContainer.new()
+		bvb.add_theme_constant_override("separation", 3)
+		b_card.add_child(bvb)
+		bvb.add_child(UIIcons.make_icon_label("shield", "BUFF CHIẾN THUẬT ĐANG CÓ HIỆU LỰC TOÀN ĐẢO", 12, Color(0.54, 0.96, 1.0), Color(0.54, 0.96, 1.0), 15))
+		var bd: Dictionary = buffs_v as Dictionary
+		for bk_v: Variant in bd.keys():
+			var bv: Variant = bd[bk_v]
+			if bv is Dictionary:
+				var bent: Dictionary = bv as Dictionary
+				var bl: Label = Label.new()
+				bl.text = "- %s (hiệu lực đến Ngày %d)" % [str(bent.get("label", bk_v)), int(bent.get("expires_day", 1))]
+				bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				bl.add_theme_font_size_override("font_size", 11)
+				bl.add_theme_color_override("font_color", Color(0.62, 1.0, 0.78))
+				bvb.add_child(bl)
+		_modal_body_vbox.add_child(b_card)
+
+	var btn_done: Button = _make_btn("Hoàn Tất & Giải Tán Cuộc Họp", Vector2(0.0, 52.0), _style_btn_gold, Color(1.0, 0.96, 0.72), "check", Color(0.52, 1.0, 0.72))
+	btn_done.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_done.pressed.connect(func() -> void:
+		close_modal()
+		_refresh_pill_text()
+	)
+	_modal_body_vbox.add_child(btn_done)
 
 
 func open_modal(modal_id: String, context: Dictionary = {}) -> void:
@@ -3148,8 +3861,9 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 
 	match modal_id:
 		"sleep_picker":
-			_lbl_modal_title.text = "NGHỈ NGƠI · THỦ TRƯỞNG QUỐC THÔNG"
-			_lbl_modal_subtitle.text = "Giờ đảo: %s  |  Thể lực %d%%  ·  Nghỉ ngơi hồi phục 100%% Thể lực." % [GameState.get_time_string(), int(round(GameState.stamina))]
+			var cal_sleep: String = GameState.get_full_calendar_string() if (GameState != null and GameState.has_method("get_full_calendar_string")) else ("Ngày %d" % GameState.day_count)
+			_lbl_modal_title.text = "NGHỈ NGƠI · THỦ TRƯỞNG · ĐẠI TÁ QUỐC THÔNG"
+			_lbl_modal_subtitle.text = "Giờ đảo: %s · %s  |  Thể lực %d%%  ·  Nghỉ ngơi hồi phục 100%% Thể lực." % [GameState.get_time_string(), cal_sleep, int(round(GameState.stamina))]
 			for ch in SLEEP_CHOICES:
 				var hr: float = float(ch["hour"])
 				var tmsg: String = str(ch["toast"])
@@ -3169,7 +3883,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				)
 				_modal_body_vbox.add_child(b)
 		"outfit_picker":
-			_lbl_modal_title.text = "TỦ 4 TRANG PHỤC THỦ TRƯỞNG QUỐC THÔNG"
+			_lbl_modal_title.text = "TỦ 4 TRANG PHỤC · THỦ TRƯỞNG · ĐẠI TÁ QUỐC THÔNG"
 			_lbl_modal_subtitle.text = "Đang mặc: %s  ·  Chạm nút Góc Nhìn (góc phải) để chuyển TPP ngắm quân phục." % GameState.get_outfit_name()
 			for i in range(GameState.OUTFIT_NAMES.size()):
 				var is_cur := (i == GameState.current_outfit)
@@ -3185,8 +3899,8 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				_modal_body_vbox.add_child(b)
 		"trophy_diary":
 			var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
-			var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 30
-			_lbl_modal_title.text = "TỦ KỶ VẬT & %d DÒNG NHẬT KÝ THỦ TRƯỞNG QUỐC THÔNG (%d/%d)" % [diary_total, diary_cnt, diary_total]
+			var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 42
+			_lbl_modal_title.text = "TỦ KỶ VẬT & %d DÒNG NHẬT KÝ · ĐẠI TÁ QUỐC THÔNG (%d/%d)" % [diary_total, diary_cnt, diary_total]
 			_lbl_modal_subtitle.text = "Bộ sưu tập kỷ vật, thư đất liền, 7 Kỳ Quan (%d/7) & Nhật Ký Hải Trình." % GameState.discovered_wonders.size()
 			if IslandLifeEvents != null:
 				for d_item in IslandLifeEvents.DIARY_CATALOG:
@@ -3425,9 +4139,15 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 			_modal_body_vbox.add_child(btn_tab)
 
 			_refresh_hq_c4isr_modal()
+		"hq_meeting_console":
+			_meeting_step = 1
+			_meeting_selected_dir_idx = 0
+			_meeting_conclude_res.clear()
+			_render_hq_meeting_console()
 		_:
 			return
 
+	_update_modal_panel_bounds()
 	_apply_scroll_pass_filters(_modal_body_vbox)
 	if _modal_scroll != null:
 		_modal_scroll.scroll_vertical = 0
@@ -3687,7 +4407,7 @@ func _update_photo_wonder_label() -> void:
 		if _ico_photo_wonder != null:
 			UIIcons.set_icon_rect(_ico_photo_wonder, "star", Color(1.0, 0.90, 0.36))
 	else:
-		_lbl_photo_wonder.text = "MÁY ẢNH THỦ TRƯỞNG QUỐC THÔNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
+		_lbl_photo_wonder.text = "MÁY ẢNH THỦ TRƯỞNG · ĐẠI TÁ QUỐC THÔNG · Kỳ Quan: %d/7 · Chụp lưu Album" % GameState.discovered_wonders.size()
 		if _ico_photo_wonder != null:
 			UIIcons.set_icon_rect(_ico_photo_wonder, "camera", Color(1.0, 0.92, 0.44))
 
@@ -3726,12 +4446,26 @@ func _refresh_sub_interior_bar() -> void:
 	_lbl_sub_int_status.text = "Kilo 636 · %.1f km/h · -%.0fm · HDG %03d°" % [kmh, depth_m, hdg]
 
 
+func _format_pill_time_text() -> String:
+	if GameState == null:
+		return "06:30 · T2 · 04/05"
+	var t_str: String = GameState.get_time_string()
+	if _last_safe_w < 720.0 and GameState.has_method("get_calendar_date"):
+		var cal_v: Variant = GameState.call("get_calendar_date")
+		if cal_v is Dictionary:
+			var cal_d: Dictionary = cal_v as Dictionary
+			return "%s · %s %s" % [t_str, str(cal_d.get("weekday_short", "T2")), str(cal_d.get("date_short", "04/05"))]
+	if GameState.has_method("get_short_calendar_string"):
+		return "%s · %s" % [t_str, GameState.get_short_calendar_string()]
+	return t_str
+
+
 func _refresh_pill_text() -> void:
 	if _lbl_pill == null:
 		return
 	var loc := _get_short_location_vi()
 	if _lbl_pill_time != null:
-		_lbl_pill_time.text = GameState.get_time_string()
+		_lbl_pill_time.text = _format_pill_time_text()
 	var w_id := GameState.get_weather_icon_id()
 	if _ico_pill_weather != null and w_id != _last_pill_weather_id:
 		_last_pill_weather_id = w_id
@@ -3789,18 +4523,24 @@ func _update_top_pill_width() -> void:
 		return
 	var safe_w := maxf(320.0, _last_safe_w)
 	var compact_pill := safe_w < 780.0
-	var main_fs := 12 if compact_pill else 14
+	var ultra_pill := safe_w < 720.0
+	var main_fs := 11 if ultra_pill else (12 if compact_pill else 14)
 	var stat_fs := 11 if compact_pill else 13
+	if _style_pill != null:
+		var pm_h := 10.0 if compact_pill else 16.0
+		_style_pill.content_margin_left = pm_h
+		_style_pill.content_margin_right = pm_h
 	if _pill_row != null:
 		_pill_row.add_theme_constant_override("separation", 4 if compact_pill else 6)
 	if _lbl_pill_time != null:
+		_lbl_pill_time.text = _format_pill_time_text()
 		_lbl_pill_time.add_theme_font_size_override("font_size", main_fs)
 	_lbl_pill.add_theme_font_size_override("font_size", main_fs)
 	for sl: Label in [_lbl_pill_stam, _lbl_pill_prest, _lbl_pill_morale, _lbl_pill_gps]:
 		if sl != null:
 			sl.add_theme_font_size_override("font_size", stat_fs)
 
-	var tr_w := 348.0
+	var tr_w := 294.0 if ultra_pill else 348.0
 	if _tr_vbox != null and _tr_vbox.visible:
 		var measured_tr := _tr_vbox.get_combined_minimum_size().x
 		if measured_tr > 40.0:
@@ -3813,7 +4553,7 @@ func _update_top_pill_width() -> void:
 	if font != null:
 		loc_w = ceilf(font.get_string_size(_lbl_pill.text, HORIZONTAL_ALIGNMENT_LEFT, -1.0, main_fs).x) + 4.0
 
-	var other_w := 26.0
+	var other_w := 22.0 if compact_pill else 34.0
 	if _pill_row != null:
 		var sep := float(_pill_row.get_theme_constant("separation"))
 		var vis_cnt := 0
@@ -3890,6 +4630,8 @@ func _get_short_location_vi() -> String:
 		return "Khu Văn Hóa · Bóng Chuyền"
 	if p.z > -142.0 and p.x <= -140.0:
 		return "Âu Tàu Ngư Dân"
+	if p.x >= -60.0 and p.x <= -30.0 and p.z >= -186.0 and p.z <= -158.0:
+		return "Nhà Khách Thủ Đô"
 	if p.x >= -138.0 and p.x <= -114.0 and p.z >= -175.0 and p.z <= -154.0:
 		return "Bệnh Viện Quân Dân Y"
 	if (p.x < -65.0 and p.z <= -142.0) or (p.x > -140.0 and p.x <= -94.0 and p.z > -142.0 and p.z <= -118.0):
@@ -3948,14 +4690,16 @@ func _apply_safe_area() -> void:
 		map_sz = 124.0
 		tr_sep = 6
 		top_btn_h = 50.0
+	var narrow_top := safe_w < 720.0
 	if _tr_vbox != null:
 		_tr_vbox.add_theme_constant_override("separation", tr_sep)
+		_tr_vbox.offset_left = -302.0 if narrow_top else -368.0
 		_tr_vbox.offset_bottom = top_btn_h + float(tr_sep) + map_sz + 4.0
 	if _btn_tablet != null:
-		_btn_tablet.custom_minimum_size = Vector2(108.0, top_btn_h)
+		_btn_tablet.custom_minimum_size = Vector2(94.0 if narrow_top else 108.0, top_btn_h)
 	for b_top in [_btn_flycam, _btn_photo, _btn_view, _btn_settings, _btn_binoculars]:
 		if b_top != null:
-			b_top.custom_minimum_size = Vector2(54.0, top_btn_h)
+			b_top.custom_minimum_size = Vector2(46.0 if narrow_top else 54.0, top_btn_h)
 	if _minimap != null:
 		_minimap.custom_minimum_size = Vector2(map_sz, map_sz)
 	if _interact_row != null:
@@ -4028,13 +4772,7 @@ func _apply_safe_area() -> void:
 		if _btn_sub_ext_pilot != null:
 			_btn_sub_ext_pilot.custom_minimum_size = Vector2(138.0 if narrow else 152.0, 48.0)
 			_btn_sub_ext_pilot.add_theme_font_size_override("font_size", 13 if narrow else 14)
-	if _modal_panel != null:
-		var modal_hw := minf(290.0, (safe_w - 24.0) * 0.5)
-		var modal_hh := minf(210.0, (safe_h - 24.0) * 0.5)
-		_modal_panel.offset_left = -modal_hw
-		_modal_panel.offset_right = modal_hw
-		_modal_panel.offset_top = -modal_hh
-		_modal_panel.offset_bottom = modal_hh
+	_update_modal_panel_bounds()
 	if _dialogue_panel != null:
 		var dlg_hw := minf(350.0, (safe_w - 20.0) * 0.5)
 		_dialogue_panel.offset_left = -dlg_hw

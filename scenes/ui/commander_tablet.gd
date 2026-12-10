@@ -1,13 +1,13 @@
 extends CanvasLayer
 class_name CommanderTablet
 
-## v11.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Unified Tactical Apps):
+## v12.0.0 `Tablet Thủ Trưởng` (`CommanderTablet.tscn` — 7 Unified Tactical Apps):
 ## - Tab 0 (`TAB_MAP`): Bản Đồ (100% Metric ECDIS + 3-Tab Right Drawer: Lớp (7) | Tuyến | Hoạt Động)
 ## - Tab 1 (`TAB_NAVY`): Hải Quân (2 Sub-Modes: Biên Đội & Tàu [0 duplicate buttons] | Tập Trận)
 ## - Tab 2 (`TAB_AIR`): Không Quân (2 Sub-Modes: Phi Đội & Bay [Su-30MK2, Fixed-Wing, Helis & Flycam] | Điều Phối ATC)
-## - Tab 3 (`TAB_ISLAND`): Quản Lý Đảo (4 Sub-Modes: Đảo & Hậu Cần [9 KamAZ Routes] | Dầu Khí | Dân Vận & Bão | Quân Lực 48)
-## - Tab 4 (`TAB_MISSIONS`): Nhiệm Vụ (3 Sub-Modes: Tuần Tra | Phê Duyệt [Badge + Urgent Pulse] | Sự Kiện)
-## - Tab 5 (`TAB_PROFILE`): Hồ Sơ (Stats, Inventory, Save/Load, 4 Outfits, Family of 4 + Phương Anh 5-Chip Wardrobe, 7 Wonders + GPS, 24-Photo Album, 38-Line Diary)
+## - Tab 3 (`TAB_ISLAND`): Quản Lý Đảo (4 Sub-Modes: Đảo & Hậu Cần [9 KamAZ Routes] | Dầu Khí | Dân Vận & Bão | Quân Lực 88)
+## - Tab 4 (`TAB_MISSIONS`): Nhiệm Vụ (3 Sub-Modes: Tuần Tra | Phê Duyệt [Badge + Urgent Pulse] | Sự Kiện & Lịch Họp T2)
+## - Tab 5 (`TAB_PROFILE`): Hồ Sơ (Đại tá Quốc Thông, Stats, Inventory, Save/Load, 4 Outfits, Family of 4 + Phương Anh 5-Chip Wardrobe, 7 Wonders + GPS, 24-Photo Album, 42-Line Diary)
 ## - Tab 6 (`TAB_SETTINGS`): Cài Đặt (Shared `SettingsPanelView("ingame")` w/ Wind, Beaufort, Wave Override & Pacing)
 
 signal tablet_closed
@@ -87,12 +87,14 @@ const PERSONNEL_UNIT_FILTER_DEFS: Array[Dictionary] = [
 	{"id": "all", "label": "Tất Cả", "icon": "soldier", "tint": Color(0.78, 0.96, 1.0)},
 	{"id": "eligible", "label": "Đủ ĐK Thăng Hàm", "icon": "promotion", "tint": Color(0.54, 1.0, 0.62)},
 	{"id": "hq", "label": "Sở Chỉ Huy", "icon": "hq", "tint": Color(1.0, 0.88, 0.38)},
+	{"id": "hq179", "label": "Tàu HQ-179", "icon": "ship", "tint": Color(1.0, 0.86, 0.32)},
+	{"id": "coast_guard", "label": "Cảnh Sát Biển", "icon": "csb", "tint": Color(0.28, 0.90, 1.0)},
+	{"id": "sub_crew", "label": "Tàu Ngầm", "icon": "submarine", "tint": Color(0.32, 0.90, 0.98)},
+	{"id": "aviation", "label": "Không Quân", "icon": "plane", "tint": Color(0.64, 0.92, 1.0)},
 	{"id": "marine", "label": "Lữ 147 HQĐB", "icon": "shield", "tint": Color(0.48, 0.96, 0.58)},
 	{"id": "radar", "label": "Radar", "icon": "radar", "tint": Color(0.38, 0.92, 1.0)},
 	{"id": "uav", "label": "UAV", "icon": "uav", "tint": Color(0.34, 0.98, 0.72)},
-	{"id": "sub_crew", "label": "Tàu Ngầm", "icon": "submarine", "tint": Color(0.32, 0.90, 0.98)},
 	{"id": "medical", "label": "Quân Y", "icon": "clinic", "tint": Color(0.56, 1.0, 0.82)},
-	{"id": "aviation", "label": "Không Quân", "icon": "plane", "tint": Color(0.64, 0.92, 1.0)},
 	{"id": "guard", "label": "Vệ Binh", "icon": "star", "tint": Color(1.0, 0.82, 0.44)},
 ]
 
@@ -214,6 +216,7 @@ const QRA_LOT_FOCUS_XZ := Vector2(60.0, -374.0)
 const MAP_POIS: Array[Dictionary] = [
 	{"id": "home", "icon": "home", "name": "Nhà Gia Đình Thủ Trưởng Quốc Thông", "pos": Vector3(110.2, 2.62, -125.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.86, 0.34), "tp": true},
 	{"id": "office", "icon": "hq", "name": "Phòng Làm Việc Thủ Trưởng", "pos": Vector3(14.0, 2.65, -206.6), "yaw": 0.0, "col": Color(1.0, 0.44, 0.38), "tp": true},
+	{"id": "guest_house", "icon": "home", "name": "Nhà Khách Thủ Đô", "pos": Vector3(-46.0, 2.52, -172.0), "door_pos": Vector3(-31.8, 2.65, -172.0), "tp_pos": Vector3(-31.8, 2.65, -172.0), "yaw": -PI * 0.5, "col": Color(1.0, 0.80, 0.36), "tp": true},
 	{"id": "plaza", "icon": "flag", "name": "Quảng Trường & Cột Mốc", "pos": Vector3(0.0, 2.65, -126.0), "yaw": 0.0, "col": Color(1.0, 0.32, 0.28), "tp": true},
 	{"id": "logistics", "icon": "warehouse", "name": "Kho Hậu Cần & Tiếp Tế Trường Sa", "pos": Vector3(44.0, 2.65, -127.8), "yaw": 0.0, "col": Color(0.96, 0.78, 0.34), "tp": true},
 	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(108.5, 2.65, -135.2), "yaw": -PI * 0.5, "col": Color(0.76, 0.96, 0.42), "tp": true},
@@ -2866,6 +2869,7 @@ var _su30_sq_ref: Node = null
 var _atc_ctrl_ref: Node = null
 var _c4isr_net_ref: Node = null
 var _sar_mgr_ref: Node = null
+var _meeting_mgr_ref: Node = null
 
 # Tab 0 ECDIS Map refs (Full-bleed canvas + 3 floating overlays + 3-tab Right Drawer)
 var _tab_map_root: Control = null
@@ -3082,7 +3086,7 @@ var _civic_sc: ScrollContainer = null
 var _civic_list_vb: VBoxContainer = null
 var _civic_tab_dirty: bool = true
 
-# Tab 3 Sub-Mode 4: Quân Lực (48)
+# Tab 3 Sub-Mode 4: Quân Lực (88)
 var _personnel_panel: Control = null
 var _personnel_sc: ScrollContainer = null
 var _personnel_vb: VBoxContainer = null
@@ -3149,6 +3153,7 @@ var _sar_events_refresh_accum: float = 0.0
 var _sar_card_timer_lbl: Label = null
 var _sar_card_detail_lbl: Label = null
 var _sar_card_last_state: int = -1
+var _meeting_events_feedback: String = ""
 
 # Tab 5 Hồ Sơ & Album refs
 var _profile_sc: ScrollContainer = null
@@ -3221,6 +3226,8 @@ func _ready() -> void:
 			GameState.warehouse_stock_changed.connect(_on_warehouse_stock_changed)
 		if GameState.has_signal("phuong_anh_outfit_changed") and not GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
 			GameState.phuong_anh_outfit_changed.connect(_on_phuong_anh_outfit_changed)
+		if GameState.has_signal("calendar_date_changed") and not GameState.is_connected("calendar_date_changed", _on_calendar_date_changed):
+			GameState.connect("calendar_date_changed", _on_calendar_date_changed)
 	if IslandCommandManager != null:
 		if not IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
 			IslandCommandManager.garrison_order_changed.connect(_on_garrison_order_changed)
@@ -3243,6 +3250,7 @@ func _ready() -> void:
 			oil_mgr.connect("oil_state_changed", _on_oil_gas_state_changed)
 	_sync_approval_counts_from_manager()
 	call_deferred("_bind_sar_manager_if_ready")
+	call_deferred("_bind_meeting_manager_if_ready")
 	_apply_safe_area()
 
 
@@ -3261,6 +3269,8 @@ func _exit_tree() -> void:
 			GameState.warehouse_stock_changed.disconnect(_on_warehouse_stock_changed)
 		if GameState.has_signal("phuong_anh_outfit_changed") and GameState.phuong_anh_outfit_changed.is_connected(_on_phuong_anh_outfit_changed):
 			GameState.phuong_anh_outfit_changed.disconnect(_on_phuong_anh_outfit_changed)
+		if GameState.has_signal("calendar_date_changed") and GameState.is_connected("calendar_date_changed", _on_calendar_date_changed):
+			GameState.disconnect("calendar_date_changed", _on_calendar_date_changed)
 	if IslandCommandManager != null:
 		if IslandCommandManager.garrison_order_changed.is_connected(_on_garrison_order_changed):
 			IslandCommandManager.garrison_order_changed.disconnect(_on_garrison_order_changed)
@@ -3287,6 +3297,11 @@ func _exit_tree() -> void:
 	if _sar_mgr_ref != null and is_instance_valid(_sar_mgr_ref) and _sar_mgr_ref.has_signal("sar_state_changed"):
 		if _sar_mgr_ref.is_connected("sar_state_changed", _on_sar_state_changed):
 			_sar_mgr_ref.disconnect("sar_state_changed", _on_sar_state_changed)
+	if _meeting_mgr_ref != null and is_instance_valid(_meeting_mgr_ref):
+		if _meeting_mgr_ref.has_signal("meeting_state_changed") and _meeting_mgr_ref.is_connected("meeting_state_changed", _on_meeting_or_delegation_changed):
+			_meeting_mgr_ref.disconnect("meeting_state_changed", _on_meeting_or_delegation_changed)
+		if _meeting_mgr_ref.has_signal("delegation_state_changed") and _meeting_mgr_ref.is_connected("delegation_state_changed", _on_meeting_or_delegation_changed):
+			_meeting_mgr_ref.disconnect("delegation_state_changed", _on_meeting_or_delegation_changed)
 	_fleet_cmd_ref = null
 	_exercise_dir_ref = null
 	_patrol_mgr_ref = null
@@ -3294,6 +3309,7 @@ func _exit_tree() -> void:
 	_atc_ctrl_ref = null
 	_c4isr_net_ref = null
 	_sar_mgr_ref = null
+	_meeting_mgr_ref = null
 	_sar_card_timer_lbl = null
 	_sar_card_detail_lbl = null
 	_atc_panel_view = null
@@ -3441,6 +3457,60 @@ func _get_sar_manager() -> Node:
 
 func _bind_sar_manager_if_ready() -> void:
 	_get_sar_manager()
+
+
+func _get_meeting_manager() -> Node:
+	if _meeting_mgr_ref != null and is_instance_valid(_meeting_mgr_ref):
+		return _meeting_mgr_ref
+	var found: Node = null
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		found = tree.get_first_node_in_group("hq_meeting_manager")
+	if found == null:
+		var par: Node = get_parent()
+		if par != null and is_instance_valid(par):
+			if par.has_method("get_meeting_manager"):
+				var mv: Variant = par.call("get_meeting_manager")
+				if mv is Node and is_instance_valid(mv as Node):
+					found = mv as Node
+			if found == null:
+				found = par.get_node_or_null("HQMeetingManager")
+	if found == null and tree != null and tree.current_scene != null:
+		var cur_sc: Node = tree.current_scene
+		if cur_sc.has_method("get_meeting_manager"):
+			var mv2: Variant = cur_sc.call("get_meeting_manager")
+			if mv2 is Node and is_instance_valid(mv2 as Node):
+				found = mv2 as Node
+		if found == null:
+			found = cur_sc.get_node_or_null("HQMeetingManager")
+	if found != null and is_instance_valid(found):
+		_meeting_mgr_ref = found
+		if _meeting_mgr_ref.has_signal("meeting_state_changed") and not _meeting_mgr_ref.is_connected("meeting_state_changed", _on_meeting_or_delegation_changed):
+			_meeting_mgr_ref.connect("meeting_state_changed", _on_meeting_or_delegation_changed)
+		if _meeting_mgr_ref.has_signal("delegation_state_changed") and not _meeting_mgr_ref.is_connected("delegation_state_changed", _on_meeting_or_delegation_changed):
+			_meeting_mgr_ref.connect("delegation_state_changed", _on_meeting_or_delegation_changed)
+		return _meeting_mgr_ref
+	return null
+
+
+func _bind_meeting_manager_if_ready() -> void:
+	_get_meeting_manager()
+
+
+func _on_meeting_or_delegation_changed(_state: Dictionary) -> void:
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "events":
+		_refresh_events_subpanel()
+	else:
+		_events_tab_dirty = true
+
+
+func _on_calendar_date_changed(_cal: Dictionary) -> void:
+	if visible and _active_tab == TAB_PROFILE:
+		_refresh_profile_tab()
+	elif visible and _active_tab == TAB_MISSIONS and _missions_mode == "events":
+		_refresh_events_subpanel()
+	else:
+		_events_tab_dirty = true
 
 
 func _on_sar_state_changed(_snap: Dictionary) -> void:
@@ -5155,7 +5225,7 @@ func _on_pin_selected_poi() -> void:
 	if _selected_poi.is_empty():
 		return
 	var nm := str(_selected_poi["name"])
-	var pin_pos := _selected_poi["pos"] as Vector3
+	var pin_pos := _selected_poi["door_pos"] as Vector3 if (_selected_poi.has("door_pos") and _selected_poi["door_pos"] is Vector3) else (_selected_poi["pos"] as Vector3)
 	var pid := str(_selected_poi.get("id", ""))
 	if pid == "jeep":
 		var live_jeep := _get_live_jeep()
@@ -6473,19 +6543,30 @@ func _build_personnel_subpanel(parent: Control) -> void:
 
 		_personnel_kpi_lbls[str(kd["key"])] = lv
 
-	# 2. Unit Filter Pills in HFlowContainer (matches exact IslandCommandManager unit_id codes)
-	var unit_flow := HFlowContainer.new()
-	unit_flow.name = "PersonnelUnitFilterFlow"
-	unit_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	unit_flow.add_theme_constant_override("h_separation", 5)
-	unit_flow.add_theme_constant_override("v_separation", 5)
-	_personnel_vb.add_child(unit_flow)
+	# 2. Unit Filter Pills in Single-Row Horizontal ScrollContainer (clean swipeable bar on 667x375 & 1280x720)
+	var unit_scroll := ScrollContainer.new()
+	unit_scroll.name = "PersonnelUnitFilterScroll"
+	unit_scroll.scroll_deadzone = 18
+	unit_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	unit_scroll.custom_minimum_size = Vector2(0.0, 48.0)
+	unit_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	unit_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	unit_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	_personnel_vb.add_child(unit_scroll)
+
+	var unit_row := HBoxContainer.new()
+	unit_row.name = "PersonnelUnitFilterRow"
+	unit_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	unit_row.add_theme_constant_override("separation", 5)
+	unit_row.mouse_filter = Control.MOUSE_FILTER_PASS
+	unit_scroll.add_child(unit_row)
 
 	_personnel_unit_btns.clear()
 	for udef in PERSONNEL_UNIT_FILTER_DEFS:
 		var uid := str(udef["id"])
 		var utint := udef["tint"] as Color
 		var ub := _make_btn(str(udef["label"]), Vector2(0, 38), _style_btn_compact, Color(0.94, 0.98, 1.0), str(udef["icon"]), utint)
+		ub.mouse_filter = Control.MOUSE_FILTER_PASS
 		ub.add_theme_font_size_override("font_size", 12)
 		UIIcons.apply_button_icon(ub, str(udef["icon"]), 14, utint)
 		ub.add_theme_constant_override("h_separation", 4)
@@ -6494,7 +6575,7 @@ func _build_personnel_subpanel(parent: Control) -> void:
 			_expanded_post_npc_id = ""
 			_refresh_personnel_tab()
 		)
-		unit_flow.add_child(ub)
+		unit_row.add_child(ub)
 		_personnel_unit_btns[uid] = ub
 
 	# 3. Inline Feedback Banner (with optional quick jump to Tab 6 Phê Duyệt)
@@ -6564,19 +6645,25 @@ func open_personnel_tab() -> void:
 	open_tablet(TAB_ISLAND)
 
 
+func _get_dynamic_personnel_count() -> int:
+	if IslandCommandManager != null:
+		if IslandCommandManager.has_method("get_personnel_count"):
+			var cnt_i: int = int(IslandCommandManager.call("get_personnel_count"))
+			if cnt_i > 0:
+				return cnt_i
+		if IslandCommandManager.has_method("get_personnel_summary"):
+			var sum_v: Variant = IslandCommandManager.call("get_personnel_summary")
+			if sum_v is Dictionary:
+				var t: int = int((sum_v as Dictionary).get("total", 0))
+				if t > 0:
+					return t
+	return 88
+
+
 func _sync_personnel_mode_button_count() -> void:
 	if _btn_isl_mode_personnel == null:
 		return
-	if _is_ultra_compact:
-		_btn_isl_mode_personnel.text = "Quân Lực"
-		return
-	var total_n := 48
-	if IslandCommandManager != null and IslandCommandManager.has_method("get_personnel_summary"):
-		var sum_v: Variant = IslandCommandManager.call("get_personnel_summary")
-		if sum_v is Dictionary:
-			var t := int((sum_v as Dictionary).get("total", 0))
-			if t > 0:
-				total_n = t
+	var total_n: int = _get_dynamic_personnel_count()
 	_btn_isl_mode_personnel.text = "Quân Lực (%d)" % total_n
 
 
@@ -6625,7 +6712,8 @@ func _refresh_personnel_tab() -> void:
 	var breakdown: Dictionary = summary.get("unit_breakdown", {}) as Dictionary if summary.get("unit_breakdown") is Dictionary else {}
 
 	if _btn_isl_mode_personnel != null:
-		_btn_isl_mode_personnel.text = "Quân Lực" if _is_ultra_compact else ("Quân Lực (%d)" % (total_n if total_n > 0 else 48))
+		var btn_cnt: int = total_n if total_n > 0 else _get_dynamic_personnel_count()
+		_btn_isl_mode_personnel.text = "Quân Lực (%d)" % btn_cnt
 	if _personnel_kpi_lbls.has("total"):
 		(_personnel_kpi_lbls["total"] as Label).text = str(total_n)
 	if _personnel_kpi_lbls.has("officers"):
@@ -6685,12 +6773,17 @@ func _refresh_personnel_tab() -> void:
 			var disp_name := str(s.get("display_name", "Chiến sĩ Trường Sa"))
 			var rank_lbl := str(s.get("rank_label", ""))
 			var next_rank_lbl := str(s.get("next_rank_label", ""))
-			var at_max := bool(s.get("at_max_rank", next_rank_lbl.is_empty()))
+			var cap_lbl := str(s.get("rank_cap_label", s.get("max_rank_label", rank_lbl)))
+			var is_at_cap := bool(s.get("is_at_rank_cap", bool(s.get("at_max_rank", next_rank_lbl.is_empty()))))
+			var at_max := bool(s.get("at_max_rank", next_rank_lbl.is_empty())) or is_at_cap
 			var is_qncn := bool(s.get("is_qncn", false))
 			var unit_lbl := str(s.get("unit_label", ""))
 			var role_title := str(s.get("role_title", ""))
 			var post_id := str(s.get("assigned_post_id", "default"))
 			var post_lbl := str(s.get("assigned_post_label", "Đơn vị gốc"))
+			var live_status_txt := str(s.get("live_status_text", post_lbl)).strip_edges()
+			if live_status_txt.is_empty():
+				live_status_txt = post_lbl
 			var duty_days := int(s.get("duty_days", 1))
 			var merit := int(s.get("merit", 0))
 			var merit_req := maxi(1, int(s.get("merit_req", 60)))
@@ -6722,12 +6815,14 @@ func _refresh_personnel_tab() -> void:
 			var badge_txt := ""
 			if has_pending:
 				badge_txt = "CHỜ KÝ THĂNG HÀM"
+			elif is_at_cap:
+				badge_txt = "ĐẠT TRẦN"
 			elif eligible and not next_rank_lbl.is_empty():
 				badge_txt = "ĐỦ ĐK: %s -> %s" % [rank_lbl, next_rank_lbl]
 			elif not at_max and not next_rank_lbl.is_empty():
 				badge_txt = "%s -> %s" % [rank_lbl, next_rank_lbl]
 			else:
-				badge_txt = "%s (TRẦN)" % rank_lbl
+				badge_txt = "ĐẠT TRẦN"
 
 			var badge_p := PanelContainer.new()
 			badge_p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -6737,18 +6832,26 @@ func _refresh_personnel_tab() -> void:
 			var badge_l := Label.new()
 			badge_l.text = badge_txt
 			badge_l.add_theme_font_size_override("font_size", 10)
-			badge_l.add_theme_color_override("font_color", Color(1.0, 0.92, 0.44) if (eligible or has_pending) else Color(0.80, 0.94, 1.0))
+			badge_l.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42) if (is_at_cap or eligible or has_pending) else Color(0.80, 0.94, 1.0))
 			badge_p.add_child(badge_l)
 
-			# Info line: Role · Unit · Live Post · Duty Days
+			# Info line: Role · Unit · Rank Cap · Duty Days
 			var promo_tag := (" · Đã thăng %d lần" % promo_cnt) if promo_cnt > 0 else ""
 			var qncn_tag := " [QNCN]" if is_qncn else ""
 			var meta_lbl := Label.new()
 			meta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			meta_lbl.add_theme_font_size_override("font_size", 11)
 			meta_lbl.add_theme_color_override("font_color", Color(0.72, 0.90, 0.98))
-			meta_lbl.text = "%s%s · %s · Trực tại: %s · %d ngày công tác%s" % [role_title, qncn_tag, unit_lbl, post_lbl, duty_days, promo_tag]
+			meta_lbl.text = "%s%s · %s · Trần chức vụ: %s · %d ngày công tác%s" % [role_title, qncn_tag, unit_lbl, cap_lbl, duty_days, promo_tag]
 			cvb.add_child(meta_lbl)
+
+			# Realtime live duty status line
+			var live_lbl := Label.new()
+			live_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			live_lbl.add_theme_font_size_override("font_size", 11)
+			live_lbl.add_theme_color_override("font_color", Color(0.54, 0.98, 0.84))
+			live_lbl.text = "Trạng thái: %s" % live_status_txt
+			cvb.add_child(live_lbl)
 
 			# Merit Progress Bar
 			var prog_hb := HBoxContainer.new()
@@ -8106,7 +8209,7 @@ func _refresh_fleet_command_card(s: Dictionary) -> void:
 
 
 # ==============================================================================
-# TAB 3 — QUẢN LÝ ĐẢO (4 SUB-MODES: ĐẢO & HẬU CẦN | DẦU KHÍ | DÂN VẬN & BÃO | QUÂN LỰC 48)
+# TAB 3 — QUẢN LÝ ĐẢO (4 SUB-MODES: ĐẢO & HẬU CẦN | DẦU KHÍ | DÂN VẬN & BÃO | QUÂN LỰC 88)
 # ==============================================================================
 func _build_tab_island(parent: Control) -> Control:
 	_tab_island_root = Control.new()
@@ -8120,7 +8223,7 @@ func _build_tab_island(parent: Control) -> Control:
 	isl_outer_vb.add_theme_constant_override("separation", 6)
 	_tab_island_root.add_child(isl_outer_vb)
 
-	# 4-button Segmented Mode Bar: Đảo & Hậu Cần | Dầu Khí | Dân Vận & Bão | Quân Lực (48)
+	# 4-button Segmented Mode Bar: Đảo & Hậu Cần | Dầu Khí | Dân Vận & Bão | Quân Lực (88)
 	_island_mode_bar = HBoxContainer.new()
 	_island_mode_bar.name = "IslandModeBar"
 	_island_mode_bar.add_theme_constant_override("separation", 5)
@@ -8150,7 +8253,7 @@ func _build_tab_island(parent: Control) -> Control:
 	_btn_isl_mode_civic.pressed.connect(func() -> void: set_island_mode("civic"))
 	_island_mode_bar.add_child(_btn_isl_mode_civic)
 
-	_btn_isl_mode_personnel = _make_btn("Quân Lực (48)", Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "rank_star", Color(0.98, 0.84, 0.36))
+	_btn_isl_mode_personnel = _make_btn("Quân Lực (%d)" % _get_dynamic_personnel_count(), Vector2(0, 40), _style_btn_compact, Color(0.92, 0.97, 1.0), "rank_star", Color(0.98, 0.84, 0.36))
 	_btn_isl_mode_personnel.name = "BtnIslandModePersonnel"
 	_btn_isl_mode_personnel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_isl_mode_personnel.clip_text = true
@@ -8269,7 +8372,7 @@ func _build_tab_island(parent: Control) -> Control:
 	sc.add_child(_civic_list_vb)
 	TouchScrollGuard.install(sc)
 
-	# Sub-Mode 4: Quân Lực (48)
+	# Sub-Mode 4: Quân Lực (88)
 	_personnel_panel = Control.new()
 	_personnel_panel.name = "IslandPersonnelSubPanel"
 	_personnel_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -8995,6 +9098,9 @@ func _refresh_profile_tab() -> void:
 			_photo_thumb_cache.erase(cached_p)
 
 	var cmd_name := GameState.get_commander_display_name() if GameState.has_method("get_commander_display_name") else "Quốc Thông"
+	var cmd_rank_lbl: String = GameState.COMMANDER_RANK_LABEL if GameState != null else "Đại tá"
+	var cmd_rank_detail: String = GameState.COMMANDER_RANK_DETAIL if GameState != null else "2 vạch · 4 sao"
+	var cal_full_str: String = GameState.get_full_calendar_string() if (GameState != null and GameState.has_method("get_full_calendar_string")) else ("Ngày %d" % GameState.day_count)
 	var ppos := _player_ref.global_position if (_player_ref != null and is_instance_valid(_player_ref)) else Vector3(110.2, 2.62, -125.0)
 
 	# 1. Commander Quốc Thông Profile Stats & Save/Load Bar
@@ -9005,23 +9111,38 @@ func _refresh_profile_tab() -> void:
 	tv.add_theme_constant_override("separation", 8)
 	top_card.add_child(tv)
 
-	var l_stat := _wrap_icon_label(UIIcons.make_icon_label("hq", "HỒ SƠ THỦ TRƯỞNG %s · Ngày %d (%s)  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
-		cmd_name.to_upper(),
-		GameState.day_count, GameState.get_time_string(),
+	var l_title := _wrap_icon_label(UIIcons.make_icon_label("rank_star", "HỒ SƠ THỦ TRƯỞNG · ĐẠI TÁ %s" % cmd_name.to_upper(), 15, Color(1.0, 0.90, 0.40), Color(1.0, 0.86, 0.34), 20))
+	tv.add_child(l_title)
+
+	var rank_badge_card := PanelContainer.new()
+	rank_badge_card.add_theme_stylebox_override("panel", _style_approval_routine_card)
+	tv.add_child(rank_badge_card)
+	rank_badge_card.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"hq",
+		"Cấp bậc: %s (%s) · Chỉ Huy Trưởng Đảo Trường Sa Lớn" % [cmd_rank_lbl, cmd_rank_detail],
+		12,
+		Color(1.0, 0.94, 0.62),
+		Color(1.0, 0.88, 0.36),
+		16
+	)))
+
+	var l_stat := _wrap_icon_label(UIIcons.make_icon_label("clock", "%s · %s  |  Thể lực: %d%%  |  Uy tín: %d  |  Quân Dân: %d\nQuân phục: %s" % [
+		cal_full_str,
+		GameState.get_time_string(),
 		int(round(GameState.stamina)), int(round(GameState.prestige)), int(round(GameState.morale)),
 		GameState.get_outfit_name(),
-	], 13, Color(0.95, 0.98, 1.0), Color(1.0, 0.88, 0.36), 20))
+	], 13, Color(0.95, 0.98, 1.0), Color(0.46, 0.94, 1.0), 17))
 	tv.add_child(l_stat)
 
 	var l_bio := Label.new()
-	l_bio.text = "Chỉ Huy Trưởng Đảo Trường Sa Lớn (%s) · Sinh sống cùng gia đình (vợ Phương Anh, con trai Quốc Minh Lớp 7 THCS, con gái Minh Anh Lớp 3 Tiểu học) tại Nhà Gia Đình Thủ Trưởng (120, -124)." % cmd_name
+	l_bio.text = "Đại tá %s · Chỉ Huy Trưởng Đảo Trường Sa Lớn · Sinh sống cùng gia đình (vợ Phương Anh, con trai Quốc Minh Lớp 7 THCS, con gái Minh Anh Lớp 3 Tiểu học) tại Nhà Gia Đình Thủ Trưởng (120, -124)." % cmd_name
 	l_bio.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l_bio.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	l_bio.add_theme_font_size_override("font_size", 12)
 	l_bio.add_theme_color_override("font_color", Color(0.82, 0.93, 1.0))
 	tv.add_child(l_bio)
 
-	var l_inv := _wrap_icon_label(UIIcons.make_icon_label("gift", "Kho Cá Nhân Thủ Trưởng %s:  Hải sản: %d   |   Rau xanh: %d   |   Quà đất liền (tặng DK1): %d   |   Túi quân y: %d" % [
+	var l_inv := _wrap_icon_label(UIIcons.make_icon_label("gift", "Kho Cá Nhân Đại tá %s:  Hải sản: %d   |   Rau xanh: %d   |   Quà đất liền (tặng DK1): %d   |   Túi quân y: %d" % [
 		cmd_name,
 		int(GameState.inventory.get("seafood", 0)),
 		int(GameState.inventory.get("fresh_veg", 0)),
@@ -9060,10 +9181,10 @@ func _refresh_profile_tab() -> void:
 	fvb.add_theme_constant_override("separation", 6)
 	fam_card.add_child(fvb)
 
-	var f_hdr := _wrap_icon_label(UIIcons.make_icon_label("heart", "GIA ĐÌNH THỦ TRƯỞNG %s TRÊN ĐẢO TRƯỜNG SA (4 Thành Viên)" % cmd_name.to_upper(), 14, Color(1.0, 0.88, 0.42), Color(1.0, 0.54, 0.62), 18))
+	var f_hdr := _wrap_icon_label(UIIcons.make_icon_label("heart", "GIA ĐÌNH ĐẠI TÁ %s TRÊN ĐẢO TRƯỜNG SA (4 Thành Viên)" % cmd_name.to_upper(), 14, Color(1.0, 0.88, 0.42), Color(1.0, 0.54, 0.62), 18))
 	fvb.add_child(f_hdr)
 
-	var f_self := _wrap_icon_label(UIIcons.make_icon_label("hq", "Thủ Trưởng %s · Chỉ Huy Trưởng Đảo · Tọa độ hiện tại (X: %.0f, Z: %.0f)" % [cmd_name, _clean_zero(ppos.x), _clean_zero(ppos.z)], 12, Color(0.56, 0.96, 1.0), Color(1.0, 0.86, 0.36), 15))
+	var f_self := _wrap_icon_label(UIIcons.make_icon_label("hq", "Đại tá %s · Chỉ Huy Trưởng Đảo · Tọa độ hiện tại (X: %.0f, Z: %.0f)" % [cmd_name, _clean_zero(ppos.x), _clean_zero(ppos.z)], 12, Color(0.56, 0.96, 1.0), Color(1.0, 0.86, 0.36), 15))
 	fvb.add_child(f_self)
 
 	var fam_records := _get_commander_family_records()
@@ -9196,7 +9317,7 @@ func _refresh_profile_tab() -> void:
 		wrow.add_child(b_wpin)
 
 	# 3. Photo Album (real PNG thumbnails from user://photos/)
-	var a_hdr := _wrap_icon_label(UIIcons.make_icon_label("photo", "ALBUM ẢNH THỦ TRƯỞNG %s (%d ảnh đã lưu tại user://photos/)" % [cmd_name.to_upper(), GameState.photo_album.size()], 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17))
+	var a_hdr := _wrap_icon_label(UIIcons.make_icon_label("photo", "ALBUM ẢNH ĐẠI TÁ %s (%d ảnh đã lưu tại user://photos/)" % [cmd_name.to_upper(), GameState.photo_album.size()], 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17))
 	_profile_vb.add_child(a_hdr)
 
 	if GameState.photo_album.is_empty():
@@ -9229,17 +9350,24 @@ func _refresh_profile_tab() -> void:
 				elif FileAccess.file_exists(fpath):
 					_pending_thumb_loads.append({"path": fpath, "rect": tr})
 			var pl := Label.new()
-			pl.text = "%s (%s)" % [str(pe.get("title", "Ảnh Trường Sa")), str(pe.get("time", ""))]
+			var p_time := str(pe.get("time", ""))
+			var p_stamp := p_time
+			var p_day_v: Variant = pe.get("day", null)
+			if p_day_v != null and (p_day_v is int or p_day_v is float) and int(p_day_v) >= 1:
+				var p_day_i: int = int(p_day_v)
+				var p_cal_s: String = GameState.get_short_calendar_string(p_day_i) if (GameState != null and GameState.has_method("get_short_calendar_string")) else ("Ngày %d" % p_day_i)
+				p_stamp = ("%s · %s" % [p_time, p_cal_s]) if not p_time.is_empty() else p_cal_s
+			pl.text = ("%s (%s)" % [str(pe.get("title", "Ảnh Trường Sa")), p_stamp]) if not p_stamp.is_empty() else str(pe.get("title", "Ảnh Trường Sa"))
 			pl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			pl.custom_minimum_size = Vector2(176, 0)
 			pl.add_theme_font_size_override("font_size", 12)
 			pvb.add_child(pl)
 
-	# 4. Commander Diary ("Nhật Ký Thủ Trưởng Quốc Thông")
+	# 4. Commander Diary ("Nhật Ký Thủ Trưởng · Đại tá Quốc Thông")
 	var diary_cnt := IslandLifeEvents.unlocked_diary_ids.size() if IslandLifeEvents != null else 0
-	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 32
-	var d_hdr := _wrap_icon_label(UIIcons.make_icon_label("book", "NHẬT KÝ THỦ TRƯỞNG %s (%d / %d dòng hải trình · Tự động ghi nhận khi khám phá)" % [cmd_name.to_upper(), diary_cnt, diary_total], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17))
+	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 42
+	var d_hdr := _wrap_icon_label(UIIcons.make_icon_label("book", "NHẬT KÝ ĐẠI TÁ %s (%d / %d dòng hải trình · Tự động ghi nhận khi khám phá)" % [cmd_name.to_upper(), diary_cnt, diary_total], 14, Color(1.0, 0.88, 0.36), Color(1.0, 0.88, 0.36), 17))
 	_profile_vb.add_child(d_hdr)
 
 	if IslandLifeEvents != null:
@@ -9852,7 +9980,7 @@ func _build_approvals_subpanel(parent: Control) -> void:
 	kpi_vb.add_theme_constant_override("separation", 6)
 	kpi_card.add_child(kpi_vb)
 
-	var kpi_hdr := _wrap_icon_label(UIIcons.make_icon_label("check", "BÀN KÝ DUYỆT CÔNG VĂN & CHỈ THỊ KHẨN · THỦ TRƯỞNG QUỐC THÔNG", 13, Color(1.0, 0.90, 0.40), Color(1.0, 0.80, 0.34), 17))
+	var kpi_hdr := _wrap_icon_label(UIIcons.make_icon_label("check", "BÀN KÝ DUYỆT CÔNG VĂN & CHỈ THỊ KHẨN · ĐẠI TÁ QUỐC THÔNG", 13, Color(1.0, 0.90, 0.40), Color(1.0, 0.80, 0.34), 17))
 	kpi_vb.add_child(kpi_hdr)
 
 	var kpi_grid := GridContainer.new()
@@ -9941,6 +10069,9 @@ func _refresh_events_subpanel() -> void:
 
 	# Section 0: Random Maritime SAR 24/7 Mission Card (v11.0.0)
 	_build_maritime_sar_events_card(ppos)
+
+	# Section 0B: HQ Level-2 Meeting Schedule & Mainland Delegation Card (v12.0.0)
+	_build_hq_meeting_events_card(ppos)
 
 	# Section 1: Active Island Urgent Events
 	var urg_hdr := _wrap_icon_label(UIIcons.make_icon_label("warning", "SỰ KIỆN KHẨN CẤP TRÊN ĐẢO & VÙNG BIỂN TRƯỜNG SA", 13, Color(1.0, 0.56, 0.38), Color(1.0, 0.44, 0.32), 16))
@@ -10359,6 +10490,281 @@ func _build_maritime_sar_events_card(_ppos: Vector3) -> void:
 				_map_canvas.queue_redraw()
 		)
 		act_hb.add_child(b_map)
+
+
+func _format_meeting_hour_hm(hour_f: float) -> String:
+	var wrapped: float = fposmod(hour_f, 24.0)
+	var total_min: int = int(roundf(wrapped * 60.0)) % (24 * 60)
+	var hh: int = int(total_min / 60)
+	var mm: int = total_min % 60
+	return "%02d:%02d" % [hh, mm]
+
+
+func _build_hq_meeting_events_card(_ppos: Vector3) -> void:
+	if _events_list_vb == null:
+		return
+	var mgr: Node = _get_meeting_manager()
+	var mstate: Dictionary = {}
+	if mgr != null and mgr.has_method("get_meeting_state"):
+		var sv: Variant = mgr.call("get_meeting_state")
+		if sv is Dictionary:
+			mstate = sv as Dictionary
+	var dstate: Dictionary = {}
+	if mgr != null and mgr.has_method("get_delegation_state"):
+		var dv: Variant = mgr.call("get_delegation_state")
+		if dv is Dictionary:
+			dstate = dv as Dictionary
+	var sched_arr: Array = []
+	if mgr != null and mgr.has_method("get_upcoming_schedule"):
+		var scv: Variant = mgr.call("get_upcoming_schedule", 3)
+		if scv is Array:
+			sched_arr = scv as Array
+
+	var m_active: bool = bool(mstate.get("active", false))
+	var m_remind: bool = bool(mstate.get("reminding", false))
+	var d_active: bool = bool(dstate.get("active", false))
+
+	var card := PanelContainer.new()
+	card.name = "CardHQMeetingSchedule"
+	card.add_theme_stylebox_override("panel", _style_approval_urgent_card if (m_active or d_active) else _style_card)
+	_events_list_vb.add_child(card)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	card.add_child(vb)
+
+	var hdr_col: Color = Color(1.0, 0.92, 0.52) if (m_active or d_active) else Color(0.56, 0.94, 1.0)
+	vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"hq",
+		"LỊCH HỌP SỞ CHỈ HUY & ĐÓN ĐOÀN ĐẤT LIỀN",
+		13,
+		hdr_col,
+		Color(1.0, 0.86, 0.36),
+		17
+	)))
+
+	# 1. Today's calendar & current meeting state
+	var cal_full: String = GameState.get_full_calendar_string() if (GameState != null and GameState.has_method("get_full_calendar_string")) else "Thứ 2, 04/05/2026 (Ngày 1)"
+	var time_now: String = GameState.get_time_string() if (GameState != null and GameState.has_method("get_time_string")) else "06:30"
+	var today_lbl := Label.new()
+	today_lbl.name = "LblHQMeetingToday"
+	today_lbl.text = "Hôm nay: %s · %s" % [cal_full, time_now]
+	today_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	today_lbl.add_theme_font_size_override("font_size", 12)
+	today_lbl.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
+	vb.add_child(today_lbl)
+
+	var status_lbl := Label.new()
+	status_lbl.name = "LblHQMeetingStatus"
+	status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_lbl.add_theme_font_size_override("font_size", 12)
+	if m_active:
+		var m_title: String = str(mstate.get("title", "Họp Sở Chỉ Huy"))
+		var sh: String = _format_meeting_hour_hm(float(mstate.get("start_hour", 7.5)))
+		var eh: String = _format_meeting_hour_hm(float(mstate.get("end_hour", 8.5)))
+		var att_v: Variant = mstate.get("attendees", [])
+		var att_n: int = (att_v as Array).size() if att_v is Array else 0
+		status_lbl.text = "ĐANG HỌP TẦNG 2: %s (%s - %s) · %d đại biểu đã tập hợp. Ghé ghế Chủ tọa Phòng Họp T2 [E] để chủ trì!" % [m_title, sh, eh, att_n]
+		status_lbl.add_theme_color_override("font_color", Color(0.54, 1.0, 0.78))
+	elif m_remind:
+		var m_short: String = str(mstate.get("short_title", "Họp Giao Ban"))
+		var sh2: String = _format_meeting_hour_hm(float(mstate.get("start_hour", 7.5)))
+		var eh2: String = _format_meeting_hour_hm(float(mstate.get("end_hour", 8.5)))
+		var att_v2: Variant = mstate.get("attendees", [])
+		var att_n2: int = (att_v2 as Array).size() if att_v2 is Array else 0
+		status_lbl.text = "SẮP ĐẾN GIỜ HỌP: %s (%s - %s) · %d đại biểu đang cơ động về Phòng Họp Tầng 2." % [m_short, sh2, eh2, att_n2]
+		status_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
+	else:
+		var tot_done: int = int(mstate.get("meetings_concluded_total", 0))
+		status_lbl.text = "Phòng Họp Tầng 2 hiện trống (đã chủ trì %d phiên). Có thể triệu tập họp đột xuất ngay bằng 3 nút bên dưới." % tot_done
+		status_lbl.add_theme_color_override("font_color", Color(0.76, 0.88, 0.96))
+	vb.add_child(status_lbl)
+
+	# Active tactical buffs from concluded meetings
+	var buffs_v: Variant = mstate.get("active_buffs", {})
+	var buffs_dict: Dictionary = buffs_v as Dictionary if buffs_v is Dictionary else {}
+	var buff_lbl := Label.new()
+	buff_lbl.name = "LblHQMeetingBuffs"
+	buff_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	buff_lbl.add_theme_font_size_override("font_size", 11)
+	if not buffs_dict.is_empty():
+		var buff_parts: PackedStringArray = PackedStringArray()
+		for bk_v: Variant in buffs_dict.keys():
+			var bv: Variant = buffs_dict[bk_v]
+			if bv is Dictionary:
+				var bd: Dictionary = bv as Dictionary
+				buff_parts.append("%s (đến Ngày %d)" % [str(bd.get("label", bk_v)), int(bd.get("expires_day", 1))])
+		buff_lbl.text = "Buff Nghị quyết đang hiệu lực: %s" % " | ".join(buff_parts)
+		buff_lbl.add_theme_color_override("font_color", Color(0.56, 0.98, 0.82))
+	else:
+		buff_lbl.text = "Buff Nghị quyết: Chưa kích hoạt (chủ trì Họp Sở Chỉ Huy Tầng 2 để ban hành chỉ đạo)."
+		buff_lbl.add_theme_color_override("font_color", Color(0.68, 0.80, 0.90))
+	vb.add_child(buff_lbl)
+
+	if not _meeting_events_feedback.is_empty():
+		var fb_lbl := Label.new()
+		fb_lbl.name = "LblHQMeetingFeedback"
+		fb_lbl.text = _meeting_events_feedback
+		fb_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		fb_lbl.add_theme_font_size_override("font_size", 11)
+		fb_lbl.add_theme_color_override("font_color", Color(1.0, 0.90, 0.46))
+		vb.add_child(fb_lbl)
+
+	# 2. GPS & 3 Quick Summon Buttons (HFlowContainer wraps cleanly on 667x375 & 1280x720)
+	var btn_flow := HFlowContainer.new()
+	btn_flow.name = "HQMeetingActionFlow"
+	btn_flow.add_theme_constant_override("h_separation", 6)
+	btn_flow.add_theme_constant_override("v_separation", 6)
+	vb.add_child(btn_flow)
+
+	var b_gps_hq := _make_btn("Ghim GPS Phòng Họp T2", Vector2(174, 40), _style_btn_gold, Color(1.0, 0.96, 0.70), "gps", Color(1.0, 0.88, 0.36))
+	b_gps_hq.name = "BtnGpsHQMeetingRoom"
+	b_gps_hq.add_theme_font_size_override("font_size", 11)
+	b_gps_hq.pressed.connect(func() -> void:
+		if GameState != null and GameState.has_method("set_gps_pin"):
+			GameState.set_gps_pin("Phòng Họp T2 · Sở Chỉ Huy", Vector3(0.0, 2.52, -207.2), "hq")
+		if _map_canvas != null:
+			_map_canvas.queue_redraw()
+		close_tablet()
+	)
+	btn_flow.add_child(b_gps_hq)
+
+	var summon_specs: Array[Dictionary] = [
+		{"id": "daily_briefing", "label": "Triệu Tập Giao Ban", "name": "BtnSummonDailyBriefing", "w": 144.0, "style": _style_btn_compact_cyan, "tint": Color(0.46, 0.94, 1.0)},
+		{"id": "party_committee", "label": "Đảng Ủy", "name": "BtnSummonPartyCommittee", "w": 96.0, "style": _style_btn_compact_emerald, "tint": Color(0.50, 1.0, 0.76)},
+		{"id": "joint_ops_briefing", "label": "Hiệp Đồng", "name": "BtnSummonJointOps", "w": 106.0, "style": _style_btn_compact_gold, "tint": Color(1.0, 0.88, 0.38)},
+	]
+	for sp: Dictionary in summon_specs:
+		var m_id: String = str(sp["id"])
+		var b_sum := _make_btn(
+			str(sp["label"]),
+			Vector2(float(sp["w"]), 40),
+			sp["style"] as StyleBoxFlat,
+			Color(0.96, 0.99, 1.0),
+			"hq",
+			sp["tint"] as Color
+		)
+		b_sum.name = str(sp["name"])
+		b_sum.add_theme_font_size_override("font_size", 11)
+		b_sum.pressed.connect(func() -> void:
+			var mm: Node = _get_meeting_manager()
+			if mm != null and mm.has_method("summon_manual_meeting"):
+				var res_v: Variant = mm.call("summon_manual_meeting", m_id)
+				if res_v is Dictionary:
+					var rd: Dictionary = res_v as Dictionary
+					_meeting_events_feedback = str(rd.get("toast", ""))
+				_refresh_events_subpanel()
+		)
+		btn_flow.add_child(b_sum)
+
+	# 3. Upcoming 3-day schedule compact box
+	if not sched_arr.is_empty():
+		var sc_box := PanelContainer.new()
+		sc_box.name = "HQUpcomingScheduleBox"
+		sc_box.add_theme_stylebox_override("panel", _style_bda_cell)
+		vb.add_child(sc_box)
+		var sc_vb := VBoxContainer.new()
+		sc_vb.add_theme_constant_override("separation", 3)
+		sc_box.add_child(sc_vb)
+
+		var sc_hdr := Label.new()
+		sc_hdr.text = "LỊCH CÔNG TÁC 3 NGÀY SẮP TỚI"
+		sc_hdr.add_theme_font_size_override("font_size", 11)
+		sc_hdr.add_theme_color_override("font_color", Color(0.56, 0.92, 1.0))
+		sc_vb.add_child(sc_hdr)
+
+		for day_v: Variant in sched_arr:
+			if not (day_v is Dictionary):
+				continue
+			var day_d: Dictionary = day_v as Dictionary
+			var day_prefix: String = "Hôm nay · " if bool(day_d.get("is_today", false)) else ""
+			var day_short: String = str(day_d.get("display_short", "T2 · 04/05"))
+			var evs_v: Variant = day_d.get("events", [])
+			var evs: Array = evs_v as Array if evs_v is Array else []
+			var parts: PackedStringArray = PackedStringArray()
+			for ev_v: Variant in evs:
+				if not (ev_v is Dictionary):
+					continue
+				var ev: Dictionary = ev_v as Dictionary
+				var done_tag: String = " [XONG]" if bool(ev.get("done", false)) else ""
+				parts.append("%s %s%s" % [str(ev.get("time_label", "")), str(ev.get("short_title", "")), done_tag])
+			var line_txt: String = "%s%s: %s" % [
+				day_prefix,
+				day_short,
+				" | ".join(parts) if not parts.is_empty() else "Không có lịch định kỳ (họp đột xuất khi cần)",
+			]
+			var dl := Label.new()
+			dl.text = line_txt
+			dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			dl.add_theme_font_size_override("font_size", 11)
+			dl.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0) if bool(day_d.get("is_today", false)) else Color(0.78, 0.88, 0.95))
+			sc_vb.add_child(dl)
+
+	# 4. Mainland Delegation status & GPS to Nhà Khách Thủ Đô
+	var del_box := PanelContainer.new()
+	del_box.name = "MainlandDelegationBox"
+	del_box.add_theme_stylebox_override("panel", _style_bda_cell)
+	vb.add_child(del_box)
+	var del_vb := VBoxContainer.new()
+	del_vb.add_theme_constant_override("separation", 5)
+	del_box.add_child(del_vb)
+
+	var del_hdr_txt: String = "ĐOÀN CÔNG TÁC ĐẤT LIỀN · ĐANG THĂM ĐẢO" if d_active else "ĐOÀN CÔNG TÁC ĐẤT LIỀN · NHÀ KHÁCH THỦ ĐÔ"
+	del_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"home",
+		del_hdr_txt,
+		12,
+		Color(1.0, 0.92, 0.50) if d_active else Color(0.70, 0.92, 1.0),
+		Color(1.0, 0.84, 0.36),
+		15
+	)))
+
+	var del_desc := Label.new()
+	del_desc.name = "LblMainlandDelegationStatus"
+	del_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	del_desc.add_theme_font_size_override("font_size", 11)
+	if d_active:
+		del_desc.text = "%s · Trưởng đoàn: %s · Phương tiện: %s.\n%s" % [
+			str(dstate.get("title", "Đoàn Công Tác Trung Ương")),
+			str(dstate.get("leader_name", "Đ/c Trưởng đoàn")),
+			str(dstate.get("transport_label", "Tàu HQ-571 / Chuyên cơ C-295M")),
+			str(dstate.get("location_hint", "Phòng Tiếp Khách Tầng 1 · Nhà Khách Thủ Đô")),
+		]
+		del_desc.add_theme_color_override("font_color", Color(0.62, 1.0, 0.82))
+	elif bool(dstate.get("received_today", false)):
+		del_desc.text = "Hôm nay đã đón tiếp trọng thị %s (tổng %d đoàn đã đón). Đoàn đang tham quan đảo và nghỉ ngơi tại Nhà Khách Thủ Đô." % [
+			str(dstate.get("title", "Đoàn Công Tác Đất Liền")),
+			int(dstate.get("total_received", 1)),
+		]
+		del_desc.add_theme_color_override("font_color", Color(0.74, 0.96, 0.84))
+	else:
+		del_desc.text = "Chưa có đoàn mới cập đảo. Lịch đón đoàn định kỳ: Thứ 3 & Thứ 6 (08:30 - 16:30) hoặc khi tàu HQ-571 / chuyên cơ C-295M cập đảo."
+		del_desc.add_theme_color_override("font_color", Color(0.76, 0.86, 0.94))
+	del_vb.add_child(del_desc)
+
+	var del_btn_flow := HFlowContainer.new()
+	del_btn_flow.add_theme_constant_override("h_separation", 6)
+	del_btn_flow.add_theme_constant_override("v_separation", 4)
+	del_vb.add_child(del_btn_flow)
+
+	var b_gps_gh := _make_btn(
+		"Ghim GPS Nhà Khách Thủ Đô",
+		Vector2(198, 40),
+		_style_btn_gold if d_active else _style_btn_compact_cyan,
+		Color(1.0, 0.96, 0.72) if d_active else Color(0.92, 0.98, 1.0),
+		"gps",
+		Color(1.0, 0.88, 0.36) if d_active else Color(0.46, 0.94, 1.0)
+	)
+	b_gps_gh.name = "BtnGpsGuestHouse"
+	b_gps_gh.add_theme_font_size_override("font_size", 11)
+	b_gps_gh.pressed.connect(func() -> void:
+		if GameState != null and GameState.has_method("set_gps_pin"):
+			GameState.set_gps_pin("Nhà Khách Thủ Đô", Vector3(-31.8, 2.65, -172.0), "home")
+		if _map_canvas != null:
+			_map_canvas.queue_redraw()
+		close_tablet()
+	)
+	del_btn_flow.add_child(b_gps_gh)
 
 
 func _format_sar_telemetry_line(snap: Dictionary) -> String:

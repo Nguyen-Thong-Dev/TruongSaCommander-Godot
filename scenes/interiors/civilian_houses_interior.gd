@@ -3,7 +3,7 @@ class_name CivilianHousesInterior
 
 ## V7.9.2 Wave 2 — Bright Cozy Walkable Civilian Interiors for "Trường Sa: Thủ Trưởng Đảo" (Godot 4.7.2 Metal iOS 30/60 FPS)
 ## Supports 12 configurable building variants via configure_variant(building_id):
-##   - "guest_house"         : Nhà Khách Thủ Đô (16m x 12m x 3.8m)
+##   - "guest_house"         : Legacy fallback (v12.0.0 uses dedicated 2-story GuestHouseInterior.tscn)
 ##   - "civilian_house_1..11": 11 distinct bright tropical Vietnamese family homes (11m x 9m x 3.4m)
 ##
 ## Features:

@@ -28,7 +28,7 @@ const GRID_MIN_Z: float = -480.0
 const GRID_W: int = 48
 const GRID_H: int = 40
 const GRID_CELLS: int = GRID_W * GRID_H
-const MAX_NPCS: int = 128
+const MAX_NPCS: int = 192
 
 const BRAIN_TICK_INTERVAL: float = 0.10 # 10 Hz spatial grid + world stimulus blackboard
 const NPC_MIN_SEP_DIST: float = 0.72
@@ -56,8 +56,8 @@ const GREET_RADIUS_M: float = 8.5
 const BARK_VISIBLE_DIST_SQ: float = 34.0 * 34.0
 const DEFAULT_RAINBOW_SKY_POS := Vector3(160.0, 95.0, -320.0)
 
-# V8.0.0 Time-Sliced Utility AI, Bench Pool & 2-Turn Social Cluster Constants
-const UTILITY_SLICE_SIZE: int = 10 # 10 NPCs/frame -> ~6.3 Hz/NPC at 60 FPS for 95 NPCs (0 alloc!)
+# V12.0.0 Time-Sliced Utility AI, Bench Pool & 2-Turn Social Cluster Constants
+const UTILITY_SLICE_SIZE: int = 12 # 12 NPCs/frame -> ~5.0 Hz/NPC at 60 FPS for 144 NPCs (0 alloc!)
 const UTILITY_BENCH_SEARCH_M: float = 42.0
 const UTILITY_BENCH_PLAYER_RESERVE_M: float = 18.0
 const UTILITY_BENCH_PLAYER_EXCLUDE_M: float = 3.5
@@ -216,6 +216,12 @@ const ANIMATION_WHITELIST: Dictionary = {
 	"wife_greet_warm": true,
 	"wife_tie_apron": true,
 	"sit_idle_relaxed": true,
+	# V12.0.0 Bilateral Handshake Poses
+	"handshake_giver": true,
+	"handshake_receiver": true,
+	"handshake_bow_seated": true,
+	"sit_handshake": true,
+	"bed_handshake": true,
 }
 
 # Pre-baked safe coastal seawall lookouts (100% clear of roads & water) + matching outward sea gaze vectors
@@ -1112,6 +1118,10 @@ func _disconnect_all_signals() -> void:
 # ==============================================================================
 # 16m x 16m SPATIAL HASH GRID (ZERO-ALLOC REBUILD, QUERY & 3x3 SEPARATION)
 # ==============================================================================
+static func _is_crew_deployed_or_scrambling(npc: IslandNPC) -> bool:
+	return npc.crew_duty_state == 1 or npc.crew_duty_state == 2
+
+
 func _rebuild_spatial_grid() -> void:
 	_cell_heads.fill(-1)
 	_npc_count = _npcs.size()
@@ -1126,7 +1136,7 @@ func _rebuild_spatial_grid() -> void:
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
-		if not npc.is_physically_outdoors():
+		if npc.crew_duty_state == 2 or not npc.visible or not npc.is_physically_outdoors():
 			continue
 		var pos := npc.global_position
 		var cx := clampi(int(floorf((pos.x - GRID_MIN_X) * INV_CELL_SIZE)), 0, GRID_W - 1)
@@ -1538,7 +1548,7 @@ func _trigger_corridor_evade(
 		if not is_horn and _npc_evade_cd[idx] > 0.0:
 			continue
 		var npc := _npcs[idx]
-		if npc == null or not is_instance_valid(npc) or npc.is_busy_locked():
+		if npc == null or not is_instance_valid(npc) or _is_crew_deployed_or_scrambling(npc) or npc.is_busy_locked():
 			continue
 		var npos := npc.global_position
 		if absf(npos.y - v_pos.y) > 3.5:
@@ -1628,7 +1638,7 @@ func _on_jeep_horn_honked(world_pos: Vector3, radius: float) -> void:
 	for fi in range(found):
 		var idx := _query_idx_buf[fi]
 		var npc := _npcs[idx]
-		if npc == null or not is_instance_valid(npc) or npc.is_busy_locked():
+		if npc == null or not is_instance_valid(npc) or _is_crew_deployed_or_scrambling(npc) or npc.is_busy_locked():
 			continue
 		if npc.get_reflex_mode() == "vehicle_evade" and npc.get_reflex_priority() >= 100:
 			continue
@@ -1699,6 +1709,8 @@ func on_combat_alert_changed(active: bool) -> void:
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
+		if _is_crew_deployed_or_scrambling(npc):
+			continue
 		npc.record_episodic_event("combat_alert", -0.04)
 		npc.compute_duty_lock()
 		if npc.is_military or not npc.is_physically_outdoors() or npc.is_busy_locked():
@@ -1751,6 +1763,8 @@ func on_storm_stage_changed(stage: int, _label: String) -> void:
 	for i in range(_npc_count):
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
+			continue
+		if _is_crew_deployed_or_scrambling(npc):
 			continue
 		if record_storm_now:
 			npc.record_episodic_event("storm", -0.06)
@@ -1821,7 +1835,7 @@ func _trigger_rainbow_viewing() -> void:
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
-		if not npc.is_physically_outdoors():
+		if _is_crew_deployed_or_scrambling(npc) or not npc.is_physically_outdoors():
 			continue
 		npc.record_episodic_event("rainbow", 0.16)
 		if npc.is_busy_locked() or _is_fixed_post_npc(npc):
@@ -1860,7 +1874,7 @@ func _refresh_active_emergency_shelters() -> void:
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
-		if not npc.is_physically_outdoors() or npc.is_busy_locked():
+		if _is_crew_deployed_or_scrambling(npc) or not npc.is_physically_outdoors() or npc.is_busy_locked():
 			continue
 		var cur_prio := npc.get_reflex_priority()
 		if need_storm and not _is_fixed_post_npc(npc):
@@ -1911,7 +1925,7 @@ func _tick_weather_shelter(step_dt: float) -> void:
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
-		if npc.is_military or not npc.is_physically_outdoors() or npc.is_busy_locked():
+		if npc.is_military or _is_crew_deployed_or_scrambling(npc) or not npc.is_physically_outdoors() or npc.is_busy_locked():
 			continue
 		if _is_fixed_post_npc(npc) or npc.goal_mode == "volleyball" or npc.goal_mode == "offshore" or npc._in_family_scene:
 			continue
@@ -1986,7 +2000,7 @@ func on_missile_launched(system_type: String, site_id: String, missile_idx: int)
 	for fi in range(found):
 		var idx := _query_idx_buf[fi]
 		var npc := _npcs[idx]
-		if npc == null or not is_instance_valid(npc):
+		if npc == null or not is_instance_valid(npc) or _is_crew_deployed_or_scrambling(npc):
 			continue
 		npc.record_episodic_event("missile_launch", 0.08)
 		if npc.is_busy_locked():
@@ -2029,7 +2043,7 @@ func on_missile_impacted(system_type: String, hit_target: bool, impact_pos: Vect
 		var npc := _npcs[i]
 		if npc == null or not is_instance_valid(npc):
 			continue
-		if not npc.is_physically_outdoors() or npc.is_busy_locked():
+		if _is_crew_deployed_or_scrambling(npc) or not npc.is_physically_outdoors() or npc.is_busy_locked():
 			continue
 		if npc.get_reflex_priority() > 81:
 			continue
@@ -2177,7 +2191,7 @@ func _react_npcs_to_aircraft(ac_pos: Vector3, bark_pool: PackedStringArray, ref_
 		if _npc_spectacle_cd[idx] > 0.0:
 			continue
 		var npc := _npcs[idx]
-		if npc == null or not is_instance_valid(npc) or npc.is_busy_locked() or _is_fixed_post_npc(npc):
+		if npc == null or not is_instance_valid(npc) or _is_crew_deployed_or_scrambling(npc) or npc.is_busy_locked() or _is_fixed_post_npc(npc):
 			continue
 		if npc.get_reflex_priority() >= 80:
 			continue
@@ -2263,6 +2277,8 @@ func _tick_photo_mode() -> void:
 
 
 func _try_apply_photo_pose(idx: int, npc: IslandNPC, cam_pos: Vector3, cam_fwd: Vector3, max_r2: float) -> void:
+	if _is_crew_deployed_or_scrambling(npc):
+		return
 	if npc.get_reflex_priority() > 72:
 		return
 	if npc.goal_mode == "volleyball":
@@ -2368,7 +2384,7 @@ func _tick_commander_greeting() -> void:
 		if _npc_greet_cd[idx] > 0.0:
 			continue
 		var npc := _npcs[idx]
-		if npc == null or not is_instance_valid(npc) or npc.is_busy_locked():
+		if npc == null or not is_instance_valid(npc) or _is_crew_deployed_or_scrambling(npc) or npc.is_busy_locked():
 			continue
 		if npc.get_reflex_priority() >= 70:
 			continue
@@ -2497,6 +2513,8 @@ func set_garrison_order_state(order_id: String, combat_active: bool) -> void:
 
 
 func is_duty_order_locked_for_npc(npc: IslandNPC) -> bool:
+	if npc != null and is_instance_valid(npc) and _is_crew_deployed_or_scrambling(npc):
+		return true
 	if _combat_alert_active or _garrison_order == "combat_alert" or _garrison_order == "flag_parade":
 		return true
 	if _garrison_order == "brigade_training" and npc != null and npc.is_military:
@@ -2616,7 +2634,7 @@ func _tick_seat_reservations() -> void:
 		if occ == null:
 			continue
 		var npc_i := _seat_occ_npc_i[s]
-		if not is_instance_valid(occ) or not occ.is_physically_outdoors() or occ.get_reflex_mode() != "utility_seat" or occ.duty_lock >= 0.5:
+		if not is_instance_valid(occ) or _is_crew_deployed_or_scrambling(occ) or not occ.is_physically_outdoors() or occ.get_reflex_mode() != "utility_seat" or occ.duty_lock >= 0.5:
 			_release_seat_slot(s)
 			if is_instance_valid(occ):
 				occ.clear_brain_reflex("utility_seat")
@@ -2744,6 +2762,8 @@ func _tick_utility_slice() -> void:
 		_utility_cursor = (_utility_cursor + 1) % _npc_count
 		var npc := _npcs[idx]
 		if npc == null or not is_instance_valid(npc):
+			continue
+		if _is_crew_deployed_or_scrambling(npc):
 			continue
 		var dt_slice := clampf(_elapsed_t - _npc_last_util_t[idx], 0.0, 0.50)
 		_npc_last_util_t[idx] = _elapsed_t
@@ -3070,7 +3090,7 @@ func _try_form_social_cluster(seed_idx: int) -> bool:
 		if _npc_cluster_id[oi] >= 0 or _npc_seat_idx[oi] >= 0 or _npc_utility_cd[oi] > 0.0:
 			continue
 		var other := _npcs[oi]
-		if other == null or not is_instance_valid(other) or not other.is_physically_outdoors():
+		if other == null or not is_instance_valid(other) or _is_crew_deployed_or_scrambling(other) or not other.is_physically_outdoors():
 			continue
 		if absf(other.global_position.y - pos_a.y) > 1.8:
 			continue
@@ -3193,7 +3213,7 @@ func _tick_social_clusters(step_dt: float) -> void:
 				valid = false
 				break
 			var mn := _npcs[m_idx]
-			if mn == null or not is_instance_valid(mn) or not mn.is_physically_outdoors() or mn.duty_lock >= 0.5:
+			if mn == null or not is_instance_valid(mn) or _is_crew_deployed_or_scrambling(mn) or not mn.is_physically_outdoors() or mn.duty_lock >= 0.5:
 				valid = false
 				break
 			if mn.get_reflex_mode() != "utility_social":

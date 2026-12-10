@@ -1416,13 +1416,12 @@ func _build_uav_barracks_room() -> void:
 		for r_i in range(5):
 			InteriorVisualUtils.add_box(bk, Vector3(0.76, 0.34 + float(r_i) * 0.34, 0.52), Vector3(0.32, 0.035, 0.04), m_olive_steel, false, false)
 
-		# Lower & Upper Mattresses + Iconic Square-Folded Army Blankets ("Chăn màn gấp vuông") + Pillows
+		# Lower & Upper Mattresses + Slim Flat Olive Foot-Runner Blankets (<=0.024m -> 0mm shin/boot clip in sleep_lie!) + Pillows
 		for tier_y: float in [0.50, 1.46]:
 			InteriorVisualUtils.add_box(bk, Vector3(0.0, tier_y, 0.0), Vector3(2.02, 0.07, 0.96), m_olive_steel, false, false)
 			InteriorVisualUtils.add_box(bk, Vector3(0.0, tier_y + 0.08, 0.0), Vector3(1.94, 0.11, 0.90), m_sheet, false, false)
-			InteriorVisualUtils.add_box(bk, Vector3(-0.62, tier_y + 0.25, 0.0), Vector3(0.46, 0.24, 0.46), m_blanket, false, false)
-			InteriorVisualUtils.add_box(bk, Vector3(-0.62, tier_y + 0.20, 0.0), Vector3(0.47, 0.015, 0.47), m_olive_steel, false, false)
-			InteriorVisualUtils.add_box(bk, Vector3(-0.62, tier_y + 0.30, 0.0), Vector3(0.47, 0.015, 0.47), m_olive_steel, false, false)
+			InteriorVisualUtils.add_box(bk, Vector3(-0.68, tier_y + 0.145, 0.0), Vector3(0.52, 0.022, 0.88), m_blanket, false, false)
+			InteriorVisualUtils.add_box(bk, Vector3(-0.68, tier_y + 0.157, 0.0), Vector3(0.53, 0.008, 0.89), m_olive_steel, false, false)
 			InteriorVisualUtils.add_box(bk, Vector3( 0.72, tier_y + 0.19, 0.0), Vector3(0.38, 0.13, 0.58), m_sheet, false, false)
 
 		# Neatly aligned combat boots beneath lower bunk
@@ -1512,7 +1511,7 @@ func _build_uav_barracks_room() -> void:
 	var board_body := Label3D.new()
 	board_body.position = Vector3(ex - 0.085, 1.66, -0.35)
 	board_body.rotation.y = -PI * 0.5
-	board_body.text = "• QUYẾT THẮNG: 420 GIỜ BAY AN TOÀN 100%\n• NỘI VỤ CHÍNH QUY · KỶ LUẬT NGHIÊM MINH\n• SẴN SÀNG TRINH SÁT BIỂN ĐẢO 24/7"
+	board_body.text = "- QUYẾT THẮNG: 420 GIỜ BAY AN TOÀN 100%\n- NỘI VỤ CHÍNH QUY · KỶ LUẬT NGHIÊM MINH\n- SẴN SÀNG TRINH SÁT BIỂN ĐẢO 24/7"
 	board_body.font_size = 18
 	board_body.pixel_size = 0.0022
 	board_body.modulate = Color(0.95, 0.99, 0.96)

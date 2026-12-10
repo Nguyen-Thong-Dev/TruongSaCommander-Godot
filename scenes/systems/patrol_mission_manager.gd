@@ -542,7 +542,11 @@ func dispatch_mission(mission_type: String, sector_id: String = "", options: Dic
 	slot["exec_elapsed_s"] = 0.0
 	slot["air_exec_s"] = 0.0
 	slot["sea_exec_s"] = 0.0
-	slot["target_exec_s"] = float(def["target_exec_sec"])
+	var has_patrol_boost: bool = _has_meeting_buff("patrol_boost")
+	var base_exec_s: float = float(def["target_exec_sec"])
+	var eff_exec_s: float = snappedf(base_exec_s * 0.80, 1.0) if has_patrol_boost else base_exec_s
+	slot["target_exec_s"] = eff_exec_s
+	slot["patrol_boost_applied"] = has_patrol_boost
 	slot["total_elapsed_s"] = 0.0
 	slot["rtb_elapsed_s"] = 0.0
 	slot["pair_mode"] = pair_mode
@@ -570,11 +574,13 @@ func dispatch_mission(mission_type: String, sector_id: String = "", options: Dic
 	_refresh_views_and_kpis()
 
 	var target_note := (" -> Mục tiêu %s (%s)" % [target_callsign, track_id]) if not track_id.is_empty() else ""
-	var toast := "[TUẦN TRA · %s] Khởi động %s tại khu vực %s%s!" % [
+	var boost_disp_note := " [Nghị quyết Tuần tra: -20% thời gian · +25% thưởng]" if has_patrol_boost else ""
+	var toast := "[TUẦN TRA · %s] Khởi động %s tại khu vực %s%s!%s" % [
 		mid,
 		str(def["short_title"]),
 		str(sec_def["label"]),
 		target_note,
+		boost_disp_note,
 	]
 	if not fuel_warning.is_empty():
 		toast += " | " + fuel_warning
@@ -1000,6 +1006,10 @@ func _complete_mission(s: Dictionary) -> void:
 	var m_rew := float(s["morale_reward"])
 	var merit_unit := str(s["merit_unit"])
 	var merit_delta := int(s["merit_delta"])
+	var has_patrol_boost: bool = bool(s.get("patrol_boost_applied", false)) or _has_meeting_buff("patrol_boost")
+	if has_patrol_boost:
+		p_rew = snappedf(p_rew * 1.25, 0.5)
+		merit_delta = int(roundi(float(merit_delta) * 1.25))
 	var started_s := str(s["started_time_str"])
 	var ended_s := _get_clock_str()
 
@@ -1044,17 +1054,33 @@ func _complete_mission(s: Dictionary) -> void:
 		"ended_time_str": ended_s,
 		"prestige_reward": p_rew,
 		"morale_reward": m_rew,
+		"merit_delta": merit_delta,
+		"patrol_boost_applied": has_patrol_boost,
 	}
 	_push_history_entry(completed_entry)
 	_clear_mission_slot(s)
 	_refresh_views_and_kpis()
 	_play_dispatch_audio()
 
-	var msg := "[TUẦN TRA · %s] HOÀN THÀNH %s (%s)! (+%.0f Uy tín · +%.0f Quân Dân · +Điểm thi đua quân nhân)" % [
-		mid, mshort, sec_lbl, p_rew, m_rew
+	var p_fmt := ("%.1f" % p_rew) if absf(p_rew - roundf(p_rew)) > 0.05 else ("%.0f" % p_rew)
+	var boost_done_note := " [Buff Nghị quyết Tuần tra +25% Uy tín & Công trạng]" if has_patrol_boost else ""
+	var msg := "[TUẦN TRA · %s] HOÀN THÀNH %s (%s)! (+%s Uy tín · +%.0f Quân Dân · +%d Công trạng quân nhân)%s" % [
+		mid, mshort, sec_lbl, p_fmt, m_rew, merit_delta, boost_done_note
 	]
 	mission_completed.emit(completed_entry)
 	mission_announced.emit(msg)
+
+
+func _has_meeting_buff(buff_id: String) -> bool:
+	if not is_inside_tree():
+		return false
+	var tree := get_tree()
+	if tree == null:
+		return false
+	var mm: Node = tree.get_first_node_in_group("hq_meeting_manager")
+	if mm != null and is_instance_valid(mm) and mm.has_method("has_active_buff"):
+		return bool(mm.call("has_active_buff", buff_id))
+	return false
 
 
 # ==============================================================================
@@ -1107,6 +1133,7 @@ func _init_preallocated_pools() -> void:
 			"dispatched_ships": PackedStringArray(),
 			"sea_departed_seen": false,
 			"sea_departed_mask": 0,
+			"patrol_boost_applied": false,
 		})
 		_overlay_pool.append({
 			"mission_id": "",
@@ -1165,6 +1192,7 @@ func _clear_mission_slot(s: Dictionary) -> void:
 	s["dispatched_ships"] = PackedStringArray()
 	s["sea_departed_seen"] = false
 	s["sea_departed_mask"] = 0
+	s["patrol_boost_applied"] = false
 
 
 func _acquire_free_slot() -> Dictionary:

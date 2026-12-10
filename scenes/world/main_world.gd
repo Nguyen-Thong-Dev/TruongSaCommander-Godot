@@ -209,6 +209,7 @@ var _obs_pinch_prev_dist: float = 0.0
 var _obs_mouse_dragging: bool = false
 var _maritime_sar_mgr: Node3D = null
 var _hospital_ambulance: Node3D = null
+var _meeting_mgr: Node = null
 var _sar_cam_active: bool = false
 var _sar_obs_cam: Camera3D = null
 var _sar_entered_from_interior: bool = false
@@ -408,6 +409,7 @@ func _ready() -> void:
 	_setup_airspace_c4isr_network()
 	_setup_fleet_command_and_exercise()
 	_setup_maritime_sar_and_ambulance()
+	_setup_hq_meeting_manager()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
 		_atc_console_spot["pos"] = _island.get_atc_console_world_pos()
 	_register_interior_context()
@@ -568,6 +570,7 @@ func _exit_tree() -> void:
 	_patrol_mgr = null
 	_maritime_sar_mgr = null
 	_hospital_ambulance = null
+	_meeting_mgr = null
 	_sar_obs_cam = null
 	_sar_hud_layer = null
 	_sar_safe_root = null
@@ -985,6 +988,27 @@ func _register_wave6_systems() -> void:
 			"living_ai": _living_ai,
 			"rainbow_mesh": _rainbow_mesh,
 		})
+	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("bind_vehicle_refs"):
+		var su30_8581_v: Variant = _su30_squadron.call("get_jet_node", 0) if (_su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("get_jet_node")) else null
+		var su30_8582_v: Variant = _su30_squadron.call("get_jet_node", 1) if (_su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("get_jet_node")) else null
+		var ka27_ref: Node = _hq179.get_ka27_heli() if (_hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_ka27_heli")) else null
+		var csb_sar_ref: Node = _csb8002.get_sar_heli() if (_csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("get_sar_heli")) else null
+		_living_ai.call("bind_vehicle_refs", {
+			"hq179": _hq179,
+			"csb8002": _csb8002,
+			"csb8005": _csb8005,
+			"ssn189": _ssn189,
+			"ec225": _helicopter,
+			"vn8618": _dk1_resupply_heli,
+			"su30": _su30_squadron,
+			"su30_8581": su30_8581_v,
+			"su30_8582": su30_8582_v,
+			"c295m": _c295_transport,
+			"c295_aewc": _c295_aewc,
+			"casa212": _casa212,
+			"ka27pl": ka27_ref,
+			"csb_sar": csb_sar_ref,
+		})
 
 
 func _setup_sit_chill_controller() -> void:
@@ -1006,6 +1030,20 @@ func _setup_family_life_and_cctv() -> void:
 	_hq_cctv_overlay = HQCCTVOverlay.new()
 	_hq_cctv_overlay.name = "HQCCTVOverlay"
 	add_child(_hq_cctv_overlay)
+
+
+func get_family_director() -> Node:
+	return _family_director
+
+
+func play_sar_patient_handshake(patient_root: Node3D, reply_text: String = "") -> bool:
+	if _family_director == null or not is_instance_valid(_family_director):
+		return false
+	if patient_root == null or not is_instance_valid(patient_root) or not patient_root.is_visible_in_tree():
+		return false
+	if _is_hq_cctv_open() or _is_oil_scada_open() or _is_family_scene_playing():
+		return false
+	return _family_director.play_handshake_scene(patient_root, reply_text)
 
 
 func _is_hq_cctv_open() -> bool:
@@ -2271,6 +2309,8 @@ func _on_title_new_game() -> void:
 	else:
 		_stop_exercise_silently(true)
 		_cleanup_v604_active_systems(false)
+		if _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("reset_for_new_game"):
+			_meeting_mgr.call("reset_for_new_game")
 	_hud.visible = true
 	_hud.set_hud_mode("foot")
 	if SaveManager != null:
@@ -2280,7 +2320,9 @@ func _on_title_new_game() -> void:
 	if GameState.iphone_test_mode:
 		_hud.show_toast("[HỆ THỐNG] Chế độ Test iPhone: Joystick Cố Định (tùy chỉnh trong Cài Đặt) · Vuốt màn hình xoay Camera · [F3] Analog FPS!", 6.0)
 	else:
-		_hud.show_toast("[CHỈ HUY] 06:45 - Chào mừng Thủ Trưởng Quốc Thông! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi.", 5.5)
+		var cal_new: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
+		var cmd_titled_new: String = GameState.get_commander_titled_name() if GameState.has_method("get_commander_titled_name") else "Đại tá Quốc Thông"
+		_hud.show_toast("[CHỈ HUY] 06:45 · %s - Chào mừng %s! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi." % [cal_new, cmd_titled_new], 5.5)
 
 
 func _on_title_continue_game() -> void:
@@ -2305,10 +2347,12 @@ func _on_title_continue_game() -> void:
 		_update_rain_particles()
 		_update_storm_spindrift(0.0)
 		_sync_far_island_detail_culling()
+		var cal_cont: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
+		var cmd_titled_cont: String = GameState.get_commander_titled_name() if GameState.has_method("get_commander_titled_name") else "Đại tá Quốc Thông"
 		if GameState.iphone_test_mode:
-			_hud.show_toast("[HỆ THỐNG] Test iPhone (Ngày %d · %s): Joystick Cố Định · Vuốt màn hình xoay Camera · [F3] Đồng hồ Analog!" % [GameState.day_count, GameState.get_time_string()], 5.8)
+			_hud.show_toast("[HỆ THỐNG] Test iPhone (%s · %s): Joystick Cố Định · Vuốt màn hình xoay Camera · [F3] Đồng hồ Analog!" % [cal_cont, GameState.get_time_string()], 5.8)
 		else:
-			_hud.show_toast("[LƯU GAME] Chào mừng Thủ Trưởng Quốc Thông trở lại! Đã khôi phục tiến trình Ngày %d · %s." % [GameState.day_count, GameState.get_time_string()], 4.8)
+			_hud.show_toast("[LƯU GAME] Chào mừng %s trở lại! Đã khôi phục tiến trình %s · %s." % [cmd_titled_cont, cal_cont, GameState.get_time_string()], 4.8)
 	else:
 		_on_title_new_game()
 
@@ -3246,6 +3290,9 @@ func _connect_world_announcements() -> void:
 			if AudioManager != null:
 				AudioManager.play_ship_horn()
 			_hud.show_toast(msg)
+			if msg.contains("đã cập Cảng Đất Liền") and _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("trigger_delegation_arrival"):
+				if GameState != null and not GameState.title_screen_open and not GameState.cinematic_playing and GameState.time_of_day >= 7.0 and GameState.time_of_day <= 16.5:
+					_meeting_mgr.call("trigger_delegation_arrival", "Tàu HQ-571")
 		)
 		_surface_fleet.fleet_announcement.connect(_hud.show_toast)
 	if _csb8002 != null:
@@ -3374,6 +3421,9 @@ func _on_c295_cargo_delivered(is_medevac: bool) -> void:
 		if completed_civic:
 			# Zero double-toast: primary civic completion toast already emitted by IslandLifeEvents
 			_suppress_c295_radio_frame = Engine.get_process_frames()
+	if not is_medevac and _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("trigger_delegation_arrival"):
+		if GameState != null and not GameState.title_screen_open and not GameState.cinematic_playing and GameState.time_of_day >= 7.0 and GameState.time_of_day <= 16.5:
+			_meeting_mgr.call("trigger_delegation_arrival", "Chuyên cơ C-295M 8901")
 
 
 func _on_medevac_dispatch_requested(_source_room: String) -> void:
@@ -3777,7 +3827,9 @@ func _on_load_requested() -> void:
 	_update_rain_particles()
 	_update_storm_spindrift(0.0)
 	_sync_far_island_detail_culling()
-	_hud.show_toast("[LƯU GAME] Đã khôi phục toàn bộ bản Save Thủ Trưởng Quốc Thông (Ngày %d · %s)!" % [GameState.day_count, GameState.get_time_string()])
+	var cal_load: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
+	var cmd_titled_load: String = GameState.get_commander_titled_name() if GameState.has_method("get_commander_titled_name") else "Đại tá Quốc Thông"
+	_hud.show_toast("[LƯU GAME] Đã khôi phục toàn bộ bản Save %s (%s · %s)!" % [cmd_titled_load, cal_load, GameState.get_time_string()])
 
 
 func _on_photo_capture_requested() -> void:
@@ -4042,12 +4094,28 @@ func _scan_nearby_interactables() -> void:
 					best_item = {}
 					_nearby_npc = near_npc
 
-		# V3.0 Wave 2: Indoor Sit & Chill slots (commander_home/sit_tea, commander_office/commander_chair, cultural_hall/seating)
+		# V3.0 Wave 2: Indoor Sit & Chill slots (commander_home, hq_command, guest_house)
 		if _sit_chill != null:
 			var near_seat := _sit_chill.find_nearest_seat(player_pos)
 			if not near_seat.is_empty():
 				var seat_d2: float = float(near_seat.get("dist_sq", INF))
-				if seat_d2 < best_d2:
+				var seat_slot: String = str(near_seat.get("slot_name", ""))
+				var best_item_id: String = str(best_item.get("id", ""))
+				var allow_seat_override: bool = (seat_d2 < best_d2)
+				if best_item_id == "hq_meeting_chair" and seat_slot == "hq_meeting_chair":
+					var meeting_busy: bool = false
+					var tree_m := get_tree()
+					if tree_m != null:
+						var mm_n := tree_m.get_first_node_in_group("hq_meeting_manager")
+						if mm_n != null and is_instance_valid(mm_n) and mm_n.has_method("get_meeting_state"):
+							var ms_v: Variant = mm_n.call("get_meeting_state")
+							if ms_v is Dictionary:
+								var ms_d := ms_v as Dictionary
+								meeting_busy = bool(ms_d.get("active", false)) or bool(ms_d.get("reminding", false))
+					var room_loc_x: float = room.to_local(player_pos).x if (room != null and is_instance_valid(room)) else player_pos.x
+					# Keep table/microphone side (and any active/reminding meeting) on Meeting Console; allow Sit & Chill from behind chair when idle!
+					allow_seat_override = (not meeting_busy) and (room_loc_x < -4.75) and (seat_d2 <= best_d2 + 0.05)
+				if allow_seat_override:
 					best_d2 = seat_d2
 					best_item = {}
 					_nearby_npc = null
@@ -4782,7 +4850,10 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 			IslandLifeEvents.unlock_diary("d03")
 
 	if not toast_msg.is_empty():
-		_hud.show_toast(toast_msg, toast_dur)
+		if action_id == "visit_sar_patient" and _is_family_scene_playing() and _family_director.has_method("set_pending_finish_toast"):
+			_family_director.call("set_pending_finish_toast", toast_msg, "heart")
+		else:
+			_hud.show_toast(toast_msg, toast_dur)
 
 	var portal_target: String = str(res.get("portal_target", ""))
 	if portal_target == "exit_to_island":
@@ -8790,6 +8861,8 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 			_maritime_sar_mgr.call("reset_for_new_game")
 		if _hospital_ambulance != null and is_instance_valid(_hospital_ambulance) and _hospital_ambulance.has_method("reset_for_new_game"):
 			_hospital_ambulance.call("reset_for_new_game")
+		if _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("reset_for_new_game"):
+			_meeting_mgr.call("reset_for_new_game")
 		if _airfield_uav != null and is_instance_valid(_airfield_uav):
 			_airfield_uav.sync_uav01_state_immediate()
 		if _airfield_expansion != null and is_instance_valid(_airfield_expansion):
@@ -9780,6 +9853,23 @@ func get_maritime_sar_manager() -> Node3D:
 
 func get_hospital_ambulance() -> Node3D:
 	return _hospital_ambulance
+
+
+func _setup_hq_meeting_manager() -> void:
+	if _meeting_mgr != null and is_instance_valid(_meeting_mgr):
+		return
+	if ResourceLoader.exists("res://scenes/systems/hq_meeting_manager.gd"):
+		var meet_scr := load("res://scenes/systems/hq_meeting_manager.gd") as Script
+		if meet_scr != null and meet_scr.can_instantiate():
+			var meet_inst: Variant = meet_scr.new()
+			if meet_inst is Node:
+				_meeting_mgr = meet_inst as Node
+				_meeting_mgr.name = "HQMeetingManager"
+				add_child(_meeting_mgr)
+
+
+func get_meeting_manager() -> Node:
+	return _meeting_mgr
 
 
 func _on_sar_announced(msg: String) -> void:

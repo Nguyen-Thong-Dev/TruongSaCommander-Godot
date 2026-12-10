@@ -29,7 +29,7 @@ const BUILDING_SCENES: Dictionary = {
 	"marine_barracks": "res://scenes/interiors/MarineBarracksInterior.tscn",
 	"meteo_station": "res://scenes/interiors/MeteoStationInterior.tscn",
 	"submarine_interior": "res://scenes/interiors/SubmarineInterior.tscn",
-	"guest_house": "res://scenes/interiors/CivilianHousesInterior.tscn",
+	"guest_house": "res://scenes/interiors/GuestHouseInterior.tscn",
 	"civilian_house_1": "res://scenes/interiors/CivilianHousesInterior.tscn",
 	"civilian_house_2": "res://scenes/interiors/CivilianHousesInterior.tscn",
 	"civilian_house_3": "res://scenes/interiors/CivilianHousesInterior.tscn",
@@ -82,6 +82,8 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 	},
 	{
 		"id": "commander_office",
+		"target_building": "hq_command",
+		"spawn_tag": "east_office",
 		"name": "Phòng Làm Việc Thủ Trưởng",
 		"prompt": "[E] Vào Phòng Làm Việc Thủ Trưởng (Cánh Đông)",
 		"door_pos": Vector3(14.0, 2.52, -209.0),
@@ -738,6 +740,10 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 	var door := get_door_by_id(building_id)
 	var resolved_building_id: String = str(door.get("target_building", building_id)) if not door.is_empty() else building_id
 	var spawn_tag: String = str(door.get("spawn_tag", "")) if not door.is_empty() else ""
+	if building_id == "commander_office":
+		resolved_building_id = "hq_command"
+		if spawn_tag.is_empty():
+			spawn_tag = "east_office"
 	if not BUILDING_SCENES.has(resolved_building_id):
 		push_error("[InteriorManager] Unknown building_id: %s" % building_id)
 		return false
@@ -746,13 +752,18 @@ func enter_building(building_id: String, immediate: bool = false) -> bool:
 		return false
 
 	if is_inside_interior:
-		pending_spawn_tag = spawn_tag
+		if not spawn_tag.is_empty():
+			pending_spawn_tag = spawn_tag
 		return await transfer_to_interior(building_id, immediate)
 
 	is_transitioning = true
-	pending_spawn_tag = spawn_tag
+	if not spawn_tag.is_empty():
+		pending_spawn_tag = spawn_tag
 
-	if not door.is_empty():
+	if building_id == "commander_office" and door.is_empty():
+		saved_exterior_pos = Vector3(14.0, 2.65, -206.6)
+		saved_exterior_yaw = PI
+	elif not door.is_empty():
 		saved_exterior_pos = door["return_pos"]
 		saved_exterior_yaw = float(door["return_yaw"])
 	elif LEGACY_DOOR_FALLBACKS.has(resolved_building_id):
@@ -798,6 +809,10 @@ func transfer_to_interior(target_building_id: String, immediate: bool = false) -
 	var target_door := get_door_by_id(target_building_id)
 	var resolved_target_id: String = str(target_door.get("target_building", target_building_id)) if not target_door.is_empty() else target_building_id
 	var target_spawn_tag: String = str(target_door.get("spawn_tag", "")) if not target_door.is_empty() else ""
+	if target_building_id == "commander_office":
+		resolved_target_id = "hq_command"
+		if target_spawn_tag.is_empty():
+			target_spawn_tag = "east_office"
 	if not BUILDING_SCENES.has(resolved_target_id):
 		push_error("[InteriorManager] Unknown target_building_id: %s" % target_building_id)
 		return false

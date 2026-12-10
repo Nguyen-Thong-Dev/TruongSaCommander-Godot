@@ -352,7 +352,7 @@ func _build_ui() -> void:
 	_lbl_telemetry.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_lbl_telemetry.add_theme_font_size_override("font_size", 12)
 	_lbl_telemetry.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
-	_lbl_telemetry.text = "Ngày 1 - 06:45:00 - Nắng đẹp"
+	_lbl_telemetry.text = "T2 04/05/2026 - 06:45:00 - Biển lặng"
 	top_hb.add_child(_lbl_telemetry)
 
 	_btn_close = _make_btn("Đóng CCTV", _style_btn_danger, Color(1.0, 0.94, 0.92), "close", Color(1.0, 0.88, 0.86), 14)
@@ -934,10 +934,10 @@ func _sync_header_and_osd() -> void:
 func _refresh_telemetry_label(force: bool) -> void:
 	if _lbl_telemetry == null:
 		return
-	var day_num := GameState.day_count if GameState != null else 1
-	var tod := GameState.time_of_day if GameState != null else 6.75
-	var total_sec := int(floor(fposmod(tod, 24.0) * 3600.0))
-	var weather_vi := "Biển êm"
+	var day_num: int = GameState.day_count if GameState != null else 1
+	var tod: float = GameState.time_of_day if GameState != null else 6.75
+	var total_sec: int = int(floor(fposmod(tod, 24.0) * 3600.0))
+	var weather_vi: String = "Biển êm"
 	if GameState != null and GameState.has_method("get_weather_label_vi"):
 		weather_vi = str(GameState.call("get_weather_label_vi"))
 	if not force and total_sec == _last_sec_stamp and day_num == _last_day_stamp and weather_vi == _last_weather_stamp:
@@ -945,10 +945,18 @@ func _refresh_telemetry_label(force: bool) -> void:
 	_last_sec_stamp = total_sec
 	_last_day_stamp = day_num
 	_last_weather_stamp = weather_vi
-	var hh := (total_sec / 3600) % 24
-	var mm := (total_sec / 60) % 60
-	var ss := total_sec % 60
-	_lbl_telemetry.text = "Ngày %d - %02d:%02d:%02d - %s" % [day_num, hh, mm, ss, weather_vi]
+	var hh: int = (total_sec / 3600) % 24
+	var mm: int = (total_sec / 60) % 60
+	var ss: int = total_sec % 60
+	var wk_short: String = "T2"
+	var date_full: String = "04/05/2026"
+	if GameState != null and GameState.has_method("get_calendar_date"):
+		var cal_v: Variant = GameState.call("get_calendar_date", day_num)
+		if cal_v is Dictionary:
+			var cal: Dictionary = cal_v as Dictionary
+			wk_short = str(cal.get("weekday_short", wk_short))
+			date_full = str(cal.get("date_full", date_full))
+	_lbl_telemetry.text = "%s %s - %02d:%02d:%02d - %s" % [wk_short, date_full, hh, mm, ss, weather_vi]
 
 
 func _apply_layout() -> void:

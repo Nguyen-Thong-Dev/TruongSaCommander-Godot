@@ -67,6 +67,126 @@ const INDOOR_SEAT_CATALOG: Dictionary = {
 			"status": "Đang ngồi bàn làm việc xem sổ lệnh · Hồi Thể Lực...",
 		},
 	},
+	"hq_command": {
+		"commander_chair": {
+			"seat_name": "Ghế Bàn Làm Việc Đại Tá Quốc Thông",
+			"prompt": "[E] Ngồi Ghế Bàn Làm Việc Đại Tá",
+			"pos": Vector3(18.40, 0.0, 0.04),
+			"rot_y": PI,
+			"seat_height": 0.56,
+			"activity": "read_book",
+			"prop": "clipboard",
+			"status": "Đang ngồi bàn làm việc Phòng Thủ Trưởng xem sổ lệnh · Hồi Thể Lực...",
+			"cam_arm": 2.20,
+			"cam_pitch": -0.14,
+		},
+		"hq_meeting_chair": {
+			"seat_name": "Ghế Chủ Tọa Phòng Họp Tầng 2",
+			"prompt": "[E] Ngồi Ghế Chủ Tọa Phòng Họp Tầng 2",
+			"pos": Vector3(-4.52, 4.80, 1.80),
+			"rot_y": -PI * 0.5,
+			"seat_height": 0.52,
+			"activity": "sit_talk",
+			"prop": "clipboard",
+			"status": "Đang ngồi ghế Chủ tọa Phòng Họp Sở Chỉ Huy Tầng 2 · Hồi Thể Lực...",
+			"cam_arm": 2.35,
+			"cam_pitch": -0.16,
+		},
+	},
+	"guest_house": {
+		"lounge_1": {
+			"seat_name": "Ghế Tiếp Khách Tầng 1 Nhà Khách",
+			"prompt": "[E] Ngồi Ghế Phòng Tiếp Khách Tầng 1",
+			"seat_height": 0.48,
+			"activity": "drink_tea",
+			"prop": "tea_cup",
+			"status": "Đang ngồi thưởng trà tại Phòng Tiếp Khách Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.10,
+			"cam_pitch": -0.14,
+		},
+		"lounge_2": {
+			"seat_name": "Ghế Tiếp Khách Tầng 1 Nhà Khách",
+			"prompt": "[E] Ngồi Ghế Phòng Tiếp Khách Tầng 1",
+			"seat_height": 0.48,
+			"activity": "drink_tea",
+			"prop": "tea_cup",
+			"status": "Đang ngồi thưởng trà tại Phòng Tiếp Khách Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.10,
+			"cam_pitch": -0.14,
+		},
+		"lounge_3": {
+			"seat_name": "Ghế Tiếp Khách Tầng 1 Nhà Khách",
+			"prompt": "[E] Ngồi Ghế Phòng Tiếp Khách Tầng 1",
+			"seat_height": 0.48,
+			"activity": "drink_tea",
+			"prop": "tea_cup",
+			"status": "Đang ngồi thưởng trà tại Phòng Tiếp Khách Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.10,
+			"cam_pitch": -0.14,
+		},
+		"lounge_4": {
+			"seat_name": "Ghế Tiếp Khách Tầng 1 Nhà Khách",
+			"prompt": "[E] Ngồi Ghế Phòng Tiếp Khách Tầng 1",
+			"seat_height": 0.48,
+			"activity": "drink_tea",
+			"prop": "tea_cup",
+			"status": "Đang ngồi thưởng trà tại Phòng Tiếp Khách Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.10,
+			"cam_pitch": -0.14,
+		},
+		"delegation_1": {
+			"seat_name": "Sofa Phòng Tiếp Khách Tầng 1",
+			"prompt": "[E] Ngồi Sofa Phòng Tiếp Khách Tầng 1",
+			"seat_height": 0.48,
+			"activity": "sit_idle_relaxed",
+			"prop": "none",
+			"status": "Đang ngồi sofa Phòng Tiếp Khách Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.15,
+			"cam_pitch": -0.14,
+		},
+		"delegation_2": {
+			"seat_name": "Sofa Phòng Tiếp Khách Tầng 1",
+			"prompt": "[E] Ngồi Sofa Phòng Tiếp Khách Tầng 1",
+			"seat_height": 0.48,
+			"activity": "sit_idle_relaxed",
+			"prop": "none",
+			"status": "Đang ngồi sofa Phòng Tiếp Khách Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.15,
+			"cam_pitch": -0.14,
+		},
+		"delegation_3": {
+			"seat_name": "Sofa Phòng Tiếp Khách Tầng 1",
+			"prompt": "[E] Ngồi Sofa Phòng Tiếp Khách Tầng 1",
+			"seat_height": 0.48,
+			"activity": "sit_idle_relaxed",
+			"prop": "none",
+			"status": "Đang ngồi sofa Phòng Tiếp Khách Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.15,
+			"cam_pitch": -0.14,
+		},
+		"delegation_4": {
+			"seat_name": "Sofa Phòng Tiếp Khách Tầng 1",
+			"prompt": "[E] Ngồi Sofa Phòng Tiếp Khách Tầng 1",
+			"seat_height": 0.48,
+			"activity": "sit_idle_relaxed",
+			"prop": "none",
+			"status": "Đang ngồi sofa Phòng Tiếp Khách Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.15,
+			"cam_pitch": -0.14,
+		},
+		"vip_reading_chair": {
+			"seat_name": "Ghế Đọc Sách Phòng VIP Tầng 2",
+			"prompt": "[E] Ngồi Ghế Đọc Sách Phòng VIP (Ngắm Biển)",
+			"pos": Vector3(4.92, 4.20, 6.22),
+			"rot_y": -2.8916,
+			"seat_height": 0.48,
+			"activity": "read_book_2hand",
+			"prop": "none",
+			"status": "Đang ngồi đọc sách bên cửa sổ Phòng VIP Nhà Khách Thủ Đô · Hồi Thể Lực...",
+			"cam_arm": 2.10,
+			"cam_pitch": -0.14,
+		},
+	},
 }
 
 var _player: Node3D = null
@@ -260,6 +380,8 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 		var dz := player_pos.z - seat_pos.z
 		var d2 := dx * dx + dz * dz
 		if d2 <= max_r2 and d2 < best_free_d2:
+			if _is_seat_occupied_by_npc(seat_pos):
+				continue
 			var slot_h := float(entry.get("seat_height", float(spec["seat_height"])))
 			if slot_h <= 0.05:
 				slot_h = float(spec["seat_height"])
@@ -308,6 +430,8 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 		var dz_f := player_pos.z - seat_pos_fb.z
 		var d2_f := dx_f * dx_f + dz_f * dz_f
 		if d2_f <= max_r2 and d2_f < best_free_d2:
+			if _is_seat_occupied_by_npc(seat_pos_fb):
+				continue
 			var seat_name_fb := str(spec_fb["seat_name"])
 			var cand_fb := {
 				"node": null,
@@ -336,6 +460,26 @@ func _find_nearest_indoor_seat(player_pos: Vector3) -> Dictionary:
 			best_free_d2 = d2_f
 			best_free_seat = cand_fb
 	return best_free_seat
+
+
+func _is_seat_occupied_by_npc(seat_pos: Vector3) -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for n: Node in tree.get_nodes_in_group("island_npcs"):
+		if not (n is Node3D) or not is_instance_valid(n):
+			continue
+		var n3 := n as Node3D
+		if not n3.visible:
+			continue
+		var np: Vector3 = n3.global_position
+		if absf(np.y - seat_pos.y) > 0.65:
+			continue
+		var dx: float = np.x - seat_pos.x
+		var dz: float = np.z - seat_pos.z
+		if (dx * dx + dz * dz) < 0.45 * 0.45:
+			return true
+	return false
 
 
 func sit_on_anchor(seat_data: Dictionary) -> bool:

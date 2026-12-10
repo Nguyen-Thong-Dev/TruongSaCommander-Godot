@@ -1,14 +1,15 @@
 extends Node
 
-## Wave 6 / V10.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v11)
+## Wave 6 / V12.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v12)
 ## Saves and restores complete island world state at `user://truongsa_save.json`:
-## - Clock, Day, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
+## - Clock, Day, Calendar Date, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
 ## - Player exterior position & yaw (safe even if saved indoors or on Oil Rig DAI HUNG-TS!)
 ## - CommanderJeep UAZ-469 & KamAZ-65224 position & yaw
-## - Fleet & Vessels: SSN-189, CQ-01, HQ-561, CSB-8002, HQ-179, EC-225 Pad (0/1/2), PSV Truong Sa-09
+## - Fleet & Vessels: SSN-189, CQ-01, HQ-561, CSB-8002, CSB-8005, HQ-179, EC-225 Pad (0/1/2/3), PSV Truong Sa-09
 ## - OilGasManager offshore oil & gas state (6 wells, FSO cargo, energy fund, ESD/blowout, exports)
 ## - IslandCommandManager garrison orders, civic tasks, approvals, personnel & PatrolMissionManager air-sea patrol missions
-## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, 37-entry Nhật Ký Thủ Trưởng)
+## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, 42-entry Nhật Ký Thủ Trưởng)
+## - HQMeetingManager (conference schedule state, timed directive buffs, mainland delegations)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
 
 signal save_completed(ok: bool, reason: String)
@@ -17,7 +18,7 @@ signal load_completed(ok: bool)
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_TMP_PATH: String = "user://truongsa_save.json.tmp"
 const SAVE_BAK_PATH: String = "user://truongsa_save.json.bak"
-const SAVE_SCHEMA_VERSION: int = 11
+const SAVE_SCHEMA_VERSION: int = 12
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -226,20 +227,49 @@ func get_save_summary() -> String:
 	var d := _read_valid_save_dict()
 	if d.is_empty():
 		return ""
-	var day := int(d.get("day_count", 1))
-	var tod := float(d.get("time_of_day", 6.75))
-	var hh := int(floorf(tod)) % 24
-	var mm := int(floorf((tod - floorf(tod)) * 60.0)) % 60
-	var p := int(roundf(float(d.get("prestige", 85.0))))
-	var m := int(roundf(float(d.get("morale", 80.0))))
-	var diary_cnt := 1
+	var day: int = maxi(1, int(d.get("day_count", 1)))
+	var tod: float = float(d.get("time_of_day", 6.75))
+	var hh: int = int(floorf(tod)) % 24
+	var mm: int = int(floorf((tod - floorf(tod)) * 60.0)) % 60
+	var p: int = int(roundf(float(d.get("prestige", 85.0))))
+	var m: int = int(roundf(float(d.get("morale", 80.0))))
+	var cal: Dictionary = {}
+	if GameState != null and GameState.has_method("get_calendar_date"):
+		var cal_v: Variant = GameState.call("get_calendar_date", day)
+		if cal_v is Dictionary:
+			cal = cal_v as Dictionary
+	elif d.get("calendar_date") is Dictionary:
+		cal = d["calendar_date"] as Dictionary
+	var w_short: String = str(cal.get("weekday_short", "T2"))
+	var date_full: String = str(cal.get("date_full", "04/05/2026"))
+	var cmd_name: String = str(d.get("commander_name", GameState.COMMANDER_NAME if GameState != null else "Quốc Thông")).strip_edges()
+	if cmd_name.is_empty():
+		cmd_name = GameState.COMMANDER_NAME if GameState != null else "Quốc Thông"
+	var rank_lbl: String = GameState.COMMANDER_RANK_LABEL if GameState != null else "Đại tá"
+	var diary_cnt: int = 1
 	var life_v: Variant = d.get("life_events")
 	if life_v is Dictionary:
 		var dids: Variant = (life_v as Dictionary).get("unlocked_diary_ids")
 		if dids is Array:
 			diary_cnt = (dids as Array).size()
-	var diary_total := IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 37
-	return "Ngày %d · %02d:%02d · Uy tín %d · Quân dân %d · %d/%d Nhật ký" % [day, hh, mm, p, m, diary_cnt, diary_total]
+	var diary_total: int = IslandLifeEvents.get_total_diary_count() if (IslandLifeEvents != null and IslandLifeEvents.has_method("get_total_diary_count")) else 42
+	return "%s %s (Ngày %d) · %02d:%02d · %s %s · Uy tín %d · Quân dân %d · %d/%d Nhật ký" % [
+		w_short,
+		date_full,
+		day,
+		hh,
+		mm,
+		rank_lbl,
+		cmd_name,
+		p,
+		m,
+		diary_cnt,
+		diary_total,
+	]
+
+
+func get_save_summary_text() -> String:
+	return get_save_summary()
 
 
 func _notification(what: int) -> void:
@@ -543,6 +573,20 @@ func save_game(reason: String = "manual") -> bool:
 				sar_completed_count = maxi(0, int(sar_st.get("completed_count", 0)))
 				sar_mission_seq = maxi(0, int(sar_st.get("mission_seq", 0)))
 
+	var meetings_dict: Dictionary = {}
+	if sar_tree != null:
+		var meet_node := sar_tree.get_first_node_in_group("hq_meeting_manager")
+		if meet_node != null and is_instance_valid(meet_node) and meet_node.has_method("export_save_dict"):
+			var meet_v: Variant = meet_node.call("export_save_dict")
+			if meet_v is Dictionary:
+				meetings_dict = meet_v as Dictionary
+
+	var cal_date_dict: Dictionary = {}
+	if GameState != null and GameState.has_method("get_calendar_date"):
+		var cal_save_v: Variant = GameState.call("get_calendar_date")
+		if cal_save_v is Dictionary:
+			cal_date_dict = cal_save_v as Dictionary
+
 	var data := {
 		"version": SAVE_SCHEMA_VERSION,
 		"saved_at_unix": Time.get_unix_time_from_system(),
@@ -550,6 +594,7 @@ func save_game(reason: String = "manual") -> bool:
 		"commander_name": GameState.get_commander_display_name(),
 		"time_of_day": GameState.time_of_day,
 		"day_count": GameState.day_count,
+		"calendar_date": cal_date_dict,
 		"weather": GameState.weather,
 		"wave_scale_level": GameState.wave_scale_level,
 		"wind_from_deg": GameState._target_wind_from_deg,
@@ -601,6 +646,7 @@ func save_game(reason: String = "manual") -> bool:
 		"sar_completed_count": sar_completed_count,
 		"sar_mission_seq": sar_mission_seq,
 		"life_events": IslandLifeEvents.export_save_dict() if IslandLifeEvents != null else {},
+		"meetings": meetings_dict,
 	}
 
 	var f := FileAccess.open(SAVE_TMP_PATH, FileAccess.WRITE)
@@ -869,6 +915,8 @@ func load_game() -> bool:
 		if OceanPhysics != null and OceanPhysics.has_method("snap_wind_to_target"):
 			OceanPhysics.snap_wind_to_target()
 	GameState.set_time_speed_multiplier(float(d.get("time_speed", 1.0)))
+	if GameState.has_signal("calendar_date_changed") and GameState.has_method("get_calendar_date"):
+		GameState.calendar_date_changed.emit(GameState.get_calendar_date())
 	GameState.commander_stats_changed.emit()
 
 	# 2. PlayerCommander position & yaw (V5.0 safe land/deck validation + [MEDIUM-8] direct water-surface swim restore!)
@@ -1297,6 +1345,18 @@ func load_game() -> bool:
 					pm_load_node.call("deserialize_state", fallback_pm_data)
 				elif pm_load_node.has_method("reset_for_new_game"):
 					pm_load_node.call("reset_for_new_game")
+
+	# 8. HQMeetingManager (V12.0.0 Schema v12 — 100% backwards-compatible with v1..v11 saves!)
+	var meet_load_tree := get_tree()
+	if meet_load_tree != null:
+		var meet_load_node := meet_load_tree.get_first_node_in_group("hq_meeting_manager")
+		if meet_load_node != null and is_instance_valid(meet_load_node):
+			var meet_v: Variant = d.get("meetings")
+			if meet_v is Dictionary and not (meet_v as Dictionary).is_empty():
+				if meet_load_node.has_method("import_save_dict"):
+					meet_load_node.call("import_save_dict", meet_v as Dictionary)
+			elif meet_load_node.has_method("reset_for_new_game"):
+				meet_load_node.call("reset_for_new_game")
 
 	_gameplay_started = true
 	load_completed.emit(true)

@@ -1539,7 +1539,7 @@ func _build_east_medevac_and_relief_wing() -> void:
 		-PI * 0.5,
 		Vector2(3.60, 0.62),
 		"TIẾP NHẬN CỨU TRỢ & MEDEVAC",
-		"ƯU TIÊN CẤP CỨU Y TẾ · LIÊN KẾT TRẠM Y TẾ ĐẢO",
+		"ƯU TIÊN CẤP CỨU Y TẾ · LIÊN KẾT BỆNH VIỆN QUÂN DÂN Y",
 		Color(0.95, 0.97, 0.99, 1.0),
 		Color(0.84, 0.12, 0.14, 1.0),
 		Color(0.76, 0.08, 0.10, 1.0),

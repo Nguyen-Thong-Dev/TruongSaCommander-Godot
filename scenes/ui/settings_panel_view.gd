@@ -124,6 +124,7 @@ var _style_btn_danger: StyleBoxFlat = null
 var _style_btn_pressed: StyleBoxFlat = null
 var _live_wave_poll_accum: float = 0.0
 var _last_disp_wave_tenths: int = -1
+var _last_clock_stamp: int = -1
 
 
 func _ready() -> void:
@@ -138,6 +139,8 @@ func _ready() -> void:
 			GameState.settings_changed.connect(refresh_from_state)
 		if not GameState.weather_changed.is_connected(_on_weather_changed):
 			GameState.weather_changed.connect(_on_weather_changed)
+		if GameState.has_signal("calendar_date_changed") and not GameState.is_connected("calendar_date_changed", _on_calendar_date_changed):
+			GameState.connect("calendar_date_changed", _on_calendar_date_changed)
 
 
 func _exit_tree() -> void:
@@ -146,6 +149,8 @@ func _exit_tree() -> void:
 			GameState.settings_changed.disconnect(refresh_from_state)
 		if GameState.weather_changed.is_connected(_on_weather_changed):
 			GameState.weather_changed.disconnect(_on_weather_changed)
+		if GameState.has_signal("calendar_date_changed") and GameState.is_connected("calendar_date_changed", _on_calendar_date_changed):
+			GameState.disconnect("calendar_date_changed", _on_calendar_date_changed)
 	_style_btn_auto_inactive = null
 	_style_btn_auto_active = null
 	_gfx_btns.clear()
@@ -169,10 +174,19 @@ func _process(delta: float) -> void:
 	var cur_wave_m := GameState.get_display_wave_height_m()
 	if roundi(cur_wave_m * 10.0) != _last_disp_wave_tenths:
 		_refresh_wave_description_labels(cur_wave_m)
+	if _mode == "ingame" and _lbl_speed_val != null:
+		var total_mins: int = int(floor(fposmod(GameState.time_of_day, 24.0) * 60.0)) % 1440
+		var clk_stamp: int = GameState.day_count * 1440 + total_mins
+		if clk_stamp != _last_clock_stamp:
+			_refresh_speed_label()
 
 
 func _on_weather_changed(_w: String) -> void:
 	refresh_from_state()
+
+
+func _on_calendar_date_changed(_cal: Dictionary) -> void:
+	_refresh_speed_label()
 
 
 func setup(mode: String = "ingame") -> void:
@@ -746,6 +760,8 @@ func _build_ui() -> void:
 
 	_ingame_time_box.add_child(HSeparator.new())
 	_lbl_speed_val = Label.new()
+	_lbl_speed_val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_lbl_speed_val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_speed_val.add_theme_font_size_override("font_size", 14)
 	_lbl_speed_val.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
 	_ingame_time_box.add_child(_lbl_speed_val)
@@ -955,9 +971,7 @@ func refresh_from_state() -> void:
 	if _lbl_pacing_desc != null:
 		_lbl_pacing_desc.text = pacing_desc_vi
 
-	if _lbl_speed_val != null:
-		var p_txt := "ĐANG TẠM DỪNG" if GameState.time_paused else ("%.0fx" % GameState.time_speed_minutes_per_sec)
-		_lbl_speed_val.text = "Tốc độ thời gian: %s  |  Giờ đảo: %s" % [p_txt, GameState.get_time_string()]
+	_refresh_speed_label()
 	for sb in _speed_btns:
 		var b := sb["btn"] as Button
 		var sv := float(sb["val"])
@@ -991,3 +1005,14 @@ func _refresh_wave_description_labels(disp_wave_m: float) -> void:
 			GameState.get_wave_level_scale(),
 			disp_wave_m,
 		]
+
+
+func _refresh_speed_label() -> void:
+	if _lbl_speed_val == null or GameState == null:
+		return
+	var total_mins: int = int(floor(fposmod(GameState.time_of_day, 24.0) * 60.0)) % 1440
+	_last_clock_stamp = GameState.day_count * 1440 + total_mins
+	var p_txt: String = "ĐANG TẠM DỪNG" if GameState.time_paused else ("%.0fx" % GameState.time_speed_minutes_per_sec)
+	var time_str: String = GameState.get_time_string()
+	var cal_str: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
+	_lbl_speed_val.text = "Tốc độ: %s (Ngày 72p / Đêm 12p ở 1x) | %s · %s" % [p_txt, time_str, cal_str]

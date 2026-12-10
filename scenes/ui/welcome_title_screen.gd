@@ -60,6 +60,8 @@ func _ready() -> void:
 			GameState.settings_changed.connect(_apply_safe_area)
 		if not GameState.weather_changed.is_connected(_on_weather_changed):
 			GameState.weather_changed.connect(_on_weather_changed)
+		if GameState.has_signal("calendar_date_changed") and not GameState.is_connected("calendar_date_changed", _on_calendar_date_changed):
+			GameState.connect("calendar_date_changed", _on_calendar_date_changed)
 	_apply_safe_area()
 
 
@@ -72,9 +74,15 @@ func _exit_tree() -> void:
 			GameState.settings_changed.disconnect(_apply_safe_area)
 		if GameState.weather_changed.is_connected(_on_weather_changed):
 			GameState.weather_changed.disconnect(_on_weather_changed)
+		if GameState.has_signal("calendar_date_changed") and GameState.is_connected("calendar_date_changed", _on_calendar_date_changed):
+			GameState.disconnect("calendar_date_changed", _on_calendar_date_changed)
 
 
 func _on_weather_changed(_w: String) -> void:
+	_refresh_vista_subtitle()
+
+
+func _on_calendar_date_changed(_date_dict: Dictionary) -> void:
 	_refresh_vista_subtitle()
 
 
@@ -89,8 +97,10 @@ func _refresh_vista_subtitle() -> void:
 		phase_vi = "Ban Ngày"
 	elif tod >= 16.5 and tod < 18.75:
 		phase_vi = "Hoàng Hôn"
-	_lbl_vista_info.text = "%s %s · %s · Quân Cảng Trường Sa · Kilo 636 & CSB 8002" % [
+	var cal_short: String = GameState.get_short_calendar_string() if GameState.has_method("get_short_calendar_string") else ("Ngày %d" % GameState.day_count)
+	_lbl_vista_info.text = "%s · %s (%s) · %s · Quân Cảng Trường Sa" % [
 		GameState.get_time_string(),
+		cal_short,
 		phase_vi,
 		GameState.get_weather_label_vi(),
 	]
@@ -167,9 +177,9 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", Color(0.98, 0.99, 1.0))
 	vbox.add_child(title)
 
-	# Subtitle + Release Version Badge (v11.0.0)
+	# Subtitle + Release Version Badge (v12.0.0)
 	var sub := Label.new()
-	sub.text = "v11.0.0 - Hải Trình Cứu Hộ · Damen OPV 1800, Cáp Tời SAR & Xe Cấp Cứu 115"
+	sub.text = "v12.0.0 - Kỷ Cương Quân Lực, Sở Chỉ Huy 2 Tầng & Lịch Tác Chiến"
 	sub.add_theme_font_size_override("font_size", 12)
 	sub.add_theme_color_override("font_color", Color(0.74, 0.90, 1.0))
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -177,7 +187,7 @@ func _build_ui() -> void:
 
 	vbox.add_child(HSeparator.new())
 
-	var loc := UIIcons.make_icon_label("sun", "06:45 Bình Minh · Biển lặng · Quân Cảng Trường Sa · Kilo 636 & CSB 8002", 13, Color(1.0, 0.90, 0.65), Color(1.0, 0.86, 0.40), 16)
+	var loc := UIIcons.make_icon_label("sun", "06:45 · T2 · 04/05 (Bình Minh) · Biển lặng · Quân Cảng Trường Sa", 13, Color(1.0, 0.90, 0.65), Color(1.0, 0.86, 0.40), 16)
 	_ico_vista = loc.get_child(0) as TextureRect
 	_lbl_vista_info = loc.get_child(1) as Label
 	if _lbl_vista_info != null:
@@ -228,10 +238,10 @@ func _build_ui() -> void:
 	_btn_guide.pressed.connect(open_guide_modal)
 	vbox.add_child(_btn_guide)
 
-	# Footer badge (v11.0.0 — strictly 1 single line even at 667x375!)
+	# Footer badge (v12.0.0 — strictly 1 single line even at 667x375!)
 	var footer := Label.new()
 	footer.name = "LblTitleFooter"
-	footer.text = "v11.0.0 · Metal 30/60 FPS · OPV 1800, Cáp Tời SAR & Cấp Cứu 115"
+	footer.text = "v12.0.0 · Metal 30/60 FPS · 144 NPC, SCH 2 Tầng & Lịch Họp"
 	footer.add_theme_font_size_override("font_size", 11)
 	footer.add_theme_color_override("font_color", Color(0.66, 0.78, 0.90, 0.90))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -307,7 +317,7 @@ func _build_modals() -> void:
 	s_hdr.add_theme_constant_override("separation", 10)
 	s_vb.add_child(s_hdr)
 
-	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v11.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
+	var s_title := UIIcons.make_icon_label("settings", "CÀI ĐẶT HỆ THỐNG · TRƯỜNG SA CHỈ HUY TRƯỞNG v12.0.0", 16, Color(1.0, 0.88, 0.42), Color(0.42, 0.92, 1.0), 20)
 	s_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s_hdr.add_child(s_title)
 
@@ -388,12 +398,12 @@ func _build_modals() -> void:
 		[
 			"submarine",
 			"4. Tàu Ngầm Kilo 636 HQ-182, Phương Tiện & Phím Tắt PC",
-			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng (5 Tầng 15 Khoang Đi Bộ Liền Mạch): nhấn [E] tại Cầu Lên Tàu hoặc khi bơi để lên Boong 2 Tầng với HUD Đi Boong thoáng, hoặc nhấn [G] Cầm Lái Ngay; mở 3 cửa kín nước ngoại thất (Sau Đài Chỉ Huy, Mạn Phải Boong Chính, Vách Trước Hầm Ka-27PL) bước thẳng không màn hình tải qua 8 cầu thang bộ xuống trọn 5 tầng 15 khoang (Tầng 02 CIC/Thông Tin/Sonar Zarya-M, Tầng 01 (Hạm Trưởng, Bếp-Phòng Ăn, Quân Y, Khoang Nghỉ), Tầng -01 (Hầm Đạn 130mm, 48 VLS, Trạm Chống Chìm, Ngư Lôi Paket-NK, Kho Lương Thực-Lạnh -18 C), Tầng -02 Phòng Máy CODAG/Máy Phụ/Kho Dầu JP-5) với Bảng Hỏa Lực CIC & Cam VLS Trực Tiếp; mở/đóng cửa hầm Ka-27PL [E], chạm 'Đẩy Ka-27' / 'Bay Ka-27' & phóng Flycam Hạm Đội HQ-179 ([F6]).\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift (hoặc giữ nút Chạy Nhanh đa chạm) · Nhảy: Space · Ống Nhòm Quân Sự 2x/4x: [B] · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái Xuồng / Cầm Lái Ngay HQ-179 & Kilo 636: [G].\n- Xe Vận Tải KamAZ-65224 6x6 (Lữ Đoàn 147 Bay 1): lái trực tiếp trên toàn đảo & cầu cảng, nhận 9 tuyến vận tải Kho Hậu Cần (#30) & Trạm Dầu Khí từ Tablet hoặc bàn điều vận và nhấn [E] tại điểm bốc/dỡ hàng.\n- Tablet Thủ Trưởng Quốc Thông (7 Tab chuẩn hóa v11.0.0): [M] 0 Bản Đồ ECDIS 100% Hệ Mét (ngăn kéo Lớp | Tuyến | Hoạt Động, chọn Cá Nhân / HQ-179 / CSB 8002 / CSB 8005 / Kilo 636 / Biên Đội chấm tới 4 điểm GPS, theo dõi sống UAZ-469, KamAZ-65224 & Xe Cấp Cứu 115) · [Tab] 1 Hải Quân (Biên Đội & Tàu + 4 kịch bản Tập Trận BDA) · 2 Không Quân (Phi Đội & Bay + Điều Phối ATC 2 luồng cho đủ 10 máy bay) · 3 Quản Lý Đảo (Đảo & 9 tuyến Hậu Cần + Dầu Khí + Dân Vận & Bão + Quân Lực 48) · 4 Nhiệm Vụ (Tuần Tra + Phê Duyệt 2 Cấp + Sự Kiện SAR 24/7) · 5 Hồ Sơ (Gia Đình Quốc Thông + Tủ Đồ 4 Bộ Phương Anh + 7 Kỳ Quan Ghim GPS) · 6 Cài Đặt (Gió, 13 cấp Beaufort, tách Cấp Sóng & Nhịp Sự Kiện).\n- Flycam Cá Nhân & Hạm Đội (CSB 8002 / HQ-179): [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
+			"- Kỳ Hạm HQ-179 Đinh Tiên Hoàng (5 Tầng 15 Khoang Đi Bộ Liền Mạch): nhấn [E] tại Cầu Lên Tàu hoặc khi bơi để lên Boong 2 Tầng với HUD Đi Boong thoáng, hoặc nhấn [G] Cầm Lái Ngay; mở 3 cửa kín nước ngoại thất bước thẳng không màn hình tải qua 8 cầu thang bộ xuống trọn 5 tầng 15 khoang với Bảng Hỏa Lực CIC & Cam VLS Trực Tiếp; mở/đóng cửa hầm Ka-27PL [E], chạm 'Đẩy Ka-27' / 'Bay Ka-27' & phóng Flycam Hạm Đội HQ-179 ([F6]).\n- Tàu Ngầm Kilo 636: nhấn [C] hoặc chạm 'Vào Khoang' ngay cả khi đang chạy/lặn sâu -45m/-120m để dạo 5 khoang FPP; chạm 'Lái Ngoài Tàu' hoặc [C] để trở lại góc lái ngoài.\n- Rời tàu ngoài khơi tự do xuống biển bơi (Kilo 636 khóa nắp an toàn khi lặn >= 2.5m, CSB 8002 tự thả Thang Dây), hiển thị Độ Sâu & UKC thời gian thực trên cả 5 tàu.\n- Di chuyển PC: WASD · Chạy nhanh: Shift (hoặc giữ nút Chạy Nhanh đa chạm) · Nhảy: Space · Ống Nhòm Quân Sự 2x/4x: [B] · Tương tác: [E] · Ngồi Ghế Phụ UAZ-469 / Thủy Thủ Lái Xuồng / Cầm Lái Ngay HQ-179 & Kilo 636: [G].\n- Xe Vận Tải KamAZ-65224 6x6 (Lữ Đoàn 147 Bay 1): lái trực tiếp trên toàn đảo & cầu cảng, nhận 9 tuyến vận tải Kho Hậu Cần (#30) & Trạm Dầu Khí từ Tablet hoặc bàn điều vận và nhấn [E] tại điểm bốc/dỡ hàng.\n- Tablet Đại Tá Quốc Thông (7 Tab chuẩn hóa v12.0.0): [M] 0 Bản Đồ ECDIS 100% Hệ Mét (ngăn kéo Lớp | Tuyến | Hoạt Động, ghim GPS Nhà Khách Thủ Đô & toàn đảo, chấm tới 4 điểm GPS cho Biên Đội) · [Tab] 1 Hải Quân (Biên Đội & Tàu + 4 kịch bản Tập Trận BDA) · 2 Không Quân (Phi Đội & Bay + Điều Phối ATC 2 luồng cho đủ 10 máy bay) · 3 Quản Lý Đảo (Đảo & 9 tuyến Hậu Cần + Dầu Khí + Dân Vận & Bão + Quân Lực 88 theo 10 đơn vị) · 4 Nhiệm Vụ (Tuần Tra + Phê Duyệt 2 Cấp + Sự Kiện SAR 24/7 & Lịch Họp Tầng 2 / Đón Đoàn Đất Liền) · 5 Hồ Sơ (Đại Tá Quốc Thông 2 vạch 4 sao + Gia Đình + Tủ Đồ 4 Bộ Phương Anh + 7 Kỳ Quan Ghim GPS) · 6 Cài Đặt (Lịch Ngày/Tháng 72p ngày / 12p đêm, Gió 13 cấp Beaufort & Nhịp Sự Kiện).\n- Flycam Cá Nhân & Hạm Đội (CSB 8002 / HQ-179): [F6] · Đồng hồ FPS Analog: [F3] · Chụp Ảnh: [P] (khóa phím thao tác tránh bấm nhầm khi căn góc máy).",
 		],
 		[
-			"sos",
-			"5. Điểm Mới v11.0.0: Hải Trình Cứu Hộ · Damen OPV 1800, Cáp Tời SAR & Xe Cấp Cứu 115",
-			"- Điểm mới v11.0.0: (1) Tàu Cảnh Sát Biển CSB 8005 (Damen OPV 1800) neo Cầu Cảng 3 Tây với Sân Đáp Mở cho EC-225 (đáp/rời thẳng ra boong ngay cả khi tàu đang chạy!), pháo 76mm & 30mm cùng Xuồng RHIB CSB 8005-01; (2) Hệ thống Cứu Hộ Biển Ngẫu Nhiên SAR 24/7 tại Tablet Tab 4 (Sự Kiện) gồm 8 tình huống ngư dân trên biển mở kèm khói SOS mềm, 5 bước theo dõi trực tiếp, điều phối 4 lực lượng (EC-225, VN-8618, CSB 8002, CSB 8005) & Camera Quan Sát SAR 360°; (3) Cáp Tời Cứu Hộ SAR trực thăng (Auto-Hover Lock, bụi nước downwash, đèn rọi đêm) & tự lái EC-225 trên iPhone có nút độ cao LÊN / XUỐNG cùng hỗ trợ hạ cánh mượt; (4) Xe Cấp Cứu 115 tự hành đón nạn nhân từ Sân bay / Cầu Cảng 3 về Bệnh Viện Quân Dân Y cùng băng ca & 2 quân y; (5) Bệnh nhân SAR nằm điều trị trực tiếp trên Giường 1 Bệnh Viện Quân Dân Y để Thủ Trưởng vào thăm hỏi.\n- Kế thừa trọn vẹn v10.0.0 (5 Nhân Vật 25 Khớp Blender 5.3, Tủ Đồ 4 Bộ Phương Anh, 14 phong cách dân sự ven biển), v9.0.0 (Gió Toàn Cầu 13 cấp Beaufort, Biển Động 6 sóng pha liên tục, ATC 2 luồng 10 máy bay, 100% Hệ Mét), QRA Su-30MK2 8581/8582, Hải Đồ ECDIS & tổ hợp Dầu Khí ĐẠI HÙNG-TS.",
+			"star",
+			"5. Điểm Mới v12.0.0: Kỷ Cương Quân Lực, Sở Chỉ Huy 2 Tầng & Lịch Tác Chiến",
+			"- Điểm mới v12.0.0: (1) Quân Lực 88 quân nhân / 144 NPC sống động (Ban Chỉ Huy 13 cán bộ, kíp 4 tàu HQ-179 / CSB 8002 / CSB 8005 / Kilo 636 & 9 tổ bay lên-xuống phương tiện thật khi xuất kích và hòa nhịp đảo khi neo đậu); (2) Sở Chỉ Huy 2 tầng liền mạch (0 màn hình tải) nối thẳng Phòng Thủ Trưởng Cánh Đông, cầu thang chữ U lên Phòng Họp 14 ghế Tầng 2 & 4 phòng cán bộ P.201-P.204; (3) Đại Tá Quốc Thông đeo quân hàm 2 vạch 4 sao trên 3 bộ quân phục cùng cắt cảnh bắt tay 25 khớp song phương khi Thăm hỏi / Động viên cả quân dân đứng, ngồi, nằm viện; (4) Lịch Ngày/Tháng thực từ Thứ 2, 04/05/2026 + ban ngày chậm 2x (72 phút/ngày, 12 phút/đêm) & 3 loại họp Giao ban / Đảng ủy / Hiệp đồng Tác chiến (3 bước chỉ đạo + 5 buff đảo); (5) Nhà Khách Thủ Đô 3 tầng ngoại thất & 2 tầng nội thất đón tiếp Đoàn Công Tác Đất Liền (Thứ 3 & Thứ 6 hoặc khi HQ-571 / C-295M cập đảo).\n- Kế thừa trọn vẹn v11.0.0 (CSB 8005 Damen OPV 1800, SAR 24/7 5 bước, Cáp tời EC-225, Xe Cấp Cứu 115 & Bệnh Viện Quân Dân Y), v10.0.0 (5 Nhân Vật 25 Khớp Blender 5.3 & Tủ Đồ 4 Bộ Phương Anh) & v9.0.0 (Gió 13 cấp Beaufort, Biển Động 6 sóng pha liên tục, ATC 2 luồng 10 máy bay, 100% Hệ Mét).",
 		],
 	]
 	for sec: Array in guide_sections:
@@ -437,7 +447,7 @@ func _build_modals() -> void:
 	c_vb.add_child(UIIcons.make_icon_label("warning", "BẮT ĐẦU HẢI TRÌNH MỚI?", 16, Color(1.0, 0.88, 0.40), Color(1.0, 0.74, 0.30), 20))
 
 	var c_desc := Label.new()
-	c_desc.text = "Bạn đang có một bản lưu hải trình. Bắt đầu hải trình mới sẽ khởi hành lại lúc 06:45 Ngày 1 (các cài đặt đồ họa, cỡ HUD và Joystick vẫn được giữ nguyên)."
+	c_desc.text = "Bạn đang có một bản lưu hải trình. Bắt đầu hải trình mới sẽ khởi hành lại lúc 06:45 · Thứ 2, 04/05/2026 (Ngày 1) (các cài đặt đồ họa, cỡ HUD và Joystick vẫn được giữ nguyên)."
 	c_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	c_desc.add_theme_font_size_override("font_size", 14)
 	c_desc.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))

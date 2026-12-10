@@ -1,8 +1,10 @@
 extends Node3D
 class_name LivingIslandAI
 
-## V10.0.0 GTA 24h Living Island AI Orchestrator (`LivingIslandAI.tscn`):
-## - Spawns 104 uniquely named Vietnamese NPCs (48 military + 56 civilians across 14 Vietnamese coastal styles + Phuong Anh!)
+## V12.0.0 GTA 24h Living Island AI Orchestrator (`LivingIslandAI.tscn`):
+## - Spawns 144 uniquely named Vietnamese NPCs (88 military + 56 civilians across 14 Vietnamese coastal styles + Phuong Anh!)
+## - Vehicle-Synchronized Crew AI (HQ-179, CSB 8002/8005, Kilo 636, 9 aircraft/helis): scramble -> board -> disembark
+## - HQMeetingManager Level-2 Conference Summoning & Mainland Delegation Guest House Reception
 ## - Drives full 24h Living Island schedule + 3-shift 24/7 Radar + 4-hour rotating Guards + 24h Hospital + MainlandPort life
 ## - Runs real 3v3 Floodlit Volleyball (16:30-19:30) at Relocated West Town Court (-240, 2.52, -203) with parabolic flying ball
 ## - Coordinates Open-Air Military-Civilian Canteen (-218.5, 2.52, -198.0), Cultural Hall (-219, 2.65, -212.6) & Evening Hub (16:30-21:00)
@@ -96,6 +98,31 @@ const HQ_COURTYARD_PATROL_POINTS: Array[Vector3] = [
 	Vector3(-17.80, 2.52, -204.50),
 ]
 
+## V12.0.0 Standard NavMesh Boarding/Disembarking Points per assigned_vehicle_id
+const VEHICLE_BOARDING_POINTS: Dictionary = {
+	"ec225": Vector3(122.0, 2.52, -264.0),
+	"vn8618": Vector3(150.0, 2.52, -264.0),
+	"su30_8581": Vector3(43.0, 2.52, -365.0),
+	"su30_8582": Vector3(77.0, 2.52, -365.0),
+	"c295m": Vector3(84.0, 2.52, -284.0),
+	"c295_aewc": Vector3(134.0, 2.52, -284.0),
+	"casa212": Vector3(18.0, 2.52, -282.0),
+	"hq179": Vector3(383.8, 3.15, 2.8),
+	"ka27pl": Vector3(383.8, 3.15, 2.8),
+	"csb8002": Vector3(223.5, 2.95, 54.0),
+	"csb_sar": Vector3(223.5, 2.95, 54.0),
+	"csb8005": Vector3(212.5, 2.95, 54.0),
+	"ssn189": Vector3(58.0, 2.85, 2.2),
+}
+const VEHICLE_SYNC_IDS: PackedStringArray = [
+	"ec225", "vn8618", "su30_8581", "su30_8582",
+	"c295m", "c295_aewc", "casa212",
+	"hq179", "ka27pl", "csb8002", "csb_sar", "csb8005", "ssn189",
+]
+const VEHICLE_POLL_INTERVAL: float = 0.50 # 2 Hz zero-alloc vehicle deployment sync
+const VEHICLE_BOARD_RADIUS_SQ: float = 3.5 * 3.5
+const VEHICLE_AUTO_BOARD_TIMEOUT_SEC: float = 18.0
+
 const PAIR_LINES_CALM: PackedStringArray = [
 	"Sóng hôm nay êm quá, nhìn ra tận Nhà Giàn DK1 luôn!",
 	"Chiều nay 16h30 ra sân thị trấn làm trận bóng chuyền 3v3 đèn pha nhé!",
@@ -171,9 +198,17 @@ var _last_hide_for_interior: bool = false
 var _family_npcs: Array[IslandNPC] = []
 # OPT-4 Zero-allocation caches & reusable scratch buffers (cleared in _exit_tree)
 var _student_npcs: Array[IslandNPC] = []
+var _crew_npcs: Array[IslandNPC] = []
 var _pair_candidates_buf: Array[IslandNPC] = []
 var _pair_a_buf: Array[IslandNPC] = []
 var _pair_b_buf: Array[IslandNPC] = []
+
+# V12.0.0 Vehicle-Sync & HQMeetingManager Integration State (cleared in _exit_tree -> 0 leaks)
+var _vehicle_refs: Dictionary = {}
+var _vehicle_deploy_elapsed: Dictionary = {}
+var _vehicle_poll_accum: float = 0.0
+var _hq_meeting_mgr: Node = null
+var _hq_meeting_connected: bool = false
 
 
 func _ready() -> void:
@@ -191,15 +226,21 @@ func _exit_tree() -> void:
 		GameState.weather_changed.disconnect(_on_weather_changed)
 	if InteriorManager != null and InteriorManager.interior_exited.is_connected(_on_interior_exited):
 		InteriorManager.interior_exited.disconnect(_on_interior_exited)
+	_disconnect_hq_meeting_manager()
 	_gate_guards.clear()
 	_gate_guard_cd.clear()
 	_vball_players.clear()
 	_family_npcs.clear()
 	_student_npcs.clear()
+	_crew_npcs.clear()
 	_pair_candidates_buf.clear()
 	_pair_a_buf.clear()
 	_pair_b_buf.clear()
 	_assigned_post_counts.clear()
+	_vehicle_refs.clear()
+	_vehicle_deploy_elapsed.clear()
+	_hq_meeting_mgr = null
+	_hq_meeting_connected = false
 	_player_ref = null
 	_c295_transport_ref = null
 	_atc_ref = null
@@ -252,6 +293,7 @@ func _initialize_population() -> void:
 		_brain_director.bind_world_refs(_pending_brain_ctx)
 	_last_hide_for_interior = InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active() and not InteriorManager.is_cctv_outdoor_view_active()
 	_last_time_hours = GameState.time_of_day
+	_ensure_hq_meeting_manager_connected()
 
 	# Wait for the baked NavigationRegion3D map to complete its initial synchronization cleanly
 	var w3d := get_world_3d()
@@ -275,6 +317,305 @@ func get_brain_director() -> NPCBrainDirector:
 	return _brain_director
 
 
+# ==============================================================================
+# V12.0.0 VEHICLE-SYNCHRONIZED CREW AI & HQ MEETING / DELEGATION INTEGRATION
+# ==============================================================================
+func bind_vehicle_refs(refs: Dictionary) -> void:
+	for raw_k: Variant in refs.keys():
+		var k := str(raw_k).strip_edges()
+		if k.is_empty():
+			continue
+		var v: Variant = refs[raw_k]
+		if v != null and v is Node and is_instance_valid(v):
+			_vehicle_refs[k] = v
+
+	# Map su30 squadron node -> su30_8581 & su30_8582 jet nodes gracefully
+	var sq_v: Variant = _vehicle_refs.get("su30", null)
+	if sq_v != null and is_instance_valid(sq_v) and (sq_v as Node).has_method("get_jet_node"):
+		var sq_node := sq_v as Node
+		if not _vehicle_refs.has("su30_8581") or not is_instance_valid(_vehicle_refs["su30_8581"]):
+			var j0: Variant = sq_node.call("get_jet_node", 0)
+			if j0 != null and j0 is Node and is_instance_valid(j0):
+				_vehicle_refs["su30_8581"] = j0
+		if not _vehicle_refs.has("su30_8582") or not is_instance_valid(_vehicle_refs["su30_8582"]):
+			var j1: Variant = sq_node.call("get_jet_node", 1)
+			if j1 != null and j1 is Node and is_instance_valid(j1):
+				_vehicle_refs["su30_8582"] = j1
+
+	# Map embarked helicopters from carrier ships if not explicitly supplied
+	var hq_v: Variant = _vehicle_refs.get("hq179", null)
+	if hq_v != null and is_instance_valid(hq_v) and (hq_v as Node).has_method("get_ka27_heli"):
+		if not _vehicle_refs.has("ka27pl") or not is_instance_valid(_vehicle_refs["ka27pl"]):
+			var ka_v: Variant = (hq_v as Node).call("get_ka27_heli")
+			if ka_v != null and ka_v is Node and is_instance_valid(ka_v):
+				_vehicle_refs["ka27pl"] = ka_v
+
+	var csb_v: Variant = _vehicle_refs.get("csb8002", null)
+	if csb_v != null and is_instance_valid(csb_v) and (csb_v as Node).has_method("get_sar_heli"):
+		if not _vehicle_refs.has("csb_sar") or not is_instance_valid(_vehicle_refs["csb_sar"]):
+			var sh_v: Variant = (csb_v as Node).call("get_sar_heli")
+			if sh_v != null and sh_v is Node and is_instance_valid(sh_v):
+				_vehicle_refs["csb_sar"] = sh_v
+
+
+func _resolve_vehicle_node(vid: String) -> Node3D:
+	if vid.is_empty():
+		return null
+	var existing: Variant = _vehicle_refs.get(vid, null)
+	if existing != null and is_instance_valid(existing) and existing is Node3D:
+		return existing as Node3D
+
+	if vid == "su30_8581" or vid == "su30_8582":
+		var sq_v: Variant = _vehicle_refs.get("su30", null)
+		if sq_v != null and is_instance_valid(sq_v) and (sq_v as Node).has_method("get_jet_node"):
+			var jet_idx := 0 if vid == "su30_8581" else 1
+			var j_v: Variant = (sq_v as Node).call("get_jet_node", jet_idx)
+			if j_v != null and is_instance_valid(j_v) and j_v is Node3D:
+				_vehicle_refs[vid] = j_v
+				return j_v as Node3D
+	elif vid == "ka27pl":
+		var hq_v: Variant = _vehicle_refs.get("hq179", null)
+		if hq_v != null and is_instance_valid(hq_v) and (hq_v as Node).has_method("get_ka27_heli"):
+			var ka_v: Variant = (hq_v as Node).call("get_ka27_heli")
+			if ka_v != null and is_instance_valid(ka_v) and ka_v is Node3D:
+				_vehicle_refs["ka27pl"] = ka_v
+				return ka_v as Node3D
+	elif vid == "csb_sar":
+		var csb_v: Variant = _vehicle_refs.get("csb8002", null)
+		if csb_v != null and is_instance_valid(csb_v) and (csb_v as Node).has_method("get_sar_heli"):
+			var sh_v: Variant = (csb_v as Node).call("get_sar_heli")
+			if sh_v != null and is_instance_valid(sh_v) and sh_v is Node3D:
+				_vehicle_refs["csb_sar"] = sh_v
+				return sh_v as Node3D
+	return null
+
+
+func is_vehicle_deployed_or_scrambling(vid: String) -> bool:
+	var v := _resolve_vehicle_node(vid)
+	if v == null:
+		return false
+	match vid:
+		"hq179":
+			if v.has_method("is_controlling") and bool(v.call("is_controlling")):
+				return true
+			if v.has_method("is_berthed_at_home_pier"):
+				return not bool(v.call("is_berthed_at_home_pier"))
+			return false
+		"csb8002":
+			if v.has_method("is_busy_with_sar") and bool(v.call("is_busy_with_sar")):
+				return true
+			if v.has_method("is_player_controlling") and bool(v.call("is_player_controlling")):
+				return true
+			if bool(v.get("autopilot_mission")):
+				return true
+			if not bool(v.get("_is_moored_at_berth")):
+				return true
+			return absf(float(v.get("_speed_mps"))) > 0.6
+		"csb8005":
+			if v.has_method("is_busy_with_sar") and bool(v.call("is_busy_with_sar")):
+				return true
+			if v.has_method("is_player_controlling") and bool(v.call("is_player_controlling")):
+				return true
+			if v.has_method("is_moored") and not bool(v.call("is_moored")):
+				return true
+			if bool(v.get("autopilot_mission")):
+				return true
+			if v.has_method("get_speed_mps") and absf(float(v.call("get_speed_mps"))) > 0.6:
+				return true
+			return false
+		"ssn189":
+			if v.has_method("is_autopilot_active") and bool(v.call("is_autopilot_active")):
+				return true
+			if v.has_method("is_player_controlling") and bool(v.call("is_player_controlling")):
+				return true
+			if v.has_method("is_moored_at_berth") and not bool(v.call("is_moored_at_berth")):
+				return true
+			return float(v.get("_current_depth")) > 0.8
+		"ec225":
+			if v.has_method("is_busy_with_sar") and bool(v.call("is_busy_with_sar")):
+				return true
+			if v.has_method("is_player_controlling") and bool(v.call("is_player_controlling")):
+				return true
+			if int(v.get("_flight_mode")) != 0:
+				return true
+			return int(v.get("_phase")) != 0
+		"vn8618":
+			if v.has_method("get_phase"):
+				return str(v.call("get_phase")) != "parked_island"
+			return v.has_method("is_airborne") and bool(v.call("is_airborne"))
+		"su30_8581", "su30_8582":
+			if v.has_method("is_airborne") and bool(v.call("is_airborne")):
+				return true
+			var su_ph := int(v.get("_phase"))
+			# Phase.PARKED_QRA = 0, Phase.REFUEL_REARM = 10
+			return su_ph != 0 and su_ph != 10
+		"c295m":
+			if v.has_method("is_airborne") and bool(v.call("is_airborne")):
+				return true
+			var m_ph := int(v.get("_phase"))
+			# Phase.PARKED_STAND1 = 0, Phase.CARGO_DELIVERED = 9
+			return m_ph != 0 and m_ph != 9
+		"c295_aewc":
+			if v.has_method("is_airborne") and bool(v.call("is_airborne")):
+				return true
+			# Phase.PARKED_STAND2 = 0
+			return int(v.get("_phase")) != 0
+		"casa212":
+			# Phase.PARKED_APRON = 0
+			return int(v.get("_phase")) != 0
+		"ka27pl":
+			if v.has_method("is_airborne") and bool(v.call("is_airborne")):
+				return true
+			if v.has_method("get_state"):
+				var ks := str(v.call("get_state"))
+				if ks != "hangar_stowed" and ks != "deck_spotted_ready":
+					return true
+			return is_vehicle_deployed_or_scrambling("hq179")
+		"csb_sar":
+			if v.has_method("is_airborne") and bool(v.call("is_airborne")):
+				return true
+			if v.has_method("get_state") and str(v.call("get_state")) != "parked":
+				return true
+			return is_vehicle_deployed_or_scrambling("csb8002")
+		_:
+			return false
+
+
+func _tick_vehicle_crew_sync(step_dt: float) -> void:
+	if _crew_npcs.is_empty():
+		return
+
+	# Track per-vehicle continuous deployment duration (zero-alloc PackedStringArray loop, 18s auto-board fallback)
+	for vi in range(VEHICLE_SYNC_IDS.size()):
+		var vid_k := VEHICLE_SYNC_IDS[vi]
+		if is_vehicle_deployed_or_scrambling(vid_k):
+			_vehicle_deploy_elapsed[vid_k] = float(_vehicle_deploy_elapsed.get(vid_k, 0.0)) + step_dt
+		else:
+			_vehicle_deploy_elapsed[vid_k] = 0.0
+
+	var hr := GameState.time_of_day if GameState != null else 8.0
+	var phase := _get_time_phase(hr)
+	var radar_shift := int(floor(hr / 8.0)) % 3
+	var guard_shift := int(floor(hr / 4.0)) % 2
+	var any_staged_scrambled: bool = false
+
+	for i in range(_crew_npcs.size()):
+		var npc := _crew_npcs[i]
+		if npc == null or not is_instance_valid(npc):
+			continue
+		var vid := npc.assigned_vehicle_id
+		if vid.is_empty():
+			continue
+		var deployed := is_vehicle_deployed_or_scrambling(vid)
+		var board_pt: Vector3 = VEHICLE_BOARDING_POINTS.get(vid, Vector3(122.0, 2.52, -264.0)) as Vector3
+		var v_node := _resolve_vehicle_node(vid)
+
+		if deployed:
+			if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY:
+				npc._boarded_vehicle_ref = v_node
+				continue
+			if npc.crew_duty_state != IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
+				var was_staged_indoors: bool = npc._staged_indoors
+				if was_staged_indoors:
+					any_staged_scrambled = true
+				npc.crew_duty_state = IslandNPC.CREW_SCRAMBLE_TO_VEHICLE
+				npc.clear_brain_reflex()
+				var scr_goal := _outdoor(board_pt, 0.0, "run", "salute", "none", 0.4, "run")
+				scr_goal["speed"] = 4.8
+				npc.set_schedule_goal(scr_goal, false)
+				npc.compute_duty_lock()
+				var v_lbl := IslandNPC._get_vehicle_display_name(vid)
+				npc.show_speech_bubble("Rõ lệnh! Khẩn trương ra %s nhận nhiệm vụ!" % v_lbl, 4.5)
+			else:
+				var dx_b := npc.global_position.x - board_pt.x
+				var dz_b := npc.global_position.z - board_pt.z
+				var d2_b := dx_b * dx_b + dz_b * dz_b
+				var dep_elapsed := float(_vehicle_deploy_elapsed.get(vid, 0.0))
+				if ((not npc._staged_indoors) and d2_b <= VEHICLE_BOARD_RADIUS_SQ) or dep_elapsed > VEHICLE_AUTO_BOARD_TIMEOUT_SEC:
+					npc.enter_boarded_on_duty(v_node)
+		else:
+			if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY:
+				var spread_x := (float(i % 3) - 1.0) * 1.15
+				var spread_z := (float((i / 3) % 2) - 0.5) * 1.10
+				var spawn_pt := board_pt + Vector3(spread_x, 0.0, spread_z)
+				npc.exit_boarded_disembark(spawn_pt, 0.0)
+				var normal_goal := _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
+				npc.set_schedule_goal(normal_goal, false)
+				npc.compute_duty_lock()
+			elif npc.crew_duty_state == IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
+				npc.crew_duty_state = IslandNPC.CREW_ASHORE_FREE
+				var abort_goal := _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
+				npc.set_schedule_goal(abort_goal, false)
+				npc.compute_duty_lock()
+			elif npc.crew_duty_state == IslandNPC.CREW_DISEMBARKING:
+				var dx_d := npc.global_position.x - board_pt.x
+				var dz_d := npc.global_position.z - board_pt.z
+				if npc._staged_indoors or npc._indoor_state == 2 or (dx_d * dx_d + dz_d * dz_d > 5.0 * 5.0):
+					npc.crew_duty_state = IslandNPC.CREW_ASHORE_FREE
+
+	if any_staged_scrambled and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_room != null:
+		var scr_slots: Array = []
+		if InteriorManager.current_room.has_method("get_activity_slots"):
+			scr_slots = InteriorManager.current_room.call("get_activity_slots")
+		InteriorManager.sync_npcs_for_building(InteriorManager.current_building_id, scr_slots)
+
+
+func _ensure_hq_meeting_manager_connected() -> Node:
+	if _hq_meeting_mgr != null and is_instance_valid(_hq_meeting_mgr):
+		return _hq_meeting_mgr
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var found := tree.get_first_node_in_group("hq_meeting_manager")
+	if found != null and is_instance_valid(found):
+		_hq_meeting_mgr = found
+		if not _hq_meeting_connected:
+			if _hq_meeting_mgr.has_signal("meeting_state_changed") and not _hq_meeting_mgr.is_connected("meeting_state_changed", _on_hq_meeting_or_delegation_changed):
+				_hq_meeting_mgr.connect("meeting_state_changed", _on_hq_meeting_or_delegation_changed)
+			if _hq_meeting_mgr.has_signal("delegation_state_changed") and not _hq_meeting_mgr.is_connected("delegation_state_changed", _on_hq_meeting_or_delegation_changed):
+				_hq_meeting_mgr.connect("delegation_state_changed", _on_hq_meeting_or_delegation_changed)
+			_hq_meeting_connected = true
+	return _hq_meeting_mgr
+
+
+func _disconnect_hq_meeting_manager() -> void:
+	if _hq_meeting_mgr != null and is_instance_valid(_hq_meeting_mgr):
+		if _hq_meeting_mgr.has_signal("meeting_state_changed") and _hq_meeting_mgr.is_connected("meeting_state_changed", _on_hq_meeting_or_delegation_changed):
+			_hq_meeting_mgr.disconnect("meeting_state_changed", _on_hq_meeting_or_delegation_changed)
+		if _hq_meeting_mgr.has_signal("delegation_state_changed") and _hq_meeting_mgr.is_connected("delegation_state_changed", _on_hq_meeting_or_delegation_changed):
+			_hq_meeting_mgr.disconnect("delegation_state_changed", _on_hq_meeting_or_delegation_changed)
+	_hq_meeting_connected = false
+
+
+func _on_hq_meeting_or_delegation_changed(_state: Dictionary) -> void:
+	_last_sched_int_key = -1
+	_last_phase_key = ""
+	if not npcs.is_empty():
+		var hr := GameState.time_of_day if GameState != null else 8.0
+		apply_schedule_for_hour(hr, false)
+
+
+func _is_hq_meeting_active_or_reminding() -> bool:
+	var mgr := _ensure_hq_meeting_manager_connected()
+	if mgr == null or not mgr.has_method("get_meeting_state"):
+		return false
+	var st_v: Variant = mgr.call("get_meeting_state")
+	if st_v is Dictionary:
+		var st := st_v as Dictionary
+		return bool(st.get("active", false)) or bool(st.get("reminding", false))
+	return false
+
+
+func _is_delegation_active() -> bool:
+	var mgr := _ensure_hq_meeting_manager_connected()
+	if mgr == null or not mgr.has_method("get_delegation_state"):
+		return false
+	var st_v: Variant = mgr.call("get_delegation_state")
+	if st_v is Dictionary:
+		return bool((st_v as Dictionary).get("active", false))
+	return false
+
+
 func reset_for_session() -> void:
 	_combat_alert_active = false
 	_garrison_order = ""
@@ -290,6 +631,8 @@ func reset_for_session() -> void:
 	_vball_t = 0.0
 	_vball_jump_triggered = false
 	_vball_shout_cd = 5.0
+	_vehicle_deploy_elapsed.clear()
+	_vehicle_poll_accum = 0.0
 
 	var hr := GameState.time_of_day if GameState != null else 6.75
 	_last_time_hours = hr
@@ -489,6 +832,13 @@ func _process(delta: float) -> void:
 				_student_npcs[i].sync_student_outfit_and_backpack(hr)
 		_last_time_hours = hr
 
+	# V12.0.0: 2 Hz Zero-Alloc Vehicle-Synchronized Crew Boarding / Scramble / Disembark Poll
+	_vehicle_poll_accum += delta
+	if _vehicle_poll_accum >= VEHICLE_POLL_INTERVAL:
+		var v_step := _vehicle_poll_accum
+		_vehicle_poll_accum = 0.0
+		_tick_vehicle_crew_sync(v_step)
+
 	# Animate parabolic flying volleyball during 16:30-19:30 floodlit match when outdoors
 	_update_volleyball(delta)
 
@@ -655,6 +1005,9 @@ func _compute_schedule_int_key(hr: float) -> int:
 	var garden_aft_bit := 1 if (hr >= 15.5 and hr < 16.5) else 0
 	var taichi_bit := 1 if (hr >= 5.5 and hr < 6.75) else 0
 	var midday_heat_bit := 1 if (hr >= 11.5 and hr < 14.0) else 0
+	var meeting_bit := 1 if _is_hq_meeting_active_or_reminding() else 0
+	var deleg_bit := 1 if _is_delegation_active() else 0
+	var sub_dep_bit := 1 if is_vehicle_deployed_or_scrambling("ssn189") else 0
 	return (
 		phase_idx
 		| (radar_shift << 4)
@@ -668,6 +1021,9 @@ func _compute_schedule_int_key(hr: float) -> int:
 		| (garden_aft_bit << 19)
 		| (taichi_bit << 20)
 		| (midday_heat_bit << 21)
+		| (meeting_bit << 22)
+		| (deleg_bit << 23)
+		| (sub_dep_bit << 24)
 	)
 
 
@@ -754,9 +1110,17 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 	var is_sunny_day := (hr >= 6.5 and hr < 17.5) and (GameState == null or (GameState.weather == "calm" and GameState.rain_factor < 0.25))
 	for i in range(npcs.size()):
 		var npc := npcs[i]
+		if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY or npc.crew_duty_state == IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
+			continue
 		if npc.get_reflex_priority() > 0 and npc.get_reflex_priority() <= 50:
 			npc.clear_brain_reflex()
-		var goal := _resolve_garrison_override(npc, i, hr, radar_shift)
+		var goal: Dictionary = {}
+		# P1-4: Prioritize HQ Level-2 Meeting Summoning BEFORE _resolve_garrison_override()
+		# (yields only to flag_parade; NEVER blocked by combat_alert / training / outreach / cultural_sports!)
+		if _garrison_order != "flag_parade":
+			goal = _resolve_meeting_summon_goal(npc)
+		if goal.is_empty():
+			goal = _resolve_garrison_override(npc, i, hr, radar_shift)
 		if goal.is_empty():
 			goal = _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
 		npc.set_schedule_goal(goal, immediate_snap)
@@ -816,11 +1180,21 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 			elif grp == "military":
 				match id:
 					"cmd_cos":
-						return _indoor("hq_command", "briefing_1", "inspect_sandtable", "patrol_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+						return _indoor("hq_command", "office_cos_1", "read_tactical_map", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 					"cmd_pol":
-						return _indoor("hq_command", "briefing_2", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
+						return _indoor("hq_command", "office_pol_1", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
+					"cmd_dpol":
+						return _indoor("hq_command", "office_pol_2", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
+					"cmd_dlog":
+						return _indoor("hq_command", "office_log_1", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"cmd_pol_chief":
+						return _indoor("hq_command", "office_ops_1", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
 					"cmd_ops":
-						return _indoor("hq_command", "briefing_3", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
+						return _indoor("hq_command", "office_ops_2", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"hq_c4isr":
+						return _indoor("hq_command", "office_c4isr_1", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
+					"hq_duty_off":
+						return _indoor("hq_command", "briefing_1", "inspect_sandtable", "patrol_talk", "clipboard", "clipboard", Vector3(0.0, 2.52, -204.5))
 					"hq_comms":
 						return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", Vector3(0.0, 2.52, -204.5))
 					"hq_aide":
@@ -828,7 +1202,7 @@ func _resolve_garrison_override(npc: IslandNPC, idx: int, hr: float, radar_shift
 					"hq_personnel":
 						return _indoor("hq_command", "hq_personnel_slot", "type_console", "sit_talk", "clipboard", "clipboard", Vector3(-14.0, 2.65, -206.6))
 					_:
-						return _indoor("hq_command", "briefing_west", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
+						return _indoor("hq_command", "office_log_2", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
 			elif id == "av_1":
 				return _indoor("aewc_bunker", "aewc_atc_5", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
 			elif grp == "airfield_guard":
@@ -1171,7 +1545,7 @@ func _resolve_family_location_label(_npc: IslandNPC, is_in: bool, room_id: Strin
 			"library_hall":
 				return "Nhà Văn Hóa Trường Sa"
 			"medical_clinic":
-				return "Trạm Y Tế Quân Dân Y"
+				return "Bệnh Viện Quân Dân Y"
 			_:
 				if room_id.begins_with("civilian_house_"):
 					return "Nhà Dân Thị Trấn (#%s)" % room_id.trim_prefix("civilian_house_")
@@ -1192,7 +1566,7 @@ func _resolve_family_location_label(_npc: IslandNPC, is_in: bool, room_id: Strin
 	if Vector2(wpos.x - 110.0, wpos.z + 125.0).length_squared() < 24.0 * 24.0:
 		return "Khu Nhà Gia Đình"
 	if Vector2(wpos.x + 132.0, wpos.z + 168.0).length_squared() < 20.0 * 20.0:
-		return "Khu Trạm Y Tế"
+		return "Khu Bệnh Viện Quân Dân Y"
 	if Vector2(wpos.x + 142.0, wpos.z + 230.0).length_squared() < 20.0 * 20.0:
 		return "Sân Trường Tiểu - Trung Học"
 	if wpos.z > -150.0 and wpos.x > -190.0 and wpos.x < 100.0:
@@ -1348,6 +1722,25 @@ func restore_family_after_home_activity() -> void:
 		InteriorManager.sync_npcs_for_building(InteriorManager.current_building_id, slots)
 
 
+func _resolve_meeting_summon_goal(npc: IslandNPC) -> Dictionary:
+	if npc == null or npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY or npc.crew_duty_state == IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
+		return {}
+	var m_mgr := _ensure_hq_meeting_manager_connected()
+	if m_mgr == null:
+		return {}
+	var summoned: bool = false
+	if m_mgr.has_method("is_npc_summoned_to_meeting"):
+		summoned = bool(m_mgr.call("is_npc_summoned_to_meeting", npc.npc_id))
+	elif m_mgr.has_method("is_npc_summoned"):
+		summoned = bool(m_mgr.call("is_npc_summoned", npc.npc_id))
+	if not summoned:
+		return {}
+	var m_slot := str(m_mgr.call("get_meeting_seat_slot", npc.npc_id)) if m_mgr.has_method("get_meeting_seat_slot") else ""
+	if m_slot.is_empty():
+		return {}
+	return _indoor("hq_command", m_slot, "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
+
+
 # ==============================================================================
 # 24H SCHEDULE RESOLVER FOR ALL NAMED NPCS (INCLUDES TRUONG SA TOWN MARKET!)
 # ==============================================================================
@@ -1376,6 +1769,17 @@ func _resolve_goal_for_npc(
 	# 0a. COMMANDER FAMILY (Phuong Anh, Quoc Minh, Minh Anh — realistic home <-> island routine!)
 	if grp == "commander_family":
 		return _resolve_commander_family_goal(id, eff_hr, lib_door, sch_door, cli_door)
+
+	# 0a1. V12.0.0 HQ LEVEL-2 CONFERENCE SUMMONING (HQMeetingManager -> meeting_chair_01..14)
+	if _garrison_order != "flag_parade":
+		var meet_goal := _resolve_meeting_summon_goal(npc)
+		if not meet_goal.is_empty():
+			return meet_goal
+
+	# 0a1b. V12.0.0 MAINLAND DELEGATION RECEPTION (vis_1..4 -> Guest House Floor 1 delegation_1..4!)
+	if grp == "visitor" and _is_delegation_active():
+		var d_idx := clampi(int(id.trim_prefix("vis_")) - 1, 0, 3)
+		return _indoor("guest_house", "delegation_%d" % (d_idx + 1), "sit_talk", "drink_tea", "tea_cup", "clipboard", Vector3(-31.8, 2.52, -172.0))
 
 	# 0a2. V8.2.0 REASSIGNED MILITARY POST OVERRIDE (Personnel Office post reassignment during duty/guard hours!)
 	if npc.is_military and not npc.assigned_post_id.is_empty() and npc.assigned_post_id != "default":
@@ -1431,20 +1835,73 @@ func _resolve_goal_for_npc(
 	if grp == "oil_gas":
 		return _resolve_oil_gas_staff_goal(id, phase)
 
-	# 0. KILO 636 HQ-182 HA NOI SUBMARINE CREW — 5 Dedicated Crew Staffing All 5 Compartments 24/7!
+	# 0. KILO 636 HQ-182 HA NOI SUBMARINE CREW — 6 Officers & Crew (3 On Watch Inside Sub + 3 Ashore Rotation When Moored!)
 	if grp == "sub_crew":
 		var sub_door := _get_door_return_pos("submarine_interior")
-		match id:
-			"sub_1":
-				return _indoor("submarine_interior", "torpedo_bay", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
-			"sub_2":
-				return _indoor("submarine_interior", "sub_cic_helm", "type_console", "sit_talk", "none", "none", sub_door)
-			"sub_3":
-				return _indoor("submarine_interior", "sub_cic_sonar", "type_console", "sit_talk", "none", "clipboard", sub_door)
-			"sub_4":
-				return _indoor("submarine_interior", "sub_galley_cook", "cook_stir_2hand", "cook_stir_2hand", "cooking_pan", "cooking_pan", sub_door)
+		var gh_door_sub := Vector3(-31.8, 2.52, -172.0)
+		var s_num := clampi(int(id.trim_prefix("sub_")), 1, 6)
+		# Shift 0: sub_1, sub_2, sub_4 on watch inside submarine_interior; sub_3, sub_5, sub_6 ashore resting/strolling!
+		# Shift 1: sub_3, sub_5, sub_6 on watch inside submarine_interior; sub_1, sub_2, sub_4 ashore resting/strolling!
+		var on_sub_watch := ((guard_shift == 0) and (s_num == 1 or s_num == 2 or s_num == 4)) or ((guard_shift == 1) and (s_num == 3 or s_num == 5 or s_num == 6))
+		if on_sub_watch:
+			match id:
+				"sub_1":
+					return _indoor("submarine_interior", "torpedo_bay", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
+				"sub_2":
+					return _indoor("submarine_interior", "sub_cic_helm", "type_console", "sit_talk", "none", "none", sub_door)
+				"sub_3":
+					return _indoor("submarine_interior", "sub_cic_sonar", "type_console", "sit_talk", "none", "clipboard", sub_door)
+				"sub_4":
+					return _indoor("submarine_interior", "sub_galley_cook", "cook_stir_2hand", "cook_stir_2hand", "cooking_pan", "cooking_pan", sub_door)
+				"sub_6":
+					return _indoor("submarine_interior", "sub_cic_chart", "inspect_sandtable", "patrol_talk", "clipboard", "clipboard", sub_door)
+				_:
+					return _indoor("submarine_interior", "sub_reactor_watch", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
+		# Ashore rest & island life rotation for the 3 off-watch submariners!
+		match phase:
+			"dawn_jog":
+				return _loop_squad_jog(3.9)
+			"flag_ceremony":
+				return _plaza_ceremony(14.5 + float(s_num % 3) * 2.2, -124.0)
+			"noon_lunch":
+				match id:
+					"sub_1":
+						return _indoor("submarine_interior", "sub_galley_mess", "eat_meal", "sit_talk", "none", "tea_cup", sub_door)
+					"sub_2":
+						return _indoor("submarine_interior", "sub_galley_serve", "patrol_talk", "idle", "tea_cup", "clipboard", sub_door)
+					"sub_3":
+						return _indoor("submarine_interior", "sub_galley_prep", "patrol_talk", "idle", "tea_cup", "clipboard", sub_door)
+					"sub_4":
+						return _indoor("submarine_interior", "sub_captain_desk", "read_book_2hand", "sit_talk", "open_book", "tea_cup", sub_door)
+					"sub_5":
+						return _indoor("submarine_interior", "sub_diesel_stbd", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
+					_:
+						return _indoor("hq_command", "briefing_guest_1", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(0.0, 2.52, -204.5))
+			"sports_sunset":
+				if is_evening_hub:
+					return _outdoor(VBALL_SOUTH_EAST_SPOTS[(s_num + 1) % VBALL_SOUTH_EAST_SPOTS.size()], 0.0, "wave", "cheer_clap", "none", 1.2)
+				return _outdoor(Vector3(46.0 + float(s_num % 3) * 4.5, 2.85, -16.0), PI, "patrol_talk", "idle", "clipboard", 2.4)
+			"cultural_night":
+				return _outdoor(Vector3(-224.2 + float(s_num % 3) * 2.2, 2.52, -193.5), 0.3, "canteen_laugh_pat", "talk_pair", "tea_cup", 1.6)
+			"night_watch":
+				# P1-1: Keep off-watch sub_1..5 resting/on-watch inside submarine_interior (15 slots); only sub_6 (CO) rests in guest_house!
+				match id:
+					"sub_1":
+						return _indoor("submarine_interior", "sub_torpedo_port", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
+					"sub_2":
+						return _indoor("submarine_interior", "sub_cic_periscope", "inspect_cargo", "patrol_talk", "clipboard", "clipboard", sub_door)
+					"sub_3":
+						return _indoor("submarine_interior", "sub_torpedo_stbd", "patrol_talk", "idle", "clipboard", "wrench", sub_door)
+					"sub_4":
+						return _indoor("submarine_interior", "sub_galley_prep", "patrol_talk", "idle", "tea_cup", "clipboard", sub_door)
+					"sub_5":
+						return _indoor("submarine_interior", "sub_diesel_stbd", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
+					_:
+						return _indoor("guest_house", "officer_desk_4", "read_book_2hand", "sit_talk", "open_book", "tea_cup", gh_door_sub)
 			_:
-				return _indoor("submarine_interior", "sub_reactor_watch", "inspect_cargo", "patrol_talk", "clipboard", "wrench", sub_door)
+				if s_num == 6:
+					return _indoor("guest_house", "lounge_2", "drink_tea", "sit_talk", "tea_cup", "clipboard", gh_door_sub)
+				return _outdoor(Vector3(-12.0 + float(s_num) * 4.8, 2.52, -132.0), 0.0, "talk_pair", "idle", "none", 3.5)
 
 	# 0b. AIRFIELD MAIN GATE SECURITY GUARDS — 24/7 Armed Guards at (16.8 & 31.2, 2.52, -252.6) facing South!
 	if grp == "airfield_guard":
@@ -1648,35 +2105,107 @@ func _resolve_goal_for_npc(
 			_:
 				return _indoor("marine_barracks", "bunk_%d" % (1 + post_idx), "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 
-	# 3. COMMAND & STAFF (7 Continuous 24/7 HQ Officers/Staff + Logistics Warehouse #30 + Night AEW&C HQ Relay!)
+	# 3. COMMAND & STAFF (12 HQ Command Officers/Staff across 2-Story HQ Command + Logistics Warehouse #30 + Guest House F1/F2!)
 	if grp == "military":
 		var hq_door := Vector3(0.0, 2.52, -204.5)
+		var gh_door_hq := Vector3(-31.8, 2.52, -172.0)
 		match id:
 			"cmd_cos":
 				match phase:
 					"dawn_jog":
 						return _outdoor(Vector3(101.5, 2.52, -124.5), -PI * 0.5, "arms_crossed_brief", "salute_relax", "clipboard", 1.8)
 					"flag_ceremony":
-						# Morning greeting right outside Commander Quoc Thong's Pedestrian Gate (103.0, 2.48, -124.5)!
 						return _outdoor(Vector3(101.5, 2.52, -124.5), -PI * 0.5, "salute_relax", "arms_crossed_brief", "clipboard", 1.6)
+					"noon_lunch":
+						return _indoor("guest_house", "dining_2", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_hq)
 					"cultural_night":
-						return _indoor("commander_office", "chief_of_staff_stand", "arms_crossed_brief", "read_tactical_map", "clipboard", "clipboard", Vector3(14.0, 2.52, -206.6))
+						return _indoor("hq_command", "chief_of_staff_stand", "arms_crossed_brief", "read_tactical_map", "clipboard", "clipboard", hq_door)
+					"night_watch":
+						return _indoor("guest_house", "officer_bed_2", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
 					_:
-						return _indoor("hq_command", "briefing_1", "read_tactical_map", "inspect_sandtable", "clipboard", "clipboard", hq_door)
+						return _indoor("hq_command", "office_cos_1", "read_book_2hand", "sit_talk", "clipboard", "open_book", hq_door)
 			"cmd_pol":
 				match phase:
 					"dawn_jog":
 						return _loop_squad_jog(3.8)
+					"flag_ceremony":
+						return _plaza_ceremony(-8.5, -133.5)
 					"noon_lunch":
-						return _indoor("hq_command", "briefing_2", "eat_meal", "sit_talk", "none", "tea_cup", hq_door)
+						return _indoor("guest_house", "dining_1", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_hq)
+					"cultural_night":
+						return _outdoor(Vector3(-12.0, 2.52, -132.0), 0.0, "talk_pair", "salute_relax", "clipboard", 3.2)
 					"night_watch":
-						return _indoor("marine_barracks", "bunk_6", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
+						return _indoor("guest_house", "officer_bed_1", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
 					_:
-						return _indoor("hq_command", "briefing_2", "sit_talk", "read_book_2hand", "clipboard", "open_book", hq_door)
+						return _indoor("hq_command", "office_pol_1", "sit_talk", "read_book_2hand", "clipboard", "open_book", hq_door)
+			"cmd_dpol":
+				match phase:
+					"dawn_jog":
+						return _loop_squad_jog(3.7)
+					"flag_ceremony":
+						return _plaza_ceremony(-10.8, -133.5)
+					"noon_lunch":
+						return _indoor("guest_house", "dining_3", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_hq)
+					"sports_sunset":
+						return _outdoor(Vector3(-232.0, 2.52, -196.2), 0.0, "wave", "cheer_clap", "none", 1.8)
+					"cultural_night":
+						return _outdoor(Vector3(-218.5, 2.52, -212.5), 0.3, "talk_pair", "wave", "tea_cup", 1.8)
+					"night_watch":
+						return _indoor("guest_house", "officer_bed_3", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
+					_:
+						return _indoor("hq_command", "office_pol_2", "sit_talk", "read_book_2hand", "clipboard", "open_book", hq_door)
+			"cmd_dlog":
+				match phase:
+					"dawn_jog":
+						return _indoor("logistics_warehouse", "crate_check_2", "inspect_cargo", "patrol_talk", "clipboard", "clipboard", log_door)
+					"flag_ceremony":
+						return _plaza_ceremony(10.8, -133.5)
+					"noon_lunch":
+						return _indoor("guest_house", "dining_4", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_hq)
+					"fleet_return":
+						return _outdoor(Vector3(41.5, 2.56, -124.5), PI, "inspect_cargo", "arms_crossed_brief", "clipboard", 2.0)
+					"night_watch":
+						return _indoor("guest_house", "officer_bed_4", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
+					_:
+						return _indoor("hq_command", "office_log_1", "type_console", "sit_talk", "clipboard", "open_book", hq_door)
+			"cmd_pol_chief":
+				match phase:
+					"dawn_jog":
+						return _outdoor(Vector3(-20.0, 2.52, -135.0), 0.0, "patrol_talk", "idle", "clipboard", 2.8)
+					"flag_ceremony":
+						return _plaza_ceremony(-13.2, -133.5)
+					"noon_lunch":
+						return _indoor("guest_house", "dining_5", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_hq)
+					"cultural_night":
+						if allow_normal_lib_eve:
+							return _indoor("library_hall", "showcase_view", "patrol_talk", "idle", "open_book", "book", lib_door)
+						return _outdoor(Vector3(-216.5, 2.52, -212.5), 0.3, "talk_pair", "wave", "tea_cup", 1.8)
+					"night_watch":
+						return _indoor("guest_house", "officer_bed_5", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
+					_:
+						return _indoor("hq_command", "office_ops_1", "sit_talk", "read_book_2hand", "clipboard", "open_book", hq_door)
 			"cmd_ops":
 				if phase == "morning_work" or phase == "fleet_return":
 					return _outdoor(Vector3(34.0, 2.52, -102.0), PI, "binocular_sweep", "radio_shoulder_check", "binoculars", 1.2)
-				return _indoor("hq_command", "briefing_3", "type_console", "sit_talk", "none", "clipboard", hq_door)
+				if phase == "noon_lunch":
+					return _indoor("hq_command", "briefing_3", "eat_meal", "sit_talk", "none", "tea_cup", hq_door)
+				if phase == "night_watch":
+					return _indoor("guest_house", "officer_bed_6", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
+				return _indoor("hq_command", "office_ops_2", "type_console", "sit_talk", "none", "clipboard", hq_door)
+			"hq_c4isr":
+				match phase:
+					"afternoon_drill":
+						return _indoor("aewc_bunker", "aewc_iff_3", "type_console", "sit_talk", "none", "clipboard", _get_door_return_pos("aewc_bunker"))
+					"noon_lunch":
+						return _indoor("hq_command", "briefing_south_r", "eat_meal", "sit_talk", "none", "tea_cup", hq_door)
+					"night_watch":
+						return _indoor("guest_house", "officer_bed_8", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
+					_:
+						return _indoor("hq_command", "office_c4isr_1", "type_console", "sit_talk", "none", "clipboard", hq_door)
+			"hq_duty_off":
+				if phase == "noon_lunch":
+					return _indoor("hq_command", "briefing_south_l", "eat_meal", "sit_talk", "none", "tea_cup", hq_door)
+				return _indoor("hq_command", "briefing_1", "read_tactical_map", "inspect_sandtable", "clipboard", "clipboard", hq_door)
 			"hq_comms":
 				return _indoor("hq_command", "hq_radio_slot", "type_console", "sit_talk", "none", "clipboard", hq_door)
 			"hq_aide":
@@ -1699,23 +2228,288 @@ func _resolve_goal_for_npc(
 						return _indoor("marine_barracks", "bunk_7", "sleep_lie", "sleep_lie", "none", "none", Vector3(196.0, 2.52, -216.6))
 					_:
 						return _indoor("hq_command", "hq_personnel_slot", "type_console", "sit_talk", "clipboard", "clipboard", hq_west_door)
-			_: # cmd_log — Works daytime inside #30 logistics_warehouse (logistics_desk + crate inspections)!
+			_: # cmd_log — Works daytime inside #30 logistics_warehouse & Floor 2 HQ office_log_2!
 				match phase:
 					"dawn_jog":
 						return _indoor("logistics_warehouse", "crate_check_1", "inspect_cargo", "patrol_talk", "clipboard", "clipboard", log_door)
-					"flag_ceremony", "morning_work", "hq561_morning", "afternoon_drill", "fleet_return", "sports_sunset":
+					"flag_ceremony", "morning_work", "hq561_morning":
 						return _indoor("logistics_warehouse", "logistics_desk", "type_console", "sit_talk", "clipboard", "clipboard", log_door)
+					"afternoon_drill", "fleet_return", "sports_sunset":
+						return _indoor("hq_command", "office_log_2", "type_console", "sit_talk", "clipboard", "open_book", hq_door)
 					"noon_lunch":
-						return _indoor("hq_command", "briefing_south_l", "eat_meal", "sit_talk", "none", "tea_cup", hq_door)
+						return _indoor("guest_house", "dining_6", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_hq)
 					"cultural_night":
-						return _indoor("commander_office", "briefing_guest_1", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(14.0, 2.52, -206.6))
+						return _indoor("hq_command", "briefing_guest_1", "sit_talk", "read_book_2hand", "clipboard", "open_book", hq_door)
 					_:
-						return _indoor("marine_barracks", "seat_1", "sit_chair", "read_book_2hand", "clipboard", "open_book", Vector3(196.0, 2.52, -216.6))
+						return _indoor("guest_house", "officer_bed_7", "sleep_lie", "sleep_lie", "none", "none", gh_door_hq)
 
-	# 4. AVIATION, METEO, AIR TERMINAL & MAINLAND PORT / TERMINAL
+	# 3b. HQ-179 DINH TIEN HOANG FRIGATE OFFICERS (6 Officers — Verified Flagship Trestle, HQ-179 Interior & Guest House!)
+	if grp == "hq179":
+		var gh_door_f := Vector3(-31.8, 2.52, -172.0)
+		var h179_pier := Vector3(383.8, 3.15, 2.8)
+		var h179_idx := 0
+		match id:
+			"hq179_cpt": h179_idx = 0
+			"hq179_pol": h179_idx = 1
+			"hq179_nav": h179_idx = 2
+			"hq179_wpn": h179_idx = 3
+			"hq179_eng": h179_idx = 4
+			_: h179_idx = 5
+		var trestle_spot := Vector3(376.8 + float(h179_idx) * 2.8, 3.15, -1.6 if (h179_idx % 2 == 0) else 2.2)
+		match phase:
+			"dawn_jog":
+				if h179_idx < 3:
+					return _loop_squad_jog(3.85)
+				return _outdoor(trestle_spot, PI, "inspect_cargo", "patrol_talk", "clipboard", 1.8)
+			"flag_ceremony":
+				return _plaza_ceremony(12.5 + float(h179_idx % 3) * 2.4, -126.5 + float(h179_idx / 3) * 2.6)
+			"morning_work", "hq561_morning":
+				if h179_idx == 0:
+					return _outdoor(h179_pier, -0.4, "binocular_sweep", "arms_crossed_brief", "binoculars", 1.6)
+				elif h179_idx == 1:
+					return _indoor("hq_command", "briefing_guest_2", "sit_talk", "read_book_2hand", "clipboard", "open_book", Vector3(0.0, 2.52, -204.5))
+				return _outdoor(trestle_spot, -0.5, "inspect_cargo" if h179_idx != 4 else "repair_weld", "patrol_talk", "wrench" if h179_idx == 4 else "clipboard", 1.8)
+			"noon_lunch":
+				match id:
+					"hq179_cpt":
+						return _indoor("guest_house", "dining_7", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_f)
+					"hq179_pol":
+						return _indoor("guest_house", "lounge_4", "drink_tea", "sit_talk", "tea_cup", "clipboard", gh_door_f)
+					"hq179_nav":
+						return _indoor("hq179_interior", "cic_aesa_1", "type_console", "sit_talk", "none", "clipboard", h179_pier)
+					"hq179_wpn":
+						return _indoor("hq179_interior", "cic_aesa_2", "type_console", "sit_talk", "none", "clipboard", h179_pier)
+					"hq179_eng":
+						return _indoor("hq179_interior", "codag_console_eng", "type_console", "sit_talk", "none", "clipboard", h179_pier)
+					_:
+						return _indoor("hq179_interior", "crew_mess_bench", "read_book_2hand", "sit_talk", "open_book", "tea_cup", h179_pier)
+			"afternoon_drill", "fleet_return":
+				return _outdoor(trestle_spot, -0.4, "read_tactical_map" if h179_idx < 2 else "inspect_cargo", "radio_shoulder_check", "clipboard", 1.8)
+			"sports_sunset":
+				if h179_idx == 4 or h179_idx == 5:
+					return _outdoor(VBALL_SOUTH_EAST_SPOTS[(h179_idx) % VBALL_SOUTH_EAST_SPOTS.size()], 0.0, "wave", "cheer_clap", "none", 1.4)
+				return _outdoor(Vector3(-4.0 + float(h179_idx) * 4.0, 2.52, -134.0), 0.0, "talk_pair", "idle", "none", 3.0)
+			"cultural_night":
+				if id == "hq179_cpt":
+					return _indoor("guest_house", "lounge_1", "drink_tea", "sit_talk", "tea_cup", "open_book", gh_door_f)
+				elif id == "hq179_pol":
+					return _indoor("guest_house", "lounge_2", "drink_tea", "sit_talk", "tea_cup", "open_book", gh_door_f)
+				return _outdoor(Vector3(-216.0 - float(h179_idx - 2) * 2.0, 2.52, -193.5), 0.4, "canteen_laugh_pat", "talk_pair", "tea_cup", 1.6)
+			_:
+				# P1-1: hq179_cpt/pol sleep in guest_house officer_bed_9..10; 4 ship officers man night watch aboard hq179_interior (0 marine_barracks!)
+				match id:
+					"hq179_cpt":
+						return _indoor("guest_house", "officer_bed_9", "sleep_lie", "sleep_lie", "none", "none", gh_door_f)
+					"hq179_pol":
+						return _indoor("guest_house", "officer_bed_10", "sleep_lie", "sleep_lie", "none", "none", gh_door_f)
+					"hq179_nav":
+						return _indoor("hq179_interior", "cic_aesa_1", "type_console", "sit_talk", "none", "clipboard", h179_pier)
+					"hq179_wpn":
+						return _indoor("hq179_interior", "cic_aesa_2", "type_console", "sit_talk", "none", "clipboard", h179_pier)
+					"hq179_eng":
+						return _indoor("hq179_interior", "codag_console_eng", "type_console", "sit_talk", "none", "clipboard", h179_pier)
+					_:
+						return _indoor("hq179_interior", "cic_aesa_3", "type_console", "sit_talk", "none", "clipboard", h179_pier)
+
+	# 3c. COAST GUARD CSB 8002 & CSB 8005 OFFICERS (10 Officers — Verified Pier 3 East/West, Guest House, Clinic & Island Life!)
+	if grp == "coast_guard":
+		var gh_door_cg := Vector3(-31.8, 2.52, -172.0)
+		var is_8005 := id.begins_with("csb8005_")
+		var pier_base := Vector3(212.5, 2.95, 54.0) if is_8005 else Vector3(223.5, 2.95, 54.0)
+		var cg_role := 0
+		if id.ends_with("_cpt"):
+			cg_role = 0
+		elif id.ends_with("_pol"):
+			cg_role = 1
+		elif id.ends_with("_xo"):
+			cg_role = 2
+		elif id.ends_with("_rhib"):
+			cg_role = 3
+		else:
+			cg_role = 4 # _med (female QNCN medic)
+		# Spread strictly along Pier 3 Z axis (Z in [48.8..59.2]) so every officer stays solidly on Finger Pier 3 concrete!
+		var spread_p := Vector3(0.0, 0.0, (float(cg_role) - 2.0) * 2.6)
+		match phase:
+			"dawn_jog":
+				if cg_role == 2 or cg_role == 3:
+					return _loop_squad_jog(3.9)
+				return _outdoor(pier_base + spread_p, PI, "inspect_cargo", "patrol_talk", "clipboard", 1.8)
+			"flag_ceremony":
+				var fx := (18.0 if is_8005 else -18.0) + float(cg_role - 2) * 2.0
+				return _plaza_ceremony(fx, -121.0)
+			"morning_work", "hq561_morning":
+				if cg_role == 4 and not is_8005:
+					return _outdoor(Vector3(-127.0, 2.48, -161.2), PI, "patrol_talk", "inspect_cargo", "clipboard", 1.8)
+				if cg_role == 0:
+					return _outdoor(pier_base + Vector3(0.0, 0.0, -2.0), PI, "binocular_sweep", "arms_crossed_brief", "binoculars", 1.6)
+				return _outdoor(pier_base + spread_p, PI, "inspect_cargo" if cg_role != 3 else "pull_mooring_line", "radio_shoulder_check", "clipboard" if cg_role != 3 else "none", 1.8)
+			"noon_lunch":
+				if cg_role == 0:
+					return _indoor("guest_house", "dining_9" if is_8005 else "dining_8", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_cg)
+				elif cg_role == 1:
+					return _canteen_seat(1 if is_8005 else 0)
+				elif cg_role == 2:
+					return _indoor("marine_barracks", "seat_4" if is_8005 else "seat_3", "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
+				return _outdoor(pier_base + spread_p, PI, "patrol_talk", "idle", "clipboard", 1.6)
+			"afternoon_drill", "fleet_return":
+				if cg_role == 4 and is_8005:
+					return _outdoor(Vector3(-121.2, 2.48, -161.2), PI, "patrol_talk", "inspect_cargo", "clipboard", 1.8)
+				return _outdoor(pier_base + spread_p, PI, "radio_shoulder_check", "inspect_cargo", "clipboard", 1.8)
+			"sports_sunset":
+				if cg_role == 3 or cg_role == 4:
+					return _outdoor(VBALL_NORTH_SPOTS[(cg_role + (2 if is_8005 else 0)) % VBALL_NORTH_SPOTS.size()], PI, "wave", "cheer_clap", "none", 1.4)
+				return _outdoor(Vector3(-22.0 + float(cg_role) * 4.2 + (14.0 if is_8005 else 0.0), 2.52, -135.5), 0.0, "talk_pair", "idle", "none", 3.0)
+			"cultural_night":
+				if cg_role == 0:
+					return _indoor("guest_house", "lounge_4" if is_8005 else "lounge_3", "drink_tea", "sit_talk", "tea_cup", "open_book", gh_door_cg)
+				elif cg_role == 1:
+					return _indoor("guest_house", "officer_desk_2" if is_8005 else "officer_desk_1", "read_book_2hand", "sit_talk", "open_book", "clipboard", gh_door_cg)
+				return _outdoor(Vector3(-214.0 - float(cg_role) * 1.9, 2.52, -193.0), 0.35, "canteen_laugh_pat", "talk_pair", "tea_cup", 1.6)
+			_:
+				# P1-1: Capt sleeps officer_bed_11/12, Pol studies officer_desk_1/2, XO & RHIB rotate Pier 3 night watch, Medics assist medical_clinic (0 marine_barracks!)
+				if cg_role == 0:
+					return _indoor("guest_house", "officer_bed_12" if is_8005 else "officer_bed_11", "sleep_lie", "sleep_lie", "none", "none", gh_door_cg)
+				elif cg_role == 1:
+					return _indoor("guest_house", "officer_desk_2" if is_8005 else "officer_desk_1", "read_book_2hand", "sit_talk", "open_book", "clipboard", gh_door_cg)
+				elif cg_role == 2:
+					return _outdoor(pier_base + Vector3(0.0, 0.0, -2.0), PI, "patrol_talk", "radio_shoulder_check", "clipboard", 1.6)
+				elif cg_role == 3:
+					return _outdoor(pier_base + Vector3(0.0, 0.0, 2.0), PI, "inspect_cargo", "radio_shoulder_check", "clipboard", 1.6)
+				else:
+					if is_8005:
+						return _indoor("medical_clinic", "pharmacy", "inspect_cargo", "patrol_talk", "clipboard", "clipboard", cli_door)
+					return _indoor("medical_clinic", "triage_desk", "sit_talk", "read_book_2hand", "clipboard", "open_book", cli_door)
+
+	# 4. AVIATION, 18 AIRCREWS (9 AIRCRAFT), METEO, AIR TERMINAL & MAINLAND PORT / TERMINAL
 	if grp == "aviation":
 		var air_term_door := _get_door_return_pos("air_terminal")
+		var gh_door_av := Vector3(-31.8, 2.52, -172.0)
+		var bar_door_av := Vector3(-146.0, 2.65, -261.8)
+		var aewc_door_av := _get_door_return_pos("aewc_bunker")
+		var h179_pier_av := Vector3(383.8, 3.15, 2.8)
 		var is_terminal_day := (phase != "dawn_jog" and phase != "cultural_night" and phase != "night_watch")
+		if id.begins_with("pil_"):
+			var vid_p := npc.assigned_vehicle_id
+			var stand_pt: Vector3 = VEHICLE_BOARDING_POINTS.get(vid_p, Vector3(84.0, 2.52, -284.0)) as Vector3
+			var is_copilot := id.ends_with("_2")
+			var stand_ofs := Vector3(1.8 if is_copilot else -1.8, 0.0, 1.4 if is_copilot else -0.6)
+			if vid_p == "ka27pl":
+				stand_ofs = Vector3(2.0 if is_copilot else -2.0, 0.0, -1.6)
+			elif vid_p == "csb_sar":
+				stand_ofs = Vector3(0.0, 0.0, 4.5 if is_copilot else -4.5)
+			var p_hash := absi(id.hash())
+			var c295_rush_pil := _is_c295m_terminal_rush() and eff_hr >= 6.0 and eff_hr < 18.5
+			var deleg_pil := _is_delegation_active()
+			match phase:
+				"dawn_jog":
+					if is_copilot:
+						return _loop_squad_jog(4.0)
+					return _outdoor(stand_pt + stand_ofs, 0.0, "inspect_cargo", "radio_shoulder_check", "clipboard", 1.8)
+				"flag_ceremony":
+					if p_hash % 2 == 0:
+						return _plaza_ceremony(-24.0 + float(p_hash % 6) * 2.2, -120.0 - float((p_hash / 6) % 2) * 2.5)
+					return _outdoor(stand_pt + stand_ofs, 0.0, "inspect_cargo", "arms_crossed_brief", "clipboard", 1.8)
+				"morning_work":
+					# P1-1: Cap air_terminal <= 4 slots total (met_2 + term_2 + vis_2 + max 1 pilot when not c295_rush!)
+					if id == "pil_c295m_1" and (not c295_rush_pil or deleg_pil):
+						return _indoor("air_terminal", "terminal_wait_2", "read_book_2hand", "sit_talk", "clipboard", "open_book", air_term_door)
+					if id == "pil_casa_1":
+						return _outdoor(Vector3(74.5, 2.52, -256.5), PI, "read_tactical_map", "patrol_talk", "clipboard", 1.6)
+					return _outdoor(stand_pt + stand_ofs, 0.0, "inspect_cargo", "read_tactical_map", "clipboard", 1.8)
+				"hq561_morning":
+					if id == "pil_casa_1" and (not c295_rush_pil or deleg_pil):
+						return _indoor("air_terminal", "terminal_wait_2", "read_book_2hand", "sit_talk", "clipboard", "open_book", air_term_door)
+					if id == "pil_c295m_1":
+						return _outdoor(Vector3(77.5, 2.52, -256.5), PI, "read_tactical_map", "patrol_talk", "clipboard", 1.6)
+					return _outdoor(stand_pt + stand_ofs, 0.0, "inspect_cargo", "read_tactical_map", "clipboard", 1.8)
+				"noon_lunch":
+					# P1-1: Deterministic 1-to-1 lunch spread across Guest House (dining_10), UAV Barracks (4 unique slots), Canteen (7 seats), HQ Command (2), HQ-179 (2), Apron (2)!
+					match id:
+						"pil_su30_8581_1":
+							return _indoor("guest_house", "dining_10", "eat_meal", "sit_talk", "none", "tea_cup", gh_door_av)
+						"pil_ec225_2":
+							return _indoor("uav_barracks", "uav_tea_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", bar_door_av)
+						"pil_vn8618_2":
+							return _indoor("uav_barracks", "uav_board_inspect", "arms_crossed_brief", "patrol_talk", "clipboard", "clipboard", bar_door_av)
+						"pil_su30_8581_2":
+							return _indoor("uav_barracks", "uav_bunk_1", "sleep_lie", "sleep_lie", "none", "none", bar_door_av)
+						"pil_su30_8582_2":
+							return _indoor("uav_barracks", "uav_bunk_2", "sleep_lie", "sleep_lie", "none", "none", bar_door_av)
+						"pil_ec225_1":
+							return _canteen_seat(2)
+						"pil_vn8618_1":
+							return _canteen_seat(3)
+						"pil_su30_8582_1":
+							return _canteen_seat(5)
+						"pil_c295m_1":
+							return _canteen_seat(6)
+						"pil_aewc_1":
+							return _canteen_seat(7)
+						"pil_casa_1":
+							return _canteen_seat(8)
+						"pil_csbsar_1":
+							return _canteen_seat(9)
+						"pil_aewc_2":
+							return _indoor("hq_command", "briefing_2", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(0.0, 2.52, -204.5))
+						"pil_c295m_2":
+							return _indoor("hq_command", "briefing_guest_2", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(0.0, 2.52, -204.5))
+						"pil_ka27_1":
+							return _indoor("hq179_interior", "cic_aesa_3", "sit_talk", "read_book_2hand", "clipboard", "open_book", h179_pier_av)
+						"pil_ka27_2":
+							return _indoor("hq179_interior", "cic_aesa_4", "sit_talk", "read_book_2hand", "clipboard", "open_book", h179_pier_av)
+						_:
+							return _outdoor(stand_pt + stand_ofs, 0.0, "patrol_talk", "idle", "clipboard", 1.6)
+				"afternoon_drill", "fleet_return":
+					return _outdoor(stand_pt + stand_ofs, 0.0, "read_tactical_map" if not is_copilot else "inspect_cargo", "radio_shoulder_check", "clipboard", 1.8)
+				"sports_sunset":
+					if is_copilot and (p_hash % 2 == 0):
+						return _outdoor(VBALL_EAST_PROMENADE_SPOTS[p_hash % VBALL_EAST_PROMENADE_SPOTS.size()], PI * 0.5, "wave", "cheer_clap", "none", 1.4)
+					return _outdoor(Vector3(10.0 + float(p_hash % 8) * 3.5, 2.52, -133.0), 0.0, "talk_pair", "idle", "none", 3.0)
+				"cultural_night":
+					# P1-1: Spread evenly across officer_desk_3..4 & delegation_1..4 (when delegation not active) + lively Evening Hub!
+					match id:
+						"pil_su30_8581_1":
+							return _indoor("guest_house", "officer_desk_3", "read_book_2hand", "sit_talk", "open_book", "clipboard", gh_door_av)
+						"pil_aewc_1":
+							return _indoor("guest_house", "officer_desk_4", "read_book_2hand", "sit_talk", "open_book", "clipboard", gh_door_av)
+						"pil_ec225_1":
+							if not deleg_pil:
+								return _indoor("guest_house", "delegation_1", "sit_talk", "drink_tea", "tea_cup", "open_book", gh_door_av)
+						"pil_vn8618_1":
+							if not deleg_pil:
+								return _indoor("guest_house", "delegation_2", "sit_talk", "drink_tea", "tea_cup", "open_book", gh_door_av)
+						"pil_c295m_1":
+							if not deleg_pil:
+								return _indoor("guest_house", "delegation_3", "sit_talk", "drink_tea", "tea_cup", "open_book", gh_door_av)
+						"pil_casa_1":
+							if not deleg_pil:
+								return _indoor("guest_house", "delegation_4", "sit_talk", "drink_tea", "tea_cup", "open_book", gh_door_av)
+					return _outdoor(Vector3(-221.5 + float(p_hash % 5) * 1.8, 2.52, -193.8), 0.3, "canteen_laugh_pat", "talk_pair", "tea_cup", 1.6)
+				_:
+					# P1-1: Exactly 2 pilots fill uav_bunk_5..6 (6/6 bunks); others distribute cleanly to Guest House, AEW&C, Air Terminal, HQ-179 & 24/7 QRA/SAR flightline watch!
+					match id:
+						"pil_su30_8581_2":
+							return _indoor("uav_barracks", "uav_bunk_5", "sleep_lie", "sleep_lie", "none", "none", bar_door_av)
+						"pil_su30_8582_2":
+							return _indoor("uav_barracks", "uav_bunk_6", "sleep_lie", "sleep_lie", "none", "none", bar_door_av)
+						"pil_su30_8581_1":
+							return _indoor("guest_house", "officer_desk_3", "read_book_2hand", "sit_talk", "open_book", "clipboard", gh_door_av)
+						"pil_aewc_1":
+							return _indoor("guest_house", "lounge_4", "read_book_2hand", "sit_talk", "open_book", "tea_cup", gh_door_av)
+						"pil_aewc_2":
+							return _indoor("aewc_bunker", "aewc_link_1", "type_console", "sit_talk", "none", "clipboard", aewc_door_av)
+						"pil_c295m_2":
+							return _indoor("aewc_bunker", "aewc_iff_3", "type_console", "sit_talk", "none", "clipboard", aewc_door_av)
+						"pil_c295m_1":
+							return _indoor("air_terminal", "terminal_wait_1", "read_book_2hand", "sit_talk", "clipboard", "open_book", air_term_door)
+						"pil_casa_1":
+							return _indoor("air_terminal", "terminal_wait_2", "read_book_2hand", "sit_talk", "clipboard", "open_book", air_term_door)
+						"pil_ka27_1":
+							return _indoor("hq179_interior", "cic_aesa_4", "type_console", "sit_talk", "none", "clipboard", h179_pier_av)
+						"pil_ka27_2":
+							return _indoor("hq179_interior", "crew_mess_bench", "read_book_2hand", "sit_talk", "open_book", "clipboard", h179_pier_av)
+						_:
+							return _outdoor(stand_pt + stand_ofs, 0.0, "inspect_cargo", "radio_shoulder_check", "clipboard", 1.6)
 		match id:
 			"av_1":
 				# 24/7 Airspace & Dual-Use ATC 09/27 Liaison Officer inside aewc_bunker (aewc_atc_5)!
@@ -1794,11 +2588,11 @@ func _resolve_goal_for_npc(
 			elif v_idx == 2:
 				return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
 			elif v_idx == 3:
-				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "lounge_3", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 		if eff_hr >= 18.5 and eff_hr < 21.0:
-			if v_idx == 1:
+			if v_idx == 1 and allow_normal_lib_eve:
 				return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", lib_door)
-			elif v_idx == 0:
+			elif v_idx == 0 and allow_normal_lib_eve:
 				return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "clipboard", "none", lib_door)
 			elif v_idx == 2:
 				return _outdoor(Vector3(-220.4, 2.52, -193.2), 0.35, "canteen_laugh_pat", "talk_pair", "none", 1.8)
@@ -1809,7 +2603,7 @@ func _resolve_goal_for_npc(
 					return _plaza_ceremony(-12.0 + float(v_idx) * 2.6, -129.0)
 				elif v_idx == 2:
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
-				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "lounge_1", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"morning_work":
 				if v_idx == 0:
 					return _outdoor(Vector3(-38.6, 2.85, -34.8), 0.24, "examine_med", "talk_pair", "clipboard", 1.6)
@@ -1830,12 +2624,12 @@ func _resolve_goal_for_npc(
 				return _outdoor(Vector3(110.5, 2.48, -185.0), 0.0, "incense_bow", "meditate_pray", "none", 0.6)
 			"noon_lunch":
 				if v_idx == 0:
-					return _indoor("guest_house", "sit_tea", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+					return _indoor("guest_house", "lounge_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 1:
-					return _indoor("guest_house", "lounge_stand", "patrol_talk", "idle", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+					return _indoor("guest_house", "lounge_2", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 2:
 					return _outdoor(Vector3(-34.0, 2.85, -40.8), PI, "hand_fan_heat", "talk_pair", "none", 1.4)
-				return _indoor("guest_house", "reception", "eat_meal", "sit_talk", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "lounge_3", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"afternoon_drill":
 				if v_idx == 0:
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "clipboard", "none", Vector3(-31.8, 2.52, -172.0))
@@ -1844,7 +2638,7 @@ func _resolve_goal_for_npc(
 				elif v_idx == 2:
 					var vis_aft_act := "hand_fan_heat" if eff_hr < 14.0 else "talk_pair"
 					return _outdoor(Vector3(-23.2, 2.85, -39.6), 0.0, vis_aft_act, "idle", "none", 1.5)
-				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "lounge_1", "drink_tea", "sit_idle_relaxed", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			"fleet_return":
 				if v_idx == 0:
 					return _outdoor(Vector3(-32.5, 2.85, -40.8), PI, "talk_pair", "wave", "clipboard", 1.8)
@@ -1863,21 +2657,22 @@ func _resolve_goal_for_npc(
 				# Golden-hour souvenir selfie by Sovereignty Monument!
 				return _outdoor(Vector3(8.4, 2.52, -134.0), 2.05, "monument_selfie", "photo_pose", "smartphone", 1.2)
 			"cultural_night":
-				if v_idx == 1:
+				if v_idx == 1 and allow_normal_lib_eve:
 					return _indoor("library_hall", "stage_singer", "wave", "talk_pair", "none", "none", lib_door)
-				elif v_idx == 0:
+				elif v_idx == 0 and allow_normal_lib_eve:
 					return _indoor("library_hall", "audience_3", "sit_chair", "sit_talk", "clipboard", "none", lib_door)
 				elif v_idx == 2:
 					return _indoor("guest_house", "reception", "sit_chair", "sit_talk", "none", "none", Vector3(-31.8, 2.52, -172.0))
-				return _indoor("guest_house", "sit_tea", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "dining_1", "drink_tea", "sit_talk", "tea_cup", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 			_:
+				# P1-1: Mainland visitors NEVER overlap officer_bed_1..12 (vis_1 -> vip_bed_1, vis_2..4 -> lounge_1..3)!
 				if v_idx == 0:
-					return _indoor("guest_house", "sleep_1", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
+					return _indoor("guest_house", "vip_bed_1", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 1:
-					return _indoor("guest_house", "sleep_2", "sleep_lie", "sleep_lie", "none", "none", Vector3(-31.8, 2.52, -172.0))
+					return _indoor("guest_house", "lounge_1", "sit_chair", "drink_tea", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
 				elif v_idx == 2:
-					return _indoor("guest_house", "sit_tea", "sit_chair", "drink_tea", "none", "tea_cup", Vector3(-31.8, 2.52, -172.0))
-				return _indoor("guest_house", "lounge_stand", "idle", "patrol_talk", "tea_cup", "none", Vector3(-31.8, 2.52, -172.0))
+					return _indoor("guest_house", "lounge_2", "sit_chair", "drink_tea", "tea_cup", "none", Vector3(-31.8, 2.52, -172.0))
+				return _indoor("guest_house", "lounge_3", "sit_chair", "drink_tea", "tea_cup", "none", Vector3(-31.8, 2.52, -172.0))
 
 	# 6. 8 FISHING LOCK FISHERMEN (Ngu dan Au Tau — 0 indoor town_cafe, outdoor Open-Air Canteen & Evening Hub!)
 	if grp == "fisherman":
@@ -2489,6 +3284,21 @@ func _resolve_assigned_post_goal(
 			if cli_k < cli_slots.size():
 				return _indoor("medical_clinic", cli_slots[cli_k], "inspect_cargo", "patrol_talk", "clipboard", "clipboard", cli_door)
 			return _outdoor(Vector3(-129.0 + float((cli_k - cli_slots.size()) % 3) * 2.6, 2.48, -162.8), PI, "patrol_talk", "idle", "clipboard", 1.8, "march")
+		"post_guest_house":
+			var gh_slots: Array[String] = ["lounge_1", "lounge_2"]
+			var gh_k := int(_assigned_post_counts.get(post_id, 0))
+			_assigned_post_counts[post_id] = gh_k + 1
+			var gh_door_p := Vector3(-31.8, 2.52, -172.0)
+			if gh_k < gh_slots.size():
+				return _indoor("guest_house", gh_slots[gh_k], "sit_talk", "read_book_2hand", "clipboard", "tea_cup", gh_door_p)
+			return _outdoor(gh_door_p + Vector3(-2.4 + float((gh_k - gh_slots.size()) % 3) * 2.4, 0.0, 1.8), PI, "patrol_talk", "salute", "clipboard", 2.0, "march")
+		"post_pier_3":
+			var p3_pts: Array[Vector3] = [
+				Vector3(218.0, 2.95, 54.0),
+				Vector3(212.5, 2.95, 54.0),
+				Vector3(223.5, 2.95, 54.0),
+			]
+			return _outdoor(p3_pts[idx % p3_pts.size()], PI, "rifle_guard_shift", "radio_shoulder_check", "rifle", 2.0, "march")
 	return {}
 
 
@@ -3099,11 +3909,18 @@ func _spawn_all_56_npcs() -> void:
 	var pal_marine_deep := _make_palette("marine_camo", Color(0.24, 0.35, 0.20), Color(0.20, 0.30, 0.17), Color(0.32, 0.38, 0.22), "helmet", Color(0.22, 0.32, 0.18), false, false, "male_adult", "deep", Color(0.20, 0.44, 0.78), "marine_rig", "", "male_deep")
 	var pal_marine_pith := _make_palette("marine_camo", Color(0.24, 0.35, 0.20), Color(0.20, 0.30, 0.17), Color(0.32, 0.38, 0.22), "pith_helmet", Color(0.26, 0.38, 0.22), true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "marine_rig", "", "male_tanned")
 
-	# Air Defense-Air Force / Radar / S-400 / Bastion / UAV (100% Air Force Steel-Blue, ZERO Khaki!)
+	# Air Defense-Air Force / Radar / S-400 / Bastion / UAV / Pilots (100% Air Force Steel-Blue, ZERO Khaki!)
 	var pal_airforce_officer_headset := _make_palette("air_force", Color(0.24, 0.42, 0.62), Color(0.12, 0.20, 0.34), Color(0.92, 0.78, 0.22), "comms_headset", Color(0.16, 0.28, 0.44), false, false, "male_adult", "medium", Color(0.20, 0.44, 0.78), "officer_k08", "", "male_medium")
 	var pal_airforce_tech_headset := _make_palette("air_force", Color(0.24, 0.42, 0.62), Color(0.12, 0.20, 0.34), Color(0.92, 0.78, 0.22), "comms_headset", Color(0.16, 0.28, 0.44), true, false, "male_adult", "tanned", Color(0.20, 0.44, 0.78), "none", "", "male_tanned")
 	var pal_airforce_cmd_cap := _make_palette("air_force", Color(0.24, 0.42, 0.62), Color(0.12, 0.20, 0.34), Color(0.92, 0.78, 0.22), "field_cap", Color(0.16, 0.28, 0.44), false, false, "male_adult", "fair", Color(0.20, 0.44, 0.78), "officer_k08", "", "male_fair")
 	var pal_airforce_field := _make_palette("air_force", Color(0.24, 0.42, 0.62), Color(0.12, 0.20, 0.34), Color(0.92, 0.78, 0.22), "field_cap", Color(0.16, 0.28, 0.44), true, false, "male_adult", "medium", Color(0.20, 0.44, 0.78), "none", "", "male_medium")
+	var pal_pilot_cmd := _make_palette("air_force", Color(0.24, 0.42, 0.62), Color(0.12, 0.20, 0.34), Color(0.95, 0.80, 0.24), "peaked_cap", Color(0.18, 0.32, 0.50), false, false, "male_adult", "fair", Color(0.20, 0.44, 0.78), "officer_k08", "", "male_fair")
+	var pal_pilot_co := _make_palette("air_force", Color(0.24, 0.42, 0.62), Color(0.12, 0.20, 0.34), Color(0.92, 0.78, 0.22), "comms_headset", Color(0.16, 0.28, 0.44), false, false, "male_adult", "medium", Color(0.20, 0.44, 0.78), "officer_k08", "", "male_medium")
+
+	# V12.0.0 Vietnam Coast Guard Palettes (Deep Maritime Navy Blue + Crisp White Cap & Gold Accents)
+	var pal_csb_officer := _make_palette("coast_guard", Color(0.10, 0.24, 0.44), Color(0.08, 0.16, 0.30), Color(0.96, 0.80, 0.22), "peaked_cap", Color(0.96, 0.97, 0.99), false, false, "male_adult", "fair", Color(0.14, 0.32, 0.58), "officer_k08", "", "male_fair")
+	var pal_csb_field := _make_palette("coast_guard", Color(0.10, 0.24, 0.44), Color(0.08, 0.16, 0.30), Color(0.94, 0.78, 0.22), "field_cap", Color(0.10, 0.22, 0.40), true, false, "male_adult", "tanned", Color(0.14, 0.32, 0.58), "none", "", "male_tanned")
+	var pal_csb_med_fem := _make_palette("coast_guard", Color(0.10, 0.24, 0.44), Color(0.08, 0.16, 0.30), Color(0.94, 0.78, 0.22), "field_cap", Color(0.10, 0.22, 0.40), true, false, "female_adult", "fair", Color(0.14, 0.32, 0.58), "none", "hair_bun", "female_fair")
 
 	# Military-Civilian Medical Clinic: Medical Blouse + 3D Medical Coat w/ Draped Stethoscope + Nurse Cap + Hair Bun
 	var pal_doctor := _make_palette("medical_blouse", Color(0.96, 0.98, 0.99), Color(0.16, 0.32, 0.44), Color(0.86, 0.18, 0.18), "none", Color.WHITE, false, false, "male_adult", "fair", Color(0.20, 0.44, 0.78), "medical_coat", "", "male_fair")
@@ -3192,14 +4009,19 @@ func _spawn_all_56_npcs() -> void:
 	var pal_og_fso_fem := _make_palette("oil_ops_navy", Color(0.11, 0.20, 0.34), Color(0.08, 0.14, 0.24), Color(0.94, 0.74, 0.16), "none", Color.WHITE, false, false, "female_adult", "medium", Color(0.14, 0.28, 0.48), "none", "ponytail", "female_medium")
 
 	var roster: Array[Dictionary] = [
-		# --- 1. Command & Staff (7 Continuous 24/7 HQ Staff + Logistics + Personnel Officer) ---
-		{"id": "cmd_cos", "name": "Thiếu tá Nguyễn Quang Hùng", "role": "Tham mưu trưởng Đảo", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_1", "appearance": pal_officer_white, "area_report": "Sở Chỉ Huy Liên Hợp vận hành 100%, 3 màn hình tác chiến cập nhật trực tiếp CSB 8002, Kilo 636 HQ-182, HQ-571, UAV-01 và trực thăng tiếp tế VN-8618!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ban Tham mưu trực 24/24 bên Sa bàn 3D, toàn đảo duy trì SSCĐ cấp 1!", "Các trận địa S-400 Tây Bắc, Đông Bắc và Bastion-P Đông Nam đều đồng bộ tọa độ với Sở Chỉ Huy!", "Mời Thủ Trưởng kiểm tra 3 màn hình tác chiến lớn hoặc bấm [E] nghe báo cáo tổng hợp!"])},
-		{"id": "cmd_pol", "name": "Trung tá Trần Văn Bình", "role": "Chính ủy / Chính trị viên Đảo", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "briefing_2", "appearance": pal_officer_white, "area_report": "Tinh thần cán bộ chiến sĩ trên Đảo Trường Sa Lớn, Nhà Giàn DK1/15 và 11 hộ dân Thị trấn đạt mức rất cao!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tinh thần quân dân toàn đảo và 5 chiến sĩ Nhà Giàn DK1/15 rất vững vàng!", "Chợ Thị Trấn Trường Sa sáng chiều nhộn nhịp, bà con phấn khởi đón tàu đất liền HQ-571 cập bến!", "Tối nay 18h30 mời Thủ Trưởng dự Đêm Văn Nghệ giao lưu quân dân tại Nhà Văn Hóa!"])},
-		{"id": "cmd_ops", "name": "Đại úy Lê Minh Tuấn", "role": "Sĩ quan Trực Hạm đội", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "briefing_3", "appearance": pal_navy_officer, "area_report": "Hải đồ biên đội thực theo dõi chặt chẽ CSB 8002, CSB 8005 (Damen OPV 1800), Kilo 636 HQ-182, Molniya HQ-375 và tàu vận tải HQ-571!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hải đồ biên đội cập nhật liên tục vị trí CSB 8002, CSB 8005 (Damen OPV 1800), Kilo 636 HQ-182 và HQ-571!", "Biên đội Cảnh Sát Biển CSB 8002 & CSB 8005 cùng tàu tên lửa Molniya HQ-375 bảo vệ an toàn bà con ngư dân ngoài khơi!", "Mọi lệnh điều động hạm đội từ Bảng Chỉ Huy Chiến Thuật đều truyền thẳng tới đài chỉ huy tàu tức thì!"])},
+		# --- 1. Command & Staff (12 Continuous 24/7 HQ Officers & Staff across 2-Story HQ Command + Logistics + Personnel) ---
+		{"id": "cmd_cos", "name": "Trung tá Nguyễn Quang Hùng", "role": "Phó Chỉ huy trưởng kiêm Tham mưu trưởng", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "office_cos_1", "appearance": pal_officer_white, "area_report": "Sở Chỉ Huy Liên Hợp 2 tầng vận hành 100%, 3 màn hình tác chiến cập nhật trực tiếp HQ-179, CSB 8002, CSB 8005, Kilo 636 HQ-182, UAV-01 và phi đội tiêm kích Su-30MK2!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ban Tham mưu trực 24/24 tại Tầng 1 và Tầng 2 Sở Chỉ Huy, toàn đảo duy trì SSCĐ cấp 1!", "Các trận địa S-400 Tây Bắc, Đông Bắc và Bastion-P Đông Nam đều đồng bộ tọa độ với Sở Chỉ Huy!", "Mời Thủ Trưởng lên Phòng Họp Tầng 2 chủ trì giao ban hoặc kiểm tra 3 màn hình tác chiến lớn!"])},
+		{"id": "cmd_pol", "name": "Thượng tá Trần Văn Bình", "role": "Chính ủy Quần đảo Trường Sa", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "office_pol_1", "appearance": pal_officer_white, "area_report": "Tinh thần 88 cán bộ chiến sĩ trên Đảo Trường Sa Lớn, kíp tàu, phi đội, Nhà Giàn DK1/15 và 11 hộ dân Thị trấn đạt mức rất cao!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng, tinh thần 88 cán bộ chiến sĩ toàn đảo, kíp tàu, phi đội và 5 chiến sĩ DK1/15 rất vững vàng!", "Phòng Chính ủy Tầng 2 P.201 luôn sẵn sàng chuẩn bị nghị quyết Đảng ủy và công tác đón đoàn đất liền!", "Tối nay 18h30 mời Thủ Trưởng dự Đêm Văn Nghệ giao lưu quân dân tại Nhà Văn Hóa!"])},
+		{"id": "cmd_ops", "name": "Thiếu tá Lê Minh Tuấn", "role": "Trưởng ban Tác chiến · Sở Chỉ Huy", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "office_ops_2", "appearance": pal_navy_officer, "area_report": "Ban Tác chiến theo dõi chặt chẽ Kỳ hạm HQ-179, CSB 8002, CSB 8005 (Damen OPV 1800), Kilo 636 HQ-182 và toàn bộ không phận ADIZ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hải đồ tác chiến cập nhật liên tục vị trí HQ-179, CSB 8002, CSB 8005, Kilo 636 HQ-182 và HQ-571!", "Biên đội Cảnh Sát Biển CSB 8002 & CSB 8005 cùng Kỳ hạm HQ-179 bảo vệ an toàn bà con ngư dân ngoài khơi!", "Mọi lệnh điều động hạm đội từ Bảng Chỉ Huy Chiến Thuật đều truyền thẳng tới đài chỉ huy tàu tức thì!"])},
 		{"id": "hq_comms", "name": "Thượng sĩ Vũ Đức Mạnh", "role": "Chiến sĩ Thông tin Điện đài · Sở Chỉ Huy", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "hq_radio_slot", "appearance": pal_sailor, "area_report": "Đài vô tuyến HF/VHF kết nối thông suốt 24/24 với Nhà Giàn DK1/15, Song Tử Tây, Sinh Tồn và Bộ Tư lệnh Vùng 4 Hải quân!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kênh vô tuyến HF/VHF với Nhà Giàn DK1/15 và Vùng 4 Hải quân rõ nét 100%!", "Tín hiệu liên lạc trực thăng tiếp tế VN-8618 và đài canh cứu hộ biển luôn giữ thông suốt từng giây!", "Thủ Trưởng có thể bấm [E] ngay tại Đài Radio để trao đổi trực tiếp với Đại úy Lê Văn Hùng ngoài DK1/15!"])},
 		{"id": "hq_aide", "name": "Binh nhất Nguyễn Hữu Tài", "role": "Chiến sĩ Văn thư · Phục vụ Sở Chỉ Huy", "group": "military", "military": true, "home": "hq_command", "work": "hq_command", "slot": "hq_aide_slot", "appearance": pal_sailor, "area_report": "Sổ trực ban, điện mật từ Bộ Tư lệnh Vùng 4 và ấm trà nóng luôn sẵn sàng phục vụ Thủ Trưởng cùng kíp trực Sở Chỉ Huy!", "dialogues": PackedStringArray(["Em báo cáo Thủ Trưởng! Sổ trực ban tổng hợp và công điện mới từ Vùng 4 đã xếp gọn trên bàn Văn thư!", "Mời Thủ Trưởng dùng chén trà nóng Trường Sa, các đồng chí sĩ quan trực ban đang bám sát 3 màn hình tác chiến!", "Đường dây nóng màu đỏ Vùng 4 và máy in lệnh chiến thuật hoạt động ổn định 100% ạ!"])},
-		{"id": "cmd_log", "name": "Đại úy Phạm Quốc Khánh", "role": "Chủ nhiệm Hậu cần · Kho Tiếp Tế", "group": "military", "military": true, "home": "hq_command", "work": "logistics_warehouse", "slot": "logistics_desk", "appearance": pal_navy_officer, "area_report": "Kho Hậu Cần & Tiếp Tế dự trữ lương thực, nước ngọt RO, nhiên liệu DO & hàng DK1/15 đủ 90 ngày, xe tải KamAZ-65224 sẵn sàng chuyển hàng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kho Hậu Cần đã kiểm kê đủ 6 nhóm vật tư, xe tải KamAZ-65224 sẵn sàng lệnh điều vận!", "Rau xanh vườn đảo, hải sản Âu Tàu và hàng tàu HQ-571 vừa nhập kho bảo quản đạt chuẩn 100%!"])},
-		{"id": "hq_personnel", "name": "Thiếu tá Hoàng Minh Đức", "role": "Trợ lý Quân lực · Sở Chỉ Huy", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "hq_personnel_slot", "appearance": pal_officer_white, "area_report": "Phòng Quân Lực quản lý chặt chẽ hồ sơ 48 cán bộ chiến sĩ toàn đảo, theo dõi điểm thành tích rèn luyện và trình Thủ trưởng Quốc Thông ký quyết định thăng quân hàm, điều động vị trí công tác!", "dialogues": PackedStringArray(["Báo cáo Thủ trưởng Quốc Thông! Phòng Quân Lực quản lý đủ hồ sơ 48 cán bộ chiến sĩ toàn đảo Trường Sa, luôn cập nhật từng ngày trực và điểm thành tích!", "Tôi vừa rà soát danh sách thành tích thi đua của 48 quân nhân và lập sẵn hồ sơ đề nghị thăng quân hàm chờ Thủ trưởng Quốc Thông phê duyệt!", "Mời Thủ trưởng xem Bảng Quân số trên tường hoặc bấm [E] tại Bàn Hồ sơ Quân lực để kiểm tra quân hàm, đề nghị thăng hàm và điều động chốt trực!"])},
+		{"id": "cmd_log", "name": "Thiếu tá Phạm Quốc Khánh", "role": "Trưởng ban Hậu cần · Kho Tiếp Tế", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "office_log_2", "appearance": pal_navy_officer, "area_report": "Kho Hậu Cần & Tiếp Tế dự trữ lương thực, nước ngọt RO, nhiên liệu DO & hàng DK1/15 đủ 90 ngày, xe tải KamAZ-65224 sẵn sàng chuyển hàng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kho Hậu Cần đã kiểm kê đủ 6 nhóm vật tư, xe tải KamAZ-65224 sẵn sàng lệnh điều vận!", "Rau xanh vườn đảo, hải sản Âu Tàu và hàng tàu HQ-571 vừa nhập kho bảo quản đạt chuẩn 100%!"])},
+		{"id": "hq_personnel", "name": "Thiếu tá Hoàng Minh Đức", "role": "Trưởng ban Quân lực · Sở Chỉ Huy", "group": "military", "military": true, "home": "marine_barracks", "work": "hq_command", "slot": "hq_personnel_slot", "appearance": pal_officer_white, "area_report": "Phòng Quân Lực quản lý chặt chẽ hồ sơ 88 cán bộ chiến sĩ toàn đảo, kíp tàu và phi đội, theo dõi điểm thành tích rèn luyện và trình Thủ trưởng Quốc Thông ký quyết định thăng quân hàm, điều động vị trí công tác!", "dialogues": PackedStringArray(["Báo cáo Thủ trưởng Quốc Thông! Phòng Quân Lực quản lý đủ hồ sơ 88 cán bộ chiến sĩ toàn đảo, kíp tàu và phi đội, luôn cập nhật từng ngày trực và điểm thành tích!", "Tôi vừa rà soát danh sách thành tích thi đua của 88 cán bộ chiến sĩ toàn đảo, kíp tàu và phi đội để lập hồ sơ đề nghị thăng quân hàm chờ Thủ trưởng Quốc Thông phê duyệt!", "Mời Thủ trưởng xem Bảng Quân số trên tường hoặc bấm [E] tại Bàn Hồ sơ Quân lực để kiểm tra quân hàm, đề nghị thăng hàm và điều động chốt trực!"])},
+		{"id": "cmd_dpol", "name": "Trung tá Đỗ Mạnh Cường", "role": "Phó Chính ủy Đảo", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "office_pol_2", "appearance": pal_officer_white, "area_report": "Công tác Đảng, công tác chính trị, tuyên truyền biển đảo và phong trào thi đua quyết thắng trên toàn đảo duy trì nền nếp vững chắc!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Công tác giáo dục chính trị tư tưởng cho 88 cán bộ chiến sĩ toàn đảo, kíp tàu và phi đội đạt kết quả rất tốt!", "Em vừa hoàn thiện báo cáo công tác dân vận và kế hoạch đón đoàn công tác đất liền trình Thủ Trưởng và Chính ủy xem xét!"])},
+		{"id": "cmd_dlog", "name": "Trung tá Vũ Văn Quyết", "role": "Phó Chỉ huy trưởng Hậu cần - Kỹ thuật", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "office_log_1", "appearance": pal_officer_white, "area_report": "Bảo đảm hậu cần - kỹ thuật đồng bộ cho tàu chiến, máy bay, trạm điện mặt trời, máy lọc nước RO và kho dự trữ chiến lược 90 ngày!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hệ thống bảo đảm kỹ thuật tàu HQ-179, CSB 8002, CSB 8005, Kilo 636 và sân bay 09/27 đạt hệ số kỹ thuật 1.0!", "Nguồn dầu DO từ Cụm Dầu khí Đại Hùng-TS và Kho Hậu cần cân đối ổn định cho toàn bộ phương tiện!"])},
+		{"id": "cmd_pol_chief", "name": "Thiếu tá Ngô Thanh Hải", "role": "Chủ nhiệm Chính trị · Sở Chỉ Huy", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "office_ops_1", "appearance": pal_officer_white, "area_report": "Ban Chính trị tổ chức tốt sinh hoạt văn hóa tinh thần, thư viện Nhà Văn Hóa, đêm văn nghệ và phong trào quân dân đoàn kết!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Đời sống văn hóa tinh thần của chiến sĩ và bà con thị trấn ngày càng phong phú, phấn khởi!", "Các ấn phẩm báo chí đất liền và kịch bản giao lưu văn nghệ đón đoàn công tác đã chuẩn bị chu đáo!"])},
+		{"id": "hq_c4isr", "name": "Đại úy Bùi Quốc Anh", "role": "Trưởng ban Thông tin - C4ISR", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "office_c4isr_1", "appearance": pal_navy_officer, "area_report": "Mạng chỉ huy tự động C4ISR và đường truyền dữ liệu Link-T kết nối thời gian thực 16 mục tiêu giữa HQ-179, AEW&C 8904, S-400 và Sở Chỉ Huy!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Mạng C4ISR Link-T đồng bộ 100% radar Poliment HQ-179, C-295 AEW&C 8904 và Trạm Radar 11 không có độ trễ!", "Hệ thống camera an ninh toàn đảo và mã hóa đường truyền chỉ huy vận hành an toàn tuyệt đối!"])},
+		{"id": "hq_duty_off", "name": "Đại úy Nguyễn Văn Hưng", "role": "Sĩ quan Trực ban Tác chiến · SCH", "group": "military", "military": true, "home": "guest_house", "work": "hq_command", "slot": "briefing_1", "appearance": pal_navy_officer, "area_report": "Kíp trực ban tác chiến Sở Chỉ Huy trực 24/7 tại Sa bàn 3D Tầng 1, sẵn sàng chuyển cấp báo động và điều động lực lượng SAR trong 30 giây!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca trực ban Tác chiến Tầng 1 theo dõi sát mọi diễn biến trên biển và trên không quanh quần đảo!", "Toàn bộ tín hiệu cấp cứu SAR, lịch bay ATC 09/27 và lịch họp giao ban Tầng 2 đều được cập nhật liên tục!"])},
 
 		# --- 2. Radar Ops 3 Shifts × 2 (6 — Air Defense-Air Force Steel Blue + Comms Headset!) ---
 		{"id": "radar_s1a", "name": "Thượng úy Đỗ Hoàng Nam", "role": "Trực Radar Ca 1 (00–08h)", "group": "radar", "military": true, "home": "marine_barracks", "work": "radar_ops", "slot": "radar_console_1", "appearance": pal_airforce_officer_headset, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Ca trực đêm Radar quét 360° sạch mục tiêu lạ!", "Vòng quét PPI hiển thị rõ đường bay CASA-212 và tàu cá ngư dân ta!"])},
@@ -3242,15 +4064,15 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "fish_4", "name": "Anh Lê Thanh Hải", "role": "Ngư dân Khánh Hòa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_boonie, "dialogues": PackedStringArray(["Chào Thủ Trưởng! Gió lặng thế này mai 5h sáng tụi em lại ra khơi bám ngư trường!"])},
 		{"id": "fish_5", "name": "Anh Trần Văn Khá", "role": "Ngư dân Bình Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_nonla, "dialogues": PackedStringArray(["Nghe đài khí tượng đảo báo biển êm nên anh em thuyền viên phấn khởi lắm!"])},
 		{"id": "fish_6", "name": "Chú Phan Văn Sáu", "role": "Ngư dân Quảng Nam", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_boonie, "dialogues": PackedStringArray(["Mỗi lần vào Âu Tàu Trường Sa gặp bộ đội là thấy ấm lòng như về tới nhà!"])},
-		{"id": "fish_7", "name": "Anh Đặng Quốc Đạt", "role": "Ngư dân Ninh Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_nonla, "dialogues": PackedStringArray(["Bác sĩ Trạm Y tế khám bệnh phát thuốc tận tình lắm anh Thủ Trưởng ạ!"])},
+		{"id": "fish_7", "name": "Anh Đặng Quốc Đạt", "role": "Ngư dân Ninh Thuận", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_nonla, "dialogues": PackedStringArray(["Bác sĩ Bệnh Viện Quân Dân Y khám bệnh phát thuốc tận tình lắm anh Thủ Trưởng ạ!"])},
 		{"id": "fish_8", "name": "Anh Trương Văn Lợi", "role": "Thợ máy tàu cá Bà Rịa", "group": "fisherman", "military": false, "home": "seafood_house", "work": "seafood_house", "appearance": pal_fisherman_boonie, "dialogues": PackedStringArray(["Em đang sửa lại chân vịt tàu cá, cảm ơn xưởng kỹ thuật đảo cho mượn đồ nghề!"])},
 
 		# --- 7. Public Services: Living Hospital (5), Dual-Wing School (12), Library/Guitar, Open-Air Canteen (19) ---
-		{"id": "med_doc", "name": "Bác sĩ Thiếu tá Nguyễn Hữu Phước", "role": "Bệnh xá trưởng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "doctor_desk", "appearance": pal_doctor, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Trạm Y tế sẵn sàng cấp cứu 24/7 cho quân, dân và ngư dân!", "Máy ECG, siêu âm di động và tủ thuốc dã chiến đều đầy đủ, Thủ Trưởng nhớ giữ gìn sức khỏe nhé!"])},
-		{"id": "med_doc_2", "name": "Bác sĩ Đại úy Trần Quang Huy", "role": "Bác sĩ Siêu âm & Trực Đêm · Trạm Y Tế", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "ultrasound_op", "appearance": pal_doctor_2, "area_report": "Phòng khám & máy siêu âm di động 3.5 MHz vận hành 24/24, đảm bảo chẩn đoán nhanh cho chiến sĩ, bà con và ngư dân Âu Tàu!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Em vừa kiểm tra siêu âm cho ngư dân vào Âu Tàu, các chỉ số sinh tồn đều ổn định tốt!", "Ca trực đêm luôn duy trì đủ bác sĩ, điều dưỡng và cáng MEDEVAC sẵn sàng chuyển tuyến ra C-295M 8901!"])},
+		{"id": "med_doc", "name": "Bác sĩ Thiếu tá Nguyễn Hữu Phước", "role": "Giám đốc Bệnh Viện Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "doctor_desk", "appearance": pal_doctor, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Bệnh Viện Quân Dân Y sẵn sàng cấp cứu 24/7 cho quân, dân và ngư dân!", "Máy ECG, siêu âm di động và tủ thuốc dã chiến đều đầy đủ, Thủ Trưởng nhớ giữ gìn sức khỏe nhé!"])},
+		{"id": "med_doc_2", "name": "Bác sĩ Đại úy Trần Quang Huy", "role": "Bác sĩ Siêu âm & Trực Đêm · Bệnh Viện Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "ultrasound_op", "appearance": pal_doctor_2, "area_report": "Phòng khám & máy siêu âm di động 3.5 MHz vận hành 24/24, đảm bảo chẩn đoán nhanh cho chiến sĩ, bà con và ngư dân Âu Tàu!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Em vừa kiểm tra siêu âm cho ngư dân vào Âu Tàu, các chỉ số sinh tồn đều ổn định tốt!", "Ca trực đêm luôn duy trì đủ bác sĩ, điều dưỡng và cáng MEDEVAC sẵn sàng chuyển tuyến ra C-295M 8901!"])},
 		{"id": "med_nurse", "name": "Y tá Đại úy Lê Thị Hồng Nhung", "role": "Điều dưỡng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "pharmacy", "appearance": pal_nurse_fem, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Tủ thuốc, tủ lạnh vắc-xin và phòng điều trị nội trú luôn ngăn nắp sạch sẽ ạ!"])},
 		{"id": "med_nurse_2", "name": "Điều dưỡng Trung úy Phạm Thị Mai", "role": "Điều dưỡng Tiếp đón & Theo dõi ECG", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "triage_desk", "appearance": pal_nurse_fem_2, "area_report": "Quầy tiếp đón, dây truyền dịch và màn hình theo dõi nhịp tim ECG 3 giường bệnh hoạt động liên tục 24/7!", "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Các bệnh nhân nội trú ở khu giường bệnh đều ổn định nhịp tim và được chăm sóc chu đáo ạ!", "Quầy tiếp đón luôn sẵn sàng hướng dẫn bà con và ngư dân khám bệnh bất cứ lúc nào!"])},
-		{"id": "med_medic", "name": "Quân y sĩ Thượng sĩ Đỗ Văn Khải", "role": "Quân y Cấp cứu MEDEVAC", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "stretcher_prep", "appearance": pal_medic, "area_report": "Xe cứu thương MEDEVAC và khoang cáng cấp cứu trước sảnh Trạm Y Tế luôn sẵn sàng xuất kích trong 60 giây!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Xe cứu thương và bộ cáng MEDEVAC ngoài mái che luôn kiểm tra sẵn sàng chuyển bệnh nhân ra đường băng 09/27!", "Ban ngày em trực sảnh cấp cứu ngoài trời, tối vào hỗ trợ kíp trực trong Trạm Y tế ạ!"])},
+		{"id": "med_medic", "name": "Quân y sĩ Thượng sĩ Đỗ Văn Khải", "role": "Quân y Cấp cứu MEDEVAC", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "stretcher_prep", "appearance": pal_medic, "area_report": "Xe cứu thương 115 MEDEVAC và khoang cáng cấp cứu trước sảnh Bệnh Viện Quân Dân Y luôn sẵn sàng xuất kích trong 60 giây!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Xe cứu thương 115 và bộ cáng MEDEVAC ngoài mái che luôn kiểm tra sẵn sàng chuyển bệnh nhân ra đường băng 09/27!", "Ban ngày em trực sảnh cấp cứu ngoài trời, tối vào hỗ trợ kíp trực trong Bệnh Viện Quân Dân Y ạ!"])},
 		{"id": "sch_teacher", "name": "Cô giáo Nguyễn Minh Thư", "role": "Giáo viên Tiểu học Trường Sa", "group": "school", "military": false, "body_type": "female_adult", "home": "civilian_house_2", "work": "school", "slot": "teacher", "appearance": pal_teacher, "area_report": "Khối Tiểu Học (lớp 1-5) có các em chăm ngoan, bé Minh Anh và các bạn đang học bài Địa lý Biển Đảo rất sôi nổi!", "dialogues": PackedStringArray(["Chào Thủ Trưởng Quốc Thông! Sáng nay lớp Tiểu học của bé Minh Anh học bài Địa lý Biển Đảo hào hứng lắm ạ!", "Các cháu Tiểu học rất ngoan và tự hào về biển đảo quê hương, mời Thủ Trưởng ghé thăm lớp khi có thời gian nhé!"])},
 		{"id": "sch_teacher_2", "name": "Thầy Trần Minh Quân", "role": "Giáo viên THCS Trường Sa", "group": "school", "military": false, "home": "civilian_house_7", "work": "school", "slot": "ms_teacher", "appearance": pal_teacher_ms, "area_report": "Khối Trung Học Cơ Sở (lớp 6-9) học tập nghiêm túc với bản đồ Quần đảo Trường Sa và mô hình Hệ Mặt Trời mới!", "dialogues": PackedStringArray(["Chào Thủ Trưởng Quốc Thông! Em Quốc Minh và các em lớp THCS học môn Khoa học và Địa lý Biển Đảo rất xuất sắc ạ!", "Chiều nay dạy xong thầy trò tụi em ra sân bóng chuyền cổ vũ các chiến sĩ và học sinh thi đấu!"])},
 		{"id": "stu_1", "name": "Bé Minh Khang", "role": "Học sinh Lớp 4 (Nhà 1)", "group": "school", "military": false, "child": true, "is_student": true, "school_level": "primary", "home": "civilian_house_1", "work": "school", "slot": "pri_desk_1", "appearance": pal_stu_boy1, "school_appearance": pal_stu_boy1, "casual_appearance": pal_stu_casual1, "dialogues": PackedStringArray(["Cháu chào bác Thủ Trưởng ạ! Lớn lên cháu muốn lái tàu ngầm Kilo 636 giống bác!"])},
@@ -3282,12 +4104,13 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "fam_6", "name": "Chị Hoàng Thị Nga", "role": "Nội trợ · Gia đình Nhà Số 6", "group": "family", "military": false, "home": "civilian_house_6", "work": "civilian_house_6", "appearance": pal_fem_home_linen, "dialogues": PackedStringArray(["Mời Thủ Trưởng ghé thăm gia đình em! Bé Thảo Nhi vừa vẽ bức tranh tàu hải quân đẹp lắm ạ!"])},
 		{"id": "pagoda_monk", "name": "Thầy Thích Minh Tâm", "role": "Trụ trì Chùa Trường Sa Lớn", "group": "civilian", "military": false, "home": "guest_house", "work": "guest_house", "appearance": pal_monk, "area_report": "Chùa Trường Sa Lớn hương khói thanh tịnh, tiếng chuông sớm chiều cầu quốc thái dân an!", "dialogues": PackedStringArray(["A Di Đà Phật! Nguyện cầu mưa thuận gió hòa, sóng yên biển lặng cho quân dân Trường Sa bình an!", "Chào Thủ Trưởng! Sáng nay hoa Bàng Vuông trước sân chùa tỏa hương thật thanh khiết!", "Thầy cầu chúc các chiến sĩ vững tay súng, bà con ngư dân đi biển bình an!", "Mỗi tiếng chuông chùa ngân vang là thêm một nhịp nối Trường Sa với đất liền thân yêu!"])},
 
-		# --- 9. 5 Dedicated Kilo 636 HQ-182 Hà Nội Diesel-Electric Submarine Crew (Always Active Indoors!) ---
-		{"id": "sub_1", "name": "Thượng úy Vũ Đức Anh", "role": "Sĩ quan Ngư lôi · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "torpedo_bay", "appearance": pal_navy_officer, "area_report": "Khoang 1 Ngư lôi: 6 ống phóng 533mm (2 hàng × 3 ống), 2 ngư lôi & 2 tên lửa hành trình Klub-S đạt chuẩn niêm phong sẵn sàng chiến đấu!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cả 6 ống phóng ngư lôi 533mm mũi tàu Kilo 636 đã kiểm tra áp suất đạt chuẩn 100%!", "Hai quả ngư lôi xanh và hai tên lửa Klub-S 3M-54E trên giá đã chốt an toàn, palăng xích nạp đạn hoạt động êm!"])},
-		{"id": "sub_2", "name": "Thiếu úy Nguyễn Quang Minh", "role": "Sĩ quan Lái tàu CIC · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_helm", "appearance": pal_navy_officer, "area_report": "Khoang 2 CIC Lái tàu: Hai cần lái độ sâu, giàn van khí nén dằn cân bằng và chân vịt 7 cánh tĩnh âm sẵn sàng xuất kích!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hệ thống lái thủy lực, bánh lái độ sâu và van khí nén dằn Kilo 636 sẵn sàng lệnh lặn khẩn cấp!", "Tàu ngầm HQ-182 Hà Nội neo êm tại Quân Cảng, chờ lệnh Thủ Trưởng xuất kích tuần tra Trường Sa!"])},
-		{"id": "sub_3", "name": "Trung úy Trần Quốc Bảo", "role": "Trực Sonar CIC · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_sonar", "appearance": pal_sub_tech, "area_report": "Khoang 2 CIC Sonar: Kính tiềm vọng quang học, bàn hải đồ Biển Đông & tổ hợp Sonar MGK-400EM giám sát sạch mục tiêu lạ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Sonar thụ động Kilo 636 bắt rõ tiếng chân vịt tàu mặt nước trong bán kính 74 km!", "Kính tiềm vọng quang học và bàn hải đồ Biển Đông đã đồng bộ tọa độ tác chiến với Sở Chỉ Huy Đảo!"])},
-		{"id": "sub_4", "name": "Chiến sĩ Lê Văn Hùng", "role": "Đầu bếp Tàu ngầm · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_galley_cook", "appearance": pal_sub_cook, "area_report": "Khoang 4 Bếp Tàu ngầm: Nồi hải sản nóng hổi, cá biển kho & cà phê phin sẵn sàng tiếp sức kíp trực Lữ đoàn 189!", "dialogues": PackedStringArray(["Mời Thủ Trưởng dùng bữa hải sản nóng hổi tại Bếp tàu ngầm Kilo 636 ạ! Nồi canh chua cá biển đang sôi thơm lừng!", "Anh em thủy thủ Lữ đoàn 189 đi biển sâu vất vả nên em luôn nấu đủ chất nóng sốt cho cả tàu!"])},
-		{"id": "sub_5", "name": "Đại úy Phạm Hoàng Long", "role": "Kỹ sư Cơ Điện Diesel-Ắc quy · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_reactor_watch", "appearance": pal_navy_k82, "area_report": "Khoang 5 Cơ Điện Diesel-Điện: 2 tổ máy phát 30DG, tủ điện cao thế & giàn ắc quy sạc đầy 98.4%, độ ồn cực thấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hai tổ máy phát Diesel-Điện Kilo 636 và tủ điện cao thế vận hành ổn định 100%, giàn ắc quy đạt 98.4%!", "Hệ thống đường ống làm mát, nhiên liệu, khí nén và nắp hầm ắc quy dưới sàn đã kiểm tra kín tuyệt đối, sẵn sàng lặn tĩnh âm!"])},
+		# --- 9. 6 Dedicated Kilo 636 HQ-182 Hà Nội Diesel-Electric Submarine Crew (assigned_vehicle_id: "ssn189"!) ---
+		{"id": "sub_1", "name": "Thượng úy Vũ Đức Anh", "role": "Sĩ quan Ngư lôi · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "torpedo_bay", "assigned_vehicle_id": "ssn189", "appearance": pal_navy_officer, "area_report": "Khoang 1 Ngư lôi: 6 ống phóng 533mm (2 hàng x 3 ống), 2 ngư lôi & 2 tên lửa hành trình Klub-S đạt chuẩn niêm phong sẵn sàng chiến đấu!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cả 6 ống phóng ngư lôi 533mm mũi tàu Kilo 636 đã kiểm tra áp suất đạt chuẩn 100%!", "Hai quả ngư lôi xanh và hai tên lửa Klub-S 3M-54E trên giá đã chốt an toàn, palăng xích nạp đạn hoạt động êm!"])},
+		{"id": "sub_2", "name": "Thiếu úy Nguyễn Quang Minh", "role": "Sĩ quan Lái tàu CIC · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_helm", "assigned_vehicle_id": "ssn189", "appearance": pal_navy_officer, "area_report": "Khoang 2 CIC Lái tàu: Hai cần lái độ sâu, giàn van khí nén dằn cân bằng và chân vịt 7 cánh tĩnh âm sẵn sàng xuất kích!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hệ thống lái thủy lực, bánh lái độ sâu và van khí nén dằn Kilo 636 sẵn sàng lệnh lặn khẩn cấp!", "Tàu ngầm HQ-182 Hà Nội neo êm tại Quân Cảng, chờ lệnh Thủ Trưởng xuất kích tuần tra Trường Sa!"])},
+		{"id": "sub_3", "name": "Trung úy Trần Quốc Bảo", "role": "Trực Sonar CIC · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_sonar", "assigned_vehicle_id": "ssn189", "appearance": pal_sub_tech, "area_report": "Khoang 2 CIC Sonar: Kính tiềm vọng quang học, bàn hải đồ Biển Đông & tổ hợp Sonar MGK-400EM giám sát sạch mục tiêu lạ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Sonar thụ động Kilo 636 bắt rõ tiếng chân vịt tàu mặt nước trong bán kính 74 km!", "Kính tiềm vọng quang học và bàn hải đồ Biển Đông đã đồng bộ tọa độ tác chiến với Sở Chỉ Huy Đảo!"])},
+		{"id": "sub_4", "name": "Chiến sĩ Lê Văn Hùng", "role": "Đầu bếp Tàu ngầm · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_galley_cook", "assigned_vehicle_id": "ssn189", "appearance": pal_sub_cook, "area_report": "Khoang 4 Bếp Tàu ngầm: Nồi hải sản nóng hổi, cá biển kho & cà phê phin sẵn sàng tiếp sức kíp trực Lữ đoàn 189!", "dialogues": PackedStringArray(["Mời Thủ Trưởng dùng bữa hải sản nóng hổi tại Bếp tàu ngầm Kilo 636 ạ! Nồi canh chua cá biển đang sôi thơm lừng!", "Anh em thủy thủ Lữ đoàn 189 đi biển sâu vất vả nên em luôn nấu đủ chất nóng sốt cho cả tàu!"])},
+		{"id": "sub_5", "name": "Đại úy Phạm Hoàng Long", "role": "Kỹ sư Cơ Điện Diesel-Ắc quy · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_reactor_watch", "assigned_vehicle_id": "ssn189", "appearance": pal_navy_k82, "area_report": "Khoang 5 Cơ Điện Diesel-Điện: 2 tổ máy phát 30DG, tủ điện cao thế & giàn ắc quy sạc đầy 98.4%, độ ồn cực thấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hai tổ máy phát Diesel-Điện Kilo 636 và tủ điện cao thế vận hành ổn định 100%, giàn ắc quy đạt 98.4%!", "Hệ thống đường ống làm mát, nhiên liệu, khí nén và nắp hầm ắc quy dưới sàn đã kiểm tra kín tuyệt đối, sẵn sàng lặn tĩnh âm!"])},
+		{"id": "sub_6", "name": "Thiếu tá Nguyễn Trọng Nghĩa", "role": "Thuyền trưởng Tàu Ngầm Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "guest_house", "work": "submarine_interior", "slot": "sub_cic_chart", "assigned_vehicle_id": "ssn189", "appearance": pal_officer_white, "area_report": "Tàu ngầm Kilo 636 HQ-182 Hà Nội duy trì 100% khả năng lặn sâu tĩnh âm, 6 ống phóng 533mm & Klub-S sẵn sàng nhận lệnh tuần tra Trường Sa!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kíp tàu ngầm Kilo 636 HQ-182 chia ca trực chặt chẽ, có lệnh là toàn bộ 6 đồng chí cơ động xuống tàu ngay lập tức!", "Khi neo Cầu Cảng 1, anh em thay phiên trực khoang và lên bờ rèn thể lực, nghỉ tại Nhà Khách để luôn giữ tinh thần sung mãn nhất!"])},
 
 		# --- 10. V3.0 Wave 3: 2 Airfield Gate Guards + 6 UAV Battalion Crew (8 New NPCs -> 75 Total!) ---
 		{"id": "gate_guard_1", "name": "Hạ sĩ Trần Quang Khải", "role": "Vệ Binh Cổng Tây Sân Bay", "group": "airfield_guard", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_marine, "area_report": "Cổng Tây Sân Bay Trường Sa kiểm soát nghiêm ngặt 24/24, hàng rào bảo vệ đường băng & Tiểu đoàn UAV an toàn tuyệt đối!", "dialogues": PackedStringArray(["Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", "Báo cáo Thủ Trưởng, thanh chắn tự động và vọng gác Cổng Tây hoạt động chuẩn xác 100%!"])},
@@ -3324,6 +4147,46 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "og_mech_rot", "name": "KS. Đỗ Quốc Bảo", "role": "Kỹ sư Cơ điện Giàn khoan", "group": "oil_gas", "military": false, "home": "civilian_house_10", "work": "oil_gas_hq", "slot": "og_sandtable_w", "appearance": pal_og_mech_yel, "area_report": "Đội Cơ điện bảo dưỡng tua-bin phát điện, bơm cao áp, cẩu giàn khoan và phối hợp tiếp nhận vật tư từ tàu PSV Trường Sa-09!", "dialogues": PackedStringArray(["Chào Thủ Trưởng! Tôi vừa kiểm tra thiết bị phụ tùng trên cầu cảng tàu PSV Trường Sa-09 chuẩn bị chở ra bảo dưỡng cụm van BOP ngoài giàn!", "Tua-bin phát điện và bơm cao áp trên Giàn Đại Hùng-TS chịu hơi muối biển nên tổ cơ điện bảo dưỡng định kỳ cực kỳ cẩn thận!", "Mỗi khi tàu PSV cập bến kỹ thuật giàn hay trực thăng đổi ca hạ cánh, anh em cơ điện đều có mặt hỗ trợ kịp thời!"])},
 		{"id": "og_logistics", "name": "KS. Bùi Thanh Hải", "role": "Điều phối Hậu cần Dầu khí", "group": "oil_gas", "military": false, "home": "civilian_house_11", "work": "oil_gas_hq", "slot": "og_core_rack", "appearance": pal_og_log_yel, "area_report": "Trạm Bơm & Điều phối Hậu cần Dầu khí bảo đảm cung cấp nhiên liệu ổn định cho xe KamAZ-65224 vận chuyển tới Sân bay, Quân Cảng và Lữ đoàn 147!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Các bồn chứa nhiên liệu tại Trụ sở Dầu khí luôn sẵn sàng cấp dầu cho 3 tuyến xe KamAZ-65224 phục vụ toàn đảo!", "Vật tư khoan, hóa phẩm và đồ bảo hộ cho Giàn Đại Hùng-TS đã đóng kiện gọn gàng chờ tàu PSV Trường Sa-09 vận chuyển ra khơi!", "Nhờ nguồn nhiên liệu tại chỗ từ Cụm Dầu khí mà kho dự trữ nhiên liệu Đảo Trường Sa Lớn luôn giữ cân bằng vững chắc!"])},
 		{"id": "og_fso_admin", "name": "Chị Hoàng Ngọc Lan", "role": "Chuyên viên Tổng hợp & Xuất dầu FSO", "group": "oil_gas", "military": false, "body_type": "female_adult", "home": "civilian_house_8", "work": "oil_gas_hq", "slot": "og_admin_desk", "appearance": pal_og_fso_fem, "area_report": "Bộ phận Tổng hợp theo dõi mức chứa tàu kho nổi FSO Trường Sa-01, lập hồ sơ xuất bán dầu thô và điều tiết Quỹ Năng lượng Biển Đông!", "dialogues": PackedStringArray(["Chào Thủ Trưởng! Em đang theo dõi mức chứa bồn tàu kho nổi FSO Trường Sa-01 và chuẩn bị hồ sơ phê duyệt xuất bán dầu thô!", "Khi tồn kho FSO đạt trên 25%, Thủ Trưởng có thể phê duyệt xuất dầu trực tiếp trên Máy tính bảng Chỉ huy để tăng ngân sách và uy tín toàn đảo!", "Mọi chứng từ cấp bù nhiên liệu cho đảo và lịch luân chuyển kỹ sư ra giàn đều được cập nhật đầy đủ trên bàn điều phối ạ!"])},
+
+		# --- 15. V12.0.0 HQ-179 Đinh Tiên Hoàng Frigate Officer Crew (+6 -> group: "hq179") ---
+		{"id": "hq179_cpt", "name": "Trung tá Phạm Minh Dũng", "role": "Thuyền trưởng Tàu HQ-179", "group": "hq179", "military": true, "home": "guest_house", "work": "hq179_interior", "assigned_vehicle_id": "hq179", "appearance": pal_officer_white, "area_report": "Kỳ hạm HQ-179 Đinh Tiên Hoàng neo chuẩn Cầu Cảng Kỳ Hạm, radar Poliment AESA 4 mặt, 48 ống VLS và hệ thống CODAG đạt 100% sẵn sàng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kỳ hạm HQ-179 Đinh Tiên Hoàng luôn trong trạng thái sẵn sàng rời bến tuần tra Biển Đông trong 5 phút!", "Kíp sĩ quan tàu phối hợp chặt chẽ cùng tổ bay Ka-27PL bảo vệ vững chắc chủ quyền quần đảo Trường Sa!"])},
+		{"id": "hq179_pol", "name": "Thiếu tá Trần Quốc Thắng", "role": "Chính trị viên Tàu HQ-179", "group": "hq179", "military": true, "home": "guest_house", "work": "hq179_interior", "assigned_vehicle_id": "hq179", "appearance": pal_officer_white, "area_report": "Tập thể cán bộ chiến sĩ Kỳ hạm HQ-179 đoàn kết, kỷ luật nghiêm, 100% làm chủ vũ khí trang bị hiện đại!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tinh thần thủy thủ đoàn Kỳ hạm HQ-179 rất phấn khởi, sẵn sàng đi biển dài ngày bất kể sóng lớn!", "Khi tàu neo cảng, anh em tranh thủ giao lưu cùng quân dân trên đảo và dự sinh hoạt chính trị tại Sở Chỉ Huy!"])},
+		{"id": "hq179_nav", "name": "Đại úy Lê Hoàng Nam", "role": "Phó Thuyền trưởng Hàng hải · HQ-179", "group": "hq179", "military": true, "home": "guest_house", "work": "hq179_interior", "assigned_vehicle_id": "hq179", "appearance": pal_navy_officer, "area_report": "Hải đồ điện tử ECDIS, tuyến luồng ra vào Cầu Cảng Kỳ Hạm và điểm chuẩn tránh bãi cạn đều được cập nhật chuẩn xác từng mét!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hệ thống hải đồ điện tử ECDIS và radar hàng hải trên Đài Chỉ Huy Kính 360° HQ-179 hiệu chuẩn chính xác tuyệt đối!", "Mọi tuyến tuần tra quanh Đảo Đá Lớn, Đảo An Bang và Nhà Giàn DK1/15 đã nạp sẵn vào máy tính hàng hải!"])},
+		{"id": "hq179_wpn", "name": "Đại úy Nguyễn Tiến Đạt", "role": "Trưởng ngành Vũ khí - Tên lửa · HQ-179", "group": "hq179", "military": true, "home": "guest_house", "work": "hq179_interior", "assigned_vehicle_id": "hq179", "appearance": pal_navy_officer, "area_report": "Hầm phóng thẳng đứng 48 ống VLS (16 UKSK + 32 Redut), pháo hạm A-192M 130mm và tổ hợp phòng thủ tầm gần Palash nạp đủ đạn 100%!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Toàn bộ 48 ống phóng VLS và pháo hạm 130mm trên HQ-179 đều báo xanh sẵn sàng khai hỏa khi có lệnh!", "Ngành Vũ khí vừa hoàn tất kiểm tra điện tử hệ thống kiểm soát hỏa lực đa mục tiêu!"])},
+		{"id": "hq179_eng", "name": "Thượng úy Hoàng Gia Bảo", "role": "Trưởng ngành Cơ điện · HQ-179", "group": "hq179", "military": true, "home": "guest_house", "work": "hq179_interior", "assigned_vehicle_id": "hq179", "appearance": pal_navy_k82, "area_report": "Phòng máy CODAG gồm 2 tua-bin khí M90FR và 2 diesel 10D49 vận hành êm mượt, giúp HQ-179 tăng tốc lên 54 km/h nhẹ nhàng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hai tổ tua-bin khí M90FR và hộp số RO55 của Kỳ hạm HQ-179 vừa kiểm tra dầu áp suất đạt chuẩn 100%!", "Kíp cơ điện đảm bảo nguồn điện sạch liên tục cho hệ thống radar Poliment AESA và toàn bộ khoang tàu!"])},
+		{"id": "hq179_cic", "name": "Thượng úy Vũ Minh Quân", "role": "Sĩ quan Tác chiến CIC · HQ-179", "group": "hq179", "military": true, "home": "guest_house", "work": "hq179_interior", "assigned_vehicle_id": "hq179", "appearance": pal_navy_k82, "area_report": "Phòng Tác chiến CIC HQ-179 hòa mạng Link-T trực tiếp với Sở Chỉ Huy Đảo và C-295 AEW&C 8904, bám sát 360° không gian biển trời!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Bốn bàn điều khiển Poliment AESA trong Phòng CIC HQ-179 theo dõi sắc nét mọi mục tiêu tầm xa!", "Chỉ cần Thủ Trưởng hạ lệnh từ CIC hay Đài Chỉ Huy, toàn tàu triển khai đội hình tác chiến ngay tức khắc!"])},
+
+		# --- 16. V12.0.0 Coast Guard Officers: CSB 8002 (DN-2000) & CSB 8005 (Damen OPV 1800) (+10 -> group: "coast_guard") ---
+		{"id": "csb8002_cpt", "name": "Thiếu tá Nguyễn Hữu Tùng", "role": "Thuyền trưởng CSB 8002", "group": "coast_guard", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8002", "appearance": pal_csb_officer, "area_report": "Tàu Cảnh sát biển CSB 8002 (DN-2000) neo Cầu Cảng 3 Đông sẵn sàng tuần tra thực thi pháp luật và cứu hộ cứu nạn 24/7!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tàu CSB 8002 cùng xuồng RHIB và trực thăng SAR trên boong đuôi sẵn sàng xuất kích bất cứ lúc nào!", "Kíp tàu luôn coi việc cứu hộ bà con ngư dân gặp nạn trên biển là mệnh lệnh từ trái tim!"])},
+		{"id": "csb8002_pol", "name": "Đại úy Phan Văn Khoa", "role": "Chính trị viên CSB 8002", "group": "coast_guard", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8002", "appearance": pal_csb_officer, "area_report": "Cán bộ chiến sĩ CSB 8002 giữ vững bản lĩnh thực thi pháp luật trên biển, kiên quyết, kiên trì bảo vệ ngư trường Trường Sa!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Mỗi chuyến tuần tra của CSB 8002 đều kết hợp tuyên truyền pháp luật và trao tặng cờ Tổ quốc cho ngư dân!", "Anh em trên tàu rất tự hào được sát cánh cùng quân dân Đảo Trường Sa Lớn!"])},
+		{"id": "csb8002_xo", "name": "Đại úy Trần Đức Mạnh", "role": "Phó Thuyền trưởng CSB 8002", "group": "coast_guard", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8002", "appearance": pal_csb_officer, "area_report": "Hệ thống pháo 76mm, 23mm, 2 vòi rồng cao áp trái-phải và thang dây mạn trái CSB 8002 kiểm tra kỹ thuật hoàn hảo!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hai vòi rồng áp lực cao và đài chỉ huy tự lái của CSB 8002 vận hành trơn tru 100%!", "Khi Thủ Trưởng thả Flycam từ sàn đáp đuôi tàu, tôi sẽ trực tiếp giữ hải trình ổn định và tránh đảo an toàn!"])},
+		{"id": "csb8002_rhib", "name": "Thượng úy Đặng Quang Vinh", "role": "Sĩ quan Xuồng RHIB & SAR · CSB 8002", "group": "coast_guard", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8002", "appearance": pal_csb_field, "area_report": "Cần cẩu davit mạn trái và xuồng cao tốc RHIB CSB 8002-01 sẵn sàng hạ thủy áp sát tàu bị nạn trong 90 giây!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Xuồng cao tốc RHIB CSB 8002-01 nạp đầy nhiên liệu, động cơ đẩy phản lực nổ máy ngay lần đề đầu tiên!", "Sóng cấp 6-7 anh em tổ RHIB vẫn áp sát vớt người bị nạn an toàn tuyệt đối!"])},
+		{"id": "csb8002_med", "name": "Trung úy QNCN Lê Thị Thu Trang", "role": "Quân y & Cứu hộ · CSB 8002", "group": "coast_guard", "military": true, "body_type": "female_adult", "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8002", "appearance": pal_csb_med_fem, "area_report": "Túi cấp cứu chống đuối nước, bình oxy y tế và khoang sơ cứu trên CSB 8002 đồng bộ chặt chẽ với Bệnh Viện Quân Dân Y đảo!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cơ số thuốc cấp cứu trên biển và cáng nổi của CSB 8002 luôn kiểm tra đầy đủ từng ngày!", "Khi đưa nạn nhân SAR về Cầu Cảng 3, em phối hợp ngay với xe cấp cứu 115 chuyển vào Bệnh Viện Quân Dân Y ạ!"])},
+		{"id": "csb8005_cpt", "name": "Thiếu tá Đinh Xuân Trường", "role": "Thuyền trưởng CSB 8005 (OPV 1800)", "group": "coast_guard", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8005", "appearance": pal_csb_officer, "area_report": "Tàu CSB 8005 (Damen OPV 1800) neo Cầu Cảng 3 Tây sẵn sàng tuần tra dài ngày và mở sàn đáp trực thăng đón EC-225!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tàu CSB 8005 thiết kế mũi rìu Damen OPV 1800 vượt sóng cực êm, sàn đáp đuôi luôn mở sẵn đón trực thăng EC-225!", "Chỉ cần có tín hiệu cấp cứu SAR ngoài khơi, CSB 8005 nhổ neo tăng tốc ứng cứu ngay lập tức!"])},
+		{"id": "csb8005_pol", "name": "Đại úy Võ Hoàng Phúc", "role": "Chính trị viên CSB 8005", "group": "coast_guard", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8005", "appearance": pal_csb_officer, "area_report": "Cán bộ chiến sĩ CSB 8005 quyết tâm hoàn thành xuất sắc nhiệm vụ tuần tra bảo vệ chủ quyền và cứu hộ hàng hải vùng biển Trường Sa!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Biên chế mới trên tàu CSB 8005 làm chủ hoàn toàn trang thiết bị hiện đại, tinh thần thi đua rất cao!", "Hai tàu CSB 8002 và CSB 8005 phối hợp nhịp nhàng thành điểm tựa vững chắc cho bà con ngư dân!"])},
+		{"id": "csb8005_xo", "name": "Đại úy Bùi Thanh Lâm", "role": "Phó Thuyền trưởng CSB 8005", "group": "coast_guard", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8005", "appearance": pal_csb_officer, "area_report": "Pháo 76mm, pháo tự động 30mm, hệ thống định vị và đèn hiệu sàn đáp trực thăng CSB 8005 kiểm tra đạt chuẩn 100%!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Sàn đáp mở đuôi tàu CSB 8005 đã kẻ vạch chuẩn và kiểm tra hệ thống lưới chống trượt đón EC-225!", "Hệ thống pháo 76mm và 30mm cùng bộ định vị hàng hải luôn duy trì sẵn sàng chiến đấu cao nhất!"])},
+		{"id": "csb8005_rhib", "name": "Thượng úy Phạm Công Minh", "role": "Sĩ quan Tuần tra & RHIB · CSB 8005", "group": "coast_guard", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8005", "appearance": pal_csb_field, "area_report": "Xuồng cao tốc RHIB CSB 8005-01 cùng dây kéo, phao cứu sinh tự bơm đã sẵn sàng cho mọi tình huống cứu nạn!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tổ xuồng RHIB CSB 8005-01 luyện tập hạ thủy cứu hộ liên tục để rút ngắn tối đa thời gian tiếp cận nạn nhân!", "Thủ Trưởng cứ yên tâm, mọi phao tròn, đèn hiệu và bộ đàm chống nước trên xuồng đều đầy pin 100%!"])},
+		{"id": "csb8005_med", "name": "Trung úy QNCN Nguyễn Ngọc Ánh", "role": "Quân y & Cứu hộ · CSB 8005", "group": "coast_guard", "military": true, "body_type": "female_adult", "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb8005", "appearance": pal_csb_med_fem, "area_report": "Khoang quân y CSB 8005 trang bị đủ bộ hồi sức cấp cứu, cáng nâng trực thăng và thuốc men phục vụ cứu hộ hàng hải!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Em vừa kiểm kê xong tủ thuốc cấp cứu và máy đo SpO2 trên tàu CSB 8005, sẵn sàng tiếp nhận bệnh nhân SAR!", "Nếu cần chuyển gấp bằng trực thăng EC-225, sân đáp đuôi CSB 8005 rất thuận tiện cho việc bàn giao nạn nhân ạ!"])},
+
+		# --- 17. V12.0.0 Full Aircrews for All 9 Aircraft & Helicopters (+18 -> group: "aviation", total 20 military aviation!) ---
+		{"id": "pil_ec225_1", "name": "Thiếu tá Trần Hải Đăng", "role": "Cơ trưởng Trực thăng SAR EC-225", "group": "aviation", "military": true, "home": "guest_house", "work": "air_terminal", "assigned_vehicle_id": "ec225", "appearance": pal_pilot_cmd, "area_report": "Trực thăng EC-225 Super Puma tại Sân đỗ H luôn đầy nhiên liệu, sẵn sàng đưa Thủ Trưởng công tác hoặc bay SAR cẩu nạn nhân!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Trực thăng EC-225 kiểm tra động cơ Makila 2A1 đạt chuẩn 100%, sẵn sàng cất cánh ra DK1/15, Giàn Đại Hùng-TS hay sàn đáp CSB 8005!", "Hệ thống tự cân bằng hạ cánh và bộ tời cứu hộ SAR mới trên EC-225 hoạt động cực kỳ chính xác ạ!"])},
+		{"id": "pil_ec225_2", "name": "Đại úy Lê Quang Trung", "role": "Cơ phó & Vận hành Tời SAR EC-225", "group": "aviation", "military": true, "home": "guest_house", "work": "air_terminal", "assigned_vehicle_id": "ec225", "appearance": pal_pilot_co, "area_report": "Hệ thống cáp tời cứu hộ SarHeliHoistKit, giỏ cứu hộ và dây an toàn trên EC-225 kiểm định chịu tải an toàn tuyệt đối!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Bộ cáp tời cứu hộ điện trên EC-225 vận hành êm mượt, sẵn sàng treo lơ lửng cẩu ngư dân trong sóng lớn!", "Khi có lệnh bay SAR, tổ bay EC-225 chỉ mất chưa đầy 2 phút để cơ động ra sân đỗ H và khởi động cánh quạt!"])},
+		{"id": "pil_vn8618_1", "name": "Đại úy Nguyễn Xuân Bắc", "role": "Cơ trưởng Trực thăng VN-8618", "group": "aviation", "military": true, "home": "guest_house", "work": "air_terminal", "assigned_vehicle_id": "vn8618", "appearance": pal_pilot_cmd, "area_report": "Trực thăng tiếp tế VN-8618 bảo đảm tuyến bay định kỳ và cấp cứu MEDEVAC giữa Đảo Trường Sa Lớn, Nhà Giàn DK1/15 và Giàn Đại Hùng-TS!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Trực thăng VN-8618 luôn sẵn sàng cất cánh tiếp tế hàng tươi sống, đổi ca kỹ sư và bay cấp cứu khẩn cấp!", "Tổ bay thuộc lòng từng hướng gió tại sàn đáp Nhà Giàn DK1/15 và Giàn khoan Đại Hùng-TS!"])},
+		{"id": "pil_vn8618_2", "name": "Thượng úy Phạm Nhật Minh", "role": "Cơ phó Trực thăng VN-8618", "group": "aviation", "military": true, "home": "guest_house", "work": "air_terminal", "assigned_vehicle_id": "vn8618", "appearance": pal_pilot_co, "area_report": "Hệ thống cẩu hàng treo ngoài, thông số khí tượng tuyến bay và kênh ATC sân đỗ tiếp tế của VN-8618 hoạt động hoàn hảo!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hàng tiếp tế cho DK1/15 và Giàn khoan đã cân tải chuẩn tâm, đảm bảo cất hạ cánh êm ái an toàn!", "Mỗi khi bay SAR, chúng em phối hợp chặt với xe cấp cứu 115 đón ngay cạnh sân đỗ H!"])},
+		{"id": "pil_su30_8581_1", "name": "Trung tá Vũ Quốc Khánh", "role": "Phi đội trưởng Tiêm kích Su-30MK2 8581", "group": "aviation", "military": true, "home": "guest_house", "work": "aewc_bunker", "assigned_vehicle_id": "su30_8581", "appearance": pal_pilot_cmd, "area_report": "Biên đội tiêm kích đa năng Su-30MK2 8581 & 8582 trực chiến QRA Lô P-I sẵn sàng xuất kích đánh chặn mục tiêu ADIZ trong vài phút!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tiêm kích Su-30MK2 số hiệu 8581 và biên đội trực chiến QRA sẵn sàng bật tăng lực rời đường băng 09/27 ngay khi có lệnh!", "Động cơ AL-31FP và tên lửa R-77, Kh-31A trên chiếc 8581 đã kiểm tra thông mạch hoàn hảo!"])},
+		{"id": "pil_su30_8581_2", "name": "Đại úy Hoàng Anh Tuấn", "role": "Sĩ quan Vũ khí WSO Su-30MK2 8581", "group": "aviation", "military": true, "home": "guest_house", "work": "aewc_bunker", "assigned_vehicle_id": "su30_8581", "appearance": pal_pilot_co, "area_report": "Radar điều khiển hỏa lực N001VEP, đường truyền dữ liệu Link-T và hệ thống tác chiến điện tử trên Su-30MK2 8581 hoạt động 100%!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Buồng lái sau Su-30MK2 8581 đồng bộ trực tiếp mục tiêu không và biển từ mạng C4ISR và máy bay AEW&C 8904!", "Sẵn sàng cơ động đội hình biên đội 2 chiếc bảo vệ tuyệt đối vùng trời Quần đảo Trường Sa!"])},
+		{"id": "pil_su30_8582_1", "name": "Thiếu tá Đỗ Minh Hiếu", "role": "Phi công chính Tiêm kích Su-30MK2 8582", "group": "aviation", "military": true, "home": "guest_house", "work": "aewc_bunker", "assigned_vehicle_id": "su30_8582", "appearance": pal_pilot_cmd, "area_report": "Tiêm kích Su-30MK2 số hiệu 8582 tại Bay F2 Sân đỗ QRA nạp đủ nhiên liệu, dù giảm tốc và pháo sáng cảnh báo sẵn sàng xuất kích!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Số 2 biên đội Su-30MK2 8582 sẵn sàng cất cánh giữ đội hình bậc thang phải cùng Phi đội trưởng 8581!", "Được bay giữ bầu trời Trường Sa là vinh dự lớn nhất của người phi công Không quân Nhân dân Việt Nam!"])},
+		{"id": "pil_su30_8582_2", "name": "Thượng úy Ngô Văn Toàn", "role": "Sĩ quan Vũ khí WSO Su-30MK2 8582", "group": "aviation", "military": true, "home": "guest_house", "work": "aewc_bunker", "assigned_vehicle_id": "su30_8582", "appearance": pal_pilot_co, "area_report": "Hệ thống dẫn đường quán tính, nhận diện địch-ta IFF và treo vũ khí của Su-30MK2 8582 đạt trạng thái sẵn sàng chiến đấu cấp 1!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tham số bay tuần tra CAP và trinh sát chuỗi đảo ngoài khơi đã nạp sẵn vào máy tính bay Su-30MK2 8582!", "Hệ thống thông tin chỉ huy với Tháp ATC và Hầm AEW&C cực kỳ rõ nét ạ!"])},
+		{"id": "pil_c295m_1", "name": "Thiếu tá Bùi Mạnh Hùng", "role": "Cơ trưởng Vận tải C-295M 8901", "group": "aviation", "military": true, "home": "guest_house", "work": "air_terminal", "assigned_vehicle_id": "c295m", "appearance": pal_pilot_cmd, "area_report": "Máy bay vận tải quân sự C-295M 8901 tại Stand 1 sẵn sàng cầu hàng không chở vật tư, đoàn công tác và cấp cứu MEDEVAC về đất liền!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! C-295M 8901 đã kiểm tra khoang hàng đuôi và hệ thống cáng y tế, sẵn sàng bay tuyến Cam Ranh - Trường Sa!", "Đèn PAPI-4 góc 3.6° trên đường băng 09/27 giúp chúng em hạ cánh cực chuẩn ngay cả lúc chiều tối!"])},
+		{"id": "pil_c295m_2", "name": "Đại úy Trịnh Quốc Việt", "role": "Cơ phó Vận tải C-295M 8901", "group": "aviation", "military": true, "home": "guest_house", "work": "air_terminal", "assigned_vehicle_id": "c295m", "appearance": pal_pilot_co, "area_report": "Hồ sơ tải trọng, nhiên liệu dự phòng và kế hoạch bay khí tượng hành lang đất liền của C-295M 8901 đã phê duyệt đầy đủ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tổ bay C-295M 8901 vừa hoàn tất kiểm tra hệ thống điện tử buồng lái và phanh đảo chiều cánh quạt!", "Mỗi chuyến hạ cánh mang thư từ và nhu yếu phẩm ra cho anh em trên đảo là niềm vui lớn nhất của tổ bay!"])},
+		{"id": "pil_aewc_1", "name": "Thiếu tá Phan Thanh Sơn", "role": "Cơ trưởng Cảnh báo sớm AEW&C 8904", "group": "aviation", "military": true, "home": "guest_house", "work": "aewc_bunker", "assigned_vehicle_id": "c295_aewc", "appearance": pal_pilot_cmd, "area_report": "Máy bay cảnh báo sớm C-295 AEW&C 8904 trực trong Nhà vòm Stand 2, sẵn sàng lên độ cao 260m mở vòng quét radar 360° tầm xa!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! C-295 AEW&C 8904 trong Nhà vòm S2 luôn sẵn sàng lăn ra đường băng 09/27 bay cảnh giới bầu trời Trường Sa!", "Khi chúng em lên vị trí trực ban trên không, mọi mục tiêu bay thấp ngoài tầm radar mặt đất đều hiện rõ trên màn hình Sở Chỉ Huy!"])},
+		{"id": "pil_aewc_2", "name": "Đại úy Lưu Đức Huy", "role": "Sĩ quan Radar bay AEW&C 8904", "group": "aviation", "military": true, "home": "guest_house", "work": "aewc_bunker", "assigned_vehicle_id": "c295_aewc", "appearance": pal_pilot_co, "area_report": "Đĩa radar AESA EL/W-2090 trên lưng C-295 AEW&C 8904 và đường truyền Link-T đồng bộ tuyệt đối với Hầm C4ISR & Su-30MK2!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Tổ hợp radar bay 360° trên chiếc 8904 đã hiệu chỉnh sạch nhiễu mặt biển, sẵn sàng dẫn đường đánh chặn!", "Tín hiệu IFF nhận diện tàu cá và máy bay dân dụng được phân loại tự động cực nhanh!"])},
+		{"id": "pil_casa_1", "name": "Đại úy Đặng Hoàng Long", "role": "Cơ trưởng Tuần thám CASA-212", "group": "aviation", "military": true, "home": "guest_house", "work": "air_terminal", "assigned_vehicle_id": "casa212", "appearance": pal_pilot_cmd, "area_report": "Máy bay tuần thám biển CASA-212 8981 sẵn sàng xuất kích trinh sát các đảo nổi, đảo chìm và hỗ trợ tìm kiếm cứu nạn trên biển!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! CASA-212 8981 kiểm tra tiền bay hoàn tất, sẵn sàng tuần thám độ cao 95m chụp ảnh quang học toàn vùng biển!", "Cửa sổ quan sát lồi hai bên thân máy bay giúp tổ bay phát hiện phao cứu sinh từ cự ly rất xa!"])},
+		{"id": "pil_casa_2", "name": "Thượng úy Mai Văn Kiên", "role": "Cơ phó Tuần thám CASA-212", "group": "aviation", "military": true, "home": "guest_house", "work": "air_terminal", "assigned_vehicle_id": "casa212", "appearance": pal_pilot_co, "area_report": "Radar biển MSS-6000, hệ thống liên lạc VHF hàng hải và bản đồ ngư trường trên CASA-212 8981 vận hành ổn định 100%!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Radar quét mặt biển của CASA-212 cập nhật vị trí tàu thuyền liên tục về Trung tâm Chỉ huy!", "Thời tiết hôm nay tầm nhìn tốt, rất thuận lợi cho chuyến bay tuần thám quanh quần đảo Trường Sa!"])},
+		{"id": "pil_ka27_1", "name": "Đại úy Cao Hữu Nghĩa", "role": "Cơ trưởng Trực thăng Ka-27PL 7543", "group": "aviation", "military": true, "home": "guest_house", "work": "hq179_interior", "assigned_vehicle_id": "ka27pl", "appearance": pal_pilot_cmd, "area_report": "Trực thăng săn ngầm đồng trục Ka-27PL 7543 biên chế trong hầm đuôi Kỳ hạm HQ-179, sẵn sàng xuất kích săn ngầm ASW mọi cấp sóng!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Cánh quạt đồng trục ngược chiều giúp Ka-27PL 7543 giữ ổn định tuyệt vời khi cất hạ cánh trên boong HQ-179 trong gió lớn!", "Có lệnh từ Kỳ hạm là tổ bay đẩy máy bay ra sàn đáp H và cất cánh tuần tra chống ngầm ngay!"])},
+		{"id": "pil_ka27_2", "name": "Thượng úy Tạ Minh Đức", "role": "Hoa tiêu Sonar Ka-27PL 7543", "group": "aviation", "military": true, "home": "guest_house", "work": "hq179_interior", "assigned_vehicle_id": "ka27pl", "appearance": pal_pilot_co, "area_report": "Hệ thống sonar nhúng VGS-3, phao thủy âm và khoang ngư lôi chống ngầm của Ka-27PL 7543 đồng bộ chặt chẽ với CIC HQ-179!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Bộ tời sonar nhúng và máy phân tích thủy âm trên Ka-27PL 7543 vừa kiểm tra đạt độ nhạy chuẩn 100%!", "Tổ bay phối hợp nhịp nhàng với Thuyền trưởng Phạm Minh Dũng và Phòng CIC HQ-179 trong mọi bài diễn tập ASW!"])},
+		{"id": "pil_csbsar_1", "name": "Đại úy Trương Công Thành", "role": "Cơ trưởng Trực thăng CSB SAR", "group": "aviation", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb_sar", "appearance": pal_pilot_cmd, "area_report": "Trực thăng CSB SAR-01 trên sàn đáp đuôi tàu CSB 8002 sẵn sàng cất cánh bay tuần tra bảo vệ tàu và cẩu cứu hộ khẩn cấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Trực thăng CSB SAR-01 chốt dây neo an toàn trên sàn đáp CSB 8002, mở máy cất cánh ngay khi có tín hiệu cứu nạn!", "Tổ bay tập luyện thường xuyên các phương án hạ cánh boong tàu đang chạy trên sóng cấp 5-6!"])},
+		{"id": "pil_csbsar_2", "name": "Thượng úy Hồ Quang Huy", "role": "Cơ phó Trực thăng CSB SAR", "group": "aviation", "military": true, "home": "guest_house", "work": "guest_house", "assigned_vehicle_id": "csb_sar", "appearance": pal_pilot_co, "area_report": "Đèn rọi tìm kiếm ban đêm, bộ đàm kênh 16 hàng hải và giỏ cứu sinh của CSB SAR-01 luôn trong trạng thái sẵn sàng 100%!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Đèn tìm kiếm và bộ đàm cứu nạn kênh 16 trên trực thăng CSB SAR-01 đã kiểm tra rõ nét 100%!", "Khi tàu CSB 8002 nhổ neo rời Cầu Cảng 3 Đông, tổ bay chúng em cơ động lên tàu đồng hành ngay lập tức!"])},
 	]
 
 	var group_extra_lines: Dictionary = {
@@ -3354,11 +4217,11 @@ func _spawn_all_56_npcs() -> void:
 		]),
 		"fisherman": PackedStringArray([
 			"Trường Sa là ngôi nhà thứ hai giữa biển khơi của bà con ngư dân miền Trung chúng tôi!",
-			"Nhờ nước ngọt, đá lạnh và Trạm Y tế đảo mà mỗi chuyến ra khơi tụi em vững tâm hẳn!",
+			"Nhờ nước ngọt, đá lạnh và Bệnh Viện Quân Dân Y đảo mà mỗi chuyến ra khơi tụi em vững tâm hẳn!",
 			"Mùa này cá ngừ đại dương và mực ống trúng đậm, bà con ai cũng phấn khởi!",
 		]),
 		"medical": PackedStringArray([
-			"Bệnh xá Quân Dân Y luôn sáng đèn 24/7 chăm lo sức khỏe cho chiến sĩ, bà con và ngư dân!",
+			"Bệnh Viện Quân Dân Y luôn sáng đèn 24/7 chăm lo sức khỏe cho chiến sĩ, bà con và ngư dân!",
 			"Thủ Trưởng đi kiểm tra ngoài nắng nhớ uống đủ nước và giữ gìn sức khỏe nhé!",
 			"Tủ thuốc cấp cứu và máy theo dõi sinh tồn đã kiểm định đầy đủ, sẵn sàng mọi tình huống!",
 		]),
@@ -3416,12 +4279,23 @@ func _spawn_all_56_npcs() -> void:
 			"Nguồn nhiên liệu ổn định từ Cụm Dầu khí giúp tàu thuyền, máy bay và doanh trại trên đảo luôn vững vàng!",
 			"Cảm ơn Thủ Trưởng cùng lực lượng Hải quân và Cảnh sát biển luôn bảo vệ an toàn vùng biển quanh giàn khoan!",
 		]),
+		"hq179": PackedStringArray([
+			"Kỳ hạm HQ-179 Đinh Tiên Hoàng là lá chắn thép trên mặt biển bảo vệ chủ quyền Quần đảo Trường Sa!",
+			"Cán bộ chiến sĩ tàu HQ-179 rèn luyện chính quy, làm chủ hoàn toàn hệ thống Poliment AESA và 48 ống VLS!",
+			"Hải trình dài ngày trên Biển Đông càng thêm vững tin khi có Sở Chỉ Huy Trường Sa luôn sát cánh!",
+		]),
+		"coast_guard": PackedStringArray([
+			"Cảnh sát biển Việt Nam kiên quyết, kiên trì thực thi pháp luật và làm điểm tựa vững chắc cho bà con ngư dân!",
+			"Biên đội CSB 8002 và CSB 8005 luôn duy trì trực cứu hộ cứu nạn SAR 24/7 trên vùng biển Trường Sa!",
+			"Mỗi chuyến cứu nạn thành công đưa ngư dân về Bệnh Viện Quân Dân Y an toàn là niềm hạnh phúc lớn nhất của anh em!",
+		]),
 	}
 
 	_gate_guards.clear()
 	_gate_guard_cd.clear()
 	_family_npcs.clear()
 	_student_npcs.clear()
+	_crew_npcs.clear()
 	_hq_patrol_loop_guard3.clear()
 	_hq_patrol_loop_guard4.clear()
 
@@ -3456,6 +4330,8 @@ func _spawn_all_56_npcs() -> void:
 			_family_npcs.append(npc)
 		if npc.is_student:
 			_student_npcs.append(npc)
+		if not npc.assigned_vehicle_id.is_empty():
+			_crew_npcs.append(npc)
 		if npc.faction_group == "airfield_guard" or npc.npc_id == "hq_guard_1" or npc.npc_id == "hq_guard_2":
 			_gate_guards.append(npc)
 			_gate_guard_cd.append(0.0)

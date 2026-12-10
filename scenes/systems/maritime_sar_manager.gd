@@ -671,6 +671,7 @@ var _victims_picked_up: bool = false
 var _elapsed_sec: float = 0.0
 var _remaining_sec: float = PRIORITY_TIMEOUT_SEC
 var _priority_expired: bool = false
+var _sar_fast_buff_active: bool = false
 var _ambulance_fallback_timer: float = -1.0
 var _auto_spawn_timer: float = 420.0
 var _poll_accum: float = 0.0
@@ -795,7 +796,8 @@ func reset_for_new_game() -> void:
 	_handoff_started = false
 	_victims_picked_up = false
 	_elapsed_sec = 0.0
-	_remaining_sec = PRIORITY_TIMEOUT_SEC
+	_sar_fast_buff_active = _has_meeting_buff("sar_fast_response")
+	_remaining_sec = _effective_priority_timeout_sec()
 	_priority_expired = false
 	_ambulance_fallback_timer = -1.0
 	_completed_count = 0
@@ -902,8 +904,26 @@ func trigger_manual_sar_mission() -> Dictionary:
 	return _spawn_sar_mission(true)
 
 
+func _has_meeting_buff(buff_id: String) -> bool:
+	if not is_inside_tree():
+		return false
+	var tree := get_tree()
+	if tree == null:
+		return false
+	var mm: Node = tree.get_first_node_in_group("hq_meeting_manager")
+	if mm != null and is_instance_valid(mm) and mm.has_method("has_active_buff"):
+		return bool(mm.call("has_active_buff", buff_id))
+	return false
+
+
+func _effective_priority_timeout_sec() -> float:
+	return PRIORITY_TIMEOUT_SEC + (60.0 if _sar_fast_buff_active else 0.0)
+
+
 func get_dispatch_options() -> Array[Dictionary]:
 	_resolve_missing_refs()
+	_sar_fast_buff_active = _has_meeting_buff("sar_fast_response")
+	var air_spd_mult: float = 1.20 if _sar_fast_buff_active else 1.0
 	var tgt_xz := _target_xz if _state != SarState.IDLE else Vector2(850.0, 450.0)
 	var out: Array[Dictionary] = []
 
@@ -911,7 +931,7 @@ func get_dispatch_options() -> Array[Dictionary]:
 	var ec_pos := _get_unit_xz(_ec225, Vector2(EC225_PICKUP_POS.x, EC225_PICKUP_POS.z))
 	var ec_d := ec_pos.distance_to(tgt_xz)
 	var ec_ret := tgt_xz.distance_to(Vector2(EC225_PICKUP_POS.x, EC225_PICKUP_POS.z))
-	var ec_eta := maxi(35, roundi((ec_d + ec_ret) / 48.0 + 38.0))
+	var ec_eta := maxi(30, roundi((ec_d + ec_ret) / (48.0 * air_spd_mult) + 38.0))
 	var ec_rdy_info := _check_ec225_ready()
 	out.append({
 		"id": "ec225",
@@ -927,13 +947,14 @@ func get_dispatch_options() -> Array[Dictionary]:
 		"pickup_kind": "ec225_pad",
 		"pickup_label": "Sân bay Trường Sa · Sân đỗ H EC-225",
 		"dropoff_pos": EC225_PICKUP_POS,
+		"sar_fast_response": _sar_fast_buff_active,
 	})
 
 	# 2. VN-8618 Naval Helicopter
 	var vn_pos := _get_unit_xz(_vn8618, Vector2(VN8618_PICKUP_POS.x, VN8618_PICKUP_POS.z))
 	var vn_d := vn_pos.distance_to(tgt_xz)
 	var vn_ret := tgt_xz.distance_to(Vector2(VN8618_PICKUP_POS.x, VN8618_PICKUP_POS.z))
-	var vn_eta := maxi(42, roundi((vn_d + vn_ret) / 36.0 + 42.0))
+	var vn_eta := maxi(35, roundi((vn_d + vn_ret) / (36.0 * air_spd_mult) + 42.0))
 	var vn_rdy_info := _check_vn8618_ready()
 	out.append({
 		"id": "vn8618",
@@ -949,6 +970,7 @@ func get_dispatch_options() -> Array[Dictionary]:
 		"pickup_kind": "vn8618_pad",
 		"pickup_label": "Sân bay Trường Sa · Sân đỗ VN-8618",
 		"dropoff_pos": VN8618_PICKUP_POS,
+		"sar_fast_response": _sar_fast_buff_active,
 	})
 
 	# 3. CSB 8002 Coast Guard Ship + RHIB
@@ -1004,7 +1026,10 @@ func dispatch_asset(asset_id: String) -> bool:
 	_resolve_missing_refs()
 	_connect_unit_signals()
 	var norm := asset_id.strip_edges().to_lower()
+	_sar_fast_buff_active = _has_meeting_buff("sar_fast_response")
 	var v_info := _build_victim_payload(norm)
+	v_info["sar_fast_response"] = _sar_fast_buff_active
+	v_info["speed_mult"] = 1.20 if _sar_fast_buff_active else 1.0
 	var ok := false
 	var unit_label := ""
 
@@ -1048,11 +1073,13 @@ func dispatch_asset(asset_id: String) -> bool:
 	_stage_detail_vi = "%s đang xuất kích khẩn ra hiện trường SOS!" % unit_label
 	if _audio_mgr != null and is_instance_valid(_audio_mgr) and _audio_mgr.has_method("play_radar_lock_tone"):
 		_audio_mgr.call("play_radar_lock_tone")
-	sar_announced.emit("[CỨU HỘ SAR] Đã điều động %s ra tọa độ (%.0f, %.0f) cứu %s!" % [
+	var sar_buff_note := " [Buff Ứng trực SAR: +60s mốc nhanh · +50% thưởng]" if _sar_fast_buff_active else ""
+	sar_announced.emit("[CỨU HỘ SAR] Đã điều động %s ra tọa độ (%.0f, %.0f) cứu %s!%s" % [
 		unit_label,
 		_target_xz.x,
 		_target_xz.y,
 		str(_active_mission.get("name", "ngư dân")),
+		sar_buff_note,
 	])
 	_sync_map_marker_cache()
 	sar_state_changed.emit(get_sar_ui_snapshot())
@@ -1108,6 +1135,8 @@ func get_sar_ui_snapshot() -> Dictionary:
 		"rescue_unit_label": _dispatched_unit_label,
 		"victims_picked_up": _victims_picked_up,
 		"can_track_camera": _state != SarState.IDLE,
+		"sar_fast_response": _sar_fast_buff_active,
+		"fast_bonus_window_sec": FAST_BONUS_WINDOW_SEC + (60.0 if _sar_fast_buff_active else 0.0),
 	}
 
 
@@ -1212,7 +1241,7 @@ func _process(delta: float) -> void:
 
 	# Active SAR Mission countdown & fallback transfer
 	_elapsed_sec += dt
-	_remaining_sec = maxf(0.0, PRIORITY_TIMEOUT_SEC - _elapsed_sec)
+	_remaining_sec = maxf(0.0, _effective_priority_timeout_sec() - _elapsed_sec)
 
 	if _ambulance_fallback_timer > 0.0:
 		_ambulance_fallback_timer -= dt
@@ -1231,6 +1260,7 @@ func _process(delta: float) -> void:
 	_poll_accum += dt
 	if _poll_accum >= 0.5:
 		_poll_accum = 0.0
+		_sar_fast_buff_active = _has_meeting_buff("sar_fast_response")
 		_ref_poll_counter += 1
 		if _ref_poll_counter >= 4:
 			_ref_poll_counter = 0
@@ -1281,7 +1311,8 @@ func _spawn_sar_mission(is_manual: bool) -> Dictionary:
 	_handoff_started = false
 	_victims_picked_up = false
 	_elapsed_sec = 0.0
-	_remaining_sec = PRIORITY_TIMEOUT_SEC
+	_sar_fast_buff_active = _has_meeting_buff("sar_fast_response")
+	_remaining_sec = _effective_priority_timeout_sec()
 	_priority_expired = false
 	_ambulance_fallback_timer = -1.0
 	_stage_detail_vi = "Đang chờ Thủ trưởng chọn lực lượng cứu hộ hoặc tự lái ra ứng cứu!"
@@ -1613,17 +1644,23 @@ func _complete_sar_mission(victim_info: Dictionary) -> void:
 	if unit_lbl.is_empty():
 		unit_lbl = "Lực lượng SAR Trường Sa"
 
+	var has_sar_buff: bool = _sar_fast_buff_active or _has_meeting_buff("sar_fast_response")
+	var fast_window_sec: float = FAST_BONUS_WINDOW_SEC + (60.0 if has_sar_buff else 0.0)
+	var prio_window_sec: float = PRIORITY_TIMEOUT_SEC + (60.0 if has_sar_buff else 0.0)
 	var p_bonus := 0.0
 	var m_bonus := 0.0
 	var tier_vi := "Hoàn thành ngoài mốc ưu tiên"
-	if _elapsed_sec <= FAST_BONUS_WINDOW_SEC:
+	if _elapsed_sec <= fast_window_sec:
 		p_bonus = 25.0
 		m_bonus = 15.0
-		tier_vi = "XUẤT SẮC (< 5 phút)"
-	elif _elapsed_sec <= PRIORITY_TIMEOUT_SEC:
+		tier_vi = "XUẤT SẮC (< 6 phút · Buff SAR)" if has_sar_buff else "XUẤT SẮC (< 5 phút)"
+	elif _elapsed_sec <= prio_window_sec:
 		p_bonus = 15.0
 		m_bonus = 10.0
-		tier_vi = "HOÀN THÀNH (< 10 phút)"
+		tier_vi = "HOÀN THÀNH (< 11 phút · Buff SAR)" if has_sar_buff else "HOÀN THÀNH (< 10 phút)"
+	if has_sar_buff:
+		p_bonus = snappedf(p_bonus * 1.5, 0.5)
+		m_bonus = snappedf(m_bonus * 1.5, 0.5)
 
 	if _game_state != null and is_instance_valid(_game_state):
 		if p_bonus > 0.0 and _game_state.has_method("add_prestige"):
@@ -1654,9 +1691,13 @@ func _complete_sar_mission(victim_info: Dictionary) -> void:
 		"morale_delta": m_bonus,
 		"tier": tier_vi,
 		"completed_count": _completed_count,
+		"sar_fast_response": has_sar_buff,
 	}
 
-	var bonus_txt := (" (+%.0f Uy tín, +%.0f Tình Quân Dân)" % [p_bonus, m_bonus]) if (p_bonus > 0.0 or m_bonus > 0.0) else ""
+	var p_fmt := ("%.1f" % p_bonus) if absf(p_bonus - roundf(p_bonus)) > 0.05 else ("%.0f" % p_bonus)
+	var m_fmt := ("%.1f" % m_bonus) if absf(m_bonus - roundf(m_bonus)) > 0.05 else ("%.0f" % m_bonus)
+	var sar_buff_done := " · Buff Ứng trực SAR +50%" if has_sar_buff else ""
+	var bonus_txt := (" (+%s Uy tín, +%s Tình Quân Dân%s)" % [p_fmt, m_fmt, sar_buff_done]) if (p_bonus > 0.0 or m_bonus > 0.0) else ""
 	var done_msg := "[CỨU HỘ SAR THÀNH CÔNG · %s] %s đã nhập Bệnh Viện Quân Dân Y Trường Sa an toàn nhờ %s & Xe Cấp Cứu 115%s! Ghé Bệnh Viện thăm hỏi ngư dân." % [
 		tier_vi,
 		str(merged.get("name", "Ngư dân")),
@@ -1676,7 +1717,8 @@ func _complete_sar_mission(victim_info: Dictionary) -> void:
 	_handoff_started = false
 	_victims_picked_up = false
 	_elapsed_sec = 0.0
-	_remaining_sec = PRIORITY_TIMEOUT_SEC
+	_sar_fast_buff_active = _has_meeting_buff("sar_fast_response")
+	_remaining_sec = _effective_priority_timeout_sec()
 	_priority_expired = false
 	_ambulance_fallback_timer = -1.0
 	_auto_spawn_timer = _compute_next_spawn_delay_sec()
@@ -1717,7 +1759,8 @@ func _handle_timeout_backup_rescue() -> void:
 	_handoff_started = false
 	_victims_picked_up = false
 	_elapsed_sec = 0.0
-	_remaining_sec = PRIORITY_TIMEOUT_SEC
+	_sar_fast_buff_active = _has_meeting_buff("sar_fast_response")
+	_remaining_sec = _effective_priority_timeout_sec()
 	_priority_expired = false
 	_ambulance_fallback_timer = -1.0
 	_auto_spawn_timer = _compute_next_spawn_delay_sec()

@@ -132,6 +132,15 @@ var is_qncn: bool = false
 var assigned_post_id: String = ""
 var promoted_count: int = 0
 
+# V12.0.0 Vehicle-Synchronized Crew Duty State (zero-alloc)
+const CREW_ASHORE_FREE: int = 0
+const CREW_SCRAMBLE_TO_VEHICLE: int = 1
+const CREW_BOARDED_ON_DUTY: int = 2
+const CREW_DISEMBARKING: int = 3
+var assigned_vehicle_id: String = ""
+var crew_duty_state: int = 0 # 0=ASHORE_FREE, 1=SCRAMBLE_TO_VEHICLE, 2=BOARDED_ON_DUTY, 3=DISEMBARKING
+var _boarded_vehicle_ref: Node3D = null
+
 # Live schedule goal state (updated by LivingIslandAI when time phase / shift changes)
 var goal_mode: String = "outdoor_spot" # outdoor_spot | outdoor_loop | indoor | offshore | volleyball
 var goal_building_id: String = ""
@@ -255,7 +264,7 @@ var _indoor_departing: bool = false
 var _indoor_depart_timer: float = 0.0
 var _indoor_depart_target: Vector3 = Vector3.ZERO
 var _indoor_depart_building_id: String = ""
-const MAX_INDOOR_WPS: int = 8
+const MAX_INDOOR_WPS: int = 20
 var _indoor_wp_list: PackedVector3Array = PackedVector3Array()
 var _indoor_wp_count: int = 0
 var _indoor_wp_idx: int = 0
@@ -428,7 +437,7 @@ func _ready() -> void:
 	_nav_agent.max_neighbors = 6
 	_nav_agent.time_horizon_agents = 1.0
 	_nav_agent.time_horizon_obstacles = 0.9
-	_nav_agent.max_speed = 4.6
+	_nav_agent.max_speed = 5.2
 	_nav_agent.avoidance_priority = 0.45 + float(_rng_seed % 5) * 0.06
 	if not _nav_agent.velocity_computed.is_connected(_on_velocity_computed):
 		_nav_agent.velocity_computed.connect(_on_velocity_computed)
@@ -484,7 +493,7 @@ func _ready() -> void:
 
 	# V3.0 Wave 4: Pre-attach hidden 3D umbrella or military olive rain poncho once at spawn (0 runtime allocs!)
 	# Weather changes are dispatched once centrally by LivingIslandAI._on_weather_changed (no duplicate signal!).
-	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav", "airfield_guard", "uav_battalion"]
+	_uses_rain_poncho = is_military or faction_group in ["military", "marine", "radar", "aviation", "sub_crew", "uav", "airfield_guard", "uav_battalion", "hq179", "coast_guard"]
 	_umbrella_color_idx = _npc_id_hash % HumanoidRigHelper.UMBRELLA_COLORS.size()
 	HumanoidRigHelper.prebuild_weather_gear(_rig, _umbrella_color_idx, _uses_rain_poncho)
 	_enforce_npc_visual_hygiene()
@@ -522,6 +531,7 @@ func _exit_tree() -> void:
 			GameState.phuong_anh_outfit_changed.disconnect(_on_phuong_anh_outfit_changed)
 	_brain_director = null
 	_player_ref = null
+	_boarded_vehicle_ref = null
 	_peer_npcs.clear()
 	_indoor_room_ref = null
 	_indoor_slots_cache.clear()
@@ -601,6 +611,8 @@ func _on_weather_changed(weather_name: String) -> void:
 
 
 func is_physically_outdoors() -> bool:
+	if crew_duty_state == CREW_BOARDED_ON_DUTY or not visible:
+		return false
 	if _staged_indoors or _indoor_state == 2 or goal_mode == "offshore":
 		return false
 	return _is_visible_context
@@ -706,7 +718,7 @@ func _try_yield_occupied_canteen_seat() -> bool:
 
 func on_weather_changed(weather_name: String, immediate: bool = false) -> void:
 	var is_rainy := (weather_name == "rain" or weather_name == "storm")
-	var strictly_indoors := _staged_indoors or (goal_mode == "indoor" and _indoor_state == 2) or goal_mode == "offshore"
+	var strictly_indoors := (crew_duty_state == CREW_BOARDED_ON_DUTY) or _staged_indoors or (goal_mode == "indoor" and _indoor_state == 2) or goal_mode == "offshore"
 	if strictly_indoors:
 		_weather_want_gear = "none"
 		_weather_gear_delay = 0.0
@@ -722,8 +734,8 @@ func on_weather_changed(weather_name: String, immediate: bool = false) -> void:
 		_weather_gear_delay = 0.0 if immediate else (0.5 + fposmod(float(_rng_seed * 37 + 11), 30.0) * 0.10)
 		if immediate:
 			_set_active_weather_gear(_weather_want_gear)
-		if is_fixed_guard_post():
-			# Gate guards & rifle sentries stay steadfast on post in military rain ponchos!
+		if is_fixed_guard_post() or crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE:
+			# Gate guards, rifle sentries & scrambling crews never stop for rain shelter!
 			_weather_shelter_active = false
 			_weather_speed_mult = 1.0
 		else:
@@ -845,6 +857,8 @@ func get_reflex_mode() -> String:
 
 
 func is_busy_locked() -> bool:
+	if crew_duty_state == CREW_BOARDED_ON_DUTY or crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE:
+		return true
 	if _staged_indoors or _indoor_state != 0:
 		return true
 	if goal_activity == "sleep_lie" or _current_slot_is_seated:
@@ -994,6 +1008,8 @@ func _is_reflex_active() -> bool:
 
 func _is_reflex_blocked(mode: String, priority: int) -> bool:
 	if mode.is_empty():
+		return true
+	if crew_duty_state == CREW_BOARDED_ON_DUTY or crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE:
 		return true
 	if goal_activity == "sleep_lie" or (_staged_indoors and _indoor_slot_activity == "sleep_lie"):
 		return true
@@ -1221,6 +1237,11 @@ func reset_personnel_runtime_state() -> void:
 	rank_code = ""
 	assigned_post_id = ""
 	promoted_count = 0
+	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+		collision_layer = 8
+		visible = true
+	crew_duty_state = CREW_ASHORE_FREE
+	_boarded_vehicle_ref = null
 	var cleaned := PackedStringArray()
 	for existing_ln in dialogue_pool:
 		if existing_ln.begins_with(PROMO_THANK_YOU_PREFIX):
@@ -1228,6 +1249,206 @@ func reset_personnel_runtime_state() -> void:
 		cleaned.append(existing_ln)
 	dialogue_pool = cleaned
 	_dialogue_cursor = _rng_seed % maxi(1, dialogue_pool.size())
+
+
+# ==============================================================================
+# V12.0.0 CREW BOARDING / SCRAMBLE / DISEMBARK & LIVE GPS / STATUS API
+# ==============================================================================
+static func _get_vehicle_display_name(vid: String) -> String:
+	match vid:
+		"hq179":
+			return "Tàu Hộ vệ HQ-179"
+		"csb8002":
+			return "Tàu CSB 8002"
+		"csb8005":
+			return "Tàu CSB 8005"
+		"ssn189":
+			return "Tàu ngầm Kilo 636 HQ-182"
+		"ec225":
+			return "Trực thăng EC-225"
+		"vn8618":
+			return "Trực thăng VN-8618"
+		"su30_8581":
+			return "Tiêm kích Su-30MK2 8581"
+		"su30_8582":
+			return "Tiêm kích Su-30MK2 8582"
+		"c295m":
+			return "Máy bay C-295M 8901"
+		"c295_aewc":
+			return "Máy bay AEW&C 8904"
+		"casa212":
+			return "Máy bay CASA-212"
+		"ka27pl":
+			return "Trực thăng Ka-27PL 7543"
+		"csb_sar":
+			return "Trực thăng CSB SAR-01"
+		_:
+			return "phương tiện trực chiến"
+
+
+static func _get_building_display_name(bldg_id: String) -> String:
+	match bldg_id:
+		"hq_command", "commander_office":
+			return "Sở Chỉ Huy Đảo"
+		"guest_house":
+			return "Nhà Khách Quân Đội"
+		"medical_clinic":
+			return "Bệnh Viện Quân Dân Y"
+		"logistics_warehouse":
+			return "Kho Hậu Cần - Kỹ Thuật"
+		"submarine_interior":
+			return "Khoang Tàu ngầm HQ-182"
+		"hq179_interior":
+			return "Khoang Tàu HQ-179"
+		"marine_barracks":
+			return "Doanh Trại Lữ Đoàn 147"
+		"radar_ops":
+			return "Trạm Radar 11"
+		"uav_ops":
+			return "Trung tâm UAV"
+		"air_terminal":
+			return "Nhà Ga Hàng Không"
+		"aewc_bunker":
+			return "Hầm Chỉ Huy AEW&C"
+		"bastion_ops":
+			return "Hầm Tên Lửa Bastion-P"
+		"s400_ops_nw", "s400_ops_ne":
+			return "Hầm Tên Lửa S-400"
+		"meteo_station":
+			return "Trạm Khí Tượng"
+		"lighthouse_tower":
+			return "Hải Đăng Trường Sa"
+		"library_hall":
+			return "Nhà Văn Hóa"
+		"oil_gas_hq":
+			return "Trụ Sở Dầu Khí Biển Đông"
+		"school":
+			return "Trường Tiểu - Trung Học Trường Sa"
+		"mainland_terminal":
+			return "Nhà Chờ Cảng Đất Liền"
+		"commander_home":
+			return "Nhà Gia Đình Thủ Trưởng"
+		_:
+			return "Đơn vị trên đảo"
+
+
+func enter_boarded_on_duty(vehicle_ref: Node3D = null) -> void:
+	clear_brain_reflex()
+	clear_speech_bubble()
+	_reaction_timer = 0.0
+	_pair_timer = 0.0
+	_gaze_override_timer = 0.0
+	_gaze_override_priority = 0
+	_indoor_departing = false
+	_indoor_depart_timer = 0.0
+	_indoor_depart_building_id = ""
+	if _staged_indoors:
+		_staged_indoors = false
+		_reset_indoor_walk_state()
+		if InteriorManager != null and InteriorManager.has_method("unregister_live_layer_npc"):
+			InteriorManager.call("unregister_live_layer_npc", self)
+		else:
+			_set_visual_layer_recursive(self, 1)
+	_current_slot_is_seated = false
+	_indoor_state = 0
+	_weather_shelter_active = false
+	_set_active_weather_gear("none")
+	crew_duty_state = CREW_BOARDED_ON_DUTY
+	_boarded_vehicle_ref = vehicle_ref
+	velocity = Vector3.ZERO
+	_cached_horiz_vel = Vector2.ZERO
+	_moving_speed = 0.0
+	_is_phys_stationary = true
+	_is_visible_context = false
+	_lod_tier = 3
+	visible = false
+	if _visual_root != null:
+		_visual_root.visible = false
+	if _bubble_label != null:
+		_bubble_label.visible = false
+	collision_layer = 0
+	if _body_collider != null:
+		_body_collider.disabled = true
+	if _nav_agent != null:
+		_nav_agent.avoidance_enabled = false
+		_has_safe_vel = false
+	duty_lock = 1.0
+	set_physics_process(false)
+
+
+func exit_boarded_disembark(spawn_pos: Vector3, yaw: float = 0.0) -> void:
+	var was_boarded := (crew_duty_state == CREW_BOARDED_ON_DUTY)
+	crew_duty_state = CREW_DISEMBARKING
+	_boarded_vehicle_ref = null
+	collision_layer = 8
+	visible = true
+	if was_boarded or global_position.y < 2.0 or global_position.distance_squared_to(spawn_pos) > 400.0:
+		var safe_pos := _snap_to_navmesh(spawn_pos)
+		global_position = safe_pos
+		rotation.y = yaw
+		_saved_outdoor_pos = safe_pos
+		_saved_outdoor_yaw = yaw
+		_last_door_pos = safe_pos
+	_staged_indoors = false
+	_indoor_state = 0
+	_indoor_departing = false
+	_indoor_depart_timer = 0.0
+	_current_slot_is_seated = false
+	velocity = Vector3.ZERO
+	_cached_horiz_vel = Vector2.ZERO
+	_moving_speed = 0.0
+	_is_phys_stationary = true
+	_apply_context_visibility(false)
+	duty_lock = compute_duty_lock()
+
+
+func get_live_duty_status_text() -> String:
+	var veh_lbl := _get_vehicle_display_name(assigned_vehicle_id)
+	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+		return "Đang trực chiến trên %s" % veh_lbl
+	if crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE:
+		return "Đang cơ động ra %s" % veh_lbl
+	if crew_duty_state == CREW_DISEMBARKING:
+		return "Vừa rời %s về nghỉ ngơi" % veh_lbl
+	if goal_building_id == "hq_command" and (goal_slot_name.begins_with("meeting_chair_") or _indoor_current_slot_name.begins_with("meeting_chair_")):
+		return "Đang dự giao ban Tầng 2 · Sở Chỉ Huy"
+	if goal_mode == "indoor":
+		var b_lbl := _get_building_display_name(goal_building_id)
+		if _indoor_state == 1:
+			return "Đang di chuyển tới %s" % b_lbl
+		if goal_activity == "sleep_lie" or (_staged_indoors and _indoor_slot_activity == "sleep_lie"):
+			return "Đang nghỉ ngơi tại %s" % b_lbl
+		return "Đang trực tại %s" % b_lbl
+	if goal_mode == "offshore":
+		return "Đang làm nhiệm vụ ngoài khơi"
+	if goal_mode == "volleyball":
+		return "Đang giao lưu bóng chuyền 3v3"
+	if is_fixed_guard_post():
+		return "Đang trực gác tại chốt"
+	if goal_move_anim == "squad_morning_jog":
+		return "Đang rèn luyện thể lực buổi sáng"
+	if not assigned_vehicle_id.is_empty():
+		return "Đang trực dự bị bờ · %s" % veh_lbl
+	return "Đang thực hiện nhiệm vụ trên đảo"
+
+
+func get_gps_world_position() -> Vector3:
+	if crew_duty_state == CREW_BOARDED_ON_DUTY and _boarded_vehicle_ref != null and is_instance_valid(_boarded_vehicle_ref):
+		if _boarded_vehicle_ref.has_method("get_aircraft_world_pos"):
+			var ac_v: Variant = _boarded_vehicle_ref.call("get_aircraft_world_pos")
+			if ac_v is Vector3:
+				var ac_p := ac_v as Vector3
+				if ac_p.is_finite():
+					return ac_p
+		var vp := _boarded_vehicle_ref.global_position
+		if vp.is_finite():
+			return vp
+	if _staged_indoors or (goal_mode == "indoor" and _indoor_state == 2):
+		var fb := _saved_outdoor_pos if (_saved_outdoor_pos.is_finite() and _saved_outdoor_pos.y > -50.0) else _last_door_pos
+		return _get_building_return_pos(goal_building_id, fb)
+	if global_position.is_finite() and global_position.y > -50.0:
+		return global_position
+	return _saved_outdoor_pos
 
 
 func apply_rank_update(new_rank_code: String, new_rank_label: String, new_role_title: String = "") -> void:
@@ -1734,6 +1955,9 @@ func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -
 	rank_code = str(profile.get("rank_code", ""))
 	is_qncn = bool(profile.get("is_qncn", false))
 	assigned_post_id = str(profile.get("assigned_post_id", ""))
+	assigned_vehicle_id = str(profile.get("assigned_vehicle_id", ""))
+	crew_duty_state = CREW_ASHORE_FREE
+	_boarded_vehicle_ref = null
 	promoted_count = int(profile.get("promoted_count", 0))
 	var raw_app: Dictionary = profile.get("appearance", {})
 	appearance_spec = raw_app.duplicate(true)
@@ -1832,6 +2056,22 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 		duty_lock = compute_duty_lock()
 		return
 
+	# Keep boarded crew strictly hidden & physics-off until vehicle returns & calls exit_boarded_disembark()!
+	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+		_indoor_departing = false
+		_indoor_depart_timer = 0.0
+		_indoor_state = 0
+		_is_visible_context = false
+		visible = false
+		if _visual_root != null:
+			_visual_root.visible = false
+		collision_layer = 0
+		if _body_collider != null:
+			_body_collider.disabled = true
+		duty_lock = 1.0
+		set_physics_process(false)
+		return
+
 	if _staged_indoors:
 		var cur_bldg := InteriorManager.current_building_id if (InteriorManager != null and InteriorManager.is_inside_interior) else prev_building_id
 		var cur_door := _get_building_return_pos(cur_bldg, prev_door_pos if prev_door_pos.length_squared() > 1.0 else _last_door_pos)
@@ -1874,10 +2114,17 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 				_indoor_move_state = 0
 				_indoor_wp_count = 0
 				_indoor_wp_idx = 0
+				var is_scramble_dep := (crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE)
+				var dep_spd: float = 2.45 if is_scramble_dep else INDOOR_WALK_SPEED
+				_indoor_slot_activity = "run" if is_scramble_dep else "walk"
+				_indoor_slot_alt_activity = _indoor_slot_activity
+				_indoor_slot_prop = "none"
+				_indoor_slot_alt_prop = "none"
+				set_physics_process(true)
 				if _indoor_room_ref != null and is_instance_valid(_indoor_room_ref):
 					_indoor_depart_target = _get_room_exit_world_pos(_indoor_room_ref)
 					var depart_len := _build_indoor_departure_waypoints(cur_bldg, _indoor_room_ref, _indoor_depart_target)
-					_indoor_depart_timer = clampf(depart_len / INDOOR_WALK_SPEED + 2.2, 2.8, 22.0)
+					_indoor_depart_timer = clampf(depart_len / dep_spd + 2.5, 2.8, 38.0)
 				else:
 					_indoor_depart_target = global_position
 					_indoor_depart_timer = 2.6
@@ -1965,8 +2212,10 @@ func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
 			_nav_agent.max_speed = maxf(goal_move_speed, 1.8)
 			_nav_agent.target_position = goal_pos
 		_apply_context_visibility(false)
-	# If a soldier rotates onto a fixed guard post during rain, immediately release shelter override so they stand post in rain poncho!
-	if is_fixed_guard_post() and _weather_shelter_active:
+	if goal_mode == "indoor" and _indoor_state == 1 and crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE:
+		_indoor_state = 0
+	# If a soldier rotates onto a fixed guard post or scrambles to a vehicle during rain, immediately release shelter override!
+	if (is_fixed_guard_post() or crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE) and _weather_shelter_active:
 		_weather_shelter_active = false
 		_weather_speed_mult = 1.0
 		if _nav_agent != null and _indoor_state == 0 and not (_is_reflex_active() and _reflex_has_target):
@@ -2010,7 +2259,7 @@ func _get_room_exit_world_pos(room_node: Node3D) -> Vector3:
 func _pick_indoor_depart_farewell() -> String:
 	if npc_id == "fam_wife":
 		if goal_mode == "indoor" and goal_building_id == "medical_clinic":
-			return "Anh Quốc Thông ở nhà nhé, em ghé Trạm Y tế thăm bà con một lát!"
+			return "Anh Quốc Thông ở nhà nhé, em ghé Bệnh Viện Quân Dân Y thăm bà con một lát!"
 		return "Anh Quốc Thông ơi, em ra ngoài một lát rồi về nấu cơm nhé!"
 	if npc_id == "fam_son":
 		if goal_mode == "indoor" and goal_building_id == "school":
@@ -2077,6 +2326,19 @@ func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
 ## Called automatically by InteriorManager.sync_npcs_for_building() whenever player enters/transfers/exits!
 func on_interior_context_changed(building_id: String, activity_slots: Array, room_node: Node3D) -> void:
 	_frame_cam_valid = false
+	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+		_staged_indoors = false
+		_is_visible_context = false
+		visible = false
+		if _visual_root != null:
+			_visual_root.visible = false
+		if _bubble_label != null:
+			_bubble_label.visible = false
+		collision_layer = 0
+		if _body_collider != null:
+			_body_collider.disabled = true
+		set_physics_process(false)
+		return
 	if _in_family_scene:
 		if building_id.is_empty() or room_node == null:
 			_in_family_scene = false
@@ -2246,11 +2508,38 @@ func _is_indoor_slot_claimed(slot_name: String) -> bool:
 		return false
 	for i in range(_peer_npcs.size()):
 		var peer := _peer_npcs[i]
-		if peer == null or peer == self or not peer._staged_indoors:
+		if peer == null or peer == self or not peer._staged_indoors or peer._indoor_departing:
 			continue
 		if peer._indoor_current_slot_name == slot_name or peer._indoor_target_slot_name == slot_name:
 			return true
 	return false
+
+
+func _is_bed_or_bunk_slot(slot_name: String, slot_act: String) -> bool:
+	return (
+		slot_act == "sleep_lie"
+		or slot_act == "sleep"
+		or slot_act == "bed_rest"
+		or slot_act == "barracks_rest"
+		or slot_name.begins_with("officer_bed_")
+		or slot_name.begins_with("vip_bed_")
+		or slot_name.begins_with("bunk_")
+		or slot_name.begins_with("uav_bunk_")
+		or slot_name.begins_with("sleep")
+		or slot_name.begins_with("ward_bed_")
+		or slot_name == "bed_1"
+		or slot_name == "bed_2"
+		or slot_name == "exam_patient"
+	)
+
+
+func _is_dining_slot(slot_name: String, slot_act: String) -> bool:
+	return (
+		slot_act == "eat_meal"
+		or slot_name.begins_with("dining_")
+		or slot_name.begins_with("eat_dinner")
+		or slot_name == "sub_galley_mess"
+	)
 
 
 func _extract_slot_world_pose(entry: Dictionary, room_node: Node3D) -> Dictionary:
@@ -2271,6 +2560,9 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 	var chosen_slot: Dictionary = {}
 	var used_fallback_slot := false
 	var same_slot_count := 0
+	var wants_sleep := (goal_activity == "sleep_lie") or _is_bed_or_bunk_slot(goal_slot_name, goal_activity)
+	var cur_hr := GameState.time_of_day if GameState != null else 12.0
+	var is_night_hr := (cur_hr >= 21.5 or cur_hr < 5.25)
 
 	# 1. Exact preferred slot name match (prefer unclaimed so 2 NPCs never sit or sleep in the same slot!)
 	for entry in activity_slots:
@@ -2279,36 +2571,85 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 				chosen_slot = entry
 			break
 
-	# 2. If preferred slot is already occupied by another staged NPC, pick an unclaimed compatible slot first!
+	# 2a. If sleeping and preferred bed is already claimed, find another unclaimed bed/bunk first!
+	if chosen_slot.is_empty() and wants_sleep and not activity_slots.is_empty():
+		var bed_start := _rng_seed % activity_slots.size()
+		for off in range(activity_slots.size()):
+			var b_entry: Dictionary = activity_slots[(bed_start + off) % activity_slots.size()]
+			var b_name := str(b_entry.get("name", ""))
+			var b_act := str(b_entry.get("activity", ""))
+			if _is_indoor_slot_claimed(b_name):
+				continue
+			if (
+				b_name.begins_with("officer_bed_")
+				or b_name.begins_with("bunk_")
+				or b_name.begins_with("uav_bunk_")
+				or b_name == "sleep"
+				or b_act == "barracks_rest"
+			):
+				if b_name != "vip_bed_1":
+					chosen_slot = b_entry
+					used_fallback_slot = false
+					break
+
+	# 2b. If preferred slot is occupied (or all beds are full), pick an unclaimed non-bed compatible slot!
+	# Guardrail: NEVER assign a sleeping NPC (sleep_lie) onto a dining_* / eat_meal slot at night!
 	if chosen_slot.is_empty() and not activity_slots.is_empty():
 		var start_idx := _rng_seed % activity_slots.size()
+		var forbid_dining := wants_sleep or (is_night_hr and goal_activity != "eat_meal")
 		for off in range(activity_slots.size()):
 			var entry: Dictionary = activity_slots[(start_idx + off) % activity_slots.size()]
 			var sname := str(entry.get("name", ""))
+			var sact := str(entry.get("activity", ""))
 			if _is_indoor_slot_claimed(sname):
+				continue
+			if forbid_dining and _is_dining_slot(sname, sact):
 				continue
 			if _is_slot_allowed_for_npc(entry, room_node):
 				chosen_slot = entry
 				used_fallback_slot = true
 				break
+		if chosen_slot.is_empty() and not wants_sleep:
+			for off in range(activity_slots.size()):
+				var entry2: Dictionary = activity_slots[(start_idx + off) % activity_slots.size()]
+				var sname2 := str(entry2.get("name", ""))
+				if _is_indoor_slot_claimed(sname2):
+					continue
+				if _is_slot_allowed_for_npc(entry2, room_node):
+					chosen_slot = entry2
+					used_fallback_slot = true
+					break
 
-	# 3. Fallback by exact preferred name or activity type or deterministic hash
-	if chosen_slot.is_empty():
+	# 3. Last-resort fallback: NEVER double-stack 2 NPCs onto an occupied bed or push sleepers onto dining tables!
+	if chosen_slot.is_empty() and wants_sleep and not activity_slots.is_empty():
+		var start_s := _rng_seed % activity_slots.size()
+		for off in range(activity_slots.size()):
+			var s_entry: Dictionary = activity_slots[(start_s + off) % activity_slots.size()]
+			var s_name := str(s_entry.get("name", ""))
+			var s_act := str(s_entry.get("activity", ""))
+			if _is_bed_or_bunk_slot(s_name, s_act) or _is_dining_slot(s_name, s_act):
+				continue
+			if _is_slot_allowed_for_npc(s_entry, room_node):
+				chosen_slot = s_entry
+				used_fallback_slot = true
+				break
+	if chosen_slot.is_empty() and not wants_sleep:
 		for entry in activity_slots:
 			if str(entry.get("name", "")) == goal_slot_name:
 				chosen_slot = entry
 				break
-	if chosen_slot.is_empty() and not activity_slots.is_empty():
+	if chosen_slot.is_empty() and not wants_sleep and not activity_slots.is_empty():
 		for entry in activity_slots:
 			if str(entry.get("activity", "")) == goal_activity:
 				chosen_slot = entry
 				used_fallback_slot = true
 				break
-	if chosen_slot.is_empty() and not activity_slots.is_empty():
+	if chosen_slot.is_empty() and not wants_sleep and not activity_slots.is_empty():
 		chosen_slot = activity_slots[_rng_seed % activity_slots.size()]
 		used_fallback_slot = true
 
-	var slot_pos := room_node.global_position + Vector3(0.0, 0.02, 0.0)
+	var slot_pos := room_node.global_transform * _get_room_clearance_local_pos()
+	slot_pos.y = room_node.global_position.y + 0.02
 	var slot_yaw := 0.0
 	var slot_seat_h := 0.0
 	var slot_default_act := ""
@@ -2320,24 +2661,33 @@ func _place_at_interior_slot(activity_slots: Array, room_node: Node3D) -> void:
 		var pose_info := _extract_slot_world_pose(chosen_slot, room_node)
 		slot_pos = pose_info["pos"]
 		slot_yaw = float(pose_info["yaw"])
+	else:
+		used_fallback_slot = true
 
-		for i in range(_peer_npcs.size()):
-			var onpc := _peer_npcs[i]
-			if onpc == self or onpc == null:
-				continue
-			if onpc._staged_indoors and onpc.global_position.distance_squared_to(slot_pos) < 0.40:
-				same_slot_count += 1
+	for i in range(_peer_npcs.size()):
+		var onpc := _peer_npcs[i]
+		if onpc == self or onpc == null:
+			continue
+		if onpc._staged_indoors and onpc.global_position.distance_squared_to(slot_pos) < 0.40:
+			same_slot_count += 1
 
 	_indoor_current_slot_name = chosen_name
 	_indoor_slot_yaw = slot_yaw
-	_current_slot_is_seated = (slot_seat_h > 0.05)
+	var chosen_is_bed := _is_bed_or_bunk_slot(chosen_name, slot_default_act) or ((not used_fallback_slot) and goal_activity == "sleep_lie")
+	_current_slot_is_seated = (not chosen_is_bed) and (slot_seat_h > 0.05)
 	_current_seat_height = slot_seat_h if _current_slot_is_seated else 0.46
 	if used_fallback_slot:
-		var resolved := _resolve_indoor_slot_activity_and_prop(chosen_name, slot_default_act, _current_slot_is_seated)
-		_indoor_slot_activity = str(resolved["act"])
-		_indoor_slot_alt_activity = str(resolved["alt_act"])
-		_indoor_slot_prop = str(resolved["prop"])
-		_indoor_slot_alt_prop = str(resolved["alt_prop"])
+		if chosen_slot.is_empty():
+			_indoor_slot_activity = "patrol_talk"
+			_indoor_slot_alt_activity = "idle"
+			_indoor_slot_prop = "open_book" if is_military else "none"
+			_indoor_slot_alt_prop = "none"
+		else:
+			var resolved := _resolve_indoor_slot_activity_and_prop(chosen_name, slot_default_act, _current_slot_is_seated)
+			_indoor_slot_activity = str(resolved["act"])
+			_indoor_slot_alt_activity = str(resolved["alt_act"])
+			_indoor_slot_prop = str(resolved["prop"])
+			_indoor_slot_alt_prop = str(resolved["alt_prop"])
 	else:
 		_indoor_slot_activity = _sanitize_seated_anim(goal_activity)
 		_indoor_slot_alt_activity = _sanitize_seated_anim(goal_alt_activity)
@@ -2375,6 +2725,21 @@ func _sync_collider_enabled() -> void:
 
 func _apply_context_visibility(staged_in_active_room: bool) -> void:
 	_sync_rig_indoor_flag()
+	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+		_is_visible_context = false
+		_lod_tier = 3
+		visible = false
+		if _visual_root != null:
+			_visual_root.visible = false
+		if _bubble_label != null:
+			_bubble_label.visible = false
+		collision_layer = 0
+		if _body_collider != null:
+			_body_collider.disabled = true
+		if _nav_agent != null:
+			_nav_agent.avoidance_enabled = false
+		set_physics_process(false)
+		return
 	if staged_in_active_room:
 		_is_visible_context = true
 		_lod_tier = 0
@@ -2450,6 +2815,9 @@ func _tick_dynamic_outfit(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+		set_physics_process(false)
+		return
 	if _in_family_scene:
 		_moving_speed = 0.0
 		velocity = Vector3.ZERO
@@ -2737,8 +3105,8 @@ func _update_staged_indoor(delta: float) -> void:
 					dest = _indoor_waypoint_pos
 					arrive_tol = 0.36
 			var arrived := _step_indoor_walk_toward(dest, delta, arrive_tol)
-			if arrived or _indoor_walk_elapsed > 22.0:
-				if _indoor_move_state == 2 and _indoor_walk_elapsed <= 22.0:
+			if arrived or _indoor_walk_elapsed > 38.0:
+				if _indoor_move_state == 2 and _indoor_walk_elapsed <= 38.0:
 					if _indoor_wp_idx < _indoor_wp_count:
 						_indoor_wp_idx += 1
 						if _indoor_wp_idx >= _indoor_wp_count:
@@ -2824,9 +3192,10 @@ func _step_indoor_walk_toward(dest: Vector3, delta: float, arrive_radius: float)
 		_moving_speed = 0.0
 		return true
 
+	var walk_spd: float = 2.45 if (_indoor_departing and crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE) else INDOOR_WALK_SPEED
 	var inv_d := 1.0 / maxf(dist, 0.0001)
-	var vx := dx * inv_d * INDOOR_WALK_SPEED
-	var vz := dz * inv_d * INDOOR_WALK_SPEED
+	var vx := dx * inv_d * walk_spd
+	var vz := dz * inv_d * walk_spd
 
 	# Gentle indoor politeness around Thủ Trưởng (curve cleanly, never walk through Player!)
 	if _player_ref != null and is_instance_valid(_player_ref):
@@ -2849,23 +3218,29 @@ func _step_indoor_walk_toward(dest: Vector3, delta: float, arrive_radius: float)
 				vz += away_z * (0.72 - dp) * 1.8
 
 	var spd := sqrt(vx * vx + vz * vz)
-	if spd > INDOOR_WALK_SPEED:
-		var scale_v := INDOOR_WALK_SPEED / spd
+	if spd > walk_spd:
+		var scale_v := walk_spd / spd
 		vx *= scale_v
 		vz *= scale_v
-		spd = INDOOR_WALK_SPEED
+		spd = walk_spd
 
 	var step_dist := spd * delta
+	var dy_step := dest.y - global_position.y
 	if step_dist >= dist:
 		global_position.x = dest.x
 		global_position.z = dest.z
-		global_position.y = lerpf(global_position.y, dest.y, clampf(delta * 8.0, 0.0, 1.0))
+		global_position.y = dest.y
 		_moving_speed = spd
 		return true
 
 	global_position.x += vx * delta
 	global_position.z += vz * delta
-	global_position.y = lerpf(global_position.y, dest.y, clampf(delta * 6.0, 0.0, 1.0))
+	if absf(dy_step) > 0.04:
+		# Exact linear ramp elevation coupling along 2-story U-staircase flights (0 floating / 0 sinking!)
+		var step_frac := clampf(step_dist / maxf(dist, 0.001), 0.0, 1.0)
+		global_position.y = lerpf(global_position.y, dest.y, step_frac)
+	else:
+		global_position.y = lerpf(global_position.y, dest.y, clampf(delta * 8.0, 0.0, 1.0))
 	_moving_speed = spd
 	if spd > 0.12:
 		var move_yaw := atan2(-vx, -vz)
@@ -2888,8 +3263,16 @@ func _is_indoor_role_pinned() -> bool:
 		return true
 	if goal_building_id == "school" and is_student and (goal_activity == "study_class" or goal_activity == "study_write"):
 		return true
-	if goal_building_id == "hq_command" and (npc_id == "hq_personnel" or goal_slot_name == "hq_personnel_slot"):
+	if _indoor_current_slot_name.begins_with("officer_bed_") or goal_slot_name.begins_with("officer_bed_") or _indoor_current_slot_name.begins_with("vip_bed_") or goal_slot_name.begins_with("vip_bed_"):
 		return true
+	if goal_building_id == "hq_command":
+		if npc_id == "hq_personnel" or goal_slot_name == "hq_personnel_slot":
+			return true
+		if _indoor_current_slot_name.begins_with("meeting_chair_") or goal_slot_name.begins_with("meeting_chair_"):
+			return true
+	if goal_building_id == "guest_house":
+		if _indoor_current_slot_name.begins_with("delegation_") or goal_slot_name.begins_with("delegation_"):
+			return true
 	if goal_building_id == "commander_home":
 		if goal_slot_name == "study_son" or goal_slot_name == "study_daughter":
 			return true
@@ -2908,29 +3291,46 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 	if sname.is_empty():
 		return false
 	# Never auto-walk into sleeping beds/bunks or inpatient ward beds during awake room-local activity!
-	if sact == "sleep" or sact == "bed_rest" or sact == "barracks_rest" or sact == "sleep_lie":
-		return false
-	if sname.begins_with("bunk_") or sname.begins_with("sleep") or sname.begins_with("ward_bed_") or sname == "exam_patient" or sname == "bed_2":
+	if _is_bed_or_bunk_slot(sname, sact):
 		return false
 
 	var pose_info := _extract_slot_world_pose(entry, room_node)
 	var spos: Vector3 = pose_info["pos"]
 	var floor_y := room_node.global_position.y
-	# Stay on walkable floor plane (skip raised stage/upper bunks/mattress tops)
-	if absf(spos.y - floor_y) > 0.22:
+	# Stay on walkable floor plane(s) — allow Floor 2 for 2-story hq_command (Y=4.80) & guest_house (Y=4.20)!
+	var on_floor1 := absf(spos.y - floor_y) <= 0.22
+	var on_floor2 := false
+	if goal_building_id == "hq_command":
+		on_floor2 = absf(spos.y - (floor_y + 4.80)) <= 0.22
+	elif goal_building_id == "guest_house":
+		on_floor2 = absf(spos.y - (floor_y + 4.20)) <= 0.22
+	if not on_floor1 and not on_floor2:
 		return false
 
 	# Never walk onto a chair/spot where Thủ Trưởng is sitting or standing right now!
 	if _player_ref != null and is_instance_valid(_player_ref):
 		var dxp := spos.x - _player_ref.global_position.x
 		var dzp := spos.z - _player_ref.global_position.z
-		if dxp * dxp + dzp * dzp < 0.90 * 0.90:
+		var dyp := absf(spos.y - _player_ref.global_position.y)
+		if dyp < 1.8 and dxp * dxp + dzp * dzp < 0.90 * 0.90:
 			return false
 
 	match goal_building_id:
 		"hq_command":
+			if sname == "commander_chair" or sname.begins_with("meeting_chair_"):
+				return false
 			if sname == "hq_personnel_slot":
 				return npc_id == "hq_personnel"
+			return true
+		"guest_house":
+			if sname.begins_with("delegation_"):
+				return faction_group == "visitor"
+			if sname == "reception":
+				return faction_group == "civilian" or npc_id == "term_1" or npc_id == "term_2"
+			if sname.begins_with("dining_"):
+				var gh_hr := GameState.time_of_day if GameState != null else 12.0
+				if (gh_hr >= 21.5 or gh_hr < 5.25) and goal_activity != "eat_meal":
+					return false
 			return true
 		"commander_home":
 			# Keep Living Room + Kitchen/Dining open zone roaming partition-safe (never cross Kids/Master walls or take Commander's seat!)
@@ -2952,8 +3352,8 @@ func _is_slot_allowed_for_npc(entry: Dictionary, room_node: Node3D) -> bool:
 				if npc_id == "med_medic":
 					return sname == "stretcher_prep" or sname == "triage_desk" or sname == "iv_check" or sname == "ward_check_2" or sname == "pharmacy"
 				return sname == "doctor_desk" or sname == "ultrasound_op" or sname == "triage_desk" or sname == "pharmacy" or sname == "cabinet_check" or sname == "ward_check_1" or sname == "ward_check_2" or sname == "iv_check" or sname == "stretcher_prep"
-			if is_military and assigned_post_id == "post_clinic":
-				return sname == "stretcher_prep" or sname == "cabinet_check" or sname == "iv_check" or sname == "ward_check_1" or sname == "ward_check_2"
+			if is_military and (assigned_post_id == "post_clinic" or npc_id == "csb8002_med" or npc_id == "csb8005_med"):
+				return sname == "triage_desk" or sname == "pharmacy" or sname == "stretcher_prep" or sname == "cabinet_check" or sname == "iv_check" or sname == "ward_check_1" or sname == "ward_check_2"
 			return sname.begins_with("wait_chair_")
 		"school":
 			if npc_id == "sch_teacher":
@@ -3117,6 +3517,21 @@ func _resolve_indoor_slot_activity_and_prop(slot_name: String, raw_act: String, 
 		alt_act = "idle"
 		prop = "tea_cup"
 		alt_prop = "clipboard"
+	elif slot_name.begins_with("officer_desk_") or slot_name == "uav_desk_study":
+		act = "read_book_2hand"
+		alt_act = "sit_talk"
+		prop = "open_book"
+		alt_prop = "clipboard"
+	elif slot_name.begins_with("lounge_") or slot_name.begins_with("uav_tea_"):
+		act = "read_book_2hand" if goal_activity == "sleep_lie" else "drink_tea"
+		alt_act = "sit_talk"
+		prop = "open_book" if goal_activity == "sleep_lie" else "tea_cup"
+		alt_prop = "tea_cup"
+	elif slot_name == "uav_board_inspect":
+		act = "patrol_talk"
+		alt_act = "idle"
+		prop = "clipboard"
+		alt_prop = "clipboard"
 	elif slot_name == "tea_table_stand" or slot_name == "lounge_stand" or slot_name == "window_observe" or slot_name == "desk_log":
 		act = "idle"
 		alt_act = "patrol_talk"
@@ -3264,20 +3679,140 @@ func _push_indoor_wp_local(room_node: Node3D, local_pt: Vector3, floor_y: float)
 	if _indoor_wp_list.size() < MAX_INDOOR_WPS:
 		_indoor_wp_list.resize(MAX_INDOOR_WPS)
 	var wp := room_node.global_transform * local_pt
-	wp.y = floor_y
+	wp.y = floor_y + local_pt.y
 	if _indoor_wp_count > 0:
 		var prev := _indoor_wp_list[_indoor_wp_count - 1]
 		var dxp := wp.x - prev.x
 		var dzp := wp.z - prev.z
-		if dxp * dxp + dzp * dzp < 0.25 * 0.25:
+		if dxp * dxp + dzp * dzp < 0.25 * 0.25 and absf(wp.y - prev.y) < 0.25:
 			return
 	else:
 		var dxc := wp.x - global_position.x
 		var dzc := wp.z - global_position.z
-		if dxc * dxc + dzc * dzc < 0.25 * 0.25:
+		if dxc * dxc + dzc * dzc < 0.25 * 0.25 and absf(wp.y - global_position.y) < 0.25:
 			return
 	_indoor_wp_list[_indoor_wp_count] = wp
 	_indoor_wp_count += 1
+
+
+func _push_hq_f2_room_exit_wps(room_node: Node3D, cur_local: Vector3, slot_name: String, floor_y: float) -> void:
+	var f2 := 4.80
+	if cur_local.x < -9.4 or slot_name == "office_pol_1" or slot_name == "office_pol_2" or slot_name == "office_cos_1":
+		var dz_w := -0.30 if (cur_local.z < 2.2 or slot_name == "office_pol_1" or slot_name == "office_pol_2") else 5.10
+		_push_indoor_wp_local(room_node, Vector3(-10.80, f2, dz_w), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(-8.30, f2, dz_w), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(-8.30, f2, -5.60), floor_y)
+	elif cur_local.x > 9.4 or slot_name.begins_with("office_ops_") or slot_name.begins_with("office_log_") or slot_name == "office_c4isr_1":
+		var dz_e := -0.30 if (cur_local.z < 2.2 or slot_name.begins_with("office_ops_")) else 5.10
+		_push_indoor_wp_local(room_node, Vector3(10.80, f2, dz_e), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(8.30, f2, dz_e), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(8.30, f2, -5.60), floor_y)
+	elif cur_local.z > -3.1 or slot_name.begins_with("meeting_chair_"):
+		if cur_local.z > 2.2:
+			var side_x := -5.00 if cur_local.x < 0.0 else 5.00
+			_push_indoor_wp_local(room_node, Vector3(side_x, f2, 3.85), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(side_x, f2, -1.25), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, -1.65), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, -3.00), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, -5.60), floor_y)
+
+
+func _push_hq_f2_room_enter_wps(room_node: Node3D, tgt_local: Vector3, slot_name: String, floor_y: float) -> void:
+	var f2 := 4.80
+	if tgt_local.x < -9.4 or slot_name == "office_pol_1" or slot_name == "office_pol_2" or slot_name == "office_cos_1":
+		var dz_w := -0.30 if (tgt_local.z < 2.2 or slot_name == "office_pol_1" or slot_name == "office_pol_2") else 5.10
+		_push_indoor_wp_local(room_node, Vector3(-8.30, f2, -5.60), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(-8.30, f2, dz_w), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(-10.80, f2, dz_w), floor_y)
+	elif tgt_local.x > 9.4 or slot_name.begins_with("office_ops_") or slot_name.begins_with("office_log_") or slot_name == "office_c4isr_1":
+		var dz_e := -0.30 if (tgt_local.z < 2.2 or slot_name.begins_with("office_ops_")) else 5.10
+		_push_indoor_wp_local(room_node, Vector3(8.30, f2, -5.60), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(8.30, f2, dz_e), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(10.80, f2, dz_e), floor_y)
+	elif tgt_local.z > -3.1 or slot_name.begins_with("meeting_chair_"):
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, -5.60), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, -3.00), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, -1.65), floor_y)
+		if tgt_local.z > 2.2:
+			var side_x := -5.00 if tgt_local.x < 0.0 else 5.00
+			_push_indoor_wp_local(room_node, Vector3(side_x, f2, -1.25), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(side_x, f2, 3.85), floor_y)
+
+
+func _push_hq_stair_ascend_wps(room_node: Node3D, floor_y: float) -> void:
+	# Exact Grand U-Stairwell (hq_command_interior.gd): Archway (9.80,-8.00) -> Flight 1 -> Half-Landing (Y=2.40) -> Flight 2 -> Top (Y=4.80)
+	_push_indoor_wp_local(room_node, Vector3(9.80, 0.0, -5.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.80, 0.0, -8.00), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.20, 0.0, -9.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.45, 0.0, -9.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.95, 2.40, -9.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.00, 2.40, -9.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.00, 2.40, -12.90), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.95, 2.40, -12.90), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.45, 4.80, -12.90), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.70, 4.80, -12.90), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.70, 4.80, -5.60), floor_y)
+
+
+func _push_hq_stair_descend_wps(room_node: Node3D, floor_y: float) -> void:
+	_push_indoor_wp_local(room_node, Vector3(10.70, 4.80, -5.60), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.70, 4.80, -12.90), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.45, 4.80, -12.90), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.95, 2.40, -12.90), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.00, 2.40, -12.90), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.00, 2.40, -9.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.95, 2.40, -9.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.45, 0.0, -9.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.20, 0.0, -9.80), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.80, 0.0, -8.00), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.80, 0.0, -5.80), floor_y)
+
+
+func _push_gh_f2_room_exit_wps(room_node: Node3D, cur_local: Vector3, floor_y: float) -> void:
+	var f2 := 4.20
+	if cur_local.x < -2.1:
+		var dz_w := -5.00 if cur_local.z < -2.5 else (0.00 if cur_local.z < 2.5 else 5.00)
+		_push_indoor_wp_local(room_node, Vector3(-3.30, f2, dz_w), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, dz_w), floor_y)
+	elif cur_local.x > 2.1:
+		var dz_e := -0.85 if cur_local.z < 2.0 else 4.65
+		_push_indoor_wp_local(room_node, Vector3(3.30, f2, dz_e), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, dz_e), floor_y)
+
+
+func _push_gh_f2_room_enter_wps(room_node: Node3D, tgt_local: Vector3, floor_y: float) -> void:
+	var f2 := 4.20
+	if tgt_local.x < -2.1:
+		var dz_w := -5.00 if tgt_local.z < -2.5 else (0.00 if tgt_local.z < 2.5 else 5.00)
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, dz_w), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(-3.30, f2, dz_w), floor_y)
+	elif tgt_local.x > 2.1:
+		var dz_e := -0.85 if tgt_local.z < 2.0 else 4.65
+		_push_indoor_wp_local(room_node, Vector3(0.0, f2, dz_e), floor_y)
+		_push_indoor_wp_local(room_node, Vector3(3.30, f2, dz_e), floor_y)
+
+
+func _push_gh_stair_ascend_wps(room_node: Node3D, floor_y: float) -> void:
+	# Exact NE U-Staircase (guest_house_interior.gd): Flight 1 (+X, Z=-4.30) -> East Half-Landing (Y=2.10) -> Flight 2 (-X, Z=-6.50, Y=4.20)
+	_push_indoor_wp_local(room_node, Vector3(3.60, 0.0, -4.30), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(4.45, 0.0, -4.30), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.35, 2.10, -4.30), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.15, 2.10, -4.30), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.15, 2.10, -6.50), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.35, 2.10, -6.50), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(4.45, 4.20, -6.50), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(0.0, 4.20, -6.50), floor_y)
+
+
+func _push_gh_stair_descend_wps(room_node: Node3D, floor_y: float) -> void:
+	_push_indoor_wp_local(room_node, Vector3(0.0, 4.20, -6.50), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(4.45, 4.20, -6.50), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.35, 2.10, -6.50), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.15, 2.10, -6.50), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(10.15, 2.10, -4.30), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(9.35, 2.10, -4.30), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(4.45, 0.0, -4.30), floor_y)
+	_push_indoor_wp_local(room_node, Vector3(3.60, 0.0, -4.30), floor_y)
 
 
 func _build_indoor_slot_waypoints(
@@ -3417,22 +3952,79 @@ func _build_indoor_slot_waypoints(
 		return _indoor_wp_count > 0
 
 	if bldg_id == "hq_command":
-		# Route cleanly through West Wing archway Vector3(-12.0, 0.0, 5.70) between Main Hall (X > -12.0) and Phong Quan Luc (X < -12.2)!
-		var from_west := (cur_local.x < -12.2) or (from_slot == "hq_personnel_slot")
-		var to_west := (tgt_local.x < -12.2) or (to_slot == "hq_personnel_slot")
-		if from_west and not to_west:
+		# V12.0.0 Full 2-Story Navigation: F1 Main Hall / West Wing (-12,5.70) / East Wing (+12,2.80) <-> U-Stairwell <-> F2 Corridor / Meeting Hall / P.201..204!
+		var from_f2 := (cur_local.y > 2.4)
+		var to_f2 := (tgt_local.y > 2.4)
+		var from_west := (not from_f2) and ((cur_local.x < -12.2) or (from_slot == "hq_personnel_slot"))
+		var to_west := (not to_f2) and ((tgt_local.x < -12.2) or (to_slot == "hq_personnel_slot"))
+		var from_east := (not from_f2) and (cur_local.x > 12.2)
+		var to_east := (not to_f2) and (tgt_local.x > 12.2)
+
+		if from_f2:
+			_push_hq_f2_room_exit_wps(room_node, cur_local, from_slot, floor_y)
+			if not to_f2:
+				_push_hq_stair_descend_wps(room_node, floor_y)
+				if to_west:
+					_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
+					_push_indoor_wp_local(room_node, Vector3(-12.0, 0.0, 5.70), floor_y)
+					_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 5.70), floor_y)
+					if to_slot == "hq_personnel_slot" or tgt_local.z < 2.2:
+						_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 0.75), floor_y)
+				elif to_east:
+					_push_indoor_wp_local(room_node, Vector3(9.80, 0.0, 2.80), floor_y)
+					_push_indoor_wp_local(room_node, Vector3(12.0, 0.0, 2.80), floor_y)
+					_push_indoor_wp_local(room_node, Vector3(14.00, 0.0, 2.80), floor_y)
+				else:
+					_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
+			else:
+				_push_hq_f2_room_enter_wps(room_node, tgt_local, to_slot, floor_y)
+			return _indoor_wp_count > 0
+
+		# Starting on Floor 1:
+		if from_west and (not to_west or to_f2):
 			if from_slot == "hq_personnel_slot" or cur_local.z < 2.2:
 				_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 0.75), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 5.70), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-12.0, 0.0, 5.70), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
-		elif (not from_west) and to_west:
+		elif from_east and (not to_east or to_f2):
+			_push_indoor_wp_local(room_node, Vector3(14.00, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(12.0, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(9.80, 0.0, 2.80), floor_y)
+
+		if to_f2:
+			_push_hq_stair_ascend_wps(room_node, floor_y)
+			_push_hq_f2_room_enter_wps(room_node, tgt_local, to_slot, floor_y)
+		elif to_west and not from_west:
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-12.0, 0.0, 5.70), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 5.70), floor_y)
 			if to_slot == "hq_personnel_slot" or tgt_local.z < 2.2:
 				_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 0.75), floor_y)
+		elif to_east and not from_east:
+			_push_indoor_wp_local(room_node, Vector3(9.80, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(12.0, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(14.00, 0.0, 2.80), floor_y)
 		return _indoor_wp_count > 0
+
+	if bldg_id == "guest_house":
+		# V12.0.0 Full 2-Story Navigation: F1 Lobby/Reception/Dining <-> NE U-Staircase <-> F2 Central Corridor / P.201..204 / VIP Suite!
+		var gh_from_f2 := (cur_local.y > 2.1)
+		var gh_to_f2 := (tgt_local.y > 2.1)
+		if gh_from_f2:
+			_push_gh_f2_room_exit_wps(room_node, cur_local, floor_y)
+			if not gh_to_f2:
+				_push_gh_stair_descend_wps(room_node, floor_y)
+				_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 0.80), floor_y)
+			else:
+				_push_gh_f2_room_enter_wps(room_node, tgt_local, floor_y)
+			return _indoor_wp_count > 0
+		if gh_to_f2:
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 0.80), floor_y)
+			_push_gh_stair_ascend_wps(room_node, floor_y)
+			_push_gh_f2_room_enter_wps(room_node, tgt_local, floor_y)
+			return _indoor_wp_count > 0
+		return false
 
 	if bldg_id == "oil_gas_hq":
 		# Route cleanly around DirectorExecutiveDesk, SCADA consoles, Director West doorway (X=3.50, Z=2.25) & Lobby Sandtable!
@@ -3574,12 +4166,31 @@ func _build_indoor_departure_waypoints(bldg_id: String, room_node: Node3D, exit_
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, clampf(cur_local.z, -2.05, 4.0)), floor_y)
 		_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 4.20), floor_y)
 	elif bldg_id == "hq_command":
-		if cur_local.x < -12.2 or _indoor_current_slot_name == "hq_personnel_slot":
+		if cur_local.y > 2.4:
+			_push_hq_f2_room_exit_wps(room_node, cur_local, _indoor_current_slot_name, floor_y)
+			_push_hq_stair_descend_wps(room_node, floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 6.40), floor_y)
+		elif cur_local.x < -12.2 or _indoor_current_slot_name == "hq_personnel_slot":
 			if cur_local.z < 2.2 or _indoor_current_slot_name == "hq_personnel_slot":
 				_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 0.75), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-14.60, 0.0, 5.70), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(-12.0, 0.0, 5.70), floor_y)
 			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
+		elif cur_local.x > 12.2:
+			_push_indoor_wp_local(room_node, Vector3(14.00, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(12.0, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(9.80, 0.0, 2.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 3.35), floor_y)
+	elif bldg_id == "guest_house":
+		if cur_local.y > 2.1:
+			_push_gh_f2_room_exit_wps(room_node, cur_local, floor_y)
+			_push_gh_stair_descend_wps(room_node, floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 0.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 5.80), floor_y)
+		else:
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 0.80), floor_y)
+			_push_indoor_wp_local(room_node, Vector3(0.0, 0.0, 5.80), floor_y)
 	elif bldg_id == "oil_gas_hq":
 		if cur_local.x > 3.55 and cur_local.z > 0.55:
 			if cur_local.x > 6.40 or _indoor_current_slot_name == "og_director_desk":
@@ -3659,7 +4270,7 @@ func _begin_indoor_slot_transition() -> bool:
 	var cur_local := _indoor_room_ref.to_local(global_position)
 	var tgt_local := _indoor_room_ref.to_local(target_pos)
 	var has_hallway_wps := _build_indoor_slot_waypoints(
-		goal_building_id, _indoor_current_slot_name, target_name, cur_local, tgt_local, _indoor_room_ref, target_pos.y
+		goal_building_id, _indoor_current_slot_name, target_name, cur_local, tgt_local, _indoor_room_ref, _indoor_room_ref.global_position.y
 	)
 	var flat_dist := Vector2(target_pos.x - global_position.x, target_pos.z - global_position.z).length()
 	var opposite_sides := (cur_local.x * tgt_local.x < -0.6) or (cur_local.z * tgt_local.z < -0.6)
@@ -4326,6 +4937,11 @@ func _compute_expression_mode(anim_name: String, player_dist_sq: float) -> int:
 		or anim_name == "kiss_forehead_receiver"
 		or anim_name == "pat_head_receive"
 		or anim_name == "hug_kid_receiver"
+		or anim_name == "handshake_giver"
+		or anim_name == "handshake_receiver"
+		or anim_name == "handshake_bow_seated"
+		or anim_name == "sit_handshake"
+		or anim_name == "bed_handshake"
 	):
 		return 1
 	if npc_id == "fam_wife" or npc_id == "fam_son" or npc_id == "fam_daughter":
@@ -4496,7 +5112,7 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		target_anim = "idle"
 		target_prop = "none"
 	elif _staged_indoors and _moving_speed > 0.15:
-		target_anim = "walk"
+		target_anim = "run" if (_indoor_departing and crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE and _moving_speed > 1.8) else "walk"
 		if base_prop == "clipboard" or base_prop == "book" or base_prop == "fish_tray" or base_prop == "stethoscope" or base_prop == "tea_cup":
 			target_prop = base_prop
 		else:
@@ -4507,9 +5123,15 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard") else "none"
 		stride_coupled = true
 	elif _reaction_timer > 0.0:
-		if base_anim == "sleep_lie":
+		if _reaction_anim == "bed_handshake":
+			target_anim = "bed_handshake"
+			target_prop = "none"
+		elif base_anim == "sleep_lie":
 			target_anim = "sleep_lie"
 			target_prop = base_prop
+		elif _reaction_anim == "sit_handshake" or _reaction_anim == "handshake_bow_seated":
+			target_anim = _reaction_anim
+			target_prop = "none"
 		elif seated_now:
 			target_anim = "sit_talk"
 			target_prop = base_prop
@@ -4525,6 +5147,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 				or _reaction_anim == "rain_dash_cover"
 				or _reaction_anim == "hand_fan_heat"
 				or _reaction_anim == "canteen_laugh_pat"
+				or _reaction_anim == "handshake_giver"
+				or _reaction_anim == "handshake_receiver"
 			) and base_prop != "rifle":
 				target_prop = "none"
 			else:
@@ -4832,6 +5456,8 @@ func on_commander_salute(world_pos: Vector3, radius: float) -> void:
 
 
 func is_talkable_in_current_context() -> bool:
+	if crew_duty_state == CREW_BOARDED_ON_DUTY or not visible:
+		return false
 	if InteriorManager.is_inside_interior:
 		return _staged_indoors and _visual_root != null and _visual_root.visible
 	return (not _staged_indoors) and _is_visible_context and _visual_root != null and _visual_root.visible
@@ -4929,6 +5555,10 @@ func respond_area_report() -> String:
 	var rep := area_report
 	if rep.is_empty():
 		match faction_group:
+			"hq179":
+				rep = "Báo cáo lúc %s: Kỳ hạm HQ-179 Đinh Tiên Hoàng ổn định 100%%, tổ hợp Poliment AESA, 48 ống VLS & trực thăng Ka-27PL sẵn sàng chiến đấu!" % hr_str
+			"coast_guard":
+				rep = "Báo cáo lúc %s: Biên đội Cảnh sát biển CSB 8002 & CSB 8005 duy trì trực thực thi pháp luật và tìm kiếm cứu nạn 24/7 (%s)!" % [hr_str, w_vi]
 			"sub_crew":
 				rep = "Báo cáo lúc %s: Tàu ngầm Kilo 636 HQ-182 Hà Nội ổn định 100%%, 2 máy phát Diesel-Điện & giàn ắc quy 98.4%%, 6 ống phóng 533mm & tên lửa Klub-S sẵn sàng chiến đấu!" % hr_str
 			"marine":
@@ -4936,7 +5566,7 @@ func respond_area_report() -> String:
 			"radar":
 				rep = "Báo cáo lúc %s: Trạm Radar 11 bắt mục tiêu ổn định bán kính 300km, vùng biển Trường Sa hoàn toàn yên bình (%s)." % [hr_str, w_vi]
 			"medical":
-				rep = "Báo cáo lúc %s: Bệnh xá Trường Sa đủ cơ số thuốc men, sức khỏe quân dân và ngư dân đều ổn định!" % hr_str
+				rep = "Báo cáo lúc %s: Bệnh Viện Quân Dân Y Trường Sa đủ cơ số thuốc men, sẵn sàng cấp cứu SAR và chăm sóc sức khỏe quân dân!" % hr_str
 			"commander_family":
 				if npc_id == "fam_wife":
 					rep = "Anh Quốc Thông yên tâm công tác nhé (%s): Cả nhà mình đều khỏe, Quốc Minh và Minh Anh ngoan ngoãn lắm, cơm canh nóng hổi luôn sẵn sàng chờ anh về!" % hr_str
@@ -5056,7 +5686,7 @@ func _pick_commander_family_dialogue(hr: float, weather: String) -> String:
 		if _staged_indoors and goal_building_id == "library_hall":
 			return "Anh Quốc Thông cũng ghé Nhà Văn Hóa nghe đàn guitar cùng mẹ con em à? Không khí ấm áp quá anh ơi!"
 		if _staged_indoors and goal_building_id == "medical_clinic":
-			return "Anh ơi em ghé thăm hỏi các y bác sĩ và bà con ở Trạm Y tế, ai cũng khen bệnh xá mình nay khang trang tận tình quá!"
+			return "Anh ơi em ghé thăm hỏi các y bác sĩ và bà con ở Bệnh Viện Quân Dân Y, ai cũng khen bệnh viện mình nay khang trang tận tình quá!"
 		if near_market:
 			return "Anh ơi em vừa chọn được mớ cá thu tươi Âu Tàu với rau xanh vườn đảo, trưa nay anh Quốc Thông nhớ về ăn cơm với mẹ con nhé!"
 		if near_vball:
@@ -5064,7 +5694,7 @@ func _pick_commander_family_dialogue(hr: float, weather: String) -> String:
 		if near_canteen:
 			return "Anh Quốc Thông ghé Quán Nước ngồi hóng gió biển với mẹ con em làm ly trà đá mát lạnh nhé!"
 		if near_clinic:
-			return "Anh ơi em vừa ghé hỏi thăm tình hình các bác sĩ Trạm Y tế và bà con thị trấn, mọi người đều gửi lời hỏi thăm anh Quốc Thông!"
+			return "Anh ơi em vừa ghé hỏi thăm tình hình các bác sĩ Bệnh Viện Quân Dân Y và bà con thị trấn, mọi người đều gửi lời hỏi thăm anh Quốc Thông!"
 		return "Anh Quốc Thông đi thị sát đấy à? Em vừa đi thăm hỏi bà con thị trấn, ai cũng phấn khởi lắm anh ơi!"
 
 	if npc_id == "fam_son":
