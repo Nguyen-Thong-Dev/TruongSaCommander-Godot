@@ -1082,7 +1082,7 @@ func _sync_radar_display() -> void:
 	var lock_active := false
 	var lock_xz := Vector2(880.0, -180.0)
 	var csb8002_xz := Vector2(236.5, 58.0)
-	var kilo636_xz := Vector2(68.0, 16.5)
+	var kilo636_xz := Vector2(133.5, 58.0)
 
 	var mb := _get_marine_base()
 	if mb != null:

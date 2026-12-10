@@ -172,6 +172,8 @@ var _oil_gas_hq_exterior: OilGasHQExterior = null
 var _offshore_oil_rig: OffshoreOilRig = null
 var _fso_tanker: FSOTanker = null
 var _psv_vessel: PSVSupplyVessel = null
+var _oil_export_tanker: OilExportTanker = null
+var _oil_ahts_vessel: OilAHTSVessel = null
 var _offshore_fishing_fleet: Node3D = null
 var _c295_transport: C295TransportAviation = null
 var _c295_aewc: C295AewcAviation = null
@@ -626,6 +628,8 @@ func _exit_tree() -> void:
 	_offshore_oil_rig = null
 	_fso_tanker = null
 	_psv_vessel = null
+	_oil_export_tanker = null
+	_oil_ahts_vessel = null
 	if OilGasManager != null:
 		OilGasManager.crew_heli_dispatch_handler = Callable()
 		if OilGasManager.has_signal("crew_heli_dispatch_requested") and OilGasManager.is_connected("crew_heli_dispatch_requested", _on_oil_crew_heli_dispatch_requested):
@@ -669,6 +673,9 @@ func _exit_tree() -> void:
 			_hud.disconnect("sleep_scene_requested", _on_sleep_scene_requested)
 		if _hud.has_signal("modal_closed") and _hud.is_connected("modal_closed", _on_hud_modal_closed):
 			_hud.disconnect("modal_closed", _on_hud_modal_closed)
+		if _hud.has_signal("meeting_debate_focus_changed") and _hud.is_connected("meeting_debate_focus_changed", _on_hud_meeting_debate_focus_changed):
+			_hud.disconnect("meeting_debate_focus_changed", _on_hud_meeting_debate_focus_changed)
+	_exit_hq_meeting_3d_view(false)
 	if _hq_cctv_overlay != null and is_instance_valid(_hq_cctv_overlay):
 		if _hq_cctv_overlay.is_open:
 			_hq_cctv_overlay.close_cctv()
@@ -693,6 +700,8 @@ func _exit_tree() -> void:
 	if _csb8002_hud != null and is_instance_valid(_csb8002_hud):
 		if _csb8002_hud.has_signal("binoculars_requested") and _csb8002_hud.is_connected("binoculars_requested", _toggle_binoculars):
 			_csb8002_hud.disconnect("binoculars_requested", _toggle_binoculars)
+		if _csb8002_hud.has_signal("onboard_crew_talk_requested") and _csb8002_hud.is_connected("onboard_crew_talk_requested", _on_csb8005_crew_talk_requested):
+			_csb8002_hud.disconnect("onboard_crew_talk_requested", _on_csb8005_crew_talk_requested)
 	if _csb8005 != null and is_instance_valid(_csb8005):
 		_csb8005.set_hud(null)
 		if hud_valid and _csb8005.vessel_announcement.is_connected(_hud.show_toast):
@@ -843,6 +852,8 @@ func _register_interior_context() -> void:
 		_offshore_oil_rig,
 		_fso_tanker,
 		_psv_vessel,
+		_oil_export_tanker,
+		_oil_ahts_vessel,
 		_open_ocean,
 		_offshore_fishing_fleet,
 		_commander_jeep,
@@ -977,6 +988,8 @@ func _register_wave6_systems() -> void:
 		var su30_8581_v: Variant = _su30_squadron.call("get_jet_node", 0) if (_su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("get_jet_node")) else null
 		var su30_8582_v: Variant = _su30_squadron.call("get_jet_node", 1) if (_su30_squadron != null and is_instance_valid(_su30_squadron) and _su30_squadron.has_method("get_jet_node")) else null
 		var ka27_ref: Node = _hq179.get_ka27_heli() if (_hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_ka27_heli")) else null
+		if ka27_ref == null and _hq179 != null and is_instance_valid(_hq179):
+			ka27_ref = _hq179.find_child("Ka27PLShipHeli", true, false)
 		var csb_sar_ref: Node = _csb8002.get_sar_heli() if (_csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("get_sar_heli")) else null
 		var live_fire_ref: Node = _exercise_director
 		if live_fire_ref == null and is_inside_tree():
@@ -1031,7 +1044,25 @@ func _register_wave6_systems() -> void:
 				"casa212": _casa212,
 				"ka27pl": ka27_ref,
 				"csb_sar": csb_sar_ref,
+				"ambulance_115": _hospital_ambulance,
 			})
+		# V14.0.0 Bind LivingIslandAI onto all 11 real 25-bone crew hosts (cross-agent safe via has_method)
+		var crew_bind_targets: Array[Node] = [
+			_su30_squadron,
+			_c295_transport,
+			_c295_aewc,
+			_casa212,
+			_helicopter,
+			_dk1_resupply_heli,
+			ka27_ref,
+			csb_sar_ref,
+			_csb8005,
+			_hospital_ambulance,
+			_maritime_sar_mgr,
+		]
+		for crew_host: Node in crew_bind_targets:
+			if crew_host != null and is_instance_valid(crew_host) and crew_host.has_method("bind_living_ai"):
+				crew_host.call("bind_living_ai", _living_ai)
 
 
 func _setup_sit_chill_controller() -> void:
@@ -1107,6 +1138,18 @@ func _setup_offshore_oil_gas_world() -> void:
 		add_child(_psv_vessel)
 		if not _psv_vessel.is_in_group("psv_supply_vessel"):
 			_psv_vessel.add_to_group("psv_supply_vessel")
+
+	if _oil_export_tanker == null:
+		_oil_export_tanker = OilExportTanker.new()
+		_oil_export_tanker.name = "OilExportTanker"
+		add_child(_oil_export_tanker)
+		if _fso_tanker != null and is_instance_valid(_fso_tanker) and _oil_export_tanker.has_method("bind_fso_node"):
+			_oil_export_tanker.bind_fso_node(_fso_tanker)
+
+	if _oil_ahts_vessel == null:
+		_oil_ahts_vessel = OilAHTSVessel.new()
+		_oil_ahts_vessel.name = "OilAHTSVessel"
+		add_child(_oil_ahts_vessel)
 
 	if OilGasManager != null:
 		OilGasManager.crew_heli_dispatch_handler = Callable(self, "_try_dispatch_oil_crew_heli")
@@ -1255,6 +1298,14 @@ func _is_family_scene_playing() -> bool:
 
 
 func _on_interior_exiting(_building_id: String) -> void:
+	if _hud != null and is_instance_valid(_hud):
+		if _hud.has_method("close_hq_debate_bar"):
+			_hud.call("close_hq_debate_bar", false)
+		if _hud.has_method("set_hq_chairman_idle_convene"):
+			_hud.call("set_hq_chairman_idle_convene", false)
+	if _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("cancel_live_debate_session"):
+		_meeting_mgr.call("cancel_live_debate_session")
+	_exit_hq_meeting_3d_view(false)
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
 	_stop_any_active_minigame()
@@ -3069,6 +3120,8 @@ func _connect_ui_and_player() -> void:
 		_hud.connect("sleep_scene_requested", _on_sleep_scene_requested)
 	if _hud.has_signal("modal_closed") and not _hud.is_connected("modal_closed", _on_hud_modal_closed):
 		_hud.connect("modal_closed", _on_hud_modal_closed)
+	if _hud.has_signal("meeting_debate_focus_changed") and not _hud.is_connected("meeting_debate_focus_changed", _on_hud_meeting_debate_focus_changed):
+		_hud.connect("meeting_debate_focus_changed", _on_hud_meeting_debate_focus_changed)
 	if not GameState.gps_changed.is_connected(_on_gps_changed):
 		GameState.gps_changed.connect(_on_gps_changed)
 
@@ -3121,6 +3174,8 @@ func _connect_ui_and_player() -> void:
 			_csb8002_hud.deploy_drone_requested.connect(_deploy_commander_drone)
 		if _csb8002_hud.has_signal("davit_toggle_requested") and not _csb8002_hud.davit_toggle_requested.is_connected(_on_csb_davit_toggle_requested):
 			_csb8002_hud.davit_toggle_requested.connect(_on_csb_davit_toggle_requested)
+		if _csb8002_hud.has_signal("onboard_crew_talk_requested") and not _csb8002_hud.is_connected("onboard_crew_talk_requested", _on_csb8005_crew_talk_requested):
+			_csb8002_hud.connect("onboard_crew_talk_requested", _on_csb8005_crew_talk_requested)
 	if _csb8002 != null:
 		_csb8002.set_hud(null)
 		if _csb8002.has_signal("walk_mode_changed") and not _csb8002.walk_mode_changed.is_connected(_on_csb8002_walk_mode_changed):
@@ -4139,18 +4194,8 @@ func _scan_nearby_interactables() -> void:
 				var best_item_id: String = str(best_item.get("id", ""))
 				var allow_seat_override: bool = (seat_d2 < best_d2)
 				if best_item_id == "hq_meeting_chair" and seat_slot == "hq_meeting_chair":
-					var meeting_busy: bool = false
-					var tree_m := get_tree()
-					if tree_m != null:
-						var mm_n := tree_m.get_first_node_in_group("hq_meeting_manager")
-						if mm_n != null and is_instance_valid(mm_n) and mm_n.has_method("get_meeting_state"):
-							var ms_v: Variant = mm_n.call("get_meeting_state")
-							if ms_v is Dictionary:
-								var ms_d := ms_v as Dictionary
-								meeting_busy = bool(ms_d.get("active", false)) or bool(ms_d.get("reminding", false))
-					var room_loc_x: float = room.to_local(player_pos).x if (room != null and is_instance_valid(room)) else player_pos.x
-					# Keep table/microphone side (and any active/reminding meeting) on Meeting Console; allow Sit & Chill from behind chair when idle!
-					allow_seat_override = (not meeting_busy) and (room_loc_x < -4.75) and (seat_d2 <= best_d2 + 0.05)
+					# V14.0.0 Unified Chairman Chair: ANY direction always seats Colonel Quoc Thong & enters live 3D debate / quick-convene!
+					allow_seat_override = false
 				if allow_seat_override:
 					best_d2 = seat_d2
 					best_item = {}
@@ -4381,6 +4426,16 @@ func _scan_nearby_interactables() -> void:
 				_nearby_door = {}
 				_nearby_npc = oc
 
+	# V14.0.0 Check 5 Real Crew Stations onboard CSB-8005 OPV 1800 when walking aboard on foot
+	if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.has_method("get_nearest_interactable_crew"):
+		if player_pos.distance_squared_to(_csb8005.global_position) <= 55.0 * 55.0:
+			var csb5_crew_v: Variant = _csb8005.call("get_nearest_interactable_crew", player_pos, 2.8)
+			if csb5_crew_v is Node and is_instance_valid(csb5_crew_v as Node):
+				best_dist_sq = 0.25
+				best_node = null
+				_nearby_door = {}
+				_nearby_npc = csb5_crew_v as Node
+
 	# Check Wave 6 Outdoor Fishing, HQ-561 Gifts & Civic Outreach Spots
 	for spot in OUTDOOR_LIFE_SPOTS:
 		if not _nearby_door.is_empty() and str(_nearby_door.get("id", "")) == "lighthouse_tower" and str(spot.get("id", "")) == "civic_lighthouse":
@@ -4572,7 +4627,11 @@ func _handle_interact() -> void:
 			if not str(tel8005.get("onboard_action", "")).is_empty():
 				_csb8005.trigger_action("onboard_interact")
 			else:
-				_hud.show_toast("[CSB 8005] Lại gần Buồng Lái, Cần Cẩu Xuồng RHIB hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2)
+				var crew8005 := _find_nearby_csb8005_crew()
+				if crew8005 != null:
+					_open_csb8005_crew_dialogue(crew8005)
+				else:
+					_hud.show_toast("[CSB 8005] Lại gần Buồng Lái, Cần Cẩu Xuồng RHIB, Thủy Thủ Đoàn hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2)
 			return
 		if _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking():
 			if not _hq179.trigger_deck_walk_interact():
@@ -4590,6 +4649,9 @@ func _handle_interact() -> void:
 	_scan_nearby_interactables()
 
 	if not _nearby_seat.is_empty() and _sit_chill != null:
+		if str(_nearby_seat.get("slot_name", "")) == "hq_meeting_chair":
+			_enter_hq_meeting_chair()
+			return
 		_sit_chill.sit_on_anchor(_nearby_seat)
 		return
 
@@ -4719,11 +4781,19 @@ func _handle_interact() -> void:
 		var action_id: String = str(_nearby_room_interactable.get("id", ""))
 		if action_id.is_empty():
 			return
+		if action_id == "hq_meeting_chair":
+			_enter_hq_meeting_chair()
+			return
 		var suppress_med_toast := action_id in ["medevac_air_transfer", "confirm_medevac_transfer", "terminal_medevac_desk"]
 		if suppress_med_toast:
 			_suppress_life_event_toast_in_interact = true
 		var res: Dictionary = room.call("trigger_room_interact", action_id)
 		_suppress_life_event_toast_in_interact = false
+		if action_id == "cycle_sub_bow_cam" and res.is_empty() and room.has_method("cycle_bow_cam_mode"):
+			var cam_lbl: String = str(room.call("cycle_bow_cam_mode"))
+			if _hud != null and not cam_lbl.is_empty():
+				_hud.show_toast("[KILO 636] Góc Camera Quan Sát: %s" % cam_lbl, 3.6, "camera")
+			return
 		_process_room_interact_result(res, action_id)
 		return
 
@@ -4795,6 +4865,16 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		if not exit_toast.is_empty() and _hud != null:
 			_hud.show_toast(exit_toast, 3.8)
 		_exit_hq179_interior(str(res.get("return_spot", "bridge")))
+		return
+	if room_action == "cycle_sub_bow_cam":
+		var sub_room := InteriorManager.current_room if InteriorManager != null else null
+		if sub_room != null and is_instance_valid(sub_room) and sub_room.has_method("cycle_bow_cam_mode"):
+			var bow_lbl: String = str(sub_room.call("cycle_bow_cam_mode"))
+			var bow_toast: String = str(res.get("toast", ""))
+			if bow_toast.is_empty():
+				bow_toast = "[KILO 636] Góc Camera Quan Sát: %s" % bow_lbl
+			if _hud != null:
+				_hud.show_toast(bow_toast, 3.6, "camera")
 		return
 
 	var stamina_delta: float = float(res.get("stamina_delta", 0.0))
@@ -4910,6 +4990,9 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 
 	var modal_id: String = str(res.get("modal", ""))
 	if not modal_id.is_empty():
+		if modal_id == "hq_meeting_console":
+			_enter_hq_meeting_chair()
+			return
 		if modal_id == "bastion_fire_control" or modal_id == "s400_fire_control":
 			_open_defense_fire_control(modal_id)
 			return
@@ -5195,7 +5278,7 @@ func _enter_kilo636_interior_walk(immediate: bool = false) -> void:
 	var ok := await InteriorManager.enter_building_with_swap(
 		"submarine_interior",
 		on_black,
-		Vector3(58.0, 3.02, 2.2),
+		Vector3(144.2, 3.02, 52.0),
 		immediate
 	)
 	if ok and _hud != null:
@@ -5693,7 +5776,7 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.invalidate_fleet_snapshot()
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
-						_hud.show_toast("[KILO 636] Lệnh thu hồi về neo Cầu Cảng 1 (68, 16.5)!", 4.5, "anchor")
+						_hud.show_toast("[KILO 636] Lệnh thu hồi về neo Cầu Nhánh 2 Tây (133.5, 58.0)!", 4.5, "anchor")
 				"cq01", "cq-01", "cq_boat":
 					if _cq_boat != null and is_instance_valid(_cq_boat) and _cq_boat.has_method("start_auto_dock"):
 						_cq_boat.call("start_auto_dock")
@@ -5910,12 +5993,22 @@ func _on_sit_chill_started(seat_info: Dictionary) -> void:
 	_hud.set_chauffeur_board_prompt("", false)
 	_hud.set_call_jeep_visible(false)
 	_hud.set_sit_chill_status(str(seat_info.get("status", "")))
+	if _hud.has_method("set_hq_chairman_idle_convene"):
+		var is_chair: bool = (str(seat_info.get("slot_name", "")) == "hq_meeting_chair")
+		var debate_open: bool = _hud.has_method("is_hq_debate_bar_open") and bool(_hud.call("is_hq_debate_bar_open"))
+		_hud.call("set_hq_chairman_idle_convene", is_chair and not debate_open)
 	_hud.set_hud_mode("sit_chill")
 	if _player != null:
 		_player.suppress_weather_hotkey_g = true
 
 
 func _on_sit_chill_ended(_stand_pos: Vector3) -> void:
+	if _hud != null and is_instance_valid(_hud):
+		if _hud.has_method("close_hq_debate_bar") and _hud.has_method("is_hq_debate_bar_open") and bool(_hud.call("is_hq_debate_bar_open")):
+			_hud.call("close_hq_debate_bar", false)
+		if _hud.has_method("set_hq_chairman_idle_convene"):
+			_hud.call("set_hq_chairman_idle_convene", false)
+	_exit_hq_meeting_3d_view(false)
 	if _player != null:
 		_player.suppress_weather_hotkey_g = false
 	if GameState.cinematic_playing:
@@ -5930,6 +6023,89 @@ func _on_sit_chill_ended(_stand_pos: Vector3) -> void:
 	_hud.set_interact_prompt("", false)
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
+
+
+func _enter_hq_meeting_chair() -> void:
+	if _sit_chill == null or not is_instance_valid(_sit_chill) or _hud == null or not is_instance_valid(_hud):
+		return
+	var meeting_busy: bool = false
+	if _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("get_meeting_state"):
+		var ms_v: Variant = _meeting_mgr.call("get_meeting_state")
+		if ms_v is Dictionary:
+			var ms_d := ms_v as Dictionary
+			meeting_busy = bool(ms_d.get("active", false)) or bool(ms_d.get("reminding", false))
+
+	# 1. Always seat Dai Ta Quoc Thong genuinely in the 2nd-floor Chairman Chair from ANY direction!
+	if not _sit_chill.is_sitting():
+		_sit_chill.sit_on_anchor("hq_meeting_chair", meeting_busy)
+
+	var hq_room := InteriorManager.current_room if (InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "hq_command") else null
+	if meeting_busy and _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("start_live_debate_session"):
+		var st_v: Variant = _meeting_mgr.call("start_live_debate_session")
+		var dstate: Dictionary = st_v as Dictionary if st_v is Dictionary else {}
+		if not dstate.is_empty() and bool(dstate.get("active", false)):
+			if _hud.has_method("set_hq_chairman_idle_convene"):
+				_hud.call("set_hq_chairman_idle_convene", false)
+			var chill_cam := _sit_chill.get_chill_camera()
+			if chill_cam != null and is_instance_valid(chill_cam):
+				chill_cam.current = false
+			if hq_room != null and is_instance_valid(hq_room):
+				if hq_room.has_method("enter_meeting_3d_camera"):
+					hq_room.call("enter_meeting_3d_camera", str(dstate.get("speaker_npc_id", "")), str(dstate.get("camera_mode", "wide")))
+				if hq_room.has_method("update_meeting_projection_debate"):
+					hq_room.call("update_meeting_projection_debate", dstate)
+			if _hud.has_method("open_hq_debate_bar"):
+				_hud.call("open_hq_debate_bar", dstate)
+			return
+
+	# Idle state: seated genuinely in Chairman Chair with compact "Triệu tập Họp ngay" button!
+	if _hud.has_method("set_hq_chairman_idle_convene"):
+		_hud.call("set_hq_chairman_idle_convene", true)
+
+
+func _on_hud_meeting_debate_focus_changed(speaker_npc_id: String, cam_mode: String, state: Dictionary) -> void:
+	if InteriorManager == null or not InteriorManager.is_inside_interior or InteriorManager.current_building_id != "hq_command":
+		return
+	var hq_room := InteriorManager.current_room
+	if hq_room == null or not is_instance_valid(hq_room):
+		return
+	if _sit_chill != null and is_instance_valid(_sit_chill):
+		if not _sit_chill.is_sitting():
+			_sit_chill.sit_on_anchor("hq_meeting_chair", true)
+		var chill_cam := _sit_chill.get_chill_camera()
+		if chill_cam != null and is_instance_valid(chill_cam):
+			chill_cam.current = false
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("set_hq_chairman_idle_convene"):
+		_hud.call("set_hq_chairman_idle_convene", false)
+	if hq_room.has_method("enter_meeting_3d_camera"):
+		hq_room.call("enter_meeting_3d_camera", speaker_npc_id, cam_mode)
+	if hq_room.has_method("update_meeting_projection_debate"):
+		hq_room.call("update_meeting_projection_debate", state)
+
+
+func _exit_hq_meeting_3d_view(restore_chair_cam: bool = true) -> void:
+	var hq_room: Node3D = null
+	if InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "hq_command":
+		hq_room = InteriorManager.current_room
+	if hq_room != null and is_instance_valid(hq_room) and hq_room.has_method("exit_meeting_3d_camera"):
+		hq_room.call("exit_meeting_3d_camera")
+	if restore_chair_cam and _sit_chill != null and is_instance_valid(_sit_chill) and _sit_chill.is_sitting():
+		var chill_cam := _sit_chill.get_chill_camera()
+		if chill_cam != null and is_instance_valid(chill_cam):
+			if InteriorManager != null and InteriorManager.is_live_layer_isolation_active():
+				chill_cam.cull_mask = 2
+				if hq_room != null and is_instance_valid(hq_room) and hq_room.has_method("get_camera_environment"):
+					chill_cam.environment = hq_room.call("get_camera_environment") as Environment
+			chill_cam.top_level = false
+			chill_cam.position = Vector3.ZERO
+			chill_cam.rotation = Vector3.ZERO
+			chill_cam.current = true
+			chill_cam.make_current()
+		if _hud != null and is_instance_valid(_hud):
+			var seat_d: Dictionary = _sit_chill.get_current_seat_info()
+			if _hud.has_method("set_hq_chairman_idle_convene"):
+				_hud.call("set_hq_chairman_idle_convene", str(seat_d.get("slot_name", "")) == "hq_meeting_chair")
+			_hud.set_hud_mode("sit_chill")
 
 
 func _on_sit_chill_stand_pressed() -> void:
@@ -8242,9 +8418,58 @@ func _sync_csb8002_rhib_hud_state() -> void:
 	var rhib := _get_active_csb_rhib()
 	if rhib == null or not is_instance_valid(rhib):
 		_csb8002_hud.set_rhib_state(false, false)
+	else:
+		var deployed := rhib.get_rhib_state() != CSBRhibCano.RhibState.STOWED_ON_DAVIT
+		_csb8002_hud.set_rhib_state(deployed, rhib.can_hoist_now())
+	if _csb8002_hud.has_method("set_onboard_crew_prompt"):
+		var crew_prompt := ""
+		if _active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.is_walking_onboard():
+			var crew_n := _find_nearby_csb8005_crew()
+			if crew_n != null:
+				var c_name := str(crew_n.get("display_name")) if crew_n.get("display_name") != null else (str(crew_n.get("npc_name")) if crew_n.get("npc_name") != null else "Thủy Thủ CSB 8005")
+				crew_prompt = "[E] Trò Chuyện · %s" % c_name
+		_csb8002_hud.call("set_onboard_crew_prompt", crew_prompt)
+
+
+func _find_nearby_csb8005_crew() -> Node:
+	if _csb8005 == null or not is_instance_valid(_csb8005) or not _csb8005.has_method("get_nearest_interactable_crew"):
+		return null
+	var ref_pos: Vector3 = _player.global_position if (_player != null and is_instance_valid(_player)) else _csb8005.global_position
+	if _active_vehicle == _csb8005 and _csb8005.is_walking_onboard():
+		var loc_v: Variant = _csb8005.get("_onboard_local_pos")
+		if loc_v is Vector3:
+			ref_pos = _csb8005.to_global(loc_v as Vector3)
+	var crew_v: Variant = _csb8005.call("get_nearest_interactable_crew", ref_pos, 2.8)
+	if crew_v is Node and is_instance_valid(crew_v as Node):
+		return crew_v as Node
+	return null
+
+
+func _open_csb8005_crew_dialogue(crew_npc: Node) -> void:
+	if crew_npc == null or not is_instance_valid(crew_npc) or _hud == null or not is_instance_valid(_hud):
 		return
-	var deployed := rhib.get_rhib_state() != CSBRhibCano.RhibState.STOWED_ON_DAVIT
-	_csb8002_hud.set_rhib_state(deployed, rhib.can_hoist_now())
+	if _csb8002_hud != null and is_instance_valid(_csb8002_hud) and _csb8002_hud.visible:
+		_modal_saved_csb_hud = true
+		_csb8002_hud.visible = false
+	var ref_pos: Vector3 = _player.global_position if (_player != null and is_instance_valid(_player)) else _csb8005.global_position
+	if _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.is_walking_onboard():
+		var loc_v: Variant = _csb8005.get("_onboard_local_pos")
+		if loc_v is Vector3:
+			ref_pos = _csb8005.to_global(loc_v as Vector3)
+	if _hud.has_method("show_npc_dialogue"):
+		_hud.call("show_npc_dialogue", crew_npc, ref_pos)
+	elif crew_npc.has_method("get_dialogue_data"):
+		var dlg_v: Variant = crew_npc.call("get_dialogue_data", ref_pos)
+		if dlg_v is Dictionary:
+			_hud.open_npc_dialogue(dlg_v as Dictionary)
+
+
+func _on_csb8005_crew_talk_requested() -> void:
+	if _active_vehicle != _csb8005 or _csb8005 == null or not is_instance_valid(_csb8005) or not _csb8005.is_walking_onboard():
+		return
+	var crew_npc := _find_nearby_csb8005_crew()
+	if crew_npc != null:
+		_open_csb8005_crew_dialogue(crew_npc)
 
 
 func _on_rhib_davit_state_changed(_new_state: int) -> void:
@@ -8427,6 +8652,14 @@ func _on_hq179_room_modal_requested(modal_id: String) -> void:
 
 
 func _on_hud_modal_closed(modal_id: String) -> void:
+	if modal_id == "hq_meeting_console":
+		if _meeting_mgr != null and is_instance_valid(_meeting_mgr) and _meeting_mgr.has_method("get_live_debate_state"):
+			var ds_v: Variant = _meeting_mgr.call("get_live_debate_state")
+			if ds_v is Dictionary:
+				var dph: int = int((ds_v as Dictionary).get("phase", 0))
+				if dph >= 1 and dph <= 4 and _meeting_mgr.has_method("cancel_live_debate_session"):
+					_meeting_mgr.call("cancel_live_debate_session")
+		_exit_hq_meeting_3d_view(true)
 	if modal_id == "sleep_picker":
 		_sync_atmosphere(true)
 		_update_rain_particles()
@@ -9025,6 +9258,14 @@ func get_fso_tanker() -> FSOTanker:
 
 func get_psv_supply_vessel() -> PSVSupplyVessel:
 	return _psv_vessel
+
+
+func get_oil_export_tanker() -> OilExportTanker:
+	return _oil_export_tanker
+
+
+func get_oil_ahts_vessel() -> OilAHTSVessel:
+	return _oil_ahts_vessel
 
 
 func get_oil_scada_overlay() -> CanvasLayer:

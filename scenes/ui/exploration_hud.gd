@@ -35,6 +35,8 @@ signal binoculars_requested
 signal family_affection_requested(npc: Node, action_id: String)
 signal pet_dog_action_requested(dog: Node, action_id: String)
 signal sleep_scene_requested(wake_hour: float, wake_msg: String)
+signal meeting_debate_focus_changed(speaker_npc_id: String, cam_mode: String, state: Dictionary)
+signal quick_convene_meeting_requested(meeting_type: String)
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (Thể lực 100%)"},
@@ -719,9 +721,30 @@ var _minigame_hidden: bool = false
 var _sit_chill_layer: Control = null
 var _sit_chill_panel: PanelContainer = null
 var _lbl_sit_status: Label = null
+var _btn_sit_convene: Button = null
 var _btn_sit_photo: Button = null
 var _btn_sit_stand: Button = null
 var _sit_status_base: String = "Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
+var _hq_chair_idle_convene: bool = false
+
+# V14.0.0 Compact Bottom 3D Live Debate Bar (~32-36% bottom height, 0 full-screen dimmer!)
+var _debate_panel: PanelContainer = null
+var _debate_marg: MarginContainer = null
+var _debate_vbox: VBoxContainer = null
+var _debate_hdr_lbl: Label = null
+var _debate_phase_badge: PanelContainer = null
+var _debate_phase_lbl: Label = null
+var _debate_btn_close: Button = null
+var _debate_scroll: ScrollContainer = null
+var _debate_body_vbox: VBoxContainer = null
+var _debate_actions_row: HBoxContainer = null
+var _style_debate_bar: StyleBoxFlat = null
+var _style_debate_badge: StyleBoxFlat = null
+var _style_debate_btn: StyleBoxFlat = null
+var _style_debate_btn_gold: StyleBoxFlat = null
+var _style_debate_btn_green: StyleBoxFlat = null
+var _debate_pick_mode: bool = false
+var _debate_state_cache: Dictionary = {}
 
 const DEFAULT_CHAUFFEUR_DEST_DEFS: Array = [
 	["Nhà Riêng", "home"],
@@ -866,6 +889,7 @@ func _exit_tree() -> void:
 		if _camera_mode_open:
 			GameState.photo_mode_open = false
 		GameState.pop_modal("exploration_modal")
+		GameState.pop_modal("hq_debate_bar")
 		GameState.pop_modal("npc_dialogue")
 		GameState.pop_modal("pet_dog_menu")
 	if visibility_changed.is_connected(_on_hud_visibility_changed):
@@ -939,6 +963,25 @@ func _exit_tree() -> void:
 	_dlg_reward_badge = null
 	_ico_dlg_reward = null
 	_lbl_dlg_reward = null
+	_btn_sit_convene = null
+	_hq_chair_idle_convene = false
+	_debate_panel = null
+	_debate_marg = null
+	_debate_vbox = null
+	_debate_hdr_lbl = null
+	_debate_phase_badge = null
+	_debate_phase_lbl = null
+	_debate_btn_close = null
+	_debate_scroll = null
+	_debate_body_vbox = null
+	_debate_actions_row = null
+	_style_debate_bar = null
+	_style_debate_badge = null
+	_style_debate_btn = null
+	_style_debate_btn_gold = null
+	_style_debate_btn_green = null
+	_debate_pick_mode = false
+	_debate_state_cache.clear()
 
 
 func set_atc_controller(atc: AirfieldATCController) -> void:
@@ -1060,7 +1103,16 @@ func _on_calendar_date_changed(_cal: Dictionary) -> void:
 
 func _on_hq_meeting_state_changed(_state: Dictionary) -> void:
 	# HQMeetingManager._announce() already delivers the single detailed toast via IslandCommandManager.command_announced -> MainWorld!
-	if _active_modal_id == "hq_meeting_console" and _modal_panel != null and _modal_panel.visible and _meeting_step != 3:
+	if _debate_panel != null and _debate_panel.visible and _debate_pick_mode:
+		if bool(_state.get("active", false)):
+			var mgr: Node = _get_meeting_manager()
+			if mgr != null and is_instance_valid(mgr) and mgr.has_method("start_live_debate_session"):
+				var st_v: Variant = mgr.call("start_live_debate_session", str(_state.get("type", "")))
+				if st_v is Dictionary and bool((st_v as Dictionary).get("active", false)):
+					open_hq_debate_bar(st_v as Dictionary)
+					return
+		_render_hq_debate_bar()
+	elif _active_modal_id == "hq_meeting_console" and _modal_panel != null and _modal_panel.visible and _meeting_step != 3:
 		_render_hq_meeting_console()
 
 
@@ -1668,6 +1720,7 @@ func _build_ui_tree() -> void:
 	_build_interior_modals()
 	_build_npc_dialogue_panel()
 	_build_pet_dog_panel()
+	_build_hq_debate_bar()
 
 
 func _build_sit_chill_overlay() -> void:
@@ -1693,7 +1746,7 @@ func _build_sit_chill_overlay() -> void:
 
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 8)
 	_sit_chill_panel.add_child(row)
 
 	row.add_child(UIIcons.make_icon_rect("sit", 18, Color(0.45, 0.92, 1.0)))
@@ -1703,10 +1756,18 @@ func _build_sit_chill_overlay() -> void:
 	_lbl_sit_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_lbl_sit_status.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl_sit_status.clip_text = true
+	_lbl_sit_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_lbl_sit_status.add_theme_font_size_override("font_size", 14)
 	_lbl_sit_status.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
 	_lbl_sit_status.text = _sit_status_base
 	row.add_child(_lbl_sit_status)
+
+	_btn_sit_convene = _make_btn("Triệu tập Họp ngay", Vector2(158, 48), _style_btn_gold, Color(1.0, 0.96, 0.72), "hq", Color(1.0, 0.88, 0.38))
+	_btn_sit_convene.name = "BtnSitChillConveneMeeting"
+	_btn_sit_convene.visible = false
+	_btn_sit_convene.clip_text = true
+	_btn_sit_convene.pressed.connect(open_hq_debate_picker)
+	row.add_child(_btn_sit_convene)
 
 	_btn_sit_photo = _make_btn("", Vector2(52, 48), _style_btn, Color(0.94, 0.98, 1.0), "photo", Color.WHITE)
 	_btn_sit_photo.name = "BtnSitChillPhoto"
@@ -2351,6 +2412,599 @@ func is_pet_dog_menu_open() -> bool:
 	return _pet_dog_panel != null and _pet_dog_panel.visible
 
 
+func _build_hq_debate_bar() -> void:
+	_style_debate_bar = StyleBoxFlat.new()
+	_style_debate_bar.bg_color = Color(0.024, 0.064, 0.132, 0.89)
+	_style_debate_bar.border_width_left = 2
+	_style_debate_bar.border_width_top = 2
+	_style_debate_bar.border_width_right = 2
+	_style_debate_bar.border_width_bottom = 2
+	_style_debate_bar.border_color = Color(0.95, 0.79, 0.30, 0.92)
+	_style_debate_bar.corner_radius_top_left = 12
+	_style_debate_bar.corner_radius_top_right = 12
+	_style_debate_bar.corner_radius_bottom_right = 12
+	_style_debate_bar.corner_radius_bottom_left = 12
+
+	_style_debate_badge = StyleBoxFlat.new()
+	_style_debate_badge.bg_color = Color(0.10, 0.28, 0.44, 0.94)
+	_style_debate_badge.border_width_left = 1
+	_style_debate_badge.border_width_top = 1
+	_style_debate_badge.border_width_right = 1
+	_style_debate_badge.border_width_bottom = 1
+	_style_debate_badge.border_color = Color(0.48, 0.90, 1.0, 0.92)
+	_style_debate_badge.corner_radius_top_left = 8
+	_style_debate_badge.corner_radius_top_right = 8
+	_style_debate_badge.corner_radius_bottom_right = 8
+	_style_debate_badge.corner_radius_bottom_left = 8
+	_style_debate_badge.content_margin_left = 8.0
+	_style_debate_badge.content_margin_top = 2.0
+	_style_debate_badge.content_margin_right = 8.0
+	_style_debate_badge.content_margin_bottom = 2.0
+
+	_style_debate_btn = StyleBoxFlat.new()
+	_style_debate_btn.bg_color = Color(0.05, 0.16, 0.29, 0.92)
+	_style_debate_btn.border_width_left = 1
+	_style_debate_btn.border_width_top = 1
+	_style_debate_btn.border_width_right = 1
+	_style_debate_btn.border_width_bottom = 1
+	_style_debate_btn.border_color = Color(0.40, 0.86, 1.0, 0.78)
+	_style_debate_btn.corner_radius_top_left = 9
+	_style_debate_btn.corner_radius_top_right = 9
+	_style_debate_btn.corner_radius_bottom_right = 9
+	_style_debate_btn.corner_radius_bottom_left = 9
+	_style_debate_btn.content_margin_left = 8.0
+	_style_debate_btn.content_margin_top = 3.0
+	_style_debate_btn.content_margin_right = 8.0
+	_style_debate_btn.content_margin_bottom = 3.0
+
+	_style_debate_btn_gold = _style_debate_btn.duplicate() as StyleBoxFlat
+	_style_debate_btn_gold.bg_color = Color(0.22, 0.16, 0.04, 0.95)
+	_style_debate_btn_gold.border_width_left = 2
+	_style_debate_btn_gold.border_width_top = 2
+	_style_debate_btn_gold.border_width_right = 2
+	_style_debate_btn_gold.border_width_bottom = 2
+	_style_debate_btn_gold.border_color = Color(0.98, 0.82, 0.30, 0.96)
+
+	_style_debate_btn_green = _style_debate_btn.duplicate() as StyleBoxFlat
+	_style_debate_btn_green.bg_color = Color(0.06, 0.26, 0.16, 0.95)
+	_style_debate_btn_green.border_width_left = 2
+	_style_debate_btn_green.border_width_top = 2
+	_style_debate_btn_green.border_width_right = 2
+	_style_debate_btn_green.border_width_bottom = 2
+	_style_debate_btn_green.border_color = Color(0.42, 0.98, 0.68, 0.95)
+
+	_debate_panel = PanelContainer.new()
+	_debate_panel.name = "HQMeetingDebateBar"
+	_debate_panel.visible = false
+	_debate_panel.anchor_left = 0.5
+	_debate_panel.anchor_top = 1.0
+	_debate_panel.anchor_right = 0.5
+	_debate_panel.anchor_bottom = 1.0
+	_debate_panel.offset_left = -460.0
+	_debate_panel.offset_top = -236.0
+	_debate_panel.offset_right = 460.0
+	_debate_panel.offset_bottom = -6.0
+	_debate_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_debate_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_debate_panel.add_theme_stylebox_override("panel", _style_debate_bar)
+	_safe_root.add_child(_debate_panel)
+
+	_debate_marg = MarginContainer.new()
+	_debate_marg.add_theme_constant_override("margin_left", 12)
+	_debate_marg.add_theme_constant_override("margin_top", 8)
+	_debate_marg.add_theme_constant_override("margin_right", 12)
+	_debate_marg.add_theme_constant_override("margin_bottom", 8)
+	_debate_panel.add_child(_debate_marg)
+
+	_debate_vbox = VBoxContainer.new()
+	_debate_vbox.add_theme_constant_override("separation", 5)
+	_debate_marg.add_child(_debate_vbox)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 6)
+	_debate_vbox.add_child(hdr)
+
+	_debate_hdr_lbl = Label.new()
+	_debate_hdr_lbl.name = "LblDebateHeader"
+	_debate_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_debate_hdr_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_debate_hdr_lbl.clip_text = true
+	_debate_hdr_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_debate_hdr_lbl.add_theme_font_size_override("font_size", 13)
+	_debate_hdr_lbl.add_theme_color_override("font_color", Color(1.0, 0.89, 0.42))
+	hdr.add_child(_debate_hdr_lbl)
+
+	_debate_phase_badge = PanelContainer.new()
+	_debate_phase_badge.name = "DebatePhaseBadge"
+	_debate_phase_badge.add_theme_stylebox_override("panel", _style_debate_badge)
+	hdr.add_child(_debate_phase_badge)
+
+	_debate_phase_lbl = Label.new()
+	_debate_phase_lbl.name = "LblDebatePhase"
+	_debate_phase_lbl.add_theme_font_size_override("font_size", 11)
+	_debate_phase_lbl.add_theme_color_override("font_color", Color(0.84, 0.98, 1.0))
+	_debate_phase_badge.add_child(_debate_phase_lbl)
+
+	_debate_btn_close = _make_btn("Đóng", Vector2(70, 28), _style_debate_btn, Color(0.94, 0.98, 1.0), "close", Color.WHITE)
+	_debate_btn_close.name = "BtnDebateClose"
+	_debate_btn_close.add_theme_font_size_override("font_size", 11)
+	_debate_btn_close.pressed.connect(func() -> void: close_hq_debate_bar(true))
+	hdr.add_child(_debate_btn_close)
+
+	_debate_scroll = ScrollContainer.new()
+	_debate_scroll.name = "DebateSpeechScroll"
+	_debate_scroll.scroll_deadzone = 16
+	_debate_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_debate_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_debate_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_debate_vbox.add_child(_debate_scroll)
+	TouchScrollGuard.install(_debate_scroll)
+
+	_debate_body_vbox = VBoxContainer.new()
+	_debate_body_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_debate_body_vbox.add_theme_constant_override("separation", 3)
+	_debate_scroll.add_child(_debate_body_vbox)
+
+	_debate_actions_row = HBoxContainer.new()
+	_debate_actions_row.name = "DebateActionsRow"
+	_debate_actions_row.add_theme_constant_override("separation", 6)
+	_debate_actions_row.alignment = BoxContainer.ALIGNMENT_END
+	_debate_vbox.add_child(_debate_actions_row)
+
+
+func is_hq_debate_bar_open() -> bool:
+	return _debate_panel != null and _debate_panel.visible
+
+
+func _update_debate_bar_bounds() -> void:
+	if _debate_panel == null:
+		return
+	var safe_w: float = maxf(320.0, _last_safe_w)
+	var safe_h: float = maxf(240.0, _last_safe_h)
+	var compact_h: bool = safe_h < 440.0
+	var compact_w: bool = safe_w < 780.0
+	var bar_w: float = minf(920.0, safe_w - 16.0)
+	var bar_hw: float = bar_w * 0.5
+	var frac: float = 0.355 if compact_h else 0.34
+	var bar_h: float = clampf(safe_h * frac, 122.0, 246.0)
+	_debate_panel.offset_left = -bar_hw
+	_debate_panel.offset_right = bar_hw
+	_debate_panel.offset_bottom = -6.0
+	_debate_panel.offset_top = -(bar_h + 6.0)
+	if _debate_marg != null:
+		var mx: int = 8 if compact_h else 14
+		var my: int = 5 if compact_h else 9
+		_debate_marg.add_theme_constant_override("margin_left", mx)
+		_debate_marg.add_theme_constant_override("margin_top", my)
+		_debate_marg.add_theme_constant_override("margin_right", mx)
+		_debate_marg.add_theme_constant_override("margin_bottom", my)
+	if _debate_vbox != null:
+		_debate_vbox.add_theme_constant_override("separation", 3 if compact_h else 6)
+	if _debate_hdr_lbl != null:
+		_debate_hdr_lbl.add_theme_font_size_override("font_size", 11 if compact_h else 14)
+	if _debate_phase_lbl != null:
+		_debate_phase_lbl.add_theme_font_size_override("font_size", 10 if compact_h else 11)
+	if _debate_btn_close != null:
+		_debate_btn_close.text = "" if compact_w else "Đóng"
+		_debate_btn_close.custom_minimum_size = Vector2(32.0 if compact_w else 74.0, 24.0 if compact_h else 30.0)
+		_debate_btn_close.add_theme_font_size_override("font_size", 10 if compact_h else 12)
+	if _debate_actions_row != null:
+		_debate_actions_row.add_theme_constant_override("separation", 4 if compact_w else 7)
+
+
+func open_hq_debate_picker() -> void:
+	if _debate_panel == null:
+		return
+	close_npc_dialogue()
+	close_pet_dog_menu()
+	if _modal_panel != null and _modal_panel.visible:
+		_modal_panel.visible = false
+		if _modal_dimmer != null:
+			_modal_dimmer.visible = false
+		_active_modal_id = ""
+		if GameState != null:
+			GameState.pop_modal("exploration_modal")
+	_cancel_active_touches()
+	_hide_toast_immediately()
+	GameState.release_mouse_capture()
+	_debate_pick_mode = true
+	_debate_state_cache.clear()
+	_debate_panel.visible = true
+	if GameState != null:
+		GameState.push_modal("hq_debate_bar")
+	_update_debate_bar_bounds()
+	_render_hq_debate_bar()
+	_sync_layer_visibility()
+	_sync_subtitle_bar_layout()
+	_update_joystick_visibility()
+
+
+func open_hq_debate_bar(state: Dictionary = {}) -> void:
+	if _debate_panel == null:
+		return
+	var use_state: Dictionary = state
+	if use_state.is_empty() or not bool(use_state.get("active", false)):
+		var mgr: Node = _get_meeting_manager()
+		if mgr != null and is_instance_valid(mgr):
+			var ms_v: Variant = mgr.call("get_meeting_state") if mgr.has_method("get_meeting_state") else {}
+			var ms: Dictionary = ms_v as Dictionary if ms_v is Dictionary else {}
+			var has_sched: bool = bool(ms.get("active", false)) or bool(ms.get("reminding", false))
+			if has_sched and mgr.has_method("start_live_debate_session"):
+				var st_v: Variant = mgr.call("start_live_debate_session")
+				if st_v is Dictionary:
+					use_state = st_v as Dictionary
+			elif mgr.has_method("get_live_debate_state"):
+				var cur_v: Variant = mgr.call("get_live_debate_state")
+				if cur_v is Dictionary and bool((cur_v as Dictionary).get("active", false)):
+					use_state = cur_v as Dictionary
+	if use_state.is_empty() or not bool(use_state.get("active", false)):
+		open_hq_debate_picker()
+		return
+
+	close_npc_dialogue()
+	close_pet_dog_menu()
+	if _modal_panel != null and _modal_panel.visible:
+		_modal_panel.visible = false
+		if _modal_dimmer != null:
+			_modal_dimmer.visible = false
+		_active_modal_id = ""
+		if GameState != null:
+			GameState.pop_modal("exploration_modal")
+	_cancel_active_touches()
+	_hide_toast_immediately()
+	GameState.release_mouse_capture()
+	_debate_pick_mode = false
+	_debate_state_cache = use_state.duplicate(true)
+	_debate_panel.visible = true
+	if GameState != null:
+		GameState.push_modal("hq_debate_bar")
+	_update_debate_bar_bounds()
+	_render_hq_debate_bar()
+	_sync_layer_visibility()
+	_sync_subtitle_bar_layout()
+	_update_joystick_visibility()
+	_emit_debate_focus(_debate_state_cache)
+
+
+func close_hq_debate_bar(emit_close: bool = true) -> void:
+	var was_open: bool = (_debate_panel != null and _debate_panel.visible)
+	_debate_pick_mode = false
+	_debate_state_cache.clear()
+	if _debate_panel != null:
+		_debate_panel.visible = false
+	if _debate_body_vbox != null:
+		for c: Node in _debate_body_vbox.get_children():
+			_debate_body_vbox.remove_child(c)
+			c.queue_free()
+	if _debate_actions_row != null:
+		for c2: Node in _debate_actions_row.get_children():
+			_debate_actions_row.remove_child(c2)
+			c2.queue_free()
+	if GameState != null:
+		GameState.pop_modal("hq_debate_bar")
+	_sync_layer_visibility()
+	_sync_subtitle_bar_layout()
+	_update_joystick_visibility()
+	if was_open and emit_close:
+		modal_closed.emit("hq_meeting_console")
+
+
+func _emit_debate_focus(state: Dictionary) -> void:
+	if state.is_empty() or not bool(state.get("active", false)):
+		return
+	var sp_id: String = str(state.get("speaker_npc_id", ""))
+	var cam_mode: String = str(state.get("camera_mode", "wide"))
+	meeting_debate_focus_changed.emit(sp_id, cam_mode, state)
+
+
+func _get_debate_phase_badge_info(phase: int, third_requested: bool) -> Dictionary:
+	match phase:
+		1:
+			return {"label": "Khai mạc", "bg": Color(0.08, 0.28, 0.44, 0.95), "bd": Color(0.46, 0.90, 1.0, 0.94), "fg": Color(0.86, 0.98, 1.0)}
+		2:
+			return {"label": "Đề xuất A", "bg": Color(0.28, 0.20, 0.05, 0.95), "bd": Color(0.98, 0.80, 0.30, 0.95), "fg": Color(1.0, 0.95, 0.72)}
+		3:
+			return {"label": "Phản biện B", "bg": Color(0.32, 0.14, 0.06, 0.95), "bd": Color(1.0, 0.62, 0.30, 0.95), "fg": Color(1.0, 0.90, 0.74)}
+		4:
+			if third_requested:
+				return {"label": "Ý kiến dung hòa C", "bg": Color(0.08, 0.28, 0.24, 0.95), "bd": Color(0.42, 0.96, 0.78, 0.95), "fg": Color(0.84, 1.0, 0.94)}
+			return {"label": "Quyết định", "bg": Color(0.26, 0.18, 0.04, 0.95), "bd": Color(1.0, 0.84, 0.32, 0.96), "fg": Color(1.0, 0.96, 0.74)}
+		5:
+			return {"label": "Nghị quyết", "bg": Color(0.06, 0.30, 0.16, 0.96), "bd": Color(0.42, 1.0, 0.66, 0.96), "fg": Color(0.86, 1.0, 0.90)}
+		_:
+			return {"label": "Triệu tập họp", "bg": Color(0.24, 0.17, 0.04, 0.95), "bd": Color(0.98, 0.82, 0.30, 0.95), "fg": Color(1.0, 0.95, 0.70)}
+
+
+func _make_debate_btn(text_s: String, style_box: StyleBox, fg_col: Color, compact_h: bool, compact_w: bool, min_w: float = 0.0) -> Button:
+	var btn := Button.new()
+	btn.text = text_s
+	btn.custom_minimum_size = Vector2(min_w, 29.0 if compact_h else 38.0)
+	btn.clip_text = true
+	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_font_size_override("font_size", 11 if (compact_h or compact_w) else 12)
+	btn.add_theme_color_override("font_color", fg_col)
+	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	btn.add_theme_stylebox_override("normal", style_box)
+	btn.add_theme_stylebox_override("hover", style_box)
+	btn.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	return btn
+
+
+func _start_quick_convene_debate(meeting_type: String) -> void:
+	quick_convene_meeting_requested.emit(meeting_type)
+	var mgr: Node = _get_meeting_manager()
+	if mgr == null or not is_instance_valid(mgr) or not mgr.has_method("start_live_debate_session"):
+		close_hq_debate_bar(true)
+		return
+	# Clear pick mode BEFORE start_live_debate_session() so meeting_state_changed cannot re-enter!
+	_debate_pick_mode = false
+	var st_v: Variant = mgr.call("start_live_debate_session", meeting_type)
+	if st_v is Dictionary and bool((st_v as Dictionary).get("active", false)):
+		_debate_state_cache = (st_v as Dictionary).duplicate(true)
+		_render_hq_debate_bar()
+		_emit_debate_focus(_debate_state_cache)
+		if AudioManager != null and AudioManager.has_method("play_ui_click"):
+			AudioManager.call("play_ui_click")
+	else:
+		_debate_pick_mode = true
+		_render_hq_debate_bar()
+
+
+func _render_hq_debate_bar() -> void:
+	if _debate_body_vbox == null or _debate_actions_row == null:
+		return
+	for c: Node in _debate_body_vbox.get_children():
+		_debate_body_vbox.remove_child(c)
+		c.queue_free()
+	for c2: Node in _debate_actions_row.get_children():
+		_debate_actions_row.remove_child(c2)
+		c2.queue_free()
+
+	var compact_h: bool = _last_safe_h < 440.0
+	var compact_w: bool = _last_safe_w < 780.0
+	var sp_fs: int = 11 if compact_h else 13
+	var body_fs: int = 11 if compact_h else 13
+	var sub_fs: int = 10 if compact_h else 12
+
+	# Idle Pick-Type Mode (launched from "Triệu tập Họp ngay" while seated in Chairman Chair!)
+	if _debate_pick_mode:
+		var badge_idle: Dictionary = _get_debate_phase_badge_info(0, false)
+		if _style_debate_badge != null:
+			_style_debate_badge.bg_color = badge_idle["bg"] as Color
+			_style_debate_badge.border_color = badge_idle["bd"] as Color
+		if _debate_phase_lbl != null:
+			_debate_phase_lbl.text = str(badge_idle["label"])
+			_debate_phase_lbl.add_theme_color_override("font_color", badge_idle["fg"] as Color)
+		if _debate_hdr_lbl != null:
+			_debate_hdr_lbl.text = "PHÒNG HỌP TẦNG 2 · TRIỆU TẬP PHIÊN HỌP TRỰC TIẾP 3D"
+
+		var cmd_lbl: String = GameState.get_commander_titled_name() if (GameState != null and GameState.has_method("get_commander_titled_name")) else "Đại tá Quốc Thông"
+		var pick_lbl := Label.new()
+		pick_lbl.text = "%s chọn 1 trong 3 hội nghị để triệu tập đại biểu & tranh luận 3D ngay tại Ghế Chủ Tọa:" % cmd_lbl
+		pick_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		pick_lbl.add_theme_font_size_override("font_size", body_fs)
+		pick_lbl.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0))
+		_debate_body_vbox.add_child(pick_lbl)
+
+		var pick_defs: Array[Dictionary] = [
+			{"type": "daily_briefing", "label": "1. Giao Ban Đảo (10 SQ)", "full": "1. Họp Giao Ban Đảo (10 sĩ quan)", "style": _style_debate_btn},
+			{"type": "party_committee", "label": "2. Đảng Ủy (10 Cấp ủy)", "full": "2. Hội Nghị Đảng Ủy (10 đồng chí)", "style": _style_debate_btn},
+			{"type": "joint_ops_briefing", "label": "3. Hiệp Đồng (14 CH)", "full": "3. Họp Hiệp Đồng HQ-KQ (14 chỉ huy)", "style": _style_debate_btn_gold},
+		]
+		_debate_actions_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		for pd: Dictionary in pick_defs:
+			var mtype_cap: String = str(pd["type"])
+			var b_pick := _make_debate_btn(
+				str(pd["label"]) if compact_w else str(pd["full"]),
+				pd["style"] as StyleBox,
+				Color(1.0, 0.96, 0.74) if mtype_cap == "joint_ops_briefing" else Color(0.94, 0.99, 1.0),
+				compact_h,
+				compact_w
+			)
+			b_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_pick.pressed.connect(func() -> void: _start_quick_convene_debate(mtype_cap))
+			_debate_actions_row.add_child(b_pick)
+
+		_apply_scroll_pass_filters(_debate_body_vbox)
+		if _debate_scroll != null:
+			_debate_scroll.scroll_vertical = 0
+			TouchScrollGuard.refresh_children(_debate_scroll)
+		return
+
+	# Active Live 3D Debate State (Phases 1..5)
+	var st: Dictionary = _debate_state_cache
+	var phase: int = int(st.get("phase", 1))
+	var third_req: bool = bool(st.get("third_requested", false))
+	var can_ask_third: bool = bool(st.get("can_ask_third", false))
+	var m_short: String = str(st.get("meeting_short_title", "Họp Sở Chỉ Huy"))
+	var topic_t: String = str(st.get("topic_title", "Thảo luận Nghị quyết Trường Sa"))
+	var sp_name: String = str(st.get("speaker_name", ""))
+	var sp_title: String = str(st.get("speaker_title", ""))
+	var line_txt: String = str(st.get("dialogue_line", ""))
+
+	var badge_info: Dictionary = _get_debate_phase_badge_info(phase, third_req)
+	if _style_debate_badge != null:
+		_style_debate_badge.bg_color = badge_info["bg"] as Color
+		_style_debate_badge.border_color = badge_info["bd"] as Color
+	if _debate_phase_lbl != null:
+		_debate_phase_lbl.text = str(badge_info["label"])
+		_debate_phase_lbl.add_theme_color_override("font_color", badge_info["fg"] as Color)
+	if _debate_hdr_lbl != null:
+		_debate_hdr_lbl.text = "%s · %s" % [m_short, topic_t]
+
+	if phase >= 1 and phase <= 4:
+		var sp_lbl := Label.new()
+		sp_lbl.text = ("%s · %s" % [sp_name, sp_title]) if not sp_title.is_empty() else sp_name
+		sp_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sp_lbl.add_theme_font_size_override("font_size", sp_fs)
+		sp_lbl.add_theme_color_override("font_color", Color(0.56, 0.95, 1.0) if phase != 4 else Color(1.0, 0.90, 0.46))
+		_debate_body_vbox.add_child(sp_lbl)
+
+		if not line_txt.is_empty():
+			var speech_lbl := Label.new()
+			speech_lbl.text = "\"%s\"" % line_txt
+			speech_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			speech_lbl.add_theme_font_size_override("font_size", body_fs)
+			speech_lbl.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+			_debate_body_vbox.add_child(speech_lbl)
+
+		if phase <= 3:
+			_debate_actions_row.alignment = BoxContainer.ALIGNMENT_END
+			var step_hint := Label.new()
+			step_hint.text = "Lượt %d/3 · Nghe báo cáo & phản biện trực tiếp" % phase if not compact_w else "Lượt %d/3" % phase
+			step_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			step_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			step_hint.clip_text = true
+			step_hint.add_theme_font_size_override("font_size", sub_fs)
+			step_hint.add_theme_color_override("font_color", Color(0.72, 0.88, 0.96))
+			_debate_actions_row.add_child(step_hint)
+
+			var btn_next := _make_debate_btn("Tiếp tục >>", _style_debate_btn_gold, Color(1.0, 0.96, 0.72), compact_h, compact_w, 126.0 if compact_w else 156.0)
+			btn_next.name = "BtnDebateNext"
+			btn_next.pressed.connect(func() -> void:
+				var mgr: Node = _get_meeting_manager()
+				if mgr == null or not is_instance_valid(mgr) or not mgr.has_method("advance_debate_step"):
+					return
+				var next_v: Variant = mgr.call("advance_debate_step")
+				if next_v is Dictionary:
+					_debate_state_cache = (next_v as Dictionary).duplicate(true)
+					_render_hq_debate_bar()
+					_emit_debate_focus(_debate_state_cache)
+					if AudioManager != null and AudioManager.has_method("play_ui_click"):
+						AudioManager.call("play_ui_click")
+			)
+			_debate_actions_row.add_child(btn_next)
+		else:
+			# Phase 4: Commander Decision ([A], [B], [C] with concise effect summary + Optional 3rd Opinion)
+			var choices_v: Variant = st.get("choices", [])
+			var choices_arr: Array = choices_v as Array if choices_v is Array else []
+			var eff_parts: PackedStringArray = PackedStringArray()
+			for ci: int in range(mini(3, choices_arr.size())):
+				if not (choices_arr[ci] is Dictionary):
+					continue
+				var ch_d: Dictionary = choices_arr[ci] as Dictionary
+				var c_key: String = str(ch_d.get("key", "A"))
+				var c_lbl: String = str(ch_d.get("label", ""))
+				var c_sum: String = str(ch_d.get("summary", ""))
+				eff_parts.append("[%s] %s (%s)" % [c_key, c_lbl, c_sum])
+			if not eff_parts.is_empty():
+				var eff_lbl := Label.new()
+				eff_lbl.text = " | ".join(eff_parts)
+				eff_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				eff_lbl.add_theme_font_size_override("font_size", sub_fs)
+				eff_lbl.add_theme_color_override("font_color", Color(0.68, 0.96, 0.82))
+				_debate_body_vbox.add_child(eff_lbl)
+
+			_debate_actions_row.alignment = BoxContainer.ALIGNMENT_CENTER
+			var default_btn_titles: PackedStringArray = PackedStringArray(["[A] Phương án 1", "[B] Phương án 2", "[C] Dung hòa"])
+			for ci2: int in range(mini(3, choices_arr.size())):
+				if not (choices_arr[ci2] is Dictionary):
+					continue
+				var ch_d2: Dictionary = choices_arr[ci2] as Dictionary
+				var c_idx: int = int(ch_d2.get("idx", ci2))
+				var c_key2: String = str(ch_d2.get("key", ["A", "B", "C"][ci2]))
+				var c_lbl2: String = str(ch_d2.get("label", ""))
+				var c_sum2: String = str(ch_d2.get("summary", ""))
+				var hi_third: bool = bool(ch_d2.get("highlighted_by_third", false))
+				var btn_txt: String = default_btn_titles[ci2]
+				if not compact_w and not c_lbl2.is_empty():
+					btn_txt = "[%s] %s" % [c_key2, c_lbl2]
+				var st_box: StyleBox = _style_debate_btn_green if hi_third else (_style_debate_btn_gold if ci2 == 2 else _style_debate_btn)
+				var fg_c: Color = Color(0.88, 1.0, 0.92) if hi_third else (Color(1.0, 0.96, 0.72) if ci2 == 2 else Color(0.94, 0.99, 1.0))
+				var b_ch := _make_debate_btn(btn_txt, st_box, fg_c, compact_h, compact_w)
+				b_ch.name = "BtnDebateChoice_%s" % c_key2
+				b_ch.tooltip_text = "%s: %s" % [c_lbl2, c_sum2]
+				b_ch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var cap_choice: int = c_idx
+				b_ch.pressed.connect(func() -> void:
+					var mgr: Node = _get_meeting_manager()
+					if mgr == null or not is_instance_valid(mgr) or not mgr.has_method("commit_debate_decision"):
+						return
+					var res_v: Variant = mgr.call("commit_debate_decision", cap_choice)
+					if res_v is Dictionary and bool((res_v as Dictionary).get("ok", false)):
+						_debate_state_cache = (res_v as Dictionary).duplicate(true)
+						_refresh_pill_text()
+						_render_hq_debate_bar()
+						_emit_debate_focus(_debate_state_cache)
+						if AudioManager != null and AudioManager.has_method("play_ui_click"):
+							AudioManager.call("play_ui_click")
+				)
+				_debate_actions_row.add_child(b_ch)
+
+			if can_ask_third:
+				var q3_txt: String = "Chất vấn (Ý 3)" if compact_w else "Chất vấn thêm (Ý kiến 3)"
+				var b_third := _make_debate_btn(q3_txt, _style_debate_btn_gold, Color(1.0, 0.94, 0.64), compact_h, compact_w, 108.0 if compact_w else 188.0)
+				b_third.name = "BtnDebateThirdOpinion"
+				b_third.pressed.connect(func() -> void:
+					var mgr: Node = _get_meeting_manager()
+					if mgr == null or not is_instance_valid(mgr) or not mgr.has_method("request_third_opinion"):
+						return
+					var t3_v: Variant = mgr.call("request_third_opinion")
+					if t3_v is Dictionary:
+						_debate_state_cache = (t3_v as Dictionary).duplicate(true)
+						_render_hq_debate_bar()
+						_emit_debate_focus(_debate_state_cache)
+						if AudioManager != null and AudioManager.has_method("play_ui_click"):
+							AudioManager.call("play_ui_click")
+				)
+				_debate_actions_row.add_child(b_third)
+	else:
+		# Phase 5: Ratified Resolution + Disciplined Officer A & B Reactions
+		var dir_title: String = str(st.get("chosen_directive_title", "Nghị quyết Sở Chỉ Huy"))
+		var dir_sum: String = str(st.get("chosen_summary", ""))
+		var res_lbl := Label.new()
+		res_lbl.text = "NGHỊ QUYẾT: %s · %s" % [dir_title, dir_sum]
+		res_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		res_lbl.add_theme_font_size_override("font_size", sp_fs)
+		res_lbl.add_theme_color_override("font_color", Color(0.54, 1.0, 0.74))
+		_debate_body_vbox.add_child(res_lbl)
+
+		var react_a_v: Variant = st.get("reaction_a", {})
+		if react_a_v is Dictionary and not (react_a_v as Dictionary).is_empty():
+			var ra: Dictionary = react_a_v as Dictionary
+			var ra_lbl := Label.new()
+			ra_lbl.text = "%s: \"%s\"" % [str(ra.get("name", "Đại biểu A")), str(ra.get("line", ""))]
+			ra_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ra_lbl.add_theme_font_size_override("font_size", sub_fs)
+			ra_lbl.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0))
+			_debate_body_vbox.add_child(ra_lbl)
+
+		var react_b_v: Variant = st.get("reaction_b", {})
+		if react_b_v is Dictionary and not (react_b_v as Dictionary).is_empty():
+			var rb: Dictionary = react_b_v as Dictionary
+			var rb_lbl := Label.new()
+			rb_lbl.text = "%s: \"%s\"" % [str(rb.get("name", "Đại biểu B")), str(rb.get("line", ""))]
+			rb_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			rb_lbl.add_theme_font_size_override("font_size", sub_fs)
+			rb_lbl.add_theme_color_override("font_color", Color(0.84, 0.94, 1.0))
+			_debate_body_vbox.add_child(rb_lbl)
+
+		_debate_actions_row.alignment = BoxContainer.ALIGNMENT_END
+		var done_hint := Label.new()
+		done_hint.text = "Toàn quân nghiêm chỉnh chấp hành nghị quyết Sở Chỉ Huy." if not compact_w else "Đã ban hành Nghị quyết"
+		done_hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		done_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		done_hint.clip_text = true
+		done_hint.add_theme_font_size_override("font_size", sub_fs)
+		done_hint.add_theme_color_override("font_color", Color(1.0, 0.90, 0.56))
+		_debate_actions_row.add_child(done_hint)
+
+		var btn_end := _make_debate_btn("Kết thúc phiên họp", _style_debate_btn_green, Color(0.90, 1.0, 0.94), compact_h, compact_w, 152.0 if compact_w else 192.0)
+		btn_end.name = "BtnDebateEnd"
+		btn_end.pressed.connect(func() -> void:
+			close_hq_debate_bar(true)
+			_refresh_pill_text()
+		)
+		_debate_actions_row.add_child(btn_end)
+
+	_apply_scroll_pass_filters(_debate_body_vbox)
+	if _debate_scroll != null:
+		_debate_scroll.scroll_vertical = 0
+		TouchScrollGuard.refresh_children(_debate_scroll)
+
+
 func _on_pet_dog_action_pressed(action_id: String) -> void:
 	var dog := _active_pet_dog
 	close_pet_dog_menu()
@@ -2529,6 +3183,39 @@ func close_npc_dialogue() -> void:
 		GameState.pop_modal("npc_dialogue")
 	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
+	modal_closed.emit("npc_dialogue")
+
+
+func show_npc_dialogue(npc: Node, ref_pos: Vector3 = Vector3.INF) -> void:
+	if npc == null or not is_instance_valid(npc):
+		return
+	var use_pos: Vector3 = ref_pos
+	if not use_pos.is_finite():
+		if _player_ref != null and is_instance_valid(_player_ref) and _player_ref is Node3D:
+			use_pos = (_player_ref as Node3D).global_position
+		elif npc is Node3D:
+			use_pos = (npc as Node3D).global_position
+		else:
+			use_pos = Vector3.ZERO
+	var dlg_data: Dictionary = {}
+	if npc.has_method("get_dialogue_data"):
+		var raw_v: Variant = npc.call("get_dialogue_data", use_pos)
+		if raw_v is Dictionary:
+			dlg_data = raw_v as Dictionary
+	if dlg_data.is_empty():
+		var speech_s: String = ""
+		if npc.has_method("interact_with_commander"):
+			speech_s = str(npc.call("interact_with_commander", use_pos))
+		var disp_name: String = str(npc.get("display_name")) if npc.get("display_name") != null else (str(npc.get("npc_name")) if npc.get("npc_name") != null else "Chiến sĩ Trường Sa")
+		var role_s: String = str(npc.get("role_title")) if npc.get("role_title") != null else (str(npc.get("npc_role")) if npc.get("npc_role") != null else "Thủy thủ đoàn")
+		dlg_data = {
+			"npc": npc,
+			"name": disp_name,
+			"role": role_s,
+			"speech": speech_s,
+			"can_boost": true,
+		}
+	open_npc_dialogue(dlg_data)
 
 
 func is_npc_dialogue_open() -> bool:
@@ -2792,7 +3479,7 @@ func _sync_layer_visibility() -> void:
 		if _btn_sprint != null:
 			_btn_sprint.visible = is_foot or is_onboard
 	if _sit_chill_layer != null:
-		_sit_chill_layer.visible = (_hud_mode == "sit_chill") and not hide_chrome
+		_sit_chill_layer.visible = (_hud_mode == "sit_chill") and not hide_chrome and not is_hq_debate_bar_open()
 	if _chauffeur_layer != null:
 		_chauffeur_layer.visible = (_hud_mode == "chauffeur") and not hide_chrome
 	if _toast_layer != null:
@@ -3049,6 +3736,14 @@ func set_call_jeep_visible(show_button: bool, is_calling: bool = false) -> void:
 func set_sit_chill_status(status_text: String) -> void:
 	_sit_status_base = status_text if not status_text.is_empty() else "Đang ngồi hóng gió ngắm biển Trường Sa · Hồi Thể Lực..."
 	_refresh_sit_chill_label()
+
+
+func set_hq_chairman_idle_convene(active: bool) -> void:
+	_hq_chair_idle_convene = active
+	if _btn_sit_convene != null:
+		_btn_sit_convene.visible = active
+	if _safe_root != null and is_inside_tree():
+		_apply_safe_area()
 
 
 func _refresh_sit_chill_label() -> void:
@@ -3420,7 +4115,7 @@ func set_interior_mode(inside: bool) -> void:
 
 
 func is_modal_open() -> bool:
-	return (_modal_panel != null and _modal_panel.visible) or is_npc_dialogue_open() or is_pet_dog_menu_open()
+	return (_modal_panel != null and _modal_panel.visible) or is_hq_debate_bar_open() or is_npc_dialogue_open() or is_pet_dog_menu_open()
 
 
 func is_ui_blocking_input() -> bool:
@@ -3437,6 +4132,8 @@ func _apply_scroll_pass_filters(node: Node) -> void:
 
 
 func close_modal() -> void:
+	if is_hq_debate_bar_open():
+		close_hq_debate_bar(true)
 	if _modal_panel == null:
 		return
 	var prev_id := _active_modal_id
@@ -3455,6 +4152,7 @@ func close_modal() -> void:
 		_modal_body_vbox.remove_child(c)
 		c.queue_free()
 	_update_modal_panel_bounds()
+	_update_debate_bar_bounds()
 	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
 	if not prev_id.is_empty():
@@ -4304,14 +5002,14 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 
 			_refresh_hq_c4isr_modal()
 		"hq_meeting_console":
-			_meeting_step = 1
-			_meeting_selected_dir_idx = 0
-			_meeting_conclude_res.clear()
-			_render_hq_meeting_console()
+			_active_modal_id = ""
+			open_hq_debate_bar(context)
+			return
 		_:
 			return
 
 	_update_modal_panel_bounds()
+	_update_debate_bar_bounds()
 	_apply_scroll_pass_filters(_modal_body_vbox)
 	if _modal_scroll != null:
 		_modal_scroll.scroll_vertical = 0
@@ -4908,9 +5606,20 @@ func _apply_safe_area() -> void:
 	if _btn_call_jeep != null:
 		_btn_call_jeep.custom_minimum_size = Vector2(102.0 if safe_h < 262.0 else (106.0 if safe_h < 290.0 else (110.0 if safe_h < 340.0 else 118.0)), 44.0 if safe_h < 262.0 else (46.0 if safe_h < 290.0 else (48.0 if safe_h < 340.0 else 52.0)))
 	if _sit_chill_panel != null:
-		var sit_hw := minf(350.0, safe_w * 0.48)
+		var sit_hw := minf(420.0 if _hq_chair_idle_convene else 350.0, (safe_w - 14.0) * 0.5)
 		_sit_chill_panel.offset_left = -sit_hw
 		_sit_chill_panel.offset_right = sit_hw
+		var narrow_sit := safe_w < 780.0
+		if _btn_sit_convene != null:
+			_btn_sit_convene.text = "Triệu tập Họp" if narrow_sit else "Triệu tập Họp ngay"
+			_btn_sit_convene.custom_minimum_size = Vector2(126.0 if narrow_sit else 164.0, 44.0 if safe_h < 420.0 else 48.0)
+			_btn_sit_convene.add_theme_font_size_override("font_size", 11 if narrow_sit else 13)
+		if _btn_sit_stand != null:
+			_btn_sit_stand.text = "Đứng Dậy" if (narrow_sit and _hq_chair_idle_convene) else "Đứng Dậy (E / Space)"
+			_btn_sit_stand.custom_minimum_size = Vector2(106.0 if (narrow_sit and _hq_chair_idle_convene) else 184.0, 44.0 if safe_h < 420.0 else 48.0)
+			_btn_sit_stand.add_theme_font_size_override("font_size", 11 if (narrow_sit and _hq_chair_idle_convene) else 13)
+		if _btn_sit_photo != null:
+			_btn_sit_photo.custom_minimum_size = Vector2(46.0 if narrow_sit else 52.0, 44.0 if safe_h < 420.0 else 48.0)
 	_apply_chauffeur_top_layout(safe_w)
 	if _chauffeur_dest_bar != null:
 		var btn_count := maxi(_chauffeur_dest_btns.size(), 1)
@@ -4937,6 +5646,7 @@ func _apply_safe_area() -> void:
 			_btn_sub_ext_pilot.custom_minimum_size = Vector2(138.0 if narrow else 152.0, 48.0)
 			_btn_sub_ext_pilot.add_theme_font_size_override("font_size", 13 if narrow else 14)
 	_update_modal_panel_bounds()
+	_update_debate_bar_bounds()
 	if _dialogue_panel != null:
 		var dlg_hw: float = minf(360.0, (safe_w - 16.0) * 0.5)
 		_dialogue_panel.offset_left = -dlg_hw
@@ -5058,7 +5768,7 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 				return true
 		return false
 	if _sit_chill_layer != null and _sit_chill_layer.visible:
-		for ctrl in [_btn_sit_photo, _btn_sit_stand, _sit_chill_panel]:
+		for ctrl in [_btn_sit_convene, _btn_sit_photo, _btn_sit_stand, _sit_chill_panel]:
 			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 				return true
 		return false
@@ -5120,6 +5830,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			elif is_pet_dog_menu_open():
 				close_pet_dog_menu()
+				get_viewport().set_input_as_handled()
+			elif is_hq_debate_bar_open():
+				close_hq_debate_bar(true)
 				get_viewport().set_input_as_handled()
 			elif is_modal_open():
 				close_modal()

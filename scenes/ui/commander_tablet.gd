@@ -221,7 +221,7 @@ const MAP_POIS: Array[Dictionary] = [
 	{"id": "logistics", "icon": "warehouse", "name": "Kho Hậu Cần & Tiếp Tế Trường Sa", "pos": Vector3(44.0, 2.65, -127.8), "yaw": 0.0, "col": Color(0.96, 0.78, 0.34), "tp": true},
 	{"id": "jeep", "icon": "jeep", "name": "Xe Chỉ Huy UAZ-469", "pos": Vector3(108.5, 2.65, -135.2), "yaw": -PI * 0.5, "col": Color(0.76, 0.96, 0.42), "tp": true},
 	{"id": "kamaz", "icon": "truck", "name": "Xe Tải KamAZ-65224 6x6", "pos": Vector3(225.65, 2.66, -214.20), "yaw": -PI * 0.5, "col": Color(0.98, 0.76, 0.28), "tp": true},
-	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(58.0, 3.05, 1.5), "yaw": 0.0, "col": Color(0.32, 0.92, 1.0), "tp": true},
+	{"id": "pier", "icon": "submarine", "name": "Quân Cảng & Kilo 636 HQ-182", "pos": Vector3(144.2, 3.05, 52.0), "yaw": PI * 0.5, "col": Color(0.32, 0.92, 1.0), "tp": true},
 	{"id": "csb8002", "icon": "csb", "name": "Tàu CSB 8002", "pos": Vector3(224.0, 2.85, 58.0), "yaw": -PI * 0.5, "col": Color(0.28, 0.90, 1.0), "tp": true},
 	{"id": "csb8005", "icon": "csb", "name": "Tàu CSB 8005 · Damen OPV 1800", "pos": Vector3(211.8, 2.85, 58.0), "yaw": PI * 0.5, "col": Color(1.0, 0.56, 0.24), "tp": true},
 	{"id": "hq179_pier", "icon": "anchor", "name": "Cầu Cảng Kỳ Hạm HQ-179", "pos": Vector3(416.5, 3.05, 65.0), "yaw": -PI * 0.5, "col": Color(0.42, 0.90, 1.0), "tp": true},
@@ -1179,11 +1179,11 @@ class ArchipelagoMapCanvas extends Control:
 				out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
 				return true
 			"kilo636":
-				var p := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(68.0, 16.5))
+				var p := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(133.5, 58.0))
 				out["kind"] = "vessel"; out["id"] = "kilo636"; out["name"] = "Tàu Ngầm Kilo 636 HQ-182"
 				out["short_name"] = "Kilo 636"; out["pos"] = Vector3(p.x, 0.0, p.y); out["speed_kmh"] = CommanderTablet._read_snap_kmh(snap, "ssn189_speed_kmh")
-				out["heading"] = int(snap.get("ssn189_heading", 270)); out["depth"] = CommanderTablet._clean_zero(float(snap.get("ssn189_depth", 0.0)))
-				out["status"] = str(snap.get("ssn189_status", "Neo Cầu Cảng 1")); out["mode"] = str(snap.get("ssn189_mode", "moored"))
+				out["heading"] = int(snap.get("ssn189_heading", 180)); out["depth"] = CommanderTablet._clean_zero(float(snap.get("ssn189_depth", 0.0)))
+				out["status"] = str(snap.get("ssn189_status", "Neo Cầu Nhánh 2 Tây")); out["mode"] = str(snap.get("ssn189_mode", "moored"))
 				out["icon"] = "submarine"; out["col"] = Color(0.26, 0.98, 0.72); out["scale_px"] = 9.5
 				out["can_rth"] = true; out["can_patrol"] = true; out["can_board"] = true; out["can_follow"] = true; out["tp"] = false
 				return true
@@ -2484,7 +2484,7 @@ class ArchipelagoMapCanvas extends Control:
 		var hq179_pos := _to_xz(snap.get("hq179_pos"), Vector2(433.0, 65.0))
 		var csb_pos := _to_xz(snap.get("csb8002_pos"), Vector2(236.5, 58.0))
 		var csb5_pos := _to_xz(snap.get("csb8005_pos"), Vector2(199.5, 58.0))
-		var kilo_pos := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(68.0, 16.5))
+		var kilo_pos := _to_xz(snap.get("ssn189_pos"), GameState.sub_pos if GameState != null else Vector2(133.5, 58.0))
 		var cq01_pos := _to_xz(snap.get("cq01_pos"), GameState.aux_pos if GameState != null else Vector2(106.0, -17.6))
 
 		if layer_c4isr_radar:

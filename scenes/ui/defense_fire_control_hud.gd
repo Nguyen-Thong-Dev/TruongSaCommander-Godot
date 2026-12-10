@@ -51,7 +51,7 @@ class DefenseRadarCanvas extends Control:
 	var cached_snap: Dictionary = {}
 	var cached_hq179_pos: Vector2 = Vector2(433.0, 65.0)
 	var cached_csb_pos: Vector2 = Vector2(236.5, 58.0)
-	var cached_kilo_pos: Vector2 = Vector2(68.0, 16.5)
+	var cached_kilo_pos: Vector2 = Vector2(133.5, 58.0)
 	var cached_psv_pos: Vector2 = Vector2(391.5, 72.0)
 	var has_cached_snap: bool = false
 
@@ -1319,7 +1319,7 @@ func _refresh_radar_cache(snap: Dictionary) -> void:
 		_radar_canvas.cached_hq179_pos = hq179_v as Vector2 if hq179_v is Vector2 else Vector2(433.0, 65.0)
 		var csb_v: Variant = fleet.get("csb8002_pos", Vector2(236.5, 58.0))
 		_radar_canvas.cached_csb_pos = csb_v as Vector2 if csb_v is Vector2 else Vector2(236.5, 58.0)
-		_radar_canvas.cached_kilo_pos = GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
+		_radar_canvas.cached_kilo_pos = GameState.sub_pos if GameState != null else Vector2(133.5, 58.0)
 		if _cached_psv_node == null or not is_instance_valid(_cached_psv_node):
 			_psv_lookup_accum += 0.10
 			if _psv_lookup_accum >= 1.0:

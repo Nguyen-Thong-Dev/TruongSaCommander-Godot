@@ -1054,7 +1054,7 @@ func _update_live_screens() -> void:
 	var wind_bf: int = clampi(GameState.wind_beaufort_level, 0, 12) if GameState != null else 4
 	var wind_compass: String = GameState.get_wind_compass_label(float(wind_dir)) if GameState != null else "ĐB"
 	var wave_v := 1.3
-	var kilo_pos := Vector2(68.0, 16.5)
+	var kilo_pos := Vector2(133.5, 58.0)
 	var kilo_depth := 0.0
 
 	if _game_state != null:

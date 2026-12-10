@@ -1959,7 +1959,7 @@ func _refresh_live_c4isr_screens() -> void:
 
 	# Live Surface & Submarine Fleet (from IslandCommandManager & GameState)
 	var ship_count := 0
-	var sub_pos: Vector2 = _game_state.get("sub_pos") if (_game_state != null and _game_state.get("sub_pos") is Vector2) else Vector2(68.0, 16.5)
+	var sub_pos: Vector2 = _game_state.get("sub_pos") if (_game_state != null and _game_state.get("sub_pos") is Vector2) else Vector2(133.5, 58.0)
 	var sub_px := _world_to_cop_px(sub_pos.x, sub_pos.y)
 	_draw_filled_circle(_img_center, sub_px.x, sub_px.y, 3, Color(0.22, 0.92, 1.0, 1.0))
 	_draw_text_5x7(_img_center, "HQ-182", clampi(sub_px.x - 36, 14, SCREEN_W - 64), clampi(sub_px.y + 6, 42, SCREEN_H - 38), 1, Color(0.36, 0.94, 1.0, 1.0))

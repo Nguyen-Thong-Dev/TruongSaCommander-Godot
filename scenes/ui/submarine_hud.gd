@@ -44,8 +44,8 @@ class SubSonarPPI extends Control:
 		Vector2(0.5, -0.866025),
 	]
 
-	var sub_pos: Vector2 = Vector2(68.0, 16.5)
-	var sub_heading_deg: float = 270.0
+	var sub_pos: Vector2 = Vector2(133.5, 58.0)
+	var sub_heading_deg: float = 180.0
 	var sweep_ang: float = 0.0
 	var _contacts: Array[Dictionary] = [
 		{"p": Vector2(0.0, -240.0), "col": Color(0.32, 0.96, 0.52), "rad": 4.0, "lbl": "TS", "ring": false},

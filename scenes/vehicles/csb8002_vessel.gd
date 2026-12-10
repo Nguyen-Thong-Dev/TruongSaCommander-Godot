@@ -2388,8 +2388,8 @@ func _push_point_out_obstacles(pt: Vector2) -> Vector2:
 
 	# Main Naval Pier 1 + Extended Naval Spine [10..250, -10..6]
 	p = _push_out_rect(p, 2.0, 258.0, -18.0, 16.5)
-	# Finger Pier 2 + Kilo 636 HQ-183 (West 133.5; Molniya 377 removed in v11.0.0) [124..166, 6..110]
-	p = _push_out_rect(p, 124.0, 166.0, 6.0, 110.0)
+	# Finger Pier 2 solid concrete (v14.0.0: x0=139.0 clears Kilo 636 HQ-182 berth at X=133.5!) [139..166, 6..110]
+	p = _push_out_rect(p, 139.0, 166.0, 6.0, 110.0)
 	# Finger Pier 3 solid concrete (Molniya 378 removed in v11.0.0; leaves CSB 8005 & CSB 8002 berths clear!)
 	p = _push_out_rect(p, 202.0, 234.0, 6.0, 114.0)
 	# Zone B Heavy Technical Apron [250..354, -14..14]

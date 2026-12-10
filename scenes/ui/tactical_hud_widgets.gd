@@ -684,7 +684,7 @@ class SurfaceRadarMini extends Control:
 		Vector2(0.0, -210.0),
 		Vector2(1555.0, 1315.0),
 		Vector2(-66.0, 760.0),
-		Vector2(68.0, 16.5),
+		Vector2(133.5, 58.0),
 		Vector2(-210.0, -90.0),
 		Vector2(-480.0, 140.0),
 		Vector2(220.0, 2620.0),   # Giàn Khoan ĐẠI HÙNG-TS
@@ -805,7 +805,7 @@ class SurfaceRadarMini extends Control:
 				var trk_v: Variant = snap.get("c4isr_tracks", null)
 				if trk_v is Array:
 					set_c4isr_tracks(trk_v as Array)
-			var kilo_p: Vector2 = GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
+			var kilo_p: Vector2 = GameState.sub_pos if GameState != null else Vector2(133.5, 58.0)
 			_contact_positions[2] = hq561_p
 			_contact_positions[3] = kilo_p
 			_contact_positions[10] = hq179_p

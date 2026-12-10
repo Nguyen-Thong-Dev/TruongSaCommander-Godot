@@ -21,6 +21,7 @@ signal binoculars_requested
 signal exit_vessel_pressed
 signal deploy_drone_requested
 signal davit_toggle_requested
+signal onboard_crew_talk_requested
 
 const COL_UKC_NORMAL := Color(0.38, 0.96, 0.90)
 const COL_UKC_CAUTION := Color(1.0, 0.86, 0.28)
@@ -115,6 +116,8 @@ var _style_danger: StyleBoxFlat = null
 var _style_disabled: StyleBoxFlat = null
 var _style_pressed: StyleBoxFlat = null
 var _last_onboard_prompt: String = ""
+var _onboard_crew_prompt: String = ""
+var _onboard_showing_crew: bool = false
 var _last_davit_key: String = ""
 var _last_bot_bar_key: String = ""
 
@@ -336,7 +339,12 @@ func _build_ui() -> void:
 	_btn_onboard_interact.offset_right = 160.0
 	_btn_onboard_interact.offset_bottom = 102.0
 	_btn_onboard_interact.visible = false
-	_btn_onboard_interact.pressed.connect(func() -> void: action_pressed.emit("onboard_interact"))
+	_btn_onboard_interact.pressed.connect(func() -> void:
+		if _onboard_showing_crew:
+			onboard_crew_talk_requested.emit()
+		else:
+			action_pressed.emit("onboard_interact")
+	)
 	_safe_root.add_child(_btn_onboard_interact)
 
 	# 5. Left Interactive Engine Order Telegraph (EOT) Throttle Slider (hidden during Walk Mode & CIC!)
@@ -705,7 +713,7 @@ func _refresh_surface_radar_feed() -> void:
 		return
 	var hq179_p := Vector2(433.0, 65.0)
 	var hq561_p := Vector2(-66.0, 760.0)
-	var kilo_p := GameState.sub_pos if GameState != null else Vector2(68.0, 16.5)
+	var kilo_p := GameState.sub_pos if GameState != null else Vector2(133.5, 58.0)
 	var psv_p := Vector2(391.5, 72.0)
 	var c4_tracks: Array = _EMPTY_TRACKS
 
@@ -825,10 +833,30 @@ func hide_hud() -> void:
 	visible = false
 	if _btn_onboard_interact != null:
 		_btn_onboard_interact.visible = false
+	_onboard_crew_prompt = ""
+	_onboard_showing_crew = false
+	_last_onboard_prompt = ""
 	if _cic_reticle != null:
 		_cic_reticle.visible = false
 	if _cic_bar_root != null:
 		_cic_bar_root.visible = false
+
+
+func set_onboard_crew_prompt(prompt: String) -> void:
+	if _onboard_crew_prompt == prompt:
+		return
+	_onboard_crew_prompt = prompt
+	if _btn_onboard_interact != null and _is_walking_state and _cic_station_state.is_empty():
+		if _onboard_showing_crew or not _btn_onboard_interact.visible:
+			var show_c := not _onboard_crew_prompt.is_empty()
+			_onboard_showing_crew = show_c
+			_btn_onboard_interact.visible = show_c
+			if show_c:
+				_last_onboard_prompt = _onboard_crew_prompt
+				_btn_onboard_interact.text = _onboard_crew_prompt
+				UIIcons.apply_button_icon(_btn_onboard_interact, "chat", 18, Color(0.75, 1.0, 0.86))
+			else:
+				_last_onboard_prompt = ""
 
 
 func update_telemetry(tel: Dictionary) -> void:
@@ -921,13 +949,16 @@ func update_telemetry(tel: Dictionary) -> void:
 		_refresh_surface_radar_feed()
 
 	if _btn_onboard_interact != null:
-		var show_ob := walking and (not in_cic) and (not onboard_prompt.is_empty())
+		var use_crew_ob := walking and (not in_cic) and onboard_prompt.is_empty() and (not _onboard_crew_prompt.is_empty())
+		var eff_ob_prompt := _onboard_crew_prompt if use_crew_ob else onboard_prompt
+		var show_ob := walking and (not in_cic) and (not eff_ob_prompt.is_empty())
+		_onboard_showing_crew = show_ob and use_crew_ob
 		if _btn_onboard_interact.visible != show_ob:
 			_btn_onboard_interact.visible = show_ob
-		if show_ob and onboard_prompt != _last_onboard_prompt:
-			_last_onboard_prompt = onboard_prompt
-			_btn_onboard_interact.text = onboard_prompt
-			UIIcons.apply_button_icon(_btn_onboard_interact, UIIcons.infer_icon_from_text(onboard_prompt), 18, Color(1.0, 0.92, 0.50))
+		if show_ob and eff_ob_prompt != _last_onboard_prompt:
+			_last_onboard_prompt = eff_ob_prompt
+			_btn_onboard_interact.text = eff_ob_prompt
+			UIIcons.apply_button_icon(_btn_onboard_interact, "chat" if use_crew_ob else UIIcons.infer_icon_from_text(eff_ob_prompt), 18, Color(0.75, 1.0, 0.86) if use_crew_ob else Color(1.0, 0.92, 0.50))
 		elif not show_ob:
 			_last_onboard_prompt = ""
 
