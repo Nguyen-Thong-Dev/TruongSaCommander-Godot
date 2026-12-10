@@ -14,7 +14,7 @@ class_name Su30ModelBuilder
 ## Metal iOS Guardrails:
 ## - ZERO dynamic outdoor OmniLight3D or SpotLight3D (all lights/afterburner/beam use
 ##   emissive or additive unshaded materials).
-## - ZERO VISIBILITY_RANGE_FADE_SELF and ZERO shader discard.
+## - Fade mode VISIBILITY_RANGE_FADE_DISABLED and ZERO shader discard.
 ## - ALL MeshInstance3D nodes enforce cast_shadow = SHADOW_CASTING_SETTING_OFF,
 ##   set_meta("no_batch", true), and matte military PBR on airframe.
 ## - Static RefCounted caches with clear_caches() -> 0 ObjectDB leaks.
@@ -30,6 +30,34 @@ const NOZZLE_RIGHT_POS := Vector3(1.18, 1.94, 6.85)
 const NOZZLES_PIVOT_POS := Vector3(0.0, 1.94, 6.85)
 const AFTERBURNER_ORIGIN_POS := Vector3(0.0, 1.94, 7.86)
 const DRAG_CHUTE_ATTACH_POS := Vector3(0.0, 2.15, 10.54)
+
+# V14.0.0 Dynamic 25-bone crew mount slots (empty cockpit when crew ashore/off-duty; faces -Z nose)
+const COCKPIT_SEAT_SLOTS: Array[Dictionary] = [
+	{
+		"slot_id": "pilot_front",
+		"npc_id": "",
+		"pos": Vector3(0.0, 1.98, -4.82),
+		"rot_y": 0.0,
+		"pose": "sit_pilot_stick",
+		"scale": 0.90,
+		"seat_height": 0.46,
+		"helmet": "jet_helmet",
+		"prop": "none",
+		"force_visible": false,
+	},
+	{
+		"slot_id": "wso_rear",
+		"npc_id": "",
+		"pos": Vector3(0.0, 2.20, -3.36),
+		"rot_y": 0.0,
+		"pose": "sit_pilot_stick",
+		"scale": 0.90,
+		"seat_height": 0.46,
+		"helmet": "jet_helmet",
+		"prop": "none",
+		"force_visible": false,
+	},
+]
 
 # Static RefCounted caches (cleared via clear_caches() -> 0 ObjectDB leaks)
 static var _airframe_cache: Dictionary = {}   # tail_num -> ArrayMesh
@@ -1107,15 +1135,13 @@ static func _st_fin_camo_seg(
 
 
 # ==============================================================================
-# 1F. RECESSED TANDEM 2-SEAT COCKPIT, 2x K-36DM SEATS, 2 VPAF PILOTS & WINDSCREEN
+# 1F. RECESSED TANDEM 2-SEAT COCKPIT, 2x K-36DM SEATS & WINDSCREEN
 # ==============================================================================
 
 static func _build_recessed_tandem_cockpit(st: SurfaceTool, pal: Dictionary) -> void:
 	var c_tub: Color = pal["cockpit_tub"]
 	var c_seat: Color = pal["seat_black"]
 	var c_cush: Color = pal["seat_cushion"]
-	var c_suit: Color = pal["pilot_suit"]
-	var c_helm: Color = pal["helmet_white"]
 	var c_visor: Color = pal["visor_dark"]
 	var c_dark: Color = pal["antiglare"]
 	var c_gun: Color = pal["gunmetal"]
@@ -1178,14 +1204,12 @@ static func _build_recessed_tandem_cockpit(st: SurfaceTool, pal: Dictionary) -> 
 		_st_beam(st, Vector3(side * 0.24, 2.50, -2.36), Vector3(side * 0.24, 2.74, -2.48), 0.036, 0.036, c_gun)
 		_st_beam(st, Vector3(side * 0.24, 2.74, -2.48), Vector3(side * 0.24, 2.90, -2.56), 0.020, 0.020, c_metal)
 
-	# 3. Two Detailed K-36DM Ejection Seats & Two VPAF Pilots (Front & Stepped Rear WSO)
-	# Note: Front pilot helmet center at Z=-4.96 (front face Z=-5.10) leaves 0.15m clearance
-	# behind cockpit observer camera at (0.0, 3.05, -5.25)!
-	var crew_specs: Array[Array] = [
-		[-4.82, 2.12], # Front Pilot (seat back Z=-4.82, floor Y=2.12 -> helmet center (0, 2.95, -4.96))
-		[-3.36, 2.33], # Rear WSO (+0.21m stepped higher -> helmet center (0, 3.16, -3.50))
+	# 3. Two Detailed K-36DM Ejection Seats (Front & Stepped Rear WSO; dynamic 25-bone pilots mount via COCKPIT_SEAT_SLOTS)
+	var seat_specs: Array[Array] = [
+		[-4.82, 2.12], # Front Pilot seat (floor Y=2.12)
+		[-3.36, 2.33], # Rear WSO seat (+0.21m stepped higher)
 	]
-	for cs: Array in crew_specs:
+	for cs: Array in seat_specs:
 		var sz: float = float(cs[0])
 		var sy: float = float(cs[1])
 
@@ -1198,26 +1222,6 @@ static func _build_recessed_tandem_cockpit(st: SurfaceTool, pal: Dictionary) -> 
 		for sx: float in [-0.18, 0.18]:
 			_st_cyl(st, Vector3(sx, sy + 0.94, sz + 0.20), 0.026, 0.026, 0.34, c_metal, 6, Vector3(-0.20, 0.0, 0.0))
 		_st_box(st, Vector3(0.0, sy + 0.20, sz - 0.34), Vector3(0.14, 0.05, 0.06), c_gold)
-
-		# VPAF Pilot torso, shoulders, arms & thighs in flight suit
-		_st_box(st, Vector3(0.0, sy + 0.48, sz - 0.08), Vector3(0.38, 0.44, 0.24), c_suit, Vector3(-0.18, 0.0, 0.0))
-		for sx: float in [-0.13, 0.13]:
-			# Harness shoulder straps
-			_st_box(st, Vector3(sx * 0.75, sy + 0.52, sz - 0.18), Vector3(0.06, 0.36, 0.04), c_cush, Vector3(-0.18, 0.0, 0.0))
-			# Pilot upper arms reaching forward to stick/throttle
-			_st_beam(
-				st,
-				Vector3(sx * 1.45, sy + 0.62, sz - 0.08),
-				Vector3(sx * 1.15, sy + 0.40, sz - 0.36),
-				0.09,
-				0.09,
-				c_suit
-			)
-		# Crisp white ZSh-7 pilot helmet + dark smoked visor + oxygen mask
-		var head_pos := Vector3(0.0, sy + 0.83, sz - 0.14)
-		_st_sphere(st, head_pos, Vector3(0.13, 0.14, 0.145), c_helm, 12, 8)
-		_st_sphere(st, head_pos + Vector3(0.0, 0.015, -0.055), Vector3(0.115, 0.085, 0.105), c_visor, 10, 6)
-		_st_box(st, head_pos + Vector3(0.0, -0.065, -0.115), Vector3(0.08, 0.07, 0.08), c_seat)
 
 	# 4. Fixed Front Armored Windscreen Frame + Iconic Offset OLS-30 IRST Optical Ball!
 	# Windscreen bow arch at Z = -5.45 (where movable CanopyPivot front bow meets seamlessly)

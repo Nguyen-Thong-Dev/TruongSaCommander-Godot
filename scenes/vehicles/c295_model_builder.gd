@@ -37,6 +37,34 @@ const ROTODOME_PIVOT_POS := Vector3(0.0, 6.95, 0.60)
 const COCKPIT_CAM_LOCAL := Vector3(0.0, 3.48, -10.35)
 const TAIL_CAM_LOCAL := Vector3(0.0, 10.60, 25.50)
 
+# V14.0.0 Dynamic 25-bone crew mount slots (empty cockpit when crew ashore/off-duty; faces -Z nose)
+const COCKPIT_SEAT_SLOTS: Array[Dictionary] = [
+	{
+		"slot_id": "pilot_left",
+		"npc_id": "",
+		"pos": Vector3(-0.52, 3.05, -8.65),
+		"rot_y": 0.0,
+		"pose": "sit_pilot_stick",
+		"scale": 0.88,
+		"seat_height": 0.08,
+		"helmet": "heli_helmet",
+		"prop": "none",
+		"force_visible": false,
+	},
+	{
+		"slot_id": "copilot_right",
+		"npc_id": "",
+		"pos": Vector3(0.52, 3.05, -8.65),
+		"rot_y": 0.0,
+		"pose": "sit_pilot_stick",
+		"scale": 0.88,
+		"seat_height": 0.08,
+		"helmet": "heli_helmet",
+		"prop": "none",
+		"force_visible": false,
+	},
+]
+
 # Static RefCounted caches (zero GPU readback, cleaned in clear_caches() -> 0 ObjectDB leaks)
 static var _variant_mesh_cache: Dictionary = {}  # variant_id -> {airframe, gear, lights, animated}
 static var _cached_prop_mesh: ArrayMesh = null
@@ -650,8 +678,8 @@ static func _build_fuselage_and_cockpit(st: SurfaceTool, st_glass: SurfaceTool, 
 
 
 # ==============================================================================
-# 1B. COCKPIT INTERIOR, INSTRUMENT PANEL, 2 SEATS & 2 STATIC VPAF PILOTS (+0 DC)
-#     Pilots centered at z = -8.65, x = +-0.52, y = 3.25 (strictly behind COCKPIT_CAM_LOCAL z = -10.35!)
+# 1B. COCKPIT INTERIOR, INSTRUMENT PANEL & 2 EMPTY PILOT SEATS (+0 DC)
+#     Dynamic 25-bone VPAF pilots mount via VehicleCrewVisualMount using COCKPIT_SEAT_SLOTS.
 # ==============================================================================
 
 static func _build_cockpit_interior_and_pilots(st: SurfaceTool, pal: Dictionary) -> void:
@@ -680,7 +708,7 @@ static func _build_cockpit_interior_and_pilots(st: SurfaceTool, pal: Dictionary)
 		_st_cyl(st, Vector3(tx, 3.02, -8.90), 0.015, 0.015, 0.16, c_metal, 6, Vector3(0.24, 0.0, 0.0))
 		_st_box(st, Vector3(tx, 3.10, -8.88), Vector3(0.045, 0.032, 0.045), c_dark)
 
-	# 2 Pilot Seats, Twin Control Yokes & 2 Seated VPAF Pilots (x = +-0.52, y = 3.25, z = -8.65)
+	# 2 Pilot Seats & Twin Control Yokes (x = +-0.52, z = -8.65; dynamic 25-bone crew mount via COCKPIT_SEAT_SLOTS)
 	for sx: float in [-1.0, 1.0]:
 		var px := sx * 0.52
 		# Seat pedestal, cushioned seat pan, backrest & headrest
@@ -693,60 +721,6 @@ static func _build_cockpit_interior_and_pilots(st: SurfaceTool, pal: Dictionary)
 		_st_box(st, Vector3(px, 3.06, -8.97), Vector3(0.30, 0.045, 0.045), c_dark)
 		_st_box(st, Vector3(px - 0.13, 3.12, -8.97), Vector3(0.040, 0.13, 0.045), c_dark)
 		_st_box(st, Vector3(px + 0.13, 3.12, -8.97), Vector3(0.040, 0.13, 0.045), c_dark)
-		# Seated VPAF Pilot merged into AirframeMesh (+0 DC, strictly behind COCKPIT_CAM_LOCAL z = -10.35)
-		_st_add_seated_pilot(st, Vector3(px, 3.25, -8.65), sx)
-
-
-## Minimalist procedural seated VPAF C-295 pilot (24 vertex-colored boxes, +0 DC).
-## Centered around pilot_mid = ( +-0.52, 3.25, -8.65 ) with helmet top Y=3.64 < roof Y=3.78.
-static func _st_add_seated_pilot(st: SurfaceTool, pilot_mid: Vector3, side_sign: float) -> void:
-	var c_suit  := Color(0.24, 0.32, 0.23)  # Olive-green VPAF military flight suit
-	var c_vest  := Color(0.15, 0.18, 0.22)  # Flight harness straps
-	var c_board := Color(0.11, 0.17, 0.26)  # Shoulder boards
-	var c_gold  := Color(0.95, 0.80, 0.18)  # Gold rank stripes
-	var c_helm  := Color(0.92, 0.94, 0.96)  # White aviation flight helmet
-	var c_visor := Color(0.08, 0.11, 0.16)  # Dark smoked visor
-	var c_dark  := Color(0.13, 0.14, 0.16)  # Flight gloves, boots & boom mic
-
-	var px := pilot_mid.x
-	var sy := pilot_mid.y - 0.45  # Seat pan reference Y = 2.80
-	var sz := pilot_mid.z         # Z = -8.65
-
-	# 1. Pelvis, thighs, lower legs & flight boots resting on cockpit floor Y=2.46 (7 boxes)
-	_st_box(st, Vector3(px, sy + 0.10, sz - 0.04), Vector3(0.34, 0.12, 0.28), c_suit)
-	for lx: float in [-0.10, 0.10]:
-		_st_box(st, Vector3(px + lx, sy + 0.11, sz - 0.23), Vector3(0.12, 0.11, 0.32), c_suit)
-		_st_box(st, Vector3(px + lx, sy - 0.07, sz - 0.41), Vector3(0.10, 0.26, 0.10), c_suit, Vector3(0.22, 0.0, 0.0))
-		_st_box(st, Vector3(px + lx, sy - 0.21, sz - 0.47), Vector3(0.10, 0.07, 0.15), c_dark)
-
-	# 2. Reclined torso, harness straps, shoulder boards & gold rank stripes (7 boxes)
-	_st_box(st, Vector3(px, sy + 0.35, sz + 0.02), Vector3(0.35, 0.40, 0.20), c_suit, Vector3(-0.10, 0.0, 0.0))
-	for sx_h: float in [-0.10, 0.10]:
-		_st_box(st, Vector3(px + sx_h, sy + 0.37, sz - 0.08), Vector3(0.052, 0.32, 0.026), c_vest, Vector3(-0.10, 0.0, 0.0))
-	for sx_s: float in [-0.125, 0.125]:
-		_st_box(st, Vector3(px + sx_s, sy + 0.555, sz + 0.03), Vector3(0.105, 0.022, 0.054), c_board, Vector3(-0.08, 0.0, 0.0))
-		_st_box(st, Vector3(px + sx_s, sy + 0.568, sz + 0.03), Vector3(0.082, 0.011, 0.020), c_gold, Vector3(-0.08, 0.0, 0.0))
-
-	# 3. Arms reaching forward onto twin yoke grips & throttle levers + dark flight gloves (6 boxes)
-	var out_sh := Vector3(px + side_sign * 0.18, sy + 0.47, sz + 0.01)
-	var out_el := Vector3(px + side_sign * 0.20, sy + 0.30, sz - 0.16)
-	var out_hd := Vector3(px + side_sign * 0.13, sy + 0.32, sz - 0.32)
-	_st_beam(st, out_sh, out_el, 0.084, 0.084, c_suit)
-	_st_beam(st, out_el, out_hd, 0.070, 0.070, c_suit)
-	_st_box(st, out_hd, Vector3(0.064, 0.062, 0.076), c_dark)
-
-	var in_sh := Vector3(px - side_sign * 0.18, sy + 0.47, sz + 0.01)
-	var in_el := Vector3(px - side_sign * 0.19, sy + 0.30, sz - 0.16)
-	var in_hd := Vector3(px - side_sign * 0.13, sy + 0.32, sz - 0.32)
-	_st_beam(st, in_sh, in_el, 0.084, 0.084, c_suit)
-	_st_beam(st, in_el, in_hd, 0.070, 0.070, c_suit)
-	_st_box(st, in_hd, Vector3(0.064, 0.062, 0.076), c_dark)
-
-	# 4. Crisp white aviation helmet, crown dome, dark smoked visor & mic guard (4 boxes -> 24 total)
-	_st_box(st, Vector3(px, sy + 0.71, sz - 0.01), Vector3(0.20, 0.19, 0.21), c_helm)
-	_st_box(st, Vector3(px, sy + 0.815, sz - 0.01), Vector3(0.15, 0.040, 0.16), c_helm)
-	_st_box(st, Vector3(px, sy + 0.72, sz - 0.105), Vector3(0.18, 0.090, 0.062), c_visor)
-	_st_box(st, Vector3(px, sy + 0.635, sz - 0.105), Vector3(0.072, 0.052, 0.060), c_dark)
 
 
 static func _sample_fuselage_color(si: int, k: int, mid: Vector3, pal: Dictionary) -> Color:

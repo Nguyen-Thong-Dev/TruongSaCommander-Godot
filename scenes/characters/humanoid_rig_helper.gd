@@ -138,6 +138,7 @@ static var _tex_cache: Dictionary = {}
 static var _prop_mesh_cache: Dictionary = {}
 static var _hat_mesh_cache: Dictionary = {}
 static var _gear_mesh_cache: Dictionary = {}
+static var _sar_vest_mesh_cache: Dictionary = {}
 static var _backpack_mesh_cache: Dictionary = {}
 static var _umbrella_mesh_cache: Dictionary = {}
 static var _poncho_cape_mesh_cache: ArrayMesh = null
@@ -162,6 +163,7 @@ static func clear_caches() -> void:
 	_prop_mesh_cache.clear()
 	_hat_mesh_cache.clear()
 	_gear_mesh_cache.clear()
+	_sar_vest_mesh_cache.clear()
 	_backpack_mesh_cache.clear()
 	_umbrella_mesh_cache.clear()
 	_poncho_cape_mesh_cache = null
@@ -475,6 +477,11 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 	poncho_hood_holder.visible = false
 	head_attach.add_child(poncho_hood_holder)
 
+	var sar_vest_holder := Node3D.new()
+	sar_vest_holder.name = "SarLifejacketHolder"
+	sar_vest_holder.visible = false
+	chest_attach.add_child(sar_vest_holder)
+
 	return {
 		"root": root,
 		"body_type": btype,
@@ -526,6 +533,9 @@ static func build_character_rig(parent: Node3D, cast_shadow: bool = false, body_
 		"umbrella_holder": umbrella_holder,
 		"poncho_cape_holder": poncho_cape_holder,
 		"poncho_hood_holder": poncho_hood_holder,
+		"sar_vest_holder": sar_vest_holder,
+		"sar_vest_built": false,
+		"sar_vest_visible": false,
 		"weather_gear": "none",
 		"weather_gear_built": false,
 		"backpack_allowed": false,
@@ -1231,6 +1241,135 @@ static func set_hat_override(rig: Dictionary, hat_type: String, hat_col: Color =
 	_set_hat(rig, hat_type, hat_col, hair_col, hair_style)
 
 
+## V14.0.0 Compact 1-DC SOLAS orange lifejacket vest with yellow-white reflective strips attached to torso (cast_shadow = OFF, 0 dynamic lights).
+static func apply_sar_lifejacket_vest(rig: Dictionary, enabled: bool) -> void:
+	if rig.is_empty():
+		return
+	var vest_h: Node3D = rig.get("sar_vest_holder") as Node3D
+	if vest_h == null:
+		var skel: Skeleton3D = rig.get("skeleton") as Skeleton3D
+		if skel != null:
+			var chest_att: Node3D = skel.get_node_or_null("ChestAttach") as Node3D
+			if chest_att != null:
+				vest_h = Node3D.new()
+				vest_h.name = "SarLifejacketHolder"
+				vest_h.visible = false
+				chest_att.add_child(vest_h)
+				rig["sar_vest_holder"] = vest_h
+	if vest_h == null:
+		return
+	rig["sar_vest_visible"] = enabled
+	if enabled and not bool(rig.get("sar_vest_built", false)):
+		rig["sar_vest_built"] = true
+		var btype: String = str(rig.get("body_type", "male_adult"))
+		var body_key := "child" if btype == "child" else ("female" if (btype == "female_adult" or btype == "teen_female" or btype == "phuong_anh") else "male")
+		var mi := MeshInstance3D.new()
+		mi.name = "SarSolasLifejacketMesh"
+		mi.layers = _get_rig_layers(rig)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = 85.0
+		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		mi.mesh = _get_or_build_sar_vest_mesh(body_key)
+		vest_h.add_child(mi)
+	var use_poncho := (str(rig.get("weather_gear", "none")) == "poncho")
+	vest_h.visible = enabled and (not use_poncho)
+
+
+static func _get_or_build_sar_vest_mesh(body_key: String) -> ArrayMesh:
+	if _sar_vest_mesh_cache.has(body_key):
+		return _sar_vest_mesh_cache[body_key] as ArrayMesh
+	var mesh := ArrayMesh.new()
+	var is_fem := (body_key == "female")
+	var is_child := (body_key == "child")
+	var chest_rx: float = 0.124 if is_child else (0.150 if is_fem else 0.184)
+	var chest_rz: float = 0.090 if is_child else (0.122 if is_fem else 0.120)
+	var shld_x: float = 0.136 if is_child else (0.160 if is_fem else 0.195)
+	var shld_dy: float = 0.106 if is_child else (0.142 if is_fem else 0.155)
+	var neck_dy: float = 0.128 if is_child else (0.175 if is_fem else 0.190)
+	var neck_r: float = 0.042 if is_child else (0.048 if is_fem else 0.058)
+
+	var mat := _make_cached_mat("sar_solas_vest_vc", Color.WHITE, "", false, 0.58, 0.04, true)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(mat)
+
+	var c_solas := Color(0.98, 0.36, 0.05)
+	var c_solas_d := Color(0.84, 0.27, 0.03)
+	var c_refl_yw := Color(0.98, 0.96, 0.72)
+	var c_refl_w := Color(0.96, 0.98, 1.00)
+	var c_strap := Color(0.11, 0.12, 0.14)
+	var c_buckle := Color(0.76, 0.80, 0.84)
+
+	# Twin puffy SOLAS front buoyancy lobes + over-shoulder bolsters + side rib straps
+	for sx: float in [-1.0, 1.0]:
+		_append_box_colored(st, Vector3(sx * (chest_rx * 0.44), -0.025, -chest_rz - 0.028), Vector3(chest_rx * 0.76, 0.270, 0.052), c_solas)
+		_append_box_colored(st, Vector3(sx * (chest_rx * 0.44), 0.112, -chest_rz - 0.018), Vector3(chest_rx * 0.64, 0.055, 0.042), c_solas_d, Vector3(0.28, 0.0, 0.0))
+		_append_box_colored(st, Vector3(sx * (shld_x * 0.52), shld_dy + 0.020, 0.006), Vector3(0.072, 0.028, chest_rz * 1.88), c_solas)
+		# Side black retention webbing connecting front & back foam blocks
+		_append_box_colored(st, Vector3(sx * (chest_rx + 0.012), -0.068, 0.0), Vector3(0.018, 0.034, chest_rz * 2.28), c_strap)
+		_append_box_colored(st, Vector3(sx * (chest_rx + 0.012), -0.132, 0.0), Vector3(0.018, 0.032, chest_rz * 2.28), c_strap)
+		# High-visibility yellow-white reflective strips on front lobes & shoulders (+4mm proud -> 0 z-fighting!)
+		_append_box_colored(st, Vector3(sx * (chest_rx * 0.44), 0.048, -chest_rz - 0.056), Vector3(chest_rx * 0.64, 0.032, 0.006), c_refl_yw)
+		_append_box_colored(st, Vector3(sx * (chest_rx * 0.44), -0.105, -chest_rz - 0.056), Vector3(chest_rx * 0.64, 0.028, 0.006), c_refl_w)
+		_append_box_colored(st, Vector3(sx * (shld_x * 0.52), shld_dy + 0.036, -0.010), Vector3(0.056, 0.006, 0.095), c_refl_yw)
+
+	# Full back SOLAS foam buoyancy block + reflective band
+	_append_box_colored(st, Vector3(0.0, -0.020, chest_rz + 0.026), Vector3(chest_rx * 1.54, 0.300, 0.048), c_solas)
+	_append_box_colored(st, Vector3(0.0, 0.055, chest_rz + 0.052), Vector3(chest_rx * 1.32, 0.036, 0.006), c_refl_yw)
+	_append_box_colored(st, Vector3(0.0, -0.095, chest_rz + 0.052), Vector3(chest_rx * 1.32, 0.032, 0.006), c_refl_w)
+
+	# Classic SOLAS buoyant collar cushion behind & beside neck
+	_append_box_colored(st, Vector3(0.0, neck_dy + 0.012, neck_r + 0.048), Vector3(chest_rx * 1.18, 0.088, 0.068), c_solas)
+	_append_box_colored(st, Vector3(0.0, neck_dy + 0.058, neck_r + 0.052), Vector3(chest_rx * 0.96, 0.014, 0.052), c_refl_w)
+	for sx_col: float in [-1.0, 1.0]:
+		_append_box_colored(st, Vector3(sx_col * (neck_r + 0.044), neck_dy + 0.002, 0.012), Vector3(0.052, 0.072, 0.096), c_solas_d)
+
+	# Front twin waist/chest webbing straps & center quick-release buckles + whistle
+	for wy: float in [-0.068, -0.132]:
+		_append_box_colored(st, Vector3(0.0, wy, -chest_rz - 0.056), Vector3(chest_rx * 1.56, 0.026, 0.010), c_strap)
+		_append_box_colored(st, Vector3(0.0, wy, -chest_rz - 0.062), Vector3(0.048, 0.034, 0.012), c_buckle)
+	_append_cyl_colored(st, Vector3(-chest_rx * 0.44, 0.085, -chest_rz - 0.060), 0.008, 0.008, 0.042, c_refl_yw, 8)
+
+	st.commit(mesh)
+	_sar_vest_mesh_cache[body_key] = mesh
+	return mesh
+
+
+## V14.0.0 Aviation flight helmet helper: "jet_helmet" (Su-30 dark visor + oxygen hose) or "heli_helmet" (white/blue + boom mic).
+## Attached cleanly to Head of 25-bone rig (1 DC, cast_shadow = OFF, 0 dynamic lights).
+static func apply_flight_helmet(rig: Dictionary, style: String) -> void:
+	if rig.is_empty():
+		return
+	var norm_style := style.strip_edges().to_lower()
+	var hat_key := "none"
+	var helm_col := Color(0.95, 0.96, 0.98)
+	match norm_style:
+		"jet_helmet", "jet", "su30":
+			hat_key = "jet_helmet"
+			helm_col = Color(0.94, 0.95, 0.97)
+		"heli_helmet", "heli", "aviation":
+			hat_key = "heli_helmet"
+			helm_col = Color(0.95, 0.96, 0.98)
+		"", "none":
+			hat_key = "none"
+		_:
+			hat_key = "heli_helmet"
+			helm_col = Color(0.95, 0.96, 0.98)
+
+	rig["cached_hat_col"] = helm_col
+	var hair_col: Color = rig.get("cached_hair_col", Color(0.08, 0.07, 0.07))
+	var hair_style: String = str(rig.get("cached_hair_style", ""))
+	_set_hat(rig, hat_key, helm_col, hair_col, hair_style)
+	var hat_h: Node3D = rig.get("hat_holder") as Node3D
+	if hat_h != null:
+		for c in hat_h.get_children():
+			if c is MeshInstance3D:
+				var mi := c as MeshInstance3D
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.visibility_range_end = 85.0
+				mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+
+
 static func set_gait_style(rig: Dictionary, gait_style: String) -> void:
 	if rig.is_empty():
 		return
@@ -1372,6 +1511,9 @@ static func set_weather_gear(rig: Dictionary, mode: String) -> void:
 		chest_acc_h.visible = (not chest_glb_name.is_empty()) and (not use_poncho) and (not hide_chest_cam)
 	if neck_h != null:
 		neck_h.visible = bool(rig.get("necklace_visible", false)) and (not use_poncho)
+	var sar_vest_h: Node3D = rig.get("sar_vest_holder") as Node3D
+	if sar_vest_h != null:
+		sar_vest_h.visible = bool(rig.get("sar_vest_visible", false)) and (not use_poncho)
 	if hips_h != null and str(rig.get("active_proc_hips_gear", "")) == "vendor_apron_skirt":
 		hips_h.visible = not use_poncho
 
@@ -1574,6 +1716,7 @@ static func is_seated_activity(activity: String) -> bool:
 		or activity == "study_class"
 		or activity == "study_write"
 		or activity == "steer_wheel"
+		or activity == "sit_pilot_stick"
 	)
 
 
@@ -2620,7 +2763,8 @@ static func _set_hat(
 	mi.name = "HatMesh"
 	mi.layers = rig_layers
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.visibility_range_end = GEAR_VISIBILITY_RANGE_END
+	mi.visibility_range_end = 85.0 if (htype == "jet_helmet" or htype == "heli_helmet") else GEAR_VISIBILITY_RANGE_END
+	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	mi.mesh = _get_or_build_hat_mesh(cache_key, htype, hat_col, hair_col, proc_hstyle_in_hat)
 	# Scale & seat headgear/hair cleanly onto each body variant's head dimensions!
 	match btype:
@@ -2659,6 +2803,8 @@ static func _get_or_build_hat_mesh(
 	var ds_hat := (hat_type == "boonie_hat" or hat_type == "fisherman_hat" or hat_type == "pith_helmet")
 	if hat_type == "helmet":
 		mat = _make_cached_mat("hat_camo_helm_vc", Color.WHITE, "uniform_marine_camo.png", true, 0.72, 0.08, true)
+	elif hat_type == "jet_helmet" or hat_type == "heli_helmet":
+		mat = _make_cached_mat("hat_flight_helm_vc", Color.WHITE, "", false, 0.28, 0.16, true)
 	elif hat_type == "hard_hat_white" or hat_type == "hard_hat_yellow" or hat_type == "hard_hat_red":
 		mat = _make_cached_mat("hat_hardhat_vc", Color.WHITE, "", false, 0.28, 0.08, true)
 	elif hat_type == "fisherman_hat" or hat_type == "boonie_hat":
@@ -2893,6 +3039,68 @@ static func _get_or_build_hat_mesh(
 				_append_tube_segment(st, ear_j, jaw_p, 0.0048, c_strap, 5)
 				_append_tube_segment(st, jaw_p, chn_p, 0.0048, c_strap, 5)
 			_append_box_colored(st, Vector3(0.0, -0.137, -0.048), Vector3(0.034, 0.014, 0.022), c_strap)
+
+		"jet_helmet":
+			# V14.0.0 ZSh-7APN Fighter Flight Helmet (Su-30MK2): satin white shell, dark smoked visor, KM-34D oxygen mask & hose (1 DC!)
+			var c_shell_j := Color(0.94, 0.95, 0.97)
+			var c_shell_sh := Color(0.82, 0.85, 0.90)
+			var c_dark_vis := Color(0.05, 0.08, 0.13)
+			var c_mask := Color(0.11, 0.12, 0.14)
+			var c_hose := Color(0.08, 0.09, 0.11)
+			# Full-enclosure composite helmet dome + cheek/ear shells + brow visor cover
+			_append_sphere_colored(st, Vector3(0.0, 0.024, 0.008), 0.122, c_shell_j, 18, 10)
+			_append_cyl_colored(st, Vector3(0.0, -0.026, 0.014), 0.118, 0.116, 0.082, c_shell_j, 18)
+			_append_box_colored(st, Vector3(0.0, 0.072, -0.044), Vector3(0.184, 0.068, 0.118), c_shell_sh, Vector3(-0.18, 0.0, 0.0))
+			_append_box_colored(st, Vector3(0.0, 0.122, -0.018), Vector3(0.024, 0.016, 0.110), c_mask)
+			# Dark curved anti-glare fighter visor across eyes
+			_append_sphere_colored(st, Vector3(0.0, -0.004, -0.038), 0.106, c_dark_vis, 14, 8)
+			_append_box_colored(st, Vector3(0.0, -0.004, -0.112), Vector3(0.168, 0.076, 0.036), c_dark_vis)
+			# Earcup pods & cheek bayonet lock clips
+			for sx_j: float in [-1.0, 1.0]:
+				_append_cyl_colored(st, Vector3(sx_j * 0.118, -0.038, 0.006), 0.032, 0.034, 0.024, c_shell_sh, 10, Vector3(0.0, 0.0, PI * 0.5))
+				_append_box_colored(st, Vector3(sx_j * 0.098, -0.072, -0.048), Vector3(0.024, 0.026, 0.056), c_steel, Vector3(0.0, -sx_j * 0.35, 0.0))
+			# KM-34D oxygen mask covering nose/mouth + corrugated breathing hose curving down to chest
+			_append_cyl_colored(st, Vector3(0.0, -0.082, -0.112), 0.034, 0.048, 0.076, c_mask, 10, Vector3(1.18, 0.0, 0.0))
+			_append_box_colored(st, Vector3(0.0, -0.086, -0.132), Vector3(0.064, 0.056, 0.042), c_mask)
+			var h0 := Vector3(0.0, -0.108, -0.144)
+			var h1 := Vector3(0.014, -0.148, -0.150)
+			var h2 := Vector3(0.036, -0.188, -0.140)
+			var h3 := Vector3(0.052, -0.228, -0.120)
+			_append_tube_segment(st, h0, h1, 0.015, c_hose, 7)
+			_append_tube_segment(st, h1, h2, 0.014, c_hose, 7)
+			_append_tube_segment(st, h2, h3, 0.014, c_hose, 7)
+
+		"heli_helmet":
+			# V14.0.0 Aviation Helicopter / Maritime Patrol Helmet (EC-225 / VN-8618 / Ka-27PL / C-295): white/blue + visor + boom mic (1 DC!)
+			var c_shell_h := Color(0.95, 0.96, 0.98)
+			var c_blue_h := Color(0.11, 0.28, 0.58)
+			var c_vis_h := Color(0.07, 0.10, 0.16)
+			var c_pad_h := Color(0.10, 0.11, 0.14)
+			# Crisp white dome + blue visor housing & twin naval-aviation side accent stripes
+			_append_sphere_colored(st, Vector3(0.0, 0.028, 0.008), 0.120, c_shell_h, 18, 10)
+			_append_cyl_colored(st, Vector3(0.0, -0.014, 0.014), 0.116, 0.116, 0.056, c_shell_h, 18)
+			_append_box_colored(st, Vector3(0.0, 0.076, -0.040), Vector3(0.180, 0.062, 0.116), c_blue_h, Vector3(-0.18, 0.0, 0.0))
+			_append_box_colored(st, Vector3(0.0, 0.122, -0.022), Vector3(0.026, 0.014, 0.105), c_shell_h)
+			_append_box_colored(st, Vector3(0.0, 0.082, -0.098), Vector3(0.042, 0.014, 0.010), c_gold, Vector3(-0.22, 0.0, 0.0))
+			# Tinted retractable half-visor across eyes (leaves lower face clear)
+			_append_box_colored(st, Vector3(0.0, 0.004, -0.106), Vector3(0.162, 0.054, 0.036), c_vis_h)
+			# Blue acoustic earcup housings + cushioned pads + side stripes + chinstrap
+			for sx_h: float in [-1.0, 1.0]:
+				_append_box_colored(st, Vector3(sx_h * 0.114, 0.024, 0.006), Vector3(0.010, 0.024, 0.128), c_blue_h)
+				_append_cyl_colored(st, Vector3(sx_h * 0.112, -0.044, 0.008), 0.034, 0.034, 0.024, c_pad_h, 12, Vector3(0.0, 0.0, PI * 0.5))
+				_append_cyl_colored(st, Vector3(sx_h * 0.124, -0.044, 0.008), 0.028, 0.024, 0.018, c_blue_h, 12, Vector3(0.0, 0.0, PI * 0.5))
+				var ear_p := Vector3(sx_h * 0.104, -0.044, 0.004)
+				var jaw_p := Vector3(sx_h * 0.068, -0.112, -0.028)
+				var chn_p := Vector3(0.0, -0.136, -0.046)
+				_append_tube_segment(st, ear_p, jaw_p, 0.0048, c_pad_h, 5)
+				_append_tube_segment(st, jaw_p, chn_p, 0.0048, c_pad_h, 5)
+			# Curved left-side flexible boom microphone + foam windscreen in front of mouth
+			var bm0 := Vector3(-0.124, -0.054, -0.004)
+			var bm1 := Vector3(-0.104, -0.086, -0.072)
+			var bm2 := Vector3(-0.036, -0.098, -0.112)
+			_append_tube_segment(st, bm0, bm1, 0.0045, c_steel, 5)
+			_append_tube_segment(st, bm1, bm2, 0.0045, c_steel, 5)
+			_append_sphere_colored(st, bm2, 0.012, c_pad_h, 8, 6)
 		_:
 			_append_cyl_colored(st, Vector3(0.0, 0.040, 0.0), 0.104, 0.104, 0.062, c_main, 14)
 
@@ -3907,7 +4115,7 @@ static func apply_pose(
 	var gait_style: String = gait_style_override if not gait_style_override.is_empty() else rig["gait_style"]
 	var is_seated_act := is_seated_activity(activity)
 	var is_bar_exercise := (activity == "pull_up" or activity == "pull_up_high" or activity == "parallel_dips")
-	var is_swimming_act := (activity == "swim_tread" or activity == "swim_stroke")
+	var is_swimming_act := (activity == "swim_tread" or activity == "swim_stroke" or activity == "victim_tread_water")
 	var is_bed_handshake := (activity == "bed_handshake")
 	var is_handshake_act := (
 		activity == "handshake_giver"
@@ -3986,6 +4194,8 @@ static func apply_pose(
 			or activity == "yawn_stretch_tired"
 			or activity == "shoulder_pat_buddy"
 			or activity == "admire_flower_night"
+			or activity == "sar_hoist_rappel"
+			or activity == "victim_tread_water"
 		)
 		var hide_r_prop := (
 			is_salute_like
@@ -4041,6 +4251,8 @@ static func apply_pose(
 				or activity == "play_chess_seated"
 				or activity == "check_wristwatch"
 				or activity == "yawn_stretch_tired"
+				or activity == "sar_hoist_rappel"
+				or activity == "victim_tread_water"
 			)
 			show_l = (not is_salute_like) and (not is_sleep_act) and (not is_affection_act) and (not is_handshake_act) and (not is_empty_l_act)
 		elif off_rule == "study":
@@ -6602,6 +6814,99 @@ static func apply_pose(
 			thigh_l_e = Vector3(0.04, 0.0, 0.05)
 			thigh_r_e = Vector3(-0.02, 0.0, -0.05)
 
+		# ======================================================================
+		# V14.0.0 +3 DEDICATED AVIATION & MARITIME SAR POSES (0 ALLOC!)
+		# ======================================================================
+		"sit_pilot_stick":
+			# Realistic seated cockpit pilot pose: hips lowered by seat_drop, legs extended to rudder pedals,
+			# right hand gripping center control stick with micro-correction sin(t * 1.4), left hand on throttle/collective,
+			# head gently scanning forward view & instrument panel!
+			var stick_corr: float = sin(t * 1.4)
+			var stick_lat: float = cos(t * 1.05)
+			var thr_adj: float = sin(t * 0.85) * 0.035
+			var st_bias: float = clampf(steer_angle, -0.45, 0.45) * 0.25
+			var scan_yaw: float = sin(t * 0.62) * 0.14
+			var scan_pitch: float = -0.05 + sin(t * 0.95) * 0.06
+			hips_off = Vector3(0.0, seat_drop - 0.10 * inv_scale, 0.02)
+			spine_e = Vector3(0.06 + breath * 0.010, 0.0, 0.0)
+			chest_e = Vector3(-0.03 + breath * 0.014, 0.0, 0.0)
+			thigh_l_e = Vector3(1.40, 0.0, 0.09)
+			thigh_r_e = Vector3(1.40, 0.0, -0.09)
+			shin_l_e = Vector3(-1.08, 0.0, 0.0)
+			shin_r_e = Vector3(-1.08, 0.0, 0.0)
+			foot_l_e = Vector3(-0.22 + stick_lat * 0.03, 0.0, 0.0)
+			foot_r_e = Vector3(-0.22 - stick_lat * 0.03, 0.0, 0.0)
+			arm_r_e = Vector3(0.66 + stick_corr * 0.045, 0.0, -0.10 + stick_lat * 0.03 + st_bias)
+			fore_r_e = Vector3(0.96 - stick_corr * 0.035, 0.0, 0.34 + stick_lat * 0.04 + st_bias)
+			hand_r_e = Vector3(0.10 + stick_corr * 0.04, 0.0, -0.08 + stick_lat * 0.03)
+			finger_r_e = Vector3(0.22, 0.0, 0.86)
+			arm_l_e = Vector3(0.56 + thr_adj, 0.0, 0.22)
+			fore_l_e = Vector3(0.78 - thr_adj * 0.6, 0.0, -0.12)
+			hand_l_e = Vector3(0.14 + thr_adj * 0.5, 0.0, 0.06)
+			finger_l_e = Vector3(0.22, 0.0, -0.84)
+			neck_e = Vector3(scan_pitch * 0.4, scan_yaw * 0.35, 0.0)
+			head_e = Vector3(scan_pitch * 0.6 + breath * 0.010, scan_yaw * 0.65, 0.0)
+
+		"sar_hoist_rappel":
+			# Rescue swimmer suspended on helicopter hoist cable: airborne bent knees, left hand gripping harness strap near shoulder,
+			# right hand waving/steadying victim gently, smooth pendulum body sway sin(t * 2.1)!
+			var rsw: float = sin(t * 2.1)
+			var rsw_c: float = cos(t * 2.1)
+			var rwave: float = sin(t * 4.2)
+			hips_off = Vector3(rsw * 0.025 * leg_ratio, 0.06 * leg_ratio + rsw_c * 0.015, 0.0)
+			hips_e = Vector3(0.08 + rsw_c * 0.03, rsw * 0.06, rsw * 0.07)
+			spine_e = Vector3(-0.04 + breath * 0.012, -rsw * 0.04, -rsw * 0.04)
+			chest_e = Vector3(0.02 + breath * 0.016, 0.0, -rsw * 0.03)
+			shld_l_e = Vector3(0.0, 0.0, -0.06)
+			arm_l_e = Vector3(1.12 + rsw * 0.03, 0.0, 0.22)
+			fore_l_e = Vector3(1.88, 0.0, -0.68)
+			hand_l_e = Vector3(-0.14, 0.0, 0.10)
+			finger_l_e = Vector3(0.24, 0.0, -0.90)
+			shld_r_e = Vector3(0.0, 0.04, 0.06)
+			arm_r_e = Vector3(1.48 + rwave * 0.10, 0.08, -0.46 + rwave * 0.08)
+			fore_r_e = Vector3(0.76 - rwave * 0.12, 0.0, 0.26 + rwave * 0.18)
+			hand_r_e = Vector3(-0.08, 0.0, rwave * 0.24)
+			finger_r_e = Vector3(0.06, 0.0, 0.22)
+			thigh_l_e = Vector3(0.46 + rsw * 0.05, 0.0, 0.10)
+			shin_l_e = Vector3(-0.88 - rsw * 0.06, 0.0, 0.0)
+			foot_l_e = Vector3(-0.28, 0.0, 0.0)
+			thigh_r_e = Vector3(0.34 - rsw * 0.05, 0.0, -0.10)
+			shin_r_e = Vector3(-0.72 + rsw * 0.06, 0.0, 0.0)
+			foot_r_e = Vector3(-0.26, 0.0, 0.0)
+			neck_e = Vector3(-0.12, rsw * 0.05, 0.0)
+			head_e = Vector3(-0.18 + breath * 0.012, rsw * 0.09, -rsw * 0.04)
+
+		"victim_tread_water":
+			# Survivor floating in sea: slightly reclined buoyant posture, legs treading water rhythmically,
+			# both arms raised high waving clearly for helicopter & CSB ship rescuers!
+			var vbob: float = sin(t * 2.2)
+			var vkick: float = sin(t * 4.4)
+			var vwave_r: float = sin(t * 6.8)
+			var vwave_l: float = sin(t * 6.8 + 0.65)
+			var vsway: float = sin(t * 1.7)
+			hips_off = Vector3(0.0, vbob * 0.055, 0.0)
+			hips_e = Vector3(0.26 + vbob * 0.04, 0.0, vsway * 0.045)
+			spine_e = Vector3(-0.06 + breath * 0.016, 0.0, vsway * 0.03)
+			chest_e = Vector3(0.04 + breath * 0.022, vwave_r * 0.04, 0.0)
+			shld_r_e = Vector3(0.0, 0.0, 0.16)
+			shld_l_e = Vector3(0.0, 0.0, -0.16)
+			arm_r_e = Vector3(2.54 + vwave_r * 0.14, 0.0, -0.44 + vwave_r * 0.24)
+			fore_r_e = Vector3(0.32 - vwave_r * 0.10, 0.0, 0.22 + vwave_r * 0.28)
+			hand_r_e = Vector3(-0.08, 0.0, vwave_r * 0.32)
+			finger_r_e = Vector3(0.02, 0.0, 0.08)
+			arm_l_e = Vector3(2.48 + vwave_l * 0.14, 0.0, 0.44 - vwave_l * 0.24)
+			fore_l_e = Vector3(0.34 - vwave_l * 0.10, 0.0, -0.22 - vwave_l * 0.28)
+			hand_l_e = Vector3(-0.08, 0.0, -vwave_l * 0.32)
+			finger_l_e = Vector3(0.02, 0.0, -0.08)
+			thigh_l_e = Vector3(0.42 + vkick * 0.38, 0.0, 0.10)
+			shin_l_e = Vector3(-0.68 - maxf(0.0, vkick) * 0.42, 0.0, 0.0)
+			foot_l_e = Vector3(-0.46, 0.0, 0.0)
+			thigh_r_e = Vector3(0.42 - vkick * 0.38, 0.0, -0.10)
+			shin_r_e = Vector3(-0.68 - maxf(0.0, -vkick) * 0.42, 0.0, 0.0)
+			foot_r_e = Vector3(-0.46, 0.0, 0.0)
+			neck_e = Vector3(0.10, sin(t * 1.1) * 0.08, 0.0)
+			head_e = Vector3(0.18 + breath * 0.015, sin(t * 1.1) * 0.14, vbob * 0.04)
+
 		_:
 			# Guard Stand / Alive 5-Variant Idle + V10 Rich Micro-Idle (breathing, weight shift, hair tuck / cap adjust)!
 			if active_prop_name == "rifle":
@@ -6779,7 +7084,7 @@ static func apply_pose(
 			finger_r_e = Vector3(0.12, 0.0, 0.48)
 		else:
 			finger_r_e = Vector3(0.22, 0.0, 0.84)
-	if activity == "steer_wheel":
+	if activity == "steer_wheel" or activity == "sit_pilot_stick":
 		finger_l_e = Vector3(0.22, 0.0, -0.86)
 		finger_r_e = Vector3(0.22, 0.0, 0.86)
 	else:
@@ -6872,6 +7177,7 @@ static func apply_pose(
 			and activity != "shoulder_pat_buddy"
 			and activity != "barista"
 			and activity != "sing"
+			and activity != "sar_hoist_rappel"
 			and not is_bar_exercise
 			and not is_swimming_act
 		)

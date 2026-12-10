@@ -28,6 +28,34 @@ const TAIL_ROTOR_HUB_POS := Vector3(-0.34, 3.60, 9.15)
 const FUSELAGE_HALF_WIDTH: float = 1.18
 const TOTAL_LENGTH: float = 16.70
 
+# V14.0.0 Dynamic 25-bone crew mount slots (applies to EC-225, VN-8618 & CSB SAR-01; faces -Z nose)
+const COCKPIT_SEAT_SLOTS: Array[Dictionary] = [
+	{
+		"slot_id": "pilot_left",
+		"npc_id": "",
+		"pos": Vector3(-0.48, 1.24, -3.30),
+		"rot_y": 0.0,
+		"pose": "sit_pilot_stick",
+		"scale": 0.90,
+		"seat_height": 0.34,
+		"helmet": "heli_helmet",
+		"prop": "none",
+		"force_visible": false,
+	},
+	{
+		"slot_id": "copilot_right",
+		"npc_id": "",
+		"pos": Vector3(0.48, 1.24, -3.30),
+		"rot_y": 0.0,
+		"pose": "sit_pilot_stick",
+		"scale": 0.90,
+		"seat_height": 0.34,
+		"helmet": "heli_helmet",
+		"prop": "none",
+		"force_visible": false,
+	},
+]
+
 const RING_SEGS: int = 20
 
 static var _livery_mesh_cache: Dictionary = {}  # livery_id -> {"airframe": ArrayMesh, "glass": ArrayMesh, "avionics": ArrayMesh}
@@ -573,8 +601,6 @@ static func _build_cockpit_interior(st_body: SurfaceTool, st_av: SurfaceTool, pa
 		_st_cyl(st_body, Vector3(px, 1.38, -3.92), 0.020, 0.018, 0.54, c_metal, 6, Vector3(-0.22, 0.0, 0.0))
 		_st_cyl(st_body, Vector3(px, 1.66, -3.85), 0.028, 0.024, 0.14, c_dark, 6, Vector3(0.18, 0.0, 0.0))
 		_st_box(st_body, Vector3(px, 1.72, -3.86), Vector3(0.05, 0.04, 0.06), c_trim)
-		# Seated Pilot merged directly into AirframeMesh (+0 DC, clear of _cabin_pivot (0.0, 2.22, -3.55)!)
-		_st_add_seated_pilot(st_body, Vector3(px, 1.40, -3.30), sx, pal)
 
 	# Overhead cockpit switch panel (at y = 2.66, z = -3.72 -> well ABOVE camera y = 2.22!)
 	_st_box(st_body, Vector3(0.0, 2.68, -3.62), Vector3(0.46, 0.08, 0.64), c_dark, Vector3(0.12, 0.0, 0.0))
@@ -594,59 +620,6 @@ static func _build_cockpit_interior(st_body: SurfaceTool, st_av: SurfaceTool, pa
 	# Center FMS keypad glow & annunciator strip
 	_st_box(st_av, Vector3(0.0, 1.52, -3.96), Vector3(0.20, 0.018, 0.26), c_mfd_green)
 	_st_box(st_av, Vector3(0.0, 1.67, -4.23), Vector3(0.28, 0.04, 0.015), c_mfd_amber)
-
-
-## Minimalist procedural seated pilot (22 vertex-colored boxes, +0 DC merged into AirframeMesh).
-## Seat anchor: seat_pos = ( +-0.48, 1.40, -3.30 ). Helmet front Z = -3.44 sits strictly behind
-## _cabin_pivot (0.0, 2.22, -3.55) and laterally offset |x| >= 0.37m -> zero camera obstruction.
-static func _st_add_seated_pilot(st: SurfaceTool, seat_pos: Vector3, side_sign: float, pal: Dictionary) -> void:
-	var c_suit: Color = pal["pilot_suit"]
-	var c_vest: Color = pal["pilot_vest"]
-	var c_board: Color = pal["pilot_board"]
-	var c_gold: Color = pal["pilot_gold"]
-	var c_helm: Color = pal["pilot_helmet"]
-	var c_visor: Color = pal["pilot_visor"]
-	var c_dark: Color = pal["dark"]
-
-	var px := seat_pos.x
-	var sy := seat_pos.y
-	var sz := seat_pos.z
-
-	# 1. Pelvis / seated hips + thighs + lower legs with boots (7 boxes)
-	_st_box(st, Vector3(px, sy + 0.10, sz - 0.04), Vector3(0.34, 0.13, 0.28), c_suit)
-	for lx: float in [-0.10, 0.10]:
-		_st_box(st, Vector3(px + lx, sy + 0.11, sz - 0.24), Vector3(0.125, 0.12, 0.34), c_suit)
-		_st_box(st, Vector3(px + lx, sy - 0.08, sz - 0.43), Vector3(0.105, 0.28, 0.11), c_suit, Vector3(0.24, 0.0, 0.0))
-		_st_box(st, Vector3(px + lx, sy - 0.23, sz - 0.49), Vector3(0.105, 0.08, 0.16), c_dark)
-
-	# 2. Reclined flight-suit torso, harness straps, shoulder boards & gold rank stripes (7 boxes)
-	_st_box(st, Vector3(px, sy + 0.34, sz + 0.01), Vector3(0.34, 0.41, 0.20), c_suit, Vector3(-0.12, 0.0, 0.0))
-	for sx_h: float in [-0.10, 0.10]:
-		_st_box(st, Vector3(px + sx_h, sy + 0.36, sz - 0.09), Vector3(0.055, 0.34, 0.028), c_vest, Vector3(-0.12, 0.0, 0.0))
-	for sx_s: float in [-0.125, 0.125]:
-		_st_box(st, Vector3(px + sx_s, sy + 0.545, sz + 0.03), Vector3(0.105, 0.024, 0.055), c_board, Vector3(-0.10, 0.0, 0.0))
-		_st_box(st, Vector3(px + sx_s, sy + 0.560, sz + 0.03), Vector3(0.082, 0.012, 0.022), c_gold, Vector3(-0.10, 0.0, 0.0))
-
-	# 3. Arms reaching forward to cyclic stick & collective lever + flight gloves (6 boxes)
-	var out_sh := Vector3(px + side_sign * 0.18, sy + 0.47, sz)
-	var out_el := Vector3(px + side_sign * 0.20, sy + 0.28, sz - 0.25)
-	var out_hd := Vector3(px + side_sign * 0.02, sy + 0.31, sz - 0.53)
-	_st_beam(st, out_sh, out_el, 0.088, 0.088, c_suit)
-	_st_beam(st, out_el, out_hd, 0.074, 0.074, c_suit)
-	_st_box(st, out_hd, Vector3(0.068, 0.064, 0.084), c_dark)
-
-	var in_sh := Vector3(px - side_sign * 0.18, sy + 0.47, sz)
-	var in_el := Vector3(px - side_sign * 0.20, sy + 0.26, sz - 0.22)
-	var in_hd := Vector3(side_sign * 0.23, sy + 0.20, sz - 0.46)
-	_st_beam(st, in_sh, in_el, 0.088, 0.088, c_suit)
-	_st_beam(st, in_el, in_hd, 0.074, 0.074, c_suit)
-	_st_box(st, in_hd, Vector3(0.068, 0.064, 0.084), c_dark)
-
-	# 4. Crisp white aviation helmet, crown dome, dark smoked visor & mic boom guard (4 boxes -> 24 total)
-	_st_box(st, Vector3(px, sy + 0.70, sz - 0.01), Vector3(0.21, 0.20, 0.22), c_helm)
-	_st_box(st, Vector3(px, sy + 0.81, sz - 0.01), Vector3(0.16, 0.045, 0.17), c_helm)
-	_st_box(st, Vector3(px, sy + 0.71, sz - 0.105), Vector3(0.185, 0.095, 0.065), c_visor)
-	_st_box(st, Vector3(px, sy + 0.62, sz - 0.105), Vector3(0.075, 0.055, 0.065), c_dark)
 
 
 # ==============================================================================
