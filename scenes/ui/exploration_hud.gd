@@ -37,6 +37,46 @@ signal pet_dog_action_requested(dog: Node, action_id: String)
 signal sleep_scene_requested(wake_hour: float, wake_msg: String)
 signal meeting_debate_focus_changed(speaker_npc_id: String, cam_mode: String, state: Dictionary)
 signal quick_convene_meeting_requested(meeting_type: String)
+signal field_camera_requested()
+signal week_skip_requested()
+signal family_outing_toggled(active: bool)
+signal open_tablet_tab_requested(tab_idx: int, sub_mode: String)
+
+const QUIET_TOAST_PRIORITY_SOURCES: PackedStringArray = [
+	"urgent_alert",
+	"player",
+	"operation",
+	"daily_life",
+	"family",
+	"story",
+]
+
+const QUIET_TOAST_PRIORITY_PREFIXES: PackedStringArray = [
+	"[ĐÃ LƯU]",
+	"[LƯU GAME]",
+	"[TẢI GAME]",
+	"[CHỤP ẢNH]",
+	"[MÁY ẢNH]",
+	"[CAMERA",
+	"[KỲ QUAN]",
+	"[GPS]",
+	"[GIA ĐÌNH]",
+	"[BỮA CƠM",
+	"[CHÓ PHÚ QUỐC]",
+	"[CHIẾN DỊCH",
+	"[HÒM THƯ]",
+	"[TRUYỆN",
+	"[HỌP",
+	"[KÝ DUYỆT]",
+	"[THĂNG HÀM]",
+	"[KHẨN CẤP",
+	"[CẢNH BÁO",
+	"[SAR]",
+	"[SOS CỨU HỘ",
+	"[CỨU HỘ SAR]",
+	"[BÃO]",
+	"[ĐẠI HÙNG",
+]
 
 const SLEEP_CHOICES: Array[Dictionary] = [
 	{"label": "05:30 · Chào cờ sáng", "hour": 5.5, "toast": "Thức dậy lúc 05:30 đón bình minh & nghi lễ Chào cờ sáng Trường Sa! (Thể lực 100%)"},
@@ -653,6 +693,7 @@ var _subtitle_enter_t: float = 1.0
 var _subtitle_font_sz: int = 13
 var _subtitle_is_urgent: bool = false
 var _subtitle_anchor_bottom: bool = false
+var _subtitle_clearing_bulletin: bool = false
 var _suppress_toast_frame: int = -1
 var _active_modal_id: String = ""
 
@@ -678,8 +719,17 @@ var _last_pill_gps_id: String = ""
 var _btn_tablet: Button = null
 var _tablet_badge_panel: PanelContainer = null
 var _lbl_tablet_badge: Label = null
+var _tablet_unread_dot: PanelContainer = null
 var _badge_last_pending: int = -1
 var _badge_last_urgent: int = -1
+var _daily_life_ref: Node = null
+
+# V15.0.0 Morning Bulletin Card (non-blocking top-center/right, auto-fades after 8.0s)
+var _morning_bulletin_panel: PanelContainer = null
+var _morning_bulletin_vbox: VBoxContainer = null
+var _morning_bulletin_timer: float = 0.0
+var _desk_week_confirm_visible: bool = false
+var _desk_feedback_text: String = ""
 var _btn_flycam: Button = null
 var _btn_photo: Button = null
 var _btn_view: Button = null
@@ -715,6 +765,7 @@ var _bunk_sleep_phase: int = 0
 var _bunk_sleep_timer: float = 0.0
 var _bunk_sleep_target_hr: float = 6.0
 var _bunk_sleep_toast: String = ""
+var _pending_bunk_sleep_journal: Dictionary = {}
 var _minigame_hidden: bool = false
 
 # V3.0 Wave 2 — Minimalist Sit & Chill Bar + Chauffeur Mode HUD (Safe-Area & Zero Overlap!)
@@ -847,6 +898,9 @@ var _style_dlg_news_hi: StyleBoxFlat = null
 var _style_family_btn: StyleBoxFlat = null
 var _style_wardrobe_chip: StyleBoxFlat = null
 var _style_wardrobe_chip_active: StyleBoxFlat = null
+var _style_tablet_unread_dot_log: StyleBoxFlat = null
+var _style_tablet_unread_dot_inbox: StyleBoxFlat = null
+var _style_morning_bulletin: StyleBoxFlat = null
 
 
 func _ready() -> void:
@@ -872,6 +926,7 @@ func _ready() -> void:
 			IslandLifeEvents.connect("medevac_stage_changed", _on_medevac_stage_changed)
 		elif IslandLifeEvents.has_signal("medevac_state_changed") and not IslandLifeEvents.is_connected("medevac_state_changed", _on_medevac_stage_changed):
 			IslandLifeEvents.connect("medevac_state_changed", _on_medevac_stage_changed)
+	_bind_daily_life_director_signals()
 	call_deferred("_bind_meeting_manager_if_ready")
 	_apply_safe_area()
 	_is_inside_interior = InteriorManager.is_inside_interior if InteriorManager != null else false
@@ -881,6 +936,7 @@ func _ready() -> void:
 	_update_joystick_visibility()
 	_refresh_pill_text()
 	_sync_tablet_approval_badge()
+	_update_tablet_badge_dot()
 
 
 func _exit_tree() -> void:
@@ -915,6 +971,7 @@ func _exit_tree() -> void:
 	_family_director_ref = null
 	_pending_handshake_toast = ""
 	_meeting_conclude_res.clear()
+	_disconnect_daily_life_director_signals()
 	if IslandCommandManager != null and IslandCommandManager.has_signal("approvals_changed") and IslandCommandManager.is_connected("approvals_changed", _on_approvals_changed):
 		IslandCommandManager.disconnect("approvals_changed", _on_approvals_changed)
 	if IslandLifeEvents != null:
@@ -955,8 +1012,18 @@ func _exit_tree() -> void:
 	_bunk_sleep_phase = 0
 	_bunk_sleep_timer = 0.0
 	_bunk_sleep_fade_rect = null
+	_pending_bunk_sleep_journal.clear()
 	_tablet_badge_panel = null
 	_lbl_tablet_badge = null
+	_tablet_unread_dot = null
+	_morning_bulletin_panel = null
+	_morning_bulletin_vbox = null
+	_morning_bulletin_timer = 0.0
+	_desk_week_confirm_visible = false
+	_desk_feedback_text = ""
+	_style_tablet_unread_dot_log = null
+	_style_tablet_unread_dot_inbox = null
+	_style_morning_bulletin = null
 	_tr_vbox = null
 	_map_align_row = null
 	_interact_row = null
@@ -1092,7 +1159,7 @@ func _on_family_director_scene_finished(scene_kind: String) -> void:
 	if scene_kind == "handshake" and not _pending_handshake_toast.is_empty():
 		var msg: String = _pending_handshake_toast
 		_pending_handshake_toast = ""
-		show_toast(msg, 3.8, "heart")
+		show_toast(msg, 3.8, "heart", "family")
 	elif scene_kind == "handshake":
 		_pending_handshake_toast = ""
 
@@ -1152,6 +1219,28 @@ func _init_styles() -> void:
 	_style_pill.content_margin_top = 8.0
 	_style_pill.content_margin_right = 16.0
 	_style_pill.content_margin_bottom = 8.0
+
+	_style_tablet_unread_dot_log = StyleBoxFlat.new()
+	_style_tablet_unread_dot_log.bg_color = Color(0.24, 0.88, 1.0, 0.96)
+	_style_tablet_unread_dot_log.set_border_width_all(1)
+	_style_tablet_unread_dot_log.border_color = Color(0.92, 0.99, 1.0, 0.92)
+	_style_tablet_unread_dot_log.set_corner_radius_all(6)
+
+	_style_tablet_unread_dot_inbox = StyleBoxFlat.new()
+	_style_tablet_unread_dot_inbox.bg_color = Color(1.0, 0.76, 0.22, 0.98)
+	_style_tablet_unread_dot_inbox.set_border_width_all(1)
+	_style_tablet_unread_dot_inbox.border_color = Color(1.0, 0.96, 0.78, 0.95)
+	_style_tablet_unread_dot_inbox.set_corner_radius_all(6)
+
+	_style_morning_bulletin = StyleBoxFlat.new()
+	_style_morning_bulletin.bg_color = Color(0.03, 0.09, 0.18, 0.92)
+	_style_morning_bulletin.set_border_width_all(2)
+	_style_morning_bulletin.border_color = Color(0.95, 0.78, 0.30, 0.88)
+	_style_morning_bulletin.set_corner_radius_all(14)
+	_style_morning_bulletin.content_margin_left = 12.0
+	_style_morning_bulletin.content_margin_right = 12.0
+	_style_morning_bulletin.content_margin_top = 10.0
+	_style_morning_bulletin.content_margin_bottom = 10.0
 
 	_style_toast = StyleBoxFlat.new()
 	_style_toast.bg_color = Color(0.03, 0.10, 0.19, 0.88)
@@ -1542,6 +1631,22 @@ func _build_ui_tree() -> void:
 	_lbl_tablet_badge.text = "0"
 	_tablet_badge_panel.add_child(_lbl_tablet_badge)
 
+	# Subtle unread quiet-log / inbox dot on top-left corner of Tablet button (0 click interference!)
+	_tablet_unread_dot = PanelContainer.new()
+	_tablet_unread_dot.name = "TabletQuietUnreadDot"
+	_tablet_unread_dot.visible = false
+	_tablet_unread_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tablet_unread_dot.anchor_left = 0.0
+	_tablet_unread_dot.anchor_right = 0.0
+	_tablet_unread_dot.anchor_top = 0.0
+	_tablet_unread_dot.anchor_bottom = 0.0
+	_tablet_unread_dot.offset_left = -3.0
+	_tablet_unread_dot.offset_top = -3.0
+	_tablet_unread_dot.offset_right = 9.0
+	_tablet_unread_dot.offset_bottom = 9.0
+	_tablet_unread_dot.add_theme_stylebox_override("panel", _style_tablet_unread_dot_log)
+	_btn_tablet.add_child(_tablet_unread_dot)
+
 	_btn_flycam = _make_btn("", Vector2(54, 50), _style_btn, Color(0.94, 0.98, 1.0), "drone", Color(0.46, 0.98, 0.88))
 	_btn_flycam.name = "BtnFlycam"
 	_btn_flycam.tooltip_text = "Triển khai Flycam Cá Nhân"
@@ -1723,6 +1828,7 @@ func _build_ui_tree() -> void:
 	_build_npc_dialogue_panel()
 	_build_pet_dog_panel()
 	_build_hq_debate_bar()
+	_build_morning_bulletin_card()
 
 
 func _build_sit_chill_overlay() -> void:
@@ -3552,8 +3658,11 @@ func set_tablet_open(is_open: bool) -> void:
 	if is_open:
 		_cancel_active_touches()
 		GameState.release_mouse_capture()
+		_hide_morning_bulletin(false)
 		if _subtitle_time_left > 0.0 and not _subtitle_is_urgent:
 			_hide_toast_immediately()
+	else:
+		_update_tablet_badge_dot()
 	_sync_layer_visibility()
 	_sync_subtitle_bar_layout()
 	_update_joystick_visibility()
@@ -3890,6 +3999,7 @@ func trigger_photo_flash() -> void:
 
 
 func _start_bunk_sleep_transition(hr: float, tmsg: String) -> void:
+	_pending_bunk_sleep_journal.clear()
 	if _bunk_sleep_fade_rect == null or _bunk_sleep_phase != 0:
 		_commit_bunk_sleep(hr, tmsg)
 		return
@@ -3906,15 +4016,42 @@ func _start_bunk_sleep_transition(hr: float, tmsg: String) -> void:
 
 
 func _commit_bunk_sleep(hr: float, tmsg: String) -> void:
+	var will_be_new_day: bool = false
+	if GameState != null:
+		will_be_new_day = (fposmod(hr, 24.0) <= GameState.time_of_day)
+
+	var journal_entry: Dictionary = {}
+	var dl: Node = get_node_or_null("/root/DailyLifeDirector")
+	if will_be_new_day and dl != null and is_instance_valid(dl) and dl.has_method("build_and_store_end_of_day_journal"):
+		var jv: Variant = dl.call("build_and_store_end_of_day_journal")
+		if jv is Dictionary and not (jv as Dictionary).is_empty():
+			journal_entry = (jv as Dictionary).duplicate(true)
+
+	var advanced_new_day: bool = will_be_new_day
 	if GameState != null and GameState.has_method("advance_time_with_sleep"):
-		GameState.call("advance_time_with_sleep", hr)
+		advanced_new_day = bool(GameState.call("advance_time_with_sleep", hr))
 	elif GameState != null:
 		GameState.set_time_hours(hr)
 	if GameState != null:
 		GameState.set_stamina(100.0)
+
+	if (will_be_new_day or advanced_new_day) and journal_entry.is_empty():
+		if dl == null or not is_instance_valid(dl):
+			dl = get_node_or_null("/root/DailyLifeDirector")
+		if dl != null and is_instance_valid(dl) and dl.has_method("build_and_store_end_of_day_journal"):
+			var jv2: Variant = dl.call("build_and_store_end_of_day_journal")
+			if jv2 is Dictionary and not (jv2 as Dictionary).is_empty():
+				journal_entry = (jv2 as Dictionary).duplicate(true)
+
 	if SaveManager != null:
 		SaveManager.auto_save("sleep")
-	show_toast(tmsg + " (Đã tự động lưu!)", 4.4, "save")
+	show_toast(tmsg + " (Đã tự động lưu!)", 4.4, "save", "player")
+
+	if not journal_entry.is_empty():
+		if _bunk_sleep_phase > 0:
+			_pending_bunk_sleep_journal = journal_entry
+		else:
+			call_deferred("show_end_of_day_journal", journal_entry)
 
 
 func _hide_toast_immediately() -> void:
@@ -3955,13 +4092,16 @@ func _sync_subtitle_bar_layout() -> void:
 	var want_w := minf(540.0, safe_w * 0.62)
 
 	var bottom_panel_active := is_npc_dialogue_open() or is_pet_dog_menu_open() or is_hq_debate_bar_open()
-	var bottom_overlay_active := (not bottom_panel_active) and (_tablet_open or (GameState != null and (GameState.tablet_open or GameState.modal_open)))
+	var bottom_overlay_active := (not bottom_panel_active) and (_tablet_open or is_modal_open() or (GameState != null and (GameState.tablet_open or GameState.modal_open)))
 	var has_gps_pill := (GameState != null and GameState.gps_active)
+	var clearing_bulletin := false
 	if bottom_overlay_active:
-		# Anchors Toast cleanly at the bottom-center whenever Tablet or any Modal (SCADA/CCTV/CIC/Defense) is open!
-		# On ECDIS Tab 0 when the bottom AIS Action Card is visible, lift the toast cleanly above the card.
+		# Anchors urgent Toast cleanly clear of Modal/Tablet bottom border (and above ECDIS AIS card on Tab 0)
 		anchor_bottom = true
-		target_top = -10.0
+		target_top = -18.0
+		if _modal_panel != null and _modal_panel.visible:
+			var modal_bot_gap := (safe_h * 0.5) - _modal_panel.offset_bottom
+			target_top = -10.0 if modal_bot_gap >= 46.0 else -22.0
 		var tab_node: Node = get_parent().get_node_or_null("CommanderTablet") if get_parent() != null else null
 		if tab_node != null and (tab_node is CanvasLayer) and (tab_node as CanvasLayer).visible and int(tab_node.get("_active_tab")) == 0:
 			var card_ctrl := tab_node.get("_map_action_card") as Control
@@ -4068,12 +4208,24 @@ func _sync_subtitle_bar_layout() -> void:
 		free_r = safe_w - right_reserve
 		want_w = minf(540.0, maxf(180.0, safe_w * 0.56))
 
+	if not anchor_bottom and _explore_layer != null and _explore_layer.visible and _morning_bulletin_panel != null and is_instance_valid(_morning_bulletin_panel) and _morning_bulletin_panel.visible:
+		var mb_max_h: float = maxf(120.0, minf(240.0, safe_h - 140.0))
+		var mb_h: float = maxf(_morning_bulletin_panel.size.y, _morning_bulletin_panel.get_combined_minimum_size().y)
+		if mb_h < 1.0:
+			mb_h = minf(185.0, mb_max_h)
+		else:
+			mb_h = minf(mb_h, mb_max_h)
+		var mb_bot_y: float = _morning_bulletin_panel.offset_top + mb_h
+		target_top = maxf(target_top, minf(mb_bot_y + 8.0, maxf(54.0, safe_h - 86.0)))
+		clearing_bulletin = true
+
 	var avail_w := maxf(160.0, free_r - free_l)
 	var toast_w := minf(want_w, avail_w)
 	var ideal_l := (safe_w - toast_w) * 0.5
 	var final_l := clampf(ideal_l, free_l, maxf(free_l, free_r - toast_w))
 
 	_subtitle_anchor_bottom = anchor_bottom
+	_subtitle_clearing_bulletin = clearing_bulletin
 	_subtitle_target_top = target_top
 	_subtitle_panel.anchor_left = 0.0
 	_subtitle_panel.anchor_right = 0.0
@@ -4098,13 +4250,53 @@ func _sync_subtitle_bar_layout() -> void:
 			_lbl_subtitle.add_theme_font_size_override("font_size", want_fs)
 
 
+func _should_display_toast_banner(msg: String, source: String) -> bool:
+	var src: String = source.strip_edges().to_lower()
+	if QUIET_TOAST_PRIORITY_SOURCES.has(src):
+		return true
+	if src == "ambient":
+		return false
+	var clean_msg: String = msg.strip_edges()
+	for pref: String in QUIET_TOAST_PRIORITY_PREFIXES:
+		if clean_msg.begins_with(pref):
+			return true
+	return false
+
+
 func show_toast(msg: String, duration: float = 3.2, icon_id: String = "", source: String = "system") -> void:
-	if _minigame_hidden or _defense_console_open or (GameState != null and GameState.cinematic_playing) or _subtitle_panel == null or _lbl_subtitle == null or msg.is_empty():
+	if msg.is_empty():
+		return
+	if not _should_display_toast_banner(msg, source):
+		var dld := _get_daily_life_director()
+		if dld != null and dld.has_method("add_command_log"):
+			dld.call("add_command_log", "system", msg, true)
+		_update_tablet_badge_dot()
+		return
+	if _minigame_hidden or _defense_console_open or (GameState != null and GameState.cinematic_playing) or _subtitle_panel == null or _lbl_subtitle == null:
 		return
 	var is_urgent := (source == "urgent_alert")
 	if GameState != null and GameState.title_screen_open and not is_urgent:
 		return
 	if _suppress_toast_frame == Engine.get_process_frames() and not is_urgent:
+		return
+	var modal_or_tablet_open: bool = is_modal_open() or _tablet_open or (GameState != null and (GameState.tablet_open or GameState.modal_open))
+	if modal_or_tablet_open and not is_urgent:
+		var dld_q := _get_daily_life_director()
+		if dld_q != null and dld_q.has_method("add_command_log"):
+			var log_cat: String = source.strip_edges().to_lower()
+			if log_cat.is_empty():
+				log_cat = "system"
+			dld_q.call("add_command_log", log_cat, msg, false)
+		_update_tablet_badge_dot()
+		return
+	if not is_urgent and _explore_layer != null and _explore_layer.visible and _morning_bulletin_panel != null and is_instance_valid(_morning_bulletin_panel) and _morning_bulletin_panel.visible and _last_safe_h < 340.0:
+		var dld_b := _get_daily_life_director()
+		if dld_b != null and dld_b.has_method("add_command_log"):
+			var log_cat_b: String = source.strip_edges().to_lower()
+			if log_cat_b.is_empty():
+				log_cat_b = "system"
+			dld_b.call("add_command_log", log_cat_b, msg, false)
+		_update_tablet_badge_dot()
 		return
 	if is_npc_dialogue_open():
 		if not is_urgent:
@@ -4211,8 +4403,8 @@ func _update_modal_panel_bounds() -> void:
 		return
 	var safe_w: float = maxf(320.0, _last_safe_w)
 	var safe_h: float = maxf(240.0, _last_safe_h)
-	var want_hw: float = 340.0 if _active_modal_id == "hq_meeting_console" else 290.0
-	var want_hh: float = 265.0 if _active_modal_id == "hq_meeting_console" else 210.0
+	var want_hw: float = 340.0 if _active_modal_id == "hq_meeting_console" else (332.0 if (_active_modal_id == "desk_inbox_overlay" or _active_modal_id == "end_of_day_journal" or _active_modal_id.begins_with("family_interactive_")) else 290.0)
+	var want_hh: float = 265.0 if _active_modal_id == "hq_meeting_console" else (246.0 if (_active_modal_id == "desk_inbox_overlay" or _active_modal_id == "end_of_day_journal" or _active_modal_id.begins_with("family_interactive_")) else 210.0)
 	var pad_x: float = 16.0 if safe_w < 720.0 else 24.0
 	var pad_y: float = 14.0 if safe_h < 420.0 else 24.0
 	var modal_hw: float = minf(want_hw, (safe_w - pad_x) * 0.5)
@@ -4389,7 +4581,7 @@ func _render_hq_meeting_console() -> void:
 				else:
 					var t_s: String = str(sres.get("toast", ""))
 					if not t_s.is_empty():
-						show_toast(t_s, 4.2, "warning")
+						show_toast(t_s, 4.2, "warning", "player")
 					_render_hq_meeting_console()
 			)
 			_modal_body_vbox.add_child(b_sum)
@@ -4665,7 +4857,7 @@ func _render_hq_meeting_console() -> void:
 			else:
 				var ctoast: String = str(cres.get("toast", ""))
 				if not ctoast.is_empty():
-					show_toast(ctoast, 4.2, "warning")
+					show_toast(ctoast, 4.2, "warning", "player")
 				_meeting_step = 1
 				_render_hq_meeting_console()
 		)
@@ -4762,6 +4954,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 		return
 	if _modal_panel == null or _modal_body_vbox == null or modal_id.is_empty():
 		return
+	_hide_morning_bulletin(false)
 	_cancel_active_touches()
 	for c in _modal_body_vbox.get_children():
 		_modal_body_vbox.remove_child(c)
@@ -4803,7 +4996,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				b.pressed.connect(func() -> void:
 					var nm := GameState.set_outfit(idx)
 					close_modal()
-					show_toast("Đã thay trang phục: %s!" % nm, 4.0, "wardrobe")
+					show_toast("Đã thay trang phục: %s!" % nm, 4.0, "wardrobe", "player")
 				)
 				_modal_body_vbox.add_child(b)
 		"trophy_diary":
@@ -4894,7 +5087,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 					var t_s := str((r_v as Dictionary).get("toast", "")) if r_v is Dictionary else ""
 					if t_s.is_empty():
 						t_s = "[RADAR ĐẢO] Quét Radar Tầm Xa 360° (3.1km · 45s): Đã cập nhật toàn bộ mục tiêu C4ISR!"
-					show_toast(t_s, 4.6, "radar")
+					show_toast(t_s, 4.6, "radar", "player")
 				else:
 					commander_order_pressed.emit("cmd_radar_scan")
 			)
@@ -5006,7 +5199,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 				if net != null:
 					var res := net.verify_civil_track_atc("")
 					if not bool(res.get("ok", false)):
-						show_toast(str(res.get("toast", "")), 4.6, "radar")
+						show_toast(str(res.get("toast", "")), 4.6, "radar", "player")
 					_refresh_hq_c4isr_modal()
 			)
 			_modal_body_vbox.add_child(_hq_c4_btn_civil)
@@ -5033,7 +5226,7 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 						var new_tid := str(dr.get("track_id", ""))
 						net.push_intel_packet_to_hq(new_tid, false)
 					else:
-						show_toast(str(dr.get("toast", "")), 4.8, "warning")
+						show_toast(str(dr.get("toast", "")), 4.8, "warning", "player")
 					_refresh_hq_c4isr_modal()
 			)
 			_modal_body_vbox.add_child(btn_drill)
@@ -5063,6 +5256,8 @@ func open_modal(modal_id: String, context: Dictionary = {}) -> void:
 		TouchScrollGuard.refresh_children(_modal_scroll)
 	_modal_dimmer.visible = true
 	_modal_panel.visible = true
+	if _subtitle_time_left > 0.0 and not _subtitle_is_urgent:
+		_hide_toast_immediately()
 	if GameState != null:
 		GameState.push_modal("exploration_modal")
 	_sync_subtitle_bar_layout()
@@ -5113,6 +5308,10 @@ func _process(delta: float) -> void:
 				_bunk_sleep_timer = 0.0
 				_bunk_sleep_fade_rect.visible = false
 				_update_joystick_visibility()
+				if not _pending_bunk_sleep_journal.is_empty():
+					var pending_entry: Dictionary = _pending_bunk_sleep_journal.duplicate(true)
+					_pending_bunk_sleep_journal.clear()
+					call_deferred("show_end_of_day_journal", pending_entry)
 
 	if _minimap != null and explore_active:
 		_minimap.pulse_t += delta
@@ -5153,25 +5352,44 @@ func _process(delta: float) -> void:
 			_toast_layer.visible = want_toast_layer
 
 	if _subtitle_time_left > 0.0:
-		var want_bottom_toast := _tablet_open or (GameState != null and (GameState.tablet_open or GameState.modal_open))
-		if want_bottom_toast != _subtitle_anchor_bottom or want_bottom_toast:
+		var modal_or_tab := _tablet_open or is_modal_open() or (GameState != null and (GameState.tablet_open or GameState.modal_open))
+		if modal_or_tab and not _subtitle_is_urgent:
+			_hide_toast_immediately()
+		else:
+			var want_bottom_toast := modal_or_tab and not (is_npc_dialogue_open() or is_pet_dog_menu_open() or is_hq_debate_bar_open())
+			var bulletin_vis := (_explore_layer != null and _explore_layer.visible and _morning_bulletin_panel != null and is_instance_valid(_morning_bulletin_panel) and _morning_bulletin_panel.visible)
+			if want_bottom_toast != _subtitle_anchor_bottom or want_bottom_toast or bulletin_vis != _subtitle_clearing_bulletin:
+				_sync_subtitle_bar_layout()
+			if _subtitle_enter_t < 1.0:
+				_subtitle_enter_t = minf(1.0, _subtitle_enter_t + delta / TOAST_ENTER_DUR)
+				var inv_t := 1.0 - _subtitle_enter_t
+				var ease_out := 1.0 - inv_t * inv_t * inv_t
+				var cur_y := (_subtitle_target_top + TOAST_SLIDE_PX * (1.0 - ease_out)) if _subtitle_anchor_bottom else (_subtitle_target_top - TOAST_SLIDE_PX * (1.0 - ease_out))
+				_subtitle_panel.offset_top = cur_y
+				_subtitle_panel.offset_bottom = cur_y
+				_subtitle_panel.modulate.a = ease_out
+			_subtitle_time_left = maxf(0.0, _subtitle_time_left - delta)
+			if _subtitle_time_left <= 0.0:
+				_subtitle_is_urgent = false
+				_subtitle_panel.visible = false
+				_subtitle_panel.modulate.a = 1.0
+			elif _subtitle_time_left < 0.6:
+				var fade_a := clampf(_subtitle_time_left / 0.6, 0.0, 1.0)
+				_subtitle_panel.modulate.a = minf(_subtitle_panel.modulate.a, fade_a) if _subtitle_enter_t < 1.0 else fade_a
+
+	if _morning_bulletin_panel != null and _morning_bulletin_panel.visible:
+		if title_or_cine or _tablet_open or is_modal_open() or _minigame_hidden or _defense_console_open:
+			_morning_bulletin_panel.visible = false
+			_morning_bulletin_timer = 0.0
 			_sync_subtitle_bar_layout()
-		if _subtitle_enter_t < 1.0:
-			_subtitle_enter_t = minf(1.0, _subtitle_enter_t + delta / TOAST_ENTER_DUR)
-			var inv_t := 1.0 - _subtitle_enter_t
-			var ease_out := 1.0 - inv_t * inv_t * inv_t
-			var cur_y := (_subtitle_target_top + TOAST_SLIDE_PX * (1.0 - ease_out)) if _subtitle_anchor_bottom else (_subtitle_target_top - TOAST_SLIDE_PX * (1.0 - ease_out))
-			_subtitle_panel.offset_top = cur_y
-			_subtitle_panel.offset_bottom = cur_y
-			_subtitle_panel.modulate.a = ease_out
-		_subtitle_time_left = maxf(0.0, _subtitle_time_left - delta)
-		if _subtitle_time_left <= 0.0:
-			_subtitle_is_urgent = false
-			_subtitle_panel.visible = false
-			_subtitle_panel.modulate.a = 1.0
-		elif _subtitle_time_left < 0.6:
-			var fade_a := clampf(_subtitle_time_left / 0.6, 0.0, 1.0)
-			_subtitle_panel.modulate.a = minf(_subtitle_panel.modulate.a, fade_a) if _subtitle_enter_t < 1.0 else fade_a
+		elif _morning_bulletin_timer > 0.0:
+			_morning_bulletin_timer = maxf(0.0, _morning_bulletin_timer - delta)
+			if _morning_bulletin_timer <= 0.0:
+				_morning_bulletin_panel.visible = false
+				_morning_bulletin_panel.modulate.a = 1.0
+				_sync_subtitle_bar_layout()
+			elif _morning_bulletin_timer < 0.8:
+				_morning_bulletin_panel.modulate.a = clampf(_morning_bulletin_timer / 0.8, 0.0, 1.0)
 
 
 func _refresh_atc_modal() -> void:
@@ -5716,6 +5934,7 @@ func _apply_safe_area() -> void:
 		_photo_wonder_pill.offset_left = -wp_w * 0.5
 		_photo_wonder_pill.offset_right = wp_w * 0.5
 	_update_top_pill_width()
+	_layout_morning_bulletin_card()
 	_sync_subtitle_bar_layout()
 	_recalc_joystick_default_center()
 
@@ -5826,6 +6045,8 @@ func _is_point_over_interactive_ui(pos: Vector2) -> bool:
 				return true
 		return false
 	if _explore_layer != null and _explore_layer.visible:
+		if _morning_bulletin_panel != null and _morning_bulletin_panel.visible and _morning_bulletin_panel.get_global_rect().has_point(pos):
+			return true
 		for ctrl in [_pill_gps_box, _btn_tablet, _btn_flycam, _btn_photo, _btn_view, _btn_settings, _btn_binoculars, _minimap, _btn_sub_ext_pilot, _sub_interior_bar, _btn_interact, _btn_chauffeur_board]:
 			if ctrl != null and ctrl.visible and ctrl.get_global_rect().has_point(pos):
 				return true
@@ -6145,3 +6366,935 @@ func _draw_virtual_joystick() -> void:
 		_joystick_overlay.draw_circle(_mouse_look_pos, 22.0, Color(0.28, 0.86, 1.0, 0.14))
 		_joystick_overlay.draw_arc(_mouse_look_pos, 22.0, 0.0, TAU, 28, Color(0.42, 0.92, 1.0, 0.72), 1.8, true)
 		_joystick_overlay.draw_circle(_mouse_look_pos, 5.0, Color(0.92, 0.98, 1.0, 0.82))
+
+
+# ==============================================================================
+# V15.0.0 QUIET BADGE DOT, MORNING BULLETIN, END-OF-DAY JOURNAL,
+# FAMILY INTERACTIVE CARD & QUICK DESK INBOX OVERLAY
+# ==============================================================================
+func _get_daily_life_director() -> Node:
+	if _daily_life_ref != null and is_instance_valid(_daily_life_ref):
+		return _daily_life_ref
+	var n: Node = get_node_or_null("/root/DailyLifeDirector")
+	if n != null and is_instance_valid(n):
+		_daily_life_ref = n
+	return _daily_life_ref
+
+
+func _bind_daily_life_director_signals() -> void:
+	var dld := _get_daily_life_director()
+	if dld == null:
+		return
+	if dld.has_signal("command_log_added") and not dld.is_connected("command_log_added", _on_daily_life_badge_log):
+		dld.connect("command_log_added", _on_daily_life_badge_log)
+	if dld.has_signal("inbox_updated") and not dld.is_connected("inbox_updated", _on_daily_life_badge_inbox):
+		dld.connect("inbox_updated", _on_daily_life_badge_inbox)
+
+
+func _disconnect_daily_life_director_signals() -> void:
+	var dld: Node = _daily_life_ref if (_daily_life_ref != null and is_instance_valid(_daily_life_ref)) else get_node_or_null("/root/DailyLifeDirector")
+	if dld != null and is_instance_valid(dld):
+		if dld.has_signal("command_log_added") and dld.is_connected("command_log_added", _on_daily_life_badge_log):
+			dld.disconnect("command_log_added", _on_daily_life_badge_log)
+		if dld.has_signal("inbox_updated") and dld.is_connected("inbox_updated", _on_daily_life_badge_inbox):
+			dld.disconnect("inbox_updated", _on_daily_life_badge_inbox)
+	_daily_life_ref = null
+
+
+func _on_daily_life_badge_log(_entry: Dictionary) -> void:
+	_update_tablet_badge_dot()
+
+
+func _on_daily_life_badge_inbox() -> void:
+	_update_tablet_badge_dot()
+
+
+func _update_tablet_badge_dot() -> void:
+	if _tablet_unread_dot == null or not is_instance_valid(_tablet_unread_dot):
+		return
+	var dld := _get_daily_life_director()
+	var unread_log: int = 0
+	var unread_inbox: int = 0
+	if dld != null:
+		if dld.has_method("get_unread_log_count"):
+			unread_log = int(dld.call("get_unread_log_count"))
+		if dld.has_method("get_unread_inbox_count"):
+			unread_inbox = int(dld.call("get_unread_inbox_count"))
+	var show_dot: bool = (unread_log > 0 or unread_inbox > 0)
+	_tablet_unread_dot.visible = show_dot
+	if show_dot:
+		var st := _style_tablet_unread_dot_inbox if unread_inbox > 0 else _style_tablet_unread_dot_log
+		if st != null:
+			_tablet_unread_dot.add_theme_stylebox_override("panel", st)
+
+
+func _build_morning_bulletin_card() -> void:
+	if _explore_layer == null:
+		return
+	_morning_bulletin_panel = PanelContainer.new()
+	_morning_bulletin_panel.name = "MorningBulletinCard"
+	_morning_bulletin_panel.visible = false
+	_morning_bulletin_panel.clip_contents = true
+	_morning_bulletin_panel.anchor_left = 0.5
+	_morning_bulletin_panel.anchor_right = 0.5
+	_morning_bulletin_panel.anchor_top = 0.0
+	_morning_bulletin_panel.anchor_bottom = 0.0
+	_morning_bulletin_panel.grow_vertical = Control.GROW_DIRECTION_END
+	_morning_bulletin_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_morning_bulletin_panel.custom_minimum_size = Vector2(360.0, 0.0)
+	if _style_morning_bulletin != null:
+		_morning_bulletin_panel.add_theme_stylebox_override("panel", _style_morning_bulletin)
+	_explore_layer.add_child(_morning_bulletin_panel)
+
+	_morning_bulletin_vbox = VBoxContainer.new()
+	_morning_bulletin_vbox.name = "MorningBulletinVBox"
+	_morning_bulletin_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_morning_bulletin_vbox.custom_minimum_size = Vector2(336.0, 0.0)
+	_morning_bulletin_vbox.add_theme_constant_override("separation", 5)
+	_morning_bulletin_panel.add_child(_morning_bulletin_vbox)
+
+
+func _get_morning_bulletin_card_width(safe_w: float) -> float:
+	var max_w: float = 460.0 if safe_w >= 860.0 else 420.0
+	var min_w: float = minf(300.0, maxf(240.0, safe_w - 20.0))
+	return clampf(safe_w - 40.0, min_w, max_w)
+
+
+func _layout_morning_bulletin_card() -> void:
+	if _morning_bulletin_panel == null or not is_instance_valid(_morning_bulletin_panel):
+		return
+	var safe_w: float = maxf(320.0, _last_safe_w)
+	var card_w: float = _get_morning_bulletin_card_width(safe_w)
+	var inner_w: float = maxf(240.0, card_w - 24.0)
+	_morning_bulletin_panel.custom_minimum_size = Vector2(card_w, 0.0)
+	if _morning_bulletin_vbox != null and is_instance_valid(_morning_bulletin_vbox):
+		_morning_bulletin_vbox.custom_minimum_size = Vector2(inner_w, 0.0)
+		_morning_bulletin_vbox.size = Vector2(inner_w, 0.0)
+	if safe_w >= 860.0:
+		# Top-center-right slot cleanly clear of top-left pill & top-right minimap (never blocks bottom-left joystick!)
+		var right_clear: float = safe_w - 224.0
+		var left_x: float = clampf(right_clear - card_w, 12.0, maxf(12.0, right_clear - card_w))
+		_morning_bulletin_panel.anchor_left = 0.0
+		_morning_bulletin_panel.anchor_right = 0.0
+		_morning_bulletin_panel.offset_left = left_x
+		_morning_bulletin_panel.offset_right = left_x + card_w
+		_morning_bulletin_panel.offset_top = 56.0
+		_morning_bulletin_panel.offset_bottom = 56.0
+	else:
+		# Compact 667x375 safe top-center placement well above bottom touch controls
+		_morning_bulletin_panel.anchor_left = 0.5
+		_morning_bulletin_panel.anchor_right = 0.5
+		_morning_bulletin_panel.offset_left = -card_w * 0.5
+		_morning_bulletin_panel.offset_right = card_w * 0.5
+		_morning_bulletin_panel.offset_top = 50.0
+		_morning_bulletin_panel.offset_bottom = 50.0
+	_morning_bulletin_panel.size = Vector2(card_w, 0.0)
+	if _morning_bulletin_panel.visible:
+		_morning_bulletin_panel.reset_size()
+		call_deferred("_finalize_morning_bulletin_rect")
+
+
+func _finalize_morning_bulletin_rect() -> void:
+	if _morning_bulletin_panel == null or not is_instance_valid(_morning_bulletin_panel) or not _morning_bulletin_panel.visible:
+		return
+	var safe_w: float = maxf(320.0, _last_safe_w)
+	var safe_h: float = maxf(240.0, _last_safe_h)
+	var card_w: float = _get_morning_bulletin_card_width(safe_w)
+	var inner_w: float = maxf(240.0, card_w - 24.0)
+	var max_h: float = maxf(120.0, minf(240.0, safe_h - 140.0))
+
+	_morning_bulletin_panel.custom_minimum_size = Vector2(card_w, 0.0)
+	if _morning_bulletin_vbox != null and is_instance_valid(_morning_bulletin_vbox):
+		_morning_bulletin_vbox.custom_minimum_size = Vector2(inner_w, 0.0)
+		for child in _morning_bulletin_vbox.get_children():
+			if child is Label:
+				(child as Label).size.x = inner_w
+			elif child is HBoxContainer:
+				var hb := child as HBoxContainer
+				hb.size.x = inner_w
+				if hb.get_child_count() >= 2 and hb.get_child(1) is Label:
+					(hb.get_child(1) as Label).size.x = maxf(120.0, inner_w - 24.0)
+			elif child is HFlowContainer:
+				var hf := child as HFlowContainer
+				hf.custom_minimum_size = Vector2(inner_w, 38.0)
+				hf.size.x = inner_w
+
+	_morning_bulletin_panel.size = Vector2(card_w, 0.0)
+	_morning_bulletin_panel.reset_size()
+
+	var natural_h: float = maxf(_morning_bulletin_panel.size.y, _morning_bulletin_panel.get_combined_minimum_size().y)
+	if natural_h > max_h and _morning_bulletin_vbox != null and is_instance_valid(_morning_bulletin_vbox):
+		_morning_bulletin_vbox.add_theme_constant_override("separation", 2)
+		for child in _morning_bulletin_vbox.get_children():
+			if child is Label:
+				(child as Label).max_lines_visible = 1
+			elif child is HBoxContainer and child.get_child_count() >= 2 and child.get_child(1) is Label:
+				(child.get_child(1) as Label).max_lines_visible = 1
+		_morning_bulletin_panel.size = Vector2(card_w, 0.0)
+		_morning_bulletin_panel.reset_size()
+		natural_h = maxf(_morning_bulletin_panel.size.y, _morning_bulletin_panel.get_combined_minimum_size().y)
+
+	var final_h: float = clampf(natural_h, 0.0, max_h)
+	var top_y: float = 56.0 if safe_w >= 860.0 else 50.0
+	var max_bot_y: float = maxf(top_y + 120.0, safe_h - 86.0)
+	if top_y + final_h > max_bot_y:
+		top_y = maxf(46.0, max_bot_y - final_h)
+	_morning_bulletin_panel.offset_top = top_y
+	_morning_bulletin_panel.offset_bottom = top_y + final_h
+	_morning_bulletin_panel.size = Vector2(card_w, final_h)
+	_sync_subtitle_bar_layout()
+
+
+func _hide_morning_bulletin(mark_dismissed: bool = true) -> void:
+	_morning_bulletin_timer = 0.0
+	if _morning_bulletin_panel != null and is_instance_valid(_morning_bulletin_panel):
+		_morning_bulletin_panel.visible = false
+		_morning_bulletin_panel.modulate.a = 1.0
+	if mark_dismissed:
+		var dld := _get_daily_life_director()
+		if dld != null and dld.has_method("dismiss_morning_bulletin"):
+			dld.call("dismiss_morning_bulletin")
+	_sync_subtitle_bar_layout()
+
+
+func show_morning_bulletin(bulletin: Dictionary) -> void:
+	if bulletin.is_empty() or _morning_bulletin_panel == null or _morning_bulletin_vbox == null:
+		return
+	if GameState != null and (GameState.title_screen_open or GameState.cinematic_playing):
+		return
+	if _minigame_hidden or _defense_console_open or _tablet_open or is_modal_open():
+		return
+
+	_morning_bulletin_panel.visible = false
+	for c in _morning_bulletin_vbox.get_children():
+		_morning_bulletin_vbox.remove_child(c)
+		c.queue_free()
+
+	# Pre-compute & lock width BEFORE adding any AUTOWRAP_WORD_SMART Labels (prevents 1px-wrap 4460px height spike!)
+	_morning_bulletin_vbox.add_theme_constant_override("separation", 5)
+	_layout_morning_bulletin_card()
+	var safe_w: float = maxf(320.0, _last_safe_w)
+	var card_w: float = _get_morning_bulletin_card_width(safe_w)
+	var inner_w: float = maxf(240.0, card_w - 24.0)
+	_morning_bulletin_panel.custom_minimum_size = Vector2(card_w, 0.0)
+	_morning_bulletin_vbox.custom_minimum_size = Vector2(inner_w, 0.0)
+	_morning_bulletin_vbox.size = Vector2(inner_w, 0.0)
+
+	var day_n: int = maxi(1, int(bulletin.get("day_count", GameState.day_count if GameState != null else 1)))
+	var date_str: String = str(bulletin.get("date_full", bulletin.get("date_short", "Ngày %d" % day_n)))
+	var season_v: Variant = bulletin.get("season", {})
+	var season: Dictionary = season_v as Dictionary if season_v is Dictionary else {}
+	var season_name: String = str(season.get("name", "Mùa Khô Nắng Vàng"))
+	var weather_hint: String = str(season.get("weather_hint", ""))
+	var holiday_v: Variant = bulletin.get("holiday", {})
+	var holiday: Dictionary = holiday_v as Dictionary if holiday_v is Dictionary else {}
+	var theme_v: Variant = bulletin.get("theme", {})
+	var theme: Dictionary = theme_v as Dictionary if theme_v is Dictionary else {}
+	var theme_title: String = str(theme.get("title", "Ngày mới bình yên trên Đảo Trường Sa Lớn"))
+	var weather_lbl: String = str(bulletin.get("weather_label", "Biển lặng"))
+	var unread_n: int = int(bulletin.get("unread_inbox_count", 0))
+	var arcs_v: Variant = bulletin.get("active_arc_titles", [])
+	var arc_titles: Array = arcs_v as Array if arcs_v is Array else []
+
+	var narrow: bool = safe_w < 720.0
+	var hdr_fs: int = 12 if narrow else 13
+	var body_fs: int = 11 if narrow else 12
+
+	var hdr := UIIcons.make_icon_label("sun", "BẢN TIN SÁNG NGÀY %d | %s" % [day_n, date_str], hdr_fs, Color(1.0, 0.90, 0.42), Color(1.0, 0.86, 0.36), 16)
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.size = Vector2(inner_w, 0.0)
+	if hdr.get_child_count() >= 2 and hdr.get_child(1) is Label:
+		var hdr_lbl := hdr.get_child(1) as Label
+		hdr_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hdr_lbl.max_lines_visible = 2
+		hdr_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		hdr_lbl.size = Vector2(maxf(120.0, inner_w - 24.0), 0.0)
+	_morning_bulletin_vbox.add_child(hdr)
+
+	var l_season := Label.new()
+	l_season.text = "%s | Thời tiết: %s%s" % [season_name, weather_lbl, (" - " + weather_hint) if (not narrow and not weather_hint.is_empty()) else ""]
+	l_season.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l_season.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_season.max_lines_visible = 2
+	l_season.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l_season.size = Vector2(inner_w, 0.0)
+	l_season.add_theme_font_size_override("font_size", body_fs)
+	l_season.add_theme_color_override("font_color", Color(0.68, 0.94, 1.0))
+	_morning_bulletin_vbox.add_child(l_season)
+
+	if not holiday.is_empty():
+		var h_title: String = str(holiday.get("title", "")).strip_edges()
+		if not h_title.is_empty():
+			var l_hol := Label.new()
+			l_hol.text = "Dịp đặc biệt hôm nay: %s" % h_title
+			l_hol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l_hol.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l_hol.max_lines_visible = 2
+			l_hol.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			l_hol.size = Vector2(inner_w, 0.0)
+			l_hol.add_theme_font_size_override("font_size", body_fs)
+			l_hol.add_theme_color_override("font_color", Color(1.0, 0.88, 0.46))
+			_morning_bulletin_vbox.add_child(l_hol)
+
+	var l_theme := Label.new()
+	l_theme.text = "Diện mạo đảo: %s" % theme_title
+	l_theme.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l_theme.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_theme.max_lines_visible = 2
+	l_theme.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l_theme.size = Vector2(inner_w, 0.0)
+	l_theme.add_theme_font_size_override("font_size", body_fs)
+	l_theme.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+	_morning_bulletin_vbox.add_child(l_theme)
+
+	var notice_parts: PackedStringArray = PackedStringArray()
+	notice_parts.append("Hòm thư mới: %d" % unread_n)
+	if not arc_titles.is_empty():
+		notice_parts.append("Chuỗi truyện mở: %s" % str(arc_titles[0]))
+	var l_notice := Label.new()
+	l_notice.text = " | ".join(notice_parts)
+	l_notice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_notice.max_lines_visible = 2
+	l_notice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l_notice.size = Vector2(inner_w, 0.0)
+	l_notice.add_theme_font_size_override("font_size", body_fs)
+	l_notice.add_theme_color_override("font_color", Color(0.64, 0.98, 0.80))
+	_morning_bulletin_vbox.add_child(l_notice)
+
+	var act_row := HFlowContainer.new()
+	act_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act_row.custom_minimum_size = Vector2(inner_w, 38.0)
+	act_row.size = Vector2(inner_w, 38.0)
+	act_row.add_theme_constant_override("h_separation", 8)
+	act_row.add_theme_constant_override("v_separation", 4)
+	_morning_bulletin_vbox.add_child(act_row)
+
+	var btn_inbox := _make_btn("Mở Hòm Thư", Vector2(126, 38), _style_btn_gold, Color(1.0, 0.95, 0.62), "clipboard", Color(1.0, 0.88, 0.40))
+	btn_inbox.name = "BtnMorningBulletinInbox"
+	btn_inbox.add_theme_font_size_override("font_size", 12)
+	btn_inbox.pressed.connect(func() -> void:
+		_hide_morning_bulletin(true)
+		open_tablet_tab_requested.emit(4, "inbox")
+	)
+	act_row.add_child(btn_inbox)
+
+	var btn_close := _make_btn("Đóng", Vector2(82, 38), _style_btn, Color(0.90, 0.96, 1.0), "close", Color.WHITE)
+	btn_close.name = "BtnMorningBulletinClose"
+	btn_close.add_theme_font_size_override("font_size", 12)
+	btn_close.pressed.connect(func() -> void: _hide_morning_bulletin(true))
+	act_row.add_child(btn_close)
+
+	_morning_bulletin_timer = 8.0
+	_morning_bulletin_panel.modulate.a = 1.0
+	_morning_bulletin_panel.visible = true
+	_morning_bulletin_panel.size = Vector2(card_w, 0.0)
+	_morning_bulletin_panel.reset_size()
+	call_deferred("_finalize_morning_bulletin_rect")
+	_sync_subtitle_bar_layout()
+	_update_tablet_badge_dot()
+
+
+func _format_signed_delta(val: float) -> String:
+	if val > 0.05:
+		return "+%.1f" % val
+	if val < -0.05:
+		return "%.1f" % val
+	return "0.0"
+
+
+func _open_v15_modal_shell(modal_id: String, title_text: String, subtitle_text: String) -> bool:
+	if _modal_panel == null or _modal_body_vbox == null or _modal_dimmer == null:
+		return false
+	if GameState != null and (GameState.title_screen_open or GameState.cinematic_playing):
+		return false
+	if is_modal_open():
+		close_modal()
+	_hide_morning_bulletin(false)
+	_cancel_active_touches()
+	GameState.release_mouse_capture()
+	_active_modal_id = modal_id
+	if _lbl_modal_title != null:
+		_lbl_modal_title.text = title_text
+	if _lbl_modal_subtitle != null:
+		_lbl_modal_subtitle.text = subtitle_text
+	for c in _modal_body_vbox.get_children():
+		_modal_body_vbox.remove_child(c)
+		c.queue_free()
+	return true
+
+
+func _finalize_v15_modal_shell() -> void:
+	_update_modal_panel_bounds()
+	_update_debate_bar_bounds()
+	_apply_scroll_pass_filters(_modal_body_vbox)
+	if _modal_scroll != null:
+		_modal_scroll.scroll_vertical = 0
+		TouchScrollGuard.refresh_children(_modal_scroll)
+	_modal_dimmer.visible = true
+	_modal_panel.visible = true
+	if _subtitle_time_left > 0.0 and not _subtitle_is_urgent:
+		_hide_toast_immediately()
+	if GameState != null:
+		GameState.push_modal("exploration_modal")
+	_sync_subtitle_bar_layout()
+	_update_joystick_visibility()
+
+
+func show_end_of_day_journal(entry: Dictionary) -> void:
+	if entry.is_empty():
+		return
+	var day_n: int = maxi(1, int(entry.get("day_count", GameState.day_count if GameState != null else 1)))
+	var ddmmyyyy: String = ""
+	if GameState != null and GameState.has_method("get_calendar_date"):
+		var cal_v: Variant = GameState.call("get_calendar_date", day_n)
+		if cal_v is Dictionary:
+			ddmmyyyy = str((cal_v as Dictionary).get("date_full", ""))
+	if ddmmyyyy.is_empty():
+		ddmmyyyy = str(entry.get("date_short", "Ngày %d" % day_n))
+	var theme_title: String = str(entry.get("theme_title", "Một ngày công tác tại Trường Sa"))
+	var title_txt: String = "Nhật Ký Ngày %d - %s" % [day_n, ddmmyyyy]
+	var sub_txt: String = "Diện mạo đảo: %s" % theme_title
+	if not _open_v15_modal_shell("end_of_day_journal", title_txt, sub_txt):
+		return
+
+	# 1. Day Highlights (3-5 lines)
+	var hl_card := PanelContainer.new()
+	hl_card.add_theme_stylebox_override("panel", _style_modal_btn)
+	_modal_body_vbox.add_child(hl_card)
+	var hl_vb := VBoxContainer.new()
+	hl_vb.add_theme_constant_override("separation", 5)
+	hl_card.add_child(hl_vb)
+
+	var hl_hdr := UIIcons.make_icon_label("book", "DẤU ẤN TRONG NGÀY", 13, Color(1.0, 0.90, 0.44), Color(1.0, 0.86, 0.36), 16)
+	hl_vb.add_child(hl_hdr)
+
+	var hl_v: Variant = entry.get("highlights", [])
+	var hl_arr: Array = hl_v as Array if hl_v is Array else []
+	if hl_arr.is_empty():
+		var empty_l := Label.new()
+		empty_l.text = "- Một ngày chỉ huy bình yên và kỷ cương trên Đảo Trường Sa Lớn."
+		empty_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty_l.add_theme_font_size_override("font_size", 12)
+		empty_l.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+		hl_vb.add_child(empty_l)
+	else:
+		for i: int in range(mini(hl_arr.size(), 5)):
+			var hl_l := Label.new()
+			hl_l.text = "- %s" % str(hl_arr[i])
+			hl_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			hl_l.add_theme_font_size_override("font_size", 12)
+			hl_l.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0))
+			hl_vb.add_child(hl_l)
+
+	# 2. Prestige / Morale / Family Deltas
+	var delta_grid := GridContainer.new()
+	delta_grid.columns = 3
+	delta_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	delta_grid.add_theme_constant_override("h_separation", 6)
+	delta_grid.add_theme_constant_override("v_separation", 6)
+	_modal_body_vbox.add_child(delta_grid)
+
+	var p_d: float = float(entry.get("prestige_delta", 0.0))
+	var m_d: float = float(entry.get("morale_delta", 0.0))
+	var f_d: float = float(entry.get("family_bond_delta", 0.0))
+	var delta_specs: Array[Array] = [
+		["Uy Tín", _format_signed_delta(p_d), Color(1.0, 0.88, 0.42) if p_d >= 0.0 else Color(1.0, 0.56, 0.46)],
+		["Quân Dân", _format_signed_delta(m_d), Color(0.54, 0.98, 0.78) if m_d >= 0.0 else Color(1.0, 0.56, 0.46)],
+		["Gia Đình", _format_signed_delta(f_d), Color(1.0, 0.74, 0.82) if f_d >= 0.0 else Color(1.0, 0.56, 0.46)],
+	]
+	for ds: Array in delta_specs:
+		var cell := PanelContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_theme_stylebox_override("panel", _style_modal_btn)
+		delta_grid.add_child(cell)
+		var cvb := VBoxContainer.new()
+		cvb.alignment = BoxContainer.ALIGNMENT_CENTER
+		cvb.add_theme_constant_override("separation", 2)
+		cell.add_child(cvb)
+		var l_k := Label.new()
+		l_k.text = str(ds[0])
+		l_k.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l_k.add_theme_font_size_override("font_size", 11)
+		l_k.add_theme_color_override("font_color", Color(0.76, 0.88, 0.96))
+		cvb.add_child(l_k)
+		var l_v := Label.new()
+		l_v.text = str(ds[1])
+		l_v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l_v.add_theme_font_size_override("font_size", 15)
+		l_v.add_theme_color_override("font_color", ds[2] as Color)
+		cvb.add_child(l_v)
+
+	# 3. Tomorrow Forecast
+	var tom_forecast: String = str(entry.get("tomorrow_forecast", "Biển êm, nắng nhẹ thuận lợi tuần tra."))
+	var tom_hol: String = str(entry.get("tomorrow_holiday_title", "")).strip_edges()
+	var fc_card := PanelContainer.new()
+	fc_card.add_theme_stylebox_override("panel", _style_modal_btn)
+	_modal_body_vbox.add_child(fc_card)
+	var fc_vb := VBoxContainer.new()
+	fc_vb.add_theme_constant_override("separation", 4)
+	fc_card.add_child(fc_vb)
+	fc_vb.add_child(UIIcons.make_icon_label("sun", "DỰ BÁO NGÀY MAI", 12, Color(0.56, 0.94, 1.0), Color(0.56, 0.94, 1.0), 15))
+	var l_fc := Label.new()
+	l_fc.text = tom_forecast if tom_hol.is_empty() else ("%s\nDịp đặc biệt ngày mai: %s" % [tom_forecast, tom_hol])
+	l_fc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_fc.add_theme_font_size_override("font_size", 12)
+	l_fc.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
+	fc_vb.add_child(l_fc)
+
+	# 4. Primary CTA
+	var btn_new_day := _make_btn("Bắt Đầu Ngày Mới", Vector2(0, 46), _style_btn_gold, Color(1.0, 0.96, 0.70), "sun", Color(1.0, 0.88, 0.36))
+	btn_new_day.name = "BtnJournalStartNewDay"
+	btn_new_day.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_new_day.pressed.connect(close_modal)
+	_modal_body_vbox.add_child(btn_new_day)
+
+	_finalize_v15_modal_shell()
+
+
+func open_family_interactive_card(kind: String, payload: Dictionary = {}) -> void:
+	var norm_kind: String = kind.strip_edges().to_lower()
+	if norm_kind != "dinner" and norm_kind != "study" and norm_kind != "tea":
+		norm_kind = "dinner"
+	var data: Dictionary = payload.duplicate(true)
+	var dld := _get_daily_life_director()
+	if data.is_empty() and dld != null:
+		if norm_kind == "dinner" and dld.has_method("get_interactive_dinner_script"):
+			var dv: Variant = dld.call("get_interactive_dinner_script")
+			if dv is Dictionary:
+				data = (dv as Dictionary).duplicate(true)
+		elif norm_kind == "study" and dld.has_method("get_home_study_prompt"):
+			var sv: Variant = dld.call("get_home_study_prompt")
+			if sv is Dictionary:
+				data = (sv as Dictionary).duplicate(true)
+		elif norm_kind == "tea" and dld.has_method("get_home_tea_prompt"):
+			var tv: Variant = dld.call("get_home_tea_prompt")
+			if tv is Dictionary:
+				data = (tv as Dictionary).duplicate(true)
+
+	var title_txt: String = "Bữa Cơm Gia Đình Ấm Cúng"
+	var sub_txt: String = "Nhà Gia Đình Thủ Trưởng Quốc Thông"
+	match norm_kind:
+		"dinner":
+			title_txt = str(data.get("title", "Bữa Cơm Gia Đình Ấm Cúng"))
+			sub_txt = "Cả nhà quây quần bên mâm cơm Trường Sa"
+		"study":
+			title_txt = "Kèm Con Học Bài - %s" % str(data.get("subject", "Học Tập"))
+			sub_txt = str(data.get("title", "Cùng Quốc Minh & Minh Anh ôn bài tối"))
+		"tea":
+			title_txt = str(data.get("title", "Trà Sen Tối Cùng Phương Anh"))
+			sub_txt = "Phút giây bình yên bên hiên Nhà Công Vụ"
+
+	if not _open_v15_modal_shell("family_interactive_" + norm_kind, title_txt, sub_txt):
+		return
+
+	_populate_family_interactive_body(norm_kind, data)
+	_finalize_v15_modal_shell()
+
+
+func _populate_family_interactive_body(norm_kind: String, data: Dictionary) -> void:
+	if _modal_body_vbox == null:
+		return
+	for c in _modal_body_vbox.get_children():
+		_modal_body_vbox.remove_child(c)
+		c.queue_free()
+
+	var story_card := PanelContainer.new()
+	story_card.add_theme_stylebox_override("panel", _style_modal_btn)
+	_modal_body_vbox.add_child(story_card)
+	var svb := VBoxContainer.new()
+	svb.add_theme_constant_override("separation", 6)
+	story_card.add_child(svb)
+
+	if norm_kind == "dinner":
+		var sp1: String = str(data.get("opening_speaker", "Phương Anh"))
+		var ln1: String = str(data.get("opening_line", "Mời anh Quốc Thông và hai con dùng cơm nóng nhé!"))
+		var ln2: String = str(data.get("kids_line", "Quốc Minh và Minh Anh hào hứng kể chuyện trường lớp hôm nay!"))
+		var l1 := Label.new()
+		l1.text = "%s: \"%s\"" % [sp1, ln1]
+		l1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l1.add_theme_font_size_override("font_size", 13)
+		l1.add_theme_color_override("font_color", Color(1.0, 0.90, 0.86))
+		svb.add_child(l1)
+		if not ln2.is_empty():
+			var l2 := Label.new()
+			l2.text = ln2
+			l2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l2.add_theme_font_size_override("font_size", 12)
+			l2.add_theme_color_override("font_color", Color(0.74, 0.94, 1.0))
+			svb.add_child(l2)
+	elif norm_kind == "study":
+		var ctx_note: String = str(data.get("context_note", ""))
+		if not ctx_note.is_empty():
+			var ln_ctx := Label.new()
+			ln_ctx.text = ctx_note
+			ln_ctx.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ln_ctx.add_theme_font_size_override("font_size", 11)
+			ln_ctx.add_theme_color_override("font_color", Color(0.68, 0.90, 1.0))
+			svb.add_child(ln_ctx)
+		var sp_s: String = str(data.get("prompt_speaker", "Quốc Minh"))
+		var ln_s: String = str(data.get("prompt_line", "Bố ơi, bố hướng dẫn giúp con bài này nhé!"))
+		var ls := Label.new()
+		ls.text = "%s: \"%s\"" % [sp_s, ln_s]
+		ls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ls.add_theme_font_size_override("font_size", 13)
+		ls.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+		svb.add_child(ls)
+	else:
+		var ctx_t: String = str(data.get("context_note", ""))
+		if not ctx_t.is_empty():
+			var ln_ct := Label.new()
+			ln_ct.text = ctx_t
+			ln_ct.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ln_ct.add_theme_font_size_override("font_size", 11)
+			ln_ct.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
+			svb.add_child(ln_ct)
+		var ln_w: String = str(data.get("wife_line", "Em mới pha ấm trà sen thơm, anh nghỉ lưng một chút nhé."))
+		var lw := Label.new()
+		lw.text = "Phương Anh: \"%s\"" % ln_w
+		lw.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lw.add_theme_font_size_override("font_size", 13)
+		lw.add_theme_color_override("font_color", Color(1.0, 0.90, 0.88))
+		svb.add_child(lw)
+
+	if bool(data.get("already_done_today", false)):
+		var done_note := Label.new()
+		done_note.text = "(Hôm nay cả nhà đã nhận thưởng gắn kết lượt đầu - vẫn có thể trò chuyện ấm áp!)"
+		done_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		done_note.add_theme_font_size_override("font_size", 11)
+		done_note.add_theme_color_override("font_color", Color(0.74, 0.86, 0.94))
+		svb.add_child(done_note)
+
+	var prompt_lbl := Label.new()
+	prompt_lbl.text = "Chọn lời đáp của Đại tá Quốc Thông:"
+	prompt_lbl.add_theme_font_size_override("font_size", 12)
+	prompt_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
+	_modal_body_vbox.add_child(prompt_lbl)
+
+	var opts_v: Variant = data.get("options", [])
+	var opts: Array = opts_v as Array if opts_v is Array else []
+	for i: int in range(opts.size()):
+		if not (opts[i] is Dictionary):
+			continue
+		var opt: Dictionary = opts[i] as Dictionary
+		var opt_lbl: String = "%d. %s" % [i + 1, str(opt.get("label", "Trò chuyện ấm áp"))]
+		var opt_key: Variant = opt.get("key", i) if norm_kind == "dinner" else i
+		var b := _make_btn(opt_lbl, Vector2(0, 44), _style_modal_btn_hi if i == 1 else _style_modal_btn, Color(0.96, 0.99, 1.0), "heart", Color(1.0, 0.68, 0.76))
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.add_theme_font_size_override("font_size", 12)
+		var cap_kind: String = norm_kind
+		var cap_key: Variant = opt_key
+		var cap_idx: int = i
+		b.pressed.connect(func() -> void: _on_family_interactive_choice(cap_kind, cap_key, cap_idx))
+		_modal_body_vbox.add_child(b)
+
+
+func _on_family_interactive_choice(norm_kind: String, choice_key: Variant, choice_idx: int) -> void:
+	var dld := _get_daily_life_director()
+	var res: Dictionary = {}
+	if dld != null:
+		if norm_kind == "dinner" and dld.has_method("submit_dinner_choice"):
+			var rv: Variant = dld.call("submit_dinner_choice", str(choice_key))
+			if rv is Dictionary:
+				res = rv as Dictionary
+		elif norm_kind == "study" and dld.has_method("complete_home_study_session"):
+			var rv2: Variant = dld.call("complete_home_study_session", choice_idx)
+			if rv2 is Dictionary:
+				res = rv2 as Dictionary
+		elif norm_kind == "tea" and dld.has_method("complete_home_tea_session"):
+			var rv3: Variant = dld.call("complete_home_tea_session", choice_idx)
+			if rv3 is Dictionary:
+				res = rv3 as Dictionary
+
+	if AudioManager != null and AudioManager.has_method("play_family_affection_chime"):
+		AudioManager.call("play_family_affection_chime")
+
+	if _modal_body_vbox == null:
+		return
+	for c in _modal_body_vbox.get_children():
+		_modal_body_vbox.remove_child(c)
+		c.queue_free()
+
+	var react_card := PanelContainer.new()
+	react_card.add_theme_stylebox_override("panel", _style_modal_btn_hi)
+	_modal_body_vbox.add_child(react_card)
+	var rvb := VBoxContainer.new()
+	rvb.add_theme_constant_override("separation", 8)
+	react_card.add_child(rvb)
+
+	var father_line: String = str(res.get("father_line", "Bố rất vui và tự hào về cả nhà mình!"))
+	var reply_speaker: String = "Phương Anh"
+	var reply_line: String = ""
+	if norm_kind == "dinner":
+		reply_speaker = str(res.get("family_reply_speaker", "Phương Anh"))
+		reply_line = str(res.get("family_reply_line", "Cả nhà cùng cười vui rộn ràng bên mâm cơm ấm áp!"))
+	elif norm_kind == "study":
+		reply_speaker = "Hai con"
+		reply_line = str(res.get("child_reply", "Con hiểu bài ngay rồi, cảm ơn bố Quốc Thông ạ!"))
+	else:
+		reply_speaker = "Phương Anh"
+		reply_line = str(res.get("wife_reply", "Nghe anh nói vậy em thấy thật ấm lòng anh ạ."))
+
+	var lf := Label.new()
+	lf.text = "Đại tá Quốc Thông: \"%s\"" % father_line
+	lf.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lf.add_theme_font_size_override("font_size", 13)
+	lf.add_theme_color_override("font_color", Color(1.0, 0.94, 0.68))
+	rvb.add_child(lf)
+
+	var lr := Label.new()
+	lr.text = "%s: \"%s\"" % [reply_speaker, reply_line]
+	lr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lr.add_theme_font_size_override("font_size", 13)
+	lr.add_theme_color_override("font_color", Color(0.76, 0.98, 0.88))
+	rvb.add_child(lr)
+
+	if bool(res.get("reward_applied", false)):
+		var parts: PackedStringArray = PackedStringArray()
+		var bd: float = float(res.get("bond_delta", 0.0))
+		var md: float = float(res.get("morale_delta", 0.0))
+		var pd: float = float(res.get("prestige_delta", 0.0))
+		var sd: float = float(res.get("stamina_delta", 0.0))
+		if bd > 0.05:
+			parts.append("+%.1f Gắn Kết Gia Đình" % bd)
+		if md > 0.05:
+			parts.append("+%.1f Quân Dân" % md)
+		if pd > 0.05:
+			parts.append("+%.1f Uy Tín" % pd)
+		if sd > 0.05:
+			parts.append("+%.0f Thể Lực" % sd)
+		if not parts.is_empty():
+			var l_rew := UIIcons.make_icon_label("heart", " | ".join(parts), 12, Color(0.56, 1.0, 0.78), Color(1.0, 0.56, 0.66), 15)
+			rvb.add_child(l_rew)
+
+	var close_lbl: String = "Hoàn Tất Bữa Cơm" if norm_kind == "dinner" else ("Xong Giờ Học" if norm_kind == "study" else "Kết Thúc Uống Trà")
+	var b_done := _make_btn(close_lbl, Vector2(0, 46), _style_btn_gold, Color(1.0, 0.96, 0.68), "check", Color(0.52, 1.0, 0.76))
+	b_done.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_done.pressed.connect(close_modal)
+	_modal_body_vbox.add_child(b_done)
+
+	_apply_scroll_pass_filters(_modal_body_vbox)
+	if _modal_scroll != null:
+		_modal_scroll.scroll_vertical = 0
+		TouchScrollGuard.refresh_children(_modal_scroll)
+
+
+func _try_pin_npc_gps_from_hud(npc_id: String, fallback_label: String) -> bool:
+	var clean_id: String = npc_id.strip_edges()
+	if clean_id.is_empty() or GameState == null or not GameState.has_method("set_gps_pin"):
+		return false
+	var tree := get_tree()
+	if tree == null:
+		return false
+	var lai: Node = tree.get_first_node_in_group("living_island_ai")
+	if lai != null and is_instance_valid(lai) and lai.has_method("get_npc_by_id"):
+		var npc_v: Variant = lai.call("get_npc_by_id", clean_id)
+		if npc_v is Node3D and is_instance_valid(npc_v as Node3D):
+			var n3: Node3D = npc_v as Node3D
+			var lbl: String = fallback_label if not fallback_label.is_empty() else clean_id
+			GameState.set_gps_pin("Gặp %s" % lbl, n3.global_position, "gps")
+			return true
+	return false
+
+
+func open_desk_inbox_overlay() -> void:
+	_desk_week_confirm_visible = false
+	_desk_feedback_text = ""
+	if not _open_v15_modal_shell(
+		"desk_inbox_overlay",
+		"BÀN LÀM VIỆC SỞ CHỈ HUY - HÒM THƯ & CÔNG VĂN",
+		"Xử lý nhanh công văn hôm nay, hẹn gặp trực tiếp x2 gắn bó hoặc tổng kết tuần."
+	):
+		return
+	_rebuild_desk_inbox_body()
+	_finalize_v15_modal_shell()
+
+
+func _rebuild_desk_inbox_body() -> void:
+	if _modal_body_vbox == null:
+		return
+	for c in _modal_body_vbox.get_children():
+		_modal_body_vbox.remove_child(c)
+		c.queue_free()
+
+	var dld := _get_daily_life_director()
+	var items: Array[Dictionary] = []
+	if dld != null:
+		var raw_v: Variant = dld.call("get_daily_inbox", false) if dld.has_method("get_daily_inbox") else (dld.call("get_inbox_items", false) if dld.has_method("get_inbox_items") else [])
+		if raw_v is Array:
+			for it: Variant in (raw_v as Array):
+				if it is Dictionary:
+					items.append(it as Dictionary)
+
+	# Top quick shortcut strip
+	var top_flow := HFlowContainer.new()
+	top_flow.add_theme_constant_override("h_separation", 8)
+	top_flow.add_theme_constant_override("v_separation", 6)
+	_modal_body_vbox.add_child(top_flow)
+
+	var b_tab := _make_btn("Mở Tab Nhiệm Vụ", Vector2(164, 42), _style_btn, Color(0.92, 0.98, 1.0), "tablet", Color(0.46, 0.94, 1.0))
+	b_tab.add_theme_font_size_override("font_size", 12)
+	b_tab.pressed.connect(func() -> void:
+		close_modal()
+		open_tablet_tab_requested.emit(4, "inbox")
+	)
+	top_flow.add_child(b_tab)
+
+	var b_week := _make_btn("Tổng Kết Tuần (+7 Ngày)", Vector2(196, 42), _style_btn_gold, Color(1.0, 0.95, 0.62), "fast_forward", Color(1.0, 0.88, 0.36))
+	b_week.name = "BtnDeskWeekSkip"
+	b_week.add_theme_font_size_override("font_size", 12)
+	b_week.pressed.connect(func() -> void:
+		_desk_week_confirm_visible = not _desk_week_confirm_visible
+		_rebuild_desk_inbox_body()
+	)
+	top_flow.add_child(b_week)
+
+	# Brief inline confirmation for +7 days skip
+	if _desk_week_confirm_visible:
+		var conf_card := PanelContainer.new()
+		conf_card.add_theme_stylebox_override("panel", _style_modal_btn_hi)
+		_modal_body_vbox.add_child(conf_card)
+		var cvb := VBoxContainer.new()
+		cvb.add_theme_constant_override("separation", 6)
+		conf_card.add_child(cvb)
+		var cl := Label.new()
+		cl.text = "Xác nhận Tổng Kết Tuần (+7 Ngày)? Hệ thống tự động dừng sớm nếu gặp ngày lễ lớn hoặc sinh nhật quan trọng."
+		cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cl.add_theme_font_size_override("font_size", 12)
+		cl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.68))
+		cvb.add_child(cl)
+		var crow := HFlowContainer.new()
+		crow.add_theme_constant_override("h_separation", 8)
+		crow.add_theme_constant_override("v_separation", 4)
+		cvb.add_child(crow)
+		var b_ok := _make_btn("Xác Nhận +7 Ngày", Vector2(158, 40), _style_btn_gold, Color(1.0, 0.96, 0.72), "check", Color(0.52, 1.0, 0.76))
+		b_ok.add_theme_font_size_override("font_size", 12)
+		b_ok.pressed.connect(func() -> void:
+			_desk_week_confirm_visible = false
+			close_modal()
+			week_skip_requested.emit()
+		)
+		crow.add_child(b_ok)
+		var b_no := _make_btn("Hủy", Vector2(82, 40), _style_btn, Color(0.90, 0.96, 1.0), "close", Color.WHITE)
+		b_no.add_theme_font_size_override("font_size", 12)
+		b_no.pressed.connect(func() -> void:
+			_desk_week_confirm_visible = false
+			_rebuild_desk_inbox_body()
+		)
+		crow.add_child(b_no)
+
+	if not _desk_feedback_text.is_empty():
+		var fb := Label.new()
+		fb.text = _desk_feedback_text
+		fb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		fb.add_theme_font_size_override("font_size", 12)
+		fb.add_theme_color_override("font_color", Color(0.56, 1.0, 0.78))
+		_modal_body_vbox.add_child(fb)
+
+	if items.is_empty():
+		var emp_card := PanelContainer.new()
+		emp_card.add_theme_stylebox_override("panel", _style_modal_btn)
+		_modal_body_vbox.add_child(emp_card)
+		var el := UIIcons.make_icon_label("check", "Không còn công văn hay thư chờ xử lý hôm nay. Bàn làm việc Sở Chỉ Huy đã gọn gàng!", 12, Color(0.64, 0.98, 0.80), Color(0.52, 1.0, 0.76), 16)
+		if el.get_child_count() >= 2 and el.get_child(1) is Label:
+			(el.get_child(1) as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		emp_card.add_child(el)
+	else:
+		for item: Dictionary in items:
+			var iid: String = str(item.get("id", ""))
+			var kind_s: String = str(item.get("kind", "dossier"))
+			var tag_vi: String = "[THƯ ĐẤT LIỀN]" if kind_s == "letter" else ("[HỒI BÁO]" if kind_s == "followup" else "[CÔNG VĂN]")
+			var sender: String = str(item.get("sender_name", "Đơn vị đảo"))
+			var role_s: String = str(item.get("sender_role", ""))
+			var npc_id: String = str(item.get("npc_id", ""))
+			var awaiting: bool = bool(item.get("awaiting_meeting", false))
+
+			var card := PanelContainer.new()
+			card.add_theme_stylebox_override("panel", _style_modal_btn_hi if awaiting else _style_modal_btn)
+			_modal_body_vbox.add_child(card)
+			var ivb := VBoxContainer.new()
+			ivb.add_theme_constant_override("separation", 5)
+			card.add_child(ivb)
+
+			var l_t := Label.new()
+			l_t.text = "%s %s" % [tag_vi, str(item.get("title", "Công văn"))]
+			l_t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l_t.add_theme_font_size_override("font_size", 13)
+			l_t.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
+			ivb.add_child(l_t)
+
+			var l_s := Label.new()
+			l_s.text = "Người gửi: %s%s" % [sender, (" - " + role_s) if not role_s.is_empty() else ""]
+			l_s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l_s.add_theme_font_size_override("font_size", 11)
+			l_s.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
+			ivb.add_child(l_s)
+
+			var l_b := Label.new()
+			l_b.text = str(item.get("body", ""))
+			l_b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l_b.add_theme_font_size_override("font_size", 12)
+			l_b.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+			ivb.add_child(l_b)
+
+			var brow := HFlowContainer.new()
+			brow.add_theme_constant_override("h_separation", 6)
+			brow.add_theme_constant_override("v_separation", 6)
+			ivb.add_child(brow)
+
+			var cap_iid: String = iid
+			var cap_npc: String = npc_id
+			var cap_sender: String = sender
+			if awaiting:
+				var note_m := Label.new()
+				note_m.text = "Đang hẹn gặp trực tiếp %s trên đảo (nhấn [E] để nhận 2x Gắn bó)." % sender
+				note_m.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				note_m.add_theme_font_size_override("font_size", 11)
+				note_m.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
+				ivb.add_child(note_m)
+
+				var b_pin := _make_btn("Ghim GPS Gặp", Vector2(130, 38), _style_btn_gold, Color(1.0, 0.95, 0.62), "gps", Color(1.0, 0.88, 0.40))
+				b_pin.add_theme_font_size_override("font_size", 12)
+				b_pin.pressed.connect(func() -> void:
+					_try_pin_npc_gps_from_hud(cap_npc, cap_sender)
+					close_modal()
+				)
+				brow.add_child(b_pin)
+			else:
+				var b_app := _make_btn("Ký Duyệt", Vector2(108, 38), _style_btn_gold, Color(1.0, 0.96, 0.70), "check", Color(0.52, 1.0, 0.76))
+				b_app.add_theme_font_size_override("font_size", 12)
+				b_app.pressed.connect(func() -> void: _resolve_desk_inbox_action(cap_iid, "approve", cap_npc, cap_sender))
+				brow.add_child(b_app)
+
+				var b_del := _make_btn("Giao Phó CHT", Vector2(126, 38), _style_btn, Color(0.92, 0.98, 1.0), "clipboard", Color(0.56, 0.94, 1.0))
+				b_del.add_theme_font_size_override("font_size", 12)
+				b_del.pressed.connect(func() -> void: _resolve_desk_inbox_action(cap_iid, "delegate", cap_npc, cap_sender))
+				brow.add_child(b_del)
+
+				var b_meet := _make_btn("Gặp Trực Tiếp x2", Vector2(146, 38), _style_modal_btn_hi, Color(1.0, 0.94, 0.64), "gps", Color(1.0, 0.86, 0.36))
+				b_meet.add_theme_font_size_override("font_size", 12)
+				b_meet.pressed.connect(func() -> void: _resolve_desk_inbox_action(cap_iid, "meet_npc", cap_npc, cap_sender))
+				brow.add_child(b_meet)
+
+	_apply_scroll_pass_filters(_modal_body_vbox)
+	if _modal_scroll != null:
+		TouchScrollGuard.refresh_children(_modal_scroll)
+
+
+func _resolve_desk_inbox_action(item_id: String, action: String, npc_id: String, sender_name: String) -> void:
+	var dld := _get_daily_life_director()
+	if dld == null or not dld.has_method("resolve_inbox_item"):
+		return
+	var rv: Variant = dld.call("resolve_inbox_item", item_id, action)
+	if rv is Dictionary:
+		var rd: Dictionary = rv as Dictionary
+		var rtxt: String = str(rd.get("result_text", "Đã xử lý công văn."))
+		if action == "meet_npc":
+			var pinned: bool = _try_pin_npc_gps_from_hud(npc_id, sender_name)
+			_desk_feedback_text = "[HÒM THƯ] %s%s" % [rtxt, " (Đã ghim GPS!)" if pinned else ""]
+		else:
+			_desk_feedback_text = "[KÝ DUYỆT] %s" % rtxt
+	_update_tablet_badge_dot()
+	_rebuild_desk_inbox_body()

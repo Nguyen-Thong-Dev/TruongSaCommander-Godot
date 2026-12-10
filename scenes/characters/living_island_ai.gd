@@ -136,6 +136,50 @@ const VBALL_SHOUTS: PackedStringArray = [
 	"Hoan hô! Trận bóng chiều Trường Sa sôi nổi quá!",
 ]
 
+# V15.0.0 Weekend "Ca Nha Cung Di Dao Dao" cohesive formation offsets (+X right, +Z rear), home yard & landmark chats
+const FAMILY_OUTING_WIFE_OFFSET := Vector3(1.35, 0.0, 1.26)     # 1.85 m right-rear
+const FAMILY_OUTING_SON_OFFSET := Vector3(-1.45, 0.0, 1.85)     # 2.35 m left-rear
+const FAMILY_OUTING_DAUGHTER_OFFSET := Vector3(0.0, 0.0, 2.85)  # 2.85 m center-rear
+const FAMILY_OUTING_YARD_WIFE := Vector3(108.6, 2.52, -123.4)
+const FAMILY_OUTING_YARD_SON := Vector3(107.2, 2.52, -121.8)
+const FAMILY_OUTING_YARD_DAUGHTER := Vector3(109.4, 2.52, -121.2)
+const FAMILY_OUTING_BUBBLE_COOLDOWN_SEC: float = 38.0
+const FAMILY_OUTING_END_HOUR: float = 17.75  # 17:45 -> return home for dinner prep
+
+const FAMILY_OUTING_LANDMARK_CENTERS: PackedVector2Array = [
+	Vector2(0.0, -135.0),     # 0: Flag Square / Sovereignty Monument
+	Vector2(86.0, -192.0),    # 1: Bang Vuong Garden
+	Vector2(88.0, -118.0),    # 2: East Beach & Promenade
+	Vector2(-150.0, -138.0),  # 3: West Beach Promenade
+	Vector2(-83.0, -179.0),   # 4: Island Market
+	Vector2(-142.0, -230.0),  # 5: School
+	Vector2(-219.0, -212.0),  # 6: Cultural Hall & Volleyball Court
+]
+const FAMILY_OUTING_LANDMARK_RADII_SQ: PackedFloat32Array = [
+	32.0 * 32.0,
+	24.0 * 24.0,
+	26.0 * 26.0,
+	28.0 * 28.0,
+	24.0 * 24.0,
+	24.0 * 24.0,
+	28.0 * 28.0,
+]
+
+# V15.0.0 Physical Op #4 Storm Fishing Escort (4 Brigade 147 marines on audited SW Fishing Basin Quay facing (-205, 85))
+const STORM_ESCORT_MARINE_IDS: PackedStringArray = ["mar_1", "mar_2", "mar_6", "mar_7"]
+const STORM_ESCORT_QUAY_SPOTS: PackedVector3Array = [
+	Vector3(-208.0, 2.65, -123.5),
+	Vector3(-200.0, 2.65, -123.5),
+	Vector3(-190.0, 2.65, -123.5),
+	Vector3(-180.0, 2.65, -123.5),
+]
+# V15.0.0 Physical Op #9 VIP Delegation Honor Guards (HQ Gate + Capital Guest House portico flanks)
+const VIP_GUEST_HOUSE_GUARD_N := Vector3(-31.8, 2.52, -169.2)
+const VIP_GUEST_HOUSE_GUARD_S := Vector3(-31.8, 2.52, -174.8)
+const DEFAULT_RUMOR_HUB_NPCS: PackedStringArray = [
+	"cmd_cos", "cmd_pol", "cmd_ops", "civ_1", "fish_1", "cafe_owner", "lib_guitar", "med_doc",
+]
+
 var npcs: Array[IslandNPC] = []
 var _npcs_by_id: Dictionary = {}
 var _player_ref: Node3D = null
@@ -198,6 +242,19 @@ var _vehicle_poll_accum: float = 0.0
 var _hq_meeting_mgr: Node = null
 var _hq_meeting_connected: bool = false
 
+# V15.0.0 Weekend Family Outing & Physical 3D Ops Coordination State (zero per-frame heap alloc!)
+var _family_outing_active: bool = false
+var _family_outing_leader: Node3D = null
+var _family_outing_tick_accum: float = 0.0
+var _family_outing_bubble_cd: float = 0.0
+var _family_outing_last_zone: int = -1
+var _family_outing_bubble_cursor: int = 0
+var _family_outing_prev_leader_pos: Vector3 = Vector3.ZERO
+var _family_outing_has_prev_pos: bool = false
+var _active_phys_op_id: String = ""
+var _phys_op_applied_garrison: bool = false
+var _phys_op_debrief_slot_counter: int = 0
+
 
 func _ready() -> void:
 	_build_jog_track_3d()
@@ -230,6 +287,11 @@ func _exit_tree() -> void:
 	_csb8005_watch_scramble_elapsed.clear()
 	_hq_meeting_mgr = null
 	_hq_meeting_connected = false
+	_family_outing_active = false
+	_family_outing_leader = null
+	_family_outing_has_prev_pos = false
+	_active_phys_op_id = ""
+	_phys_op_applied_garrison = false
 	_player_ref = null
 	_c295_transport_ref = null
 	_atc_ref = null
@@ -767,6 +829,16 @@ func reset_for_session() -> void:
 	_combat_alert_active = false
 	_garrison_order = ""
 	_garrison_order_timer = 0.0
+	_family_outing_active = false
+	_family_outing_leader = null
+	_family_outing_tick_accum = 0.0
+	_family_outing_bubble_cd = 0.0
+	_family_outing_last_zone = -1
+	_family_outing_bubble_cursor = 0
+	_family_outing_has_prev_pos = false
+	_active_phys_op_id = ""
+	_phys_op_applied_garrison = false
+	_phys_op_debrief_slot_counter = 0
 	_last_phase_key = ""
 	_last_sched_int_key = -1
 	_last_sched_order = ""
@@ -791,6 +863,7 @@ func reset_for_session() -> void:
 			if npc_rst != null and is_instance_valid(npc_rst):
 				if npc_rst._in_family_scene:
 					npc_rst.exit_family_scene_pose()
+				npc_rst.reset_family_outing_state()
 				if npc_rst.is_military:
 					npc_rst.reset_personnel_runtime_state()
 		if IslandCommandManager != null and IslandCommandManager.has_method("register_military_roster"):
@@ -879,6 +952,399 @@ func is_combat_alert_active() -> bool:
 
 func is_volleyball_active() -> bool:
 	return _vball_active
+
+
+# ==============================================================================
+# V15.0.0 WEEKEND FAMILY OUTING, PHYSICAL 3D OPS & ISLAND RUMOR INJECTION
+# ==============================================================================
+func is_family_outing_mode() -> bool:
+	return _family_outing_active
+
+
+func _get_family_outing_offset(npc_id: String) -> Vector3:
+	if npc_id == "fam_wife":
+		return FAMILY_OUTING_WIFE_OFFSET
+	if npc_id == "fam_son":
+		return FAMILY_OUTING_SON_OFFSET
+	return FAMILY_OUTING_DAUGHTER_OFFSET
+
+
+func _get_family_outing_yard_spot(npc_id: String) -> Vector3:
+	if npc_id == "fam_wife":
+		return FAMILY_OUTING_YARD_WIFE
+	if npc_id == "fam_son":
+		return FAMILY_OUTING_YARD_SON
+	return FAMILY_OUTING_YARD_DAUGHTER
+
+
+func set_family_outing_mode(active: bool, player_node: Node3D = null) -> void:
+	if active:
+		if InteriorManager != null and InteriorManager.is_inside_interior:
+			return
+		var leader: Node3D = player_node if (player_node != null and is_instance_valid(player_node)) else _player_ref
+		if (leader == null or not is_instance_valid(leader)) and is_inside_tree():
+			var p_found := get_tree().get_first_node_in_group("player")
+			if p_found is Node3D:
+				leader = p_found as Node3D
+				_player_ref = leader
+		if leader == null or not is_instance_valid(leader) or not leader.visible:
+			return
+		if leader.has_method("is_swimming") and bool(leader.call("is_swimming")):
+			return
+		_family_outing_active = true
+		_family_outing_leader = leader
+		_family_outing_tick_accum = 0.0
+		_family_outing_bubble_cd = 8.0
+		_family_outing_last_zone = -1
+		_family_outing_prev_leader_pos = leader.global_position
+		_family_outing_has_prev_pos = true
+
+		var lpos: Vector3 = leader.global_position
+		var lfwd: Vector3 = -leader.global_transform.basis.z
+		lfwd.y = 0.0
+		lfwd = lfwd.normalized() if lfwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+		var lrgt: Vector3 = leader.global_transform.basis.x
+		lrgt.y = 0.0
+		lrgt = lrgt.normalized() if lrgt.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+		var face_yaw: float = atan2(-lfwd.x, -lfwd.z)
+
+		for i in range(_family_npcs.size()):
+			var fnpc: IslandNPC = _family_npcs[i]
+			if fnpc == null or not is_instance_valid(fnpc):
+				continue
+			var was_indoors: bool = fnpc._staged_indoors or fnpc.goal_mode == "indoor" or fnpc._indoor_state == 2
+			var off_loc: Vector3 = _get_family_outing_offset(fnpc.npc_id)
+			fnpc.set_family_outing_follow(true, off_loc)
+			if was_indoors:
+				var yard_pt: Vector3 = fnpc.snap_point_to_navmesh(_get_family_outing_yard_spot(fnpc.npc_id))
+				fnpc.global_position = yard_pt
+				fnpc.velocity = Vector3.ZERO
+				fnpc.rotation.y = face_yaw
+			var form_target: Vector3 = lpos + lrgt * off_loc.x + (-lfwd) * off_loc.z
+			fnpc.set_family_outing_target(form_target, face_yaw, 0.0)
+
+		if _brain_director != null and is_instance_valid(_brain_director) and _brain_director.has_method("set_family_outing_active"):
+			_brain_director.call("set_family_outing_active", true)
+		if GameState == null or (not GameState.cinematic_playing and not GameState.title_screen_open):
+			var wife_n: IslandNPC = get_npc_by_id("fam_wife")
+			if wife_n != null and wife_n.is_physically_outdoors():
+				wife_n.show_speech_bubble("Cả nhà mình cùng đi dạo quanh Đảo Trường Sa thôi anh Quốc Thông ơi!", 4.8)
+		_last_sched_int_key = -1
+		return
+
+	# Clean release back to normal Utility AI schedules (returning home to prepare dinner / normal routine)
+	var was_active: bool = _family_outing_active
+	_family_outing_active = false
+	_family_outing_leader = null
+	_family_outing_has_prev_pos = false
+	_family_outing_last_zone = -1
+	if _brain_director != null and is_instance_valid(_brain_director) and _brain_director.has_method("set_family_outing_active"):
+		_brain_director.call("set_family_outing_active", false)
+
+	var hr: float = GameState.time_of_day if GameState != null else 16.0
+	var lib_door: Vector3 = _get_door_return_pos("library_hall")
+	var sch_door: Vector3 = _get_door_return_pos("school")
+	var cli_door: Vector3 = _get_door_return_pos("medical_clinic")
+	for i in range(_family_npcs.size()):
+		var fnpc: IslandNPC = _family_npcs[i]
+		if fnpc == null or not is_instance_valid(fnpc):
+			continue
+		fnpc.set_family_outing_follow(false)
+		if was_active:
+			var goal: Dictionary = _resolve_commander_family_goal(fnpc.npc_id, hr, lib_door, sch_door, cli_door)
+			fnpc.set_schedule_goal(goal, false)
+			fnpc.compute_duty_lock()
+			if fnpc.is_student:
+				fnpc.sync_student_outfit_and_backpack(hr)
+			elif fnpc.npc_id == "fam_wife":
+				fnpc.sync_dynamic_outfit(hr, fnpc.goal_activity, fnpc.is_physically_outdoors())
+	_last_sched_int_key = -1
+
+
+func _release_family_outing_and_notify(reason: String) -> void:
+	set_family_outing_mode(false)
+	var dl: Node = get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and dl.has_method("is_family_outing_active") and dl.has_method("set_family_outing_active"):
+		if bool(dl.call("is_family_outing_active")):
+			dl.call("set_family_outing_active", false, reason)
+
+
+func _tick_family_outing(delta: float) -> void:
+	if not _family_outing_active:
+		return
+	if _family_outing_bubble_cd > 0.0:
+		_family_outing_bubble_cd = maxf(0.0, _family_outing_bubble_cd - delta)
+
+	if InteriorManager != null and InteriorManager.is_inside_interior:
+		_release_family_outing_and_notify("interior")
+		return
+	var leader: Node3D = _family_outing_leader if (_family_outing_leader != null and is_instance_valid(_family_outing_leader)) else _player_ref
+	if leader == null or not is_instance_valid(leader) or not leader.visible:
+		_release_family_outing_and_notify("vehicle")
+		return
+	if leader.has_method("is_swimming") and bool(leader.call("is_swimming")):
+		_release_family_outing_and_notify("vehicle")
+		return
+	if GameState != null:
+		var hr_now: float = GameState.time_of_day
+		if hr_now > FAMILY_OUTING_END_HOUR or hr_now < 5.5:
+			_release_family_outing_and_notify("evening")
+			return
+
+	_family_outing_tick_accum += delta
+	if _family_outing_tick_accum < 0.15:
+		return
+	var step_dt: float = _family_outing_tick_accum
+	_family_outing_tick_accum = 0.0
+
+	var lpos: Vector3 = leader.global_position
+	var leader_spd: float = 0.0
+	if _family_outing_has_prev_pos and step_dt > 0.001:
+		var dpx: float = lpos.x - _family_outing_prev_leader_pos.x
+		var dpz: float = lpos.z - _family_outing_prev_leader_pos.z
+		leader_spd = sqrt(dpx * dpx + dpz * dpz) / step_dt
+	_family_outing_prev_leader_pos = lpos
+	_family_outing_has_prev_pos = true
+
+	var lfwd: Vector3 = -leader.global_transform.basis.z
+	lfwd.y = 0.0
+	lfwd = lfwd.normalized() if lfwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+	var lrgt: Vector3 = leader.global_transform.basis.x
+	lrgt.y = 0.0
+	lrgt = lrgt.normalized() if lrgt.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+	var face_yaw: float = atan2(-lfwd.x, -lfwd.z)
+
+	for i in range(_family_npcs.size()):
+		var fnpc: IslandNPC = _family_npcs[i]
+		if fnpc == null or not is_instance_valid(fnpc):
+			continue
+		var off_loc: Vector3 = _get_family_outing_offset(fnpc.npc_id)
+		var form_target: Vector3 = lpos + lrgt * off_loc.x + (-lfwd) * off_loc.z
+		fnpc.set_family_outing_target(form_target, face_yaw, leader_spd)
+
+	# Context-aware overhead NPC chat bubbles (NOT screen toast spam!, cooldown >= 35.0 s)
+	if _family_outing_bubble_cd > 0.0:
+		return
+	if GameState != null and (GameState.cinematic_playing or GameState.title_screen_open):
+		return
+	var zone_hit: int = -1
+	for zi in range(FAMILY_OUTING_LANDMARK_CENTERS.size()):
+		var c: Vector2 = FAMILY_OUTING_LANDMARK_CENTERS[zi]
+		var zdx: float = lpos.x - c.x
+		var zdz: float = lpos.z - c.y
+		if zdx * zdx + zdz * zdz <= FAMILY_OUTING_LANDMARK_RADII_SQ[zi]:
+			zone_hit = zi
+			break
+	if zone_hit < 0 or zone_hit == _family_outing_last_zone:
+		return
+
+	_family_outing_last_zone = zone_hit
+	_family_outing_bubble_cd = FAMILY_OUTING_BUBBLE_COOLDOWN_SEC
+	var speaker_idx: int = _family_outing_bubble_cursor % 3
+	_family_outing_bubble_cursor += 1
+	var speaker_id: String = "fam_wife" if speaker_idx == 0 else ("fam_son" if speaker_idx == 1 else "fam_daughter")
+	var speaker: IslandNPC = get_npc_by_id(speaker_id)
+	if speaker == null or not speaker.is_physically_outdoors():
+		return
+	var bubble_txt: String = _pick_family_outing_landmark_bubble(zone_hit, speaker_id)
+	if not bubble_txt.is_empty():
+		speaker.show_speech_bubble(bubble_txt, 5.2)
+
+
+func _pick_family_outing_landmark_bubble(zone_idx: int, speaker_id: String) -> String:
+	match zone_idx:
+		0: # Flag Square
+			if speaker_id == "fam_wife":
+				return "Đứng trước Cột Mốc Chủ Quyền nhìn cờ Tổ quốc tung bay lòng tự hào quá anh Quốc Thông ơi!"
+			if speaker_id == "fam_son":
+				return "Bố ơi! Chụp cho cả nhà mình một kiểu kỷ niệm bên Cột Mốc Chủ Quyền đi bố!"
+			return "Bố ơi, lá cờ đỏ sao vàng trên Quảng trường bay cao đẹp quá ạ!"
+		1: # Bang Vuong Garden
+			if speaker_id == "fam_wife":
+				return "Vườn Bàng Vuông xanh mát quá anh ơi, hương hoa biển dịu nhẹ làm lòng thư thái hẳn!"
+			if speaker_id == "fam_son":
+				return "Mấy cây Bàng Vuông ở đây tán rộng thật đấy bố, gió biển thổi mát rượi luôn!"
+			return "Bố ơi nhìn nụ hoa Bàng Vuông tròn xoe kìa, tối nay hoa nở chắc thơm lắm!"
+		2, 3: # Beach & Coastal Promenade
+			if speaker_id == "fam_wife":
+				return "Đi dạo ven bờ biển Trường Sa cùng anh và hai con cuối tuần thế này thật hạnh phúc!"
+			if speaker_id == "fam_son":
+				return "Bố ơi biển hôm nay xanh trong thấy tận đáy san hô luôn kìa, đẹp quá bố ơi!"
+			return "Bố ơi sóng biển vỗ êm quá, cún Vàng cũng đang chạy vui bên bờ biển kìa!"
+		4: # Island Market
+			if speaker_id == "fam_wife":
+				return "Chợ Thị Trấn hôm nay bà con bán nhiều cá tươi với rau xanh vườn đảo quá anh ạ!"
+			if speaker_id == "fam_son":
+				return "Đi qua Chợ Thị Trấn cô chú nào cũng tươi cười chào bố mẹ con mình thích thật!"
+			return "Mẹ ơi lát về nhà mình nấu canh chua cá biển nóng cho bố ăn mẹ nhé!"
+		5: # School
+			if speaker_id == "fam_wife":
+				return "Ngôi Trường Tiểu - Trung Học khang trang sạch đẹp thế này hai con đi học thích lắm anh ơi!"
+			if speaker_id == "fam_son":
+				return "Bố ơi kia là lớp 7 của thầy Quân đấy ạ, cuối tuần trường yên tĩnh ghê!"
+			return "Bố ơi lớp Tiểu học của cô Thư có hàng cây trước sân đẹp lắm bố ạ!"
+		_: # Cultural Hall & Volleyball Court
+			if speaker_id == "fam_wife":
+				return "Khu Nhà Văn Hóa và sân bóng chuyền lúc nào cũng rộn ràng tình quân dân anh nhỉ!"
+			if speaker_id == "fam_son":
+				return "Bố ơi sân bóng chuyền quen thuộc của con với các chú Lữ 147 kia rồi!"
+			return "Bố ơi tối nay cả nhà lại ra Nhà Văn Hóa nghe chú Đạt đàn guitar nhé bố!"
+
+
+func apply_physical_op_order(op_id: String, active: bool) -> void:
+	var cid: String = op_id.strip_edges()
+	if active:
+		if cid.is_empty():
+			return
+		_active_phys_op_id = cid
+		if _brain_director != null and is_instance_valid(_brain_director) and _brain_director.has_method("set_active_physical_op_id"):
+			_brain_director.call("set_active_physical_op_id", cid)
+		match cid:
+			"op_combined_arms":
+				_phys_op_applied_garrison = true
+				set_garrison_order("brigade_training", 300.0)
+				return
+			"op_civic_action":
+				_phys_op_applied_garrison = true
+				set_garrison_order("civic_outreach", 300.0)
+				return
+			"op_volleyball_cultural":
+				_phys_op_applied_garrison = true
+				set_garrison_order("cultural_sports", 300.0)
+				return
+			"op_storm_fishing_escort", "op_vip_delegation":
+				_phys_op_applied_garrison = false
+				_last_phase_key = ""
+				_last_sched_int_key = -1
+				_last_sched_order = ""
+				apply_schedule_for_hour(GameState.time_of_day if GameState != null else 8.0, false)
+				return
+			_:
+				return
+
+	# active == false: cleanly clear op override so garrison & Utility AI resume normal routines!
+	if not cid.is_empty() and _active_phys_op_id != cid:
+		return
+	var prev_op: String = _active_phys_op_id
+	_active_phys_op_id = ""
+	if _brain_director != null and is_instance_valid(_brain_director) and _brain_director.has_method("set_active_physical_op_id"):
+		_brain_director.call("set_active_physical_op_id", "")
+	var should_clear_garrison: bool = (
+		_phys_op_applied_garrison
+		or (prev_op == "op_combined_arms" and _garrison_order == "brigade_training")
+		or ((prev_op == "op_civic_action" or prev_op == "op_storm_fishing_escort") and _garrison_order == "civic_outreach")
+		or (prev_op == "op_volleyball_cultural" and _garrison_order == "cultural_sports")
+		or (prev_op == "op_vip_delegation" and _garrison_order == "flag_parade")
+	)
+	_phys_op_applied_garrison = false
+	if should_clear_garrison:
+		set_garrison_order("", 0.0)
+	else:
+		_last_phase_key = ""
+		_last_sched_int_key = -1
+		_last_sched_order = ""
+		apply_schedule_for_hour(GameState.time_of_day if GameState != null else 8.0, false)
+
+
+func _is_combined_arms_debrief_stage() -> bool:
+	if _active_phys_op_id != "op_combined_arms":
+		return false
+	var po: Node = get_node_or_null("/root/PhysicalOperationsDirector")
+	if po == null:
+		return false
+	var stage_v: Variant = po.get("_active_stage")
+	var op_v: Variant = po.get("_active_op_id")
+	if (stage_v is int) and (op_v is String):
+		return str(op_v) == "op_combined_arms" and int(stage_v) >= 4
+	if po.has_method("get_active_operation"):
+		var dict_v: Variant = po.call("get_active_operation")
+		if dict_v is Dictionary:
+			var op_d: Dictionary = dict_v as Dictionary
+			return str(op_d.get("op_id", "")) == "op_combined_arms" and int(op_d.get("stage", 0)) >= 4
+	return false
+
+
+func _resolve_physical_op_override(npc: IslandNPC, _idx: int, hr: float) -> Dictionary:
+	if _active_phys_op_id.is_empty() or npc == null:
+		return {}
+	var id: String = npc.npc_id
+	var grp: String = npc.faction_group
+
+	match _active_phys_op_id:
+		"op_combined_arms":
+			# Stage 4 Debrief assembly at Flag Square for Brigade 147 marines (strictly non-overlapping ranks!)
+			if grp == "marine" and _is_combined_arms_debrief_stage():
+				var dslot: int = _phys_op_debrief_slot_counter
+				_phys_op_debrief_slot_counter += 1
+				var dcol: int = dslot % 5
+				var drow: int = int(dslot / 5)
+				return _plaza_ceremony(9.0 + float(dcol) * 3.4, -129.5 + float(drow) * 3.0)
+		"op_storm_fishing_escort":
+			# Direct 4 Brigade 147 marines to SW Fishing Basin / shelter basin quay (-205, 85 approach) to secure mooring lines!
+			var esc_i: int = STORM_ESCORT_MARINE_IDS.find(id)
+			if esc_i >= 0:
+				var q_pos: Vector3 = STORM_ESCORT_QUAY_SPOTS[esc_i]
+				var q_act: String = "pull_mooring_line" if esc_i < 3 else "radio_shoulder_check"
+				var q_alt: String = "radio_shoulder_check" if esc_i < 3 else "pull_mooring_line"
+				return _outdoor(q_pos, PI, q_act, q_alt, "none", 1.2, "run")
+		"op_vip_delegation":
+			# Position 4 honor-guard soldiers saluting crisply at HQ Gate (2) & Capital Guest House (2)!
+			if id == "hq_guard_1":
+				return _outdoor(HQ_GATE_SENTRY_W, PI, "salute", "salute", "rifle", 0.0, "march")
+			if id == "hq_guard_2":
+				return _outdoor(HQ_GATE_SENTRY_E, PI, "salute", "salute", "rifle", 0.0, "march")
+			if id == "hq_guard_3":
+				return _outdoor(VIP_GUEST_HOUSE_GUARD_N, -PI * 0.5, "salute", "salute", "rifle", 0.0, "march")
+			if id == "hq_guard_4":
+				return _outdoor(VIP_GUEST_HOUSE_GUARD_S, -PI * 0.5, "salute", "salute", "rifle", 0.0, "march")
+		"op_civic_action":
+			# Strictly OUTDOOR youth & civilian joint civic-action support across Garden, Fishing Basin, Beach & School!
+			if hr >= 6.0 and hr < 21.0 and not npc.is_family_outing_follow():
+				match id:
+					"civ_1":
+						return _outdoor(Vector3(-184.5, 2.46, -230.0), -PI * 0.5, "water_garden", "talk_pair", "watering_can", 1.2, "walk")
+					"civ_2":
+						return _outdoor(Vector3(-185.0, 2.65, -124.0), PI, "talk_pair", "wave", "none", 1.4, "walk")
+					"mstu_1":
+						return _outdoor(Vector3(-150.0, 2.48, -139.0), PI, "sweep_broom", "wave", "broom", 1.6, "walk")
+					"mstu_2":
+						return _outdoor(Vector3(-142.0, 2.52, -226.5), 0.0, "sweep_broom", "talk_pair", "broom", 1.6, "walk")
+	return {}
+
+
+func inject_daily_island_rumor(tag: String, text: String, npc_ids: Array = []) -> void:
+	var clean_tag: String = tag.strip_edges().to_lower()
+	var clean_text: String = text.strip_edges()
+	if clean_tag.is_empty() or clean_text.is_empty():
+		return
+	var sm: Node = _social_memory_ref
+	if (sm == null or not is_instance_valid(sm)) and _brain_director != null and is_instance_valid(_brain_director):
+		sm = _brain_director.get_social_memory()
+	if (sm == null or not is_instance_valid(sm)) and is_inside_tree():
+		var tree: SceneTree = get_tree()
+		if tree != null:
+			sm = tree.get_first_node_in_group("npc_social_memory")
+	var now_t: float = _brain_director._elapsed_t if (_brain_director != null and is_instance_valid(_brain_director)) else (float(Time.get_ticks_msec()) * 0.001)
+	var targets := PackedStringArray()
+	if npc_ids.is_empty():
+		targets = DEFAULT_RUMOR_HUB_NPCS
+	else:
+		for raw_id: Variant in npc_ids:
+			var cid: String = str(raw_id).strip_edges()
+			if not cid.is_empty():
+				targets.append(cid)
+	if targets.is_empty():
+		return
+	if sm != null and is_instance_valid(sm):
+		if sm.has_method("broadcast_memory_to_npcs"):
+			sm.call("broadcast_memory_to_npcs", targets, clean_tag, clean_text, now_t, 0, "Nhịp sống Trường Sa")
+		elif sm.has_method("record_memory"):
+			for ti in range(targets.size()):
+				sm.call("record_memory", targets[ti], clean_tag, clean_text, now_t, 0, "Nhịp sống Trường Sa")
+	for ti in range(targets.size()):
+		var t_npc: IslandNPC = get_npc_by_id(targets[ti])
+		if t_npc != null:
+			t_npc.record_episodic_event(clean_tag, 0.04)
 
 
 func _build_jog_track_3d() -> void:
@@ -987,6 +1453,9 @@ func _process(delta: float) -> void:
 		var v_step := _vehicle_poll_accum
 		_vehicle_poll_accum = 0.0
 		_tick_vehicle_crew_sync(v_step)
+
+	# V15.0.0 Weekend Family Outing live formation & landmark overhead chat bubbles
+	_tick_family_outing(delta)
 
 	# Animate parabolic flying volleyball during 16:30-19:30 floodlit match when outdoors
 	_update_volleyball(delta)
@@ -1153,6 +1622,8 @@ func _compute_schedule_int_key(hr: float) -> int:
 	var deleg_bit := 1 if _is_delegation_active() else 0
 	var sub_dep_bit := 1 if is_vehicle_deployed_or_scrambling("ssn189") else 0
 	var weekend_bit := 1 if (GameState != null and GameState.is_weekend()) else 0
+	var op_debrief_bit := 1 if _is_combined_arms_debrief_stage() else 0
+	var family_out_bit := 1 if _family_outing_active else 0
 	return (
 		phase_idx
 		| (radar_shift << 4)
@@ -1170,6 +1641,8 @@ func _compute_schedule_int_key(hr: float) -> int:
 		| (deleg_bit << 23)
 		| (sub_dep_bit << 24)
 		| (weekend_bit << 25)
+		| (op_debrief_bit << 26)
+		| (family_out_bit << 27)
 	)
 
 
@@ -1246,6 +1719,7 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 	_vball_players.clear()
 	_parade_slot_counter = 0
 	_cultural_lib_slot_counter = 0
+	_phys_op_debrief_slot_counter = 0
 	_assigned_post_counts.clear()
 	var prev_vball := _vball_active
 	_vball_active = (hr >= 16.5 and hr < 19.5) or (_garrison_order == "cultural_sports" and hr >= 6.0 and hr < 19.5)
@@ -1291,6 +1765,8 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 		# (yields only to flag_parade; NEVER blocked by combat_alert / training / outreach / cultural_sports!)
 		if _garrison_order != "flag_parade":
 			goal = _resolve_meeting_summon_goal(npc)
+		if goal.is_empty():
+			goal = _resolve_physical_op_override(npc, i, hr)
 		if goal.is_empty():
 			goal = _resolve_garrison_override(npc, i, hr, radar_shift)
 		if goal.is_empty():
@@ -1666,6 +2142,8 @@ func _resolve_family_location_label(_npc: IslandNPC, is_in: bool, room_id: Strin
 
 
 func _resolve_family_activity_label(npc: IslandNPC, is_in: bool, room_id: String, wpos: Vector3) -> String:
+	if npc.is_family_outing_follow():
+		return "Cùng cả nhà đi dạo quanh Đảo Trường Sa"
 	var cur_act := npc._indoor_slot_activity if npc._staged_indoors else npc.goal_activity
 	var cur_slot := npc._indoor_current_slot_name if npc._staged_indoors else npc.goal_slot_name
 	if cur_act == "sleep_lie":
@@ -3487,6 +3965,13 @@ func _resolve_commander_family_goal(
 	sch_door: Vector3,
 	cli_door: Vector3
 ) -> Dictionary:
+	# V15.0.0 Guardrail: while Family Outing is active, NEVER push the 3 family NPCs into any interior!
+	if _family_outing_active:
+		var out_base: Vector3 = _family_outing_leader.global_position if (_family_outing_leader != null and is_instance_valid(_family_outing_leader)) else _get_family_outing_yard_spot(id)
+		var out_act: String = "wife_greet_warm" if id == "fam_wife" else "idle"
+		var out_alt: String = "wife_greet_warm" if id == "fam_wife" else "wave"
+		return _outdoor(out_base, 0.0, out_act, out_alt, "none", 0.0, "walk")
+
 	var home_door := _get_door_return_pos("commander_home")
 	var is_weekend: bool = (GameState != null and GameState.is_weekend())
 	if id == "fam_wife":

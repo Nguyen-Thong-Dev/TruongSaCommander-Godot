@@ -284,6 +284,16 @@ var _family_scene_saved_seat_h: float = 0.46
 var _family_scene_saved_staged: bool = false
 var _family_scene_saved_vis: bool = true
 
+# V15.0.0 Weekend Family Outing follow & Inbox direct-meeting cache (zero per-frame alloc!)
+var _family_outing_follow: bool = false
+var _family_outing_offset: Vector3 = Vector3.ZERO
+var _family_outing_target_pos: Vector3 = Vector3.ZERO
+var _family_outing_face_yaw: float = 0.0
+var _family_outing_leader_speed: float = 0.0
+var _family_outing_has_target: bool = false
+var _family_outing_repath_accum: float = 0.0
+var _last_inbox_meeting_result: Dictionary = {}
+
 # V3.0 Wave 2 — Room-Local Indoor Walking & Living AI State (zero per-frame heap allocations!)
 var _indoor_room_ref: Node3D = null
 var _indoor_slots_cache: Array = []
@@ -617,6 +627,12 @@ func _exit_tree() -> void:
 	_was_sleeping_indoors = false
 	_last_synced_sleep_mood = -1.0
 	_indoor_intent_text = ""
+	_family_outing_follow = false
+	_family_outing_offset = Vector3.ZERO
+	_family_outing_has_target = false
+	_family_outing_leader_speed = 0.0
+	_family_outing_repath_accum = 0.0
+	_last_inbox_meeting_result.clear()
 
 
 func _enforce_npc_visual_hygiene() -> void:
@@ -936,6 +952,8 @@ func get_reflex_mode() -> String:
 
 
 func is_busy_locked() -> bool:
+	if _family_outing_follow:
+		return true
 	if crew_duty_state == CREW_BOARDED_ON_DUTY or crew_duty_state == CREW_SCRAMBLE_TO_VEHICLE:
 		return true
 	if _staged_indoors or _indoor_state != 0:
@@ -1381,6 +1399,8 @@ func reset_personnel_runtime_state() -> void:
 	rank_code = ""
 	assigned_post_id = ""
 	promoted_count = 0
+	reset_family_outing_state()
+	_last_inbox_meeting_result.clear()
 	if crew_duty_state == CREW_BOARDED_ON_DUTY:
 		collision_layer = 8
 		visible = true
@@ -1393,6 +1413,74 @@ func reset_personnel_runtime_state() -> void:
 		cleaned.append(existing_ln)
 	dialogue_pool = cleaned
 	_dialogue_cursor = _rng_seed % maxi(1, dialogue_pool.size())
+
+
+## V15.0.0 Weekend "Ca Nha Cung Di Dao Dao" zero-alloc outdoor follow mode
+func set_family_outing_follow(active: bool, offset_local: Vector3 = Vector3.ZERO) -> void:
+	if active:
+		_family_outing_follow = true
+		_family_outing_offset = offset_local
+		_family_outing_has_target = false
+		_family_outing_leader_speed = 0.0
+		_family_outing_repath_accum = 0.0
+		clear_brain_reflex()
+		_indoor_departing = false
+		_indoor_depart_timer = 0.0
+		_indoor_depart_building_id = ""
+		_indoor_state = 0
+		_current_slot_is_seated = false
+		_current_seat_height = 0.46
+		_weather_shelter_active = false
+		_using_micro_subtarget = false
+		_wall_stuck_timer = 0.0
+		_wall_stuck_count = 0
+		if _staged_indoors:
+			_staged_indoors = false
+			_reset_indoor_walk_state()
+			if InteriorManager != null and InteriorManager.has_method("unregister_live_layer_npc"):
+				InteriorManager.call("unregister_live_layer_npc", self)
+			else:
+				_set_visual_layer_recursive(self, 1)
+		goal_mode = "outdoor_spot"
+		goal_building_id = ""
+		goal_activity = "wife_greet_warm" if npc_id == "fam_wife" else "idle"
+		goal_alt_activity = "wife_greet_warm" if npc_id == "fam_wife" else "wave"
+		goal_prop = "none"
+		goal_alt_prop = "none"
+		goal_move_anim = "walk"
+		goal_move_speed = 2.85
+		goal_patrol_radius = 0.0
+		_apply_context_visibility(false)
+		duty_lock = compute_duty_lock()
+		_sync_rig_indoor_flag()
+		if GameState != null:
+			sync_dynamic_outfit(GameState.time_of_day, goal_activity, true)
+			if is_student:
+				sync_student_outfit_and_backpack(GameState.time_of_day)
+	else:
+		reset_family_outing_state()
+
+
+func is_family_outing_follow() -> bool:
+	return _family_outing_follow
+
+
+func set_family_outing_target(world_pos: Vector3, face_yaw: float, leader_speed: float = 0.0) -> void:
+	_family_outing_target_pos = world_pos
+	_family_outing_face_yaw = face_yaw
+	_family_outing_leader_speed = maxf(0.0, leader_speed)
+	_family_outing_has_target = true
+
+
+func reset_family_outing_state() -> void:
+	_family_outing_follow = false
+	_family_outing_offset = Vector3.ZERO
+	_family_outing_target_pos = Vector3.ZERO
+	_family_outing_face_yaw = 0.0
+	_family_outing_leader_speed = 0.0
+	_family_outing_has_target = false
+	_family_outing_repath_accum = 0.0
+	duty_lock = compute_duty_lock()
 
 
 # ==============================================================================
@@ -2215,6 +2303,13 @@ func configure_profile(profile: Dictionary, player_ref: Node3D, seed_val: int) -
 
 
 func set_schedule_goal(goal: Dictionary, immediate_snap: bool = false) -> void:
+	# V15.0.0 Guardrail: while Family Outing is active, NEVER push the 3 family NPCs into any interior!
+	if _family_outing_follow and not immediate_snap:
+		var req_mode := str(goal.get("mode", "outdoor_spot"))
+		if req_mode == "indoor" or req_mode == "offshore":
+			duty_lock = compute_duty_lock()
+			return
+
 	var prev_mode := goal_mode
 	var prev_indoor_state := _indoor_state
 	var prev_building_id := goal_building_id
@@ -2621,7 +2716,7 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 	# Check whether this NPC belongs inside the currently entered building right now
 	if is_sub_underway_stage:
 		_apply_underway_sub_station_goal()
-	var can_stage_here := is_sub_underway_stage or (goal_mode == "indoor" and goal_building_id == building_id)
+	var can_stage_here := (not _family_outing_follow) and (is_sub_underway_stage or (goal_mode == "indoor" and goal_building_id == building_id))
 	var needs_anti_ghost := (
 		building_id == "commander_home"
 		or (
@@ -5342,6 +5437,115 @@ func _tick_outdoor_movement(delta: float, use_rvo: bool, phys_delta: float = -1.
 		_is_phys_stationary = true
 		return
 
+	# V15.0.0 Weekend Family Outing zero-alloc formation follow (always outdoors, safe NavMesh/ground Y!)
+	if _family_outing_follow:
+		var leader_n: Node3D = _player_ref
+		var raw_fo_target: Vector3 = _family_outing_target_pos
+		var fo_face_yaw: float = _family_outing_face_yaw
+		if not _family_outing_has_target and leader_n != null and is_instance_valid(leader_n):
+			var lfwd: Vector3 = -leader_n.global_transform.basis.z
+			lfwd.y = 0.0
+			lfwd = lfwd.normalized() if lfwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+			var lrgt: Vector3 = leader_n.global_transform.basis.x
+			lrgt.y = 0.0
+			lrgt = lrgt.normalized() if lrgt.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+			raw_fo_target = leader_n.global_position + lrgt * _family_outing_offset.x + (-lfwd) * _family_outing_offset.z
+			fo_face_yaw = atan2(-lfwd.x, -lfwd.z)
+		elif not _family_outing_has_target:
+			raw_fo_target = goal_pos
+			fo_face_yaw = goal_yaw
+
+		_family_outing_repath_accum += delta
+		var fo_target: Vector3 = raw_fo_target
+		if _family_outing_repath_accum >= 0.18 or _nav_agent.target_position.distance_squared_to(raw_fo_target) > 0.45:
+			_family_outing_repath_accum = 0.0
+			fo_target = _snap_to_navmesh(raw_fo_target)
+			goal_pos = fo_target
+			_nav_agent.target_position = fo_target
+		else:
+			fo_target = goal_pos
+
+		var fo_dx: float = fo_target.x - global_position.x
+		var fo_dz: float = fo_target.z - global_position.z
+		var fo_dist: float = sqrt(fo_dx * fo_dx + fo_dz * fo_dz)
+		if fo_dist > 36.0 and leader_n != null and is_instance_valid(leader_n) and leader_n.visible:
+			var safe_catch: Vector3 = _snap_to_navmesh(raw_fo_target)
+			if safe_catch.y >= 2.22:
+				global_position = safe_catch
+				velocity = Vector3.ZERO
+				_cached_horiz_vel = Vector2.ZERO
+				_moving_speed = 0.0
+				rotation.y = fo_face_yaw
+				return
+
+		if fo_dist <= 0.65:
+			_moving_speed = 0.0
+			velocity = Vector3.ZERO
+			_cached_horiz_vel = Vector2.ZERO
+			_is_phys_stationary = true
+			_wall_stuck_timer = 0.0
+			_wall_stuck_count = 0
+			if use_rvo and _nav_agent.avoidance_enabled:
+				_nav_agent.set_velocity(Vector3.ZERO)
+			var idle_yaw: float = fo_face_yaw
+			if leader_n != null and is_instance_valid(leader_n):
+				var pdx_f: float = leader_n.global_position.x - global_position.x
+				var pdz_f: float = leader_n.global_position.z - global_position.z
+				if pdx_f * pdx_f + pdz_f * pdz_f > 0.25:
+					idle_yaw = atan2(-pdx_f, -pdz_f)
+			rotation.y = lerp_angle(rotation.y, idle_yaw, clampf(delta * 5.5, 0.0, 1.0))
+			return
+
+		var fo_step := Vector3(fo_dx, 0.0, fo_dz)
+		if fo_dist > 2.6:
+			var next_fo := _nav_agent.get_next_path_position()
+			var nav_fo := Vector3(next_fo.x - global_position.x, 0.0, next_fo.z - global_position.z)
+			if nav_fo.length_squared() >= 0.01:
+				fo_step = nav_fo
+		var fo_dir := fo_step.normalized()
+		var base_fo_spd: float = maxf(2.55, _family_outing_leader_speed + 0.35)
+		if fo_dist > 8.5:
+			base_fo_spd = 4.65
+		elif fo_dist > 3.8:
+			base_fo_spd = 3.75
+		var fo_spd: float = minf(base_fo_spd, fo_dist / maxf(delta, 0.016))
+		var fo_vel := fo_dir * fo_spd
+		if not use_rvo:
+			_cached_horiz_vel = Vector2.ZERO
+			_is_phys_stationary = true
+			global_position = _snap_to_navmesh(global_position + fo_vel * delta)
+			_moving_speed = Vector2(fo_vel.x, fo_vel.z).length()
+			if _moving_speed > 0.14:
+				rotation.y = lerp_angle(rotation.y, atan2(-fo_vel.x, -fo_vel.z), clampf(delta * 8.0, 0.0, 1.0))
+			return
+		var fo_move_2d := Vector2(fo_vel.x, fo_vel.z) + _compute_soft_npc_separation()
+		if leader_n != null and is_instance_valid(leader_n):
+			var lp_dx: float = global_position.x - leader_n.global_position.x
+			var lp_dz: float = global_position.z - leader_n.global_position.z
+			var lp_d2: float = lp_dx * lp_dx + lp_dz * lp_dz
+			if lp_d2 < 1.05 * 1.05 and lp_d2 > 0.0004:
+				var lp_d: float = sqrt(lp_d2)
+				fo_move_2d += Vector2(lp_dx / lp_d, lp_dz / lp_d) * ((1.05 - lp_d) * 2.2)
+		var max_fo_v: float = maxf(base_fo_spd * 1.15, 2.8)
+		if fo_move_2d.length_squared() > max_fo_v * max_fo_v:
+			fo_move_2d = fo_move_2d.normalized() * max_fo_v
+		_cached_horiz_vel = fo_move_2d
+		_is_phys_stationary = (fo_move_2d.length_squared() < 0.0004 and is_on_floor())
+		if not _is_phys_stationary:
+			var slide_fo_dt := phys_delta if phys_delta > 0.0 else minf(delta, 0.05)
+			_apply_character_slide(_cached_horiz_vel, slide_fo_dt)
+			if global_position.y < 2.22:
+				var clamped_fo := _snap_to_navmesh(global_position)
+				global_position.y = maxf(clamped_fo.y, 2.48)
+			var real_fo_v := get_real_velocity()
+			_moving_speed = Vector2(real_fo_v.x, real_fo_v.z).length()
+			if _moving_speed > 0.16:
+				rotation.y = lerp_angle(rotation.y, atan2(-real_fo_v.x, -real_fo_v.z), clampf(delta * 8.5, 0.0, 1.0))
+		else:
+			velocity = Vector3.ZERO
+			_moving_speed = 0.0
+		return
+
 	var shelter_override := _weather_shelter_active and _indoor_state != 1
 	var target_now := _weather_shelter_pos if shelter_override else (_micro_subtarget if _using_micro_subtarget else goal_pos)
 	var dx_t := target_now.x - global_position.x
@@ -5678,7 +5882,7 @@ func _is_eyes_closed_pose(anim_name: String) -> bool:
 
 
 func _compute_expression_mode(anim_name: String, player_dist_sq: float) -> int:
-	if _in_family_scene:
+	if _in_family_scene or _family_outing_follow:
 		return 1
 	var is_combat_alert := (
 		(_brain_director != null and _brain_director._combat_alert_active)
@@ -5943,8 +6147,8 @@ func _advance_and_apply_pose(delta: float, dist_sq: float, is_lod_far: bool = fa
 		target_anim = "sit_talk" if seated_now else ("listen_nod" if _pair_is_listener else "talk_pair")
 		target_prop = base_prop
 	elif _moving_speed > 0.22:
-		target_anim = goal_move_anim
-		target_prop = goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard" or goal_prop == "watering_can" or goal_prop == "broom" or goal_prop == "fishing_rod") else "none"
+		target_anim = ("run" if _moving_speed > 3.25 else "walk") if _family_outing_follow else goal_move_anim
+		target_prop = "none" if _family_outing_follow else (goal_prop if (goal_prop == "rifle" or goal_prop == "fish_tray" or goal_prop == "clipboard" or goal_prop == "watering_can" or goal_prop == "broom" or goal_prop == "fishing_rod") else "none")
 		stride_coupled = true
 	else:
 		if _micro_stage == 1 and base_alt_anim != base_anim:
@@ -6514,16 +6718,55 @@ func ask_island_news() -> Dictionary:
 func interact_with_commander(player_pos: Vector3) -> String:
 	if get_reflex_priority() < 90:
 		clear_brain_reflex()
+	_last_inbox_meeting_result.clear()
 	var ticks_s: float = float(Time.get_ticks_msec()) * 0.001
 	last_player_greet_t = ticks_s
 	var sm: _SOCIAL_MEMORY = _get_social_memory()
+	var dir := player_pos - global_position
+	_reaction_yaw = atan2(-dir.x, -dir.z)
+
+	# V15.0.0 Direct 3D NPC Meeting for Command Inbox Dossiers ("awaiting_meeting" -> 2x Rapport + salute/handshake!)
+	var dl: Node = get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and dl.has_method("try_complete_npc_meeting_for_inbox"):
+		var rap_before: float = sm.get_commander_rapport(npc_id) if sm != null else -1.0
+		var meet_v: Variant = dl.call("try_complete_npc_meeting_for_inbox", npc_id)
+		if meet_v is Dictionary and not (meet_v as Dictionary).is_empty():
+			var meet_res: Dictionary = meet_v as Dictionary
+			if bool(meet_res.get("completed", meet_res.get("ok", false))):
+				_last_inbox_meeting_result = meet_res
+				if sm != null:
+					var rap_after: float = sm.get_commander_rapport(npc_id)
+					var rap_bonus: float = float(meet_res.get("rapport_bonus", 7.0))
+					if rap_bonus > 0.0 and rap_before >= 0.0 and rap_before < 99.9 and (rap_after - rap_before) < 0.01:
+						sm.add_commander_rapport(npc_id, rap_bonus)
+					mood_energy = clampf(sm.get_mood_energy(npc_id) + 0.14, 0.15, 1.0)
+					sm.set_mood_energy(npc_id, mood_energy)
+				else:
+					mood_energy = clampf(mood_energy + 0.14, 0.15, 1.0)
+				var base_meet_anim: String = _indoor_slot_activity if (_staged_indoors and not _indoor_slot_activity.is_empty()) else goal_activity
+				if _is_bed_lying_pose(base_meet_anim):
+					_reaction_anim = "bed_handshake"
+				elif _current_slot_is_seated:
+					_reaction_anim = "sit_handshake"
+				elif is_military:
+					_reaction_anim = "salute"
+				elif npc_id == "fam_wife":
+					_reaction_anim = "wife_greet_warm"
+				else:
+					_reaction_anim = "handshake_giver"
+				_reaction_timer = 4.6
+				_update_face_expression(0.016, _reaction_anim, true, 0.0)
+				var meet_line: String = str(meet_res.get("dialogue", "")).strip_edges()
+				if meet_line.is_empty():
+					meet_line = "Báo cáo Thủ Trưởng, chúng tôi đã nắm rõ chỉ đạo trực tiếp và sẽ triển khai ngay!"
+				show_speech_bubble(meet_line, 6.0)
+				return meet_line
+
 	if sm != null:
 		mood_energy = clampf(sm.get_mood_energy(npc_id), 0.15, 1.0)
 		if (ticks_s - _last_interact_rapport_t) >= RAPPORT_COOLDOWN_SEC:
 			_last_interact_rapport_t = ticks_s
 			sm.add_commander_rapport(npc_id, 3.0)
-	var dir := player_pos - global_position
-	_reaction_yaw = atan2(-dir.x, -dir.z)
 	_reaction_anim = "salute" if is_military else ("wife_greet_warm" if npc_id == "fam_wife" else "wave")
 	_reaction_timer = 4.2
 	_update_face_expression(0.016, _reaction_anim, true, 0.0)
@@ -6532,8 +6775,188 @@ func interact_with_commander(player_pos: Vector3) -> String:
 	return line
 
 
+func _build_holiday_birthday_prefix() -> String:
+	if GameState == null or not GameState.has_method("get_holiday_for_day"):
+		return ""
+	var hol_v: Variant = GameState.call("get_holiday_for_day")
+	if not (hol_v is Dictionary) or (hol_v as Dictionary).is_empty():
+		return ""
+	var hol: Dictionary = hol_v as Dictionary
+	var hid: String = str(hol.get("id", "")).strip_edges()
+	var h_npc: String = str(hol.get("npc_id", "")).strip_edges()
+	var is_major: bool = bool(hol.get("is_major", false)) or hid.begins_with("tet_")
+	var is_teacher: bool = (npc_id == "sch_teacher" or npc_id == "sch_teacher_2")
+	var is_monk: bool = (body_type == "monk_elder")
+	var is_island_kid: bool = (is_child and faction_group != "commander_family")
+	var is_teen_stu: bool = (is_student and not is_child and not is_teacher and faction_group != "commander_family")
+
+	# 1. THIS NPC's own birthday or family anniversary!
+	if not h_npc.is_empty() and h_npc == npc_id:
+		if npc_id == "fam_daughter":
+			return "Bố ơi! Hôm nay sinh nhật con gái Minh Anh đấy ạ, tối nay cả nhà mình cùng thổi nến cắt bánh kem bố nhé!"
+		if npc_id == "fam_son":
+			return "Bố ơi! Hôm nay sinh nhật con trai Quốc Minh ạ, con hứa tuổi mới sẽ học giỏi và rèn luyện thật khỏe!"
+		if npc_id == "fam_wife":
+			if hid == "wedding_anniversary":
+				return "Anh Quốc Thông ơi, hôm nay là kỷ niệm ngày cưới của vợ chồng mình đấy! Cảm ơn anh luôn thương yêu em và hai con nơi đảo xa!"
+			return "Anh Quốc Thông nhớ sinh nhật em hôm nay làm em vui quá! Tối nay cả nhà mình cắt bánh kem và uống trà sen anh nhé!"
+		if npc_id == "sch_teacher":
+			return "Cảm ơn Thủ Trưởng Quốc Thông đã chúc mừng sinh nhật tôi hôm nay ạ! Các em nhỏ và bé Minh Anh vừa tặng hoa giấy làm tôi xúc động quá!"
+		if is_military:
+			return "Báo cáo Thủ Trưởng! Cảm ơn Thủ Trưởng đã nhớ ngày sinh nhật của tôi hôm nay - đây là nguồn động viên rất lớn cho đơn vị!"
+		return "Cảm ơn Thủ Trưởng đã chúc mừng sinh nhật tôi hôm nay, thật ấm tình quân dân nơi đảo xa!"
+
+	# 2. Commander family reacting to another family member's birthday / anniversary
+	if faction_group == "commander_family" and (hid == "bday_minh_anh" or hid == "bday_quoc_minh" or hid == "bday_phuong_anh" or hid == "wedding_anniversary"):
+		var h_short: String = str(hol.get("short_title", hol.get("title", "ngày vui gia đình")))
+		if npc_id == "fam_wife":
+			return "Anh Quốc Thông ơi, hôm nay là %s của nhà mình đấy, tối nay anh về sớm thổi nến cùng cả nhà nhé!" % h_short
+		return "Bố ơi! Hôm nay là %s của nhà mình, tối nay bố về sớm ăn bánh kem với mẹ và hai con nhé!" % h_short
+
+	if not is_major:
+		return ""
+
+	# 3. Major Island & National Holidays (strictly preserving Vietnamese pronouns for kids, family, teachers & monk!)
+	match hid:
+		"tet_day_1", "tet_day_2", "tet_day_3":
+			if npc_id == "fam_wife":
+				return "Chúc mừng năm mới anh Quốc Thông! Một mùa Xuân Trường Sa thật bình yên và ấm áp bên gia đình mình!"
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Chúc mừng năm mới bố Quốc Thông ạ! Con chúc bố luôn mạnh khỏe và vui vẻ bên mẹ con mình!"
+			if is_island_kid:
+				return "Cháu chúc chú Thủ Trưởng năm mới mạnh khỏe, vui vẻ và thật nhiều may mắn ạ!"
+			if is_monk:
+				return "A Di Đà Phật! Đầu Xuân năm mới, nhà chùa chúc Thủ Trưởng và quân dân Trường Sa vạn sự an khang!"
+			if is_teacher:
+				return "Chúc mừng năm mới Thủ Trưởng Quốc Thông! Thầy cô và học sinh nhà trường chúc Thủ Trưởng cùng gia đình Xuân mới bình an!"
+			if is_teen_stu:
+				return "Em chúc mừng năm mới Thủ Trưởng ạ! Xuân trên đảo Trường Sa năm nay rực rỡ và ấm áp quá!"
+			if is_military:
+				return "Chúc mừng năm mới Thủ Trưởng! Toàn đơn vị đón Xuân mới vui tươi, an toàn và sẵn sàng chiến đấu cao!"
+			return "Chúc mừng năm mới Thủ Trưởng Quốc Thông! Bà con thị trấn đón Tết Trường Sa ấm cúng và phấn khởi lắm ạ!"
+		"navy_day":
+			if npc_id == "fam_wife":
+				return "Chúc mừng Ngày Thành lập Hải quân 07/05 anh Quốc Thông nhé! Em và hai con luôn tự hào về anh!"
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Chúc mừng Ngày Hải quân 07/05 của bố Quốc Thông ạ! Con tự hào về bố và các chú bộ đội lắm!"
+			if is_island_kid:
+				return "Cháu chúc mừng Ngày Hải quân 07/05 chú Thủ Trưởng và các chú bộ đội đảo mình ạ!"
+			if is_monk:
+				return "A Di Đà Phật! Kỷ niệm Ngày Hải quân 07/05, cầu chúc các chiến sĩ vững tay súng bảo vệ biển trời Tổ quốc!"
+			if is_teacher:
+				return "Chúc mừng Ngày Thành lập Hải quân Nhân dân Việt Nam 07/05 Thủ Trưởng Quốc Thông! Nhà trường hôm nay tổ chức kể chuyện truyền thống cho các em!"
+			if is_teen_stu:
+				return "Em chúc mừng Ngày Hải quân 07/05 Thủ Trưởng ạ! Cờ hội hôm nay bay rực rỡ khắp quảng trường!"
+			if is_military:
+				return "Chúc mừng Ngày truyền thống Hải quân Nhân dân Việt Nam 07/05 Thủ Trưởng! Khí thế thi đua toàn đảo đang lên rất cao!"
+			return "Chúc mừng Ngày Hải quân 07/05 Thủ Trưởng Quốc Thông! Bà con thị trấn treo cờ rực rỡ mừng ngày lễ lớn!"
+		"national_day":
+			if npc_id == "fam_wife":
+				return "Mừng Quốc khánh 02/09 anh Quốc Thông ơi! Tối nay cả nhà mình cùng xem pháo hoa trên bầu trời Trường Sa nhé!"
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Bố ơi, mừng Quốc khánh 02/09! Tối nay bố cho con xem pháo hoa rực rỡ trên quảng trường bố nhé!"
+			if is_island_kid:
+				return "Chú Thủ Trưởng ơi, hôm nay Quốc khánh 02/09 cờ đỏ sao vàng đẹp quá, tối cháu háo hức chờ xem pháo hoa ạ!"
+			if is_monk:
+				return "A Di Đà Phật! Kính mừng Quốc khánh 02/09, nguyện cầu đất nước thái bình và biển đảo trường tồn!"
+			if is_teacher:
+				return "Kính chúc Thủ Trưởng ngày Quốc khánh 02/09 trang trọng và ý nghĩa! Cờ hoa khắp đảo hôm nay đẹp quá!"
+			if is_teen_stu:
+				return "Em chào Thủ Trưởng nhân ngày Quốc khánh 02/09 ạ! Tối nay chúng em háo hức đón xem pháo hoa lắm!"
+			if is_military:
+				return "Chúc mừng Quốc khánh 02/09 Thủ Trưởng! Toàn đảo rực rỡ cờ đỏ sao vàng, trực chiến nghiêm và tinh thần phấn khởi!"
+			return "Chúc mừng Quốc khánh 02/09 Thủ Trưởng! Bà con ai cũng háo hức chờ màn pháo hoa tối nay trên đảo!"
+		"mid_autumn_festival":
+			if npc_id == "fam_wife":
+				return "Anh Quốc Thông ơi, Trung Thu trăng rằm trên đảo sáng trong quá, đèn lồng thắp sáng rực rỡ cả thị trấn!"
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Bố ơi! Tết Trung Thu hôm nay đèn lồng đẹp quá, tối nay bố rước đèn phá cỗ cùng mẹ con mình nhé!"
+			if is_island_kid:
+				return "Chú Thủ Trưởng ơi! Hôm nay Tết Trung Thu cháu được rước đèn lồng ông sao và phá cỗ vui quá trời ạ!"
+			if is_monk:
+				return "A Di Đà Phật! Đêm hội Trăng Rằm Trung Thu an lành, tiếng cười trẻ thơ vang vọng khắp đảo thật hoan hỷ!"
+			if is_teacher:
+				return "Chúc Thủ Trưởng Đêm Hội Trăng Rằm Trung Thu ấm áp! Các em học sinh hôm nay chuẩn bị đèn lồng rất đẹp ạ!"
+			if is_teen_stu:
+				return "Em chúc Thủ Trưởng Trung Thu vui vẻ ạ! Đèn lồng đỏ vàng tối nay lung linh khắp đảo!"
+			if is_military:
+				return "Chúc Thủ Trưởng và gia đình Đêm Hội Trung Thu đầm ấm! Anh em đơn vị cũng đã trang trí đèn lồng cho các cháu nhỏ!"
+			return "Chúc Thủ Trưởng và gia đình Tết Trung Thu đoàn viên ấm áp! Đèn lồng đêm nay thắp sáng cả khu dân cư!"
+		"vietnamese_teachers_day":
+			if npc_id == "sch_teacher_2":
+				return "Cảm ơn Thủ Trưởng Quốc Thông nhân Ngày Nhà giáo Việt Nam 20/11! Em Quốc Minh và các em THCS hôm nay gửi lời chúc làm thầy trò rất xúc động ạ!"
+			if npc_id == "sch_teacher":
+				return "Cảm ơn Thủ Trưởng Quốc Thông nhân Ngày Nhà giáo 20/11! Bé Minh Anh và các em Tiểu học tặng hoa làm tôi hạnh phúc lắm ạ!"
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Bố ơi, hôm nay Ngày Nhà giáo 20/11, con vừa chúc mừng cô Thư và thầy Quân ở trường đấy ạ!"
+			if is_island_kid:
+				return "Chú Thủ Trưởng ơi, hôm nay 20/11 cháu vừa tặng hoa chúc mừng cô giáo Thư và thầy Quân ạ!"
+			if is_monk:
+				return "A Di Đà Phật! Kỷ niệm Ngày Nhà giáo 20/11, thật trân quý tấm lòng các thầy cô gieo chữ nơi đảo xa!"
+			if is_military:
+				return "Chào Thủ Trưởng nhân ngày 20/11! Đơn vị đã gửi bó hoa tươi chúc mừng các thầy cô Trường Tiểu - Trung Học Trường Sa!"
+			return "Chào Thủ Trưởng ngày 20/11! Bà con thị trấn hôm nay đến thăm và tri ân cô Thư, thầy Quân rất ấm tình!"
+		"vpa_founding_day":
+			if npc_id == "fam_wife":
+				return "Chúc mừng Ngày Thành lập Quân đội 22/12 anh Quốc Thông nhé! Tự hào lắm người lính Trường Sa!"
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Chúc mừng Ngày Quân đội 22/12 của bố Quốc Thông ạ!"
+			if is_island_kid:
+				return "Cháu chúc mừng Ngày Quân đội 22/12 chú Thủ Trưởng và các chú bộ đội ạ!"
+			if is_monk:
+				return "A Di Đà Phật! Mừng Ngày Thành lập QĐNDVN 22/12, chúc toàn quân vững chí bền lòng!"
+			if is_military:
+				return "Chúc mừng Ngày Thành lập Quân đội Nhân dân Việt Nam 22/12 Thủ Trưởng! Tinh thần quân dân trên đảo vô cùng sôi nổi!"
+			return "Chúc mừng Ngày Quân đội 22/12 Thủ Trưởng Quốc Thông! Bà con thị trấn luôn sát cánh cùng các chiến sĩ!"
+		"childrens_day":
+			if npc_id == "fam_wife":
+				return "Anh Quốc Thông ơi, hôm nay Quốc tế Thiếu nhi 01/06 hai con vui lắm, tối nay cả nhà tổ chức liên hoan nhỏ nhé!"
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Bố ơi! Hôm nay Quốc tế Thiếu nhi 01/06 vui quá, con cảm ơn bố mẹ luôn thương yêu con!"
+			if is_island_kid:
+				return "Chú Thủ Trưởng ơi, hôm nay mùng 1 tháng 6 cháu vui quá, được chơi trò chơi và nhận quà đất liền ạ!"
+			if is_teacher:
+				return "Chào Thủ Trưởng ngày Quốc tế Thiếu nhi 01/06! Hôm nay các em học sinh trên đảo vui như ngày hội ạ!"
+			if is_military:
+				return "Chào Thủ Trưởng nhân ngày Quốc tế Thiếu nhi 01/06! Anh em đã chuẩn bị nhiều phần quà tặng các cháu nhỏ trên đảo!"
+			return "Chào Thủ Trưởng ngày 01/06! Không khí vui tươi của các cháu nhỏ làm cả đảo rộn ràng hẳn lên!"
+		"vietnamese_womens_day":
+			if npc_id == "fam_wife":
+				return "Cảm ơn anh Quốc Thông nhân ngày Phụ nữ Việt Nam 20/10 nhé! Ở Trường Sa có anh và hai con là món quà lớn nhất của em!"
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Bố ơi, hôm nay 20/10 con vừa chúc mừng mẹ Phương Anh và cô giáo Thư đấy ạ!"
+			if is_island_kid:
+				return "Chú Thủ Trưởng ơi, hôm nay 20/10 cháu vừa vẽ thiệp tặng mẹ và cô giáo Thư ạ!"
+			if is_teacher:
+				return "Cảm ơn Thủ Trưởng nhân ngày Phụ nữ Việt Nam 20/10! Hôm nay không khí trên đảo thật ấm áp ạ!"
+			if is_military:
+				return "Chào Thủ Trưởng nhân ngày 20/10! Đơn vị đã gửi lời chúc tốt đẹp tới chị Phương Anh, các nữ quân y và chị em trên đảo!"
+			return "Chào Thủ Trưởng ngày 20/10! Chị em phụ nữ thị trấn hôm nay vui tươi và phấn khởi lắm ạ!"
+		"ho_chi_minh_birthday", "war_invalids_martyrs_day":
+			var h_title_n: String = str(hol.get("short_title", hol.get("title", "ngày lễ trọng đại")))
+			if npc_id == "fam_wife":
+				return "Anh Quốc Thông ơi, hôm nay %s, không khí toàn đảo thật trang nghiêm và đầy tự hào anh ạ!" % h_title_n
+			if npc_id == "fam_son" or npc_id == "fam_daughter":
+				return "Bố ơi, hôm nay %s, ở trường con cùng các bạn nghe kể chuyện về biển đảo trang nghiêm lắm ạ!" % h_title_n
+			if is_island_kid:
+				return "Cháu chào chú Thủ Trưởng ạ! Hôm nay %s, cháu cùng các bạn học tập thật chăm ngoan ạ!" % h_title_n
+			if is_monk:
+				return "A Di Đà Phật! Hôm nay %s, nhà chùa đã thắp hương cầu nguyện bình an và tưởng nhớ công ơn các bậc tiền nhân!" % h_title_n
+			if is_military:
+				return "Báo cáo Thủ Trưởng! Nhân dịp %s, toàn đơn vị duy trì nghiêm kỷ luật và dâng hương tưởng niệm trang trọng!" % h_title_n
+			return "Chào Thủ Trưởng nhân dịp %s! Quân dân toàn đảo hôm nay đều hướng lòng thành kính và thi đua công tác tốt!" % h_title_n
+		_:
+			return ""
+
+
 func get_dialogue_data(player_pos: Vector3) -> Dictionary:
 	var line := interact_with_commander(player_pos)
+	var had_inbox_meeting: bool = not _last_inbox_meeting_result.is_empty()
+	if not had_inbox_meeting:
+		var hol_prefix: String = _build_holiday_birthday_prefix()
+		if not hol_prefix.is_empty() and not line.begins_with(hol_prefix):
+			line = hol_prefix + " " + line
+			show_speech_bubble(line, 5.8)
 	return {
 		"npc": self,
 		"name": display_name,
@@ -6541,6 +6964,8 @@ func get_dialogue_data(player_pos: Vector3) -> Dictionary:
 		"speech": line,
 		"is_military": is_military,
 		"can_boost": (_encouraged_day != GameState.day_count),
+		"inbox_meeting_completed": had_inbox_meeting,
+		"inbox_meeting": _last_inbox_meeting_result,
 	}
 
 

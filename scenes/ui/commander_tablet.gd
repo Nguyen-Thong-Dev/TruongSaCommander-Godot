@@ -29,6 +29,10 @@ signal sail_to_gps_requested(world_xz: Vector2, label: String)
 signal ship_action_requested(ship_id: String, action_id: String)
 signal sar_camera_requested()
 signal sar_self_pilot_requested(target_pos: Vector3, label: String)
+signal field_camera_requested()
+signal week_skip_requested()
+signal family_outing_toggled(active: bool)
+signal open_journal_requested(entry: Dictionary)
 
 const TAB_MAP: int = 0
 const TAB_NAVY: int = 1
@@ -3100,13 +3104,47 @@ var _btn_pers_jump_approvals: Button = null
 var _expanded_post_npc_id: String = ""
 var _suppress_personnel_signal_refresh: bool = false
 
-# Tab 4 Nhiệm Vụ refs (3 Sub-Modes: "patrol" Tuần Tra | "approvals" Phê Duyệt | "events" Sự Kiện)
+# Tab 4 Nhiệm Vụ refs (3 Sub-Modes: "ops" Chiến Dịch 3D | "inbox" Hòm Thư & Duyệt | "stories" 12 Chuỗi Truyện)
 var _tab_missions_root: Control = null
-var _missions_mode: String = "patrol" # "patrol" | "approvals" | "events"
+var _missions_mode: String = "ops" # "ops" | "inbox" | "stories"
+var _explicit_missions_mode_open: bool = false
 var _missions_mode_bar: HBoxContainer = null
 var _btn_missions_mode_patrol: Button = null
 var _btn_missions_mode_approvals: Button = null
 var _btn_missions_mode_events: Button = null
+
+# Tab 4 Sub-Mode 1: Chiến Dịch 3D (PhysicalOperationsDirector + Preserved Patrol/SAR/HQ Meeting + Quiet Log)
+var _ops_sc: ScrollContainer = null
+var _ops_vb: VBoxContainer = null
+var _ops_active_card_vb: VBoxContainer = null
+var _ops_active_progress_bar: ProgressBar = null
+var _ops_active_status_lbl: Label = null
+var _ops_catalog_grid: GridContainer = null
+var _ops_feedback_lbl: Label = null
+var _ops_patrol_toggle_btn: Button = null
+var _ops_patrol_host: PanelContainer = null
+var _ops_patrol_expanded: bool = false
+var _ops_sar_toggle_btn: Button = null
+var _ops_sar_expanded: bool = true
+var _ops_log_vb: VBoxContainer = null
+var _ops_tab_dirty: bool = true
+var _ops_refresh_accum: float = 0.0
+
+# Tab 4 Sub-Mode 2 top section: Hòm Thư & Công Văn Hôm Nay (DailyLifeDirector)
+var _daily_inbox_card: PanelContainer = null
+var _daily_inbox_vb: VBoxContainer = null
+var _daily_inbox_feedback_lbl: Label = null
+var _daily_inbox_feedback_text: String = ""
+
+# Tab 4 Sub-Mode 3: 12 Chuỗi Truyện (DailyLifeDirector)
+var _stories_sc: ScrollContainer = null
+var _stories_vb: VBoxContainer = null
+var _stories_tab_dirty: bool = true
+var _stories_feedback_text: String = ""
+
+# V15.0.0 Director safe refs
+var _daily_life_ref: Node = null
+var _phys_ops_ref: Node = null
 
 # Tab 4 Sub-Mode 1: Tuần Tra
 var _patrol_panel: Control = null
@@ -3173,6 +3211,7 @@ var _style_btn_active: StyleBoxFlat = null
 var _style_btn_gold: StyleBoxFlat = null
 var _style_btn_danger: StyleBoxFlat = null
 var _style_btn_pressed: StyleBoxFlat = null
+var _style_btn_disabled: StyleBoxFlat = null
 var _style_tab_compact: StyleBoxFlat = null
 var _style_tab_compact_active: StyleBoxFlat = null
 var _style_tab_urgent: StyleBoxFlat = null
@@ -3185,6 +3224,7 @@ var _style_btn_compact_gold: StyleBoxFlat = null
 var _style_btn_compact_cyan: StyleBoxFlat = null
 var _style_btn_compact_emerald: StyleBoxFlat = null
 var _style_btn_compact_danger: StyleBoxFlat = null
+var _style_btn_compact_disabled: StyleBoxFlat = null
 var _style_btn_amber_tactical: StyleBoxFlat = null
 var _style_btn_exercise_start: StyleBoxFlat = null
 var _style_chip_off: StyleBoxFlat = null
@@ -3251,6 +3291,7 @@ func _ready() -> void:
 	if oil_mgr != null and oil_mgr.has_signal("oil_state_changed"):
 		if not oil_mgr.is_connected("oil_state_changed", _on_oil_gas_state_changed):
 			oil_mgr.connect("oil_state_changed", _on_oil_gas_state_changed)
+	_bind_v15_directors()
 	_sync_approval_counts_from_manager()
 	call_deferred("_bind_sar_manager_if_ready")
 	call_deferred("_bind_meeting_manager_if_ready")
@@ -3294,6 +3335,7 @@ func _exit_tree() -> void:
 	if oil_mgr != null and is_instance_valid(oil_mgr) and oil_mgr.has_signal("oil_state_changed"):
 		if oil_mgr.is_connected("oil_state_changed", _on_oil_gas_state_changed):
 			oil_mgr.disconnect("oil_state_changed", _on_oil_gas_state_changed)
+	_unbind_v15_directors()
 	if _atc_panel_view != null and is_instance_valid(_atc_panel_view) and _atc_panel_view.has_signal("toast_requested"):
 		if _atc_panel_view.is_connected("toast_requested", _on_atc_panel_toast):
 			_atc_panel_view.disconnect("toast_requested", _on_atc_panel_toast)
@@ -3315,6 +3357,24 @@ func _exit_tree() -> void:
 	_meeting_mgr_ref = null
 	_sar_card_timer_lbl = null
 	_sar_card_detail_lbl = null
+	_ops_sc = null
+	_ops_vb = null
+	_ops_active_card_vb = null
+	_ops_active_progress_bar = null
+	_ops_active_status_lbl = null
+	_ops_catalog_grid = null
+	_ops_feedback_lbl = null
+	_ops_patrol_toggle_btn = null
+	_ops_patrol_host = null
+	_ops_sar_toggle_btn = null
+	_ops_log_vb = null
+	_daily_inbox_card = null
+	_daily_inbox_vb = null
+	_daily_inbox_feedback_lbl = null
+	_stories_sc = null
+	_stories_vb = null
+	_daily_life_ref = null
+	_phys_ops_ref = null
 	_atc_panel_view = null
 	_player_ref = null
 	_jeep_ref = null
@@ -3501,7 +3561,7 @@ func _bind_meeting_manager_if_ready() -> void:
 
 
 func _on_meeting_or_delegation_changed(_state: Dictionary) -> void:
-	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "events":
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "ops":
 		_refresh_events_subpanel()
 	else:
 		_events_tab_dirty = true
@@ -3510,15 +3570,22 @@ func _on_meeting_or_delegation_changed(_state: Dictionary) -> void:
 func _on_calendar_date_changed(_cal: Dictionary) -> void:
 	if visible and _active_tab == TAB_PROFILE:
 		_refresh_profile_tab()
-	elif visible and _active_tab == TAB_MISSIONS and _missions_mode == "events":
-		_refresh_events_subpanel()
+	elif visible and _active_tab == TAB_MISSIONS:
+		if _missions_mode == "ops":
+			_refresh_ops_subpanel(true)
+		elif _missions_mode == "inbox":
+			_refresh_approvals_tab()
+		elif _missions_mode == "stories":
+			_refresh_stories_subpanel()
 	else:
 		_events_tab_dirty = true
+		_ops_tab_dirty = true
+		_stories_tab_dirty = true
 
 
 func _on_sar_state_changed(_snap: Dictionary) -> void:
 	_update_approval_tab_badge()
-	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "events":
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "ops":
 		_refresh_events_subpanel()
 	else:
 		_events_tab_dirty = true
@@ -3543,12 +3610,12 @@ func _on_fleet_status_changed() -> void:
 		_refresh_air_squadron_tab()
 	else:
 		_air_tab_dirty = true
-	if _active_tab == TAB_MISSIONS and _missions_mode == "patrol":
+	if _active_tab == TAB_MISSIONS and _missions_mode == "ops" and _ops_patrol_expanded:
 		_refresh_patrol_subpanel(false)
 
 
 func _on_civic_tasks_changed() -> void:
-	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "events":
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "ops":
 		_refresh_events_subpanel()
 	else:
 		_events_tab_dirty = true
@@ -3562,9 +3629,9 @@ func _on_life_data_changed() -> void:
 		elif _island_mode == "civic":
 			_refresh_civic_tab()
 	elif visible and _active_tab == TAB_MISSIONS:
-		if _missions_mode == "approvals":
+		if _missions_mode == "inbox":
 			_refresh_approvals_tab()
-		elif _missions_mode == "events":
+		elif _missions_mode == "ops":
 			_refresh_events_subpanel()
 	elif visible and _active_tab == TAB_PROFILE:
 		_refresh_profile_tab()
@@ -3589,9 +3656,9 @@ func _on_approvals_changed(pending_count: int, urgent_count: int) -> void:
 	_approval_urgent_count = maxi(0, urgent_count)
 	_update_approval_tab_badge()
 	if not _suppress_approvals_signal_refresh and visible and _active_tab == TAB_MISSIONS:
-		if _missions_mode == "approvals":
+		if _missions_mode == "inbox":
 			_refresh_approvals_tab()
-		elif _missions_mode == "events":
+		elif _missions_mode == "ops":
 			_refresh_events_subpanel()
 
 
@@ -3601,7 +3668,7 @@ func _on_personnel_changed() -> void:
 		return
 	if _active_tab == TAB_ISLAND and _island_mode == "personnel" and not _suppress_personnel_signal_refresh:
 		_refresh_personnel_tab()
-	elif _active_tab == TAB_MISSIONS and _missions_mode == "approvals" and not _suppress_approvals_signal_refresh:
+	elif _active_tab == TAB_MISSIONS and _missions_mode == "inbox" and not _suppress_approvals_signal_refresh:
 		_refresh_approvals_tab()
 
 
@@ -3613,7 +3680,7 @@ func _on_logistics_mission_changed(_state: Dictionary) -> void:
 
 func _on_warehouse_stock_changed(_stock_key: String, _new_value: int) -> void:
 	_refresh_logistics_card()
-	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "patrol":
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "ops" and _ops_patrol_expanded:
 		_refresh_patrol_subpanel(false)
 
 
@@ -3730,6 +3797,11 @@ func _init_styles() -> void:
 	_style_btn_pressed = _style_btn.duplicate() as StyleBoxFlat
 	_style_btn_pressed.bg_color = Color(0.18, 0.48, 0.64, 0.98)
 
+	_style_btn_disabled = _style_btn.duplicate() as StyleBoxFlat
+	_style_btn_disabled.bg_color = Color(0.06, 0.14, 0.24, 0.88)
+	_style_btn_disabled.border_color = Color(0.42, 0.68, 0.84, 0.62)
+	_style_btn_disabled.set_border_width_all(1)
+
 	_style_tab_compact = _style_btn.duplicate() as StyleBoxFlat
 	_style_tab_compact.set_corner_radius_all(7)
 	_style_tab_compact.content_margin_left = 3.0
@@ -3799,6 +3871,11 @@ func _init_styles() -> void:
 	_style_btn_compact_danger.content_margin_top = 4.0
 	_style_btn_compact_danger.content_margin_right = 5.0
 	_style_btn_compact_danger.content_margin_bottom = 4.0
+
+	_style_btn_compact_disabled = _style_btn_compact.duplicate() as StyleBoxFlat
+	_style_btn_compact_disabled.bg_color = Color(0.06, 0.14, 0.24, 0.88)
+	_style_btn_compact_disabled.border_color = Color(0.42, 0.68, 0.84, 0.62)
+	_style_btn_compact_disabled.set_border_width_all(1)
 
 	_style_btn_amber_tactical = _style_btn.duplicate() as StyleBoxFlat
 	_style_btn_amber_tactical.bg_color = Color(0.46, 0.19, 0.04, 0.96)
@@ -3963,12 +4040,25 @@ func _make_btn(txt: String, min_sz: Vector2, style: StyleBox = null, col: Color 
 	b.custom_minimum_size = min_sz
 	b.add_theme_font_size_override("font_size", 14)
 	b.add_theme_color_override("font_color", col)
+	b.add_theme_color_override("font_disabled_color", Color(0.76, 0.86, 0.94, 0.88))
 	var st := style if style != null else _style_btn
+	var is_compact_st: bool = (
+		st == _style_btn_compact
+		or st == _style_btn_compact_active
+		or st == _style_btn_compact_gold
+		or st == _style_btn_compact_cyan
+		or st == _style_btn_compact_emerald
+		or st == _style_btn_compact_danger
+	)
+	var st_disabled: StyleBox = _style_btn_compact_disabled if is_compact_st else _style_btn_disabled
 	b.add_theme_stylebox_override("normal", st)
 	b.add_theme_stylebox_override("hover", st)
 	b.add_theme_stylebox_override("pressed", _style_btn_pressed)
+	if st_disabled != null:
+		b.add_theme_stylebox_override("disabled", st_disabled)
 	if not icon_id.is_empty():
 		UIIcons.apply_button_icon(b, icon_id, 18, icon_tint)
+		b.add_theme_color_override("icon_disabled_color", Color(0.76, 0.86, 0.94, 0.84))
 	b.pressed.connect(func() -> void:
 		if AudioManager != null and AudioManager.has_method("play_ui_click"):
 			AudioManager.call("play_ui_click")
@@ -4022,10 +4112,11 @@ func _build_tablet_ui() -> void:
 		tb.pressed.connect(func() -> void:
 			if ti == TAB_MISSIONS:
 				if _is_maritime_sar_waiting_dispatch():
-					_missions_mode = "events"
+					_missions_mode = "ops"
+					_ops_sar_expanded = true
 					_sync_missions_mode_visuals()
 				elif _approval_urgent_count > 0:
-					_missions_mode = "approvals"
+					_missions_mode = "inbox"
 					_sync_missions_mode_visuals()
 			select_tab(ti)
 		)
@@ -5825,19 +5916,27 @@ func _dispatch_su30_from_air_tab(mission_type: String) -> void:
 		_map_canvas.queue_redraw()
 
 
-func _build_patrol_subpanel(parent: Control) -> void:
-	_patrol_sc = ScrollContainer.new()
-	_patrol_sc.name = "PatrolMissionsScroll"
-	_patrol_sc.scroll_deadzone = 18
-	_patrol_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_patrol_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	parent.add_child(_patrol_sc)
+func _build_patrol_subpanel(parent: Control, embed_in_scroll: ScrollContainer = null) -> void:
+	if embed_in_scroll != null:
+		_patrol_sc = embed_in_scroll
+		_patrol_vb = VBoxContainer.new()
+		_patrol_vb.name = "PatrolMissionsRootVBox"
+		_patrol_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_patrol_vb.add_theme_constant_override("separation", 8)
+		parent.add_child(_patrol_vb)
+	else:
+		_patrol_sc = ScrollContainer.new()
+		_patrol_sc.name = "PatrolMissionsScroll"
+		_patrol_sc.scroll_deadzone = 18
+		_patrol_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_patrol_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		parent.add_child(_patrol_sc)
 
-	_patrol_vb = VBoxContainer.new()
-	_patrol_vb.name = "PatrolMissionsRootVBox"
-	_patrol_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_patrol_vb.add_theme_constant_override("separation", 8)
-	_patrol_sc.add_child(_patrol_vb)
+		_patrol_vb = VBoxContainer.new()
+		_patrol_vb.name = "PatrolMissionsRootVBox"
+		_patrol_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_patrol_vb.add_theme_constant_override("separation", 8)
+		_patrol_sc.add_child(_patrol_vb)
 
 	# 1. Compact 4-KPI Strip (Su-30MK2 | Nhiệm Vụ | Kho Jet-A1 | Thành Tích)
 	var kpi_card := PanelContainer.new()
@@ -6646,7 +6745,8 @@ func set_command_mode(mode: String) -> void:
 		set_island_mode("personnel")
 		select_tab(TAB_ISLAND)
 	elif mode == "air_patrol":
-		set_missions_mode("patrol")
+		_ops_patrol_expanded = true
+		set_missions_mode("ops")
 		select_tab(TAB_MISSIONS)
 	else:
 		set_navy_mode("fleet")
@@ -6654,9 +6754,12 @@ func set_command_mode(mode: String) -> void:
 
 
 func open_air_patrol_tab() -> void:
-	_missions_mode = "patrol"
+	_ops_patrol_expanded = true
+	_missions_mode = "ops"
+	_explicit_missions_mode_open = true
 	_sync_missions_mode_visuals()
 	open_tablet(TAB_MISSIONS)
+	_explicit_missions_mode_open = false
 
 
 func open_personnel_tab() -> void:
@@ -9389,6 +9492,9 @@ func _refresh_profile_tab() -> void:
 		)
 		wrow.add_child(b_wpin)
 
+	# 2B. V15.0.0 Profile Expansions: 4 Clean Cards (Calendar/4 Seasons, Family Outing, 15-Day Journals, 10 Career Milestones)
+	_build_profile_v15_cards()
+
 	# 3. Photo Album (real PNG thumbnails from user://photos/)
 	var a_hdr := _wrap_icon_label(UIIcons.make_icon_label("photo", "ALBUM ẢNH ĐẠI TÁ %s (%d ảnh đã lưu tại user://photos/)" % [cmd_name.to_upper(), GameState.photo_album.size()], 14, Color(0.54, 0.94, 1.0), Color(0.54, 0.94, 1.0), 17))
 	_profile_vb.add_child(a_hdr)
@@ -9897,7 +10003,7 @@ func _refresh_exercise_bda_only() -> void:
 
 
 # ==============================================================================
-# TAB 4 (TAB_MISSIONS = 4) — NHIỆM VỤ (3 SUB-MODES: TUẦN TRA | PHÊ DUYỆT | SỰ KIỆN)
+# TAB 4 (TAB_MISSIONS = 4) — NHIỆM VỤ (3 SUB-MODES: CHIẾN DỊCH 3D | HÒM THƯ & DUYỆT | 12 CHUỖI TRUYỆN)
 # ==============================================================================
 func _build_tab_missions(parent: Control) -> Control:
 	_tab_missions_root = Control.new()
@@ -9911,34 +10017,34 @@ func _build_tab_missions(parent: Control) -> Control:
 	outer_vb.add_theme_constant_override("separation", 6)
 	_tab_missions_root.add_child(outer_vb)
 
-	# 3-button Segmented Mode Bar: Tuần Tra | Phê Duyệt | Sự Kiện
+	# 3-button Segmented Mode Bar: Chiến Dịch 3D | Hòm Thư & Duyệt | 12 Chuỗi Truyện
 	_missions_mode_bar = HBoxContainer.new()
 	_missions_mode_bar.name = "MissionsModeBar"
 	_missions_mode_bar.add_theme_constant_override("separation", 6)
 	outer_vb.add_child(_missions_mode_bar)
 
-	_btn_missions_mode_patrol = _make_btn("Tuần Tra", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "patrol", Color(0.38, 0.94, 1.0))
-	_btn_missions_mode_patrol.name = "BtnMissionsModePatrol"
+	_btn_missions_mode_patrol = _make_btn("Chiến Dịch 3D", Vector2(0, 40), _style_btn_compact_active, Color(1.0, 0.96, 0.74), "patrol", Color(0.38, 0.94, 1.0))
+	_btn_missions_mode_patrol.name = "BtnMissionsModeOps"
 	_btn_missions_mode_patrol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_missions_mode_patrol.clip_text = true
 	_btn_missions_mode_patrol.add_theme_font_size_override("font_size", 13)
-	_btn_missions_mode_patrol.pressed.connect(func() -> void: set_missions_mode("patrol"))
+	_btn_missions_mode_patrol.pressed.connect(func() -> void: set_missions_mode("ops"))
 	_missions_mode_bar.add_child(_btn_missions_mode_patrol)
 
-	_btn_missions_mode_approvals = _make_btn("Phê Duyệt", Vector2(0, 40), _style_btn_compact, Color(0.95, 0.99, 1.0), "check", Color(1.0, 0.80, 0.34))
-	_btn_missions_mode_approvals.name = "BtnMissionsModeApprovals"
+	_btn_missions_mode_approvals = _make_btn("Hòm Thư & Duyệt", Vector2(0, 40), _style_btn_compact, Color(0.95, 0.99, 1.0), "check", Color(1.0, 0.80, 0.34))
+	_btn_missions_mode_approvals.name = "BtnMissionsModeInbox"
 	_btn_missions_mode_approvals.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_missions_mode_approvals.clip_text = true
 	_btn_missions_mode_approvals.add_theme_font_size_override("font_size", 13)
-	_btn_missions_mode_approvals.pressed.connect(func() -> void: set_missions_mode("approvals"))
+	_btn_missions_mode_approvals.pressed.connect(func() -> void: set_missions_mode("inbox"))
 	_missions_mode_bar.add_child(_btn_missions_mode_approvals)
 
-	_btn_missions_mode_events = _make_btn("Sự Kiện", Vector2(0, 40), _style_btn_compact, Color(0.95, 0.99, 1.0), "clipboard", Color(0.56, 0.96, 0.78))
-	_btn_missions_mode_events.name = "BtnMissionsModeEvents"
+	_btn_missions_mode_events = _make_btn("12 Chuỗi Truyện", Vector2(0, 40), _style_btn_compact, Color(0.95, 0.99, 1.0), "book", Color(0.56, 0.96, 0.78))
+	_btn_missions_mode_events.name = "BtnMissionsModeStories"
 	_btn_missions_mode_events.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_missions_mode_events.clip_text = true
 	_btn_missions_mode_events.add_theme_font_size_override("font_size", 13)
-	_btn_missions_mode_events.pressed.connect(func() -> void: set_missions_mode("events"))
+	_btn_missions_mode_events.pressed.connect(func() -> void: set_missions_mode("stories"))
 	_missions_mode_bar.add_child(_btn_missions_mode_events)
 
 	var m_stack := Control.new()
@@ -9947,83 +10053,116 @@ func _build_tab_missions(parent: Control) -> Control:
 	m_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	outer_vb.add_child(m_stack)
 
-	# Sub-Mode 1: Tuần Tra
-	_patrol_panel = Control.new()
-	_patrol_panel.name = "MissionsPatrolSubPanel"
-	_patrol_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	m_stack.add_child(_patrol_panel)
-	_build_patrol_subpanel(_patrol_panel)
+	# Sub-Mode 1: Chiến Dịch 3D (12 Physical Ops + Preserved Patrol, LiveFire, SAR 24/7, HQ Meeting + Quiet Command Log)
+	_build_ops_subpanel(m_stack)
 
-	# Sub-Mode 2: Phê Duyệt
+	# Sub-Mode 2: Hòm Thư & Duyệt (DailyLifeDirector Inbox + Preserved IslandCommandManager Promotions & Tier 1/2 Dossiers)
 	_build_approvals_subpanel(m_stack)
 
-	# Sub-Mode 3: Sự Kiện (Island Urgent Events + Expanded Civic Petitions)
-	_build_events_subpanel(m_stack)
+	# Sub-Mode 3: 12 Chuỗi Truyện (DailyLifeDirector Living Story Arcs)
+	_build_stories_subpanel(m_stack)
 
 	_sync_missions_mode_visuals()
 	return _tab_missions_root
 
 
+func _normalize_missions_mode(mode: String) -> String:
+	var m: String = mode.strip_edges().to_lower()
+	match m:
+		"inbox", "approvals":
+			return "inbox"
+		"stories", "story", "arcs":
+			return "stories"
+		_:
+			return "ops"
+
+
 func set_missions_mode(mode: String) -> void:
-	var norm := "patrol"
-	if mode == "approvals" or mode == "events":
-		norm = mode
+	var norm: String = _normalize_missions_mode(mode)
+	if mode == "patrol":
+		_ops_patrol_expanded = true
+	elif mode == "events":
+		_ops_sar_expanded = true
 	if _missions_mode == norm:
 		if visible and _active_tab == TAB_MISSIONS:
 			match norm:
-				"patrol":
-					_refresh_patrol_subpanel(true)
-				"approvals":
+				"ops":
+					_refresh_ops_subpanel(true)
+				"inbox":
 					_refresh_approvals_tab()
-				"events":
-					_refresh_events_subpanel()
+				"stories":
+					_refresh_stories_subpanel()
 		return
 	_missions_mode = norm
 	_sync_missions_mode_visuals()
 	match _missions_mode:
-		"patrol":
+		"ops":
+			_ops_refresh_accum = 0.0
 			_patrol_refresh_accum = 0.0
-			_refresh_patrol_subpanel(true)
-		"approvals":
+			_refresh_ops_subpanel(true)
+		"inbox":
 			_refresh_approvals_tab()
-		"events":
-			_refresh_events_subpanel()
+		"stories":
+			_refresh_stories_subpanel()
 
 
 func open_approvals_tab() -> void:
-	_missions_mode = "approvals"
+	_missions_mode = "inbox"
+	_explicit_missions_mode_open = true
 	_sync_missions_mode_visuals()
 	open_tablet(TAB_MISSIONS)
+	_explicit_missions_mode_open = false
+
+
+func open_to_tab_mode(tab_idx: int, sub_mode: String = "") -> void:
+	if tab_idx == TAB_MISSIONS and not sub_mode.strip_edges().is_empty():
+		_missions_mode = _normalize_missions_mode(sub_mode)
+		if sub_mode == "patrol":
+			_ops_patrol_expanded = true
+		elif sub_mode == "events":
+			_ops_sar_expanded = true
+		_explicit_missions_mode_open = true
+		_sync_missions_mode_visuals()
+	open_tablet(tab_idx)
+	_explicit_missions_mode_open = false
 
 
 func _sync_missions_mode_visuals() -> void:
-	var is_pat := (_missions_mode == "patrol")
-	var is_app := (_missions_mode == "approvals")
-	var is_evt := (_missions_mode == "events")
-	if _patrol_panel != null:
-		_patrol_panel.visible = is_pat
+	var is_ops := (_missions_mode == "ops")
+	var is_inbox := (_missions_mode == "inbox")
+	var is_stories := (_missions_mode == "stories")
+	if _ops_sc != null:
+		_ops_sc.visible = is_ops
 	if _approvals_sc != null:
-		_approvals_sc.visible = is_app
-	if _events_sc != null:
-		_events_sc.visible = is_evt
+		_approvals_sc.visible = is_inbox
+	if _stories_sc != null:
+		_stories_sc.visible = is_stories
+	var sar_urg := _is_maritime_sar_waiting_dispatch()
+	var dld := _get_daily_life_director()
+	var unread_inbox: int = int(dld.call("get_unread_inbox_count")) if (dld != null and dld.has_method("get_unread_inbox_count")) else 0
+	var inbox_total: int = _approval_pending_count + unread_inbox
 	if _btn_missions_mode_patrol != null:
-		var st_p := _style_btn_compact_cyan if is_pat else _style_btn_compact
+		var po := _get_phys_ops_director()
+		var op_act: bool = bool(po.call("is_operation_active")) if (po != null and po.has_method("is_operation_active")) else false
+		var ops_base: String = "Chiến Dịch" if _is_ultra_compact else "Chiến Dịch 3D"
+		_btn_missions_mode_patrol.text = ("%s (1)" % ops_base) if (op_act or _is_maritime_sar_active()) else ops_base
+		var st_p := _style_btn_compact_danger if (sar_urg and is_ops) else (_style_btn_compact_cyan if is_ops else (_style_tab_compact_urgent if sar_urg else _style_btn_compact))
 		_btn_missions_mode_patrol.add_theme_stylebox_override("normal", st_p)
 		_btn_missions_mode_patrol.add_theme_stylebox_override("hover", st_p)
-		_btn_missions_mode_patrol.add_theme_color_override("font_color", Color(0.92, 0.99, 1.0) if is_pat else Color(0.86, 0.94, 1.0))
+		_btn_missions_mode_patrol.add_theme_color_override("font_color", Color(1.0, 0.92, 0.80) if sar_urg else (Color(0.92, 0.99, 1.0) if is_ops else Color(0.86, 0.94, 1.0)))
 	if _btn_missions_mode_approvals != null:
-		var st_a := _style_btn_compact_danger if (_approval_urgent_count > 0 and is_app) else (_style_btn_compact_gold if is_app else (_style_tab_compact_urgent if _approval_urgent_count > 0 else _style_btn_compact))
+		var inbox_base: String = "Hòm Thư" if _is_ultra_compact else "Hòm Thư & Duyệt"
+		_btn_missions_mode_approvals.text = ("%s (%d)" % [inbox_base, inbox_total]) if inbox_total > 0 else inbox_base
+		var st_a := _style_btn_compact_danger if (_approval_urgent_count > 0 and is_inbox) else (_style_btn_compact_gold if is_inbox else (_style_tab_compact_urgent if _approval_urgent_count > 0 else _style_btn_compact))
 		_btn_missions_mode_approvals.add_theme_stylebox_override("normal", st_a)
 		_btn_missions_mode_approvals.add_theme_stylebox_override("hover", st_a)
-		_btn_missions_mode_approvals.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if (is_app or _approval_pending_count > 0) else Color(0.86, 0.94, 1.0))
+		_btn_missions_mode_approvals.add_theme_color_override("font_color", Color(1.0, 0.94, 0.72) if (is_inbox or inbox_total > 0) else Color(0.86, 0.94, 1.0))
 	if _btn_missions_mode_events != null:
-		var sar_urg_e := _is_maritime_sar_waiting_dispatch()
-		var sar_act_e := _is_maritime_sar_active()
-		_btn_missions_mode_events.text = "Sự Kiện (1)" if sar_act_e else "Sự Kiện"
-		var st_e := _style_btn_compact_danger if (sar_urg_e and is_evt) else (_style_btn_compact_emerald if is_evt else (_style_tab_compact_urgent if sar_urg_e else _style_btn_compact))
+		_btn_missions_mode_events.text = "Truyện" if _is_ultra_compact else "12 Chuỗi Truyện"
+		var st_e := _style_btn_compact_emerald if is_stories else _style_btn_compact
 		_btn_missions_mode_events.add_theme_stylebox_override("normal", st_e)
 		_btn_missions_mode_events.add_theme_stylebox_override("hover", st_e)
-		_btn_missions_mode_events.add_theme_color_override("font_color", Color(1.0, 0.92, 0.80) if sar_urg_e else (Color(0.92, 1.0, 0.94) if is_evt else Color(0.86, 0.94, 1.0)))
+		_btn_missions_mode_events.add_theme_color_override("font_color", Color(0.92, 1.0, 0.94) if is_stories else Color(0.86, 0.94, 1.0))
 
 
 func _build_approvals_subpanel(parent: Control) -> void:
@@ -10042,7 +10181,20 @@ func _build_approvals_subpanel(parent: Control) -> void:
 	_approvals_vb.add_theme_constant_override("separation", 8)
 	sc.add_child(_approvals_vb)
 
-	# 1. Top KPI Summary Bar: Chờ duyệt / Khẩn cấp / Đã duyệt
+	# 0. V15.0.0 Top Section: Hòm Thư & Công Văn Hôm Nay (DailyLifeDirector)
+	_daily_inbox_card = PanelContainer.new()
+	_daily_inbox_card.name = "CardDailyInboxV15"
+	_daily_inbox_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_daily_inbox_card.add_theme_stylebox_override("panel", _style_card)
+	_approvals_vb.add_child(_daily_inbox_card)
+
+	_daily_inbox_vb = VBoxContainer.new()
+	_daily_inbox_vb.name = "DailyInboxVBox"
+	_daily_inbox_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_daily_inbox_vb.add_theme_constant_override("separation", 6)
+	_daily_inbox_card.add_child(_daily_inbox_vb)
+
+	# 1. Top KPI Summary Bar: Chờ duyệt / Khẩn cấp / Đã duyệt (Preserved IslandCommandManager Promotions & Tier 1/2!)
 	var kpi_card := PanelContainer.new()
 	kpi_card.name = "CardApprovalsKPI"
 	kpi_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -10107,7 +10259,15 @@ func _build_approvals_subpanel(parent: Control) -> void:
 	_sync_approval_filter_buttons()
 
 
-func _build_events_subpanel(parent: Control) -> void:
+func _build_events_subpanel(parent: Control, embed_in_scroll: ScrollContainer = null) -> void:
+	if embed_in_scroll != null:
+		_events_sc = embed_in_scroll
+		_events_list_vb = VBoxContainer.new()
+		_events_list_vb.name = "TabEventsListVBox"
+		_events_list_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_events_list_vb.add_theme_constant_override("separation", 8)
+		parent.add_child(_events_list_vb)
+		return
 	var sc := ScrollContainer.new()
 	sc.name = "TabEventsScroll"
 	sc.scroll_deadzone = 18
@@ -10128,7 +10288,7 @@ func _build_events_subpanel(parent: Control) -> void:
 func _refresh_events_subpanel() -> void:
 	if _events_list_vb == null:
 		return
-	if not visible or _active_tab != TAB_MISSIONS or _missions_mode != "events":
+	if not visible or _active_tab != TAB_MISSIONS or _missions_mode != "ops":
 		_events_tab_dirty = true
 		return
 	_events_tab_dirty = false
@@ -10221,9 +10381,9 @@ func _refresh_events_subpanel() -> void:
 				)
 				ubtns.add_child(b_ugps)
 
-			var b_to_app := _make_btn("Xử Lý Tại Phê Duyệt", Vector2(146, 38), _style_btn_compact_active, Color(0.95, 0.99, 1.0), "check", Color(0.48, 1.0, 0.72))
+			var b_to_app := _make_btn("Xử Lý Tại Hòm Thư & Duyệt", Vector2(168, 38), _style_btn_compact_active, Color(0.95, 0.99, 1.0), "check", Color(0.48, 1.0, 0.72))
 			b_to_app.add_theme_font_size_override("font_size", 11)
-			b_to_app.pressed.connect(func() -> void: set_missions_mode("approvals"))
+			b_to_app.pressed.connect(func() -> void: set_missions_mode("inbox"))
 			ubtns.add_child(b_to_app)
 
 	var sar_active_now := _is_maritime_sar_active()
@@ -11017,7 +11177,9 @@ func _resolve_dossier_gps_target(d: Dictionary) -> Dictionary:
 
 func _update_approval_tab_badge() -> void:
 	var sar_wait := _is_maritime_sar_waiting_dispatch()
-	var total_tab_badge := _approval_pending_count + (1 if sar_wait else 0)
+	var dld := _get_daily_life_director()
+	var unread_inbox: int = int(dld.call("get_unread_inbox_count")) if (dld != null and dld.has_method("get_unread_inbox_count")) else 0
+	var total_tab_badge := _approval_pending_count + unread_inbox + (1 if sar_wait else 0)
 	if _tab_buttons.size() > TAB_MISSIONS:
 		var tb := _tab_buttons[TAB_MISSIONS]
 		if tb != null:
@@ -11035,10 +11197,6 @@ func _update_approval_tab_badge() -> void:
 			else:
 				tb.icon = null
 	if _btn_missions_mode_approvals != null:
-		if _approval_pending_count > 0:
-			_btn_missions_mode_approvals.text = ("Duyệt (%d)" if _is_ultra_compact else "Phê Duyệt (%d)") % _approval_pending_count
-		else:
-			_btn_missions_mode_approvals.text = "Duyệt" if _is_ultra_compact else "Phê Duyệt"
 		if not _hide_tab_icons:
 			var m_ico_sz := 12 if _is_ultra_compact else 15
 			UIIcons.apply_button_icon(
@@ -11056,6 +11214,7 @@ func _update_approval_tab_badge() -> void:
 func _refresh_approvals_tab() -> void:
 	if _approvals_list_vb == null:
 		return
+	_refresh_daily_inbox_section()
 
 	# Sync KPI counters live from IslandCommandManager
 	var pending_n := 0
@@ -11439,8 +11598,9 @@ func open_tablet(tab_idx: int = 0) -> void:
 	_map_redraw_accum = 0.0
 	_urgent_pulse_accum = 0.0
 	_sync_approval_counts_from_manager()
-	if tab_idx == TAB_MISSIONS and _is_maritime_sar_waiting_dispatch():
-		_missions_mode = "events"
+	if tab_idx == TAB_MISSIONS and not _explicit_missions_mode_open and _is_maritime_sar_waiting_dispatch():
+		_missions_mode = "ops"
+		_ops_sar_expanded = true
 	select_tab(tab_idx)
 
 
@@ -11488,8 +11648,9 @@ func _update_tab_button_styles() -> void:
 func select_tab(idx: int) -> void:
 	var prev_tab := _active_tab
 	_active_tab = clampi(idx, 0, _tab_pages.size() - 1)
-	if _active_tab == TAB_MISSIONS and prev_tab != TAB_MISSIONS and _is_maritime_sar_waiting_dispatch():
-		_missions_mode = "events"
+	if _active_tab == TAB_MISSIONS and prev_tab != TAB_MISSIONS and not _explicit_missions_mode_open and _is_maritime_sar_waiting_dispatch():
+		_missions_mode = "ops"
+		_ops_sar_expanded = true
 	for i in range(_tab_pages.size()):
 		_tab_pages[i].visible = (i == _active_tab)
 	_update_tab_button_styles()
@@ -11541,15 +11702,16 @@ func select_tab(idx: int) -> void:
 				_:
 					_refresh_island_logistics_tab()
 		TAB_MISSIONS:
+			_ops_refresh_accum = 0.0
 			_patrol_refresh_accum = 0.0
 			_sync_missions_mode_visuals()
 			match _missions_mode:
-				"approvals":
+				"inbox":
 					_refresh_approvals_tab()
-				"events":
-					_refresh_events_subpanel()
+				"stories":
+					_refresh_stories_subpanel()
 				_:
-					_refresh_patrol_subpanel(true)
+					_refresh_ops_subpanel(true)
 		TAB_PROFILE:
 			_refresh_profile_tab()
 		TAB_SETTINGS:
@@ -11653,12 +11815,17 @@ func _process(delta: float) -> void:
 		elif _island_mode == "civic" and _civic_tab_dirty:
 			_refresh_civic_tab()
 	elif _active_tab == TAB_MISSIONS:
-		if _missions_mode == "patrol":
-			_patrol_refresh_accum += delta
-			if _patrol_refresh_accum >= 0.50:
-				_patrol_refresh_accum = 0.0
-				_refresh_patrol_subpanel(false)
-		elif _missions_mode == "events":
+		if _missions_mode == "ops":
+			if _ops_tab_dirty:
+				_ops_refresh_accum = 0.0
+				_refresh_ops_subpanel(true)
+			else:
+				_ops_refresh_accum += delta
+				if _ops_refresh_accum >= 0.50:
+					_ops_refresh_accum = 0.0
+					_sync_ops_active_telemetry_inplace()
+					if _ops_patrol_expanded:
+						_refresh_patrol_subpanel(false)
 			if _events_tab_dirty:
 				_sar_events_refresh_accum = 0.0
 				_refresh_events_subpanel()
@@ -11667,6 +11834,8 @@ func _process(delta: float) -> void:
 				if _sar_events_refresh_accum >= 1.0:
 					_sar_events_refresh_accum = 0.0
 					_tick_sar_events_card_1hz()
+		elif _missions_mode == "stories" and _stories_tab_dirty:
+			_refresh_stories_subpanel()
 	elif _active_tab == TAB_PROFILE and not _pending_thumb_loads.is_empty():
 		var item: Dictionary = _pending_thumb_loads.pop_front()
 		var fpath: String = str(item.get("path", ""))
@@ -11941,20 +12110,21 @@ func _apply_safe_area() -> void:
 			pub.custom_minimum_size = Vector2(0, 38)
 			pub.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
 
-	# Responsive Tab 4 Nhiệm Vụ (Tuần Tra | Phê Duyệt | Sự Kiện)
+	# Responsive Tab 4 Nhiệm Vụ (Chiến Dịch 3D | Hòm Thư & Duyệt | 12 Chuỗi Truyện)
 	if _missions_mode_bar != null:
 		_missions_mode_bar.add_theme_constant_override("separation", 4 if ultra_compact else 6)
 	if _btn_missions_mode_patrol != null:
-		_btn_missions_mode_patrol.text = "Tuần Tra"
 		_btn_missions_mode_patrol.custom_minimum_size = Vector2(0, mode_h)
 		_btn_missions_mode_patrol.add_theme_font_size_override("font_size", mode_fs)
 	if _btn_missions_mode_approvals != null:
 		_btn_missions_mode_approvals.custom_minimum_size = Vector2(0, mode_h)
 		_btn_missions_mode_approvals.add_theme_font_size_override("font_size", mode_fs)
 	if _btn_missions_mode_events != null:
-		_btn_missions_mode_events.text = "Sự Kiện (1)" if _is_maritime_sar_active() else "Sự Kiện"
 		_btn_missions_mode_events.custom_minimum_size = Vector2(0, mode_h)
 		_btn_missions_mode_events.add_theme_font_size_override("font_size", mode_fs)
+	if _ops_catalog_grid != null:
+		_ops_catalog_grid.columns = 1 if ultra_compact else 2
+	_sync_missions_mode_visuals()
 	if _patrol_kpi_grid != null:
 		_patrol_kpi_grid.columns = 2 if ultra_compact else 4
 	for psid in _patrol_sector_btns.keys():
@@ -11972,3 +12142,1425 @@ func _apply_safe_area() -> void:
 		if afb != null:
 			afb.custom_minimum_size = Vector2(0, 38 if ultra_compact else 40)
 			afb.add_theme_font_size_override("font_size", 11 if ultra_compact else 12)
+
+
+# ==============================================================================
+# V15.0.0 TAB 4 (CHIẾN DỊCH 3D | HÒM THƯ & DUYỆT | 12 CHUỖI TRUYỆN) & TAB 5 EXPANSIONS
+# ==============================================================================
+func _get_daily_life_director() -> Node:
+	if _daily_life_ref != null and is_instance_valid(_daily_life_ref):
+		return _daily_life_ref
+	var n: Node = get_node_or_null("/root/DailyLifeDirector")
+	if n != null and is_instance_valid(n):
+		_daily_life_ref = n
+	return _daily_life_ref
+
+
+func _get_phys_ops_director() -> Node:
+	if _phys_ops_ref != null and is_instance_valid(_phys_ops_ref):
+		return _phys_ops_ref
+	var n: Node = get_node_or_null("/root/PhysicalOperationsDirector")
+	if n != null and is_instance_valid(n):
+		_phys_ops_ref = n
+	return _phys_ops_ref
+
+
+func _bind_v15_directors() -> void:
+	var dld := _get_daily_life_director()
+	if dld != null:
+		if dld.has_signal("inbox_updated") and not dld.is_connected("inbox_updated", _on_v15_inbox_updated):
+			dld.connect("inbox_updated", _on_v15_inbox_updated)
+		if dld.has_signal("story_arc_updated") and not dld.is_connected("story_arc_updated", _on_v15_story_updated):
+			dld.connect("story_arc_updated", _on_v15_story_updated)
+		if dld.has_signal("family_outing_changed") and not dld.is_connected("family_outing_changed", _on_v15_profile_changed):
+			dld.connect("family_outing_changed", _on_v15_profile_changed)
+		if dld.has_signal("day_journal_saved") and not dld.is_connected("day_journal_saved", _on_v15_profile_changed):
+			dld.connect("day_journal_saved", _on_v15_profile_changed)
+		if dld.has_signal("milestone_unlocked") and not dld.is_connected("milestone_unlocked", _on_v15_profile_changed):
+			dld.connect("milestone_unlocked", _on_v15_profile_changed)
+		if dld.has_signal("command_log_added") and not dld.is_connected("command_log_added", _on_v15_command_log_added):
+			dld.connect("command_log_added", _on_v15_command_log_added)
+	var po := _get_phys_ops_director()
+	if po != null:
+		if po.has_signal("operation_started") and not po.is_connected("operation_started", _on_v15_op_changed):
+			po.connect("operation_started", _on_v15_op_changed)
+		if po.has_signal("operation_stage_changed") and not po.is_connected("operation_stage_changed", _on_v15_op_changed):
+			po.connect("operation_stage_changed", _on_v15_op_changed)
+		if po.has_signal("operation_progress_updated") and not po.is_connected("operation_progress_updated", _on_v15_op_progress):
+			po.connect("operation_progress_updated", _on_v15_op_progress)
+		if po.has_signal("operation_completed") and not po.is_connected("operation_completed", _on_v15_op_finished):
+			po.connect("operation_completed", _on_v15_op_finished)
+		if po.has_signal("operation_cancelled") and not po.is_connected("operation_cancelled", _on_v15_op_cancelled):
+			po.connect("operation_cancelled", _on_v15_op_cancelled)
+
+
+func _unbind_v15_directors() -> void:
+	var dld: Node = _daily_life_ref if (_daily_life_ref != null and is_instance_valid(_daily_life_ref)) else get_node_or_null("/root/DailyLifeDirector")
+	if dld != null and is_instance_valid(dld):
+		if dld.has_signal("inbox_updated") and dld.is_connected("inbox_updated", _on_v15_inbox_updated):
+			dld.disconnect("inbox_updated", _on_v15_inbox_updated)
+		if dld.has_signal("story_arc_updated") and dld.is_connected("story_arc_updated", _on_v15_story_updated):
+			dld.disconnect("story_arc_updated", _on_v15_story_updated)
+		if dld.has_signal("family_outing_changed") and dld.is_connected("family_outing_changed", _on_v15_profile_changed):
+			dld.disconnect("family_outing_changed", _on_v15_profile_changed)
+		if dld.has_signal("day_journal_saved") and dld.is_connected("day_journal_saved", _on_v15_profile_changed):
+			dld.disconnect("day_journal_saved", _on_v15_profile_changed)
+		if dld.has_signal("milestone_unlocked") and dld.is_connected("milestone_unlocked", _on_v15_profile_changed):
+			dld.disconnect("milestone_unlocked", _on_v15_profile_changed)
+		if dld.has_signal("command_log_added") and dld.is_connected("command_log_added", _on_v15_command_log_added):
+			dld.disconnect("command_log_added", _on_v15_command_log_added)
+	var po: Node = _phys_ops_ref if (_phys_ops_ref != null and is_instance_valid(_phys_ops_ref)) else get_node_or_null("/root/PhysicalOperationsDirector")
+	if po != null and is_instance_valid(po):
+		if po.has_signal("operation_started") and po.is_connected("operation_started", _on_v15_op_changed):
+			po.disconnect("operation_started", _on_v15_op_changed)
+		if po.has_signal("operation_stage_changed") and po.is_connected("operation_stage_changed", _on_v15_op_changed):
+			po.disconnect("operation_stage_changed", _on_v15_op_changed)
+		if po.has_signal("operation_progress_updated") and po.is_connected("operation_progress_updated", _on_v15_op_progress):
+			po.disconnect("operation_progress_updated", _on_v15_op_progress)
+		if po.has_signal("operation_completed") and po.is_connected("operation_completed", _on_v15_op_finished):
+			po.disconnect("operation_completed", _on_v15_op_finished)
+		if po.has_signal("operation_cancelled") and po.is_connected("operation_cancelled", _on_v15_op_cancelled):
+			po.disconnect("operation_cancelled", _on_v15_op_cancelled)
+
+
+func _on_v15_inbox_updated() -> void:
+	_update_approval_tab_badge()
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "inbox":
+		_refresh_daily_inbox_section()
+
+
+func _on_v15_story_updated(_arc_id: String, _state: Dictionary) -> void:
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "stories":
+		_refresh_stories_subpanel()
+	else:
+		_stories_tab_dirty = true
+
+
+func _on_v15_profile_changed(_arg: Variant = null) -> void:
+	if visible and _active_tab == TAB_PROFILE:
+		_refresh_profile_tab()
+
+
+func _on_v15_command_log_added(_entry: Dictionary) -> void:
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "ops":
+		_refresh_quiet_command_log()
+	else:
+		_ops_tab_dirty = true
+
+
+func _on_v15_op_changed(_op_id: String, _stage: int, _info: Dictionary) -> void:
+	_sync_missions_mode_visuals()
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "ops":
+		_refresh_ops_subpanel(true)
+	else:
+		_ops_tab_dirty = true
+
+
+func _on_v15_op_progress(_op_id: String, progress_pct: float, status_text: String) -> void:
+	if not visible or _active_tab != TAB_MISSIONS or _missions_mode != "ops":
+		return
+	if _ops_active_progress_bar != null and is_instance_valid(_ops_active_progress_bar):
+		_ops_active_progress_bar.value = clampf(progress_pct, 0.0, 100.0)
+	if _ops_active_status_lbl != null and is_instance_valid(_ops_active_status_lbl) and not status_text.is_empty():
+		_ops_active_status_lbl.text = "%s (%.0f%%)" % [status_text, clampf(progress_pct, 0.0, 100.0)]
+
+
+func _on_v15_op_finished(_op_id: String, _result: Dictionary) -> void:
+	_sync_missions_mode_visuals()
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "ops":
+		_refresh_ops_subpanel(true)
+	else:
+		_ops_tab_dirty = true
+	if visible and _active_tab == TAB_PROFILE:
+		_refresh_profile_tab()
+
+
+func _on_v15_op_cancelled(_op_id: String) -> void:
+	_sync_missions_mode_visuals()
+	if visible and _active_tab == TAB_MISSIONS and _missions_mode == "ops":
+		_refresh_ops_subpanel(true)
+	else:
+		_ops_tab_dirty = true
+
+
+func _icon_for_op_category(cat: String) -> String:
+	match cat.strip_edges().to_lower():
+		"combat":
+			return "fighter"
+		"maritime":
+			return "csb"
+		"rescue":
+			return "sos"
+		"oil_gas":
+			return "oil_rig"
+		"aviation":
+			return "plane"
+		"civic":
+			return "heart"
+		"garrison":
+			return "shield"
+		_:
+			return "patrol"
+
+
+func _build_ops_subpanel(parent: Control) -> void:
+	_ops_sc = ScrollContainer.new()
+	_ops_sc.name = "TabOpsScroll"
+	_ops_sc.scroll_deadzone = 18
+	_ops_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_ops_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(_ops_sc)
+
+	_ops_vb = VBoxContainer.new()
+	_ops_vb.name = "TabOpsVBox"
+	_ops_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ops_vb.add_theme_constant_override("separation", 8)
+	_ops_sc.add_child(_ops_vb)
+
+	# 1. Top Card: Active 3D Operation
+	var active_card := PanelContainer.new()
+	active_card.name = "CardActivePhysicalOp"
+	active_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	active_card.add_theme_stylebox_override("panel", _style_approval_routine_card)
+	_ops_vb.add_child(active_card)
+
+	_ops_active_card_vb = VBoxContainer.new()
+	_ops_active_card_vb.name = "ActivePhysicalOpVBox"
+	_ops_active_card_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ops_active_card_vb.add_theme_constant_override("separation", 6)
+	active_card.add_child(_ops_active_card_vb)
+
+	_ops_feedback_lbl = Label.new()
+	_ops_feedback_lbl.name = "LblOpsFeedback"
+	_ops_feedback_lbl.visible = false
+	_ops_feedback_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ops_feedback_lbl.add_theme_font_size_override("font_size", 12)
+	_ops_feedback_lbl.add_theme_color_override("font_color", Color(0.56, 0.98, 0.78))
+	_ops_vb.add_child(_ops_feedback_lbl)
+
+	# 2. Middle Section: 12 Physical 3D Operations Catalog
+	var cat_card := PanelContainer.new()
+	cat_card.name = "CardPhysicalOpsCatalog"
+	cat_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cat_card.add_theme_stylebox_override("panel", _style_card)
+	_ops_vb.add_child(cat_card)
+
+	var cat_vb := VBoxContainer.new()
+	cat_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cat_vb.add_theme_constant_override("separation", 6)
+	cat_card.add_child(cat_vb)
+
+	cat_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"patrol",
+		"12 CHIẾN DỊCH THỰC ĐỊA 3D TRƯỜNG SA (4 Giai Đoạn Thực Địa + Camera 360)",
+		13,
+		Color(1.0, 0.90, 0.42),
+		Color(0.42, 0.94, 1.0),
+		17
+	)))
+
+	_ops_catalog_grid = GridContainer.new()
+	_ops_catalog_grid.name = "PhysicalOpsCatalogGrid"
+	_ops_catalog_grid.columns = 1 if _is_ultra_compact else 2
+	_ops_catalog_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ops_catalog_grid.add_theme_constant_override("h_separation", 8)
+	_ops_catalog_grid.add_theme_constant_override("v_separation", 6)
+	cat_vb.add_child(_ops_catalog_grid)
+
+	# 3. Preserved v14 Quick Operations Strip (Patrol, LiveFire, SAR 24/7, HQ Floor 2 Meeting)
+	var legacy_card := PanelContainer.new()
+	legacy_card.name = "CardLegacyOpsQuickBar"
+	legacy_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	legacy_card.add_theme_stylebox_override("panel", _style_card)
+	_ops_vb.add_child(legacy_card)
+
+	var lvb := VBoxContainer.new()
+	lvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lvb.add_theme_constant_override("separation", 6)
+	legacy_card.add_child(lvb)
+
+	lvb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"radar",
+		"ĐIỀU PHỐI TUẦN TRA, TẬP TRẬN BDA, CỨU HỘ SAR 24/7 & HỌP SỞ CHỈ HUY TẦNG 2",
+		12,
+		Color(0.68, 0.94, 1.0),
+		Color(0.46, 0.94, 1.0),
+		15
+	)))
+
+	var qflow := HFlowContainer.new()
+	qflow.add_theme_constant_override("h_separation", 6)
+	qflow.add_theme_constant_override("v_separation", 6)
+	lvb.add_child(qflow)
+
+	var b_livefire := _make_btn("Mở Tập Trận Bắn Đạn Thật", Vector2(182, 40), _style_btn_compact_gold, Color(1.0, 0.95, 0.64), "missile", Color(1.0, 0.62, 0.28))
+	b_livefire.add_theme_font_size_override("font_size", 12)
+	b_livefire.pressed.connect(func() -> void:
+		set_navy_mode("exercise")
+		select_tab(TAB_NAVY)
+	)
+	qflow.add_child(b_livefire)
+
+	_ops_patrol_toggle_btn = _make_btn("Bảng Tuần Tra Không - Hải Quân", Vector2(214, 40), _style_btn_compact_cyan, Color(0.92, 0.99, 1.0), "fighter", Color(0.42, 0.94, 1.0))
+	_ops_patrol_toggle_btn.add_theme_font_size_override("font_size", 12)
+	_ops_patrol_toggle_btn.pressed.connect(func() -> void:
+		_ops_patrol_expanded = not _ops_patrol_expanded
+		if _ops_patrol_host != null:
+			_ops_patrol_host.visible = _ops_patrol_expanded
+		if _ops_patrol_expanded:
+			_refresh_patrol_subpanel(true)
+		if _ops_sc != null:
+			TouchScrollGuard.refresh_children(_ops_sc)
+	)
+	qflow.add_child(_ops_patrol_toggle_btn)
+
+	_ops_sar_toggle_btn = _make_btn("SAR 24/7 & Lịch Họp Tầng 2", Vector2(190, 40), _style_btn_compact_emerald, Color(0.92, 1.0, 0.94), "sos", Color(1.0, 0.54, 0.28))
+	_ops_sar_toggle_btn.add_theme_font_size_override("font_size", 12)
+	_ops_sar_toggle_btn.pressed.connect(func() -> void:
+		_ops_sar_expanded = not _ops_sar_expanded
+		if _events_list_vb != null:
+			_events_list_vb.visible = _ops_sar_expanded
+		if _ops_sar_expanded:
+			_refresh_events_subpanel()
+		if _ops_sc != null:
+			TouchScrollGuard.refresh_children(_ops_sc)
+	)
+	qflow.add_child(_ops_sar_toggle_btn)
+
+	# Embedded Patrol Board (no nested ScrollContainer!)
+	_ops_patrol_host = PanelContainer.new()
+	_ops_patrol_host.name = "EmbeddedPatrolHost"
+	_ops_patrol_host.visible = _ops_patrol_expanded
+	_ops_patrol_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ops_patrol_host.add_theme_stylebox_override("panel", _style_bda_cell)
+	_ops_vb.add_child(_ops_patrol_host)
+	_patrol_panel = _ops_patrol_host
+	_build_patrol_subpanel(_ops_patrol_host, _ops_sc)
+
+	# Embedded SAR 24/7 + HQ Floor 2 Meeting + Civic Petitions (shares _ops_sc!)
+	_build_events_subpanel(_ops_vb, _ops_sc)
+	if _events_list_vb != null:
+		_events_list_vb.visible = _ops_sar_expanded
+
+	# 4. Bottom Compact Card: Nhật Ký Tác Chiến Yên Tĩnh (15 lines from DailyLifeDirector)
+	var log_card := PanelContainer.new()
+	log_card.name = "CardQuietCommandLog"
+	log_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_card.add_theme_stylebox_override("panel", _style_card)
+	_ops_vb.add_child(log_card)
+
+	var log_outer := VBoxContainer.new()
+	log_outer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	log_outer.add_theme_constant_override("separation", 5)
+	log_card.add_child(log_outer)
+
+	log_outer.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"clipboard",
+		"NHẬT KÝ TÁC CHIẾN YÊN TĨNH (15 Dòng Gần Nhất)",
+		12,
+		Color(0.86, 0.94, 1.0),
+		Color(0.46, 0.94, 1.0),
+		15
+	)))
+
+	_ops_log_vb = VBoxContainer.new()
+	_ops_log_vb.name = "QuietCommandLogList"
+	_ops_log_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ops_log_vb.add_theme_constant_override("separation", 3)
+	log_outer.add_child(_ops_log_vb)
+
+	_apply_scroll_pass_filters(_ops_vb)
+	TouchScrollGuard.install(_ops_sc)
+	TouchScrollGuard.refresh_children(_ops_sc)
+
+
+func _refresh_ops_subpanel(force_rebuild: bool = false) -> void:
+	if _ops_vb == null:
+		return
+	if not visible or _active_tab != TAB_MISSIONS or _missions_mode != "ops":
+		_ops_tab_dirty = true
+		return
+	_ops_tab_dirty = false
+	_refresh_active_op_card()
+	if force_rebuild:
+		_refresh_ops_catalog()
+	if _ops_patrol_host != null:
+		_ops_patrol_host.visible = _ops_patrol_expanded
+	if _ops_patrol_expanded:
+		_refresh_patrol_subpanel(force_rebuild)
+	if _events_list_vb != null:
+		_events_list_vb.visible = _ops_sar_expanded or _is_maritime_sar_active()
+		if _events_list_vb.visible:
+			_refresh_events_subpanel()
+	_refresh_quiet_command_log()
+	var dld := _get_daily_life_director()
+	if dld != null and dld.has_method("mark_command_log_read"):
+		dld.call("mark_command_log_read")
+	_apply_scroll_pass_filters(_ops_vb)
+	if _ops_sc != null:
+		TouchScrollGuard.refresh_children(_ops_sc)
+
+
+func _sync_ops_active_telemetry_inplace() -> void:
+	var po := _get_phys_ops_director()
+	if po == null or not po.has_method("get_active_operation"):
+		return
+	var act_v: Variant = po.call("get_active_operation")
+	if not (act_v is Dictionary):
+		return
+	var act: Dictionary = act_v as Dictionary
+	if not bool(act.get("active", false)):
+		return
+	var pct: float = clampf(float(act.get("progress_pct", 0.0)), 0.0, 100.0)
+	var st_txt: String = str(act.get("status_text", ""))
+	if _ops_active_progress_bar != null and is_instance_valid(_ops_active_progress_bar):
+		_ops_active_progress_bar.value = pct
+	if _ops_active_status_lbl != null and is_instance_valid(_ops_active_status_lbl):
+		_ops_active_status_lbl.text = "%s (%.0f%%)" % [st_txt, pct]
+
+
+func _refresh_active_op_card() -> void:
+	if _ops_active_card_vb == null:
+		return
+	_ops_active_progress_bar = null
+	_ops_active_status_lbl = null
+	for c in _ops_active_card_vb.get_children():
+		_ops_active_card_vb.remove_child(c)
+		c.queue_free()
+
+	var po := _get_phys_ops_director()
+	var act: Dictionary = {}
+	var total_done: int = 0
+	if po != null:
+		if po.has_method("get_active_operation"):
+			var av: Variant = po.call("get_active_operation")
+			if av is Dictionary:
+				act = av as Dictionary
+		if po.has_method("get_completed_count"):
+			total_done = int(po.call("get_completed_count", ""))
+
+	var is_act: bool = bool(act.get("active", false))
+	if not is_act:
+		_ops_active_card_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+			"shield",
+			"CHIẾN DỊCH 3D ĐANG CHẠY: CHƯA TRIỂN KHAI (Đã hoàn thành: %d chiến dịch)" % total_done,
+			13,
+			Color(0.56, 0.96, 0.84),
+			Color(0.46, 0.96, 1.0),
+			17
+		)))
+		var idle_l := Label.new()
+		idle_l.text = "Chọn 1 trong 12 Chiến Dịch Thực Địa 3D bên dưới để phê duyệt phương án, điều lực lượng xuất kích thực địa và quan sát trực tiếp bằng Camera Hiện Trường 360 độ."
+		idle_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		idle_l.add_theme_font_size_override("font_size", 12)
+		idle_l.add_theme_color_override("font_color", Color(0.84, 0.94, 0.98))
+		_ops_active_card_vb.add_child(idle_l)
+		return
+
+	var op_title: String = str(act.get("title", "Chiến Dịch 3D"))
+	var stage_i: int = int(act.get("stage", 1))
+	var pct: float = clampf(float(act.get("progress_pct", 0.0)), 0.0, 100.0)
+	var status_txt: String = str(act.get("status_text", "Đang triển khai..."))
+	var forces_txt: String = str(act.get("forces_text", ""))
+	var loc_lbl: String = str(act.get("location_label", op_title))
+	var loc_v: Variant = act.get("location_pos", Vector3.ZERO)
+	var loc_pos: Vector3 = loc_v as Vector3 if loc_v is Vector3 else Vector3.ZERO
+	var supports_manual: bool = false
+	if po != null and po.has_method("get_operation_spec"):
+		var sp_v: Variant = po.call("get_operation_spec", str(act.get("op_id", "")))
+		if sp_v is Dictionary:
+			supports_manual = bool((sp_v as Dictionary).get("supports_manual", false))
+
+	_ops_active_card_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		_icon_for_op_category(str(act.get("category", ""))),
+		"ĐANG TRIỂN KHAI: %s" % op_title.to_upper(),
+		13,
+		Color(1.0, 0.92, 0.48),
+		Color(1.0, 0.84, 0.34),
+		17
+	)))
+
+	# 4-Stage Progress Bar (strictly ASCII ->, HFlowContainer wraps cleanly on 667x375!)
+	var stage_flow := HFlowContainer.new()
+	stage_flow.name = "PhysicalOpFourStageBar"
+	stage_flow.add_theme_constant_override("h_separation", 4)
+	stage_flow.add_theme_constant_override("v_separation", 4)
+	_ops_active_card_vb.add_child(stage_flow)
+
+	var stage_names: PackedStringArray = PackedStringArray([
+		"1. Kế hoạch",
+		"2. Xuất kích",
+		"3. Thực địa 3D",
+		"4. Tổng kết",
+	])
+	for si: int in range(stage_names.size()):
+		var st_num: int = si + 1
+		var pill := PanelContainer.new()
+		var pst := _style_btn_compact_emerald if st_num < stage_i else (_style_btn_compact_gold if st_num == stage_i else _style_chip_off)
+		pill.add_theme_stylebox_override("panel", pst)
+		var sl := Label.new()
+		sl.text = stage_names[si]
+		sl.add_theme_font_size_override("font_size", 11)
+		sl.add_theme_color_override(
+			"font_color",
+			Color(0.72, 1.0, 0.80) if st_num < stage_i else (Color(1.0, 0.96, 0.64) if st_num == stage_i else Color(0.68, 0.78, 0.86))
+		)
+		pill.add_child(sl)
+		stage_flow.add_child(pill)
+		if si < stage_names.size() - 1:
+			var arr := Label.new()
+			arr.text = "->"
+			arr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			arr.add_theme_font_size_override("font_size", 11)
+			arr.add_theme_color_override("font_color", Color(0.68, 0.88, 0.98))
+			stage_flow.add_child(arr)
+
+	_ops_active_progress_bar = ProgressBar.new()
+	_ops_active_progress_bar.min_value = 0.0
+	_ops_active_progress_bar.max_value = 100.0
+	_ops_active_progress_bar.value = pct
+	_ops_active_progress_bar.show_percentage = false
+	_ops_active_progress_bar.custom_minimum_size = Vector2(0, 12)
+	_ops_active_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if _style_stock_bar_bg != null:
+		_ops_active_progress_bar.add_theme_stylebox_override("background", _style_stock_bar_bg)
+	if _style_stock_bar_fill_ok != null:
+		_ops_active_progress_bar.add_theme_stylebox_override("fill", _style_stock_bar_fill_ok)
+	_ops_active_card_vb.add_child(_ops_active_progress_bar)
+
+	_ops_active_status_lbl = Label.new()
+	_ops_active_status_lbl.text = "%s (%.0f%%)" % [status_txt, pct]
+	_ops_active_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_ops_active_status_lbl.add_theme_font_size_override("font_size", 12)
+	_ops_active_status_lbl.add_theme_color_override("font_color", Color(0.66, 0.98, 0.88))
+	_ops_active_card_vb.add_child(_ops_active_status_lbl)
+
+	if not forces_txt.is_empty():
+		var lf := Label.new()
+		lf.text = "Lực lượng: %s | Khu vực: %s" % [forces_txt, loc_lbl]
+		lf.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lf.add_theme_font_size_override("font_size", 11)
+		lf.add_theme_color_override("font_color", Color(0.80, 0.92, 0.98))
+		_ops_active_card_vb.add_child(lf)
+
+	var act_row := HFlowContainer.new()
+	act_row.add_theme_constant_override("h_separation", 6)
+	act_row.add_theme_constant_override("v_separation", 6)
+	_ops_active_card_vb.add_child(act_row)
+
+	if stage_i == 1:
+		var b_app := _make_btn("Duyệt Kế Hoạch", Vector2(150, 42), _style_btn_gold, Color(1.0, 0.96, 0.70), "check", Color(0.52, 1.0, 0.76))
+		b_app.name = "BtnApprovePhysicalOp"
+		b_app.add_theme_font_size_override("font_size", 12)
+		b_app.pressed.connect(func() -> void:
+			var p2 := _get_phys_ops_director()
+			if p2 != null and p2.has_method("approve_active_operation"):
+				p2.call("approve_active_operation", "command")
+				_refresh_ops_subpanel(true)
+		)
+		act_row.add_child(b_app)
+
+		if supports_manual:
+			var b_man := _make_btn("Duyệt (Tự Lái)", Vector2(138, 42), _style_btn_compact_cyan, Color(0.92, 0.99, 1.0), "play", Color(0.46, 0.96, 1.0))
+			b_man.add_theme_font_size_override("font_size", 12)
+			b_man.pressed.connect(func() -> void:
+				var p3 := _get_phys_ops_director()
+				if p3 != null and p3.has_method("approve_active_operation"):
+					p3.call("approve_active_operation", "manual")
+					_refresh_ops_subpanel(true)
+			)
+			act_row.add_child(b_man)
+	elif stage_i == 2 or stage_i == 3:
+		var b_cam := _make_btn("Xem Camera Hiện Trường", Vector2(196, 42), _style_btn_gold, Color(1.0, 0.96, 0.70), "eye", Color(0.46, 0.96, 1.0))
+		b_cam.name = "BtnViewFieldOpCamera"
+		b_cam.add_theme_font_size_override("font_size", 12)
+		b_cam.pressed.connect(func() -> void:
+			close_tablet()
+			field_camera_requested.emit()
+		)
+		act_row.add_child(b_cam)
+
+	var cap_loc_lbl: String = loc_lbl
+	var cap_loc_pos: Vector3 = loc_pos
+	var b_gps := _make_btn("Ghim GPS", Vector2(108, 42), _style_btn_compact_gold, Color(1.0, 0.94, 0.56), "gps", Color(1.0, 0.88, 0.38))
+	b_gps.add_theme_font_size_override("font_size", 12)
+	b_gps.pressed.connect(func() -> void:
+		if GameState != null and GameState.has_method("set_gps_pin"):
+			GameState.set_gps_pin(cap_loc_lbl, cap_loc_pos, "patrol")
+		if _map_canvas != null:
+			_map_canvas.queue_redraw()
+		close_tablet()
+	)
+	act_row.add_child(b_gps)
+
+	var b_cancel := _make_btn("Hủy", Vector2(82, 42), _style_btn_compact_danger, Color(1.0, 0.88, 0.84), "close", Color(1.0, 0.62, 0.56))
+	b_cancel.add_theme_font_size_override("font_size", 12)
+	b_cancel.pressed.connect(func() -> void:
+		var p4 := _get_phys_ops_director()
+		if p4 != null and p4.has_method("cancel_active_operation"):
+			p4.call("cancel_active_operation", "Chỉ Huy Trưởng hủy chiến dịch")
+			_refresh_ops_subpanel(true)
+	)
+	act_row.add_child(b_cancel)
+
+
+func _refresh_ops_catalog() -> void:
+	if _ops_catalog_grid == null:
+		return
+	for c in _ops_catalog_grid.get_children():
+		_ops_catalog_grid.remove_child(c)
+		c.queue_free()
+
+	var po := _get_phys_ops_director()
+	if po == null or not po.has_method("get_operation_catalog"):
+		var no_l := Label.new()
+		no_l.text = "Đang kết nối trung tâm điều hành 12 Chiến Dịch 3D..."
+		no_l.add_theme_font_size_override("font_size", 12)
+		_ops_catalog_grid.add_child(no_l)
+		return
+
+	var has_active_op: bool = bool(po.call("is_operation_active")) if po.has_method("is_operation_active") else false
+	var cat_v: Variant = po.call("get_operation_catalog")
+	if not (cat_v is Array):
+		return
+	for item_v: Variant in (cat_v as Array):
+		if not (item_v is Dictionary):
+			continue
+		var spec: Dictionary = item_v as Dictionary
+		var op_id: String = str(spec.get("id", ""))
+		var op_title: String = str(spec.get("title", op_id))
+		var op_sum: String = str(spec.get("summary", ""))
+		var op_cat: String = str(spec.get("category", ""))
+		var done_cnt: int = int(spec.get("completed_count", 0))
+		var is_this_active: bool = bool(spec.get("is_active", false))
+
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card.add_theme_stylebox_override("panel", _style_approval_routine_card if is_this_active else _style_bda_cell)
+		_ops_catalog_grid.add_child(card)
+
+		var cvb := VBoxContainer.new()
+		cvb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cvb.add_theme_constant_override("separation", 4)
+		card.add_child(cvb)
+
+		var hdr_col: Color = Color(1.0, 0.92, 0.50) if is_this_active else Color(0.94, 0.98, 1.0)
+		cvb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+			_icon_for_op_category(op_cat),
+			op_title,
+			12,
+			hdr_col,
+			Color(0.46, 0.94, 1.0),
+			15
+		)))
+
+		var l_sum := Label.new()
+		l_sum.text = op_sum
+		l_sum.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l_sum.add_theme_font_size_override("font_size", 11)
+		l_sum.add_theme_color_override("font_color", Color(0.78, 0.90, 0.96))
+		cvb.add_child(l_sum)
+
+		var foot := HBoxContainer.new()
+		foot.add_theme_constant_override("separation", 6)
+		cvb.add_child(foot)
+
+		var l_cnt := Label.new()
+		l_cnt.text = "Hoàn thành: %d" % done_cnt
+		l_cnt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l_cnt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		l_cnt.add_theme_font_size_override("font_size", 11)
+		l_cnt.add_theme_color_override("font_color", Color(0.56, 0.96, 0.78) if done_cnt > 0 else Color(0.68, 0.80, 0.88))
+		foot.add_child(l_cnt)
+
+		var btn_txt: String = "Đang Chạy" if is_this_active else "Triển Khai Ngay"
+		var b_go := _make_btn(btn_txt, Vector2(126, 38), _style_btn_compact_gold if not has_active_op else _style_btn_compact, Color(1.0, 0.96, 0.68) if not has_active_op else Color(0.76, 0.86, 0.94, 0.88), "play", Color(1.0, 0.88, 0.40))
+		b_go.add_theme_font_size_override("font_size", 11)
+		b_go.disabled = has_active_op
+		var cap_oid: String = op_id
+		var cap_otitle: String = op_title
+		b_go.pressed.connect(func() -> void:
+			var p2 := _get_phys_ops_director()
+			if p2 != null and p2.has_method("start_operation"):
+				var rv: Variant = p2.call("start_operation", cap_oid, true, "command", false)
+				if _ops_feedback_lbl != null:
+					var ok_b: bool = (rv is Dictionary and bool((rv as Dictionary).get("ok", false)))
+					_ops_feedback_lbl.text = ("[CHIẾN DỊCH] Đã lập phương án %s - nhấn Duyệt Kế Hoạch ở trên để xuất kích!" % cap_otitle) if ok_b else "Hiện đang có chiến dịch khác hoạt động."
+					_ops_feedback_lbl.visible = true
+				_refresh_ops_subpanel(true)
+		)
+		foot.add_child(b_go)
+
+
+func _refresh_quiet_command_log() -> void:
+	if _ops_log_vb == null:
+		return
+	for c in _ops_log_vb.get_children():
+		_ops_log_vb.remove_child(c)
+		c.queue_free()
+
+	var dld := _get_daily_life_director()
+	var logs: Array = []
+	if dld != null and dld.has_method("get_command_log"):
+		var lv: Variant = dld.call("get_command_log", 15)
+		if lv is Array:
+			logs = lv as Array
+	if logs.is_empty():
+		var emp := Label.new()
+		emp.text = "Chưa có dòng nhật ký tác chiến nào. Các thông báo thường lệ sẽ được lưu yên tĩnh tại đây."
+		emp.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		emp.add_theme_font_size_override("font_size", 11)
+		emp.add_theme_color_override("font_color", Color(0.70, 0.84, 0.92))
+		_ops_log_vb.add_child(emp)
+		return
+
+	for raw_v: Variant in logs:
+		if not (raw_v is Dictionary):
+			continue
+		var lg: Dictionary = raw_v as Dictionary
+		var is_unr: bool = bool(lg.get("unread", false))
+		var ll := Label.new()
+		ll.text = "[N%d %s] %s" % [int(lg.get("day", 1)), str(lg.get("time", "06:45")), str(lg.get("message", ""))]
+		ll.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ll.add_theme_font_size_override("font_size", 11)
+		ll.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56) if is_unr else Color(0.80, 0.91, 0.97))
+		_ops_log_vb.add_child(ll)
+
+
+func _try_pin_npc_gps_from_tablet(npc_id: String, sender_name: String) -> bool:
+	var clean_id: String = npc_id.strip_edges()
+	if clean_id.is_empty() or GameState == null or not GameState.has_method("set_gps_pin"):
+		return false
+	var lai := _get_living_island_ai()
+	if lai != null and lai.has_method("get_npc_by_id"):
+		var nv: Variant = lai.call("get_npc_by_id", clean_id)
+		if nv is Node3D and is_instance_valid(nv as Node3D):
+			var n3: Node3D = nv as Node3D
+			GameState.set_gps_pin("Gặp %s" % (sender_name if not sender_name.is_empty() else clean_id), n3.global_position, "gps")
+			if _map_canvas != null:
+				_map_canvas.queue_redraw()
+			return true
+	return false
+
+
+func _refresh_daily_inbox_section() -> void:
+	if _daily_inbox_vb == null:
+		return
+	for c in _daily_inbox_vb.get_children():
+		_daily_inbox_vb.remove_child(c)
+		c.queue_free()
+
+	var dld := _get_daily_life_director()
+	var items: Array[Dictionary] = []
+	if dld != null:
+		var raw_v: Variant = dld.call("get_daily_inbox", false) if dld.has_method("get_daily_inbox") else (dld.call("get_inbox_items", false) if dld.has_method("get_inbox_items") else [])
+		if raw_v is Array:
+			for it: Variant in (raw_v as Array):
+				if it is Dictionary:
+					items.append(it as Dictionary)
+
+	_daily_inbox_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"clipboard",
+		"HÒM THƯ & CÔNG VĂN HÔM NAY (%d chờ xử lý)" % items.size(),
+		13,
+		Color(1.0, 0.90, 0.44),
+		Color(1.0, 0.84, 0.34),
+		17
+	)))
+
+	_daily_inbox_feedback_lbl = Label.new()
+	_daily_inbox_feedback_lbl.visible = not _daily_inbox_feedback_text.is_empty()
+	_daily_inbox_feedback_lbl.text = _daily_inbox_feedback_text
+	_daily_inbox_feedback_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_daily_inbox_feedback_lbl.add_theme_font_size_override("font_size", 12)
+	_daily_inbox_feedback_lbl.add_theme_color_override("font_color", Color(0.56, 1.0, 0.78))
+	_daily_inbox_vb.add_child(_daily_inbox_feedback_lbl)
+
+	if items.is_empty():
+		var emp := Label.new()
+		emp.text = "Hòm thư hôm nay đã được xử lý gọn gàng! Tiếp tục xem các hồ sơ thăng hàm & công văn điều hành cấp 2 ở bên dưới."
+		emp.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		emp.add_theme_font_size_override("font_size", 12)
+		emp.add_theme_color_override("font_color", Color(0.68, 0.94, 0.82))
+		_daily_inbox_vb.add_child(emp)
+		return
+
+	for item: Dictionary in items:
+		var iid: String = str(item.get("id", ""))
+		var kind_s: String = str(item.get("kind", "dossier"))
+		var tag_vi: String = "[THƯ ĐẤT LIỀN]" if kind_s == "letter" else ("[HỒI BÁO]" if kind_s == "followup" else "[CÔNG VĂN]")
+		var sender: String = str(item.get("sender_name", "Đơn vị đảo"))
+		var role_s: String = str(item.get("sender_role", ""))
+		var npc_id: String = str(item.get("npc_id", ""))
+		var awaiting: bool = bool(item.get("awaiting_meeting", false))
+
+		var icard := PanelContainer.new()
+		icard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		icard.add_theme_stylebox_override("panel", _style_approval_routine_card if awaiting else _style_bda_cell)
+		_daily_inbox_vb.add_child(icard)
+
+		var ivb := VBoxContainer.new()
+		ivb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ivb.add_theme_constant_override("separation", 4)
+		icard.add_child(ivb)
+
+		var l_t := Label.new()
+		l_t.text = "%s %s" % [tag_vi, str(item.get("title", "Công văn"))]
+		l_t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l_t.add_theme_font_size_override("font_size", 13)
+		l_t.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
+		ivb.add_child(l_t)
+
+		var l_s := Label.new()
+		l_s.text = "Từ: %s%s" % [sender, (" - " + role_s) if not role_s.is_empty() else ""]
+		l_s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l_s.add_theme_font_size_override("font_size", 11)
+		l_s.add_theme_color_override("font_color", Color(0.68, 0.92, 1.0))
+		ivb.add_child(l_s)
+
+		var l_b := Label.new()
+		l_b.text = str(item.get("body", ""))
+		l_b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l_b.add_theme_font_size_override("font_size", 12)
+		l_b.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0))
+		ivb.add_child(l_b)
+
+		var brow := HFlowContainer.new()
+		brow.add_theme_constant_override("h_separation", 6)
+		brow.add_theme_constant_override("v_separation", 6)
+		ivb.add_child(brow)
+
+		var cap_iid: String = iid
+		var cap_npc: String = npc_id
+		var cap_sender: String = sender
+		if awaiting:
+			var l_wait := Label.new()
+			l_wait.text = "Đang hẹn gặp trực tiếp %s trên đảo (nhấn [E] để hoàn tất nhận 2x Gắn bó)." % sender
+			l_wait.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l_wait.add_theme_font_size_override("font_size", 11)
+			l_wait.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
+			ivb.add_child(l_wait)
+
+			var b_pin := _make_btn("Ghim GPS Gặp", Vector2(130, 38), _style_btn_compact_gold, Color(1.0, 0.95, 0.62), "gps", Color(1.0, 0.88, 0.40))
+			b_pin.add_theme_font_size_override("font_size", 11)
+			b_pin.pressed.connect(func() -> void:
+				_try_pin_npc_gps_from_tablet(cap_npc, cap_sender)
+				close_tablet()
+			)
+			brow.add_child(b_pin)
+
+			var b_quick := _make_btn("Ký Duyệt Nhanh", Vector2(132, 38), _style_btn_compact, Color(0.90, 0.96, 1.0), "check", Color(0.54, 1.0, 0.78))
+			b_quick.add_theme_font_size_override("font_size", 11)
+			b_quick.pressed.connect(func() -> void: _resolve_tablet_daily_inbox(cap_iid, "approve", cap_npc, cap_sender))
+			brow.add_child(b_quick)
+		else:
+			var b_app := _make_btn("Ký Duyệt", Vector2(106, 38), _style_btn_compact_gold, Color(1.0, 0.96, 0.70), "check", Color(0.52, 1.0, 0.76))
+			b_app.add_theme_font_size_override("font_size", 11)
+			b_app.pressed.connect(func() -> void: _resolve_tablet_daily_inbox(cap_iid, "approve", cap_npc, cap_sender))
+			brow.add_child(b_app)
+
+			var b_del := _make_btn("Giao Phó CHT", Vector2(124, 38), _style_btn_compact, Color(0.92, 0.98, 1.0), "clipboard", Color(0.56, 0.94, 1.0))
+			b_del.add_theme_font_size_override("font_size", 11)
+			b_del.pressed.connect(func() -> void: _resolve_tablet_daily_inbox(cap_iid, "delegate", cap_npc, cap_sender))
+			brow.add_child(b_del)
+
+			var b_meet := _make_btn("Gặp Trực Tiếp x2", Vector2(144, 38), _style_btn_compact_emerald, Color(0.94, 1.0, 0.94), "gps", Color(1.0, 0.88, 0.40))
+			b_meet.add_theme_font_size_override("font_size", 11)
+			b_meet.pressed.connect(func() -> void: _resolve_tablet_daily_inbox(cap_iid, "meet_npc", cap_npc, cap_sender))
+			brow.add_child(b_meet)
+
+
+func _resolve_tablet_daily_inbox(item_id: String, action: String, npc_id: String, sender_name: String) -> void:
+	var dld := _get_daily_life_director()
+	if dld == null or not dld.has_method("resolve_inbox_item"):
+		return
+	var rv: Variant = dld.call("resolve_inbox_item", item_id, action)
+	if rv is Dictionary:
+		var rd: Dictionary = rv as Dictionary
+		var rtxt: String = str(rd.get("result_text", "Đã xử lý công văn."))
+		if action == "meet_npc":
+			var pinned: bool = _try_pin_npc_gps_from_tablet(npc_id, sender_name)
+			_daily_inbox_feedback_text = "[HÒM THƯ] %s%s" % [rtxt, " (Đã ghim GPS trên bản đồ!)" if pinned else ""]
+		else:
+			_daily_inbox_feedback_text = "[KÝ DUYỆT] %s" % rtxt
+	_update_approval_tab_badge()
+	_refresh_daily_inbox_section()
+	if _approvals_vb != null:
+		_apply_scroll_pass_filters(_approvals_vb)
+	if _approvals_sc != null:
+		TouchScrollGuard.refresh_children(_approvals_sc)
+
+
+func _build_stories_subpanel(parent: Control) -> void:
+	_stories_sc = ScrollContainer.new()
+	_stories_sc.name = "TabStoriesScroll"
+	_stories_sc.scroll_deadzone = 18
+	_stories_sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_stories_sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_stories_sc.visible = false
+	parent.add_child(_stories_sc)
+
+	_stories_vb = VBoxContainer.new()
+	_stories_vb.name = "TabStoriesVBox"
+	_stories_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stories_vb.add_theme_constant_override("separation", 8)
+	_stories_sc.add_child(_stories_vb)
+	TouchScrollGuard.install(_stories_sc)
+
+
+func _refresh_stories_subpanel() -> void:
+	if _stories_vb == null:
+		return
+	if not visible or _active_tab != TAB_MISSIONS or _missions_mode != "stories":
+		_stories_tab_dirty = true
+		return
+	_stories_tab_dirty = false
+
+	for c in _stories_vb.get_children():
+		_stories_vb.remove_child(c)
+		c.queue_free()
+
+	var dld := _get_daily_life_director()
+	if dld == null:
+		var l_na := Label.new()
+		l_na.text = "Đang khởi tạo hệ thống 12 Chuỗi Truyện Trường Sa..."
+		l_na.add_theme_font_size_override("font_size", 12)
+		_stories_vb.add_child(l_na)
+		return
+
+	var theme: Dictionary = {}
+	if dld.has_method("get_today_theme"):
+		var tv: Variant = dld.call("get_today_theme")
+		if tv is Dictionary:
+			theme = tv as Dictionary
+
+	var all_arcs: Array[Dictionary] = []
+	var completed_arcs: int = 0
+	if dld.has_method("get_all_story_arc_summaries"):
+		var av: Variant = dld.call("get_all_story_arc_summaries")
+		if av is Array:
+			for raw: Variant in (av as Array):
+				if raw is Dictionary:
+					var ad: Dictionary = raw as Dictionary
+					all_arcs.append(ad)
+					if str(ad.get("status", "")) == "completed":
+						completed_arcs += 1
+
+	var active_arcs: Array[Dictionary] = []
+	if dld.has_method("get_active_story_arcs"):
+		var acv: Variant = dld.call("get_active_story_arcs")
+		if acv is Array:
+			for raw2: Variant in (acv as Array):
+				if raw2 is Dictionary:
+					active_arcs.append(raw2 as Dictionary)
+
+	# 1. Top Card: Today's Island Theme + X/12 Story Completion Summary
+	var top_card := PanelContainer.new()
+	top_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_card.add_theme_stylebox_override("panel", _style_card)
+	_stories_vb.add_child(top_card)
+	var tvb := VBoxContainer.new()
+	tvb.add_theme_constant_override("separation", 5)
+	top_card.add_child(tvb)
+
+	tvb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"sun",
+		"DIỆN MẠO ĐẢO HÔM NAY: %s" % str(theme.get("title", "Ngày mới bình yên")),
+		13,
+		Color(1.0, 0.90, 0.44),
+		Color(1.0, 0.86, 0.36),
+		17
+	)))
+
+	var l_th_sum := Label.new()
+	l_th_sum.text = str(theme.get("summary", "Quân dân Đảo Trường Sa Lớn duy trì nhịp sống bình yên và sẵn sàng chiến đấu."))
+	l_th_sum.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_th_sum.add_theme_font_size_override("font_size", 12)
+	l_th_sum.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0))
+	tvb.add_child(l_th_sum)
+
+	var total_arc_n: int = maxi(12, all_arcs.size())
+	var l_prog := Label.new()
+	l_prog.text = "Hoàn thành %d/%d Chuỗi Truyện | Không giới hạn thời gian - mọi chương đều kiên nhẫn chờ Chỉ Huy Trưởng." % [completed_arcs, total_arc_n]
+	l_prog.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_prog.add_theme_font_size_override("font_size", 12)
+	l_prog.add_theme_color_override("font_color", Color(0.56, 0.98, 0.80))
+	tvb.add_child(l_prog)
+
+	var pb := ProgressBar.new()
+	pb.min_value = 0.0
+	pb.max_value = float(total_arc_n)
+	pb.value = float(completed_arcs)
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(0, 10)
+	if _style_stock_bar_bg != null:
+		pb.add_theme_stylebox_override("background", _style_stock_bar_bg)
+	if _style_stock_bar_fill_ok != null:
+		pb.add_theme_stylebox_override("fill", _style_stock_bar_fill_ok)
+	tvb.add_child(pb)
+
+	if not _stories_feedback_text.is_empty():
+		var l_fb := Label.new()
+		l_fb.text = _stories_feedback_text
+		l_fb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l_fb.add_theme_font_size_override("font_size", 12)
+		l_fb.add_theme_color_override("font_color", Color(1.0, 0.92, 0.56))
+		_stories_vb.add_child(l_fb)
+
+	# 2. Active 1-2 Story Arc Detail Cards (with live choice buttons!)
+	_stories_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"book",
+		"CHUỖI TRUYỆN ĐANG DIỄN RA (%d)" % active_arcs.size(),
+		13,
+		Color(0.56, 0.96, 1.0),
+		Color(0.46, 0.94, 1.0),
+		16
+	)))
+
+	if active_arcs.is_empty():
+		var done_card := PanelContainer.new()
+		done_card.add_theme_stylebox_override("panel", _style_card)
+		_stories_vb.add_child(done_card)
+		done_card.add_child(_wrap_icon_label(UIIcons.make_icon_label("check", "Chúc mừng Thủ trưởng đã hoàn thành trọn vẹn toàn bộ 12 Chuỗi Truyện Trường Sa!", 12, Color(0.56, 1.0, 0.78), Color(0.46, 1.0, 0.72), 16)))
+	else:
+		for arc: Dictionary in active_arcs:
+			var aid: String = str(arc.get("id", ""))
+			var cat_s: String = str(arc.get("category", "community"))
+			var cat_vi: String = "Gia Đình" if cat_s == "family" else ("Biển Khơi & Dầu Khí" if cat_s == "maritime" else "Đồng Đội & Dân Đảo")
+			var ch_idx: int = int(arc.get("chapter_idx", 0))
+			var ch_cnt: int = maxi(1, int(arc.get("chapter_count", 4)))
+			var ready_now: bool = bool(arc.get("ready_today", false))
+
+			var acard := PanelContainer.new()
+			acard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			acard.add_theme_stylebox_override("panel", _style_approval_routine_card if ready_now else _style_card)
+			_stories_vb.add_child(acard)
+
+			var avb := VBoxContainer.new()
+			avb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			avb.add_theme_constant_override("separation", 6)
+			acard.add_child(avb)
+
+			var a_ico: String = "heart" if cat_s == "family" else ("anchor" if cat_s == "maritime" else "book")
+			avb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+				a_ico,
+				"[%s] %s (Chương %d/%d)" % [cat_vi, str(arc.get("title", aid)), mini(ch_idx + 1, ch_cnt), ch_cnt],
+				13,
+				Color(1.0, 0.92, 0.54) if ready_now else Color(0.84, 0.94, 1.0),
+				Color(1.0, 0.78, 0.42),
+				16
+			)))
+
+			var ch_v: Variant = arc.get("current_chapter", {})
+			var ch: Dictionary = ch_v as Dictionary if ch_v is Dictionary else {}
+			if ready_now and not ch.is_empty():
+				var l_ch_t := Label.new()
+				l_ch_t.text = "%s - Người trao đổi: %s" % [str(ch.get("title", "")), str(ch.get("speaker", "Đồng đội"))]
+				l_ch_t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				l_ch_t.add_theme_font_size_override("font_size", 12)
+				l_ch_t.add_theme_color_override("font_color", Color(0.68, 0.94, 1.0))
+				avb.add_child(l_ch_t)
+
+				var l_nar := Label.new()
+				l_nar.text = str(ch.get("narrative", ""))
+				l_nar.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				l_nar.add_theme_font_size_override("font_size", 12)
+				l_nar.add_theme_color_override("font_color", Color(0.94, 0.98, 1.0))
+				avb.add_child(l_nar)
+
+				var choices_v: Variant = ch.get("choices", [])
+				var choices: Array = choices_v as Array if choices_v is Array else []
+				for ci: int in range(choices.size()):
+					if not (choices[ci] is Dictionary):
+						continue
+					var ch_opt: Dictionary = choices[ci] as Dictionary
+					var b_ch := _make_btn(
+						"%d. %s" % [ci + 1, str(ch_opt.get("label", "Tiếp tục"))],
+						Vector2(0, 42),
+						_style_btn_compact_gold if ci == 0 else _style_btn_compact_cyan,
+						Color(1.0, 0.96, 0.72) if ci == 0 else Color(0.92, 0.99, 1.0),
+						"check",
+						Color(1.0, 0.88, 0.38)
+					)
+					b_ch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					b_ch.alignment = HORIZONTAL_ALIGNMENT_LEFT
+					b_ch.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					b_ch.add_theme_font_size_override("font_size", 12)
+					var cap_aid: String = aid
+					var cap_ci: int = ci
+					b_ch.pressed.connect(func() -> void:
+						var d2 := _get_daily_life_director()
+						if d2 != null and d2.has_method("advance_story_arc_choice"):
+							var rv: Variant = d2.call("advance_story_arc_choice", cap_aid, cap_ci)
+							if rv is Dictionary:
+								var rd: Dictionary = rv as Dictionary
+								var out_t: String = str(rd.get("outcome_text", ""))
+								var trig_op: String = str(rd.get("trigger_op_id", ""))
+								_stories_feedback_text = "[TRUYỆN] %s%s" % [out_t, (" -> Đã mở Chiến Dịch 3D liên kết!" if not trig_op.is_empty() else "")]
+							_refresh_stories_subpanel()
+					)
+					avb.add_child(b_ch)
+			else:
+				var days_rem: int = maxi(1, int(arc.get("days_remaining", 1)))
+				var unlock_d: int = int(arc.get("unlock_day", 1))
+				var l_wait := Label.new()
+				l_wait.text = "Chương tiếp theo sẽ tự mở sau %d ngày (Ngày %d). Không có áp lực hạn chót." % [days_rem, unlock_d]
+				l_wait.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				l_wait.add_theme_font_size_override("font_size", 12)
+				l_wait.add_theme_color_override("font_color", Color(0.76, 0.88, 0.96))
+				avb.add_child(l_wait)
+				var last_o: String = str(arc.get("last_outcome", "")).strip_edges()
+				if not last_o.is_empty():
+					var l_lo := Label.new()
+					l_lo.text = "Diễn biến gần nhất: %s" % last_o
+					l_lo.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					l_lo.add_theme_font_size_override("font_size", 11)
+					l_lo.add_theme_color_override("font_color", Color(0.64, 0.94, 0.82))
+					avb.add_child(l_lo)
+
+	# 3. Compact 12-Arc Overview Grouped into 3 Categories
+	var groups: Array[Dictionary] = [
+		{"key": "family", "label": "NHÓM 1: GIA ĐÌNH ĐẠI TÁ QUỐC THÔNG", "icon": "heart", "tint": Color(1.0, 0.62, 0.72)},
+		{"key": "community", "label": "NHÓM 2: ĐỒNG ĐỘI & NHÂN DÂN TRƯỜNG SA", "icon": "soldier", "tint": Color(0.54, 0.98, 0.78)},
+		{"key": "maritime", "label": "NHÓM 3: BIỂN KHƠI & DẦU KHÍ BIỂN ĐÔNG", "icon": "anchor", "tint": Color(0.46, 0.94, 1.0)},
+	]
+	for grp: Dictionary in groups:
+		var gkey: String = str(grp["key"])
+		_stories_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+			str(grp["icon"]),
+			str(grp["label"]),
+			12,
+			grp["tint"] as Color,
+			grp["tint"] as Color,
+			15
+		)))
+		var ggrid := GridContainer.new()
+		ggrid.columns = 1 if _is_ultra_compact else 2
+		ggrid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ggrid.add_theme_constant_override("h_separation", 8)
+		ggrid.add_theme_constant_override("v_separation", 6)
+		_stories_vb.add_child(ggrid)
+		for a: Dictionary in all_arcs:
+			if str(a.get("category", "")) != gkey:
+				continue
+			var st_s: String = str(a.get("status", "locked"))
+			var st_badge: String = "[HOÀN THÀNH]" if st_s == "completed" else ("[ĐANG MỞ Ch.%d/%d]" % [mini(int(a.get("chapter_idx", 0)) + 1, maxi(1, int(a.get("chapter_count", 4)))), maxi(1, int(a.get("chapter_count", 4)))] if st_s == "active" else ("[CHỜ MỞ]" if st_s == "waiting" else "[CHƯA MỞ]"))
+			var st_col: Color = Color(0.54, 1.0, 0.74) if st_s == "completed" else (Color(1.0, 0.90, 0.44) if st_s == "active" else (Color(0.56, 0.92, 1.0) if st_s == "waiting" else Color(0.68, 0.78, 0.86)))
+			var oc := PanelContainer.new()
+			oc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			oc.add_theme_stylebox_override("panel", _style_btn_active if st_s == "completed" else _style_bda_cell)
+			ggrid.add_child(oc)
+			var ovb := VBoxContainer.new()
+			ovb.add_theme_constant_override("separation", 3)
+			oc.add_child(ovb)
+			var ol1 := Label.new()
+			ol1.text = "%s %s" % [st_badge, str(a.get("title", ""))]
+			ol1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ol1.add_theme_font_size_override("font_size", 12)
+			ol1.add_theme_color_override("font_color", st_col)
+			ovb.add_child(ol1)
+			var ol2 := Label.new()
+			ol2.text = str(a.get("summary", ""))
+			ol2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ol2.add_theme_font_size_override("font_size", 11)
+			ol2.add_theme_color_override("font_color", Color(0.78, 0.88, 0.95))
+			ovb.add_child(ol2)
+
+	_apply_scroll_pass_filters(_stories_vb)
+	if _stories_sc != null:
+		TouchScrollGuard.refresh_children(_stories_sc)
+
+
+func _build_profile_v15_cards() -> void:
+	if _profile_vb == null:
+		return
+	var dld := _get_daily_life_director()
+
+	# CARD 1: Lịch Năm 365 Ngày & 4 Mùa Trường Sa + Countdown 4 Lễ Hội / Sinh Nhật + Tổng Kết Tuần (+7 Ngày)
+	var cal_card := PanelContainer.new()
+	cal_card.name = "CardProfileCalendarSeasons"
+	cal_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cal_card.add_theme_stylebox_override("panel", _style_card)
+	_profile_vb.add_child(cal_card)
+	var cal_vb := VBoxContainer.new()
+	cal_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cal_vb.add_theme_constant_override("separation", 6)
+	cal_card.add_child(cal_vb)
+
+	cal_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"sun",
+		"LỊCH NĂM 365 NGÀY & 4 MÙA TRƯỜNG SA",
+		14,
+		Color(1.0, 0.90, 0.42),
+		Color(1.0, 0.86, 0.36),
+		17
+	)))
+
+	var date_full: String = GameState.get_full_calendar_string() if (GameState != null and GameState.has_method("get_full_calendar_string")) else ("Ngày %d" % GameState.day_count)
+	var season: Dictionary = {}
+	if GameState != null and GameState.has_method("get_season_info"):
+		var sv: Variant = GameState.call("get_season_info")
+		if sv is Dictionary:
+			season = sv as Dictionary
+	var today_hol: Dictionary = {}
+	if GameState != null and GameState.has_method("get_holiday_for_day"):
+		var hv: Variant = GameState.call("get_holiday_for_day")
+		if hv is Dictionary:
+			today_hol = hv as Dictionary
+
+	var l_cal_now := Label.new()
+	l_cal_now.text = "Hôm nay: %s | %s\n%s" % [
+		date_full,
+		str(season.get("name", "Mùa Khô Nắng Vàng")),
+		str(season.get("summary", "Biển êm nắng trong, tầm nhìn xa tốt.")),
+	]
+	l_cal_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_cal_now.add_theme_font_size_override("font_size", 12)
+	l_cal_now.add_theme_color_override("font_color", Color(0.92, 0.97, 1.0))
+	cal_vb.add_child(l_cal_now)
+
+	if not today_hol.is_empty():
+		var l_thol := Label.new()
+		l_thol.text = "Dịp đặc biệt hôm nay: %s" % str(today_hol.get("title", ""))
+		l_thol.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l_thol.add_theme_font_size_override("font_size", 12)
+		l_thol.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
+		cal_vb.add_child(l_thol)
+
+	var upcoming: Array = []
+	if GameState != null and GameState.has_method("get_upcoming_holidays"):
+		var uv: Variant = GameState.call("get_upcoming_holidays", 4)
+		if uv is Array:
+			upcoming = uv as Array
+	if not upcoming.is_empty():
+		var up_box := PanelContainer.new()
+		up_box.add_theme_stylebox_override("panel", _style_bda_cell)
+		cal_vb.add_child(up_box)
+		var up_vb := VBoxContainer.new()
+		up_vb.add_theme_constant_override("separation", 3)
+		up_box.add_child(up_vb)
+		var uhdr := Label.new()
+		uhdr.text = "4 DỊP LỄ HỘI & SINH NHẬT SẮP TỚI:"
+		uhdr.add_theme_font_size_override("font_size", 11)
+		uhdr.add_theme_color_override("font_color", Color(0.56, 0.94, 1.0))
+		up_vb.add_child(uhdr)
+		for h_v: Variant in upcoming:
+			if not (h_v is Dictionary):
+				continue
+			var h: Dictionary = h_v as Dictionary
+			var hl := Label.new()
+			hl.text = "- %s (%s) - còn %d ngày" % [
+				str(h.get("title", "Ngày lễ")),
+				str(h.get("date_short", "")),
+				maxi(1, int(h.get("days_until", 1))),
+			]
+			hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			hl.add_theme_font_size_override("font_size", 11)
+			hl.add_theme_color_override("font_color", Color(1.0, 0.94, 0.70) if bool(h.get("is_major", false)) else Color(0.84, 0.94, 0.98))
+			up_vb.add_child(hl)
+
+	var wk_row := HFlowContainer.new()
+	wk_row.add_theme_constant_override("h_separation", 8)
+	wk_row.add_theme_constant_override("v_separation", 6)
+	cal_vb.add_child(wk_row)
+
+	var b_week := _make_btn("Tổng Kết Tuần (+7 Ngày)", Vector2(204, 42), _style_btn_gold, Color(1.0, 0.96, 0.68), "fast_forward", Color(1.0, 0.88, 0.36))
+	b_week.name = "BtnProfileWeekSkip"
+	b_week.add_theme_font_size_override("font_size", 12)
+	b_week.pressed.connect(func() -> void:
+		week_skip_requested.emit()
+		call_deferred("_refresh_profile_tab")
+	)
+	wk_row.add_child(b_week)
+
+	var l_wk_note := Label.new()
+	l_wk_note.text = "Tự động dừng sớm nếu gặp ngày lễ lớn hoặc sinh nhật trong 7 ngày tới."
+	l_wk_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_wk_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l_wk_note.add_theme_font_size_override("font_size", 11)
+	l_wk_note.add_theme_color_override("font_color", Color(0.74, 0.88, 0.96))
+	cal_vb.add_child(l_wk_note)
+
+	# CARD 2: Sinh Hoạt Gia Đình Cuối Tuần (Cả Nhà Cùng Đi Dạo Đảo)
+	var out_card := PanelContainer.new()
+	out_card.name = "CardProfileFamilyOuting"
+	out_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	out_card.add_theme_stylebox_override("panel", _style_card)
+	_profile_vb.add_child(out_card)
+	var out_vb := VBoxContainer.new()
+	out_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	out_vb.add_theme_constant_override("separation", 6)
+	out_card.add_child(out_vb)
+
+	out_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"heart",
+		"SINH HOẠT GIA ĐÌNH CUỐI TUẦN - CẢ NHÀ CÙNG ĐI DẠO ĐẢO",
+		14,
+		Color(1.0, 0.82, 0.88),
+		Color(1.0, 0.56, 0.66),
+		17
+	)))
+
+	var outing_active: bool = bool(dld.call("is_family_outing_active")) if (dld != null and dld.has_method("is_family_outing_active")) else false
+	var elig: Dictionary = {"allowed": false, "reason": "Chỉ mở vào Thứ 7, Chủ Nhật hoặc dịp lễ/sinh nhật gia đình (07:00 - 17:30, trời đẹp)."}
+	if dld != null and dld.has_method("can_start_family_outing"):
+		var ev: Variant = dld.call("can_start_family_outing")
+		if ev is Dictionary:
+			elig = ev as Dictionary
+	var can_start: bool = bool(elig.get("allowed", false))
+	var reason_txt: String = str(elig.get("reason", ""))
+
+	var l_out_desc := Label.new()
+	l_out_desc.text = ("Đang dạo đảo cùng Phương Anh, Quốc Minh, Minh Anh và chú Vàng!" if outing_active else reason_txt)
+	l_out_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l_out_desc.add_theme_font_size_override("font_size", 12)
+	l_out_desc.add_theme_color_override("font_color", Color(0.56, 1.0, 0.80) if (outing_active or can_start) else Color(0.78, 0.88, 0.95))
+	out_vb.add_child(l_out_desc)
+
+	var b_outing := _make_btn(
+		"Kết Thúc Đi Dạo" if outing_active else "Cả Nhà Cùng Đi Dạo Đảo",
+		Vector2(214, 42),
+		_style_btn_danger if outing_active else (_style_btn_gold if can_start else _style_btn_compact),
+		Color(1.0, 0.94, 0.92) if outing_active else (Color(1.0, 0.96, 0.68) if can_start else Color(0.76, 0.86, 0.94, 0.88)),
+		"walk",
+		Color(1.0, 0.86, 0.44)
+	)
+	b_outing.name = "BtnProfileFamilyOutingToggle"
+	b_outing.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b_outing.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b_outing.disabled = (not outing_active) and (not can_start)
+	b_outing.add_theme_font_size_override("font_size", 12)
+	var next_active: bool = not outing_active
+	b_outing.pressed.connect(func() -> void:
+		family_outing_toggled.emit(next_active)
+		if next_active:
+			close_tablet()
+		else:
+			call_deferred("_refresh_profile_tab")
+	)
+	out_vb.add_child(b_outing)
+
+	# CARD 3: Nhật Ký 15 Ngày Gần Nhất (tapping emits open_journal_requested(entry))
+	var jn_card := PanelContainer.new()
+	jn_card.name = "CardProfileRecentJournals"
+	jn_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	jn_card.add_theme_stylebox_override("panel", _style_card)
+	_profile_vb.add_child(jn_card)
+	var jn_vb := VBoxContainer.new()
+	jn_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	jn_vb.add_theme_constant_override("separation", 5)
+	jn_card.add_child(jn_vb)
+
+	var journals: Array = []
+	if dld != null and dld.has_method("get_recent_journals"):
+		var jv: Variant = dld.call("get_recent_journals", 15)
+		if jv is Array:
+			journals = jv as Array
+
+	jn_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"book",
+		"NHẬT KÝ 15 NGÀY GẦN NHẤT (%d ngày đã lưu)" % journals.size(),
+		14,
+		Color(0.56, 0.96, 1.0),
+		Color(0.46, 0.94, 1.0),
+		17
+	)))
+
+	if journals.is_empty():
+		var l_jemp := Label.new()
+		l_jemp.text = "Chưa có nhật ký cuối ngày. Nghỉ qua đêm tại Nhà Công Vụ hoặc tàu để lưu lại dấu ấn mỗi ngày chỉ huy!"
+		l_jemp.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l_jemp.add_theme_font_size_override("font_size", 12)
+		l_jemp.add_theme_color_override("font_color", Color(0.76, 0.88, 0.96))
+		jn_vb.add_child(l_jemp)
+	else:
+		for raw_j: Variant in journals:
+			if not (raw_j is Dictionary):
+				continue
+			var jent: Dictionary = raw_j as Dictionary
+			var j_day: int = int(jent.get("day_count", 1))
+			var j_short: String = str(jent.get("date_short", "Ngày %d" % j_day))
+			var j_th: String = str(jent.get("theme_title", "Nhật ký công tác"))
+			var b_j := _make_btn(
+				"Ngày %d (%s) - %s" % [j_day, j_short, j_th],
+				Vector2(0, 40),
+				_style_btn_compact,
+				Color(0.92, 0.98, 1.0),
+				"book",
+				Color(1.0, 0.88, 0.42)
+			)
+			b_j.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b_j.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			b_j.clip_text = true
+			b_j.add_theme_font_size_override("font_size", 12)
+			var cap_entry: Dictionary = jent.duplicate(true)
+			b_j.pressed.connect(func() -> void:
+				close_tablet()
+				open_journal_requested.emit(cap_entry)
+			)
+			jn_vb.add_child(b_j)
+
+	# CARD 4: 10 Cột Mốc Nhiệm Kỳ (ProgressBar X/10 + compact grid)
+	var ms_card := PanelContainer.new()
+	ms_card.name = "CardProfileCareerMilestones"
+	ms_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ms_card.add_theme_stylebox_override("panel", _style_card)
+	_profile_vb.add_child(ms_card)
+	var ms_vb := VBoxContainer.new()
+	ms_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ms_vb.add_theme_constant_override("separation", 6)
+	ms_card.add_child(ms_vb)
+
+	var milestones: Array = []
+	var ms_unlocked: int = 0
+	if dld != null and dld.has_method("get_career_milestones"):
+		var mv: Variant = dld.call("get_career_milestones")
+		if mv is Array:
+			milestones = mv as Array
+			for raw_m: Variant in milestones:
+				if raw_m is Dictionary and bool((raw_m as Dictionary).get("unlocked", false)):
+					ms_unlocked += 1
+
+	var ms_total: int = maxi(10, milestones.size())
+	ms_vb.add_child(_wrap_icon_label(UIIcons.make_icon_label(
+		"trophy",
+		"10 CỘT MỐC NHIỆM KỲ ĐẠI TÁ QUỐC THÔNG (%d / %d)" % [ms_unlocked, ms_total],
+		14,
+		Color(1.0, 0.90, 0.40),
+		Color(1.0, 0.86, 0.34),
+		17
+	)))
+
+	var ms_pb := ProgressBar.new()
+	ms_pb.min_value = 0.0
+	ms_pb.max_value = float(ms_total)
+	ms_pb.value = float(ms_unlocked)
+	ms_pb.show_percentage = false
+	ms_pb.custom_minimum_size = Vector2(0, 12)
+	if _style_stock_bar_bg != null:
+		ms_pb.add_theme_stylebox_override("background", _style_stock_bar_bg)
+	if _style_stock_bar_fill_ok != null:
+		ms_pb.add_theme_stylebox_override("fill", _style_stock_bar_fill_ok)
+	ms_vb.add_child(ms_pb)
+
+	var ms_grid := GridContainer.new()
+	ms_grid.columns = 1 if _is_ultra_compact else 2
+	ms_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ms_grid.add_theme_constant_override("h_separation", 8)
+	ms_grid.add_theme_constant_override("v_separation", 6)
+	ms_vb.add_child(ms_grid)
+
+	for raw_m: Variant in milestones:
+		if not (raw_m is Dictionary):
+			continue
+		var m: Dictionary = raw_m as Dictionary
+		var got_m: bool = bool(m.get("unlocked", false))
+		var cur_v: int = int(m.get("current_val", 0))
+		var tgt_v: int = maxi(1, int(m.get("target_val", 1)))
+		var mc := PanelContainer.new()
+		mc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mc.add_theme_stylebox_override("panel", _style_btn_active if got_m else _style_bda_cell)
+		ms_grid.add_child(mc)
+		var mcol: Color = Color(0.56, 1.0, 0.74) if got_m else Color(0.78, 0.88, 0.96)
+		var mtxt: String = "%s (%d/%d)\n%s" % [str(m.get("title", "")), mini(cur_v, tgt_v), tgt_v, str(m.get("desc", ""))]
+		mc.add_child(_wrap_icon_label(UIIcons.make_icon_label("check" if got_m else "lock", mtxt, 11, mcol, mcol, 15)))

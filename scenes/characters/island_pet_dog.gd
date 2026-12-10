@@ -73,6 +73,11 @@ const NPC_PET_REACT_SEC: float = 2.5
 const HAPPY_BOOST_FEED_SEC: float = 24.0
 const HAPPY_BOOST_PET_SEC: float = 22.0
 const DOG_VISIBILITY_END: float = 95.0
+const STORY_PIER_WAIT_POS := Vector3(150.0, 2.85, 36.0)
+const STORY_PIER_WAIT_YAW: float = 0.45
+const FAMILY_OUTING_AHEAD_M: float = 2.55
+const FAMILY_OUTING_SIDE_M: float = 1.45
+const FAMILY_OUTING_MINH_ANH_CIRCLE_R: float = 1.65
 
 static var _dog_mesh_cache: ArrayMesh = null
 static var _fur_mat_cache: StandardMaterial3D = null
@@ -116,6 +121,15 @@ var _npc_pet_head_yaw: float = 0.0
 var _cached_bond_ratio: float = 0.82
 var _cached_is_raining: bool = false
 
+# V15.0.0 Weekend Family Outing follow & Story Arc #4 (arc_anniv_vang) pier wait state (zero per-frame alloc!)
+var _family_outing_follow: bool = false
+var _family_outing_leader: Node3D = null
+var _family_outing_orbit_phase: float = 0.0
+var _family_outing_circle_timer: float = 0.0
+var _family_outing_circle_cd: float = 12.0
+var _story_lost_at_pier: bool = false
+var _story_pier_greeted: bool = false
+
 # State machine & movement (zero per-frame heap allocations!)
 var _in_scene_pose: bool = false
 var _scene_anim: String = "pet_happy"
@@ -158,6 +172,11 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_in_scene_pose = false
 	following_commander = false
+	_family_outing_follow = false
+	_family_outing_leader = null
+	_family_outing_circle_timer = 0.0
+	_story_lost_at_pier = false
+	_story_pier_greeted = false
 	if _mode == "outdoor":
 		reset_shared_state()
 	_player_ref = null
@@ -310,6 +329,155 @@ func toggle_follow_commander() -> bool:
 		_has_ground_y = false
 		_ground_sample_accum = 0.0
 	return following_commander
+
+
+func set_family_outing_follow(active: bool, leader: Node3D = null) -> void:
+	if _mode != "outdoor":
+		_family_outing_follow = false
+		_family_outing_leader = null
+		return
+	if active:
+		if _story_lost_at_pier:
+			return
+		var target_leader: Node3D = leader if (leader != null and is_instance_valid(leader)) else _get_player()
+		var leader_outdoors: bool = (
+			target_leader != null
+			and is_instance_valid(target_leader)
+			and target_leader.visible
+			and (InteriorManager == null or not InteriorManager.is_inside_interior)
+		)
+		if not leader_outdoors:
+			_family_outing_follow = false
+			_family_outing_leader = null
+			return
+		_family_outing_follow = true
+		_family_outing_leader = target_leader
+		_family_outing_orbit_phase = 0.0
+		_family_outing_circle_timer = 0.0
+		_family_outing_circle_cd = 10.0
+		_npc_pet_timer = 0.0
+		_fam_greet_target = null
+		_fam_greet_hold_timer = 0.0
+		_shared_happy_boost_t = maxf(_shared_happy_boost_t, 16.0)
+		_has_ground_y = false
+		_ground_sample_accum = 0.0
+		if is_inside_tree():
+			var d_sq: float = global_position.distance_squared_to(target_leader.global_position)
+			if d_sq > 42.0 * 42.0:
+				var ppos: Vector3 = target_leader.global_position
+				var fwd: Vector3 = -target_leader.global_transform.basis.z
+				fwd.y = 0.0
+				fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+				var rgt: Vector3 = target_leader.global_transform.basis.x
+				rgt.y = 0.0
+				rgt = rgt.normalized() if rgt.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+				var spawn_cand: Vector3 = ppos + fwd * FAMILY_OUTING_AHEAD_M + rgt * FAMILY_OUTING_SIDE_M
+				var on_plateau: bool = Vector2(spawn_cand.x, spawn_cand.z + 240.0).length_squared() < 380.0 * 380.0
+				if on_plateau and OceanPhysics != null and OceanPhysics.has_method("is_inside_island_plateau"):
+					on_plateau = bool(OceanPhysics.call("is_inside_island_plateau", spawn_cand.x, spawn_cand.z, 0.0))
+				if on_plateau:
+					var gy: float = _sample_ground_y(spawn_cand.x, maxf(ppos.y, 2.5), spawn_cand.z)
+					if gy > 1.35:
+						global_position = Vector3(spawn_cand.x, gy, spawn_cand.z)
+						_cached_ground_y = gy
+						_has_ground_y = true
+			if AudioManager != null and AudioManager.has_method("play_dog_bark"):
+				AudioManager.call("play_dog_bark", global_position)
+	else:
+		_family_outing_follow = false
+		_family_outing_leader = null
+		_family_outing_circle_timer = 0.0
+		_patrol_wait_timer = 1.0
+		_has_ground_y = false
+		_ground_sample_accum = 0.0
+
+
+func is_family_outing_follow() -> bool:
+	return _family_outing_follow
+
+
+func set_story_lost_at_pier(active: bool) -> void:
+	if _mode != "outdoor":
+		_story_lost_at_pier = false
+		return
+	if active:
+		_story_lost_at_pier = true
+		_story_pier_greeted = false
+		_family_outing_follow = false
+		_family_outing_leader = null
+		_family_outing_circle_timer = 0.0
+		following_commander = false
+		_shared_following = false
+		_npc_pet_timer = 0.0
+		_fam_greet_target = null
+		_fam_greet_hold_timer = 0.0
+		_move_speed_smooth = 0.0
+		_cur_anim = "sit_wait"
+		var safe_y: float = STORY_PIER_WAIT_POS.y
+		if is_inside_tree():
+			var gy: float = _sample_ground_y(STORY_PIER_WAIT_POS.x, STORY_PIER_WAIT_POS.y, STORY_PIER_WAIT_POS.z)
+			if gy > 1.35 and gy < 8.0:
+				safe_y = gy
+			global_position = Vector3(STORY_PIER_WAIT_POS.x, safe_y, STORY_PIER_WAIT_POS.z)
+			global_rotation = Vector3(0.0, STORY_PIER_WAIT_YAW, 0.0)
+		else:
+			position = Vector3(STORY_PIER_WAIT_POS.x, safe_y, STORY_PIER_WAIT_POS.z)
+			rotation = Vector3(0.0, STORY_PIER_WAIT_YAW, 0.0)
+		_cached_ground_y = safe_y
+		_has_ground_y = true
+		_ground_sample_accum = 0.0
+	else:
+		var was_lost: bool = _story_lost_at_pier
+		_story_lost_at_pier = false
+		_story_pier_greeted = false
+		_patrol_wait_timer = 1.0
+		_has_ground_y = false
+		_ground_sample_accum = 0.0
+		if was_lost and _has_setup and is_inside_tree():
+			if global_position.distance_squared_to(_home_anchor) > 35.0 * 35.0:
+				var home_y: float = _home_anchor.y
+				var gy_h: float = _sample_ground_y(_home_anchor.x, _home_anchor.y, _home_anchor.z)
+				if gy_h > 1.35 and gy_h < 8.0:
+					home_y = gy_h
+				global_position = Vector3(_home_anchor.x, home_y, _home_anchor.z)
+				global_rotation = Vector3(0.0, PI - 0.35, 0.0)
+				_cached_ground_y = home_y
+				_has_ground_y = true
+				_move_speed_smooth = 0.0
+				_cur_anim = "idle"
+
+
+func is_story_lost_at_pier() -> bool:
+	return _story_lost_at_pier
+
+
+func reset_for_new_game() -> void:
+	_in_scene_pose = false
+	_scene_anim = "pet_happy"
+	_cur_anim = "idle"
+	following_commander = false
+	_family_outing_follow = false
+	_family_outing_leader = null
+	_family_outing_orbit_phase = 0.0
+	_family_outing_circle_timer = 0.0
+	_family_outing_circle_cd = 12.0
+	_story_lost_at_pier = false
+	_story_pier_greeted = false
+	_feed_timer = 0.0
+	_greet_cooldown = 0.0
+	_fam_greet_cooldown = 0.0
+	_fam_greet_target = null
+	_fam_greet_hold_timer = 0.0
+	_npc_pet_timer = 0.0
+	_patrol_wait_timer = 0.0
+	_patrol_idx = 0
+	_move_speed_smooth = 0.0
+	_has_ground_y = false
+	_ground_sample_accum = 0.0
+	if _mode == "outdoor":
+		reset_shared_state()
+	if _has_setup and is_inside_tree():
+		_apply_initial_placement()
 
 
 func _apply_layer_recursive(node: Node, layer: int) -> void:
@@ -672,7 +840,7 @@ func _should_skip_tick() -> bool:
 			cctv_on = InteriorManager.has_method("is_cctv_outdoor_view_active") and bool(InteriorManager.call("is_cctv_outdoor_view_active"))
 			if not ext_uav and not cctv_on:
 				return true
-		if not following_commander:
+		if not following_commander and not _family_outing_follow:
 			var ref_pos := Vector3.ZERO
 			var has_ref := false
 			if cctv_on and InteriorManager != null and InteriorManager.has_method("get_cctv_camera_world_pos"):
@@ -1121,6 +1289,132 @@ func _update_outdoor_ai(dt: float) -> void:
 			var bowl_world := _home_anchor + Vector3(0.68, 0.0, -0.74)
 			global_rotation.y = lerp_angle(global_rotation.y, atan2(-(bowl_world.x - gpos.x), -(bowl_world.z - gpos.z)), clampf(dt * TURN_RATE, 0.0, 1.0))
 			_cur_anim = "feed_happy"
+		return
+
+	# 1b. V15.0.0 Story Arc #4 (arc_anniv_vang Ch 2-3): sit obediently at Military Pier entrance (150.0, 2.85, 36.0)
+	if _story_lost_at_pier:
+		var d_pier: float = Vector2(STORY_PIER_WAIT_POS.x - gpos.x, STORY_PIER_WAIT_POS.z - gpos.z).length()
+		if d_pier > 1.35:
+			if _move_outdoor_toward(STORY_PIER_WAIT_POS, TROT_SPEED * 0.95, dt, false):
+				_cur_anim = "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			if player_on_foot:
+				var pdx_s: float = player.global_position.x - gpos.x
+				var pdz_s: float = player.global_position.z - gpos.z
+				var pd2_s: float = pdx_s * pdx_s + pdz_s * pdz_s
+				if pd2_s <= 11.0 * 11.0:
+					global_rotation.y = lerp_angle(global_rotation.y, atan2(-pdx_s, -pdz_s), clampf(dt * TURN_RATE, 0.0, 1.0))
+					_cur_anim = "family_greet_sit" if pd2_s <= 6.5 * 6.5 else "sit_wait"
+					if not _story_pier_greeted and pd2_s <= 8.5 * 8.5:
+						_story_pier_greeted = true
+						_shared_happy_boost_t = maxf(_shared_happy_boost_t, 12.0)
+						if AudioManager != null and AudioManager.has_method("play_dog_bark"):
+							AudioManager.call("play_dog_bark", global_position)
+					return
+			global_rotation.y = lerp_angle(global_rotation.y, STORY_PIER_WAIT_YAW, clampf(dt * TURN_RATE * 0.7, 0.0, 1.0))
+			_cur_anim = "sit_wait"
+		return
+
+	# 1c. V15.0.0 Weekend "Ca Nha Cung Di Dao Dao": trot 2.5..4.0 m ahead-beside family & circle playfully near Minh Anh!
+	if _family_outing_follow:
+		var leader_n: Node3D = _family_outing_leader if (_family_outing_leader != null and is_instance_valid(_family_outing_leader)) else player
+		var leader_on_foot: bool = (
+			leader_n != null
+			and is_instance_valid(leader_n)
+			and leader_n.visible
+			and (InteriorManager == null or not InteriorManager.is_inside_interior)
+		)
+		if leader_on_foot and leader_n.has_method("is_swimming") and bool(leader_n.call("is_swimming")):
+			leader_on_foot = false
+		if not leader_on_foot:
+			# Cleanly disengage when Commander boards a vehicle, swims, or enters an interior
+			_family_outing_follow = false
+			_family_outing_leader = null
+			_family_outing_circle_timer = 0.0
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			_patrol_wait_timer = 1.0
+			_has_ground_y = false
+			_ground_sample_accum = 0.0
+			_cur_anim = "sit_wait"
+			return
+
+		_shared_happy_boost_t = maxf(_shared_happy_boost_t, 2.5)
+		var lpos: Vector3 = leader_n.global_position
+		var lfwd: Vector3 = -leader_n.global_transform.basis.z
+		lfwd.y = 0.0
+		lfwd = lfwd.normalized() if lfwd.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+		var lrgt: Vector3 = leader_n.global_transform.basis.x
+		lrgt.y = 0.0
+		lrgt = lrgt.normalized() if lrgt.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+
+		# Periodically circle joyfully near Minh Anh (fam_daughter) when she is outdoors nearby!
+		var has_minh_anh: bool = (
+			_fam_daughter_ref != null
+			and is_instance_valid(_fam_daughter_ref)
+			and _fam_daughter_ref.visible
+			and _fam_daughter_ref.is_visible_in_tree()
+			and _fam_daughter_ref.global_position.distance_squared_to(lpos) <= 12.0 * 12.0
+		)
+		if _family_outing_circle_timer > 0.0:
+			_family_outing_circle_timer = maxf(0.0, _family_outing_circle_timer - dt)
+			_family_outing_orbit_phase = fmod(_family_outing_orbit_phase + dt * 1.95, TAU)
+			if not has_minh_anh:
+				_family_outing_circle_timer = 0.0
+		else:
+			if _family_outing_circle_cd > 0.0:
+				_family_outing_circle_cd = maxf(0.0, _family_outing_circle_cd - dt)
+			elif has_minh_anh and gpos.distance_squared_to(lpos) <= 9.0 * 9.0:
+				_family_outing_circle_timer = 4.2
+				_family_outing_circle_cd = 16.0
+				_family_outing_orbit_phase = 0.0
+
+		var desired_pos: Vector3 = lpos + lfwd * FAMILY_OUTING_AHEAD_M + lrgt * FAMILY_OUTING_SIDE_M
+		var look_target: Vector3 = lpos
+		if _family_outing_circle_timer > 0.0 and has_minh_anh:
+			var ma_pos: Vector3 = _fam_daughter_ref.global_position
+			desired_pos = Vector3(
+				ma_pos.x + cos(_family_outing_orbit_phase) * FAMILY_OUTING_MINH_ANH_CIRCLE_R,
+				ma_pos.y,
+				ma_pos.z + sin(_family_outing_orbit_phase) * FAMILY_OUTING_MINH_ANH_CIRCLE_R
+			)
+			look_target = ma_pos
+
+		var ldx: float = lpos.x - gpos.x
+		var ldz: float = lpos.z - gpos.z
+		var dist_leader: float = sqrt(ldx * ldx + ldz * ldz)
+		if dist_leader > 48.0:
+			var rel_isl_o := Vector2(desired_pos.x, desired_pos.z + 240.0)
+			var on_truong_sa_o: bool = (rel_isl_o.length_squared() < 380.0 * 380.0)
+			if on_truong_sa_o and OceanPhysics != null and OceanPhysics.has_method("is_inside_island_plateau"):
+				on_truong_sa_o = bool(OceanPhysics.call("is_inside_island_plateau", desired_pos.x, desired_pos.z, 0.0))
+			if on_truong_sa_o and lpos.y >= 1.8:
+				var gy_o: float = _sample_ground_y(desired_pos.x, lpos.y, desired_pos.z)
+				if gy_o > 1.35:
+					global_position = Vector3(desired_pos.x, gy_o, desired_pos.z)
+					_cached_ground_y = gy_o
+					_has_ground_y = true
+					_cur_anim = "family_greet_sit"
+					return
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			_cur_anim = "sit_wait"
+			return
+
+		var tdx: float = desired_pos.x - gpos.x
+		var tdz: float = desired_pos.z - gpos.z
+		var dist_target: float = sqrt(tdx * tdx + tdz * tdz)
+		var stop_r: float = 0.65 if _family_outing_circle_timer > 0.0 else 1.25
+		if dist_target > stop_r:
+			var spd_o: float = (RUN_SPEED * 0.96 if dist_target > 5.8 else TROT_SPEED * 1.24) * lerpf(0.98, 1.12, _cached_bond_ratio)
+			if _move_outdoor_toward(desired_pos, spd_o, dt, false):
+				_cur_anim = "run" if dist_target > 5.8 else "trot"
+		else:
+			_move_speed_smooth = lerpf(_move_speed_smooth, 0.0, dt * 8.0)
+			var kdx: float = look_target.x - gpos.x
+			var kdz: float = look_target.z - gpos.z
+			if kdx * kdx + kdz * kdz > 0.04:
+				global_rotation.y = lerp_angle(global_rotation.y, atan2(-kdx, -kdz), clampf(dt * TURN_RATE, 0.0, 1.0))
+			_cur_anim = "family_greet_sit"
 		return
 
 	# 2. Optional follow commander mode (outdoors around compound / island neighborhood!)

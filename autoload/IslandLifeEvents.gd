@@ -207,9 +207,17 @@ func _disconnect_oil_gas_signals() -> void:
 		OilGasManager.disconnect("blowout_alert_changed", _on_blowout_alert_changed)
 
 
+func _log_quiet_island_notice(msg: String, highlight_unread: bool = false) -> void:
+	if msg.is_empty():
+		return
+	var dl: Node = get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and is_instance_valid(dl) and dl.has_method("add_command_log"):
+		dl.call("add_command_log", "island", msg, highlight_unread)
+
+
 func _on_fso_export_completed(bn_vnd: float, total_exports: int) -> void:
 	unlock_diary("d33")
-	life_event_announced.emit("[DẦU KHÍ] FSO Trường Sa-01 hoàn tất chuyến xuất bán dầu thô #%d (+%.1f tỷ VNĐ, +12 Nhiên liệu kho đảo)!" % [total_exports, bn_vnd])
+	_log_quiet_island_notice("[DẦU KHÍ] FSO Trường Sa-01 hoàn tất chuyến xuất bán dầu thô #%d (+%.1f tỷ VNĐ, +12 Nhiên liệu kho đảo)!" % [total_exports, bn_vnd], false)
 	life_data_changed.emit()
 
 
@@ -250,46 +258,11 @@ func _process(delta: float) -> void:
 			unlock_diary("d02")
 			if AudioManager != null:
 				AudioManager.play_flag_bugle()
-			life_event_announced.emit("[CHỈ HUY] 06:15 — Tiếng kèn Chào Cờ sáng vang lên trên Quảng trường Cột Mốc Chủ Quyền!")
+			_log_quiet_island_notice("[CHỈ HUY] 06:15 — Tiếng kèn Chào Cờ sáng vang lên trên Quảng trường Cột Mốc Chủ Quyền!", false)
 
-		# Organic daily Civil-Military MEDEVAC alert window around 10:15 (respects pacing mode & global gate)
-		if (
-			storm_stage == 0
-			and medevac_stage == MedevacStage.IDLE
-			and GameState.time_of_day >= 10.25
-			and GameState.time_of_day < 10.40
-			and _last_medevac_auto_day != GameState.day_count
-			and GameState.event_pacing_mode != "relaxed"
-		):
-			if is_air_medevac_completed():
-				_last_medevac_auto_day = GameState.day_count
-			elif GameState.can_trigger_major_event():
-				_last_medevac_auto_day = GameState.day_count
-				start_or_trigger_medevac_event(true)
-				GameState.mark_major_event_triggered()
-
+	# v15.0.0: Automatic daily 10:15 MEDEVAC & 600s OIL_MEDEVAC repeat timers disabled here;
+	# natural pacing of MEDEVAC & offshore oil rig emergencies is now orchestrated by PhysicalOperationsDirector.
 	if storm_stage == 0:
-		# Organic Offshore Oil Rig MEDEVAC Clock (420s initial, 600s * pacing scale; NEVER forces rig blowouts!)
-		if (
-			GameState != null
-			and not GameState.title_screen_open
-			and not GameState.cinematic_playing
-			and not GameState.time_paused
-			and not oil_medevac_active
-			and OilGasManager != null
-			and not bool(OilGasManager.get("esd_active"))
-			and not bool(OilGasManager.get("rig_evacuated"))
-			and not bool(OilGasManager.get("blowout_alert_active"))
-		):
-			_oil_emergency_cooldown -= delta
-			if _oil_emergency_cooldown <= 0.0:
-				if GameState.can_trigger_major_event():
-					_oil_emergency_cooldown = OIL_MEDEVAC_REPEAT_INTERVAL_SEC * GameState.get_pacing_interval_scale()
-					trigger_oil_medevac()
-					GameState.mark_major_event_triggered()
-					_oil_emergency_cycle += 1
-				else:
-					_oil_emergency_cooldown = 30.0
 		return
 
 	storm_timer -= delta
@@ -344,7 +317,7 @@ func _enter_storm_stage(st: int) -> void:
 		2:
 			storm_timer = 14.0
 			GameState.set_weather("rain", false)
-			life_event_announced.emit("[THỜI TIẾT] GIAI ĐOẠN 2/4 — CHUẨN BỊ ĐÓN BÃO: Gió giật mạnh dần, Hải đăng bật sáng, tàu cá nối đuôi nhau vào Âu Tàu!")
+			_log_quiet_island_notice("[THỜI TIẾT] GIAI ĐOẠN 2/4 — CHUẨN BỊ ĐÓN BÃO: Gió giật mạnh dần, Hải đăng bật sáng, tàu cá nối đuôi nhau vào Âu Tàu!", false)
 		3:
 			storm_timer = 26.0
 			GameState.set_weather("storm", false)
@@ -465,6 +438,10 @@ func trigger_oil_medevac(custom_title: String = "") -> Dictionary:
 	}
 
 
+func trigger_oil_rig_medevac(custom_title: String = "") -> Dictionary:
+	return trigger_oil_medevac(custom_title)
+
+
 func mark_oil_medevac_dispatched() -> void:
 	oil_medevac_dispatched = true
 	life_data_changed.emit()
@@ -518,11 +495,11 @@ func reset_for_new_game() -> void:
 func start_hq561_gift_chain() -> String:
 	if _last_gift_pickup_day == GameState.day_count:
 		var cd_msg := "[DÂN VẬN] Hôm nay Thủ Trưởng đã tiếp nhận đủ 4 kiện quà HQ-571 rồi! Hãy trao tận tay bà con & chiến sĩ hoặc chờ chuyến tàu ngày mai."
-		life_event_announced.emit(cd_msg)
+		_log_quiet_island_notice(cd_msg, false)
 		return cd_msg
 	if IslandCommandManager != null and not IslandCommandManager.is_hq561_available_for_gifts():
 		var wait_msg := "[HẠM ĐỘI] Tàu tiếp tế HQ-571 hiện đang ngoài khơi! Hãy chờ tàu cập Cảng Đất Liền (08:30–11:30 / 15:00–18:00) hoặc mở Tablet -> Chỉ Huy gọi chuyến tiếp tế khẩn cấp."
-		life_event_announced.emit(wait_msg)
+		_log_quiet_island_notice(wait_msg, false)
 		return wait_msg
 	_last_gift_pickup_day = GameState.day_count
 	gift_chain_active = true
@@ -716,6 +693,10 @@ func get_medevac_patient_label() -> String:
 		return medevac_patient_label
 	var c: Dictionary = MEDEVAC_CASES[medevac_case_index % MEDEVAC_CASES.size()]
 	return "%s (%s)" % [str(c["patient"]), str(c["condition"])]
+
+
+func start_medevac_event(is_organic: bool = false) -> Dictionary:
+	return start_or_trigger_medevac_event(is_organic)
 
 
 func start_or_trigger_medevac_event(is_organic: bool = false) -> Dictionary:

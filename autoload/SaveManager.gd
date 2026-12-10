@@ -1,6 +1,6 @@
 extends Node
 
-## Wave 6 / V14.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v14)
+## Wave 6 / V15.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v15)
 ## Saves and restores complete island world state at `user://truongsa_save.json`:
 ## - Clock, Day, Calendar Date, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
 ## - Player exterior position & yaw (safe even if saved indoors or on Oil Rig DAI HUNG-TS!)
@@ -11,6 +11,8 @@ extends Node
 ## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, 42-entry Nhật Ký Thủ Trưởng)
 ## - HQMeetingManager (conference schedule state, recent_issue_ids debate history, timed directive buffs, mainland delegations)
 ## - NPCSocialMemory (commander rapport, NPC mood energy, top 60 pair affinity bonuses)
+## - DailyLifeDirector (daily theme, inbox/correspondence, 12 story arcs, family dinner/study/tea, journals, command log, milestones)
+## - PhysicalOperationsDirector (12 physical 3D operations history, pacing cooldowns, completed counts)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
 
 signal save_completed(ok: bool, reason: String)
@@ -19,7 +21,7 @@ signal load_completed(ok: bool)
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_TMP_PATH: String = "user://truongsa_save.json.tmp"
 const SAVE_BAK_PATH: String = "user://truongsa_save.json.bak"
-const SAVE_SCHEMA_VERSION: int = 14
+const SAVE_SCHEMA_VERSION: int = 15
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -571,7 +573,7 @@ func save_game(reason: String = "manual") -> bool:
 	if IslandCommandManager != null and IslandCommandManager.has_method("serialize_state"):
 		var ser_v: Variant = IslandCommandManager.call("serialize_state")
 		if ser_v is Dictionary:
-			cmd_mgr_dict = ser_v as Dictionary
+			cmd_mgr_dict = (ser_v as Dictionary).duplicate(false)
 	else:
 		var cmd_done: Array[String] = []
 		var cmd_dismissed: Array[String] = []
@@ -593,6 +595,7 @@ func save_game(reason: String = "manual") -> bool:
 	var patrol_missions_dict: Dictionary = {}
 	if cmd_mgr_dict.get("patrol_missions") is Dictionary:
 		patrol_missions_dict = cmd_mgr_dict["patrol_missions"] as Dictionary
+		cmd_mgr_dict.erase("patrol_missions")
 	else:
 		var pm_tree := get_tree()
 		if pm_tree != null:
@@ -699,11 +702,23 @@ func save_game(reason: String = "manual") -> bool:
 		"social_memory": social_memory_dict,
 	}
 
+	var dl_node: Node = get_node_or_null("/root/DailyLifeDirector")
+	if dl_node != null and is_instance_valid(dl_node) and dl_node.has_method("export_save_dict"):
+		var dl_save_v: Variant = dl_node.call("export_save_dict")
+		if dl_save_v is Dictionary:
+			data["daily_life"] = dl_save_v as Dictionary
+
+	var po_node: Node = get_node_or_null("/root/PhysicalOperationsDirector")
+	if po_node != null and is_instance_valid(po_node) and po_node.has_method("export_save_dict"):
+		var po_save_v: Variant = po_node.call("export_save_dict")
+		if po_save_v is Dictionary:
+			data["physical_ops"] = po_save_v as Dictionary
+
 	var f := FileAccess.open(SAVE_TMP_PATH, FileAccess.WRITE)
 	if f == null:
 		save_completed.emit(false, reason)
 		return false
-	f.store_string(JSON.stringify(data, "\t"))
+	f.store_string(JSON.stringify(data))
 	f.flush()
 	f.close()
 
@@ -1446,6 +1461,25 @@ func load_game() -> bool:
 					social_load_node.call("import_save_dict", sm_load_v as Dictionary)
 			elif social_load_node.has_method("reset_for_new_game"):
 				social_load_node.call("reset_for_new_game")
+
+	# 10. DailyLifeDirector & PhysicalOperationsDirector (V15.0.0 Schema v15 - 100% backward-compatible with v1..v14 saves!)
+	var dl_load_node: Node = get_node_or_null("/root/DailyLifeDirector")
+	if dl_load_node != null and is_instance_valid(dl_load_node):
+		var dl_load_v: Variant = d.get("daily_life")
+		if d.has("daily_life") and dl_load_v is Dictionary:
+			if dl_load_node.has_method("import_save_dict"):
+				dl_load_node.call("import_save_dict", dl_load_v as Dictionary)
+		elif dl_load_node.has_method("reset_for_new_game"):
+			dl_load_node.call("reset_for_new_game")
+
+	var po_load_node: Node = get_node_or_null("/root/PhysicalOperationsDirector")
+	if po_load_node != null and is_instance_valid(po_load_node):
+		var po_load_v: Variant = d.get("physical_ops")
+		if d.has("physical_ops") and po_load_v is Dictionary:
+			if po_load_node.has_method("import_save_dict"):
+				po_load_node.call("import_save_dict", po_load_v as Dictionary)
+		elif po_load_node.has_method("reset_for_new_game"):
+			po_load_node.call("reset_for_new_game")
 
 	_gameplay_started = true
 	load_completed.emit(true)

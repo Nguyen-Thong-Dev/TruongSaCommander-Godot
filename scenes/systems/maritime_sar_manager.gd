@@ -639,6 +639,8 @@ var _ocean_phys: Node = null
 var _life_events: Node = null
 var _cmd_mgr: Node = null
 var _audio_mgr: Node = null
+var _phys_ops: Node = null
+var _daily_life: Node = null
 
 var _ec225: Node = null
 var _vn8618: Node = null
@@ -707,6 +709,8 @@ func _ready() -> void:
 	_life_events = get_node_or_null("/root/IslandLifeEvents")
 	_cmd_mgr = get_node_or_null("/root/IslandCommandManager")
 	_audio_mgr = get_node_or_null("/root/AudioManager")
+	_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	_daily_life = get_node_or_null("/root/DailyLifeDirector")
 	_auto_spawn_timer = _compute_next_spawn_delay_sec()
 	_resolve_missing_refs()
 	_connect_unit_signals()
@@ -726,6 +730,8 @@ func _exit_tree() -> void:
 	_life_events = null
 	_cmd_mgr = null
 	_audio_mgr = null
+	_phys_ops = null
+	_daily_life = null
 	_ec225 = null
 	_vn8618 = null
 	_csb8002 = null
@@ -1078,13 +1084,20 @@ func dispatch_asset(asset_id: String) -> bool:
 	_stage_detail_vi = "%s đang xuất kích khẩn ra hiện trường SOS!" % unit_label
 	if _audio_mgr != null and is_instance_valid(_audio_mgr) and _audio_mgr.has_method("play_radar_lock_tone"):
 		_audio_mgr.call("play_radar_lock_tone")
-	var sar_buff_note := " [Buff Ứng trực SAR: +60s mốc nhanh · +50% thưởng]" if _sar_fast_buff_active else ""
-	sar_announced.emit("[CỨU HỘ SAR] Đã điều động %s ra tọa độ (%.0f, %.0f) cứu %s!%s" % [
+	var sar_buff_note := " [Buff Ứng trực SAR: +60s mốc nhanh | +50% thưởng]" if _sar_fast_buff_active else ""
+	var disp_msg := "[CỨU HỘ SAR] Đã điều động %s ra tọa độ (%.0f, %.0f) cứu %s.%s" % [
 		unit_label,
 		_target_xz.x,
 		_target_xz.y,
 		str(_active_mission.get("name", "ngư dân")),
 		sar_buff_note,
+	]
+	_log_sar_quiet(disp_msg)
+	_report_op_maritime_sar(3, 25.0, "%s đang xuất kích ra tọa độ (%.0f, %.0f) cứu %s." % [
+		unit_label,
+		_target_xz.x,
+		_target_xz.y,
+		str(_active_mission.get("name", "ngư dân")),
 	])
 	_sync_map_marker_cache()
 	sar_state_changed.emit(get_sar_ui_snapshot())
@@ -1277,6 +1290,13 @@ func _process(delta: float) -> void:
 
 
 func _tick_auto_spawn(dt: float) -> void:
+	# v15.0.0: Natural SAR pacing is handed over to PhysicalOperationsDirector (1 op / 1-2 in-game days via Op #3)
+	if _phys_ops != null and is_instance_valid(_phys_ops):
+		return
+	var po := get_node_or_null("/root/PhysicalOperationsDirector")
+	if po != null:
+		_phys_ops = po
+		return
 	# Respect storm stage and avoid competing bursts
 	if _life_events != null and is_instance_valid(_life_events):
 		var st := int(_life_events.get("storm_stage"))
@@ -1353,13 +1373,15 @@ func _spawn_sar_mission(is_manual: bool) -> Dictionary:
 		_audio_mgr.call("play_radar_lock_tone")
 
 	var dist_txt := _format_metric_distance(_target_xz.length())
-	var msg := "[SOS CỨU HỘ BIỂN #%d] %s (%s · %s) gặp nạn cách Trường Sa %s! Mở Tablet -> Tab 4 (Sự Kiện) để điều lực lượng cứu hộ ngay!" % [
+	var msg := "[SOS CỨU HỘ BIỂN #%d] %s (%s - %s) gặp nạn cách Trường Sa %s! Mở Tablet -> Tab 4 (Sự Kiện) để điều lực lượng cứu hộ ngay!" % [
 		_mission_seq,
 		str(sc["name"]),
 		str(sc["vessel_name"]),
 		str(sc["province"]),
 		dist_txt,
 	]
+	_log_sar_quiet(msg)
+	_report_op_maritime_sar(2, 10.0, "Phát hiện tín hiệu SOS: %s (%s) cách Trường Sa %s." % [str(sc["name"]), str(sc["vessel_name"]), dist_txt])
 	sar_announced.emit(msg)
 	sar_state_changed.emit(get_sar_ui_snapshot())
 	return {
@@ -1409,6 +1431,10 @@ func _destroy_victim_cluster() -> void:
 # RESCUE LIFECYCLE CALLBACKS & AMBULANCE 115 HANDOFF
 # ==============================================================================
 func _on_victim_picked_up_at_sea() -> void:
+	_handle_victim_picked_up_at_sea(true)
+
+
+func _handle_victim_picked_up_at_sea(emit_milestone_toast: bool) -> void:
 	if _state == SarState.IDLE or _victims_picked_up:
 		return
 	_victims_picked_up = true
@@ -1416,11 +1442,16 @@ func _on_victim_picked_up_at_sea() -> void:
 		_clear_ec225_manual_target()
 	if _victim_cluster != null and is_instance_valid(_victim_cluster):
 		_victim_cluster.set_victims_rescued_hidden(true)
+	var u_lbl := _dispatched_unit_label if not _dispatched_unit_label.is_empty() else "Lực lượng SAR"
+	var v_name := str(_active_mission.get("name", "ngư dân"))
 	if _state == SarState.WAITING_DISPATCH or _state == SarState.EN_ROUTE:
 		_state = SarState.RESCUING
-		_stage_detail_vi = "%s đã tiếp cận nạn nhân, đang kéo cáp / đưa lên tàu an toàn!" % (
-			_dispatched_unit_label if not _dispatched_unit_label.is_empty() else "Lực lượng SAR"
-		)
+		_stage_detail_vi = "%s đã tiếp cận nạn nhân, đang kéo cáp / đưa lên tàu an toàn!" % u_lbl
+	var hoist_msg := "[CỨU HỘ SAR] %s đã cẩu/vớt an toàn %s khỏi mặt biển, đang khẩn trương đưa về đảo!" % [u_lbl, v_name]
+	_log_sar_quiet(hoist_msg)
+	_report_op_maritime_sar(3, 55.0, "%s đã cẩu/vớt an toàn %s lên phương tiện cứu hộ." % [u_lbl, v_name])
+	if emit_milestone_toast:
+		sar_announced.emit(hoist_msg)
 	_sync_map_marker_cache()
 	sar_state_changed.emit(get_sar_ui_snapshot())
 
@@ -1464,21 +1495,27 @@ func _on_unit_sar_state_changed(unit_id: String, stage: String, detail: String) 
 		"spool_up", "takeoff", "outbound", "transit", "aligning":
 			if _state < SarState.EN_ROUTE:
 				_state = SarState.EN_ROUTE
+				_log_sar_quiet("[CỨU HỘ SAR] %s" % _stage_detail_vi)
 		"hoisting", "rhib_launch", "securing", "victim_picked_up":
 			if _state < SarState.RESCUING:
 				_state = SarState.RESCUING
+				_log_sar_quiet("[CỨU HỘ SAR] %s" % _stage_detail_vi)
+				_report_op_maritime_sar(3, 42.0, _stage_detail_vi)
 			if stage == "securing" or stage == "victim_picked_up":
 				_on_victim_picked_up_at_sea()
 		"victim_onboard", "returning", "returning_port":
 			_on_victim_picked_up_at_sea()
 			if _state < SarState.RETURNING:
 				_state = SarState.RETURNING
+				_log_sar_quiet("[CỨU HỘ SAR] %s" % _stage_detail_vi)
+				_report_op_maritime_sar(3, 68.0, _stage_detail_vi)
 		"aborted":
 			if not _victims_picked_up and _state in [SarState.EN_ROUTE, SarState.RESCUING]:
 				_dispatched_unit_id = ""
 				_dispatched_unit_label = ""
 				_state = SarState.WAITING_DISPATCH
 				_stage_detail_vi = "Đơn vị trước đã hủy lệnh - Thủ trưởng hãy cử lực lượng khác!"
+				_log_sar_quiet("[CỨU HỘ SAR] %s" % _stage_detail_vi)
 				_register_ec225_manual_target()
 
 	_sync_map_marker_cache()
@@ -1534,7 +1571,7 @@ func _poll_manual_surface_rescue() -> void:
 			_active_mission["rescue_unit_id"] = pickup_unit
 			_active_mission["rescue_unit_label"] = pickup_lbl
 			_clear_ec225_manual_target()
-			_on_victim_picked_up_at_sea()
+			_handle_victim_picked_up_at_sea(false)
 			_state = SarState.RETURNING
 			_stage_detail_vi = "%s đã vớt an toàn ngư dân, đang khẩn trương đưa về Cầu cảng 3!" % pickup_lbl
 			_sync_map_marker_cache()
@@ -1634,18 +1671,21 @@ func _begin_ambulance_handoff(unit_id: String, incoming_info: Dictionary) -> voi
 			dispatched_amb = bool(_ambulance.call("dispatch_pickup", pickup_kind, pickup_label, merged_info))
 
 	if dispatched_amb:
-		sar_announced.emit("[CẤP CỨU 115] Xe Cấp Cứu 115 bật đèn còi ưu tiên chạy ra %s đón %s về Bệnh Viện Quân Dân Y!" % [
+		var amb_note := "[CẤP CỨU 115] Xe Cấp Cứu 115 xuất kích ra %s đón %s về Bệnh Viện Quân Dân Y." % [
 			pickup_label,
 			str(merged_info.get("name", "ngư dân")),
-		])
+		]
+		_log_sar_quiet(amb_note)
+		_report_op_maritime_sar(3, 78.0, "Xe Cấp Cứu 115 đang ra %s tiếp nhận %s." % [pickup_label, str(merged_info.get("name", "ngư dân"))])
 	else:
 		# Clean fallback if HospitalAmbulance is absent or temporarily busy
 		_ambulance_fallback_timer = AMBULANCE_FALLBACK_SEC
 		_stage_detail_vi = "Tổ Quân Y 115 đang tiếp nhận & chuyển %s về Bệnh Viện Quân Dân Y!" % str(merged_info.get("name", "ngư dân"))
-		sar_announced.emit("[CẤP CỨU 115] Tổ Quân Y cơ động tiếp nhận %s tại %s đưa về Bệnh Viện Quân Dân Y!" % [
+		_log_sar_quiet("[CẤP CỨU 115] Tổ Quân Y cơ động tiếp nhận %s tại %s đưa về Bệnh Viện Quân Dân Y." % [
 			str(merged_info.get("name", "ngư dân")),
 			pickup_label,
 		])
+		_report_op_maritime_sar(3, 82.0, _stage_detail_vi)
 
 	_sync_map_marker_cache()
 	sar_state_changed.emit(get_sar_ui_snapshot())
@@ -1664,6 +1704,8 @@ func _on_ambulance_patient_picked_up(_pickup_kind: String, _victim_info: Diction
 		return
 	_state = SarState.AMBULANCE_TO_HOSPITAL
 	_stage_detail_vi = "Xe Cấp Cứu 115 đã đưa nạn nhân lên xe, chạy ưu tiên về Bệnh Viện Quân Dân Y!"
+	_log_sar_quiet("[CẤP CỨU 115] %s" % _stage_detail_vi)
+	_report_op_maritime_sar(3, 90.0, "Xe Cấp Cứu 115 đang chở %s về Bệnh Viện Quân Dân Y." % str(_active_mission.get("name", "ngư dân")))
 	_sync_map_marker_cache()
 	sar_state_changed.emit(get_sar_ui_snapshot())
 
@@ -1768,9 +1810,14 @@ func _complete_sar_mission(victim_info: Dictionary) -> void:
 	_auto_spawn_timer = _compute_next_spawn_delay_sec()
 	_sync_map_marker_cache()
 
+	_log_sar_quiet(done_msg)
 	sar_announced.emit(done_msg)
 	sar_mission_completed.emit(result)
 	sar_state_changed.emit(get_sar_ui_snapshot())
+	_report_op_maritime_sar(4, 100.0, "%s đã nhập Giường 1 Bệnh Viện Quân Dân Y an toàn nhờ %s và Xe Cấp Cứu 115." % [
+		str(merged.get("name", "Ngư dân")),
+		unit_lbl,
+	])
 
 
 func _handle_timeout_backup_rescue() -> void:
@@ -1810,9 +1857,12 @@ func _handle_timeout_backup_rescue() -> void:
 	_auto_spawn_timer = _compute_next_spawn_delay_sec()
 	_sync_map_marker_cache()
 
-	sar_announced.emit("[CỨU HỘ SAR] Quá mốc ưu tiên 10 phút - Lực lượng ứng cứu dự phòng Vùng 4 đã tiếp quản và đưa %s (%s) an toàn về bờ (mất thưởng ưu tiên)." % [v_name, ship_name])
+	var timeout_msg := "[CỨU HỘ SAR] Quá mốc ưu tiên 10 phút - Lực lượng ứng cứu dự phòng Vùng 4 đã tiếp quản và đưa %s (%s) an toàn về bờ (mất thưởng ưu tiên)." % [v_name, ship_name]
+	_log_sar_quiet(timeout_msg)
+	sar_announced.emit(timeout_msg)
 	sar_mission_completed.emit(res)
 	sar_state_changed.emit(get_sar_ui_snapshot())
+	_report_op_maritime_sar(4, 100.0, "Lực lượng dự phòng Vùng 4 đã đưa %s về bờ an toàn." % v_name)
 
 
 # ==============================================================================
@@ -2041,6 +2091,24 @@ func _resolve_missing_refs() -> void:
 		_ambulance = tree.get_first_node_in_group("hospital_ambulance")
 	if _patrol_mgr == null or not is_instance_valid(_patrol_mgr):
 		_patrol_mgr = tree.get_first_node_in_group("patrol_mission_manager")
+	if _phys_ops == null or not is_instance_valid(_phys_ops):
+		_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	if _daily_life == null or not is_instance_valid(_daily_life):
+		_daily_life = get_node_or_null("/root/DailyLifeDirector")
+
+
+func _log_sar_quiet(msg: String) -> void:
+	if _daily_life == null or not is_instance_valid(_daily_life):
+		_daily_life = get_node_or_null("/root/DailyLifeDirector")
+	if _daily_life != null and is_instance_valid(_daily_life) and _daily_life.has_method("add_command_log"):
+		_daily_life.call("add_command_log", "sar", msg, false)
+
+
+func _report_op_maritime_sar(stage: int, progress_pct: float, note: String) -> void:
+	if _phys_ops == null or not is_instance_valid(_phys_ops):
+		_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	if _phys_ops != null and is_instance_valid(_phys_ops) and _phys_ops.has_method("report_external_op_progress"):
+		_phys_ops.call("report_external_op_progress", "op_maritime_sar", stage, progress_pct, note)
 
 
 func _connect_unit_signals() -> void:

@@ -261,6 +261,8 @@ var _casa212: Node = null
 var _uav01: Node = null
 var _atc_ref: Node = null
 var _maritime_sar_mgr: Node = null
+var _phys_ops: Node = null
+var _daily_life: Node = null
 
 ## Pre-allocated zero-alloc pools & views
 var _mission_slots: Array[Dictionary] = []
@@ -292,6 +294,8 @@ func _ready() -> void:
 	_life_events = get_node_or_null("/root/IslandLifeEvents")
 	_ocean_phys = get_node_or_null("/root/OceanPhysics")
 	_audio_mgr = get_node_or_null("/root/AudioManager")
+	_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	_daily_life = get_node_or_null("/root/DailyLifeDirector")
 	_init_preallocated_pools()
 	_resolve_missing_refs()
 	_refresh_views_and_kpis()
@@ -316,6 +320,8 @@ func _exit_tree() -> void:
 	_uav01 = null
 	_atc_ref = null
 	_maritime_sar_mgr = null
+	_phys_ops = null
+	_daily_life = null
 	_mission_slots.clear()
 	_active_missions_view.clear()
 	_overlay_pool.clear()
@@ -335,6 +341,25 @@ func bind_su30_squadron(sq: Node) -> void:
 
 func bind_c4isr(c4isr: Node) -> void:
 	_c4isr = c4isr
+
+
+func dispatch_qra_intercept_intruder() -> bool:
+	_resolve_missing_refs()
+	if _su30_squadron == null or not is_instance_valid(_su30_squadron):
+		return false
+	var target_track_id := "INTRUDER_ADIZ"
+	if _c4isr != null and is_instance_valid(_c4isr) and _c4isr.has_method("is_track_active"):
+		if bool(_c4isr.call("is_track_active", "OP_INTRUDER_AIR")):
+			target_track_id = "OP_INTRUDER_AIR"
+	var scrambled := false
+	if _su30_squadron.has_method("scramble_intercept"):
+		scrambled = bool(_su30_squadron.call("scramble_intercept", target_track_id, true))
+	if not scrambled and _su30_squadron.has_method("scramble_cap"):
+		scrambled = bool(_su30_squadron.call("scramble_cap", "north_adiz", true))
+	if scrambled:
+		_play_dispatch_audio()
+		_log_patrol_quiet("[QRA - ADIZ] Biên đội Su-30MK2 8581/8582 cất cánh đánh chặn mục tiêu %s." % target_track_id)
+	return scrambled
 
 
 func reset_for_new_game() -> void:
@@ -792,6 +817,9 @@ func _tick_missions_2hz(step_dt: float) -> void:
 	if in_title or in_cinematic:
 		return
 
+	# v15.0.0 Op #6: Sync airborne Su-30MK2 proximity to IntruderAircraft at 2 Hz (zero-alloc when idle)
+	_poll_op_qra_air_intercept(POLL_INTERVAL_SEC)
+
 	if _active_missions_view.is_empty():
 		return
 
@@ -862,6 +890,7 @@ func _step_single_mission(s: Dictionary, step_dt: float) -> bool:
 			if departed:
 				s["state"] = STATE_TRANSIT
 				s["state_vi"] = str(STATE_LABELS_VI[STATE_TRANSIT])
+				_log_patrol_quiet("[TUẦN TRA - %s] %s (%s) đã xuất kích -> đang cơ động ra khu vực." % [str(s["id"]), str(s["short_title"]), str(s["sector_label"])])
 				mission_updated.emit(s)
 				return true
 
@@ -883,6 +912,7 @@ func _step_single_mission(s: Dictionary, step_dt: float) -> bool:
 			if arrived:
 				s["state"] = STATE_EXECUTING
 				s["state_vi"] = str(STATE_LABELS_VI[STATE_EXECUTING])
+				_log_patrol_quiet("[TUẦN TRA - %s] %s đã tới khu vực %s -> bắt đầu tuần tra thực địa." % [str(s["id"]), str(s["short_title"]), str(s["sector_label"])])
 				mission_updated.emit(s)
 				return true
 
@@ -968,6 +998,7 @@ func _step_single_mission(s: Dictionary, step_dt: float) -> bool:
 				s["state_vi"] = str(STATE_LABELS_VI[STATE_RTB])
 				s["rtb_elapsed_s"] = 0.0
 				_trigger_rtb_for_slot(s)
+				_log_patrol_quiet("[TUẦN TRA - %s] %s hoàn tất tuần tra %s -> đang thu hồi về căn cứ." % [str(s["id"]), str(s["short_title"]), str(s["sector_label"])])
 				mission_updated.emit(s)
 				return true
 
@@ -1606,6 +1637,76 @@ func _get_jet_pos_xz(jet: Node) -> Vector2:
 	return Vector2.ZERO
 
 
+func _get_jet_pos_3d(jet: Node) -> Vector3:
+	if jet.has_method("get_aircraft_world_pos"):
+		var pv: Variant = jet.call("get_aircraft_world_pos")
+		if pv is Vector3:
+			return pv as Vector3
+	if jet is Node3D:
+		return (jet as Node3D).global_position
+	return Vector3.ZERO
+
+
+func _log_patrol_quiet(msg: String) -> void:
+	if _daily_life == null or not is_instance_valid(_daily_life):
+		_daily_life = get_node_or_null("/root/DailyLifeDirector")
+	if _daily_life != null and is_instance_valid(_daily_life) and _daily_life.has_method("add_command_log"):
+		_daily_life.call("add_command_log", "patrol", msg, false)
+
+
+func _poll_op_qra_air_intercept(step_dt: float) -> void:
+	if _phys_ops == null or not is_instance_valid(_phys_ops):
+		return
+	if _phys_ops.has_method("is_operation_active") and not bool(_phys_ops.call("is_operation_active")):
+		return
+	if not _phys_ops.has_method("get_active_operation") or not _phys_ops.has_method("get_intruder_aircraft") or not _phys_ops.has_method("report_air_intercept_proximity"):
+		return
+	var op_v: Variant = _phys_ops.call("get_active_operation")
+	if not (op_v is Dictionary) or str((op_v as Dictionary).get("op_id", "")) != "op_qra_air_intercept":
+		return
+	if _su30_squadron == null or not is_instance_valid(_su30_squadron) or not _is_any_su30_airborne():
+		return
+	var ia_v: Variant = _phys_ops.call("get_intruder_aircraft")
+	if not (ia_v is Node3D) or not is_instance_valid(ia_v):
+		return
+	var intruder := ia_v as Node3D
+	var is_live := (int(intruder.call("get_state")) != 0) if intruder.has_method("get_state") else (intruder.has_method("is_active") and bool(intruder.call("is_active")))
+	if not is_live:
+		return
+	var target_pos: Vector3 = intruder.call("get_world_pos") as Vector3 if intruder.has_method("get_world_pos") else intruder.global_position
+	var best_dist := INF
+	var best_jet_name := "Su-30MK2 8581"
+	if _su30_squadron.has_method("get_jet_node"):
+		for idx: int in range(2):
+			var jv: Variant = _su30_squadron.call("get_jet_node", idx)
+			if not (jv is Node) or not is_instance_valid(jv as Node):
+				continue
+			var jet := jv as Node
+			if not (jet.has_method("is_airborne") and bool(jet.call("is_airborne"))):
+				continue
+			var d := _get_jet_pos_3d(jet).distance_to(target_pos)
+			if d < best_dist:
+				best_dist = d
+				best_jet_name = "Su-30MK2 8581" if idx == 0 else "Su-30MK2 8582"
+	elif _su30_squadron.has_method("get_jet_nodes"):
+		var jets_v: Variant = _su30_squadron.call("get_jet_nodes")
+		if jets_v is Array:
+			var jets_arr := jets_v as Array
+			for idx: int in range(jets_arr.size()):
+				var jv2: Variant = jets_arr[idx]
+				if not (jv2 is Node) or not is_instance_valid(jv2 as Node):
+					continue
+				var jet2 := jv2 as Node
+				if jet2.has_method("is_airborne") and not bool(jet2.call("is_airborne")):
+					continue
+				var d2 := _get_jet_pos_3d(jet2).distance_to(target_pos)
+				if d2 < best_dist:
+					best_dist = d2
+					best_jet_name = "Su-30MK2 8581" if idx == 0 else "Su-30MK2 8582"
+	if best_dist < INF:
+		_phys_ops.call("report_air_intercept_proximity", best_jet_name, best_dist, step_dt)
+
+
 func _is_aewc_airborne() -> bool:
 	if _c295_aewc != null and is_instance_valid(_c295_aewc):
 		if _c295_aewc.has_method("is_airborne"):
@@ -1821,3 +1922,7 @@ func _resolve_missing_refs() -> void:
 		_atc_ref = tree.get_first_node_in_group("airfield_atc_controller")
 	if _maritime_sar_mgr == null or not is_instance_valid(_maritime_sar_mgr):
 		_maritime_sar_mgr = tree.get_first_node_in_group("maritime_sar_manager")
+	if _phys_ops == null or not is_instance_valid(_phys_ops):
+		_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	if _daily_life == null or not is_instance_valid(_daily_life):
+		_daily_life = get_node_or_null("/root/DailyLifeDirector")

@@ -101,10 +101,13 @@ var _aewc: Node = null
 var _uav01: Node = null
 var _ka27pl: Node = null
 var _su30_squadron: Node = null
+var _phys_ops: Node = null
+var _daily_life: Node = null
 
 ## Exercise state
 var _active: bool = false
 var _completed: bool = false
+var _halfway_announced: bool = false
 var _scenario_id: String = "OPEN_SEA_SE"
 var _scenario_label: String = "Diễn Tập Hải Chiến Đông Nam"
 var _zone_center_xz: Vector2 = Vector2(1150.0, 920.0)
@@ -181,6 +184,8 @@ var _had_active_fx: bool = false
 
 func _ready() -> void:
 	add_to_group("live_fire_exercise_director")
+	_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	_daily_life = get_node_or_null("/root/DailyLifeDirector")
 	_fallback_shore_anchors = RuggedTrainingIslandBuilder.get_shore_target_anchors()
 	_init_target_pool()
 	_init_materials_and_visuals()
@@ -231,6 +236,8 @@ func _exit_tree() -> void:
 	_uav01 = null
 	_ka27pl = null
 	_su30_squadron = null
+	_phys_ops = null
+	_daily_life = null
 	_targets.clear()
 	_bda_targets_view.clear()
 	_fallback_shore_anchors.clear()
@@ -318,6 +325,7 @@ func start_exercise(config: Dictionary) -> Dictionary:
 	# Reset scoring & timers
 	_active = true
 	_completed = false
+	_halfway_announced = false
 	_elapsed_sec = 0.0
 	_c4isr_accum = 0.0
 	_bda_accum = 0.0
@@ -346,9 +354,11 @@ func start_exercise(config: Dictionary) -> Dictionary:
 	if AudioManager != null and AudioManager.has_method("play_alert_siren"):
 		AudioManager.play_alert_siren()
 
-	var msg := "[DIỄN TẬP BẮN ĐẠN THẬT] Khai màn: %s (%d biển · %d không · %d bờ đảo = %d mục tiêu)!" % [
+	var msg := "[DIỄN TẬP BẮN ĐẠN THẬT] Khai màn: %s (%d biển - %d không - %d bờ đảo = %d mục tiêu)!" % [
 		_scenario_label, sea_cnt, air_cnt, shore_cnt, _total_targets
 	]
+	_log_exercise_quiet(msg)
+	_report_op_combined_arms(2, 5.0, "Khai màn diễn tập bắn đạn thật %s (%d mục tiêu biển - không - bờ)." % [_scenario_label, _total_targets])
 	exercise_state_changed.emit(true)
 	bda_updated.emit(_bda_snapshot)
 	exercise_announced.emit(msg)
@@ -368,6 +378,7 @@ func stop_and_cleanup_exercise() -> void:
 	var had_any := _active or _total_targets > 0 or _completed
 	_active = false
 	_completed = false
+	_halfway_announced = false
 	_reset_all_targets_hidden()
 
 	if _obs_cam_active:
@@ -497,14 +508,28 @@ func register_weapon_hit(world_pos: Vector3, radius_m: float, damage: float, wea
 	var wpn_s := weapon_label if not weapon_label.is_empty() else "Hỏa lực"
 
 	if destroyed_now:
-		exercise_announced.emit("[DIỄN TẬP · TIÊU DIỆT] %s (%s) hạ gục %s! Còn %d/%d mục tiêu · Điểm: %d" % [
+		var kill_log := "[DIỄN TẬP - TIÊU DIỆT] %s (%s) hạ gục %s! Còn %d/%d mục tiêu | Điểm: %d" % [
 			src_s, wpn_s, last_hit_name, remaining, _total_targets, _score
-		])
+		]
+		_log_exercise_quiet(kill_log)
+		var is_first_kill := (_destroyed_count == 1 and _total_targets > 2)
+		var is_halfway := (not _halfway_announced and _total_targets >= 4 and _destroyed_count * 2 >= _total_targets and remaining > 0)
+		var is_last_remaining := (remaining == 1 and _total_targets >= 3)
+		if is_halfway:
+			_halfway_announced = true
+		if is_first_kill or is_halfway or is_last_remaining:
+			exercise_announced.emit(kill_log)
+		if remaining > 0:
+			var pct_k := clampf(10.0 + (float(_destroyed_count) / float(maxi(_total_targets, 1))) * 85.0, 10.0, 95.0)
+			_report_op_combined_arms(3, pct_k, "Diễn tập %s: đã tiêu diệt %d/%d mục tiêu (Điểm: %d)." % [_scenario_label, _destroyed_count, _total_targets, _score])
 	elif _damage_toast_cd <= 0.0:
 		_damage_toast_cd = 1.8
-		exercise_announced.emit("[DIỄN TẬP · TRÚNG ĐÍCH] %s (%s) đánh trúng %s (còn %.0f%% HP)!" % [
+		_log_exercise_quiet("[DIỄN TẬP - TRÚNG ĐÍCH] %s (%s) đánh trúng %s (còn %.0f%% HP)." % [
 			src_s, wpn_s, last_hit_name, last_hit_hp_pct
 		])
+		if remaining > 0:
+			var pct_h := clampf(10.0 + ((float(_destroyed_count) + clampf((100.0 - last_hit_hp_pct) * 0.005, 0.0, 0.5)) / float(maxi(_total_targets, 1))) * 85.0, 10.0, 94.0)
+			_report_op_combined_arms(3, pct_h, "Hỏa lực hiệp đồng đang công phá %s (%d/%d mục tiêu bị tiêu diệt)." % [last_hit_name, _destroyed_count, _total_targets])
 
 	if remaining <= 0 and _total_targets > 0:
 		_on_exercise_completed()
@@ -1449,10 +1474,15 @@ func _on_exercise_completed() -> void:
 	if AudioManager != null and AudioManager.has_method("play_radar_lock_tone"):
 		AudioManager.play_radar_lock_tone()
 	_refresh_bda_snapshot_in_place()
+	var final_msg := "[HOÀN THÀNH DIỄN TẬP] Toàn bộ %d/%d mục tiêu (%s) đã bị tiêu diệt! Độ chính xác %.0f%% | Tổng điểm: %d (+5 Uy tín)!" % [
+		_destroyed_count, _total_targets, _scenario_label, float(_bda_snapshot["accuracy_pct"]), _score
+	]
+	_log_exercise_quiet(final_msg)
 	exercise_state_changed.emit(false)
 	bda_updated.emit(_bda_snapshot)
-	exercise_announced.emit("[HOÀN THÀNH DIỄN TẬP] Toàn bộ %d/%d mục tiêu (%s) đã bị tiêu diệt! Độ chính xác %.0f%% · Tổng điểm: %d (+5 Uy tín)!" % [
-		_destroyed_count, _total_targets, _scenario_label, float(_bda_snapshot["accuracy_pct"]), _score
+	exercise_announced.emit(final_msg)
+	_report_op_combined_arms(4, 100.0, "Hoàn thành diễn tập %s: tiêu diệt %d/%d mục tiêu, chính xác %.0f%%, điểm %d." % [
+		_scenario_label, _destroyed_count, _total_targets, float(_bda_snapshot["accuracy_pct"]), _score
 	])
 
 
@@ -1983,6 +2013,24 @@ func _resolve_missing_refs() -> void:
 			_ka27pl = tree.get_first_node_in_group("ka27pl_ship_heli")
 	if _su30_squadron == null or not is_instance_valid(_su30_squadron):
 		_su30_squadron = tree.get_first_node_in_group("su30_squadron")
+	if _phys_ops == null or not is_instance_valid(_phys_ops):
+		_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	if _daily_life == null or not is_instance_valid(_daily_life):
+		_daily_life = get_node_or_null("/root/DailyLifeDirector")
+
+
+func _log_exercise_quiet(msg: String) -> void:
+	if _daily_life == null or not is_instance_valid(_daily_life):
+		_daily_life = get_node_or_null("/root/DailyLifeDirector")
+	if _daily_life != null and is_instance_valid(_daily_life) and _daily_life.has_method("add_command_log"):
+		_daily_life.call("add_command_log", "exercise", msg, false)
+
+
+func _report_op_combined_arms(stage: int, progress_pct: float, note: String) -> void:
+	if _phys_ops == null or not is_instance_valid(_phys_ops):
+		_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	if _phys_ops != null and is_instance_valid(_phys_ops) and _phys_ops.has_method("report_external_op_progress"):
+		_phys_ops.call("report_external_op_progress", "op_combined_arms", stage, progress_pct, note)
 
 
 # ==============================================================================

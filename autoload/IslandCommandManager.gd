@@ -1036,26 +1036,28 @@ func register_world_units(
 
 
 func _process(delta: float) -> void:
-	# Zero-allocation steady-state timers for garrison orders, periodic routine dossiers & live urgent badge sync
+	# Zero-allocation steady-state timers for garrison orders & live urgent badge sync
+	# v15.0.0: Automatic 240s routine text dossier spawning disabled; daily correspondence is orchestrated by DailyLifeDirector.
 	_approval_elapsed += delta
 	var gameplay_live := (GameState == null) or (not GameState.title_screen_open and not GameState.cinematic_playing)
 	if gameplay_live:
 		if active_garrison_timer > 0.0:
 			active_garrison_timer = maxf(0.0, active_garrison_timer - delta)
 			if active_garrison_timer <= 0.0 and not active_garrison_order.is_empty():
-				clear_garrison_order()
+				clear_garrison_order(true)
 
-		if _routine_dossiers.size() < MAX_PENDING_ROUTINE_DOSSIERS:
-			var pacing_scale: float = GameState.get_pacing_interval_scale() if GameState != null else 1.0
-			var eff_interval: float = ROUTINE_DOSSIER_INTERVAL_SEC * maxf(pacing_scale, 0.25)
-			_routine_spawn_timer += delta
-			if _routine_spawn_timer >= eff_interval:
-				_routine_spawn_timer = 0.0
-				_spawn_next_routine_dossier(true)
 		_approval_poll_accum += delta
 		if _approval_poll_accum >= 1.0:
 			_approval_poll_accum = 0.0
 			_sync_approval_counts_if_changed(false)
+
+
+func _log_quiet_command_notice(msg: String, highlight_unread: bool = false) -> void:
+	if msg.is_empty():
+		return
+	var dl: Node = get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and is_instance_valid(dl) and dl.has_method("add_command_log"):
+		dl.call("add_command_log", "command", msg, highlight_unread)
 
 
 func play_sonar_ping() -> void:
@@ -1186,7 +1188,7 @@ func clear_garrison_order_silent() -> void:
 	garrison_order_changed.emit("", "Sinh hoạt 24h thường nhật", 0.0)
 
 
-func clear_garrison_order() -> String:
+func clear_garrison_order(is_auto_expiry: bool = false) -> String:
 	active_garrison_order = ""
 	active_garrison_timer = 0.0
 	if _living_ai != null:
@@ -1195,7 +1197,10 @@ func clear_garrison_order() -> String:
 		_island_traffic.set_speed_multiplier(1.0)
 	garrison_order_changed.emit("", "Sinh hoạt 24h thường nhật", 0.0)
 	var msg := "Toàn đảo trở về chế độ sinh hoạt & trực ban thường nhật 24h."
-	command_announced.emit(msg)
+	if is_auto_expiry:
+		_log_quiet_command_notice(msg, false)
+	else:
+		command_announced.emit(msg)
 	return msg
 
 
@@ -2683,7 +2688,7 @@ func get_pending_approvals() -> Array[Dictionary]:
 				"icon": "sos",
 				"badge": "KHẨN CẤP · CẤP CỨU GIÀN",
 				"title": "Cấp Cứu Kỹ Sư Ngoài Giàn Khoan Đại Hùng-TS",
-				"sender": "Trạm Y Tế Giàn Đại Hùng-TS & Phòng SCADA",
+				"sender": "Bệnh Viện Quân Dân Y & Phòng SCADA Giàn Đại Hùng-TS",
 				"summary": "Tình trạng: %s. Đề nghị Thủ Trưởng lệnh trực thăng hải quân VN-8618 bay cấp cứu ngay hoặc ghim GPS tới Bãi đáp H tự lái EC-225!" % om_case,
 				"approve_label": "Điều Trực Thăng VN-8618",
 				"defer_label": "Tạm Hoãn",
@@ -3427,16 +3432,22 @@ func _has_routine_kind_pending(kind: String) -> bool:
 	return false
 
 
-func _append_routine_dossier_by_template_idx(tpl_idx: int) -> bool:
-	if _routine_dossiers.size() >= MAX_PENDING_ROUTINE_DOSSIERS:
-		return false
-	var tpl: Dictionary = ROUTINE_DOSSIER_TEMPLATES[tpl_idx % ROUTINE_DOSSIER_TEMPLATES.size()]
-	var kind := str(tpl["kind"])
-	if _has_routine_kind_pending(kind):
-		return false
+func _find_routine_template_by_kind(kind: String) -> Dictionary:
+	var clean_k := kind.strip_edges()
+	if clean_k.is_empty():
+		return {}
+	for tpl: Dictionary in ROUTINE_DOSSIER_TEMPLATES:
+		if str(tpl.get("kind", "")) == clean_k:
+			return tpl
+	return {}
 
-	var did := "routine_%s_%03d" % [kind, _routine_seq]
-	_routine_seq += 1
+
+func _build_routine_dossier_from_template(tpl: Dictionary, forced_id: String = "", forced_route_id: String = "") -> Dictionary:
+	var kind := str(tpl["kind"])
+	var did := forced_id.strip_edges()
+	if did.is_empty():
+		did = "routine_%s_%03d" % [kind, _routine_seq]
+		_routine_seq += 1
 
 	var title_str := str(tpl["title"])
 	var summary_str := str(tpl["summary"])
@@ -3445,7 +3456,9 @@ func _append_routine_dossier_by_template_idx(tpl_idx: int) -> bool:
 		meta["pos"] = tpl["pos"]
 
 	if kind == "logistics_dispatch":
-		var route_id := _pick_recommended_logistics_mission_id()
+		var route_id := forced_route_id.strip_edges()
+		if route_id.is_empty() or _find_logistics_mission_def(route_id).is_empty():
+			route_id = _pick_recommended_logistics_mission_id()
 		var route_def := _find_logistics_mission_def(route_id)
 		if not route_def.is_empty():
 			meta["route_id"] = route_id
@@ -3459,7 +3472,7 @@ func _append_routine_dossier_by_template_idx(tpl_idx: int) -> bool:
 			]
 
 	var approve_lbl := str(tpl["approve_label"])
-	_routine_dossiers.append({
+	return {
 		"id": did,
 		"tier": 2,
 		"urgent": false,
@@ -3473,7 +3486,17 @@ func _append_routine_dossier_by_template_idx(tpl_idx: int) -> bool:
 		"defer_label": str(tpl["defer_label"]),
 		"actions": [{"id": "approve", "label": approve_lbl}],
 		"meta": meta,
-	})
+	}
+
+
+func _append_routine_dossier_by_template_idx(tpl_idx: int) -> bool:
+	if _routine_dossiers.size() >= MAX_PENDING_ROUTINE_DOSSIERS:
+		return false
+	var tpl: Dictionary = ROUTINE_DOSSIER_TEMPLATES[tpl_idx % ROUTINE_DOSSIER_TEMPLATES.size()]
+	var kind := str(tpl["kind"])
+	if _has_routine_kind_pending(kind):
+		return false
+	_routine_dossiers.append(_build_routine_dossier_from_template(tpl))
 	return true
 
 
@@ -3561,6 +3584,30 @@ func _is_valid_post_id(post_id: String) -> bool:
 		if str(p["id"]) == post_id:
 			return true
 	return false
+
+
+func _get_post_index(post_id: String) -> int:
+	for i: int in range(ASSIGNABLE_POSTS.size()):
+		if str(ASSIGNABLE_POSTS[i]["id"]) == post_id:
+			return i
+	return -1
+
+
+func _get_unit_label_by_id(unit_id: String) -> String:
+	for u: Dictionary in PERSONNEL_UNITS:
+		if str(u["id"]) == unit_id:
+			return str(u["label"])
+	return "Sở Chỉ Huy"
+
+
+func _find_rank_index_from_label(rank_lbl: String) -> int:
+	var clean := rank_lbl.strip_edges()
+	if clean.ends_with(" QNCN"):
+		clean = clean.left(clean.length() - 5).strip_edges()
+	for r: Dictionary in VPA_RANKS:
+		if str(r["label"]) == clean:
+			return int(r["index"])
+	return -1
 
 
 func _get_post_label(post_id: String) -> String:
@@ -3982,9 +4029,12 @@ func _sync_record_to_npc(rec: Dictionary, force_apply: bool = false) -> void:
 
 func register_military_roster(npcs: Array) -> void:
 	var has_pending_save := not _pending_personnel_save.is_empty()
+	var saved_schema_v: int = int(_pending_personnel_save.get("v", 1)) if has_pending_save else 1
+	var is_compact_v2: bool = has_pending_save and (saved_schema_v >= 2 or (_pending_personnel_save.has("r") and not _pending_personnel_save.has("records")))
+	var saved_dd_off: int = int(_pending_personnel_save.get("dd_off", 0)) if is_compact_v2 else 0
 	var saved_records: Dictionary = {}
 	if has_pending_save:
-		var sr_v: Variant = _pending_personnel_save.get("records")
+		var sr_v: Variant = _pending_personnel_save.get("r" if is_compact_v2 else "records")
 		if sr_v is Dictionary:
 			saved_records = sr_v as Dictionary
 	var created_any_record := false
@@ -4035,42 +4085,105 @@ func register_military_roster(npcs: Array) -> void:
 
 		if has_pending_save or not _personnel_records.has(npc_id):
 			rec = _build_fresh_personnel_record(base, npc)
-			if has_pending_save and saved_records.has(npc_id) and saved_records[npc_id] is Dictionary:
-				var sd := saved_records[npc_id] as Dictionary
-				var saved_rc := str(sd.get("rank_code", rec["rank_code"]))
-				var rdef := _get_rank_def_by_code(saved_rc)
-				var cap_i := int(rec["max_rank_index"])
-				var saved_idx := int(rdef["index"])
-				var eff_cap := maxi(cap_i, saved_idx)
-				var r_idx := clampi(saved_idx, 0, eff_cap)
-				rdef = _get_rank_def_by_index(r_idx)
-				var eff_cap_def := _get_rank_def_by_index(eff_cap)
-				rec["rank_code"] = str(rdef["code"])
-				rec["rank_label"] = str(rdef["label"])
-				rec["rank_index"] = r_idx
-				rec["max_rank_index"] = eff_cap
-				rec["rank_cap_index"] = eff_cap
-				rec["rank_cap_label"] = str(eff_cap_def["label"])
-				rec["is_at_rank_cap"] = (r_idx >= eff_cap)
-				rec["is_qncn"] = bool(sd.get("is_qncn", rec["is_qncn"]))
-				var saved_role := str(sd.get("role_title", rec["role_title"])).strip_edges()
-				if not saved_role.is_empty():
-					rec["role_title"] = saved_role
-				var saved_post := str(sd.get("assigned_post_id", "default")).strip_edges()
-				if not _is_valid_post_id(saved_post):
-					saved_post = "default"
-				rec["assigned_post_id"] = saved_post
-				rec["assigned_post_label"] = _get_post_label(saved_post)
-				rec["duty_days"] = maxi(1, int(sd.get("duty_days", rec["duty_days"])))
-				rec["merit"] = clampi(int(sd.get("merit", rec["merit"])), 0, 999)
-				rec["promoted_count"] = maxi(0, int(sd.get("promoted_count", 0)))
-				rec["rejected_until_day"] = int(sd.get("rejected_until_day", -1))
-				rec["display_name"] = _format_soldier_display_name(
-					str(rec["title_prefix"]),
-					str(rec["rank_label"]),
-					bool(rec["is_qncn"]),
-					str(rec["base_name"])
-				)
+			if has_pending_save:
+				if is_compact_v2:
+					if saved_dd_off != 0:
+						rec["duty_days"] = maxi(1, int(rec["duty_days"]) + saved_dd_off)
+					if saved_records.has(npc_id):
+						var diff_v: Variant = saved_records[npc_id]
+						if diff_v is int or diff_v is float:
+							rec["merit"] = clampi(int(diff_v), 0, 999)
+						elif diff_v is Dictionary:
+							var sd := diff_v as Dictionary
+							if sd.has("r") or sd.has("rank_code"):
+								var r_v: Variant = sd.get("r")
+								var saved_idx: int = int(rec["rank_index"])
+								if r_v is int or r_v is float:
+									saved_idx = clampi(int(r_v), 0, VPA_RANKS.size() - 1)
+								else:
+									saved_idx = int(_get_rank_def_by_code(str(sd.get("rank_code", rec["rank_code"])))["index"])
+								var cap_i := int(rec["max_rank_index"])
+								var eff_cap := maxi(cap_i, saved_idx)
+								var r_idx := clampi(saved_idx, 0, eff_cap)
+								var rdef := _get_rank_def_by_index(r_idx)
+								var eff_cap_def := _get_rank_def_by_index(eff_cap)
+								rec["rank_code"] = str(rdef["code"])
+								rec["rank_label"] = str(rdef["label"])
+								rec["rank_index"] = r_idx
+								rec["max_rank_index"] = eff_cap
+								rec["rank_cap_index"] = eff_cap
+								rec["rank_cap_label"] = str(eff_cap_def["label"])
+								rec["is_at_rank_cap"] = (r_idx >= eff_cap)
+							if sd.has("q"):
+								var q_v: Variant = sd["q"]
+								rec["is_qncn"] = (int(q_v) != 0) if (q_v is int or q_v is float) else bool(q_v)
+							if sd.has("t"):
+								var saved_role := str(sd["t"]).strip_edges()
+								if not saved_role.is_empty():
+									rec["role_title"] = saved_role
+							if sd.has("p"):
+								var p_v: Variant = sd["p"]
+								var saved_post := "default"
+								if p_v is int or p_v is float:
+									var pi := int(p_v)
+									if pi >= 0 and pi < ASSIGNABLE_POSTS.size():
+										saved_post = str(ASSIGNABLE_POSTS[pi]["id"])
+								else:
+									saved_post = str(p_v).strip_edges()
+								if not _is_valid_post_id(saved_post):
+									saved_post = "default"
+								rec["assigned_post_id"] = saved_post
+								rec["assigned_post_label"] = _get_post_label(saved_post)
+							if sd.has("d"):
+								rec["duty_days"] = maxi(1, int(sd["d"]))
+							if sd.has("m"):
+								rec["merit"] = clampi(int(sd["m"]), 0, 999)
+							if sd.has("c"):
+								rec["promoted_count"] = maxi(0, int(sd["c"]))
+							if sd.has("j"):
+								rec["rejected_until_day"] = int(sd["j"])
+							rec["display_name"] = _format_soldier_display_name(
+								str(rec["title_prefix"]),
+								str(rec["rank_label"]),
+								bool(rec["is_qncn"]),
+								str(rec["base_name"])
+							)
+				elif saved_records.has(npc_id) and saved_records[npc_id] is Dictionary:
+					var sd := saved_records[npc_id] as Dictionary
+					var saved_rc := str(sd.get("rank_code", rec["rank_code"]))
+					var rdef := _get_rank_def_by_code(saved_rc)
+					var cap_i := int(rec["max_rank_index"])
+					var saved_idx := int(rdef["index"])
+					var eff_cap := maxi(cap_i, saved_idx)
+					var r_idx := clampi(saved_idx, 0, eff_cap)
+					rdef = _get_rank_def_by_index(r_idx)
+					var eff_cap_def := _get_rank_def_by_index(eff_cap)
+					rec["rank_code"] = str(rdef["code"])
+					rec["rank_label"] = str(rdef["label"])
+					rec["rank_index"] = r_idx
+					rec["max_rank_index"] = eff_cap
+					rec["rank_cap_index"] = eff_cap
+					rec["rank_cap_label"] = str(eff_cap_def["label"])
+					rec["is_at_rank_cap"] = (r_idx >= eff_cap)
+					rec["is_qncn"] = bool(sd.get("is_qncn", rec["is_qncn"]))
+					var saved_role := str(sd.get("role_title", rec["role_title"])).strip_edges()
+					if not saved_role.is_empty():
+						rec["role_title"] = saved_role
+					var saved_post := str(sd.get("assigned_post_id", "default")).strip_edges()
+					if not _is_valid_post_id(saved_post):
+						saved_post = "default"
+					rec["assigned_post_id"] = saved_post
+					rec["assigned_post_label"] = _get_post_label(saved_post)
+					rec["duty_days"] = maxi(1, int(sd.get("duty_days", rec["duty_days"])))
+					rec["merit"] = clampi(int(sd.get("merit", rec["merit"])), 0, 999)
+					rec["promoted_count"] = maxi(0, int(sd.get("promoted_count", 0)))
+					rec["rejected_until_day"] = int(sd.get("rejected_until_day", -1))
+					rec["display_name"] = _format_soldier_display_name(
+						str(rec["title_prefix"]),
+						str(rec["rank_label"]),
+						bool(rec["is_qncn"]),
+						str(rec["base_name"])
+					)
 			rec["assigned_vehicle_id"] = npc_veh_id
 			_personnel_records[npc_id] = rec
 			force_sync = true
@@ -4085,6 +4198,7 @@ func register_military_roster(npcs: Array) -> void:
 
 	if has_pending_save:
 		_restore_personnel_dossiers_from_save(_pending_personnel_save)
+		_restore_promotion_history_from_save(_pending_personnel_save)
 		_pending_personnel_save.clear()
 	elif created_any_record:
 		_check_auto_promotion_proposals(false, 1)
@@ -4269,7 +4383,7 @@ func apply_morale_delta(delta: float, reason: String = "") -> float:
 	_morale_shield_refunding = false
 	if shielded:
 		var reason_txt := (" (%s)" % reason) if not reason.is_empty() else ""
-		command_announced.emit("[LÁ CHẮN TINH THẦN] Nghị quyết giữ vững sĩ khí giảm 50%% mức tụt Tình Quân Dân%s (%.1f -> %.1f)!" % [reason_txt, delta, eff_delta])
+		_log_quiet_command_notice("[LÁ CHẮN TINH THẦN] Nghị quyết giữ vững sĩ khí giảm 50%% mức tụt Tình Quân Dân%s (%.1f -> %.1f)!" % [reason_txt, delta, eff_delta], false)
 	return eff_delta
 
 
@@ -4286,7 +4400,7 @@ func _on_commander_stats_changed() -> void:
 				GameState.add_morale(refund)
 				_last_tracked_morale = float(GameState.morale)
 				_morale_shield_refunding = false
-				command_announced.emit("[LÁ CHẮN TINH THẦN] Nghị quyết bảo vệ tinh thần quân dân: giảm 50%% mức tụt Sĩ khí (+%.1f bù bảo vệ)!" % refund)
+				_log_quiet_command_notice("[LÁ CHẮN TINH THẦN] Nghị quyết bảo vệ tinh thần quân dân: giảm 50%% mức tụt Sĩ khí (+%.1f bù bảo vệ)!" % refund, false)
 				return
 	_last_tracked_morale = cur_m
 
@@ -4308,7 +4422,7 @@ func _on_day_changed(new_day: int) -> void:
 		GameState.add_morale(2.0)
 		_last_tracked_morale = float(GameState.morale)
 		_morale_shield_refunding = false
-		command_announced.emit("[LÁ CHẮN TINH THẦN · NGÀY %d] Nghị quyết giữ vững đoàn kết quân dân: +2 Tình Quân Dân buổi sáng & giảm 50%% tụt Sĩ khí khi xảy ra sự cố!" % new_day)
+		_log_quiet_command_notice("[LÁ CHẮN TINH THẦN · NGÀY %d] Nghị quyết giữ vững đoàn kết quân dân: +2 Tình Quân Dân buổi sáng & giảm 50%% tụt Sĩ khí khi xảy ra sự cố!" % new_day, false)
 
 	# V8.4.0 + V12.0.0 Daily Fuel Economy Loop: gentle island consumption (-9 fuel, or -6 with fuel_saver -30% buff) offset by +OilGasManager.get_daily_fuel_feed()
 	if GameState != null and GameState.has_method("add_warehouse_stock"):
@@ -4323,9 +4437,9 @@ func _on_day_changed(new_day: int) -> void:
 		var cur_fuel := int(GameState.warehouse_stock.get("fuel", 0)) if GameState.get("warehouse_stock") is Dictionary else 0
 		var saver_tag := " (Tiết kiệm -30% Nghị quyết)" if has_fuel_saver else ""
 		if oil_feed > 0:
-			command_announced.emit("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -%d%% Dầu DO%s, Cụm Giàn Đại Hùng-TS cấp bù +%d%% (Ròng %+d%% -> Tồn kho %d%%)." % [new_day, daily_consume, saver_tag, oil_feed, net_fuel, cur_fuel])
+			_log_quiet_command_notice("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -%d%% Dầu DO%s, Cụm Giàn Đại Hùng-TS cấp bù +%d%% (Ròng %+d%% -> Tồn kho %d%%)." % [new_day, daily_consume, saver_tag, oil_feed, net_fuel, cur_fuel], false)
 		else:
-			command_announced.emit("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -%d%% Dầu DO%s (Giàn Đại Hùng-TS tạm khóa ESD -> Tồn kho %d%%)." % [new_day, daily_consume, saver_tag, cur_fuel])
+			_log_quiet_command_notice("[HẬU CẦN · DẦU KHÍ] Ngày %d: Đảo tiêu thụ -%d%% Dầu DO%s (Giàn Đại Hùng-TS tạm khóa ESD -> Tồn kho %d%%)." % [new_day, daily_consume, saver_tag, cur_fuel], false)
 
 	if _personnel_records.is_empty():
 		return
@@ -4771,43 +4885,141 @@ func get_personnel_summary() -> Dictionary:
 
 
 func _serialize_personnel_state() -> Dictionary:
-	var recs_out: Dictionary = {}
+	if _personnel_records.is_empty() and not _pending_personnel_save.is_empty():
+		return _pending_personnel_save.duplicate(true)
+
+	# 1. Compute common duty_days offset across all soldiers (day rollovers shift all 88 equally)
+	var fresh_cache: Dictionary = {}
+	var dd_counts: Dictionary = {}
+	var best_dd_off: int = 0
+	var best_dd_cnt: int = 0
+	for npc_id: String in _personnel_order:
+		if not _personnel_records.has(npc_id) or not _personnel_baselines.has(npc_id):
+			continue
+		var rec := _personnel_records[npc_id] as Dictionary
+		var fresh := _build_fresh_personnel_record(_personnel_baselines[npc_id] as Dictionary, null)
+		fresh_cache[npc_id] = fresh
+		var delta_d: int = int(rec["duty_days"]) - int(fresh["duty_days"])
+		var cnt: int = int(dd_counts.get(delta_d, 0)) + 1
+		dd_counts[delta_d] = cnt
+		if cnt > best_dd_cnt or (cnt == best_dd_cnt and absi(delta_d) < absi(best_dd_off)):
+			best_dd_cnt = cnt
+			best_dd_off = delta_d
+
+	# 2. Emit minimal per-soldier diff against deterministic fresh baseline (+ common dd_off)
+	var diffs_out: Dictionary = {}
 	for npc_id: String in _personnel_order:
 		if not _personnel_records.has(npc_id):
 			continue
 		var rec := _personnel_records[npc_id] as Dictionary
-		recs_out[npc_id] = {
-			"rank_code": str(rec["rank_code"]),
-			"is_qncn": bool(rec["is_qncn"]),
-			"role_title": str(rec["role_title"]),
-			"assigned_post_id": str(rec["assigned_post_id"]),
-			"duty_days": int(rec["duty_days"]),
-			"merit": int(rec["merit"]),
-			"promoted_count": int(rec["promoted_count"]),
-			"rejected_until_day": int(rec.get("rejected_until_day", -1)),
-		}
+		var rec_rank_idx: int = int(rec["rank_index"])
+		var rec_qncn: bool = bool(rec["is_qncn"])
+		var rec_role: String = str(rec["role_title"])
+		var rec_post: String = str(rec["assigned_post_id"])
+		var rec_dd: int = int(rec["duty_days"])
+		var rec_merit: int = int(rec["merit"])
+		var rec_promo: int = int(rec["promoted_count"])
+		var rec_rej: int = int(rec.get("rejected_until_day", -1))
 
+		if not fresh_cache.has(npc_id):
+			var full_d: Dictionary = {
+				"r": rec_rank_idx,
+				"d": rec_dd,
+				"m": rec_merit,
+			}
+			if rec_qncn:
+				full_d["q"] = 1
+			if not rec_role.is_empty():
+				full_d["t"] = rec_role
+			if rec_post != "default":
+				var fp_idx := _get_post_index(rec_post)
+				full_d["p"] = fp_idx if fp_idx >= 0 else rec_post
+			if rec_promo > 0:
+				full_d["c"] = rec_promo
+			if rec_rej != -1:
+				full_d["j"] = rec_rej
+			diffs_out[npc_id] = full_d
+			continue
+
+		var fresh := fresh_cache[npc_id] as Dictionary
+		var expected_dd: int = maxi(1, int(fresh["duty_days"]) + best_dd_off)
+		var diff: Dictionary = {}
+		if rec_rank_idx != int(fresh["rank_index"]):
+			diff["r"] = rec_rank_idx
+		if rec_qncn != bool(fresh["is_qncn"]):
+			diff["q"] = 1 if rec_qncn else 0
+		if rec_role != str(fresh["role_title"]):
+			diff["t"] = rec_role
+		if rec_post != str(fresh["assigned_post_id"]):
+			var p_idx := _get_post_index(rec_post)
+			diff["p"] = p_idx if p_idx >= 0 else rec_post
+		if rec_dd != expected_dd:
+			diff["d"] = rec_dd
+		if rec_promo != 0:
+			diff["c"] = rec_promo
+		if rec_rej != -1:
+			diff["j"] = rec_rej
+
+		var merit_changed: bool = (rec_merit != int(fresh["merit"]))
+		if diff.is_empty():
+			if merit_changed:
+				diffs_out[npc_id] = rec_merit
+		else:
+			if merit_changed:
+				diff["m"] = rec_merit
+			diffs_out[npc_id] = diff
+
+	# 3. Compact pending promotion dossiers
 	var dossiers_out: Array[Dictionary] = []
 	for pd: Dictionary in _personnel_dossiers:
 		var pm_v: Variant = pd.get("meta")
 		var pm: Dictionary = pm_v as Dictionary if pm_v is Dictionary else {}
 		dossiers_out.append({
 			"id": str(pd.get("id", "")),
-			"npc_id": str(pm.get("npc_id", "")),
+			"n": str(pm.get("npc_id", "")),
 		})
 
-	return {
-		"records": recs_out,
-		"personnel_dossiers": dossiers_out,
-		"promotion_history": _promotion_history.duplicate(true),
-		"dossier_seq": _personnel_dossier_seq,
+	# 4. Compact promotion history (rehydrated from VPA_RANKS + _personnel_baselines on load)
+	var hist_out: Array[Dictionary] = []
+	for h: Dictionary in _promotion_history:
+		var h_nid := str(h.get("npc_id", "")).strip_edges()
+		var from_s := str(h.get("from_rank", ""))
+		var to_s := str(h.get("to_rank", ""))
+		var is_q := from_s.ends_with(" QNCN") or to_s.ends_with(" QNCN")
+		var fi := _find_rank_index_from_label(from_s)
+		var ti := _find_rank_index_from_label(to_s)
+		var h_entry: Dictionary = {
+			"id": h_nid,
+			"f": fi if fi >= 0 else from_s,
+			"t": ti if ti >= 0 else to_s,
+			"d": maxi(1, int(h.get("day", 1))),
+		}
+		if is_q:
+			h_entry["q"] = 1
+		if h_nid.is_empty() or not _personnel_baselines.has(h_nid):
+			h_entry["bn"] = str(h.get("base_name", ""))
+			h_entry["u"] = str(h.get("unit_id", "hq"))
+		hist_out.append(h_entry)
+
+	var out: Dictionary = {
+		"v": 2,
+		"ds": _personnel_dossier_seq,
 	}
+	if best_dd_off != 0:
+		out["dd_off"] = best_dd_off
+	if not diffs_out.is_empty():
+		out["r"] = diffs_out
+	if not dossiers_out.is_empty():
+		out["pd"] = dossiers_out
+	if not hist_out.is_empty():
+		out["ph"] = hist_out
+	return out
 
 
 func _restore_personnel_dossiers_from_save(pdict: Dictionary) -> void:
 	_personnel_dossiers.clear()
-	_personnel_dossier_seq = maxi(1, int(pdict.get("dossier_seq", 1)))
-	var pd_v: Variant = pdict.get("personnel_dossiers")
+	_personnel_dossier_seq = maxi(1, int(pdict.get("ds", pdict.get("dossier_seq", 1))))
+	var pd_v: Variant = pdict.get("pd", pdict.get("personnel_dossiers"))
 	if pd_v is Array:
 		for item: Variant in (pd_v as Array):
 			if _personnel_dossiers.size() >= MAX_PENDING_PERSONNEL_DOSSIERS:
@@ -4815,7 +5027,7 @@ func _restore_personnel_dossiers_from_save(pdict: Dictionary) -> void:
 			if not (item is Dictionary):
 				continue
 			var idict := item as Dictionary
-			var pid := str(idict.get("npc_id", "")).strip_edges()
+			var pid := str(idict.get("n", idict.get("npc_id", ""))).strip_edges()
 			if pid.is_empty():
 				var mv: Variant = idict.get("meta")
 				if mv is Dictionary:
@@ -4827,6 +5039,63 @@ func _restore_personnel_dossiers_from_save(pdict: Dictionary) -> void:
 				continue
 			var saved_did := str(idict.get("id", "")).strip_edges()
 			_personnel_dossiers.append(_build_personnel_dossier_dict(rec, saved_did))
+
+
+func _restore_promotion_history_from_save(pdict: Dictionary) -> void:
+	_promotion_history.clear()
+	var hist_v: Variant = pdict.get("ph", pdict.get("promotion_history"))
+	if not (hist_v is Array):
+		return
+	for h_item: Variant in (hist_v as Array):
+		if _promotion_history.size() >= MAX_PROMOTION_HISTORY:
+			break
+		if not (h_item is Dictionary):
+			continue
+		var hd := h_item as Dictionary
+		if hd.has("from_rank") and hd.has("to_rank") and hd.has("name"):
+			_promotion_history.append(hd.duplicate(true))
+			continue
+		var h_nid := str(hd.get("id", hd.get("npc_id", ""))).strip_edges()
+		var base: Dictionary = {}
+		if _personnel_baselines.has(h_nid):
+			base = _personnel_baselines[h_nid] as Dictionary
+		elif _personnel_records.has(h_nid):
+			base = _personnel_records[h_nid] as Dictionary
+		var q_v: Variant = hd.get("q", base.get("is_qncn", false))
+		var is_q: bool = (int(q_v) != 0) if (q_v is int or q_v is float) else bool(q_v)
+		var f_v: Variant = hd.get("f", hd.get("from_rank", 0))
+		var t_v: Variant = hd.get("t", hd.get("to_rank", 1))
+		var from_lbl: String = ""
+		if f_v is int or f_v is float:
+			from_lbl = _format_rank_with_qncn(str(_get_rank_def_by_index(int(f_v))["label"]), is_q)
+		else:
+			from_lbl = str(f_v)
+		var to_plain: String = ""
+		var to_lbl: String = ""
+		if t_v is int or t_v is float:
+			to_plain = str(_get_rank_def_by_index(int(t_v))["label"])
+			to_lbl = _format_rank_with_qncn(to_plain, is_q)
+		else:
+			to_lbl = str(t_v)
+			to_plain = to_lbl.left(to_lbl.length() - 5).strip_edges() if to_lbl.ends_with(" QNCN") else to_lbl
+		var title_pfx := str(base.get("title_prefix", ""))
+		var base_name := str(hd.get("bn", hd.get("base_name", base.get("base_name", h_nid))))
+		var disp_name := str(hd.get("name", ""))
+		if disp_name.is_empty():
+			disp_name = _format_soldier_display_name(title_pfx, to_plain, is_q, base_name)
+		var unit_id := str(hd.get("u", hd.get("unit_id", base.get("unit_id", "hq"))))
+		var unit_lbl := str(hd.get("unit_label", base.get("unit_label", _get_unit_label_by_id(unit_id))))
+		var day_n := maxi(1, int(hd.get("d", hd.get("day", 1))))
+		_promotion_history.append({
+			"npc_id": h_nid,
+			"name": disp_name,
+			"base_name": base_name,
+			"from_rank": from_lbl,
+			"to_rank": to_lbl,
+			"unit_id": unit_id,
+			"unit_label": unit_lbl,
+			"day": day_n,
+		})
 
 
 func _reset_personnel_state_for_session(resync_live: bool = true) -> void:
@@ -4845,14 +5114,8 @@ func _deserialize_personnel_state(pdict: Dictionary) -> void:
 	_personnel_records.clear()
 	_personnel_dossiers.clear()
 	_promotion_history.clear()
-	_personnel_dossier_seq = maxi(1, int(pdict.get("dossier_seq", 1)))
-	var hist_v: Variant = pdict.get("promotion_history")
-	if hist_v is Array:
-		for h_item: Variant in (hist_v as Array):
-			if _promotion_history.size() >= MAX_PROMOTION_HISTORY:
-				break
-			if h_item is Dictionary:
-				_promotion_history.append((h_item as Dictionary).duplicate(true))
+	_personnel_dossier_seq = maxi(1, int(pdict.get("ds", pdict.get("dossier_seq", 1))))
+	_restore_promotion_history_from_save(pdict)
 	_pending_personnel_save = pdict.duplicate(true)
 	if _living_ai != null and is_instance_valid(_living_ai):
 		var npcs_v: Variant = _living_ai.get("npcs")
@@ -4863,6 +5126,10 @@ func _deserialize_personnel_state(pdict: Dictionary) -> void:
 # ==============================================================================
 # SERIALIZATION & NEW-GAME RESET (100% BACKWARD COMPATIBLE WITH OLDER SAVES)
 # ==============================================================================
+func reset_for_new_game() -> void:
+	reset_session_for_new_game()
+
+
 func reset_session_for_new_game() -> void:
 	clear_garrison_order_silent()
 	_last_urgent_supply_day = -1
@@ -4934,14 +5201,27 @@ func serialize_state() -> Dictionary:
 
 	var saved_routine_dossiers: Array[Dictionary] = []
 	for rd: Dictionary in _routine_dossiers:
-		var rd_copy: Dictionary = rd.duplicate(true)
-		var m_v: Variant = rd_copy.get("meta")
-		if m_v is Dictionary:
-			var m_dict := m_v as Dictionary
-			if m_dict.has("pos") and m_dict["pos"] is Vector3:
-				var pv := m_dict["pos"] as Vector3
-				m_dict["pos"] = [pv.x, pv.y, pv.z]
-		saved_routine_dossiers.append(rd_copy)
+		var rid := str(rd.get("id", "")).strip_edges()
+		if rid.is_empty():
+			continue
+		var m_v: Variant = rd.get("meta")
+		var m_dict: Dictionary = m_v as Dictionary if m_v is Dictionary else {}
+		var kind := str(m_dict.get("kind", "")).strip_edges()
+		if not kind.is_empty() and not _find_routine_template_by_kind(kind).is_empty():
+			var compact_rd: Dictionary = {"id": rid, "k": kind}
+			var route_id := str(m_dict.get("route_id", "")).strip_edges()
+			if not route_id.is_empty():
+				compact_rd["r"] = route_id
+			saved_routine_dossiers.append(compact_rd)
+		else:
+			var rd_copy: Dictionary = rd.duplicate(true)
+			var cm_v: Variant = rd_copy.get("meta")
+			if cm_v is Dictionary:
+				var cm_d := cm_v as Dictionary
+				if cm_d.has("pos") and cm_d["pos"] is Vector3:
+					var pv := cm_d["pos"] as Vector3
+					cm_d["pos"] = [pv.x, pv.y, pv.z]
+			saved_routine_dossiers.append(rd_copy)
 
 	var patrol_missions_state: Dictionary = {}
 	var pm_ser: Node = get_patrol_manager()
@@ -4952,21 +5232,22 @@ func serialize_state() -> Dictionary:
 	elif not _pending_patrol_missions_save.is_empty():
 		patrol_missions_state = _pending_patrol_missions_save.duplicate(true)
 
-	return {
-		"active_order": active_garrison_order,
-		"active_order_timer": active_garrison_timer,
-		"last_urgent_supply_day": _last_urgent_supply_day,
-		"civic_done": cmd_done,
-		"civic_dismissed": cmd_dismissed,
-		"logistics": {
-			"active_id": _logistics_active_id,
-			"stage": _logistics_stage,
-			"cargo_loaded": _logistics_cargo_loaded,
-			"completed_count": logistics_completed_count,
-			"completed_ids": _logistics_completed_ids.duplicate(),
-			"cursor": _logistics_mission_cursor,
-			"last_completed_id": _logistics_last_completed_id,
-		},
+	var logistics_out: Dictionary = {}
+	if _logistics_stage != "IDLE" and not _logistics_active_id.is_empty():
+		logistics_out["active_id"] = _logistics_active_id
+		logistics_out["stage"] = _logistics_stage
+		if _logistics_cargo_loaded:
+			logistics_out["cargo_loaded"] = true
+	if logistics_completed_count > 0:
+		logistics_out["completed_count"] = logistics_completed_count
+	if not _logistics_completed_ids.is_empty():
+		logistics_out["completed_ids"] = _logistics_completed_ids.duplicate()
+	if _logistics_mission_cursor > 0:
+		logistics_out["cursor"] = _logistics_mission_cursor
+	if not _logistics_last_completed_id.is_empty():
+		logistics_out["last_completed_id"] = _logistics_last_completed_id
+
+	var out: Dictionary = {
 		"approvals": {
 			"routine_dossiers": saved_routine_dossiers,
 			"approved_count": approvals_completed_count,
@@ -4976,8 +5257,21 @@ func serialize_state() -> Dictionary:
 			"last_tpl_idx": _routine_last_tpl_idx,
 		},
 		"personnel": _serialize_personnel_state(),
-		"patrol_missions": patrol_missions_state,
 	}
+	if not active_garrison_order.is_empty():
+		out["active_order"] = active_garrison_order
+		out["active_order_timer"] = snappedf(active_garrison_timer, 0.1)
+	if _last_urgent_supply_day >= 0:
+		out["last_urgent_supply_day"] = _last_urgent_supply_day
+	if not cmd_done.is_empty():
+		out["civic_done"] = cmd_done
+	if not cmd_dismissed.is_empty():
+		out["civic_dismissed"] = cmd_dismissed
+	if not logistics_out.is_empty():
+		out["logistics"] = logistics_out
+	if not patrol_missions_state.is_empty():
+		out["patrol_missions"] = patrol_missions_state
+	return out
 
 
 func deserialize_state(data: Dictionary) -> void:
@@ -5079,19 +5373,31 @@ func deserialize_state(data: Dictionary) -> void:
 					var idict := item as Dictionary
 					var rid := str(idict.get("id", "")).strip_edges()
 					if not rid.is_empty():
-						var clean_d: Dictionary = idict.duplicate(true)
-						clean_d["tier"] = int(clean_d.get("tier", 2))
-						clean_d["urgent"] = bool(clean_d.get("urgent", false))
-						var dm_v: Variant = clean_d.get("meta")
-						if dm_v is Dictionary:
-							var dm := dm_v as Dictionary
-							if dm.has("pos"):
-								var decoded_pos: Variant = _decode_vec3_variant(dm["pos"])
-								if decoded_pos is Vector3:
-									dm["pos"] = decoded_pos as Vector3
-								else:
-									dm.erase("pos")
-						_routine_dossiers.append(clean_d)
+						var compact_kind := str(idict.get("k", "")).strip_edges()
+						if compact_kind.is_empty() and not idict.has("title"):
+							var dm_probe: Variant = idict.get("meta")
+							if dm_probe is Dictionary:
+								compact_kind = str((dm_probe as Dictionary).get("kind", "")).strip_edges()
+						var matched_tpl := _find_routine_template_by_kind(compact_kind) if not compact_kind.is_empty() else {}
+						if not matched_tpl.is_empty():
+							var saved_route := str(idict.get("r", "")).strip_edges()
+							if saved_route.is_empty() and idict.get("meta") is Dictionary:
+								saved_route = str((idict["meta"] as Dictionary).get("route_id", "")).strip_edges()
+							_routine_dossiers.append(_build_routine_dossier_from_template(matched_tpl, rid, saved_route))
+						else:
+							var clean_d: Dictionary = idict.duplicate(true)
+							clean_d["tier"] = int(clean_d.get("tier", 2))
+							clean_d["urgent"] = bool(clean_d.get("urgent", false))
+							var dm_v: Variant = clean_d.get("meta")
+							if dm_v is Dictionary:
+								var dm := dm_v as Dictionary
+								if dm.has("pos"):
+									var decoded_pos: Variant = _decode_vec3_variant(dm["pos"])
+									if decoded_pos is Vector3:
+										dm["pos"] = decoded_pos as Vector3
+									else:
+										dm.erase("pos")
+							_routine_dossiers.append(clean_d)
 		_routine_spawn_timer = 0.0
 		_routine_last_tpl_idx = int(ad.get("last_tpl_idx", -1))
 		_routine_shuffle_bag.clear()

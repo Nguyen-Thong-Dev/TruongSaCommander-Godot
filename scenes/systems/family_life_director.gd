@@ -14,6 +14,8 @@ class_name FamilyLifeDirector
 
 signal scene_started(scene_kind: String)
 signal scene_finished(scene_kind: String)
+signal sleep_journal_ready(journal_entry: Dictionary)
+signal interactive_dinner_requested(dinner_script: Dictionary)
 
 const MODE_NONE: int = 0
 const MODE_AFFECTION: int = 1
@@ -154,6 +156,12 @@ var _last_dog_feed_day: int = -1
 var _prev_cinematic_flag: bool = false
 var _hud_hidden_by_director: bool = false
 
+# V15.0.0 Sleep End-of-Day Journal & Interactive Dinner state (cleaned cleanly in _exit_tree)
+var _pending_sleep_journal: Dictionary = {}
+var _pending_dinner_script: Dictionary = {}
+var _dinner_interactive_emitted: bool = false
+var _last_interactive_dinner_day: int = -1
+
 
 func _ready() -> void:
 	_ray_query = PhysicsRayQueryParameters3D.new()
@@ -190,6 +198,10 @@ func _exit_tree() -> void:
 	_custom_npc_phase = 0.0
 	_handshake_is_lying = false
 	_cur_lines = []
+	_pending_sleep_journal.clear()
+	_pending_dinner_script.clear()
+	_dinner_interactive_emitted = false
+	_last_interactive_dinner_day = -1
 	_ray_query = null
 	_style_card = null
 	_style_skip_n = null
@@ -687,6 +699,22 @@ func play_family_dinner_scene(room: Node) -> void:
 	_activate_director_camera()
 
 	_cur_lines = DINNER_DIALOGUES
+	_pending_dinner_script.clear()
+	_dinner_interactive_emitted = false
+
+	var cur_hr: float = GameState.time_of_day if GameState != null else 18.5
+	var cur_day: int = GameState.day_count if GameState != null else 1
+	var is_evening_dinner: bool = (cur_hr >= 17.5 and cur_hr <= 22.5)
+	if is_evening_dinner or (_last_interactive_dinner_day != cur_day):
+		var dl := get_node_or_null("/root/DailyLifeDirector")
+		if dl != null and dl.has_method("get_interactive_dinner_script"):
+			var script_v: Variant = dl.call("get_interactive_dinner_script")
+			if script_v is Dictionary and not (script_v as Dictionary).is_empty():
+				_pending_dinner_script = (script_v as Dictionary).duplicate(true)
+				var enriched: Array = _build_dinner_lines_from_script(_pending_dinner_script)
+				if not enriched.is_empty():
+					_cur_lines = enriched
+
 	_cur_icon_id = "heart"
 	_cur_finish_icon = "heart"
 	_cur_finish_toast = "[BỮA CƠM GIA ĐÌNH] Bữa cơm cá kho tộ & canh chua ấm áp bên gia đình! (+35 Thể Lực · +5 Quân Dân · +4 Gắn Kết)"
@@ -696,6 +724,74 @@ func play_family_dinner_scene(room: Node) -> void:
 		AudioManager.call("play_family_affection_chime")
 
 	scene_started.emit(_scene_kind)
+
+
+func play_home_study_moment(room: Node) -> Dictionary:
+	var room_3d := _resolve_active_room(room)
+	var focus_pos := _room_to_world(room_3d, Vector3(-5.65, 1.05, -7.25))
+	var prompt: Dictionary = {}
+
+	var dl := get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and dl.has_method("get_home_study_prompt"):
+		var pv: Variant = dl.call("get_home_study_prompt")
+		if pv is Dictionary and not (pv as Dictionary).is_empty():
+			prompt = (pv as Dictionary).duplicate(true)
+
+	if prompt.is_empty():
+		prompt = {
+			"id": "home_study_fallback",
+			"subject": "Góc Học Tập Gia Đình",
+			"title": "Kèm Quốc Minh và Minh Anh học bài tối",
+			"prompt_speaker": "Quốc Minh",
+			"prompt_line": "Bố Quốc Thông ơi, hai anh em con đang làm bài tập trên lớp, bố ngồi xem giúp con một chút nhé!",
+			"options": [
+				{"label": "Gợi ý con tự suy nghĩ từng bước rõ ràng"},
+				{"label": "Kể thêm ví dụ thực tế ngoài biển đảo Trường Sa"},
+				{"label": "Khen hai con chăm ngoan và động viên nhẹ nhàng"},
+			],
+		}
+
+	if not is_playing:
+		_gently_frame_home_moment(focus_pos, ["fam_son", "fam_daughter"], false)
+
+	if not prompt.has("focus_world_pos"):
+		prompt["focus_world_pos"] = focus_pos
+	if not prompt.has("moment_kind"):
+		prompt["moment_kind"] = "home_study"
+	return prompt
+
+
+func play_home_tea_moment(room: Node) -> Dictionary:
+	var room_3d := _resolve_active_room(room)
+	var focus_pos := _room_to_world(room_3d, Vector3(-0.66, 1.02, 3.65))
+	var prompt: Dictionary = {}
+
+	var dl := get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and dl.has_method("get_home_tea_prompt"):
+		var pv: Variant = dl.call("get_home_tea_prompt")
+		if pv is Dictionary and not (pv as Dictionary).is_empty():
+			prompt = (pv as Dictionary).duplicate(true)
+
+	if prompt.is_empty():
+		prompt = {
+			"id": "home_tea_fallback",
+			"title": "Chén trà sen tối bên Phương Anh",
+			"wife_line": "Anh Quốc Thông ngồi nghỉ lưng uống chén trà sen nóng đi, nhìn đèn Quân Cảng ngoài cửa sổ tối nay yên bình quá anh ạ.",
+			"options": [
+				{"label": "Cảm ơn em đã luôn giữ ấm tổ ấm nơi đảo xa"},
+				{"label": "Chia sẻ niềm vui công việc hôm nay trên đảo"},
+				{"label": "Hỏi thăm sức khỏe của em và chuyện hai con"},
+			],
+		}
+
+	if not is_playing:
+		_gently_frame_home_moment(focus_pos, ["fam_wife"], true)
+
+	if not prompt.has("focus_world_pos"):
+		prompt["focus_world_pos"] = focus_pos
+	if not prompt.has("moment_kind"):
+		prompt["moment_kind"] = "home_tea"
+	return prompt
 
 
 func play_handshake_scene(npc: Node3D, reply_text: String = "") -> bool:
@@ -1032,16 +1128,36 @@ func _commit_sleep_transition() -> void:
 	if _card_panel != null:
 		_card_panel.visible = false
 
-	# Advance clock & restore stamina
+	# Advance clock & restore stamina; capture end-of-day journal cleanly when advancing overnight into a new day
+	var will_be_new_day: bool = false
+	if GameState != null:
+		will_be_new_day = (fposmod(_sleep_wake_hour, 24.0) <= GameState.time_of_day)
+
+	if will_be_new_day:
+		var dl_pre := get_node_or_null("/root/DailyLifeDirector")
+		if dl_pre != null and dl_pre.has_method("build_and_store_end_of_day_journal"):
+			var jv: Variant = dl_pre.call("build_and_store_end_of_day_journal")
+			if jv is Dictionary and not (jv as Dictionary).is_empty():
+				_pending_sleep_journal = (jv as Dictionary).duplicate(true)
+
+	var new_day: bool = false
 	if GameState != null:
 		if GameState.has_method("advance_time_with_sleep"):
-			GameState.call("advance_time_with_sleep", _sleep_wake_hour)
+			new_day = bool(GameState.call("advance_time_with_sleep", _sleep_wake_hour))
 		else:
 			if _sleep_wake_hour <= GameState.time_of_day:
+				new_day = true
 				GameState.day_count += 1
 				GameState.day_changed.emit(GameState.day_count)
 			GameState.set_time_hours(_sleep_wake_hour)
 		GameState.set_stamina(100.0)
+
+	if new_day and _pending_sleep_journal.is_empty():
+		var dl_post := get_node_or_null("/root/DailyLifeDirector")
+		if dl_post != null and dl_post.has_method("build_and_store_end_of_day_journal"):
+			var jv2: Variant = dl_post.call("build_and_store_end_of_day_journal")
+			if jv2 is Dictionary and not (jv2 as Dictionary).is_empty():
+				_pending_sleep_journal = (jv2 as Dictionary).duplicate(true)
 	if _sleep_is_night:
 		_add_family_bond(2.0)
 
@@ -1089,6 +1205,9 @@ func _begin_common_scene(mode_id: int, kind: String, action_id: String, dur: flo
 	_turn_idx = -1
 	_rewards_applied = false
 	_sleep_committed = false
+	_pending_sleep_journal.clear()
+	_pending_dinner_script.clear()
+	_dinner_interactive_emitted = false
 	_active_room = room_3d
 	_active_npc = null
 	_active_wife_npc = null
@@ -1176,6 +1295,20 @@ func _finish_active_scene(was_skipped: bool, external_abort: bool) -> void:
 	if _ui_layer != null:
 		_ui_layer.visible = false
 
+	var pending_journal_emit: Dictionary = {}
+	if not external_abort and finished_kind == "sleep" and not _pending_sleep_journal.is_empty():
+		pending_journal_emit = _pending_sleep_journal.duplicate(true)
+	_pending_sleep_journal.clear()
+
+	var should_emit_dinner: bool = (
+		not external_abort
+		and finished_kind == "dinner"
+		and not _dinner_interactive_emitted
+		and not _pending_dinner_script.is_empty()
+	)
+	if not should_emit_dinner:
+		_pending_dinner_script.clear()
+
 	# Reset state BEFORE restoring HUD & emitting toast so HUD does not suppress our toast!
 	is_playing = false
 	_mode = MODE_NONE
@@ -1199,6 +1332,12 @@ func _finish_active_scene(was_skipped: bool, external_abort: bool) -> void:
 		AudioManager.call("play_ui_click")
 
 	scene_finished.emit(finished_kind)
+
+	if not pending_journal_emit.is_empty():
+		sleep_journal_ready.emit(pending_journal_emit)
+	if should_emit_dinner:
+		_emit_pending_interactive_dinner()
+	_pending_dinner_script.clear()
 
 
 func _apply_scene_rewards() -> void:
@@ -2044,7 +2183,7 @@ func _add_pet_dog_bond(delta_val: float) -> void:
 
 func _show_hud_toast(msg: String, duration: float, icon_id: String) -> void:
 	if _hud != null and is_instance_valid(_hud) and _hud.has_method("show_toast"):
-		_hud.call("show_toast", msg, duration, icon_id)
+		_hud.call("show_toast", msg, duration, icon_id, "family")
 
 
 # ==============================================================================
@@ -2193,3 +2332,76 @@ func _get_npc_display_name(npc: Node3D) -> String:
 		if not npc.name.is_empty():
 			return npc.name
 	return "Đồng chí"
+
+
+# ==============================================================================
+# V15.0.0 INTERACTIVE DINNER & EVENING HOME MOMENT HELPERS
+# ==============================================================================
+
+func _build_dinner_lines_from_script(script: Dictionary) -> Array:
+	var lines: Array = []
+	var raw_lines_v: Variant = script.get("lines", null)
+	if raw_lines_v is Array and not (raw_lines_v as Array).is_empty():
+		for item in (raw_lines_v as Array):
+			if item is Array and (item as Array).size() >= 2:
+				lines.append([str((item as Array)[0]), str((item as Array)[1])])
+			elif item is Dictionary:
+				var d := item as Dictionary
+				var spk := str(d.get("speaker", "Phương Anh")).strip_edges()
+				var txt := str(d.get("text", d.get("line", ""))).strip_edges()
+				if not txt.is_empty():
+					lines.append([spk if not spk.is_empty() else "Phương Anh", txt])
+		if not lines.is_empty():
+			return lines
+
+	var open_spk: String = str(script.get("opening_speaker", "Phương Anh")).strip_edges()
+	if open_spk.is_empty():
+		open_spk = "Phương Anh"
+	var open_line: String = str(script.get("opening_line", script.get("wife_line", ""))).strip_edges()
+	var kids_line: String = str(script.get("kids_line", "")).strip_edges()
+	if not open_line.is_empty():
+		lines.append([open_spk, open_line])
+	if not kids_line.is_empty():
+		lines.append(["Quốc Minh - Minh Anh", kids_line])
+	if not lines.is_empty():
+		var closing: String = str(script.get("closing_line", "Bữa cơm gia đình giữa Trường Sa thật ấm cúng, chúc cả nhà mình luôn bình an!")).strip_edges()
+		if not closing.is_empty():
+			lines.append(["Quốc Thông", closing])
+	return lines
+
+
+func _emit_pending_interactive_dinner() -> void:
+	if _dinner_interactive_emitted or _pending_dinner_script.is_empty():
+		return
+	var script_copy: Dictionary = _pending_dinner_script.duplicate(true)
+	_pending_dinner_script.clear()
+	_dinner_interactive_emitted = true
+	if GameState != null:
+		_last_interactive_dinner_day = GameState.day_count
+	interactive_dinner_requested.emit(script_copy)
+
+
+func _gently_frame_home_moment(focus_pos: Vector3, smile_npc_ids: Array[String], with_tea_prop: bool) -> void:
+	if _player != null and is_instance_valid(_player) and not _safe_bool_prop(_player, "is_sitting_chill"):
+		var dx: float = focus_pos.x - _player.global_position.x
+		var dz: float = focus_pos.z - _player.global_position.z
+		var dist_xz: float = sqrt(dx * dx + dz * dz)
+		# Never hard-lock camera or jolt player when already standing close
+		if dist_xz > 1.10 and dist_xz <= 5.50:
+			var want_yaw: float = atan2(-dx, -dz)
+			var yaw_diff: float = wrapf(want_yaw - _player.rotation.y, -PI, PI)
+			if absf(yaw_diff) > 0.45:
+				_player.rotation.y = wrapf(_player.rotation.y + yaw_diff * 0.55, -PI, PI)
+		if with_tea_prop and _player.has_method("start_sit_tea"):
+			_player.call("start_sit_tea", 4.0)
+
+	for nid: String in smile_npc_ids:
+		var npc := _find_family_npc(nid)
+		if npc != null and is_instance_valid(npc) and _safe_bool_prop(npc, "_staged_indoors"):
+			if npc.global_position.distance_squared_to(focus_pos) <= 36.0:
+				var rig_v: Variant = npc.get("_rig")
+				if rig_v is Dictionary and not (rig_v as Dictionary).is_empty():
+					HumanoidRigHelper.set_face_expression(rig_v as Dictionary, 0.0, 1)
+
+	if AudioManager != null and AudioManager.has_method("play_family_affection_chime"):
+		AudioManager.call("play_family_affection_chime")

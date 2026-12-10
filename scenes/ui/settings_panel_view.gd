@@ -1015,4 +1015,4 @@ func _refresh_speed_label() -> void:
 	var p_txt: String = "ĐANG TẠM DỪNG" if GameState.time_paused else ("%.0fx" % GameState.time_speed_minutes_per_sec)
 	var time_str: String = GameState.get_time_string()
 	var cal_str: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
-	_lbl_speed_val.text = "Tốc độ: %s (Ngày 72p / Đêm 12p ở 1x) | %s · %s" % [p_txt, time_str, cal_str]
+	_lbl_speed_val.text = "Tốc độ: %s (60p ngày-tối (06:00-22:00) / 20p đêm (22:00-06:00) ở 1x) | %s · %s" % [p_txt, time_str, cal_str]

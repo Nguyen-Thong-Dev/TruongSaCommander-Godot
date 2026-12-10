@@ -15,6 +15,9 @@ const GUITAR_MINIGAME_SCRIPT := preload("res://scenes/minigames/guitar_minigame.
 const OFFSHORE_OIL_RIG_SCENE: PackedScene = preload("res://scenes/world/OffshoreOilRig.tscn")
 const OIL_SCADA_OVERLAY_SCRIPT := preload("res://scenes/ui/oil_gas_scada_overlay.gd")
 const NPC_SOCIAL_MEMORY_SCRIPT := preload("res://scenes/systems/npc_social_memory.gd")
+const ISLAND_FESTIVAL_DECOR_SCRIPT := preload("res://scenes/world/island_festival_decor.gd")
+const INTRUDER_VESSEL_SCRIPT := preload("res://scenes/vehicles/intruder_vessel.gd")
+const INTRUDER_AIRCRAFT_SCRIPT := preload("res://scenes/vehicles/intruder_aircraft.gd")
 
 @onready var _world_env: WorldEnvironment = $WorldEnvironment
 @onready var _sun_light: DirectionalLight3D = $SunLight
@@ -240,6 +243,36 @@ var _sar_idle_close_t: float = 0.0
 var _sar_touches: Dictionary = {}
 var _sar_pinch_prev_dist: float = 0.0
 var _sar_mouse_dragging: bool = false
+var _island_festival_decor: Node3D = null
+var _intruder_vessel: Node3D = null
+var _intruder_aircraft: Node3D = null
+var _pending_morning_bulletin: Dictionary = {}
+var _field_op_cam_active: bool = false
+var _field_op_cam: Camera3D = null
+var _field_op_entered_from_interior: bool = false
+var _field_op_saved_vehicle: Node = null
+var _field_op_saved_prev_cam: Camera3D = null
+var _field_op_saved_csb_walk: bool = false
+var _field_op_saved_hq179_walk: bool = false
+var _field_op_saved_chauffeur: bool = false
+var _field_op_hud_layer: CanvasLayer = null
+var _field_op_safe_root: Control = null
+var _field_op_top_bar: HBoxContainer = null
+var _field_op_ico: TextureRect = null
+var _field_op_lbl_title: Label = null
+var _field_op_lbl_stage: Label = null
+var _field_op_btn_exit: Button = null
+var _field_op_orbit_yaw: float = 0.55
+var _field_op_orbit_pitch: float = -0.30
+var _field_op_orbit_dist: float = 48.0
+var _field_op_pivot_smooth: Vector3 = Vector3.ZERO
+var _field_op_cam_initialized: bool = false
+var _field_op_last_target_kind: String = ""
+var _field_op_ui_accum: float = 0.0
+var _field_op_idle_close_t: float = 0.0
+var _field_op_touches: Dictionary = {}
+var _field_op_pinch_prev_dist: float = 0.0
+var _field_op_mouse_dragging: bool = false
 var _commander_drone: CommanderDrone = null
 var _drone_carrier_vehicle: Node = null
 var _drone_csb_was_walking: bool = false
@@ -415,6 +448,7 @@ func _ready() -> void:
 	_setup_maritime_sar_and_ambulance()
 	_setup_hq_meeting_manager()
 	_setup_social_memory()
+	_setup_v15_living_world_entities()
 	if _island != null and is_instance_valid(_island) and _island.has_method("get_atc_console_world_pos"):
 		_atc_console_spot["pos"] = _island.get_atc_console_world_pos()
 	_register_interior_context()
@@ -422,6 +456,7 @@ func _ready() -> void:
 	_register_wave6_systems()
 	_setup_sit_chill_controller()
 	_setup_family_life_and_cctv()
+	_bind_v15_directors()
 	_setup_oil_gas_scada_overlay()
 	_setup_commander_drone()
 	_setup_minigames()
@@ -431,6 +466,7 @@ func _ready() -> void:
 	call_deferred("_cache_interactables")
 	_connect_ui_and_player()
 	_connect_world_announcements()
+	_connect_v15_director_signals()
 	_apply_graphics_profile()
 	if not GameState.settings_changed.is_connected(_apply_graphics_profile):
 		GameState.settings_changed.connect(_apply_graphics_profile)
@@ -487,6 +523,9 @@ func _exit_tree() -> void:
 	_exercise_cam_active = false
 	_exit_aircraft_observer_mode(true)
 	_exit_sar_observer_mode(true)
+	exit_field_op_camera(true)
+	_pending_morning_bulletin.clear()
+	_disconnect_v15_director_signals()
 	if GameState != null:
 		GameState.aircraft_observer_open = false
 		GameState.cinematic_playing = false
@@ -498,6 +537,8 @@ func _exit_tree() -> void:
 			vp.size_changed.disconnect(_apply_exercise_cam_hud_safe_area)
 		if vp.size_changed.is_connected(_apply_sar_hud_safe_area):
 			vp.size_changed.disconnect(_apply_sar_hud_safe_area)
+		if vp.size_changed.is_connected(_apply_field_op_hud_safe_area):
+			vp.size_changed.disconnect(_apply_field_op_hud_safe_area)
 	if _tablet != null and is_instance_valid(_tablet):
 		if _tablet.has_signal("aircraft_observer_requested") and _tablet.aircraft_observer_requested.is_connected(_enter_aircraft_observer_mode):
 			_tablet.aircraft_observer_requested.disconnect(_enter_aircraft_observer_mode)
@@ -588,6 +629,20 @@ func _exit_tree() -> void:
 	_sar_saved_vehicle = null
 	_sar_saved_prev_cam = null
 	_sar_touches.clear()
+	_field_op_cam = null
+	_field_op_hud_layer = null
+	_field_op_safe_root = null
+	_field_op_top_bar = null
+	_field_op_ico = null
+	_field_op_lbl_title = null
+	_field_op_lbl_stage = null
+	_field_op_btn_exit = null
+	_field_op_saved_vehicle = null
+	_field_op_saved_prev_cam = null
+	_field_op_touches.clear()
+	_island_festival_decor = null
+	_intruder_vessel = null
+	_intruder_aircraft = null
 	_c4isr_network = null
 	_fleet_cmd_mgr = null
 	_exercise_director = null
@@ -897,6 +952,12 @@ func _register_interior_context() -> void:
 		exterior_nodes.append(_maritime_sar_mgr)
 	if _hospital_ambulance != null and is_instance_valid(_hospital_ambulance):
 		exterior_nodes.append(_hospital_ambulance)
+	if _island_festival_decor != null and is_instance_valid(_island_festival_decor):
+		exterior_nodes.append(_island_festival_decor)
+	if _intruder_vessel != null and is_instance_valid(_intruder_vessel):
+		exterior_nodes.append(_intruder_vessel)
+	if _intruder_aircraft != null and is_instance_valid(_intruder_aircraft):
+		exterior_nodes.append(_intruder_aircraft)
 	InteriorManager.register_world_context(
 		self,
 		_player,
@@ -1184,6 +1245,7 @@ func _open_oil_scada_overlay(source_label: String = "TRUNG TÂM SCADA") -> void:
 		or _aircraft_observer_active
 		or _exercise_cam_active
 		or _sar_cam_active
+		or _field_op_cam_active
 		or _defense_live_cam_active
 		or _is_hq179_cic_live_cam_active()
 		or _is_hq_cctv_open()
@@ -1734,16 +1796,16 @@ func _on_minigame_finished(summary: Dictionary) -> void:
 	if _hud != null and not summary.is_empty():
 		var toast := str(summary.get("toast", ""))
 		if not toast.is_empty():
-			_hud.show_toast(toast, 5.2)
+			_hud.show_toast(toast, 5.2, "", "player")
 		elif str(summary.get("minigame", "")) == "fishing":
 			var cnt := int(summary.get("caught_count", 0))
 			if cnt > 0:
 				var w_kg := float(summary.get("total_weight_kg", 0.0))
-				_hud.show_toast("[CÂU CÁ] Kết thúc buổi câu: %d con (%.1fkg)! Về Bếp Nhà Riêng nấu món cá tươi nhé!" % [cnt, w_kg], 5.4)
+				_hud.show_toast("[CÂU CÁ] Kết thúc buổi câu: %d con (%.1fkg)! Về Bếp Nhà Riêng nấu món cá tươi nhé!" % [cnt, w_kg], 5.4, "", "player")
 		elif str(summary.get("minigame", "")) == "volleyball" and bool(summary.get("completed", false)):
 			var sp := int(summary.get("player_score", 0))
 			var so := int(summary.get("opponent_score", 0))
-			_hud.show_toast("[THỂ THAO] Kết thúc trận Bóng Chuyền 3v3 (%d–%d)! Toàn đảo rộn vang tiếng cổ vũ!" % [sp, so], 4.8)
+			_hud.show_toast("[THỂ THAO] Kết thúc trận Bóng Chuyền 3v3 (%d–%d)! Toàn đảo rộn vang tiếng cổ vũ!" % [sp, so], 4.8, "", "player")
 
 
 func _get_life_spot_prompt(spot: Dictionary) -> String:
@@ -1919,6 +1981,8 @@ func start_cinematic_intro(source: String = "title") -> bool:
 		_exit_aircraft_observer_mode(true)
 	if _sar_cam_active:
 		_exit_sar_observer_mode(true)
+	if _field_op_cam_active:
+		exit_field_op_camera(true)
 	if _ocean_mesh != null and is_instance_valid(_ocean_mesh) and _ocean_mesh.has_method("set_hull_cutout"):
 		_ocean_mesh.call("set_hull_cutout", false)
 	_update_storm_spindrift(0.0)
@@ -2138,6 +2202,7 @@ func _return_to_main_menu() -> void:
 	if _returning_to_main_menu or InteriorManager.is_transitioning:
 		return
 	_returning_to_main_menu = true
+	_pending_morning_bulletin.clear()
 	# Persist gameplay progress BEFORE tearing down vehicles/interiors, then disable background auto-save & interior-exit autosave!
 	if SaveManager != null:
 		SaveManager.save_game("return_main_menu")
@@ -2379,6 +2444,7 @@ func _reset_world_for_new_game() -> void:
 			_living_ai.call("reset_for_session")
 		elif _living_ai.has_method("apply_schedule_for_hour"):
 			_living_ai.call("apply_schedule_for_hour", 6.75, true)
+	_reset_v15_systems_for_new_game()
 	_sync_atmosphere(true)
 	_update_rain_particles()
 	_update_storm_spindrift(0.0)
@@ -2388,6 +2454,7 @@ func _reset_world_for_new_game() -> void:
 func _on_title_new_game() -> void:
 	var returning := _has_started_session
 	_has_started_session = true
+	_pending_morning_bulletin.clear()
 	GameState.title_screen_open = false
 	_activate_title_scenic_camera(false)
 	if returning:
@@ -2410,6 +2477,7 @@ func _on_title_new_game() -> void:
 						dog._has_ground_y = false
 						dog._patrol_idx = 0
 						dog._patrol_wait_timer = 0.0
+		_reset_v15_systems_for_new_game()
 	_hud.visible = true
 	_hud.set_hud_mode("foot")
 	if SaveManager != null:
@@ -2417,15 +2485,16 @@ func _on_title_new_game() -> void:
 	if IslandLifeEvents != null:
 		IslandLifeEvents.unlock_diary("d01")
 	if GameState.iphone_test_mode:
-		_hud.show_toast("[HỆ THỐNG] Chế độ Test iPhone: Joystick Cố Định (tùy chỉnh trong Cài Đặt) · Vuốt màn hình xoay Camera · [F3] Analog FPS!", 6.0)
+		_hud.show_toast("[HỆ THỐNG] Chế độ Test iPhone: Joystick Cố Định (tùy chỉnh trong Cài Đặt) · Vuốt màn hình xoay Camera · [F3] Analog FPS!", 6.0, "", "player")
 	else:
 		var cal_new: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
 		var cmd_titled_new: String = GameState.get_commander_titled_name() if GameState.has_method("get_commander_titled_name") else "Đại tá Quốc Thông"
-		_hud.show_toast("[CHỈ HUY] 06:45 · %s - Chào mừng %s! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi." % [cal_new, cmd_titled_new], 5.5)
+		_hud.show_toast("[CHỈ HUY] 06:45 · %s - Chào mừng %s! Phía trước hiên nhà là tàu ngầm Kilo 636 HQ-182 neo uy nghi." % [cal_new, cmd_titled_new], 5.5, "", "player")
 
 
 func _on_title_continue_game() -> void:
 	_has_started_session = true
+	_pending_morning_bulletin.clear()
 	GameState.title_screen_open = false
 	_activate_title_scenic_camera(false)
 	_stop_exercise_silently(true)
@@ -2442,6 +2511,9 @@ func _on_title_continue_game() -> void:
 		_sync_logistics_beacon_from_manager()
 		_sync_csb8002_rhib_hud_state()
 		_restore_loaded_active_vehicle()
+		_cancel_family_outing_if_active("reset_new_game")
+		_sync_v15_exterior_visibility()
+		_sync_pet_dog_story_state()
 		_sync_atmosphere(true)
 		_update_rain_particles()
 		_update_storm_spindrift(0.0)
@@ -2449,9 +2521,9 @@ func _on_title_continue_game() -> void:
 		var cal_cont: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
 		var cmd_titled_cont: String = GameState.get_commander_titled_name() if GameState.has_method("get_commander_titled_name") else "Đại tá Quốc Thông"
 		if GameState.iphone_test_mode:
-			_hud.show_toast("[HỆ THỐNG] Test iPhone (%s · %s): Joystick Cố Định · Vuốt màn hình xoay Camera · [F3] Đồng hồ Analog!" % [cal_cont, GameState.get_time_string()], 5.8)
+			_hud.show_toast("[HỆ THỐNG] Test iPhone (%s · %s): Joystick Cố Định · Vuốt màn hình xoay Camera · [F3] Đồng hồ Analog!" % [cal_cont, GameState.get_time_string()], 5.8, "", "player")
 		else:
-			_hud.show_toast("[LƯU GAME] Chào mừng %s trở lại! Đã khôi phục tiến trình %s · %s." % [cmd_titled_cont, cal_cont, GameState.get_time_string()], 4.8)
+			_hud.show_toast("[LƯU GAME] Chào mừng %s trở lại! Đã khôi phục tiến trình %s · %s." % [cmd_titled_cont, cal_cont, GameState.get_time_string()], 4.8, "", "player")
 	else:
 		_on_title_new_game()
 
@@ -2579,6 +2651,7 @@ func _update_proximity_door_marker(player_pos: Vector3) -> void:
 
 
 func _on_interior_entered(building_id: String, _room_node: Node3D, _slots: Array) -> void:
+	_cancel_family_outing_if_active("interior")
 	_close_binoculars_if_open()
 	_close_oil_scada_if_open()
 	_on_hud_sprint_toggled(false)
@@ -2693,6 +2766,7 @@ func _on_interior_exited(_building_id: String) -> void:
 	_sync_far_island_detail_culling()
 	if _rainbow_mesh != null and IslandLifeEvents != null:
 		_rainbow_mesh.visible = (IslandLifeEvents.storm_stage == 4)
+	_sync_v15_exterior_visibility()
 	if _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root):
 		_logistics_beacon_root.visible = _logistics_beacon_active and not GameState.cinematic_playing
 	if _door_markers_mm != null and is_instance_valid(_door_markers_mm):
@@ -2737,6 +2811,13 @@ func _cache_interactables() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _field_op_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
+		if event is InputEventKey:
+			var ke_fop := event as InputEventKey
+			if ke_fop.pressed and not ke_fop.echo and ke_fop.keycode == KEY_ESCAPE:
+				exit_field_op_camera()
+				get_viewport().set_input_as_handled()
+				return
 	if _sar_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
 		if event is InputEventKey:
 			var ke_sar := event as InputEventKey
@@ -2767,6 +2848,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _field_op_cam_active:
+		_handle_field_op_observer_unhandled_input(event)
+		return
 	if _sar_cam_active:
 		_handle_sar_observer_unhandled_input(event)
 		return
@@ -2856,6 +2940,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if _field_op_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_ESCAPE:
+				exit_field_op_camera()
+				get_viewport().set_input_as_handled()
+		return
 	if _sar_cam_active and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open:
 		if event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode == KEY_ESCAPE:
@@ -2986,6 +3076,8 @@ func _process(delta: float) -> void:
 		_tick_aircraft_observer(delta)
 	if _sar_cam_active:
 		_tick_sar_observer(delta)
+	if _field_op_cam_active:
+		_tick_field_op_observer(delta)
 
 	if _logistics_beacon_active and _logistics_beacon_root != null and is_instance_valid(_logistics_beacon_root) and _logistics_beacon_root.visible:
 		_logistics_beacon_pulse_t = fmod(_logistics_beacon_pulse_t + delta, TAU * 10.0)
@@ -2997,7 +3089,7 @@ func _process(delta: float) -> void:
 
 	if _hud != null and is_instance_valid(_hud):
 		var sprinting_now: bool = false
-		if not GameState.cinematic_playing and not GameState.title_screen_open and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not _sar_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
+		if not GameState.cinematic_playing and not GameState.title_screen_open and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not _sar_cam_active and not _field_op_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
 			if _active_vehicle == null:
 				if _player != null and is_instance_valid(_player):
 					sprinting_now = _player.is_sprinting()
@@ -3009,7 +3101,7 @@ func _process(delta: float) -> void:
 				sprinting_now = _csb8005.is_sprinting()
 		_hud.set_sprint_visual_active(sprinting_now)
 
-	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not _sar_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
+	if not GameState.cinematic_playing and _active_vehicle == null and _active_aerial_mode.is_empty() and not _defense_live_cam_active and not _aircraft_observer_active and not _exercise_cam_active and not _sar_cam_active and not _field_op_cam_active and not is_any_minigame_active() and not _is_binoculars_open() and not _is_oil_scada_open():
 		_scan_timer += delta
 		if _scan_timer >= PROXIMITY_SCAN_INTERVAL:
 			_scan_timer = 0.0
@@ -3134,6 +3226,14 @@ func _connect_ui_and_player() -> void:
 		_hud.connect("modal_closed", _on_hud_modal_closed)
 	if _hud.has_signal("meeting_debate_focus_changed") and not _hud.is_connected("meeting_debate_focus_changed", _on_hud_meeting_debate_focus_changed):
 		_hud.connect("meeting_debate_focus_changed", _on_hud_meeting_debate_focus_changed)
+	if _hud.has_signal("field_camera_requested") and not _hud.is_connected("field_camera_requested", enter_field_op_camera):
+		_hud.connect("field_camera_requested", enter_field_op_camera)
+	if _hud.has_signal("week_skip_requested") and not _hud.is_connected("week_skip_requested", _on_week_skip_requested):
+		_hud.connect("week_skip_requested", _on_week_skip_requested)
+	if _hud.has_signal("family_outing_toggled") and not _hud.is_connected("family_outing_toggled", _on_family_outing_toggled):
+		_hud.connect("family_outing_toggled", _on_family_outing_toggled)
+	if _hud.has_signal("open_tablet_tab_requested") and not _hud.is_connected("open_tablet_tab_requested", _open_tablet_tab_mode):
+		_hud.connect("open_tablet_tab_requested", _open_tablet_tab_mode)
 	if not GameState.gps_changed.is_connected(_on_gps_changed):
 		GameState.gps_changed.connect(_on_gps_changed)
 
@@ -3160,7 +3260,7 @@ func _connect_ui_and_player() -> void:
 	_sub_hud.depth_preset_selected.connect(func(d: float) -> void:
 		if _ssn189 != null:
 			_ssn189.set_target_depth(d)
-			_hud.show_toast("Kilo 636 HQ-182 đặt mục tiêu độ sâu: -%.0fm!" % d)
+			_hud.show_toast("Kilo 636 HQ-182 đặt mục tiêu độ sâu: -%.0fm!" % d, 3.2, "", "player")
 	)
 	_sub_hud.handover_to_xo_pressed.connect(_on_sub_handover_to_xo)
 	_sub_hud.open_nautical_chart_pressed.connect(func() -> void: _open_tablet_tab(0))
@@ -3288,6 +3388,8 @@ func _connect_ui_and_player() -> void:
 	_setup_aircraft_observer_mode()
 	# V7.4.0 Wave 6: Live-Fire Exercise Observer Camera Safe-Area Overlay Bar (layer = 38, zero emojis)
 	_setup_exercise_cam_hud()
+	# V15.0.0: 360-Deg Field Observer Camera for 12 Physical 3D Operations (layer = 38, zero emojis)
+	_setup_field_op_observer_mode()
 
 	# Register all sibling HUD layers on ExplorationHUD for bulletproof iOS real multi-touch hit-testing!
 	if _hud != null and _hud.has_method("register_sibling_hud"):
@@ -3308,6 +3410,8 @@ func _connect_ui_and_player() -> void:
 			_hud.register_sibling_hud(_observer_hud_layer)
 		if _exercise_cam_hud_layer != null:
 			_hud.register_sibling_hud(_exercise_cam_hud_layer)
+		if _field_op_hud_layer != null:
+			_hud.register_sibling_hud(_field_op_hud_layer)
 		_hud.register_sibling_hud(_perf_analog_hud)
 		if _joystick_customizer != null:
 			_hud.register_sibling_hud(_joystick_customizer)
@@ -3351,6 +3455,14 @@ func _connect_ui_and_player() -> void:
 		_tablet.connect("sar_camera_requested", _enter_sar_observer_mode)
 	if _tablet.has_signal("sar_self_pilot_requested") and not _tablet.is_connected("sar_self_pilot_requested", _on_tablet_sar_self_pilot_requested):
 		_tablet.connect("sar_self_pilot_requested", _on_tablet_sar_self_pilot_requested)
+	if _tablet.has_signal("field_camera_requested") and not _tablet.is_connected("field_camera_requested", enter_field_op_camera):
+		_tablet.connect("field_camera_requested", enter_field_op_camera)
+	if _tablet.has_signal("week_skip_requested") and not _tablet.is_connected("week_skip_requested", _on_week_skip_requested):
+		_tablet.connect("week_skip_requested", _on_week_skip_requested)
+	if _tablet.has_signal("family_outing_toggled") and not _tablet.is_connected("family_outing_toggled", _on_family_outing_toggled):
+		_tablet.connect("family_outing_toggled", _on_family_outing_toggled)
+	if _tablet.has_signal("open_journal_requested") and not _tablet.is_connected("open_journal_requested", _on_tablet_open_journal_requested):
+		_tablet.connect("open_journal_requested", _on_tablet_open_journal_requested)
 
 
 func _connect_world_announcements() -> void:
@@ -3360,7 +3472,7 @@ func _connect_world_announcements() -> void:
 				AudioManager.play_jeep_horn()
 			if IslandLifeEvents != null:
 				IslandLifeEvents.unlock_diary("d04")
-			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469: Bíp còi hiệu lệnh (quân dân <15m nghiêm chào)!")
+			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469: Bíp còi hiệu lệnh (quân dân <15m nghiêm chào)!", 3.2, "", "player")
 		)
 		_commander_jeep.orderly_announcement.connect(func(msg: String) -> void:
 			_hud.show_toast(msg, 5.2)
@@ -3564,7 +3676,7 @@ func _on_atc_clearance_issued(msg: String) -> void:
 	# Always show toast if Commander is using the ATC modal; otherwise show concise ATC radio callouts
 	# only when outdoors near the airfield/island (avoids radio spam when submerged or inside distant rooms).
 	if _hud.is_modal_open():
-		_hud.show_toast(msg, 4.6, "radar")
+		_hud.show_toast(msg, 4.6, "radar", "player")
 		return
 	if InteriorManager != null and InteriorManager.is_inside_interior and not InteriorManager.is_external_uav_pilot_view_active():
 		return
@@ -3598,6 +3710,8 @@ func _open_tablet_tab(tab_idx: int) -> void:
 		_exit_aircraft_observer_mode(true)
 	if _sar_cam_active:
 		_exit_sar_observer_mode(true)
+	if _field_op_cam_active:
+		exit_field_op_camera(true)
 	if _exercise_cam_active and _exercise_director != null and is_instance_valid(_exercise_director):
 		_exercise_director.set_exercise_camera_active(false)
 	_close_hq179_cic_live_cam_if_active()
@@ -3641,6 +3755,12 @@ func _open_tablet_tab(tab_idx: int) -> void:
 	_set_tablet_background_cull(true)
 
 
+func _open_tablet_tab_mode(tab_idx: int, sub_mode: String = "") -> void:
+	_open_tablet_tab(tab_idx)
+	if _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open() and _tablet.has_method("open_to_tab_mode"):
+		_tablet.call("open_to_tab_mode", tab_idx, sub_mode)
+
+
 func _on_tablet_closed() -> void:
 	var was_hq179_hud: bool = _tablet_saved_hq179_hud
 	var was_hq179_prompt: bool = _tablet_saved_hq179_deck_prompt
@@ -3657,6 +3777,7 @@ func _on_tablet_closed() -> void:
 		or _aircraft_observer_active
 		or _exercise_cam_active
 		or _sar_cam_active
+		or _field_op_cam_active
 		or _defense_live_cam_active
 	)
 	if not blocked_by_mode and _active_vehicle != null and is_instance_valid(_active_vehicle):
@@ -3695,7 +3816,7 @@ func _set_tablet_background_cull(active: bool) -> void:
 
 
 func _sync_far_island_detail_culling() -> void:
-	if _aircraft_observer_active or _exercise_cam_active or _sar_cam_active:
+	if _aircraft_observer_active or _exercise_cam_active or _sar_cam_active or _field_op_cam_active:
 		if _far_island_culled:
 			_far_island_culled = false
 			_apply_detail_cull_state()
@@ -3791,6 +3912,7 @@ func _on_photo_mode_closed() -> void:
 		or _is_hq_cctv_open()
 		or _aircraft_observer_active
 		or _exercise_cam_active
+		or _field_op_cam_active
 		or not _active_aerial_mode.is_empty()
 		or _is_hq179_cic_live_cam_active()
 		or _is_binoculars_open()
@@ -3845,13 +3967,13 @@ func _on_fast_travel_requested(world_pos: Vector3, yaw_rad: float, label: String
 	if _open_ocean != null and is_instance_valid(_open_ocean) and _open_ocean.has_method("_update_distance_streaming"):
 		_open_ocean._update_distance_streaming(world_pos, true)
 	_sync_far_island_detail_culling()
-	_hud.show_toast("[GPS] Đã di chuyển nhanh tới: %s!" % label)
+	_hud.show_toast("[GPS] Đã di chuyển nhanh tới: %s!" % label, 3.4, "", "player")
 	_scan_nearby_interactables()
 
 
 func _on_save_requested() -> void:
 	var ok := SaveManager.save_game("manual") if SaveManager != null else GameState.save_game_state(_player.global_position, _player.rotation.y)
-	_hud.show_toast("[LƯU GAME] Đã lưu toàn bộ tiến trình Thủ Trưởng Quốc Thông (Tàu, Jeep, KamAZ, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!")
+	_hud.show_toast("[LƯU GAME] Đã lưu toàn bộ tiến trình Thủ Trưởng Quốc Thông (Tàu, Jeep, KamAZ, Dân Vận & Nhật Ký)!" if ok else "Không thể lưu file Save!", 3.6, "", "player")
 
 
 func _has_parseable_save_file() -> bool:
@@ -3879,11 +4001,12 @@ func _on_load_requested() -> void:
 		return
 	var has_save := SaveManager.has_save_file() if SaveManager != null else FileAccess.file_exists(GameState.SAVE_PATH)
 	if not has_save and not (SaveManager != null and FileAccess.file_exists(SaveManager.SAVE_PATH + ".bak")):
-		_hud.show_toast("Chưa có bản Save nào để tải.")
+		_hud.show_toast("Chưa có bản Save nào để tải.", 3.2, "", "player")
 		return
 	if not _has_parseable_save_file():
-		_hud.show_toast("Bản Save bị lỗi hoặc không hợp lệ — không thể tải.")
+		_hud.show_toast("Bản Save bị lỗi hoặc không hợp lệ — không thể tải.", 3.6, "", "player")
 		return
+	_pending_morning_bulletin.clear()
 	_stop_exercise_silently(true)
 	_cleanup_v604_active_systems(true)
 	_stop_any_active_minigame()
@@ -3915,7 +4038,7 @@ func _on_load_requested() -> void:
 		_exit_active_vehicle(true)
 	var ok := SaveManager.load_game() if SaveManager != null else not GameState.load_game_state().is_empty()
 	if not ok:
-		_hud.show_toast("Không thể khôi phục bản Save.")
+		_hud.show_toast("Không thể khôi phục bản Save.", 3.6, "", "player")
 		return
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
 		_commander_jeep.cancel_orderly()
@@ -3928,13 +4051,16 @@ func _on_load_requested() -> void:
 	if _tablet != null and _tablet.is_tablet_open():
 		_tablet.close_tablet()
 	_restore_loaded_active_vehicle()
+	_cancel_family_outing_if_active("reset_new_game")
+	_sync_v15_exterior_visibility()
+	_sync_pet_dog_story_state()
 	_sync_atmosphere(true)
 	_update_rain_particles()
 	_update_storm_spindrift(0.0)
 	_sync_far_island_detail_culling()
 	var cal_load: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
 	var cmd_titled_load: String = GameState.get_commander_titled_name() if GameState.has_method("get_commander_titled_name") else "Đại tá Quốc Thông"
-	_hud.show_toast("[LƯU GAME] Đã khôi phục toàn bộ bản Save %s (%s · %s)!" % [cmd_titled_load, cal_load, GameState.get_time_string()])
+	_hud.show_toast("[LƯU GAME] Đã khôi phục toàn bộ bản Save %s (%s · %s)!" % [cmd_titled_load, cal_load, GameState.get_time_string()], 4.2, "", "player")
 
 
 func _on_photo_capture_requested() -> void:
@@ -3953,6 +4079,7 @@ func _on_photo_capture_requested() -> void:
 	var prev_h := _hq179_hud != null and _hq179_hud.visible
 	var prev_d := _defense_hud != null and is_instance_valid(_defense_hud) and _defense_hud.visible
 	var prev_e := _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer) and _exercise_cam_hud_layer.visible
+	var prev_fop := _field_op_hud_layer != null and is_instance_valid(_field_op_hud_layer) and _field_op_hud_layer.visible
 	var prev_p := _perf_analog_hud != null and _perf_analog_hud.visible
 	var prev_bino := _binoculars_overlay != null and is_instance_valid(_binoculars_overlay) and _binoculars_overlay.visible
 	_hud.set_hud_hidden_for_capture(true)
@@ -3966,6 +4093,8 @@ func _on_photo_capture_requested() -> void:
 		_defense_hud.visible = false
 	if _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer):
 		_exercise_cam_hud_layer.visible = false
+	if _field_op_hud_layer != null and is_instance_valid(_field_op_hud_layer):
+		_field_op_hud_layer.visible = false
 	if _perf_analog_hud != null:
 		_perf_analog_hud.visible = false
 	if _binoculars_overlay != null and is_instance_valid(_binoculars_overlay):
@@ -3986,6 +4115,7 @@ func _on_photo_capture_requested() -> void:
 		or _is_hq_cctv_open()
 		or _aircraft_observer_active
 		or _exercise_cam_active
+		or _field_op_cam_active
 		or not _active_aerial_mode.is_empty()
 		or _is_hq179_cic_live_cam_active()
 	)
@@ -4003,6 +4133,8 @@ func _on_photo_capture_requested() -> void:
 		_defense_hud.visible = prev_d and not GameState.title_screen_open and not GameState.cinematic_playing and not GameState.tablet_open and not GameState.photo_mode_open and not _is_oil_scada_open() and not _is_hq_cctv_open() and (_defense_hud.is_console_open() or _defense_hud.is_live_cam_open())
 	if _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer):
 		_exercise_cam_hud_layer.visible = prev_e and _exercise_cam_active and not GameState.title_screen_open and not GameState.cinematic_playing
+	if _field_op_hud_layer != null and is_instance_valid(_field_op_hud_layer):
+		_field_op_hud_layer.visible = prev_fop and _field_op_cam_active and not GameState.title_screen_open and not GameState.cinematic_playing
 	if _perf_analog_hud != null:
 		_perf_analog_hud.visible = prev_p and not GameState.title_screen_open and not GameState.cinematic_playing
 	if _binoculars_overlay != null and is_instance_valid(_binoculars_overlay):
@@ -4022,18 +4154,18 @@ func _on_photo_capture_requested() -> void:
 				IslandCommandManager.complete_civic_task("photo_coral_whale")
 			_hud.close_photo_mode()
 			if not wid.is_empty():
-				_hud.show_toast("[KỲ QUAN] ĐÃ CHỤP KỲ QUAN: %s! (+5 Uy tín · +4 Quân Dân · Xem trong Tablet -> Hồ Sơ)" % title, 5.2)
+				_hud.show_toast("[KỲ QUAN] ĐÃ CHỤP KỲ QUAN: %s! (+5 Uy tín · +4 Quân Dân · Xem trong Tablet -> Hồ Sơ)" % title, 5.2, "", "player")
 			else:
-				_hud.show_toast("[MÁY ẢNH] Đã lưu ảnh vào Album Thủ Trưởng Quốc Thông (%s)!" % fname, 4.0)
+				_hud.show_toast("[MÁY ẢNH] Đã lưu ảnh vào Album Thủ Trưởng Quốc Thông (%s)!" % fname, 4.0, "", "player")
 	_capturing_photo = false
 
 
 func _on_commander_saluted(_world_pos: Vector3) -> void:
-	_hud.show_toast("[CHỈ HUY] Thủ Trưởng Quốc Thông chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2)
+	_hud.show_toast("[CHỈ HUY] Thủ Trưởng Quốc Thông chào điều lệnh! Quân dân xung quanh nghiêm chào đáp lễ.", 3.2, "", "player")
 
 
 func _on_hud_salute_pressed() -> void:
-	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _aircraft_observer_active or _exercise_cam_active:
+	if is_any_minigame_active() or not _active_aerial_mode.is_empty() or _aircraft_observer_active or _exercise_cam_active or _field_op_cam_active:
 		return
 	if _active_vehicle == null and _player != null:
 		_player.trigger_salute()
@@ -4086,7 +4218,7 @@ func _on_heli_flight_completed(_pad_name: String) -> void:
 		if cur_pad == int(HelicopterEC225.PadLocation.OIL_RIG):
 			_ec225_carrying_oil_patient = true
 			if _hud != null:
-				_hud.show_toast("Đã đón kỹ sư bị thương lên EC-225 - Bay về Đảo Trường Sa Lớn để cấp cứu!", 5.6, "warning")
+				_hud.show_toast("Đã đón kỹ sư bị thương lên EC-225 - Bay về Đảo Trường Sa Lớn để cấp cứu!", 5.6, "warning", "urgent_alert")
 			if GameState != null:
 				GameState.set_gps_pin("Sân Đỗ Trực Thăng H (Cấp Cứu)", HelicopterEC225.PAD_TRUONG_SA, "helicopter")
 		elif cur_pad == int(HelicopterEC225.PadLocation.TRUONG_SA) and _ec225_carrying_oil_patient:
@@ -4107,10 +4239,10 @@ func _on_legacy_order_pressed(order_id: String) -> void:
 			var b_res: Dictionary = _c4isr_network.boost_ground_radar_scan(45.0)
 			var b_toast := str(b_res.get("toast", ""))
 			if not b_toast.is_empty():
-				_hud.show_toast(b_toast, 5.0, "radar")
+				_hud.show_toast(b_toast, 5.0, "radar", "player")
 		else:
 			GameState.trigger_radar_long_scan(45.0)
-			_hud.show_toast("[RADAR] Quét Radar Tầm Xa 360° (45s): Đã khóa toàn bộ mục tiêu biển & không phận!")
+			_hud.show_toast("[RADAR] Quét Radar Tầm Xa 360° (45s): Đã khóa toàn bộ mục tiêu biển & không phận!", 3.6, "radar", "player")
 
 
 func _scan_nearby_interactables() -> void:
@@ -4634,7 +4766,7 @@ func _handle_interact() -> void:
 			if not str(tel.get("onboard_action", "")).is_empty():
 				_csb8002.trigger_action("onboard_interact")
 			else:
-				_hud.show_toast("[HẠM ĐỘI] Lại gần Buồng Lái, Bàn Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2)
+				_hud.show_toast("[HẠM ĐỘI] Lại gần Buồng Lái, Bàn Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2, "", "player")
 			return
 		if _active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.is_walking_onboard():
 			var tel8005 := _csb8005.get_vessel_telemetry_dict()
@@ -4645,11 +4777,11 @@ func _handle_interact() -> void:
 				if crew8005 != null:
 					_open_csb8005_crew_dialogue(crew8005)
 				else:
-					_hud.show_toast("[CSB 8005] Lại gần Buồng Lái, Cần Cẩu Xuồng RHIB, Thủy Thủ Đoàn hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2)
+					_hud.show_toast("[CSB 8005] Lại gần Buồng Lái, Cần Cẩu Xuồng RHIB, Thủy Thủ Đoàn hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.2, "", "player")
 			return
 		if _active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking():
 			if not _hq179.trigger_deck_walk_interact():
-				_hud.show_toast("[HQ-179] Lại gần Đài Chỉ Huy, Cửa Hầm Nội Thất, Khoang Xuồng, Cửa Hầm Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.4)
+				_hud.show_toast("[HQ-179] Lại gần Đài Chỉ Huy, Cửa Hầm Nội Thất, Khoang Xuồng, Cửa Hầm Trực Thăng hoặc Cầu Lên Tàu để nhấn [E], hoặc bấm [C] / Rời Tàu.", 3.4, "", "player")
 			return
 		if _active_vehicle == _kamaz_truck and _kamaz_truck != null and is_instance_valid(_kamaz_truck):
 			if IslandCommandManager != null and IslandCommandManager.has_method("check_truck_logistics_zone"):
@@ -4725,7 +4857,7 @@ func _handle_interact() -> void:
 			if AudioManager != null and AudioManager.has_method("play_door_sound"):
 				AudioManager.call("play_door_sound", false)
 			_player.teleport_to(LIGHTHOUSE_BALCONY_RETURN_POS, LIGHTHOUSE_BALCONY_RETURN_YAW)
-			_hud.show_toast("[HẢI ĐĂNG] Đã xuống chân Tháp Hải Đăng Trường Sa", 4.0)
+			_hud.show_toast("[HẢI ĐĂNG] Đã xuống chân Tháp Hải Đăng Trường Sa", 4.0, "", "player")
 			_scan_nearby_interactables()
 			return
 		if sid == "lighthouse_balcony_binoculars":
@@ -4753,7 +4885,7 @@ func _handle_interact() -> void:
 			_canteen_story_idx = (_canteen_story_idx + 1) % cycle_len
 			if IslandLifeEvents != null:
 				IslandLifeEvents.unlock_diary("d03")
-			_hud.show_toast(story, 6.2)
+			_hud.show_toast(story, 6.2, "", "player")
 			return
 		if IslandLifeEvents != null:
 			match sid:
@@ -4764,26 +4896,26 @@ func _handle_interact() -> void:
 					IslandLifeEvents.start_hq561_gift_chain()
 				"civic_solar_ro":
 					if not IslandLifeEvents.complete_civic_situation("solar_ro_check", "[DÂN VẬN] Đã kiểm tra xong dàn Pin Mặt Trời & Hệ thống Lọc Nước Ngọt RO hoạt động ổn định 100%! (+4 Uy tín · +5 Quân Dân)"):
-						_hud.show_toast("[DÂN VẬN] Trạm Điện Mặt Trời & Lọc RO đang vận hành ổn định, nguồn nước ngọt dồi dào.")
+						_hud.show_toast("[DÂN VẬN] Trạm Điện Mặt Trời & Lọc RO đang vận hành ổn định, nguồn nước ngọt dồi dào.", 3.2, "", "player")
 				"civic_ice_fuel":
 					if not IslandLifeEvents.complete_civic_situation("ice_fuel_lock", "[DÂN VẬN] Đã duyệt lệnh cấp đá cây miễn phí & tiếp dầu diesel cho bà con ngư dân Âu Tàu! (+4 Uy tín · +5 Quân Dân)"):
-						_hud.show_toast("[DÂN VẬN] Trạm Đá Lạnh & Dầu Âu Tàu luôn sẵn sàng tiếp ứng ngư dân 24/24.")
+						_hud.show_toast("[DÂN VẬN] Trạm Đá Lạnh & Dầu Âu Tàu luôn sẵn sàng tiếp ứng ngư dân 24/24.", 3.2, "", "player")
 				"civic_lighthouse":
 					if not IslandLifeEvents.complete_civic_situation("lighthouse_check", "[DÂN VẬN] Đã kiểm tra xong trục xoay & nguồn điện dự phòng Hải Đăng 30m — sáng rõ suốt đêm giông! (+4 Uy tín · +5 Quân Dân)"):
-						_hud.show_toast("[HẢI ĐĂNG] Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.")
+						_hud.show_toast("[HẢI ĐĂNG] Ngọn Hải Đăng Trường Sa 30m vận hành tin cậy 100%.", 3.2, "", "player")
 				"civic_pagoda":
 					if not IslandLifeEvents.complete_civic_situation("pagoda_incense", "[DÂN VẬN] Thủ Trưởng Quốc Thông dâng nén hương thơm tại Chùa Trường Sa Lớn cầu quốc thái dân an, sóng yên biển lặng! (+4 Uy tín · +5 Quân Dân)"):
-						_hud.show_toast("[CHÙA ĐẢO] Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.")
+						_hud.show_toast("[CHÙA ĐẢO] Tiếng chuông Chùa Trường Sa Lớn ngân vang thanh tịnh giữa biển trời.", 3.2, "", "player")
 				"civic_veg_garden":
 					GameState.add_inventory("fresh_veg", 2)
 					if not IslandLifeEvents.complete_civic_situation("seafood_feast", "[DÂN VẬN] Đã thu hoạch rau xanh kết hợp hải sản Âu Tàu tổ chức bữa liên hoan quân dân đầm ấm! (+4 Uy tín · +5 Quân Dân)"):
-						_hud.show_toast("[DÂN VẬN] Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!")
+						_hud.show_toast("[DÂN VẬN] Đã hái thêm +2 Rau xanh tươi mướt từ Vườn Tăng Gia Trường Sa!", 3.2, "", "player")
 				"volleyball_court":
 					var tod := GameState.time_of_day
 					if tod >= 6.0 and tod <= 21.0:
 						_start_volleyball_minigame()
 					else:
-						_hud.show_toast("[THỂ THAO] Sân bóng chuyền 3v3 mở cửa 06:00-21:00 (đèn pha buổi tối 18:00-21:00, sôi nổi nhất giờ thể thao 16:00-18:00)!", 4.5)
+						_hud.show_toast("[THỂ THAO] Sân bóng chuyền 3v3 mở cửa 06:00-21:00 (đèn pha buổi tối 18:00-21:00, sôi nổi nhất giờ thể thao 16:00-18:00)!", 4.5, "", "player")
 		return
 
 	if InteriorManager.is_inside_interior:
@@ -4806,7 +4938,7 @@ func _handle_interact() -> void:
 		if action_id == "cycle_sub_bow_cam" and res.is_empty() and room.has_method("cycle_bow_cam_mode"):
 			var cam_lbl: String = str(room.call("cycle_bow_cam_mode"))
 			if _hud != null and not cam_lbl.is_empty():
-				_hud.show_toast("[KILO 636] Góc Camera Quan Sát: %s" % cam_lbl, 3.6, "camera")
+				_hud.show_toast("[KILO 636] Góc Camera Quan Sát: %s" % cam_lbl, 3.6, "camera", "player")
 			return
 		_process_room_interact_result(res, action_id)
 		return
@@ -4831,7 +4963,7 @@ func _handle_interact() -> void:
 		var msg: String = str(_nearby_target.call("trigger_interact"))
 		if not _nearby_target.is_in_group("market_stations") and not _nearby_target.is_in_group("dk1_stations") and not _nearby_target.is_in_group("oil_rig_stations"):
 			IslandCommandManager.complete_civic_task("inspect_defense")
-		_hud.show_toast(msg)
+		_hud.show_toast(msg, 3.6, "", "player")
 		_scan_nearby_interactables()
 
 
@@ -4851,7 +4983,19 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 	if room_action == "family_dinner_scene":
 		if _family_director != null and is_instance_valid(_family_director):
 			_family_director.play_family_dinner_scene(InteriorManager.current_room)
+		else:
+			var dl_din := get_node_or_null("/root/DailyLifeDirector")
+			if dl_din != null and is_instance_valid(dl_din) and dl_din.has_method("get_interactive_dinner_script") and _hud != null and _hud.has_method("open_family_interactive_card"):
+				var d_scr: Variant = dl_din.call("get_interactive_dinner_script")
+				if d_scr is Dictionary and not (d_scr as Dictionary).is_empty():
+					_hud.call("open_family_interactive_card", "dinner", d_scr)
 		return
+	if room_action == "open_desk_inbox" or action_id == "commander_desk":
+		if IslandLifeEvents != null and IslandLifeEvents.has_method("unlock_diary"):
+			IslandLifeEvents.unlock_diary("d03")
+		if _hud != null and is_instance_valid(_hud) and _hud.has_method("open_desk_inbox_overlay"):
+			_hud.call("open_desk_inbox_overlay")
+			return
 	if room_action == "open_hq_cctv":
 		if _hq_cctv_overlay != null and is_instance_valid(_hq_cctv_overlay):
 			_hq_cctv_overlay.open_cctv(InteriorManager.current_room)
@@ -4868,7 +5012,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 			GameState.add_morale(og_morale)
 		var og_toast: String = str(res.get("toast", ""))
 		if not og_toast.is_empty() and _hud != null:
-			_hud.show_toast(og_toast, 5.2)
+			_hud.show_toast(og_toast, 5.2, "", "player")
 		_open_oil_gas_tablet()
 		return
 	if room_action == "open_personnel_panel":
@@ -4877,7 +5021,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 	if room_action == "exit_hq179_interior":
 		var exit_toast: String = str(res.get("toast", ""))
 		if not exit_toast.is_empty() and _hud != null:
-			_hud.show_toast(exit_toast, 3.8)
+			_hud.show_toast(exit_toast, 3.8, "", "player")
 		_exit_hq179_interior(str(res.get("return_spot", "bridge")))
 		return
 	if room_action == "cycle_sub_bow_cam":
@@ -4888,7 +5032,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 			if bow_toast.is_empty():
 				bow_toast = "[KILO 636] Góc Camera Quan Sát: %s" % bow_lbl
 			if _hud != null:
-				_hud.show_toast(bow_toast, 3.6, "camera")
+				_hud.show_toast(bow_toast, 3.6, "camera", "player")
 		return
 
 	var stamina_delta: float = float(res.get("stamina_delta", 0.0))
@@ -4979,11 +5123,57 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 		elif action_id in ["brew_tea", "commander_desk", "inspect_sandtable", "tea_table", "ops_table"]:
 			IslandLifeEvents.unlock_diary("d03")
 
+	var opened_v15_family_card := false
+	if action_id == "kids_study_desk" and InteriorManager.current_building_id == "commander_home":
+		var study_payload: Dictionary = {}
+		if _family_director != null and is_instance_valid(_family_director) and _family_director.has_method("play_home_study_moment"):
+			var sp_v: Variant = _family_director.call("play_home_study_moment", InteriorManager.current_room)
+			if sp_v is Dictionary:
+				study_payload = sp_v as Dictionary
+		if study_payload.is_empty():
+			var dl_st := get_node_or_null("/root/DailyLifeDirector")
+			if dl_st != null and is_instance_valid(dl_st) and dl_st.has_method("get_home_study_prompt"):
+				var sp2_v: Variant = dl_st.call("get_home_study_prompt")
+				if sp2_v is Dictionary:
+					study_payload = sp2_v as Dictionary
+		if not study_payload.is_empty() and _hud != null and is_instance_valid(_hud) and _hud.has_method("open_family_interactive_card"):
+			_hud.call("open_family_interactive_card", "study", study_payload)
+			opened_v15_family_card = true
+	elif action_id == "brew_tea" and InteriorManager.current_building_id == "commander_home":
+		var is_evening_tea := (GameState != null and GameState.time_of_day >= 17.5)
+		if is_evening_tea or _is_phuong_anh_home_now():
+			var tea_payload: Dictionary = {}
+			if _family_director != null and is_instance_valid(_family_director) and _family_director.has_method("play_home_tea_moment"):
+				var tp_v: Variant = _family_director.call("play_home_tea_moment", InteriorManager.current_room)
+				if tp_v is Dictionary:
+					tea_payload = tp_v as Dictionary
+			if tea_payload.is_empty():
+				var dl_t := get_node_or_null("/root/DailyLifeDirector")
+				if dl_t != null and is_instance_valid(dl_t) and dl_t.has_method("get_home_tea_prompt"):
+					var tp2_v: Variant = dl_t.call("get_home_tea_prompt")
+					if tp2_v is Dictionary:
+						tea_payload = tp2_v as Dictionary
+			if not tea_payload.is_empty() and _hud != null and is_instance_valid(_hud) and _hud.has_method("open_family_interactive_card"):
+				_hud.call("open_family_interactive_card", "tea", tea_payload)
+				opened_v15_family_card = true
+
 	if not toast_msg.is_empty():
 		if action_id == "visit_sar_patient" and _is_family_scene_playing() and _family_director.has_method("set_pending_finish_toast"):
 			_family_director.call("set_pending_finish_toast", toast_msg, "heart")
-		else:
-			_hud.show_toast(toast_msg, toast_dur)
+		elif not (opened_v15_family_card and action_id == "kids_study_desk"):
+			_hud.show_toast(toast_msg, toast_dur, "", "player")
+
+	if action_id == "inspect_sandtable":
+		var po_st := get_node_or_null("/root/PhysicalOperationsDirector")
+		var approved_stage1 := false
+		if po_st != null and is_instance_valid(po_st) and po_st.has_method("get_active_operation"):
+			var aop_v: Variant = po_st.call("get_active_operation")
+			if aop_v is Dictionary and bool((aop_v as Dictionary).get("active", false)) and int((aop_v as Dictionary).get("stage", 0)) == 1:
+				if po_st.has_method("approve_active_operation"):
+					approved_stage1 = bool(po_st.call("approve_active_operation", "command"))
+		if not approved_stage1:
+			_open_tablet_tab_mode(4, "ops")
+		return
 
 	var portal_target: String = str(res.get("portal_target", ""))
 	if portal_target == "exit_to_island":
@@ -5019,6 +5209,7 @@ func _process_room_interact_result(res: Dictionary, action_id: String = "") -> v
 
 
 func _enter_vehicle(vehicle: Node, board_mode: String = "") -> void:
+	_cancel_family_outing_if_active("vehicle")
 	_close_binoculars_if_open()
 	_on_hud_sprint_toggled(false)
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
@@ -5189,7 +5380,7 @@ func _command_direct_board_ship(ship_id: String) -> void:
 	elif sid == "rhib" or sid == "csb_rhib" or sid == "csb_rhib_cano":
 		if _csb_rhib_cano == null or not is_instance_valid(_csb_rhib_cano) or not _csb_rhib_cano.is_deployed():
 			if _hud != null:
-				_hud.show_toast("[XUỒNG CSB 8002-01] Xuồng đang thu trên cần cẩu CSB 8002 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+				_hud.show_toast("[XUỒNG CSB 8002-01] Xuồng đang thu trên cần cẩu CSB 8002 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor", "player")
 			return
 		target_ship = _csb_rhib_cano
 		ship_title = "Xuồng CSB 8002-01"
@@ -5197,7 +5388,7 @@ func _command_direct_board_ship(ship_id: String) -> void:
 	elif sid == "rhib8005" or sid == "csb8005_rhib":
 		if _csb8005_rhib == null or not is_instance_valid(_csb8005_rhib) or not _csb8005_rhib.is_deployed():
 			if _hud != null:
-				_hud.show_toast("[XUỒNG CSB 8005-01] Xuồng đang thu trên cần cẩu CSB 8005 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+				_hud.show_toast("[XUỒNG CSB 8005-01] Xuồng đang thu trên cần cẩu CSB 8005 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor", "player")
 			return
 		target_ship = _csb8005_rhib
 		ship_title = "Xuồng CSB 8005-01"
@@ -5205,7 +5396,7 @@ func _command_direct_board_ship(ship_id: String) -> void:
 	elif sid == "hq179_boat":
 		if _hq179_boat == null or not is_instance_valid(_hq179_boat) or not _hq179_boat.is_deployed():
 			if _hud != null:
-				_hud.show_toast("[XUỒNG HQ-179-01] Xuồng đang ở trong khoang HQ-179 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor")
+				_hud.show_toast("[XUỒNG HQ-179-01] Xuồng đang ở trong khoang HQ-179 - Hãy hạ xuồng trước khi lên lái!", 4.2, "anchor", "player")
 			return
 		target_ship = _hq179_boat
 		ship_title = "Xuồng HQ-179-01"
@@ -5237,12 +5428,12 @@ func _command_direct_board_ship(ship_id: String) -> void:
 		if prev_bid == "submarine_interior" and target_ship == _ssn189:
 			await _return_to_kilo636_exterior(true)
 			if _hud != null:
-				_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái %s!" % ship_title, 4.5, toast_icon)
+				_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp cầm lái %s!" % ship_title, 4.5, toast_icon, "player")
 			return
 		if prev_bid == "hq179_interior" and target_ship == _hq179:
 			await _exit_hq179_interior("bridge", true)
 			if _hud != null:
-				_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng đã lên cầu lái %s!" % ship_title, 4.5, toast_icon)
+				_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng đã lên cầu lái %s!" % ship_title, 4.5, toast_icon, "player")
 			return
 		_hq179_interior_return_to_vehicle = false
 		InteriorManager.suppress_next_exit_autosave = true
@@ -5266,7 +5457,7 @@ func _command_direct_board_ship(ship_id: String) -> void:
 		_open_ocean._update_distance_streaming((target_ship as Node3D).global_position, true)
 	_sync_far_island_detail_culling()
 	if _hud != null:
-		_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp lên cầu lái %s!" % ship_title, 4.5, toast_icon)
+		_hud.show_toast("[HẠM ĐỘI] Thủ Trưởng nhận lệnh trực tiếp lên cầu lái %s!" % ship_title, 4.5, toast_icon, "player")
 
 
 func _enter_kilo636_interior_walk(immediate: bool = false) -> void:
@@ -5296,7 +5487,7 @@ func _enter_kilo636_interior_walk(immediate: bool = false) -> void:
 		immediate
 	)
 	if ok and _hud != null:
-		_hud.show_toast("[HẠM ĐỘI] Đã vào 5 khoang nội thất Kilo 636 HQ-182! Nhấn [C] hoặc 'Lái Ngoài Tàu' bất cứ lúc nào để quay lại lái góc ngoài.", 4.8)
+		_hud.show_toast("[HẠM ĐỘI] Đã vào 5 khoang nội thất Kilo 636 HQ-182! Nhấn [C] hoặc 'Lái Ngoài Tàu' bất cứ lúc nào để quay lại lái góc ngoài.", 4.8, "", "player")
 
 
 func _return_to_kilo636_exterior(immediate: bool = false) -> void:
@@ -5364,6 +5555,7 @@ func _enter_vehicle_as_chauffeur(vehicle: Node) -> void:
 		return
 	if _sit_chill != null and _sit_chill.is_sitting():
 		_sit_chill.stand_up(true)
+	_cancel_family_outing_if_active("vehicle")
 	_close_binoculars_if_open()
 	_on_hud_sprint_toggled(false)
 	_touch_move_cache = Vector2.ZERO
@@ -5437,9 +5629,9 @@ func _on_commander_jeep_recovered(reason: String) -> void:
 	if _hud != null and is_instance_valid(_hud):
 		var reason_txt := reason.strip_edges()
 		if reason_txt.is_empty():
-			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469 đã tự động khôi phục về trục đường an toàn gần nhất!", 5.2)
+			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469 đã tự động khôi phục về trục đường an toàn gần nhất!", 5.2, "", "player")
 		else:
-			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469 đã tự động khôi phục về đường an toàn (%s)!" % reason_txt, 5.2)
+			_hud.show_toast("[CÔNG VỤ] Xe Chỉ Huy UAZ-469 đã tự động khôi phục về đường an toàn (%s)!" % reason_txt, 5.2, "", "player")
 
 
 func _on_call_jeep_pressed() -> void:
@@ -5731,9 +5923,9 @@ func _on_tablet_sail_to_gps_requested(world_xz: Vector2, label: String) -> void:
 
 	if _hud != null and is_instance_valid(_hud):
 		if dispatched:
-			_hud.show_toast("[GPS · TỰ HÀNH] %s đang cơ động tới %s (%.0f, %.0f)!" % [veh_name, pin_label, world_xz.x, world_xz.y], 4.8, "gps")
+			_hud.show_toast("[GPS · TỰ HÀNH] %s đang cơ động tới %s (%.0f, %.0f)!" % [veh_name, pin_label, world_xz.x, world_xz.y], 4.8, "gps", "player")
 		else:
-			_hud.show_toast("[GPS] Đã ghim tọa độ %s (%.0f, %.0f)!" % [pin_label, world_xz.x, world_xz.y], 4.2, "gps")
+			_hud.show_toast("[GPS] Đã ghim tọa độ %s (%.0f, %.0f)!" % [pin_label, world_xz.x, world_xz.y], 4.2, "gps", "player")
 
 
 func _get_fleet_cmd_mgr_node() -> Node:
@@ -5763,7 +5955,7 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.invalidate_fleet_snapshot()
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
-						_hud.show_toast("[KỲ HẠM HQ-179] Lệnh quay về neo Cầu Cảng Kỳ Hạm (433, 65)!", 4.5, "anchor")
+						_hud.show_toast("[KỲ HẠM HQ-179] Lệnh quay về neo Cầu Cảng Kỳ Hạm (433, 65)!", 4.5, "anchor", "player")
 				"csb8002", "csb-8002", "csb_8002", "hq015", "csb":
 					if fcm != null and fcm.has_method("clear_ship_orders"):
 						fcm.call("clear_ship_orders", "csb8002")
@@ -5772,7 +5964,7 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.invalidate_fleet_snapshot()
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
-						_hud.show_toast("[CSB 8002] Lệnh quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!", 4.5, "anchor")
+						_hud.show_toast("[CSB 8002] Lệnh quay về cập Cầu Cảng 3 Đông (236.5, 58.0)!", 4.5, "anchor", "player")
 				"csb8005", "csb-8005", "csb_8005", "opv1800":
 					if fcm != null and fcm.has_method("clear_ship_orders"):
 						fcm.call("clear_ship_orders", "csb8005")
@@ -5781,7 +5973,7 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.invalidate_fleet_snapshot()
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
-						_hud.show_toast("[CSB 8005] Lệnh quay về cập Cầu Cảng 3 Tây (199.5, 58.0)!", 4.5, "anchor")
+						_hud.show_toast("[CSB 8005] Lệnh quay về cập Cầu Cảng 3 Tây (199.5, 58.0)!", 4.5, "anchor", "player")
 				"kilo636", "kilo-636", "kilo_636", "ssn189", "hq182", "hq-182", "sub":
 					if fcm != null and fcm.has_method("clear_ship_orders"):
 						fcm.call("clear_ship_orders", "kilo636")
@@ -5790,12 +5982,12 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.invalidate_fleet_snapshot()
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
-						_hud.show_toast("[KILO 636] Lệnh thu hồi về neo Cầu Nhánh 2 Tây (133.5, 58.0)!", 4.5, "anchor")
+						_hud.show_toast("[KILO 636] Lệnh thu hồi về neo Cầu Nhánh 2 Tây (133.5, 58.0)!", 4.5, "anchor", "player")
 				"cq01", "cq-01", "cq_boat":
 					if _cq_boat != null and is_instance_valid(_cq_boat) and _cq_boat.has_method("start_auto_dock"):
 						_cq_boat.call("start_auto_dock")
 					if _hud != null:
-						_hud.show_toast("[XUỒNG CQ-01] Lệnh tự động quay về neo Bến Xuồng Bắc!", 4.2, "anchor")
+						_hud.show_toast("[XUỒNG CQ-01] Lệnh tự động quay về neo Bến Xuồng Bắc!", 4.2, "anchor", "player")
 				"rhib", "csb_rhib", "csb_rhib_cano":
 					if _csb_rhib_cano != null and is_instance_valid(_csb_rhib_cano):
 						if _csb_rhib_cano.has_method("command_return_to_mothership"):
@@ -5805,7 +5997,7 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.invalidate_fleet_snapshot()
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
-						_hud.show_toast("[XUỒNG CSB 8002-01] Lệnh tự động quay về mạn trái tàu CSB 8002!", 4.2, "anchor")
+						_hud.show_toast("[XUỒNG CSB 8002-01] Lệnh tự động quay về mạn trái tàu CSB 8002!", 4.2, "anchor", "player")
 				"rhib8005", "csb8005_rhib":
 					if _csb8005_rhib != null and is_instance_valid(_csb8005_rhib):
 						if _csb8005_rhib.has_method("command_return_to_mothership"):
@@ -5815,7 +6007,7 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.invalidate_fleet_snapshot()
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
-						_hud.show_toast("[XUỒNG CSB 8005-01] Lệnh tự động quay về mạn tàu CSB 8005!", 4.2, "anchor")
+						_hud.show_toast("[XUỒNG CSB 8005-01] Lệnh tự động quay về mạn tàu CSB 8005!", 4.2, "anchor", "player")
 				"hq179_boat":
 					if _hq179_boat != null and is_instance_valid(_hq179_boat):
 						if _hq179_boat.has_method("command_return_to_mothership"):
@@ -5825,7 +6017,7 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 					IslandCommandManager.invalidate_fleet_snapshot()
 					IslandCommandManager.fleet_status_changed.emit()
 					if _hud != null:
-						_hud.show_toast("[XUỒNG HQ-179-01] Lệnh tự động quay về khoang mạn trái HQ-179!", 4.2, "anchor")
+						_hud.show_toast("[XUỒNG HQ-179-01] Lệnh tự động quay về khoang mạn trái HQ-179!", 4.2, "anchor", "player")
 		"patrol":
 			match sid:
 				"hq179", "hq-179", "hq_179", "flagship":
@@ -5956,7 +6148,7 @@ func _on_tablet_ship_action_requested(ship_id: String, action_id: String) -> voi
 				if _tablet.has_method("show_map_hint"):
 					_tablet.call("show_map_hint", fmsg)
 			if _hud != null:
-				_hud.show_toast(fmsg, 3.8, "gps")
+				_hud.show_toast(fmsg, 3.8, "gps", "player")
 
 
 func _on_marine_gps_pin_needed() -> void:
@@ -5974,7 +6166,7 @@ func _on_marine_gps_pin_needed() -> void:
 	if _tablet != null and _tablet.has_method("show_map_hint"):
 		_tablet.call("show_map_hint", msg)
 	if _hud != null:
-		_hud.show_toast(msg, 4.5, "gps")
+		_hud.show_toast(msg, 4.5, "gps", "player")
 
 
 func _on_gps_changed(active: bool, label: String, world_pos: Vector3) -> void:
@@ -5989,7 +6181,7 @@ func _on_gps_changed(active: bool, label: String, world_pos: Vector3) -> void:
 		if _tablet != null and _tablet.has_method("show_map_hint"):
 			_tablet.call("show_map_hint", hint)
 		if _hud != null:
-			_hud.show_toast(hint, 5.0, "gps")
+			_hud.show_toast(hint, 5.0, "gps", "player")
 
 
 func _on_sit_chill_started(seat_info: Dictionary) -> void:
@@ -6166,6 +6358,7 @@ func _on_sit_chill_photo_requested() -> void:
 		or _is_hq_cctv_open()
 		or _aircraft_observer_active
 		or _exercise_cam_active
+		or _field_op_cam_active
 		or not _active_aerial_mode.is_empty()
 		or _is_hq179_cic_live_cam_active()
 	)
@@ -6189,11 +6382,11 @@ func _on_sit_chill_photo_requested() -> void:
 			var title := str(wonder.get("title", "Thư giãn Trường Sa (%s)" % GameState.get_time_string()))
 			var wid := str(wonder.get("id", ""))
 			GameState.register_photo(user_path, title, wid)
-			_hud.show_toast("[MÁY ẢNH] Đã chụp ảnh khoảnh khắc Trường Sa vào Album Thủ Trưởng Quốc Thông (%s)!" % fname, 4.0)
+			_hud.show_toast("[MÁY ẢNH] Đã chụp ảnh khoảnh khắc Trường Sa vào Album Thủ Trưởng Quốc Thông (%s)!" % fname, 4.0, "", "player")
 		else:
-			_hud.show_toast("[MÁY ẢNH] Đã ghi nhận khung hình Trường Sa!", 3.2)
+			_hud.show_toast("[MÁY ẢNH] Đã ghi nhận khung hình Trường Sa!", 3.2, "", "player")
 	else:
-		_hud.show_toast("[MÁY ẢNH] Đã ghi nhận khung hình thư giãn Trường Sa!", 3.2)
+		_hud.show_toast("[MÁY ẢNH] Đã ghi nhận khung hình thư giãn Trường Sa!", 3.2, "", "player")
 	_capturing_photo = false
 
 
@@ -6320,7 +6513,7 @@ func _on_sub_handover_to_xo() -> void:
 		_scan_nearby_interactables()
 		_ssn189.start_autopilot_patrol()
 		if _hud != null:
-			_hud.show_toast("Đã bàn giao Kilo 636 cho Thuyền Phó tiếp tục tuần tra · Thủ Trưởng trở về Cầu Cảng!", 5.0)
+			_hud.show_toast("Đã bàn giao Kilo 636 cho Thuyền Phó tiếp tục tuần tra · Thủ Trưởng trở về Cầu Cảng!", 5.0, "", "player")
 
 
 func _sanitize_disembark_pos(pos: Vector3) -> Vector3:
@@ -6409,7 +6602,7 @@ func _enter_uav01_pilot_mode(ctx: Dictionary) -> bool:
 
 	var toast_msg := str(ctx.get("toast", "[UAV] Thủ Trưởng ngồi vào đài GCS-02 — Tiếp quản điều khiển trực tiếp UAV-01!"))
 	if _hud != null and not toast_msg.is_empty():
-		_hud.show_toast(toast_msg, 4.8)
+		_hud.show_toast(toast_msg, 4.8, "", "player")
 	return true
 
 
@@ -6458,7 +6651,7 @@ func _exit_uav01_pilot_mode(silent: bool = false) -> void:
 	_scan_nearby_interactables()
 
 	if not silent and _hud != null:
-		_hud.show_toast("[UAV] Đã rời ghế điều khiển — UAV-01 tự động bay về quỹ đạo tuần tra Trường Sa!", 4.8)
+		_hud.show_toast("[UAV] Đã rời ghế điều khiển — UAV-01 tự động bay về quỹ đạo tuần tra Trường Sa!", 4.8, "", "player")
 
 
 func _deploy_commander_drone() -> bool:
@@ -6489,19 +6682,19 @@ func _deploy_commander_drone() -> bool:
 	var from_carrier := from_csb or from_csb8005 or from_hq179
 	if (not from_carrier and _active_vehicle != null) or not _active_aerial_mode.is_empty() or is_any_minigame_active():
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời hoặc ở trên Tàu CSB 8002 / CSB 8005 / Kỳ Hạm HQ-179!", 3.6)
+			_hud.show_toast("[FLYCAM] Chỉ có thể tung Flycam cá nhân khi đang đi bộ ngoài trời hoặc ở trên Tàu CSB 8002 / CSB 8005 / Kỳ Hạm HQ-179!", 3.6, "", "player")
 		return false
 	if InteriorManager.is_inside_interior or _is_camera_inside_ship_interior():
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Hãy bước ra ngoài trời hoặc lên boong tàu trước khi phóng Flycam cá nhân!", 3.6)
+			_hud.show_toast("[FLYCAM] Hãy bước ra ngoài trời hoặc lên boong tàu trước khi phóng Flycam cá nhân!", 3.6, "", "player")
 		return false
 	if not from_carrier and _sit_chill != null and _sit_chill.is_sitting():
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Hãy đứng dậy trước khi phóng Flycam cá nhân!", 3.4)
+			_hud.show_toast("[FLYCAM] Hãy đứng dậy trước khi phóng Flycam cá nhân!", 3.4, "", "player")
 		return false
 	if not from_carrier and _player != null and _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Không thể phóng Flycam khi đang bơi dưới nước!", 3.6)
+			_hud.show_toast("[FLYCAM] Không thể phóng Flycam khi đang bơi dưới nước!", 3.6, "", "player")
 		return false
 
 	if _commander_jeep != null and is_instance_valid(_commander_jeep):
@@ -6548,7 +6741,7 @@ func _deploy_commander_drone() -> bool:
 		if _uav_hud != null:
 			_uav_hud.show_for_uav(_commander_drone, "FLYCAM · CSB 8002", "drone")
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ tàu CSB 8002 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0)
+			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ tàu CSB 8002 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0, "", "player")
 		return true
 
 	if from_csb8005:
@@ -6575,7 +6768,7 @@ func _deploy_commander_drone() -> bool:
 		if _uav_hud != null:
 			_uav_hud.show_for_uav(_commander_drone, "FLYCAM · CSB 8005", "drone")
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ tàu CSB 8005 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0)
+			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ tàu CSB 8005 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0, "", "player")
 		return true
 
 	if from_hq179:
@@ -6603,7 +6796,7 @@ func _deploy_commander_drone() -> bool:
 		if _uav_hud != null:
 			_uav_hud.show_for_uav(_commander_drone, "FLYCAM · HQ-179", "drone")
 		if _hud != null:
-			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ Kỳ Hạm HQ-179 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0)
+			_hud.show_toast("[FLYCAM] Đã phóng Flycam từ Kỳ Hạm HQ-179 — Thuyền Phó AI tiếp quản giữ hải trình an toàn!", 5.0, "", "player")
 		return true
 
 	_drone_carrier_vehicle = null
@@ -6637,7 +6830,7 @@ func _deploy_commander_drone() -> bool:
 	if _uav_hud != null:
 		_uav_hud.show_for_uav(_commander_drone, "FLYCAM · TRƯỜNG SA", "drone")
 	if _hud != null:
-		_hud.show_toast("[FLYCAM] Đã phóng Flycam cá nhân! Chọn Tự Lái, Orbit Thủ Trưởng, Toàn Cảnh Đảo hoặc RTH Thu Hồi.", 5.0)
+		_hud.show_toast("[FLYCAM] Đã phóng Flycam cá nhân! Chọn Tự Lái, Orbit Thủ Trưởng, Toàn Cảnh Đảo hoặc RTH Thu Hồi.", 5.0, "", "player")
 	return true
 
 
@@ -6651,13 +6844,13 @@ func _request_exit_commander_drone() -> void:
 		_commander_drone.recall_rth()
 		if _hud != null:
 			if _drone_carrier_vehicle == _csb8002:
-				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.5)
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.5, "", "player")
 			elif _drone_carrier_vehicle == _csb8005:
-				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8005...", 4.5)
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8005...", 4.5, "", "player")
 			elif _drone_carrier_vehicle == _hq179:
-				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp Kỳ Hạm HQ-179...", 4.5)
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp Kỳ Hạm HQ-179...", 4.5, "", "player")
 			else:
-				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.5)
+				_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.5, "", "player")
 
 
 func _on_commander_drone_recalled() -> void:
@@ -6692,7 +6885,7 @@ func _on_commander_drone_recalled() -> void:
 		_last_chauffeur_prompt_visible = false
 		GameState.has_interact_prompt = false
 		if not _silent_drone_recall and _hud != null:
-			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp tàu CSB 8002!", 4.4)
+			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp tàu CSB 8002!", 4.4, "", "player")
 		_silent_drone_recall = false
 		return
 
@@ -6712,7 +6905,7 @@ func _on_commander_drone_recalled() -> void:
 		_last_chauffeur_prompt_visible = false
 		GameState.has_interact_prompt = false
 		if not _silent_drone_recall and _hud != null:
-			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp tàu CSB 8005!", 4.4)
+			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp tàu CSB 8005!", 4.4, "", "player")
 		_silent_drone_recall = false
 		return
 
@@ -6731,7 +6924,7 @@ func _on_commander_drone_recalled() -> void:
 		_last_chauffeur_prompt_visible = false
 		GameState.has_interact_prompt = false
 		if not _silent_drone_recall and _hud != null:
-			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp Kỳ Hạm HQ-179!", 4.4)
+			_hud.show_toast("[FLYCAM] Đã thu hồi Flycam hạ cánh an toàn về sân đáp Kỳ Hạm HQ-179!", 4.4, "", "player")
 		_silent_drone_recall = false
 		return
 
@@ -6753,7 +6946,7 @@ func _on_commander_drone_recalled() -> void:
 	_scan_timer = PROXIMITY_SCAN_INTERVAL
 	_scan_nearby_interactables()
 	if not _silent_drone_recall and _hud != null:
-		_hud.show_toast("[FLYCAM] Đã thu hồi Flycam về tay Thủ Trưởng an toàn!", 4.2)
+		_hud.show_toast("[FLYCAM] Đã thu hồi Flycam về tay Thủ Trưởng an toàn!", 4.2, "", "player")
 	_silent_drone_recall = false
 
 
@@ -6792,42 +6985,42 @@ func _on_uav_flight_mode_selected(mode_id: String) -> void:
 	if _active_aerial_mode == "uav":
 		match mode_id:
 			"manual":
-				_hud.show_toast("[UAV] Chế độ Tự Lái trực tiếp UAV-01 (WASD/Joystick · Space/E lên · Shift/Q xuống).", 3.8)
+				_hud.show_toast("[UAV] Chế độ Tự Lái trực tiếp UAV-01 (WASD/Joystick · Space/E lên · Shift/Q xuống).", 3.8, "", "player")
 			"orbit":
-				_hud.show_toast("[UAV] Chế độ Tuần Tra quỹ đạo quanh Đảo Trường Sa Lớn.", 3.8)
+				_hud.show_toast("[UAV] Chế độ Tuần Tra quỹ đạo quanh Đảo Trường Sa Lớn.", 3.8, "", "player")
 			"rth":
-				_hud.show_toast("[UAV] UAV-01 đang bay trở về quỹ đạo bảo vệ đảo Trường Sa.", 3.8)
+				_hud.show_toast("[UAV] UAV-01 đang bay trở về quỹ đạo bảo vệ đảo Trường Sa.", 3.8, "", "player")
 	elif _active_aerial_mode == "drone":
 		match mode_id:
 			"manual":
-				_hud.show_toast("[FLYCAM] Chế độ Tự Lái tự do (WASD/Joystick · Space/E lên · Shift/Q xuống).", 3.8)
+				_hud.show_toast("[FLYCAM] Chế độ Tự Lái tự do (WASD/Joystick · Space/E lên · Shift/Q xuống).", 3.8, "", "player")
 			"orbit_player":
 				if _drone_carrier_vehicle == _hq179:
-					_hud.show_toast("[FLYCAM] Chế độ Orbit Kỳ Hạm HQ-179 — Flycam bay vòng tròn quanh Kỳ Hạm!", 4.0)
+					_hud.show_toast("[FLYCAM] Chế độ Orbit Kỳ Hạm HQ-179 — Flycam bay vòng tròn quanh Kỳ Hạm!", 4.0, "", "player")
 				elif _drone_carrier_vehicle == _csb8002:
-					_hud.show_toast("[FLYCAM] Chế độ Orbit Tàu CSB 8002 — Flycam bay vòng tròn quanh tàu!", 4.0)
+					_hud.show_toast("[FLYCAM] Chế độ Orbit Tàu CSB 8002 — Flycam bay vòng tròn quanh tàu!", 4.0, "", "player")
 				elif _drone_carrier_vehicle == _csb8005:
-					_hud.show_toast("[FLYCAM] Chế độ Orbit Tàu CSB 8005 — Flycam bay vòng tròn quanh tàu!", 4.0)
+					_hud.show_toast("[FLYCAM] Chế độ Orbit Tàu CSB 8005 — Flycam bay vòng tròn quanh tàu!", 4.0, "", "player")
 				else:
-					_hud.show_toast("[FLYCAM] Chế độ Orbit Thủ Trưởng — Flycam bay vòng tròn quanh vị trí Thủ Trưởng!", 4.0)
+					_hud.show_toast("[FLYCAM] Chế độ Orbit Thủ Trưởng — Flycam bay vòng tròn quanh vị trí Thủ Trưởng!", 4.0, "", "player")
 			"scenic_island":
 				if _drone_carrier_vehicle == _hq179:
-					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Kỳ Hạm HQ-179 & Biển Đông!", 4.2)
+					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Kỳ Hạm HQ-179 & Biển Đông!", 4.2, "", "player")
 				elif _drone_carrier_vehicle == _csb8002:
-					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Tàu CSB 8002 & Biển Đông!", 4.2)
+					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Tàu CSB 8002 & Biển Đông!", 4.2, "", "player")
 				elif _drone_carrier_vehicle == _csb8005:
-					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Tàu CSB 8005 & Biển Đông!", 4.2)
+					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Tàu CSB 8005 & Biển Đông!", 4.2, "", "player")
 				else:
-					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Đảo — Tự động quay 6 địa danh đẹp nhất Trường Sa Lớn!", 4.2)
+					_hud.show_toast("[FLYCAM] Chế độ Toàn Cảnh Đảo — Tự động quay 6 địa danh đẹp nhất Trường Sa Lớn!", 4.2, "", "player")
 			"rth":
 				if _drone_carrier_vehicle == _hq179:
-					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp Kỳ Hạm HQ-179...", 4.2)
+					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp Kỳ Hạm HQ-179...", 4.2, "", "player")
 				elif _drone_carrier_vehicle == _csb8002:
-					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.2)
+					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8002...", 4.2, "", "player")
 				elif _drone_carrier_vehicle == _csb8005:
-					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8005...", 4.2)
+					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tăng tốc bám đuổi về sân đáp tàu CSB 8005...", 4.2, "", "player")
 				else:
-					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.2)
+					_hud.show_toast("[FLYCAM] Đang kích hoạt RTH — Flycam tự bay về vị trí Thủ Trưởng...", 4.2, "", "player")
 
 
 func _on_uav_exit_pressed() -> void:
@@ -6848,7 +7041,7 @@ func _on_uav_tag_target_requested() -> void:
 		var ok := bool(res.get("ok", false))
 		var toast := str(res.get("toast", ""))
 		if _hud != null and not toast.is_empty():
-			_hud.show_toast(toast, 5.8, "radar" if ok else "warning")
+			_hud.show_toast(toast, 5.8, "radar" if ok else "warning", "player")
 		if _uav_hud != null and _airfield_uav.has_method("get_uav_telemetry_dict"):
 			_uav_hud.update_telemetry(_airfield_uav.call("get_uav_telemetry_dict") as Dictionary)
 
@@ -6937,13 +7130,13 @@ func _capture_aerial_photo() -> void:
 				IslandCommandManager.complete_civic_task("photo_coral_whale")
 			if _hud != null:
 				if not wid.is_empty():
-					_hud.show_toast("[KỲ QUAN] ĐÃ CHỤP KỲ QUAN TỪ TRÊN KHÔNG: %s! (+5 Uy tín · +4 Quân Dân)" % title, 5.2)
+					_hud.show_toast("[KỲ QUAN] ĐÃ CHỤP KỲ QUAN TỪ TRÊN KHÔNG: %s! (+5 Uy tín · +4 Quân Dân)" % title, 5.2, "", "player")
 				else:
 					var tag := "[UAV]" if mode_snap == "uav" else "[FLYCAM]"
-					_hud.show_toast("%s Đã chụp không ảnh lưu vào Album Thủ Trưởng Quốc Thông (%s)!" % [tag, fname], 4.2)
+					_hud.show_toast("%s Đã chụp không ảnh lưu vào Album Thủ Trưởng Quốc Thông (%s)!" % [tag, fname], 4.2, "", "player")
 	elif _hud != null:
 		var tag := "[UAV]" if mode_snap == "uav" else "[FLYCAM]"
-		_hud.show_toast("%s Đã ghi nhận khung hình không ảnh Trường Sa!" % tag, 3.4)
+		_hud.show_toast("%s Đã ghi nhận khung hình không ảnh Trường Sa!" % tag, 3.4, "", "player")
 	_capturing_photo = false
 
 
@@ -7421,7 +7614,7 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 
 	if target == null or not is_instance_valid(target) or not target.has_method("get_observer_camera_transform"):
 		if _hud != null:
-			_hud.show_toast("[KHÔNG QUÂN] Không tìm thấy %s để mở Camera quan sát." % _get_observer_callsign(aid), 3.8, "warning")
+			_hud.show_toast("[KHÔNG QUÂN] Không tìm thấy %s để mở Camera quan sát." % _get_observer_callsign(aid), 3.8, "warning", "player")
 		return false
 	if (
 		GameState.title_screen_open
@@ -7453,7 +7646,7 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 		_apply_observer_hud_safe_area()
 		_refresh_aircraft_observer_hud()
 		if _hud != null:
-			_hud.show_toast("[CAMERA KHÔNG QUÂN] Chuyển sang theo dõi %s." % _get_observer_callsign(aid), 2.8, _get_observer_icon_id(aid))
+			_hud.show_toast("[CAMERA KHÔNG QUÂN] Chuyển sang theo dõi %s." % _get_observer_callsign(aid), 2.8, _get_observer_icon_id(aid), "player")
 		return true
 
 	if _aircraft_obs_cam == null or _observer_hud_layer == null:
@@ -7462,6 +7655,8 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 		_exercise_director.set_exercise_camera_active(false)
 	if _sar_cam_active:
 		_exit_sar_observer_mode(true)
+	if _field_op_cam_active:
+		exit_field_op_camera(true)
 	if not _active_aerial_mode.is_empty():
 		exit_active_aerial_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
@@ -7569,7 +7764,7 @@ func _enter_aircraft_observer_mode(aircraft_id: String) -> bool:
 	_update_storm_spindrift(0.0)
 
 	if _hud != null:
-		_hud.show_toast("[CAMERA KHÔNG QUÂN] Đang theo dõi %s · Kéo xoay 360°, thu phóng 2 ngón/cuộn · [V] đổi góc · [ESC] thoát." % _get_observer_callsign(aid), 4.6, _get_observer_icon_id(aid))
+		_hud.show_toast("[CAMERA KHÔNG QUÂN] Đang theo dõi %s · Kéo xoay 360°, thu phóng 2 ngón/cuộn · [V] đổi góc · [ESC] thoát." % _get_observer_callsign(aid), 4.6, _get_observer_icon_id(aid), "player")
 	return true
 
 
@@ -7701,7 +7896,7 @@ func _exit_aircraft_observer_mode(silent: bool = false) -> void:
 			_scan_timer = PROXIMITY_SCAN_INTERVAL
 			_scan_nearby_interactables()
 	if not silent and _hud != null and is_instance_valid(_hud) and _hud.is_inside_tree():
-		_hud.show_toast("[CAMERA KHÔNG QUÂN] Đã trở về góc nhìn Thủ Trưởng.", 3.2, "eye")
+		_hud.show_toast("[CAMERA KHÔNG QUÂN] Đã trở về góc nhìn Thủ Trưởng.", 3.2, "eye", "player")
 
 
 func _tick_aircraft_observer(delta: float) -> void:
@@ -7837,7 +8032,7 @@ func _refresh_aircraft_observer_hud() -> void:
 # ==============================================================================
 func _sync_observer_input_block_flag() -> void:
 	if GameState != null:
-		GameState.aircraft_observer_open = _aircraft_observer_active or _exercise_cam_active or _sar_cam_active
+		GameState.aircraft_observer_open = _aircraft_observer_active or _exercise_cam_active or _sar_cam_active or _field_op_cam_active
 
 
 func _setup_exercise_cam_hud() -> void:
@@ -8028,7 +8223,7 @@ func _on_tablet_exercise_camera_toggle_requested() -> void:
 		return
 	if not _exercise_director.is_exercise_active():
 		if _hud != null:
-			_hud.show_toast("[DIỄN TẬP] Chưa có cuộc diễn tập bắn đạn thật nào đang chạy! Hãy mở Tablet -> Tập Trận và bấm Bắt Đầu Tập Trận trước.", 4.8, "missile")
+			_hud.show_toast("[DIỄN TẬP] Chưa có cuộc diễn tập bắn đạn thật nào đang chạy! Hãy mở Tablet -> Tập Trận và bấm Bắt Đầu Tập Trận trước.", 4.8, "missile", "player")
 		return
 	if GameState.title_screen_open or GameState.cinematic_playing or InteriorManager.is_transitioning or is_any_minigame_active():
 		return
@@ -8038,6 +8233,8 @@ func _on_tablet_exercise_camera_toggle_requested() -> void:
 		_exit_aircraft_observer_mode(true)
 	if _sar_cam_active:
 		_exit_sar_observer_mode(true)
+	if _field_op_cam_active:
+		exit_field_op_camera(true)
 	if not _active_aerial_mode.is_empty():
 		exit_active_aerial_mode(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
@@ -8162,6 +8359,8 @@ func _on_exercise_camera_changed(active: bool) -> void:
 	_sync_observer_input_block_flag()
 	if _exercise_cam_hud_layer != null and is_instance_valid(_exercise_cam_hud_layer):
 		_exercise_cam_hud_layer.visible = false
+	if _field_op_hud_layer != null and is_instance_valid(_field_op_hud_layer):
+		_field_op_hud_layer.visible = false
 
 	var from_interior := _exercise_cam_entered_from_interior
 	var saved_veh := _exercise_cam_saved_vehicle
@@ -8513,9 +8712,9 @@ func _on_csb_davit_toggle_requested() -> void:
 		if rhib.can_hoist_now():
 			_handle_rhib_hoist_to_csb(false, rhib)
 		elif _hud != null:
-			_hud.show_toast("[XUỒNG %s] Canô RHIB đang ở xa mạn tàu (> 16m) hoặc tốc độ chênh lệch lớn (> 16 km/h). Hãy đưa Canô áp sát %s trước khi cẩu!" % [rhib_name, ship_name], 4.8)
+			_hud.show_toast("[XUỒNG %s] Canô RHIB đang ở xa mạn tàu (> 16m) hoặc tốc độ chênh lệch lớn (> 16 km/h). Hãy đưa Canô áp sát %s trước khi cẩu!" % [rhib_name, ship_name], 4.8, "", "player")
 	elif _hud != null:
-		_hud.show_toast("[XUỒNG %s] Cần cẩu xuồng đang vận hành cáp, vui lòng chờ giây lát..." % rhib_name, 3.0)
+		_hud.show_toast("[XUỒNG %s] Cần cẩu xuồng đang vận hành cáp, vui lòng chờ giây lát..." % rhib_name, 3.0, "", "player")
 
 
 func _on_rhib_hoist_requested() -> void:
@@ -8608,6 +8807,7 @@ func _on_outfit_modal_requested() -> void:
 		or _aircraft_observer_active
 		or _exercise_cam_active
 		or _sar_cam_active
+		or _field_op_cam_active
 		or _defense_live_cam_active
 		or _is_hq179_cic_live_cam_active()
 		or _is_oil_scada_open()
@@ -8715,6 +8915,8 @@ func _on_hud_modal_closed(modal_id: String) -> void:
 			_hq179_hud.visible = true
 		if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("_update_deck_walk_prompt_ui"):
 			_hq179.call("_update_deck_walk_prompt_ui")
+	if not _pending_morning_bulletin.is_empty():
+		call_deferred("_try_flush_pending_morning_bulletin")
 
 
 func _on_hq179_enter_interior_requested() -> void:
@@ -8803,7 +9005,7 @@ func _enter_hq179_interior(immediate: bool = false) -> void:
 		_hq179_interior_return_to_vehicle = false
 		return
 	if _hud != null:
-		_hud.show_toast("[HQ-179] Đã xuống 4 khoang nội thất Kỳ Hạm HQ-179 (CIC · Hầm VLS · Phòng Máy · Phòng Nghỉ)!", 4.6)
+		_hud.show_toast("[HQ-179] Đã xuống 4 khoang nội thất Kỳ Hạm HQ-179 (CIC · Hầm VLS · Phòng Máy · Phòng Nghỉ)!", 4.6, "", "player")
 
 
 func _exit_hq179_interior(return_spot: String = "bridge", immediate: bool = false) -> void:
@@ -8860,11 +9062,11 @@ func _exit_hq179_interior(return_spot: String = "bridge", immediate: bool = fals
 	await InteriorManager.exit_to_vehicle_with_swap(on_black, immediate)
 	if _hud != null and not immediate:
 		if spot_clean == "deck":
-			_hud.show_toast("[HQ-179] Đã lên hành lang boong thượng tầng Kỳ Hạm HQ-179.", 3.6)
+			_hud.show_toast("[HQ-179] Đã lên hành lang boong thượng tầng Kỳ Hạm HQ-179.", 3.6, "", "player")
 		elif spot_clean == "hangar":
-			_hud.show_toast("[HQ-179] Đã ra khoang nhà chứa trực thăng Ka-27PL Kỳ Hạm HQ-179.", 3.6)
+			_hud.show_toast("[HQ-179] Đã ra khoang nhà chứa trực thăng Ka-27PL Kỳ Hạm HQ-179.", 3.6, "", "player")
 		else:
-			_hud.show_toast("[HQ-179] Đã lên Đài Chỉ Huy Kính 360° Kỳ Hạm HQ-179.", 3.6)
+			_hud.show_toast("[HQ-179] Đã lên Đài Chỉ Huy Kính 360° Kỳ Hạm HQ-179.", 3.6, "", "player")
 
 
 func _on_hq179_boat_chauffeur_arrived(_dest_name: String) -> void:
@@ -8881,7 +9083,7 @@ func _handle_hq179_boat_hoist(from_inside_boat: bool) -> void:
 		return
 	if not _hq179_boat.can_hoist_now():
 		if _hud != null:
-			_hud.show_toast("[XUỒNG HQ-179-01] Cần áp sát khoang mạn trái HQ-179 (< 20m) và giảm tốc (< 18 km/h) trước khi thu xuồng!", 4.5)
+			_hud.show_toast("[XUỒNG HQ-179-01] Cần áp sát khoang mạn trái HQ-179 (< 20m) và giảm tốc (< 18 km/h) trước khi thu xuồng!", 4.5, "", "player")
 		return
 	if from_inside_boat and _active_vehicle == _hq179_boat:
 		_touch_move_cache = Vector2.ZERO
@@ -8936,7 +9138,7 @@ func _handle_rhib_hoist_to_csb(from_inside_rhib: bool, rhib_target: CSBRhibCano 
 	var ship_name := "CSB 8005" if is_8005 else "CSB 8002"
 	if not rhib.can_hoist_now():
 		if _hud != null:
-			_hud.show_toast("[XUỒNG %s] Cần áp sát mạn %s (< 16m) và giảm tốc (< 16 km/h) trước khi cẩu lên tàu!" % [rhib_name, ship_name], 4.5)
+			_hud.show_toast("[XUỒNG %s] Cần áp sát mạn %s (< 16m) và giảm tốc (< 16 km/h) trước khi cẩu lên tàu!" % [rhib_name, ship_name], 4.5, "", "player")
 		return
 	if from_inside_rhib and _active_vehicle == rhib:
 		_touch_move_cache = Vector2.ZERO
@@ -9039,6 +9241,7 @@ func _on_defense_live_cam_exited() -> void:
 		or _is_hq_cctv_open()
 		or _aircraft_observer_active
 		or _exercise_cam_active
+		or _field_op_cam_active
 		or not _active_aerial_mode.is_empty()
 		or _is_hq179_cic_live_cam_active()
 		or _active_vehicle != null
@@ -9099,7 +9302,7 @@ func _on_defense_console_closed() -> void:
 
 func _on_defense_toast_requested(msg: String) -> void:
 	if _hud != null and not msg.is_empty():
-		_hud.show_toast(msg, 4.8)
+		_hud.show_toast(msg, 4.8, "", "player")
 
 
 func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
@@ -9122,6 +9325,7 @@ func _cleanup_v604_active_systems(reset_world_objects: bool = false) -> void:
 		_stop_exercise_silently(true)
 	_exit_aircraft_observer_mode(true)
 	_exit_sar_observer_mode(true)
+	exit_field_op_camera(true)
 	if _defense_hud != null and is_instance_valid(_defense_hud):
 		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
 			_defense_hud.close_hud()
@@ -9928,16 +10132,16 @@ func _on_logistics_mission_changed(state_dict: Dictionary) -> void:
 func _on_kamaz_horn_honked(_world_pos: Vector3, _radius: float) -> void:
 	# KamAZ65224 already plays AudioManager.play_truck_horn() internally -> logistics horn toast only!
 	if _hud != null and is_instance_valid(_hud):
-		_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224: Còi hơi kép báo hiệu đường thông thoáng!", 3.6)
+		_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224: Còi hơi kép báo hiệu đường thông thoáng!", 3.6, "", "player")
 
 
 func _on_kamaz_truck_recovered(reason: String) -> void:
 	if _hud != null and is_instance_valid(_hud):
 		var reason_txt: String = reason.strip_edges()
 		if reason_txt.is_empty():
-			_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224 đã tự động khôi phục về trục đường an toàn gần nhất!", 5.0)
+			_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224 đã tự động khôi phục về trục đường an toàn gần nhất!", 5.0, "", "player")
 		else:
-			_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224 đã tự động khôi phục về đường an toàn (%s)!" % reason_txt, 5.0)
+			_hud.show_toast("[HẬU CẦN] Xe Vận Tải KamAZ-65224 đã tự động khôi phục về đường an toàn (%s)!" % reason_txt, 5.0, "", "player")
 
 
 func _on_kamaz_cargo_op_requested(truck: Node) -> void:
@@ -10003,7 +10207,7 @@ func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -
 		return false
 	if (InteriorManager != null and (InteriorManager.is_inside_interior or InteriorManager.is_transitioning)) or _is_camera_inside_ship_interior():
 		if _hud != null:
-			_hud.show_toast("[ỐNG NHÒM] Hãy bước ra ngoài trời hoặc boong tàu trước khi sử dụng Ống Nhòm!", 3.4)
+			_hud.show_toast("[ỐNG NHÒM] Hãy bước ra ngoài trời hoặc boong tàu trước khi sử dụng Ống Nhòm!", 3.4, "", "player")
 		return false
 	if not _active_aerial_mode.is_empty() or _defense_live_cam_active or _aircraft_observer_active or _exercise_cam_active or _is_hq179_cic_live_cam_active():
 		return false
@@ -10019,7 +10223,7 @@ func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -
 			return false
 		if _player.has_method("is_swimming") and bool(_player.call("is_swimming")):
 			if _hud != null:
-				_hud.show_toast("[ỐNG NHÒM] Không thể dùng ống nhòm khi đang bơi dưới biển!", 3.2)
+				_hud.show_toast("[ỐNG NHÒM] Không thể dùng ống nhòm khi đang bơi dưới biển!", 3.2, "", "player")
 			return false
 		cam = _player.get_binoculars_camera() if _player.has_method("get_binoculars_camera") else get_viewport().get_camera_3d()
 		owner = _player
@@ -10051,7 +10255,7 @@ func _toggle_binoculars(start_4x: bool = false, context_override: String = "") -
 			ctx_label = "TÀU CSB 8005 · BOONG TÀU" if _csb8005.is_walking_onboard() else "TÀU CSB 8005 · BUỒNG LÁI"
 	else:
 		if _hud != null:
-			_hud.show_toast("[ỐNG NHÒM] Dùng ống nhòm trên đảo, Ban Công Hải Đăng 30m, hoặc boong/buồng lái HQ-179, CSB 8002 & CSB 8005!", 3.6)
+			_hud.show_toast("[ỐNG NHÒM] Dùng ống nhòm trên đảo, Ban Công Hải Đăng 30m, hoặc boong/buồng lái HQ-179, CSB 8002 & CSB 8005!", 3.6, "", "player")
 		return false
 
 	if cam == null or not is_instance_valid(cam):
@@ -10096,6 +10300,7 @@ func _on_binoculars_closed() -> void:
 		or _is_hq_cctv_open()
 		or _aircraft_observer_active
 		or _exercise_cam_active
+		or _field_op_cam_active
 		or not _active_aerial_mode.is_empty()
 		or _is_hq179_cic_live_cam_active()
 		or _defense_live_cam_active
@@ -10215,7 +10420,7 @@ func _on_sar_announced(msg: String) -> void:
 	if GameState.cinematic_playing or msg.is_empty():
 		return
 	if _hud != null and is_instance_valid(_hud):
-		_hud.show_toast(msg, 5.4, "sos")
+		_hud.show_toast(msg, 5.4, "sos", "urgent_alert")
 
 
 func _on_sar_mission_completed(_result: Dictionary) -> void:
@@ -10235,7 +10440,7 @@ func _on_tablet_sar_self_pilot_requested(target_pos: Vector3, label: String) -> 
 		GameState.set_gps_pin(label, target_pos, "sos")
 	if _active_vehicle == _helicopter or _active_vehicle == _csb8002 or _active_vehicle == _csb8005 or _active_vehicle == _csb_rhib_cano or _active_vehicle == _csb8005_rhib:
 		if _hud != null:
-			_hud.show_toast("[CỨU HỘ SAR] Đã ghim tọa độ SOS! Thủ trưởng lái thẳng ra hiện trường pháo khói cam để cứu ngư dân.", 5.0, "sos")
+			_hud.show_toast("[CỨU HỘ SAR] Đã ghim tọa độ SOS! Thủ trưởng lái thẳng ra hiện trường pháo khói cam để cứu ngư dân.", 5.0, "sos", "player")
 		return
 
 	# Prefer boarding parked EC-225 for immediate manual SAR hoist; fallback to CSB 8002 / CSB 8005
@@ -10270,7 +10475,7 @@ func _on_tablet_sar_self_pilot_requested(target_pos: Vector3, label: String) -> 
 			_exit_active_vehicle(true)
 		_enter_vehicle(_helicopter)
 		if _hud != null:
-			_hud.show_toast("[CỨU HỘ SAR] Thủ trưởng đã lên buồng lái EC-225! Bay tới cột khói cam, treo 10-28m (< 25 km/h) rồi bấm [H] thả cáp cứu hộ.", 5.8, "helicopter")
+			_hud.show_toast("[CỨU HỘ SAR] Thủ trưởng đã lên buồng lái EC-225! Bay tới cột khói cam, treo 10-28m (< 25 km/h) rồi bấm [H] thả cáp cứu hộ.", 5.8, "helicopter", "player")
 		return
 
 	if _csb8002 != null and is_instance_valid(_csb8002) and not (_csb8002.has_method("is_busy_with_sar") and bool(_csb8002.call("is_busy_with_sar"))):
@@ -10280,7 +10485,7 @@ func _on_tablet_sar_self_pilot_requested(target_pos: Vector3, label: String) -> 
 		_command_direct_board_ship("csb8005")
 		return
 	if _hud != null:
-		_hud.show_toast("[CỨU HỘ SAR] Đã ghim tọa độ SOS trên GPS! Thủ trưởng có thể ra Sân bay hoặc Cầu cảng 3 để trực tiếp lái đi cứu.", 5.0, "gps")
+		_hud.show_toast("[CỨU HỘ SAR] Đã ghim tọa độ SOS trên GPS! Thủ trưởng có thể ra Sân bay hoặc Cầu cảng 3 để trực tiếp lái đi cứu.", 5.0, "gps", "player")
 
 
 func _setup_sar_observer_mode() -> void:
@@ -10437,12 +10642,12 @@ func _apply_sar_hud_safe_area() -> void:
 func _enter_sar_observer_mode() -> bool:
 	if _maritime_sar_mgr == null or not is_instance_valid(_maritime_sar_mgr) or not _maritime_sar_mgr.has_method("get_active_sar_camera_pose"):
 		if _hud != null:
-			_hud.show_toast("[CỨU HỘ SAR] Hệ thống cứu hộ biển chưa sẵn sàng.", 3.5, "warning")
+			_hud.show_toast("[CỨU HỘ SAR] Hệ thống cứu hộ biển chưa sẵn sàng.", 3.5, "warning", "player")
 		return false
 	var pose_v: Variant = _maritime_sar_mgr.call("get_active_sar_camera_pose")
 	if not (pose_v is Dictionary) or not bool((pose_v as Dictionary).get("active", false)):
 		if _hud != null:
-			_hud.show_toast("[CỨU HỘ SAR] Hiện chưa có ca cứu hộ biển đang mở để theo dõi.", 3.6, "sos")
+			_hud.show_toast("[CỨU HỘ SAR] Hiện chưa có ca cứu hộ biển đang mở để theo dõi.", 3.6, "sos", "player")
 		return false
 	if (
 		GameState.title_screen_open
@@ -10463,6 +10668,8 @@ func _enter_sar_observer_mode() -> bool:
 
 	if _aircraft_observer_active:
 		_exit_aircraft_observer_mode(true)
+	if _field_op_cam_active:
+		exit_field_op_camera(true)
 	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
 		_exercise_director.set_exercise_camera_active(false)
 	if not _active_aerial_mode.is_empty():
@@ -10569,7 +10776,7 @@ func _enter_sar_observer_mode() -> bool:
 	_update_storm_spindrift(0.0)
 
 	if _hud != null:
-		_hud.show_toast("[CAMERA 360° SAR] Kéo xoay 360°, cuộn/2 ngón thu phóng · Tự động bám Xe Cấp Cứu 115 khi về đảo · [ESC] thoát.", 4.6, "eye")
+		_hud.show_toast("[CAMERA 360° SAR] Kéo xoay 360°, cuộn/2 ngón thu phóng · Tự động bám Xe Cấp Cứu 115 khi về đảo · [ESC] thoát.", 4.6, "eye", "player")
 	return true
 
 
@@ -10674,7 +10881,7 @@ func _exit_sar_observer_mode(silent: bool = false) -> void:
 			_scan_timer = PROXIMITY_SCAN_INTERVAL
 			_scan_nearby_interactables()
 	if not silent and _hud != null and is_instance_valid(_hud) and _hud.is_inside_tree():
-		_hud.show_toast("[CAMERA 360° SAR] Đã trở về góc nhìn Thủ Trưởng.", 3.0, "eye")
+		_hud.show_toast("[CAMERA 360° SAR] Đã trở về góc nhìn Thủ Trưởng.", 3.0, "eye", "player")
 
 
 func _tick_sar_observer(delta: float) -> void:
@@ -10713,7 +10920,7 @@ func _tick_sar_observer(delta: float) -> void:
 		var target_def_d := clampf(float(pose.get("default_dist", 18.0)), 10.0, 65.0)
 		_sar_orbit_dist = target_def_d
 		if t_kind == "ambulance" and not prev_kind.is_empty() and _hud != null:
-			_hud.show_toast("[CAMERA 360° SAR] Đã tự động chuyển sang bám theo Xe Cấp Cứu 115 đưa ngư dân về Bệnh Viện!", 4.2, "clinic")
+			_hud.show_toast("[CAMERA 360° SAR] Đã tự động chuyển sang bám theo Xe Cấp Cứu 115 đưa ngư dân về Bệnh Viện!", 4.2, "clinic", "operation")
 
 	var goal_pivot: Vector3 = pose.get("look_at", _sar_pivot_smooth) as Vector3
 	if not _sar_cam_initialized:
@@ -10874,6 +11081,1024 @@ func _handle_sar_observer_unhandled_input(event: InputEvent) -> void:
 		var m_sens := 0.0052 * (GameState.touch_sensitivity if GameState != null else 1.0)
 		_sar_orbit_yaw = wrapf(_sar_orbit_yaw - mm.relative.x * m_sens, -PI, PI)
 		_sar_orbit_pitch = clampf(_sar_orbit_pitch - mm.relative.y * m_sens, -1.05, 0.25)
+		get_viewport().set_input_as_handled()
+
+
+# ==============================================================================
+# V15.0.0 LIVING ISLAND DAILY LIFE, 12 PHYSICAL 3D OPS & FIELD OBSERVER CAMERA
+# ==============================================================================
+func _setup_v15_living_world_entities() -> void:
+	if _island_festival_decor == null:
+		var decor_inst := ISLAND_FESTIVAL_DECOR_SCRIPT.new() as Node3D
+		if decor_inst != null:
+			decor_inst.name = "IslandFestivalDecor"
+			add_child(decor_inst)
+			_island_festival_decor = decor_inst
+
+	if _intruder_vessel == null:
+		var vessel_inst := INTRUDER_VESSEL_SCRIPT.new() as Node3D
+		if vessel_inst != null:
+			vessel_inst.name = "IntruderVessel4601"
+			add_child(vessel_inst)
+			_intruder_vessel = vessel_inst
+
+	if _intruder_aircraft == null:
+		var ac_inst := INTRUDER_AIRCRAFT_SCRIPT.new() as Node3D
+		if ac_inst != null:
+			ac_inst.name = "IntruderAircraftADIZ"
+			add_child(ac_inst)
+			_intruder_aircraft = ac_inst
+
+
+func _bind_v15_directors() -> void:
+	var po := get_node_or_null("/root/PhysicalOperationsDirector")
+	if po != null and is_instance_valid(po) and po.has_method("bind_world_nodes"):
+		po.call("bind_world_nodes", {
+			"main_world": self,
+			"csb8002": _csb8002,
+			"csb8005": _csb8005,
+			"hq179": _hq179,
+			"kilo636": _ssn189,
+			"cq_boat": _cq_boat,
+			"commander_jeep": _commander_jeep,
+			"su30_squadron": _su30_squadron,
+			"c295_transport": _c295_transport,
+			"vn8618": _dk1_resupply_heli,
+			"ec225": _helicopter,
+			"ambulance": _hospital_ambulance,
+			"ahts": _oil_ahts_vessel,
+			"oil_ahts": _oil_ahts_vessel,
+			"psv": _psv_vessel,
+			"psv_vessel": _psv_vessel,
+			"oil_rig": _offshore_oil_rig,
+			"dk1_platform": _dk1_platform,
+			"living_ai": _living_ai,
+			"social_memory": _social_memory,
+			"patrol_mgr": _patrol_mgr,
+			"live_fire": _exercise_director,
+			"exercise_director": _exercise_director,
+			"sar_mgr": _maritime_sar_mgr,
+			"sar_manager": _maritime_sar_mgr,
+			"meeting_manager": _meeting_mgr,
+			"surface_fleet": _surface_fleet,
+			"fishing_town": _fishing_town,
+			"c4isr_network": _c4isr_network,
+			"intruder_vessel": _intruder_vessel,
+			"intruder_aircraft": _intruder_aircraft,
+			"player": _player,
+		})
+	_sync_pet_dog_story_state()
+
+
+func _connect_v15_director_signals() -> void:
+	var dl := get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and is_instance_valid(dl):
+		if dl.has_signal("morning_bulletin_ready") and not dl.is_connected("morning_bulletin_ready", _on_daily_morning_bulletin_ready):
+			dl.connect("morning_bulletin_ready", _on_daily_morning_bulletin_ready)
+		if dl.has_signal("life_toast_requested") and not dl.is_connected("life_toast_requested", _on_v15_director_toast_requested):
+			dl.connect("life_toast_requested", _on_v15_director_toast_requested)
+		if dl.has_signal("family_outing_changed") and not dl.is_connected("family_outing_changed", _on_family_outing_changed):
+			dl.connect("family_outing_changed", _on_family_outing_changed)
+		if dl.has_signal("story_arc_updated") and not dl.is_connected("story_arc_updated", _on_story_arc_updated):
+			dl.connect("story_arc_updated", _on_story_arc_updated)
+
+	var po := get_node_or_null("/root/PhysicalOperationsDirector")
+	if po != null and is_instance_valid(po):
+		if po.has_signal("operation_toast_requested") and not po.is_connected("operation_toast_requested", _on_v15_director_toast_requested):
+			po.connect("operation_toast_requested", _on_v15_director_toast_requested)
+		if po.has_signal("operation_state_changed") and not po.is_connected("operation_state_changed", _on_physical_operation_state_changed):
+			po.connect("operation_state_changed", _on_physical_operation_state_changed)
+		if po.has_signal("operation_stage_changed") and not po.is_connected("operation_stage_changed", _on_physical_operation_stage_changed):
+			po.connect("operation_stage_changed", _on_physical_operation_stage_changed)
+		if po.has_signal("operation_completed") and not po.is_connected("operation_completed", _on_physical_operation_completed):
+			po.connect("operation_completed", _on_physical_operation_completed)
+
+	if _family_director != null and is_instance_valid(_family_director):
+		if _family_director.has_signal("scene_finished") and not _family_director.is_connected("scene_finished", _on_family_director_scene_finished):
+			_family_director.connect("scene_finished", _on_family_director_scene_finished)
+		if _family_director.has_signal("sleep_journal_ready") and not _family_director.is_connected("sleep_journal_ready", _on_family_sleep_journal_ready):
+			_family_director.connect("sleep_journal_ready", _on_family_sleep_journal_ready)
+		if _family_director.has_signal("interactive_dinner_requested") and not _family_director.is_connected("interactive_dinner_requested", _on_family_interactive_dinner_requested):
+			_family_director.connect("interactive_dinner_requested", _on_family_interactive_dinner_requested)
+
+
+func _disconnect_v15_director_signals() -> void:
+	var dl := get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and is_instance_valid(dl):
+		if dl.has_signal("morning_bulletin_ready") and dl.is_connected("morning_bulletin_ready", _on_daily_morning_bulletin_ready):
+			dl.disconnect("morning_bulletin_ready", _on_daily_morning_bulletin_ready)
+		if dl.has_signal("life_toast_requested") and dl.is_connected("life_toast_requested", _on_v15_director_toast_requested):
+			dl.disconnect("life_toast_requested", _on_v15_director_toast_requested)
+		if dl.has_signal("family_outing_changed") and dl.is_connected("family_outing_changed", _on_family_outing_changed):
+			dl.disconnect("family_outing_changed", _on_family_outing_changed)
+		if dl.has_signal("story_arc_updated") and dl.is_connected("story_arc_updated", _on_story_arc_updated):
+			dl.disconnect("story_arc_updated", _on_story_arc_updated)
+
+	var po := get_node_or_null("/root/PhysicalOperationsDirector")
+	if po != null and is_instance_valid(po):
+		if po.has_signal("operation_toast_requested") and po.is_connected("operation_toast_requested", _on_v15_director_toast_requested):
+			po.disconnect("operation_toast_requested", _on_v15_director_toast_requested)
+		if po.has_signal("operation_state_changed") and po.is_connected("operation_state_changed", _on_physical_operation_state_changed):
+			po.disconnect("operation_state_changed", _on_physical_operation_state_changed)
+		if po.has_signal("operation_stage_changed") and po.is_connected("operation_stage_changed", _on_physical_operation_stage_changed):
+			po.disconnect("operation_stage_changed", _on_physical_operation_stage_changed)
+		if po.has_signal("operation_completed") and po.is_connected("operation_completed", _on_physical_operation_completed):
+			po.disconnect("operation_completed", _on_physical_operation_completed)
+
+	if _family_director != null and is_instance_valid(_family_director):
+		if _family_director.has_signal("scene_finished") and _family_director.is_connected("scene_finished", _on_family_director_scene_finished):
+			_family_director.disconnect("scene_finished", _on_family_director_scene_finished)
+		if _family_director.has_signal("sleep_journal_ready") and _family_director.is_connected("sleep_journal_ready", _on_family_sleep_journal_ready):
+			_family_director.disconnect("sleep_journal_ready", _on_family_sleep_journal_ready)
+		if _family_director.has_signal("interactive_dinner_requested") and _family_director.is_connected("interactive_dinner_requested", _on_family_interactive_dinner_requested):
+			_family_director.disconnect("interactive_dinner_requested", _on_family_interactive_dinner_requested)
+
+	if _hud != null and is_instance_valid(_hud):
+		if _hud.has_signal("field_camera_requested") and _hud.is_connected("field_camera_requested", enter_field_op_camera):
+			_hud.disconnect("field_camera_requested", enter_field_op_camera)
+		if _hud.has_signal("week_skip_requested") and _hud.is_connected("week_skip_requested", _on_week_skip_requested):
+			_hud.disconnect("week_skip_requested", _on_week_skip_requested)
+		if _hud.has_signal("family_outing_toggled") and _hud.is_connected("family_outing_toggled", _on_family_outing_toggled):
+			_hud.disconnect("family_outing_toggled", _on_family_outing_toggled)
+		if _hud.has_signal("open_tablet_tab_requested") and _hud.is_connected("open_tablet_tab_requested", _open_tablet_tab_mode):
+			_hud.disconnect("open_tablet_tab_requested", _open_tablet_tab_mode)
+
+	if _tablet != null and is_instance_valid(_tablet):
+		if _tablet.has_signal("field_camera_requested") and _tablet.is_connected("field_camera_requested", enter_field_op_camera):
+			_tablet.disconnect("field_camera_requested", enter_field_op_camera)
+		if _tablet.has_signal("week_skip_requested") and _tablet.is_connected("week_skip_requested", _on_week_skip_requested):
+			_tablet.disconnect("week_skip_requested", _on_week_skip_requested)
+		if _tablet.has_signal("family_outing_toggled") and _tablet.is_connected("family_outing_toggled", _on_family_outing_toggled):
+			_tablet.disconnect("family_outing_toggled", _on_family_outing_toggled)
+		if _tablet.has_signal("open_journal_requested") and _tablet.is_connected("open_journal_requested", _on_tablet_open_journal_requested):
+			_tablet.disconnect("open_journal_requested", _on_tablet_open_journal_requested)
+
+
+func _reset_v15_systems_for_new_game() -> void:
+	_pending_morning_bulletin.clear()
+	exit_field_op_camera(true)
+	_cancel_family_outing_if_active("reset_new_game")
+	if _living_ai != null and is_instance_valid(_living_ai):
+		if _living_ai.has_method("set_family_outing_mode"):
+			_living_ai.call("set_family_outing_mode", false, null)
+		if _living_ai.has_method("apply_physical_op_order"):
+			_living_ai.call("apply_physical_op_order", "", false)
+	if is_inside_tree():
+		for dog_n: Node in get_tree().get_nodes_in_group("island_pet_dogs"):
+			if dog_n != null and is_instance_valid(dog_n):
+				if dog_n.has_method("set_family_outing_follow"):
+					dog_n.call("set_family_outing_follow", false, null)
+				if dog_n.has_method("set_story_lost_at_pier"):
+					dog_n.call("set_story_lost_at_pier", false)
+				if dog_n.has_method("reset_for_new_game"):
+					dog_n.call("reset_for_new_game")
+	var dl := get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and is_instance_valid(dl) and dl.has_method("reset_for_new_game"):
+		dl.call("reset_for_new_game")
+	var po := get_node_or_null("/root/PhysicalOperationsDirector")
+	if po != null and is_instance_valid(po) and po.has_method("reset_for_new_game"):
+		po.call("reset_for_new_game")
+	if _intruder_vessel != null and is_instance_valid(_intruder_vessel) and _intruder_vessel.has_method("hide_and_reset"):
+		_intruder_vessel.call("hide_and_reset")
+	if _intruder_aircraft != null and is_instance_valid(_intruder_aircraft) and _intruder_aircraft.has_method("hide_and_reset"):
+		_intruder_aircraft.call("hide_and_reset")
+	if _island_festival_decor != null and is_instance_valid(_island_festival_decor) and _island_festival_decor.has_method("refresh_for_current_date"):
+		_island_festival_decor.call("refresh_for_current_date")
+
+
+func _sync_v15_exterior_visibility() -> void:
+	if _island_festival_decor != null and is_instance_valid(_island_festival_decor):
+		_island_festival_decor.visible = true
+		if _island_festival_decor.has_method("refresh_for_current_date"):
+			_island_festival_decor.call("refresh_for_current_date")
+	if _intruder_vessel != null and is_instance_valid(_intruder_vessel):
+		var v_act := _intruder_vessel.has_method("get_state") and int(_intruder_vessel.call("get_state")) != 0
+		_intruder_vessel.visible = v_act
+		_intruder_vessel.set_process(v_act)
+	if _intruder_aircraft != null and is_instance_valid(_intruder_aircraft):
+		var a_act := _intruder_aircraft.has_method("get_state") and int(_intruder_aircraft.call("get_state")) != 0
+		_intruder_aircraft.visible = a_act
+		_intruder_aircraft.set_process(a_act)
+
+
+func _sync_pet_dog_story_state() -> void:
+	var dl := get_node_or_null("/root/DailyLifeDirector")
+	if dl == null or not is_instance_valid(dl) or not dl.has_method("get_story_arc_state"):
+		return
+	var st_v: Variant = dl.call("get_story_arc_state", "arc_anniv_vang")
+	if st_v is Dictionary:
+		_on_story_arc_updated("arc_anniv_vang", st_v as Dictionary)
+
+
+func _is_phuong_anh_home_now() -> bool:
+	if _living_ai == null or not is_instance_valid(_living_ai):
+		return false
+	if _living_ai.has_method("get_npc_by_id"):
+		var wife: Variant = _living_ai.call("get_npc_by_id", "fam_wife")
+		if wife is Node and is_instance_valid(wife):
+			var staged: bool = bool(wife.get("_staged_indoors"))
+			var g_bldg: String = str(wife.get("goal_building_id"))
+			if staged and g_bldg == "commander_home":
+				return true
+			if wife.has_method("is_physically_outdoors") and not bool(wife.call("is_physically_outdoors")) and g_bldg == "commander_home":
+				return true
+	return false
+
+
+func _cancel_family_outing_if_active(reason: String = "player") -> void:
+	var dl := get_node_or_null("/root/DailyLifeDirector")
+	if dl != null and is_instance_valid(dl) and dl.has_method("is_family_outing_active") and bool(dl.call("is_family_outing_active")):
+		if dl.has_method("set_family_outing_active"):
+			dl.call("set_family_outing_active", false, reason)
+
+
+func _on_daily_morning_bulletin_ready(bulletin: Dictionary) -> void:
+	if _exiting_tree or bulletin.is_empty() or GameState == null or GameState.title_screen_open:
+		return
+	var modal_busy: bool = (
+		_hud != null
+		and is_instance_valid(_hud)
+		and _hud.has_method("is_modal_open")
+		and bool(_hud.call("is_modal_open"))
+	)
+	if GameState.cinematic_playing or modal_busy:
+		_pending_morning_bulletin = bulletin.duplicate(true)
+		return
+	_pending_morning_bulletin.clear()
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("show_morning_bulletin"):
+		_hud.call("show_morning_bulletin", bulletin)
+
+
+func _on_family_director_scene_finished(_scene_kind: String) -> void:
+	if _exiting_tree or _pending_morning_bulletin.is_empty():
+		return
+	call_deferred("_try_flush_pending_morning_bulletin")
+
+
+func _try_flush_pending_morning_bulletin() -> void:
+	if _exiting_tree or _pending_morning_bulletin.is_empty():
+		return
+	if GameState == null or GameState.title_screen_open or GameState.cinematic_playing:
+		return
+	if _hud == null or not is_instance_valid(_hud):
+		return
+	if _hud.has_method("is_modal_open") and bool(_hud.call("is_modal_open")):
+		return
+	if _hud.has_method("show_morning_bulletin"):
+		var b: Dictionary = _pending_morning_bulletin.duplicate(true)
+		_pending_morning_bulletin.clear()
+		_hud.call("show_morning_bulletin", b)
+
+
+func _on_v15_director_toast_requested(msg: String, dur: float, ico: String, src: String) -> void:
+	if _exiting_tree or msg.is_empty() or (GameState != null and GameState.cinematic_playing):
+		return
+	if _hud != null and is_instance_valid(_hud):
+		_hud.show_toast(msg, dur, ico, src)
+
+
+func _on_family_outing_changed(active: bool) -> void:
+	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("set_family_outing_mode"):
+		_living_ai.call("set_family_outing_mode", active, _player if active else null)
+	var outdoor_dog := _resolve_outdoor_pet_dog_ref()
+	if outdoor_dog != null and is_instance_valid(outdoor_dog) and outdoor_dog.has_method("set_family_outing_follow"):
+		outdoor_dog.call("set_family_outing_follow", active, _player if active else null)
+	elif is_inside_tree():
+		for dog_n: Node in get_tree().get_nodes_in_group("island_pet_dogs"):
+			if dog_n != null and is_instance_valid(dog_n) and str(dog_n.get("_mode")) == "outdoor" and dog_n.has_method("set_family_outing_follow"):
+				dog_n.call("set_family_outing_follow", active, _player if active else null)
+				break
+
+
+func _on_story_arc_updated(arc_id: String, state: Dictionary) -> void:
+	if arc_id != "arc_anniv_vang":
+		return
+	var status_s: String = str(state.get("status", ""))
+	var ch_idx: int = int(state.get("chapter_idx", state.get("chapter", -1)))
+	var completed: bool = bool(state.get("completed", false)) or status_s == "completed"
+	var lost_at_pier: bool = (ch_idx == 1 or ch_idx == 2) and not completed and status_s != "locked"
+	var outdoor_dog := _resolve_outdoor_pet_dog_ref()
+	if outdoor_dog != null and is_instance_valid(outdoor_dog) and outdoor_dog.has_method("set_story_lost_at_pier"):
+		outdoor_dog.call("set_story_lost_at_pier", lost_at_pier)
+	elif is_inside_tree():
+		for dog_n: Node in get_tree().get_nodes_in_group("island_pet_dogs"):
+			if dog_n != null and is_instance_valid(dog_n) and str(dog_n.get("_mode")) == "outdoor" and dog_n.has_method("set_story_lost_at_pier"):
+				dog_n.call("set_story_lost_at_pier", lost_at_pier)
+				break
+
+
+func _on_family_sleep_journal_ready(entry: Dictionary) -> void:
+	if _exiting_tree or entry.is_empty():
+		return
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("show_end_of_day_journal"):
+		_hud.call("show_end_of_day_journal", entry)
+
+
+func _on_family_interactive_dinner_requested(script: Dictionary) -> void:
+	if _exiting_tree or script.is_empty():
+		return
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("open_family_interactive_card"):
+		_hud.call("open_family_interactive_card", "dinner", script)
+
+
+func _on_physical_operation_state_changed(op_id: String, active: bool, stage: int) -> void:
+	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("apply_physical_op_order"):
+		_living_ai.call("apply_physical_op_order", op_id, active and stage >= 2)
+	if _field_op_cam_active:
+		if not active:
+			_field_op_idle_close_t = 2.6
+		else:
+			_refresh_field_op_observer_hud()
+
+
+func _on_physical_operation_stage_changed(_op_id: String, _stage: int, _info: Dictionary) -> void:
+	if _field_op_cam_active:
+		_refresh_field_op_observer_hud()
+
+
+func _on_physical_operation_completed(_op_id: String, _result: Dictionary) -> void:
+	if _field_op_cam_active:
+		_field_op_idle_close_t = 2.6
+
+
+func _on_week_skip_requested() -> void:
+	if GameState == null or not GameState.has_method("advance_week_smart"):
+		return
+	if GameState.title_screen_open or GameState.cinematic_playing or InteriorManager.is_transitioning:
+		return
+	_cancel_family_outing_if_active("reset_new_game")
+	var res_v: Variant = GameState.call("advance_week_smart", 7)
+	var res: Dictionary = res_v as Dictionary if res_v is Dictionary else {}
+	var days_adv: int = int(res.get("days_advanced", 0))
+	var cal_s: String = GameState.get_full_calendar_string() if GameState.has_method("get_full_calendar_string") else ("Ngày %d" % GameState.day_count)
+	var season_d: Dictionary = res.get("season", {}) as Dictionary if res.get("season", null) is Dictionary else {}
+	var season_lbl: String = str(season_d.get("name", season_d.get("label", "")))
+	var stopped_hol: bool = bool(res.get("stopped_for_holiday", false))
+	var hol_d: Dictionary = res.get("holiday", {}) as Dictionary if res.get("holiday", null) is Dictionary else {}
+	var hol_title: String = str(hol_d.get("title", ""))
+
+	if _island_festival_decor != null and is_instance_valid(_island_festival_decor) and _island_festival_decor.has_method("refresh_for_current_date"):
+		_island_festival_decor.call("refresh_for_current_date")
+	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("apply_schedule_for_hour"):
+		_living_ai.call("apply_schedule_for_hour", GameState.time_of_day, true)
+	_sync_pet_dog_story_state()
+	_sync_atmosphere(true)
+
+	if _hud != null and is_instance_valid(_hud):
+		var msg := "[TỔNG KẾT TUẦN] Đã bước sang %s (+%d ngày)" % [cal_s, days_adv]
+		if not season_lbl.is_empty():
+			msg += " | %s" % season_lbl
+		if stopped_hol and not hol_title.is_empty():
+			msg += " - Tự động dừng đúng dịp: %s!" % hol_title
+		elif not hol_title.is_empty():
+			msg += " - Hôm nay có dịp: %s!" % hol_title
+		_hud.show_toast(msg, 5.5, "calendar", "daily_life")
+
+
+func _on_family_outing_toggled(active: bool) -> void:
+	var dl := get_node_or_null("/root/DailyLifeDirector")
+	if dl == null or not is_instance_valid(dl) or not dl.has_method("set_family_outing_active"):
+		return
+	if active and (InteriorManager.is_inside_interior or _active_vehicle != null):
+		if _hud != null and is_instance_valid(_hud):
+			_hud.show_toast("[GIA ĐÌNH] Hãy ra ngoài sân đảo đi bộ trước khi mời cả nhà cùng đi dạo đảo!", 4.2, "heart", "family")
+		return
+	var ok: bool = bool(dl.call("set_family_outing_active", active, "player"))
+	if active and not ok:
+		if not dl.has_signal("life_toast_requested") and _hud != null and is_instance_valid(_hud):
+			var reason_s := "Chưa đến dịp Cuối Tuần / Kỷ Niệm hoặc thời tiết chưa thuận lợi để cả nhà đi dạo đảo."
+			if dl.has_method("can_start_family_outing"):
+				var chk_v: Variant = dl.call("can_start_family_outing")
+				if chk_v is Dictionary and not str((chk_v as Dictionary).get("reason", "")).is_empty():
+					reason_s = str((chk_v as Dictionary).get("reason", ""))
+			_hud.show_toast("[GIA ĐÌNH] %s" % reason_s, 4.5, "heart", "family")
+	elif ok and active:
+		if _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open():
+			_tablet.close_tablet()
+
+
+func _on_tablet_open_journal_requested(entry: Dictionary) -> void:
+	if entry.is_empty():
+		return
+	if _tablet != null and is_instance_valid(_tablet) and _tablet.is_tablet_open():
+		_tablet.close_tablet()
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("show_end_of_day_journal"):
+		_hud.call("show_end_of_day_journal", entry)
+
+
+# ==============================================================================
+# V15.0.0 360-DEG FIELD OBSERVER CAMERA FOR 12 PHYSICAL 3D OPERATIONS (layer=38)
+# ==============================================================================
+func _setup_field_op_observer_mode() -> void:
+	if _field_op_cam == null:
+		_field_op_cam = Camera3D.new()
+		_field_op_cam.name = "FieldOpObserverCamera"
+		_field_op_cam.fov = 60.0
+		_field_op_cam.near = 0.25
+		_field_op_cam.far = 11000.0
+		_field_op_cam.current = false
+		add_child(_field_op_cam)
+
+	if _field_op_hud_layer != null:
+		return
+
+	_field_op_hud_layer = CanvasLayer.new()
+	_field_op_hud_layer.name = "FieldOpObserverHUD"
+	_field_op_hud_layer.layer = 38
+	_field_op_hud_layer.visible = false
+	add_child(_field_op_hud_layer)
+
+	_field_op_safe_root = Control.new()
+	_field_op_safe_root.name = "FieldOpSafeRoot"
+	_field_op_safe_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_field_op_safe_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_field_op_hud_layer.add_child(_field_op_safe_root)
+
+	_field_op_top_bar = HBoxContainer.new()
+	_field_op_top_bar.name = "FieldOpTopBar"
+	_field_op_top_bar.anchor_left = 0.0
+	_field_op_top_bar.anchor_top = 0.0
+	_field_op_top_bar.anchor_right = 1.0
+	_field_op_top_bar.anchor_bottom = 0.0
+	_field_op_top_bar.offset_left = 0.0
+	_field_op_top_bar.offset_top = 0.0
+	_field_op_top_bar.offset_right = 0.0
+	_field_op_top_bar.offset_bottom = 60.0
+	_field_op_top_bar.add_theme_constant_override("separation", 8)
+	_field_op_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_field_op_safe_root.add_child(_field_op_top_bar)
+
+	var pill_st := StyleBoxFlat.new()
+	pill_st.bg_color = Color(0.05, 0.10, 0.17, 0.88)
+	pill_st.border_color = Color(0.32, 0.86, 1.0, 0.86)
+	pill_st.set_border_width_all(1)
+	pill_st.set_corner_radius_all(10)
+	pill_st.content_margin_left = 12
+	pill_st.content_margin_right = 12
+	pill_st.content_margin_top = 6
+	pill_st.content_margin_bottom = 6
+
+	var info_pill := PanelContainer.new()
+	info_pill.name = "FieldOpInfoPill"
+	info_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_pill.add_theme_stylebox_override("panel", pill_st)
+	info_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_field_op_top_bar.add_child(info_pill)
+
+	var pill_vb := VBoxContainer.new()
+	pill_vb.add_theme_constant_override("separation", 2)
+	pill_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_pill.add_child(pill_vb)
+
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 8)
+	row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(row1)
+
+	_field_op_ico = UIIcons.make_icon_rect("mission", 18, Color(0.36, 0.92, 1.0))
+	_field_op_ico.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row1.add_child(_field_op_ico)
+
+	_field_op_lbl_title = Label.new()
+	_field_op_lbl_title.name = "LblFieldOpCamTitle"
+	_field_op_lbl_title.text = "CAMERA 360 HIỆN TRƯỜNG CHIẾN DỊCH 3D"
+	_field_op_lbl_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_field_op_lbl_title.clip_text = true
+	_field_op_lbl_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_field_op_lbl_title.add_theme_font_size_override("font_size", 13)
+	_field_op_lbl_title.add_theme_color_override("font_color", Color(1.0, 0.92, 0.48))
+	_field_op_lbl_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row1.add_child(_field_op_lbl_title)
+
+	_field_op_lbl_stage = Label.new()
+	_field_op_lbl_stage.name = "LblFieldOpCamStage"
+	_field_op_lbl_stage.text = "Kéo xoay 360 độ | Cuộn/2 ngón thu phóng | [ESC] thoát về Thủ Trưởng"
+	_field_op_lbl_stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_field_op_lbl_stage.clip_text = true
+	_field_op_lbl_stage.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_field_op_lbl_stage.add_theme_font_size_override("font_size", 12)
+	_field_op_lbl_stage.add_theme_color_override("font_color", Color(0.84, 0.96, 1.0))
+	_field_op_lbl_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pill_vb.add_child(_field_op_lbl_stage)
+
+	var exit_st := StyleBoxFlat.new()
+	exit_st.bg_color = Color(0.36, 0.08, 0.09, 0.94)
+	exit_st.border_color = Color(1.0, 0.46, 0.36, 0.92)
+	exit_st.set_border_width_all(1)
+	exit_st.set_corner_radius_all(10)
+	exit_st.content_margin_left = 10
+	exit_st.content_margin_right = 10
+
+	var exit_pressed := StyleBoxFlat.new()
+	exit_pressed.bg_color = Color(0.52, 0.14, 0.14, 0.98)
+	exit_pressed.border_color = Color(1.0, 0.88, 0.40, 0.98)
+	exit_pressed.set_border_width_all(2)
+	exit_pressed.set_corner_radius_all(10)
+	exit_pressed.content_margin_left = 10
+	exit_pressed.content_margin_right = 10
+
+	_field_op_btn_exit = Button.new()
+	_field_op_btn_exit.name = "BtnFieldOpCamExit"
+	_field_op_btn_exit.focus_mode = Control.FOCUS_NONE
+	_field_op_btn_exit.text = "Thoát Camera [ESC]"
+	_field_op_btn_exit.custom_minimum_size = Vector2(174, 48)
+	_field_op_btn_exit.clip_text = true
+	_field_op_btn_exit.add_theme_font_size_override("font_size", 13)
+	_field_op_btn_exit.add_theme_color_override("font_color", Color(1.0, 0.95, 0.92))
+	_field_op_btn_exit.add_theme_stylebox_override("normal", exit_st)
+	_field_op_btn_exit.add_theme_stylebox_override("hover", exit_st)
+	_field_op_btn_exit.add_theme_stylebox_override("pressed", exit_pressed)
+	UIIcons.apply_button_icon(_field_op_btn_exit, "exit", 16, Color(1.0, 0.78, 0.72))
+	_field_op_btn_exit.pressed.connect(exit_field_op_camera)
+	_field_op_top_bar.add_child(_field_op_btn_exit)
+
+	var vp := get_viewport()
+	if vp != null and not vp.size_changed.is_connected(_apply_field_op_hud_safe_area):
+		vp.size_changed.connect(_apply_field_op_hud_safe_area)
+	_apply_field_op_hud_safe_area()
+
+
+func _apply_field_op_hud_safe_area() -> void:
+	var vp := get_viewport()
+	if vp == null or _field_op_safe_root == null:
+		return
+	var vp_size := vp.get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return
+	TacticalHUDWidgets.apply_ios_safe_area(_field_op_safe_root, vp, 12.0)
+	var safe_w := maxf(320.0, vp_size.x - _field_op_safe_root.offset_left + _field_op_safe_root.offset_right)
+	var ultra := safe_w < 680.0
+	var narrow := safe_w < 880.0
+	var fs := 11 if ultra else (12 if narrow else 13)
+	if _field_op_btn_exit != null:
+		_field_op_btn_exit.custom_minimum_size = Vector2(104.0 if ultra else (142.0 if narrow else 174.0), 48.0)
+		_field_op_btn_exit.add_theme_font_size_override("font_size", fs)
+		_field_op_btn_exit.text = "Thoát" if ultra else ("Thoát Camera" if narrow else "Thoát Camera [ESC]")
+	if _field_op_lbl_title != null:
+		_field_op_lbl_title.add_theme_font_size_override("font_size", 12 if ultra else 13)
+	if _field_op_lbl_stage != null:
+		_field_op_lbl_stage.add_theme_font_size_override("font_size", 11 if ultra else 12)
+
+
+func enter_field_op_camera() -> bool:
+	var po := get_node_or_null("/root/PhysicalOperationsDirector")
+	if po == null or not is_instance_valid(po) or not po.has_method("get_field_observer_camera_pose"):
+		if _hud != null:
+			_hud.show_toast("[CAMERA HIỆN TRƯỜNG] Hệ thống chiến dịch thực địa chưa sẵn sàng.", 3.5, "warning", "operation")
+		return false
+	var pose_v: Variant = po.call("get_field_observer_camera_pose")
+	if not (pose_v is Dictionary) or not bool((pose_v as Dictionary).get("active", false)):
+		if _hud != null:
+			_hud.show_toast("[CAMERA HIỆN TRƯỜNG] Hiện chưa có chiến dịch 3D đang triển khai để theo dõi.", 3.6, "mission", "operation")
+		return false
+	if (
+		GameState.title_screen_open
+		or GameState.cinematic_playing
+		or InteriorManager.is_transitioning
+		or is_any_minigame_active()
+		or _is_hq_cctv_open()
+		or _is_family_scene_playing()
+	):
+		return false
+
+	if _field_op_cam == null or _field_op_hud_layer == null:
+		_setup_field_op_observer_mode()
+		if _hud != null and _hud.has_method("register_sibling_hud") and _field_op_hud_layer != null:
+			_hud.register_sibling_hud(_field_op_hud_layer)
+
+	if _field_op_cam_active:
+		_refresh_field_op_observer_hud()
+		return true
+
+	if _aircraft_observer_active:
+		_exit_aircraft_observer_mode(true)
+	if _sar_cam_active:
+		_exit_sar_observer_mode(true)
+	if _exercise_director != null and is_instance_valid(_exercise_director) and _exercise_director.is_exercise_camera_active():
+		_exercise_director.set_exercise_camera_active(false)
+	if not _active_aerial_mode.is_empty():
+		exit_active_aerial_mode(true)
+	if _defense_hud != null and is_instance_valid(_defense_hud):
+		if _defense_hud.is_console_open() or _defense_hud.is_live_cam_open() or _defense_live_cam_active:
+			_defense_hud.close_hud()
+	if _defense_live_cam_active:
+		_on_defense_live_cam_exited()
+	if _tablet != null and _tablet.is_tablet_open():
+		_tablet.close_tablet()
+	_close_hq179_cic_live_cam_if_active()
+	_close_binoculars_if_open()
+	_close_oil_scada_if_open()
+	if _sit_chill != null and _sit_chill.is_sitting():
+		_sit_chill.stand_up(true)
+	if _hud != null:
+		if _hud.is_photo_mode_open():
+			_hud.close_photo_mode()
+		_hud.close_npc_dialogue()
+		_hud.close_modal()
+		_hud.set_interact_prompt("", false)
+		_hud.set_chauffeur_board_prompt("", false)
+		_hud.set_call_jeep_visible(false)
+
+	_touch_move_cache = Vector2.ZERO
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	GameState.release_mouse_capture()
+
+	var pose := pose_v as Dictionary
+	_field_op_pivot_smooth = pose.get("look_at", Vector3.ZERO) as Vector3
+	_field_op_orbit_yaw = 0.55
+	_field_op_orbit_pitch = -0.30
+	_field_op_orbit_dist = clampf(float(pose.get("default_dist", 48.0)), 10.0, 145.0)
+	_field_op_last_target_kind = str(pose.get("target_kind", ""))
+	_field_op_cam_initialized = false
+	_field_op_ui_accum = 0.0
+	_field_op_idle_close_t = 0.0
+	_field_op_touches.clear()
+	_field_op_pinch_prev_dist = 0.0
+	_field_op_mouse_dragging = false
+
+	_field_op_entered_from_interior = InteriorManager.is_inside_interior
+	_field_op_saved_vehicle = _active_vehicle
+	_field_op_saved_prev_cam = get_viewport().get_camera_3d()
+	_field_op_saved_csb_walk = (
+		(_active_vehicle == _csb8002 and _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.is_walking_onboard())
+		or (_active_vehicle == _csb8005 and _csb8005 != null and is_instance_valid(_csb8005) and _csb8005.is_walking_onboard())
+	)
+	_field_op_saved_hq179_walk = (_active_vehicle == _hq179 and _hq179 != null and is_instance_valid(_hq179) and _hq179.is_deck_walking())
+	_field_op_saved_chauffeur = _is_active_vehicle_in_chauffeur_mode()
+
+	if _field_op_entered_from_interior:
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = true
+			_player.set_player_active(false)
+		InteriorManager.set_external_uav_pilot_view(true)
+		_sync_v15_exterior_visibility()
+		var refreshed_pose_v: Variant = po.call("get_field_observer_camera_pose")
+		if refreshed_pose_v is Dictionary and bool((refreshed_pose_v as Dictionary).get("active", false)):
+			pose = refreshed_pose_v as Dictionary
+			_field_op_pivot_smooth = pose.get("look_at", _field_op_pivot_smooth) as Vector3
+			_field_op_orbit_dist = clampf(float(pose.get("default_dist", _field_op_orbit_dist)), 10.0, 145.0)
+			_field_op_last_target_kind = str(pose.get("target_kind", _field_op_last_target_kind))
+	elif _field_op_saved_vehicle != null and is_instance_valid(_field_op_saved_vehicle):
+		if _vehicle_hud != null:
+			_vehicle_hud.visible = false
+		if _sub_hud != null:
+			_sub_hud.visible = false
+		if _csb8002_hud != null:
+			_csb8002_hud.visible = false
+		if _hq179_hud != null:
+			_hq179_hud.visible = false
+		if _hq179 != null and is_instance_valid(_hq179) and _hq179.has_method("get_deck_walk_prompt_layer"):
+			var hq_pl: CanvasLayer = _hq179.call("get_deck_walk_prompt_layer") as CanvasLayer
+			if hq_pl != null and is_instance_valid(hq_pl):
+				hq_pl.visible = false
+	else:
+		if _player != null and is_instance_valid(_player):
+			_player.suppress_weather_hotkey_g = true
+			_player.set_player_active(false)
+			_player.visible = true
+			if _player._avatar_root != null:
+				_player._avatar_root.visible = true
+				_player._avatar_root.rotation = Vector3.ZERO
+
+	_field_op_cam_active = true
+	_sync_observer_input_block_flag()
+	var was_far_culled := _far_island_culled
+	_far_island_culled = false
+	_tablet_3d_culled = false
+	if was_far_culled:
+		_restore_all_far_culled_details()
+	_apply_detail_cull_state()
+
+	_apply_field_op_orbit_camera_pose(pose)
+	_field_op_cam.current = true
+	_field_op_cam.make_current()
+
+	if _hud != null:
+		_hud.set_hud_mode("uav")
+	if _field_op_hud_layer != null:
+		_field_op_hud_layer.visible = true
+	_apply_field_op_hud_safe_area()
+	_refresh_field_op_observer_hud()
+	_sync_atmosphere(true)
+	_update_rain_particles()
+	_update_storm_spindrift(0.0)
+
+	if _hud != null:
+		_hud.show_toast("[CAMERA HIỆN TRƯỜNG] Kéo xoay 360 độ, cuộn/2 ngón thu phóng | [ESC] thoát về Thủ Trưởng.", 4.2, "eye", "operation")
+	return true
+
+
+func exit_field_op_camera(silent: bool = false) -> void:
+	if not _field_op_cam_active:
+		return
+	_field_op_cam_active = false
+	_field_op_touches.clear()
+	_field_op_pinch_prev_dist = 0.0
+	_field_op_mouse_dragging = false
+	_field_op_idle_close_t = 0.0
+	_sync_observer_input_block_flag()
+
+	if _field_op_hud_layer != null and is_instance_valid(_field_op_hud_layer):
+		_field_op_hud_layer.visible = false
+	if _field_op_cam != null and is_instance_valid(_field_op_cam) and _field_op_cam.is_inside_tree():
+		_field_op_cam.current = false
+
+	var from_interior := _field_op_entered_from_interior
+	var saved_veh := _field_op_saved_vehicle
+	var saved_cam := _field_op_saved_prev_cam
+	var saved_csb_walk := _field_op_saved_csb_walk
+	var saved_hq179_walk := _field_op_saved_hq179_walk
+	var saved_chauf := _field_op_saved_chauffeur
+	_field_op_entered_from_interior = false
+	_field_op_saved_vehicle = null
+	_field_op_saved_prev_cam = null
+	_field_op_saved_csb_walk = false
+	_field_op_saved_hq179_walk = false
+	_field_op_saved_chauffeur = false
+	_field_op_cam_initialized = false
+	_field_op_last_target_kind = ""
+
+	if _exiting_tree or not is_inside_tree():
+		return
+
+	if from_interior:
+		_far_island_culled = false
+		_tablet_3d_culled = false
+		_restore_all_far_culled_details()
+		if _nav_region != null and is_instance_valid(_nav_region):
+			_nav_region.visible = true
+		InteriorManager.set_external_uav_pilot_view(false)
+		if _player != null and is_instance_valid(_player) and _player.is_inside_tree():
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+		if _hud != null and is_instance_valid(_hud) and _hud.is_inside_tree():
+			_hud.set_hud_mode("foot")
+			_hud.set_interior_mode(InteriorManager.is_inside_interior)
+			if _player != null and is_instance_valid(_player):
+				_hud.set_camera_mode_label(_player.is_third_person)
+	elif saved_veh != null and is_instance_valid(saved_veh) and _active_vehicle == saved_veh:
+		if _active_vehicle == _ssn189:
+			if _hud != null:
+				_hud.set_hud_mode("submarine")
+			if _sub_hud != null:
+				_sub_hud.visible = true
+		elif _active_vehicle == _csb8002 or _active_vehicle == _csb8005:
+			if _hud != null:
+				_hud.set_hud_mode("onboard_walk" if saved_csb_walk else "submarine")
+			if _csb8002_hud != null:
+				_csb8002_hud.visible = true
+		elif _active_vehicle == _hq179:
+			if _hud != null:
+				_hud.set_hud_mode("onboard_walk" if saved_hq179_walk else "submarine")
+			if _hq179_hud != null:
+				_hq179_hud.visible = true
+		elif saved_chauf:
+			if _hud != null:
+				_hud.set_hud_mode("chauffeur")
+		else:
+			if _hud != null:
+				_hud.set_hud_mode("vehicle")
+			if _vehicle_hud != null:
+				_vehicle_hud.visible = true
+		if saved_cam != null and is_instance_valid(saved_cam) and saved_cam.is_inside_tree():
+			saved_cam.current = true
+			saved_cam.make_current()
+	else:
+		if _player != null and is_instance_valid(_player) and _player.is_inside_tree():
+			_player.suppress_weather_hotkey_g = false
+			_player.set_player_active(true)
+			if _player._camera != null and is_instance_valid(_player._camera) and _player._camera.is_inside_tree():
+				_player._camera.current = true
+				_player._camera.make_current()
+		if _hud != null and is_instance_valid(_hud) and _hud.is_inside_tree():
+			_hud.set_hud_mode("foot")
+			_hud.set_interior_mode(InteriorManager.is_inside_interior)
+			if _player != null and is_instance_valid(_player):
+				_hud.set_camera_mode_label(_player.is_third_person)
+
+	_last_prompt_visible = false
+	_last_prompt_text = ""
+	_last_chauffeur_prompt_visible = false
+	GameState.has_interact_prompt = false
+	if not _exiting_tree and is_inside_tree():
+		_sync_atmosphere(true)
+		_update_rain_particles()
+		_update_storm_spindrift(0.0)
+		_sync_far_island_detail_culling()
+		if _active_vehicle == null and _player != null and is_instance_valid(_player) and _player.is_inside_tree():
+			_scan_timer = PROXIMITY_SCAN_INTERVAL
+			_scan_nearby_interactables()
+	if not silent and _hud != null and is_instance_valid(_hud) and _hud.is_inside_tree():
+		_hud.show_toast("[CAMERA HIỆN TRƯỜNG] Đã trở về góc nhìn Thủ Trưởng.", 3.0, "eye", "operation")
+
+
+func _tick_field_op_observer(delta: float) -> void:
+	var po := get_node_or_null("/root/PhysicalOperationsDirector")
+	if _field_op_cam == null or not is_instance_valid(_field_op_cam) or po == null or not is_instance_valid(po) or not po.has_method("get_field_observer_camera_pose"):
+		exit_field_op_camera(true)
+		return
+
+	var dt := clampf(delta, 0.0, 0.05)
+	if _field_op_mouse_dragging and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
+		_field_op_mouse_dragging = false
+
+	if dt > 0.0 and not GameState.title_screen_open and not GameState.tablet_open and not GameState.modal_open and not GameState.photo_mode_open:
+		var kb_yaw := (float(Input.is_key_pressed(KEY_E)) + float(Input.is_key_pressed(KEY_RIGHT))) - (float(Input.is_key_pressed(KEY_Q)) + float(Input.is_key_pressed(KEY_LEFT)))
+		var kb_pitch := float(Input.is_key_pressed(KEY_UP)) - float(Input.is_key_pressed(KEY_DOWN))
+		if absf(kb_yaw) > 0.01:
+			_field_op_orbit_yaw = wrapf(_field_op_orbit_yaw - clampf(kb_yaw, -1.0, 1.0) * 1.9 * dt, -PI, PI)
+		if absf(kb_pitch) > 0.01:
+			_field_op_orbit_pitch = clampf(_field_op_orbit_pitch - clampf(kb_pitch, -1.0, 1.0) * 1.2 * dt, -1.05, 0.25)
+
+	var pose_v: Variant = po.call("get_field_observer_camera_pose")
+	var pose: Dictionary = pose_v as Dictionary if pose_v is Dictionary else {}
+	if not bool(pose.get("active", false)):
+		if _field_op_idle_close_t <= 0.0:
+			_field_op_idle_close_t = 2.6
+		_field_op_idle_close_t -= dt
+		if _field_op_idle_close_t <= 0.0:
+			exit_field_op_camera(false)
+			return
+		_apply_field_op_orbit_camera_pose({"look_at": _field_op_pivot_smooth, "yaw": 0.0, "default_dist": _field_op_orbit_dist})
+		return
+
+	var t_kind := str(pose.get("target_kind", ""))
+	if t_kind != _field_op_last_target_kind:
+		_field_op_last_target_kind = t_kind
+		_field_op_orbit_dist = clampf(float(pose.get("default_dist", 48.0)), 10.0, 145.0)
+
+	var goal_pivot: Vector3 = pose.get("look_at", _field_op_pivot_smooth) as Vector3
+	if not _field_op_cam_initialized:
+		_field_op_pivot_smooth = goal_pivot
+		_field_op_cam_initialized = true
+	else:
+		_field_op_pivot_smooth = _field_op_pivot_smooth.lerp(goal_pivot, clampf(dt * 6.0, 0.0, 1.0))
+
+	_apply_field_op_orbit_camera_pose(pose)
+
+	_field_op_ui_accum += dt
+	if _field_op_ui_accum >= 0.25:
+		_field_op_ui_accum = 0.0
+		_refresh_field_op_observer_hud()
+
+
+func _apply_field_op_orbit_camera_pose(pose: Dictionary) -> void:
+	if _field_op_cam == null or not is_instance_valid(_field_op_cam):
+		return
+	var base_yaw := float(pose.get("yaw", 0.0))
+	var total_yaw := base_yaw + _field_op_orbit_yaw
+	var horiz := cos(_field_op_orbit_pitch) * _field_op_orbit_dist
+	var vert := -sin(_field_op_orbit_pitch) * _field_op_orbit_dist
+	var cam_pos := _field_op_pivot_smooth + Vector3(sin(total_yaw) * horiz, vert, cos(total_yaw) * horiz)
+	var min_y := 3.2
+	if OceanPhysics != null:
+		var wy := OceanPhysics.get_wave_height(cam_pos.x, cam_pos.z)
+		min_y = maxf(min_y, wy + 2.8)
+		if OceanPhysics.is_inside_island_plateau(cam_pos.x, cam_pos.z, -0.05):
+			min_y = maxf(min_y, 4.6)
+	cam_pos.y = maxf(cam_pos.y, min_y)
+	_field_op_cam.global_position = cam_pos
+	if cam_pos.distance_squared_to(_field_op_pivot_smooth) > 0.001:
+		_field_op_cam.look_at(_field_op_pivot_smooth, Vector3.UP)
+
+
+func _refresh_field_op_observer_hud() -> void:
+	var po := get_node_or_null("/root/PhysicalOperationsDirector")
+	if po == null or not is_instance_valid(po):
+		return
+	var pose: Dictionary = {}
+	if po.has_method("get_field_observer_camera_pose"):
+		var pv: Variant = po.call("get_field_observer_camera_pose")
+		if pv is Dictionary:
+			pose = pv as Dictionary
+	var op: Dictionary = {}
+	if po.has_method("get_active_operation"):
+		var ov: Variant = po.call("get_active_operation")
+		if ov is Dictionary:
+			op = ov as Dictionary
+	var t_kind := str(pose.get("target_kind", ""))
+	if _field_op_ico != null and UIIcons != null:
+		if t_kind == "intruder_vessel" or t_kind == "hq179" or t_kind == "escort_boats" or t_kind == "cq_boat":
+			UIIcons.set_icon_rect(_field_op_ico, "ship", Color(0.46, 0.96, 1.0))
+		elif t_kind == "intruder_aircraft" or t_kind == "c295m":
+			UIIcons.set_icon_rect(_field_op_ico, "fighter", Color(1.0, 0.84, 0.36))
+		elif t_kind == "oil_rig":
+			UIIcons.set_icon_rect(_field_op_ico, "oil_rig", Color(1.0, 0.56, 0.28))
+		elif t_kind == "ambulance":
+			UIIcons.set_icon_rect(_field_op_ico, "clinic", Color(0.46, 0.96, 1.0))
+		elif t_kind == "vn8618":
+			UIIcons.set_icon_rect(_field_op_ico, "helicopter", Color(1.0, 0.86, 0.36))
+		else:
+			UIIcons.set_icon_rect(_field_op_ico, "mission", Color(0.36, 0.92, 1.0))
+	if _field_op_lbl_title != null:
+		var lbl := str(pose.get("label", str(op.get("title", "CHIẾN DỊCH THỰC ĐỊA 3D"))))
+		var pct := roundi(float(op.get("progress_pct", 0.0)))
+		_field_op_lbl_title.text = "HIỆN TRƯỜNG 360 | %s (%d%%)" % [lbl, pct]
+	if _field_op_lbl_stage != null:
+		var st_i := int(op.get("stage", 0))
+		var st_txt := str(pose.get("stage", str(op.get("status_text", "Đang quan sát hiện trường"))))
+		_field_op_lbl_stage.text = "Giai đoạn %d/4 | %s" % [clampi(st_i, 1, 4), st_txt]
+
+
+func _is_point_over_field_op_buttons(pos: Vector2) -> bool:
+	if _field_op_btn_exit != null and _field_op_btn_exit.is_visible_in_tree() and _field_op_btn_exit.get_global_rect().grow(6.0).has_point(pos):
+		return true
+	return false
+
+
+func _compute_field_op_touch_pair_dist() -> float:
+	if _field_op_touches.size() < 2:
+		return 0.0
+	var p0 := Vector2.ZERO
+	var p1 := Vector2.ZERO
+	var idx := 0
+	for k: Variant in _field_op_touches:
+		if idx == 0:
+			p0 = _field_op_touches[k] as Vector2
+		elif idx == 1:
+			p1 = _field_op_touches[k] as Vector2
+			break
+		idx += 1
+	return p0.distance_to(p1)
+
+
+func _handle_field_op_observer_unhandled_input(event: InputEvent) -> void:
+	if GameState.title_screen_open or GameState.tablet_open or GameState.modal_open or GameState.photo_mode_open:
+		_field_op_mouse_dragging = false
+		if not _field_op_touches.is_empty():
+			_field_op_touches.clear()
+			_field_op_pinch_prev_dist = 0.0
+		return
+
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if st.pressed:
+			if _is_point_over_field_op_buttons(st.position):
+				return
+			_field_op_touches[st.index] = st.position
+			if _field_op_touches.size() >= 2:
+				_field_op_pinch_prev_dist = _compute_field_op_touch_pair_dist()
+			get_viewport().set_input_as_handled()
+		else:
+			if _field_op_touches.has(st.index):
+				_field_op_touches.erase(st.index)
+				_field_op_pinch_prev_dist = _compute_field_op_touch_pair_dist() if _field_op_touches.size() >= 2 else 0.0
+		return
+
+	if event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if not _field_op_touches.has(sd.index):
+			if _is_point_over_field_op_buttons(sd.position):
+				return
+			_field_op_touches[sd.index] = sd.position
+		else:
+			_field_op_touches[sd.index] = sd.position
+		if _field_op_touches.size() == 1:
+			var t_sens := 0.0052 * (GameState.touch_sensitivity if GameState != null else 1.0)
+			_field_op_orbit_yaw = wrapf(_field_op_orbit_yaw - sd.relative.x * t_sens, -PI, PI)
+			_field_op_orbit_pitch = clampf(_field_op_orbit_pitch - sd.relative.y * t_sens, -1.05, 0.25)
+		elif _field_op_touches.size() >= 2:
+			var cur_d := _compute_field_op_touch_pair_dist()
+			if _field_op_pinch_prev_dist > 1.0 and cur_d > 1.0:
+				_field_op_orbit_dist = clampf(_field_op_orbit_dist - (cur_d - _field_op_pinch_prev_dist) * 0.12, 10.0, 145.0)
+			_field_op_pinch_prev_dist = cur_d
+		get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed and _is_point_over_field_op_buttons(mb.position):
+				return
+			_field_op_mouse_dragging = mb.pressed
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			_field_op_orbit_dist = clampf(_field_op_orbit_dist - 4.0, 10.0, 145.0)
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			_field_op_orbit_dist = clampf(_field_op_orbit_dist + 4.0, 10.0, 145.0)
+			get_viewport().set_input_as_handled()
+		return
+
+	if event is InputEventMouseMotion and _field_op_mouse_dragging:
+		var mm := event as InputEventMouseMotion
+		if mm.device == InputEvent.DEVICE_ID_EMULATION:
+			return
+		if (mm.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT)) == 0:
+			_field_op_mouse_dragging = false
+			return
+		var m_sens := 0.0052 * (GameState.touch_sensitivity if GameState != null else 1.0)
+		_field_op_orbit_yaw = wrapf(_field_op_orbit_yaw - mm.relative.x * m_sens, -PI, PI)
+		_field_op_orbit_pitch = clampf(_field_op_orbit_pitch - mm.relative.y * m_sens, -1.05, 0.25)
 		get_viewport().set_input_as_handled()
 
 

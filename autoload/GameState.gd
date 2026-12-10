@@ -523,8 +523,9 @@ func _process(delta: float) -> void:
 
 	if not time_paused and not title_screen_open and not cinematic_playing:
 		_session_play_time_s += delta
-		# 6x slower daytime (06:00..18:00 -> 72.0 real min at 1x), normal nighttime (18:00..06:00 -> 12.0 real min at 1x; total 24h = 84.0 min)
-		var clock_rate := (1.0 / 6.0) if (time_of_day >= 6.0 and time_of_day < 18.0) else 1.0
+		# v15.0.0: Daytime + Evening (06:00..22:00 = 16h = 960m) -> exactly 60.0 real min (rate = 4/15)
+		# Nighttime (22:00..06:00 = 8h = 480m) -> exactly 20.0 real min (rate = 2/5); total 24h = 80.0 real min
+		var clock_rate := (4.0 / 15.0) if (time_of_day >= 6.0 and time_of_day < 22.0) else (2.0 / 5.0)
 		time_of_day += (delta * time_speed_minutes_per_sec * clock_rate) / 60.0
 		if time_of_day >= 24.0:
 			time_of_day -= 24.0
@@ -919,6 +920,516 @@ func get_full_calendar_string(for_day_count: int = -1) -> String:
 func is_weekend(for_day_count: int = -1) -> bool:
 	var d: Dictionary = get_calendar_date(for_day_count)
 	return int(d.get("weekday_idx", 1)) >= 6
+
+
+## V15.0.0 14 Major Truong Sa Holidays & Family Occasions (+ 02/01 & 03/01 Tet Continuation) + 10 Key Officer Birthdays
+const ISLAND_HOLIDAYS_CATALOG: Array[Dictionary] = [
+	{
+		"id": "navy_day",
+		"day": 7,
+		"month": 5,
+		"title": "Ngày Thành lập Hải quân Nhân dân Việt Nam",
+		"short_title": "Ngày Hải quân VN",
+		"summary": "Kỷ niệm Ngày truyền thống Hải quân Nhân dân Việt Nam (07/05). Toàn đảo treo cờ hội, chào cờ trang trọng và duyệt đội ngũ quân cảng.",
+		"kind": "military",
+		"npc_id": "",
+		"decor_mode": "bunting",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "bday_minh_anh",
+		"day": 13,
+		"month": 5,
+		"title": "Sinh nhật bé Minh Anh",
+		"short_title": "Sinh nhật Minh Anh",
+		"summary": "Sinh nhật cô con gái út Minh Anh tại Nhà Công Vụ Gia Đình Quốc Thông! Cả nhà quây quần thổi nến và cắt bánh kem mừng tuổi mới.",
+		"kind": "family_birthday",
+		"npc_id": "fam_daughter",
+		"decor_mode": "birthday",
+		"has_cake": true,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "ho_chi_minh_birthday",
+		"day": 19,
+		"month": 5,
+		"title": "Ngày sinh Chủ tịch Hồ Chí Minh",
+		"short_title": "Sinh nhật Bác Hồ",
+		"summary": "Kỷ niệm Ngày sinh Chủ tịch Hồ Chí Minh (19/05). Quân dân Trường Sa dâng hương, chào cờ và thi đua học tập làm theo lời Bác.",
+		"kind": "national",
+		"npc_id": "",
+		"decor_mode": "bunting",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "wedding_anniversary",
+		"day": 25,
+		"month": 5,
+		"title": "Kỷ niệm Ngày Cưới Quốc Thông & Phương Anh",
+		"short_title": "Kỷ niệm Ngày Cưới",
+		"summary": "Ngày kỷ niệm hạnh phúc của Đại tá Quốc Thông và chị Phương Anh nơi đảo xa. Bàn ăn gia đình ấm áp với hoa tươi, bánh kem và bữa cơm sum vầy.",
+		"kind": "family_anniversary",
+		"npc_id": "fam_wife",
+		"decor_mode": "birthday",
+		"has_cake": true,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "childrens_day",
+		"day": 1,
+		"month": 6,
+		"title": "Ngày Quốc tế Thiếu nhi",
+		"short_title": "Quốc tế Thiếu nhi",
+		"summary": "Ngày hội vui tươi của Quốc Minh, Minh Anh và các em nhỏ Trường Tiểu - Trung Học Trường Sa với trò chơi dân gian và quà từ đất liền.",
+		"kind": "festival",
+		"npc_id": "",
+		"decor_mode": "bunting",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "bday_phuong_anh",
+		"day": 15,
+		"month": 6,
+		"title": "Sinh nhật vợ Phương Anh",
+		"short_title": "Sinh nhật Phương Anh",
+		"summary": "Chúc mừng sinh nhật chị Phương Anh - hậu phương ấm áp của Đại tá Quốc Thông và hai bé Quốc Minh, Minh Anh trên Đảo Trường Sa Lớn.",
+		"kind": "family_birthday",
+		"npc_id": "fam_wife",
+		"decor_mode": "birthday",
+		"has_cake": true,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "war_invalids_martyrs_day",
+		"day": 27,
+		"month": 7,
+		"title": "Ngày Thương binh - Liệt sĩ",
+		"short_title": "Ngày 27/07",
+		"summary": "Quân dân Trường Sa trang nghiêm dâng hương tưởng niệm các anh hùng liệt sĩ đã hy sinh vì chủ quyền biển đảo thiêng liêng của Tổ quốc.",
+		"kind": "national",
+		"npc_id": "",
+		"decor_mode": "bunting",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "bday_quoc_minh",
+		"day": 20,
+		"month": 8,
+		"title": "Sinh nhật con trai Quốc Minh",
+		"short_title": "Sinh nhật Quốc Minh",
+		"summary": "Sinh nhật cậu con trai lớn Quốc Minh! Cả nhà chuẩn bị bánh kem, hoa tươi và lời chúc cậu bé chăm ngoan, mạnh mẽ như người lính hải quân.",
+		"kind": "family_birthday",
+		"npc_id": "fam_son",
+		"decor_mode": "birthday",
+		"has_cake": true,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "national_day",
+		"day": 2,
+		"month": 9,
+		"title": "Quốc khánh nước CHXHCN Việt Nam",
+		"short_title": "Quốc khánh 02/09",
+		"summary": "Lễ Quốc khánh 02/09 rực rỡ cờ hoa tại Quảng trường Cột Mốc Chủ Quyền, tối 19:45 bắn pháo hoa chào mừng trên bầu trời Trường Sa.",
+		"kind": "national",
+		"npc_id": "",
+		"decor_mode": "bunting",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": true,
+		"is_major": true,
+	},
+	{
+		"id": "mid_autumn_festival",
+		"day": 25,
+		"month": 9,
+		"title": "Đêm Hội Trăng Rằm Trung Thu",
+		"short_title": "Tết Trung Thu",
+		"summary": "Đèn lồng đỏ vàng thắp sáng từ Quảng trường tới Nhà Văn Hóa và Khu Dân Cư. Các em nhỏ rước đèn, phá cỗ dưới ánh trăng rằm Biển Đông.",
+		"kind": "festival",
+		"npc_id": "",
+		"decor_mode": "lanterns",
+		"has_cake": false,
+		"has_lanterns": true,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "vietnamese_womens_day",
+		"day": 20,
+		"month": 10,
+		"title": "Ngày Phụ nữ Việt Nam",
+		"short_title": "Ngày Phụ nữ 20/10",
+		"summary": "Gửi những đóa hoa tươi và lời chúc trân trọng tới chị Phương Anh, các nữ quân y, cô giáo và phụ nữ 11 hộ dân trên Đảo Trường Sa Lớn.",
+		"kind": "festival",
+		"npc_id": "",
+		"decor_mode": "bunting",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "vietnamese_teachers_day",
+		"day": 20,
+		"month": 11,
+		"title": "Ngày Nhà giáo Việt Nam",
+		"short_title": "Ngày Nhà giáo 20/11",
+		"summary": "Tri ân các thầy cô giáo Trường Tiểu - Trung Học Trường Sa đang ngày ngày gieo chữ nơi đầu sóng ngọn gió.",
+		"kind": "festival",
+		"npc_id": "",
+		"decor_mode": "bunting",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "vpa_founding_day",
+		"day": 22,
+		"month": 12,
+		"title": "Ngày Thành lập Quân đội Nhân dân Việt Nam",
+		"short_title": "Ngày Quân đội 22/12",
+		"summary": "Kỷ niệm Ngày Thành lập Quân đội Nhân dân Việt Nam và Ngày hội Quốc phòng toàn dân. Toàn đảo diễu duyệt và giao lưu văn nghệ quân dân.",
+		"kind": "military",
+		"npc_id": "",
+		"decor_mode": "bunting",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": true,
+	},
+	{
+		"id": "tet_day_1",
+		"day": 1,
+		"month": 1,
+		"title": "Tết Nguyên Đán - Mừng Xuân Trường Sa",
+		"short_title": "Mùng 1 Tết",
+		"summary": "Chúc Mừng Năm Mới trên Đảo Trường Sa Lớn! Cờ hội, đèn lồng đỏ rực, bánh mứt ngày Xuân và pháo hoa chào năm mới lúc 19:45.",
+		"kind": "festival",
+		"npc_id": "",
+		"decor_mode": "tet",
+		"has_cake": true,
+		"has_lanterns": true,
+		"has_fireworks": true,
+		"is_major": true,
+	},
+	{
+		"id": "tet_day_2",
+		"day": 2,
+		"month": 1,
+		"title": "Mừng Xuân Trường Sa (Mùng 2 Tết)",
+		"short_title": "Mùng 2 Tết",
+		"summary": "Không khí du Xuân ấm áp tiếp nối trên đảo: thăm chúc Tết bà con 11 hộ dân, ngư dân Âu Tàu và các đơn vị trực chiến.",
+		"kind": "festival",
+		"npc_id": "",
+		"decor_mode": "tet",
+		"has_cake": true,
+		"has_lanterns": true,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "tet_day_3",
+		"day": 3,
+		"month": 1,
+		"title": "Mừng Xuân Trường Sa (Mùng 3 Tết)",
+		"short_title": "Mùng 3 Tết",
+		"summary": "Ngày Mùng 3 Tết bình yên bên sắc hoa Bàng Vuông, giao lưu thể thao và chúc Tết chiến sĩ Nhà Giàn DK1/15.",
+		"kind": "festival",
+		"npc_id": "",
+		"decor_mode": "tet",
+		"has_cake": true,
+		"has_lanterns": true,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_cmd_cos",
+		"day": 11,
+		"month": 5,
+		"title": "Sinh nhật Tham mưu trưởng Nguyễn Quang Hùng",
+		"short_title": "SN Tham mưu trưởng",
+		"summary": "Sinh nhật Trung tá Nguyễn Quang Hùng (Phó Chỉ huy trưởng kiêm Tham mưu trưởng). Gửi lời chúc sức khỏe và mừng tuổi đồng đội.",
+		"kind": "officer_birthday",
+		"npc_id": "cmd_cos",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_cmd_pol",
+		"day": 28,
+		"month": 5,
+		"title": "Sinh nhật Chính ủy Trần Văn Bình",
+		"short_title": "SN Chính ủy Đảo",
+		"summary": "Sinh nhật Thượng tá Trần Văn Bình (Chính ủy Quần đảo Trường Sa). Anh em Sở Chỉ Huy chuẩn bị chén trà sen chúc mừng.",
+		"kind": "officer_birthday",
+		"npc_id": "cmd_pol",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_med_doc",
+		"day": 9,
+		"month": 6,
+		"title": "Sinh nhật Bác sĩ Nguyễn Hữu Phước",
+		"short_title": "SN Bác sĩ Phước",
+		"summary": "Sinh nhật Bác sĩ Thiếu tá Nguyễn Hữu Phước (Giám đốc Bệnh Viện Quân Dân Y Trường Sa). Chúc anh luôn vững tay nghề vì sức khỏe quân dân.",
+		"kind": "officer_birthday",
+		"npc_id": "med_doc",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_hq179_cpt",
+		"day": 18,
+		"month": 7,
+		"title": "Sinh nhật Thuyền trưởng HQ-179 Phạm Minh Dũng",
+		"short_title": "SN Thuyền trưởng HQ-179",
+		"summary": "Sinh nhật Trung tá Phạm Minh Dũng (Thuyền trưởng Kỳ hạm HQ-179 Đinh Tiên Hoàng). Chúc anh và thủy thủ đoàn luôn vững tay lái.",
+		"kind": "officer_birthday",
+		"npc_id": "hq179_cpt",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_csb8002_cpt",
+		"day": 5,
+		"month": 8,
+		"title": "Sinh nhật Thuyền trưởng CSB 8002 Nguyễn Hữu Tùng",
+		"short_title": "SN Thuyền trưởng CSB 8002",
+		"summary": "Sinh nhật Thiếu tá Nguyễn Hữu Tùng (Thuyền trưởng Tàu CSB 8002). Chúc anh cùng kíp tàu hoàn thành xuất sắc mọi chuyến cứu hộ và tuần tra.",
+		"kind": "officer_birthday",
+		"npc_id": "csb8002_cpt",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_cmd_ops",
+		"day": 14,
+		"month": 9,
+		"title": "Sinh nhật Trưởng ban Tác chiến Lê Minh Tuấn",
+		"short_title": "SN Trưởng ban Tác chiến",
+		"summary": "Sinh nhật Thiếu tá Lê Minh Tuấn (Trưởng ban Tác chiến Sở Chỉ Huy). Chúc anh luôn sắc bén trong công tác tham mưu hiệp đồng.",
+		"kind": "officer_birthday",
+		"npc_id": "cmd_ops",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_mar_1",
+		"day": 8,
+		"month": 10,
+		"title": "Sinh nhật Đại đội trưởng HQĐB 147 Trần Quốc Việt",
+		"short_title": "SN ĐĐT HQĐB 147",
+		"summary": "Sinh nhật Đại úy Trần Quốc Việt (Đại đội trưởng Lữ đoàn HQĐB 147). Chúc anh và toàn đơn vị luôn kiên cường, sẵn sàng chiến đấu.",
+		"kind": "officer_birthday",
+		"npc_id": "mar_1",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_av_1",
+		"day": 12,
+		"month": 11,
+		"title": "Sinh nhật Thiếu tá Nguyễn Hồng Phong",
+		"short_title": "SN Thiếu tá Phong",
+		"summary": "Sinh nhật Thiếu tá Nguyễn Hồng Phong (Sĩ quan Không phận & Cảnh báo sớm - Đài Hiệp đồng ATC). Chúc mọi chuyến bay Trường Sa cất hạ cánh an toàn tuyệt đối.",
+		"kind": "officer_birthday",
+		"npc_id": "av_1",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_lib_guitar",
+		"day": 4,
+		"month": 12,
+		"title": "Sinh nhật Thượng úy Đỗ Thành Đạt",
+		"short_title": "SN Thượng úy Đạt",
+		"summary": "Sinh nhật Thượng úy Đỗ Thành Đạt (Thủ thư & Nghệ sĩ Guitar Nhà Văn Hóa). Tối nay anh em hẹn nhau một bản đàn mừng sinh nhật.",
+		"kind": "officer_birthday",
+		"npc_id": "lib_guitar",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+	{
+		"id": "bday_sch_teacher",
+		"day": 16,
+		"month": 2,
+		"title": "Sinh nhật Cô giáo Nguyễn Minh Thư",
+		"short_title": "SN Cô giáo Thư",
+		"summary": "Sinh nhật Cô giáo Nguyễn Minh Thư (Trường Tiểu - Trung Học Trường Sa). Các em học sinh và bé Minh Anh chuẩn bị hoa giấy tặng cô.",
+		"kind": "officer_birthday",
+		"npc_id": "sch_teacher",
+		"decor_mode": "",
+		"has_cake": false,
+		"has_lanterns": false,
+		"has_fireworks": false,
+		"is_major": false,
+	},
+]
+
+
+func get_season_info(for_day_count: int = -1) -> Dictionary:
+	var cal: Dictionary = get_calendar_date(for_day_count)
+	var m: int = int(cal.get("month", CALENDAR_START_MONTH))
+	match m:
+		3, 4, 5:
+			return {
+				"id": "dry",
+				"name": "Mùa Khô Nắng Vàng",
+				"summary": "Biển êm nắng trong, tầm nhìn xa tốt.",
+				"month": m,
+				"weather_hint": "Nắng trong, biển lặng, gió nhẹ thuận lợi tuần tra và tham quan đảo.",
+			}
+		6, 7, 8:
+			return {
+				"id": "southwest",
+				"name": "Mùa Gió Tây Nam",
+				"summary": "Gió Tây Nam mát mẻ, thường có mưa rào chiều và cầu vồng.",
+				"month": m,
+				"weather_hint": "Gió Tây Nam mát mẻ, đôi lúc có mưa rào ngắn buổi chiều và cầu vồng.",
+			}
+		9, 10, 11:
+			return {
+				"id": "storm",
+				"name": "Mùa Mưa Bão Biển Đông",
+				"summary": "Áp thấp nhiệt đới và sóng lớn, cần theo dõi sát biển khơi.",
+				"month": m,
+				"weather_hint": "Áp thấp nhiệt đới, gió giật và sóng lớn, cần theo dõi sát biển khơi.",
+			}
+		_:
+			return {
+				"id": "northeast",
+				"name": "Mùa Gió Chướng & Hoa Bàng Vuông",
+				"summary": "Gió mùa Đông Bắc, hoa Bàng Vuông nở rộ và không khí đón Xuân.",
+				"month": m,
+				"weather_hint": "Gió mùa Đông Bắc se mát, hoa Bàng Vuông nở rộ quanh đảo.",
+			}
+
+
+func get_holiday_for_day(for_day_count: int = -1) -> Dictionary:
+	var cal: Dictionary = get_calendar_date(for_day_count)
+	var d: int = int(cal.get("day", CALENDAR_START_DAY))
+	var m: int = int(cal.get("month", CALENDAR_START_MONTH))
+	var fallback: Dictionary = {}
+	for h: Dictionary in ISLAND_HOLIDAYS_CATALOG:
+		if int(h.get("day", 0)) == d and int(h.get("month", 0)) == m:
+			if bool(h.get("is_major", false)):
+				return h.duplicate(true)
+			if fallback.is_empty():
+				fallback = h
+	if not fallback.is_empty():
+		return fallback.duplicate(true)
+	return {}
+
+
+func get_upcoming_holidays(limit: int = 4, from_day_count: int = -1) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if limit <= 0:
+		return out
+	var base_day: int = maxi(1, day_count if from_day_count < 0 else from_day_count)
+	for offset in range(1, 367):
+		var target_day: int = base_day + offset
+		var hol: Dictionary = get_holiday_for_day(target_day)
+		if hol.is_empty():
+			continue
+		var cal: Dictionary = get_calendar_date(target_day)
+		hol["days_until"] = offset
+		hol["target_day_count"] = target_day
+		hol["date_short"] = str(cal.get("date_short", "%02d/%02d" % [int(hol.get("day", 1)), int(hol.get("month", 1))]))
+		out.append(hol)
+		if out.size() >= limit:
+			break
+	return out
+
+
+func advance_week_smart(max_days: int = 7) -> Dictionary:
+	var steps_cap: int = clampi(max_days, 1, 7)
+	var from_day: int = day_count
+	var target_day: int = from_day
+	var stopped_for_holiday: bool = false
+	var matched_holiday: Dictionary = {}
+
+	for step in range(1, steps_cap + 1):
+		var cand_day: int = from_day + step
+		target_day = cand_day
+		var hol: Dictionary = get_holiday_for_day(cand_day)
+		if not hol.is_empty():
+			var h_kind: String = str(hol.get("kind", ""))
+			if bool(hol.get("is_major", false)) or h_kind == "family_birthday" or h_kind == "family_anniversary":
+				stopped_for_holiday = true
+				matched_holiday = hol
+				break
+
+	day_count = target_day
+	time_of_day = 6.5
+	_recompute_astronomy()
+
+	var cal: Dictionary = get_calendar_date(day_count)
+	var season: Dictionary = get_season_info(day_count)
+	if matched_holiday.is_empty():
+		matched_holiday = get_holiday_for_day(day_count)
+
+	day_changed.emit(day_count)
+	calendar_date_changed.emit(cal)
+
+	return {
+		"days_advanced": day_count - from_day,
+		"from_day": from_day,
+		"to_day": day_count,
+		"stopped_for_holiday": stopped_for_holiday,
+		"holiday": matched_holiday,
+		"calendar_date": cal,
+		"season": season,
+	}
 
 
 func get_time_period_id(hr: float = -1.0) -> String:

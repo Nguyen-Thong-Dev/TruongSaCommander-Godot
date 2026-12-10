@@ -137,6 +137,9 @@ var _last_bop_maint_day: int = -1
 var _rng := RandomNumberGenerator.new()
 var _snapshot: Dictionary = {}
 var _wells_initialized: bool = false
+var _phys_ops: Node = null
+var _daily_life: Node = null
+var _prev_overpress_cnt: int = 0
 
 
 func _init() -> void:
@@ -146,6 +149,8 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	_daily_life = get_node_or_null("/root/DailyLifeDirector")
 	_init_wells_if_needed()
 	_recompute_totals_and_snapshot()
 
@@ -157,6 +162,9 @@ func _exit_tree() -> void:
 	_fso_awaiting_tanker_hookup = false
 	_fso_hookup_wait_timer = 0.0
 	_fso_export_drain_rate_pct_per_sec = 0.0
+	_prev_overpress_cnt = 0
+	_phys_ops = null
+	_daily_life = null
 
 
 func _init_wells_if_needed() -> void:
@@ -211,11 +219,13 @@ func _step_simulation(tick_dt: float) -> void:
 				fso_visual_cargo_pct = fso_cargo_pct
 				_fso_export_drain_rate_pct_per_sec = 0.0
 				fso_offloading = false
+				_log_oil_gas_quiet("[DẦU KHÍ] %s hoàn tất bơm xuất dầu thô sang tàu PVTrans Trường Sa." % FSO_NAME)
 				fso_export_finished.emit()
 		else:
 			fso_visual_cargo_pct = fso_cargo_pct
 			_fso_export_drain_rate_pct_per_sec = 0.0
 			fso_offloading = false
+			_log_oil_gas_quiet("[DẦU KHÍ] %s hoàn tất bơm xuất dầu thô." % FSO_NAME)
 			fso_export_finished.emit()
 
 	var triggered_blowout_idx := -1
@@ -353,6 +363,15 @@ func _step_simulation(tick_dt: float) -> void:
 	_update_flare_intensity()
 	_fill_snapshot_in_place(online_cnt, overpress_cnt)
 
+	# Quietly log ambient overpressure edge transitions (0 per-tick allocation when steady)
+	if overpress_cnt != _prev_overpress_cnt:
+		var was_over := _prev_overpress_cnt
+		_prev_overpress_cnt = overpress_cnt
+		if overpress_cnt > 0 and was_over == 0 and not blowout_alert_active:
+			_log_oil_gas_quiet("[DẦU KHÍ] Giàn %s ghi nhận %d giếng vượt ngưỡng áp suất cao (theo dõi SCADA)." % [RIG_NAME, overpress_cnt])
+		elif overpress_cnt == 0 and was_over > 0 and not esd_active and not blowout_alert_active:
+			_log_oil_gas_quiet("[DẦU KHÍ] Áp suất các giếng trên Giàn %s đã ổn định trở lại ngưỡng an toàn." % RIG_NAME)
+
 	if triggered_blowout_idx >= 0:
 		trigger_blowout_alert(triggered_blowout_idx)
 		return
@@ -465,6 +484,59 @@ func _play_esd_alarm_safe() -> void:
 		AudioManager.call("play_oil_esd_alarm")
 
 
+func _get_phys_ops() -> Node:
+	if _phys_ops != null and is_instance_valid(_phys_ops):
+		return _phys_ops
+	_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
+	return _phys_ops
+
+
+func _get_daily_life() -> Node:
+	if _daily_life != null and is_instance_valid(_daily_life):
+		return _daily_life
+	_daily_life = get_node_or_null("/root/DailyLifeDirector")
+	return _daily_life
+
+
+func _log_oil_gas_quiet(msg: String) -> void:
+	var dl := _get_daily_life()
+	if dl != null and dl.has_method("add_command_log"):
+		dl.call("add_command_log", "oil_gas", msg, false)
+
+
+func _notify_blowout_resolved(well_id: String, method: String, note: String) -> void:
+	_log_oil_gas_quiet(note)
+	var dl := _get_daily_life()
+	if dl != null and dl.has_method("notify_story_world_event"):
+		dl.call("notify_story_world_event", "oil_blowout_resolved", {
+			"well_id": well_id,
+			"method": method,
+			"rig_name": RIG_NAME,
+		})
+	var po := _get_phys_ops()
+	if po != null and po.has_method("report_external_op_progress"):
+		var should_report := true
+		if po.has_method("get_active_operation"):
+			var op_v: Variant = po.call("get_active_operation")
+			if op_v is Dictionary:
+				var op_d := op_v as Dictionary
+				should_report = bool(op_d.get("active", false)) and str(op_d.get("op_id", "")) == "op_oil_rig_fire" and int(op_d.get("stage", 0)) < 4
+		if should_report:
+			po.call("report_external_op_progress", "op_oil_rig_fire", 4, 100.0, note)
+
+
+func _notify_fso_export_done(barrels: float, bn_vnd: float, total_exports: int) -> void:
+	_log_oil_gas_quiet("[DẦU KHÍ] Xuất dầu thô từ %s: %.0f thùng (+%.1f tỷ VND, chuyến #%d)." % [FSO_NAME, barrels, bn_vnd, total_exports])
+	var dl := _get_daily_life()
+	if dl != null and dl.has_method("notify_story_world_event"):
+		dl.call("notify_story_world_event", "oil_export_done", {
+			"barrels": barrels,
+			"bn_vnd": bn_vnd,
+			"exports_completed": total_exports,
+			"fso_name": FSO_NAME,
+		})
+
+
 # ==============================================================================
 # PUBLIC OPERATIONS API
 # ==============================================================================
@@ -537,6 +609,9 @@ func trigger_esd_shut_in(active: bool) -> void:
 	_play_esd_alarm_safe()
 	if prev_blowout:
 		blowout_alert_changed.emit(false, prev_well_id)
+		_notify_blowout_resolved(prev_well_id, "esd_shut_in", "[DẦU KHÍ] Kích hoạt đóng van khẩn cấp ESD thành công -> khống chế sự cố %s trên Giàn %s." % [prev_well_id if not prev_well_id.is_empty() else "áp suất", RIG_NAME])
+	else:
+		_log_oil_gas_quiet("[DẦU KHÍ] Kích hoạt đóng van khẩn cấp ESD toàn bộ 6 giếng Giàn %s." % RIG_NAME)
 	oil_state_changed.emit()
 
 
@@ -566,6 +641,9 @@ func reset_from_esd() -> void:
 	_play_valve_sfx_safe()
 	if prev_blowout:
 		blowout_alert_changed.emit(false, prev_well_id)
+		_notify_blowout_resolved(prev_well_id, "esd_reset", "[DẦU KHÍ] Đã khôi phục vận hành an toàn Giàn %s sau sự cố áp suất." % RIG_NAME)
+	else:
+		_log_oil_gas_quiet("[DẦU KHÍ] Khôi phục khai thác ổn định 6 giếng Giàn %s ở chế độ 75%%." % RIG_NAME)
 	oil_state_changed.emit()
 
 
@@ -616,6 +694,7 @@ func trigger_blowout_alert(well_idx: int = -1, force_manual: bool = false) -> vo
 
 	_recompute_totals_and_snapshot()
 	_play_esd_alarm_safe()
+	_log_oil_gas_quiet("[DẦU KHÍ] Cảnh báo sự cố áp suất / trào dầu %s trên Giàn %s!" % [WELL_IDS[target_idx], RIG_NAME])
 	blowout_alert_changed.emit(true, WELL_IDS[target_idx])
 	oil_state_changed.emit()
 
@@ -651,6 +730,11 @@ func resolve_blowout_alert(manual_override: bool = false) -> void:
 	_recompute_totals_and_snapshot()
 	_play_valve_sfx_safe()
 	blowout_alert_changed.emit(false, well_id)
+	_notify_blowout_resolved(
+		well_id,
+		"valve_shut_in" if manual_override else "fifi_secured",
+		"[DẦU KHÍ] Đã khống chế hoàn toàn sự cố áp suất %s trên Giàn %s." % [well_id if not well_id.is_empty() else "sàn khoan", RIG_NAME]
+	)
 	oil_state_changed.emit()
 
 
@@ -712,6 +796,7 @@ func start_fso_export() -> bool:
 	_recompute_totals_and_snapshot()
 	fso_export_started.emit(barrels)
 	fso_export_completed.emit(bn_vnd, exports_completed)
+	_notify_fso_export_done(barrels, bn_vnd, exports_completed)
 	oil_state_changed.emit()
 	return true
 
@@ -763,6 +848,9 @@ func perform_bop_maintenance() -> bool:
 	_play_valve_sfx_safe()
 	if prev_blowout:
 		blowout_alert_changed.emit(false, prev_well_id)
+		_notify_blowout_resolved(prev_well_id, "bop_maintenance", "[DẦU KHÍ] Hoàn tất bảo dưỡng van BOP và khống chế sự cố áp suất Giàn %s." % RIG_NAME)
+	else:
+		_log_oil_gas_quiet("[DẦU KHÍ] Bảo dưỡng van chống phun trào BOP Giàn %s đạt 100%% độ tin cậy." % RIG_NAME)
 	oil_state_changed.emit()
 	return awarded
 
@@ -787,12 +875,14 @@ func set_psv_status(status_text: String) -> void:
 		return
 	psv_status = clean
 	_snapshot["psv_status"] = psv_status
+	_log_oil_gas_quiet("[DẦU KHÍ] %s: %s." % [PSV_NAME, psv_status])
 	oil_state_changed.emit()
 
 
 func notify_shift_rotation_completed() -> void:
 	shift_rotations_completed += 1
 	_snapshot["shift_rotations_completed"] = shift_rotations_completed
+	_log_oil_gas_quiet("[DẦU KHÍ] Hoàn tất luân chuyển kíp trực Giàn %s (lượt #%d)." % [RIG_NAME, shift_rotations_completed])
 	oil_state_changed.emit()
 
 
@@ -865,6 +955,7 @@ func deserialize_state(d: Dictionary) -> void:
 	_fso_hookup_wait_timer = 0.0
 	_blowout_cooldown = 35.0
 	_bop_neglect_timer = 0.0
+	_prev_overpress_cnt = 0
 
 	esd_active = bool(d.get("esd_active", false))
 	flare_lit = bool(d.get("flare_lit", not esd_active))
@@ -984,6 +1075,7 @@ func reset_for_new_game() -> void:
 	_fso_hookup_wait_timer = 0.0
 	_blowout_cooldown = 35.0
 	_bop_neglect_timer = 0.0
+	_prev_overpress_cnt = 0
 	_wells_initialized = false
 	_init_wells_if_needed()
 	_recompute_totals_and_snapshot()

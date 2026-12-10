@@ -45,6 +45,7 @@ const NPC_SOFT_SEP_DIST: float = 1.08
 const DOG_SEP_DIST: float = 0.65
 const DOG_PET_RADIUS_M: float = 5.0
 const FAM_GREET_RADIUS_M: float = 6.5
+const FAM_OUTING_GREET_RADIUS_M: float = 8.0
 
 const JEEP_HALF_LEN: float = 2.05
 const JEEP_HALF_WIDTH: float = 1.05
@@ -495,6 +496,33 @@ const BARK_GREET_SON: PackedStringArray = [
 const BARK_GREET_DAUGHTER: PackedStringArray = [
 	"Chào bé Minh Anh nhé! Hôm nay ở lớp có vui không cháu?",
 	"Bé Minh Anh dễ thương quá, đi dạo nhớ cẩn thận nhé cháu!",
+]
+const BARK_OUTING_GREET_MIL: PackedStringArray = [
+	"Chào Thủ Trưởng và gia đình đi dạo cuối tuần vui vẻ ạ!",
+	"Chúc gia đình Thủ Trưởng ngày nghỉ thật ấm áp bên nhau ạ!",
+	"Nghiêm! Chào Thủ Trưởng, chị Phương Anh cùng hai cháu đi dạo đảo ạ!",
+]
+const BARK_OUTING_GREET_CIV: PackedStringArray = [
+	"Chào gia đình Thủ Trưởng Quốc Thông đi dạo đảo! Cả nhà đẹp đôi quá ạ!",
+	"Chào anh chị Thủ Trưởng và hai bé đi chơi cuối tuần vui vẻ nhé!",
+	"Hôm nay trời đẹp, chúc cả gia đình Thủ Trưởng dạo đảo thật vui ạ!",
+]
+const BARK_OUTING_GREET_CHILD: PackedStringArray = [
+	"Cháu chào chú Thủ Trưởng, cô Phương Anh cùng anh Minh và bạn Minh Anh ạ!",
+]
+const BARK_OUTING_GREET_MONK: PackedStringArray = [
+	"A Di Đà Phật! Chúc gia đình Thủ Trưởng ngày nghỉ dạo đảo thật an lành hạnh phúc!",
+]
+const BARK_CIVIC_ACTION_CHAT: PackedStringArray = [
+	"Chiến dịch Hành quân Dân vận hôm nay quân dân chung tay dọn đảo sạch đẹp quá!",
+	"Các chú Lữ đoàn 147 vừa phụ bà con tưới vườn rau lại giúp kiểm tra Âu Tàu, ấm tình thật!",
+]
+const BARK_CULTURAL_NIGHT_CHEER: PackedStringArray = [
+	"Đêm văn nghệ quân dân Trường Sa tối nay rộn ràng quá, vỗ tay cổ vũ thôi!",
+	"Tiếng đàn guitar và tiếng hát vang khắp khu Tây, tinh thần đảo mình tuyệt vời quá!",
+]
+const DEFAULT_OP_RUMOR_HUBS: PackedStringArray = [
+	"cmd_cos", "cmd_pol", "cmd_ops", "civ_1", "fish_1", "cafe_owner", "lib_guitar", "med_doc",
 ]
 
 # Spectacle & Leisure Barks
@@ -970,6 +998,7 @@ var _game_state: Node = null
 var _life_events: Node = null
 var _interior_mgr: Node = null
 var _cmd_mgr: Node = null
+var _phys_ops: Node = null
 
 # --- Hard-Cached Lazy Lookup Gates (at most 1 initial scan + 1 single retry after 5.0s -> 0 steady-state scans!) ---
 var _su30_lookup_done: bool = false
@@ -985,6 +1014,8 @@ var _elapsed_t: float = 0.0
 var _shelter_refresh_accum: float = 0.0
 var _combat_alert_active: bool = false
 var _garrison_order: String = ""
+var _family_outing_active: bool = false
+var _active_phys_op_id: String = ""
 var _storm_stage: int = 0
 var _storm_memory_recorded: bool = false
 var _rainbow_active: bool = false
@@ -1081,6 +1112,9 @@ func _exit_tree() -> void:
 	_life_events = null
 	_interior_mgr = null
 	_cmd_mgr = null
+	_phys_ops = null
+	_family_outing_active = false
+	_active_phys_op_id = ""
 
 	_veh_buf.clear()
 	_cell_heads.clear()
@@ -1613,6 +1647,8 @@ func reset_for_session() -> void:
 	_ship_docked_state.fill(-1)
 	_combat_alert_active = false
 	_garrison_order = ""
+	_family_outing_active = false
+	_active_phys_op_id = ""
 	_storm_stage = 0
 	_storm_memory_recorded = false
 	_rainbow_active = false
@@ -1697,6 +1733,8 @@ func _ensure_autoloads_connected() -> void:
 		_interior_mgr = get_node_or_null("/root/InteriorManager")
 	if _cmd_mgr == null:
 		_cmd_mgr = get_node_or_null("/root/IslandCommandManager")
+	if _phys_ops == null:
+		_phys_ops = get_node_or_null("/root/PhysicalOperationsDirector")
 
 	if _game_state != null and is_instance_valid(_game_state):
 		if _game_state.has_signal("photo_saved") and not _game_state.is_connected("photo_saved", _on_photo_saved):
@@ -1713,6 +1751,11 @@ func _ensure_autoloads_connected() -> void:
 	if _cmd_mgr != null and is_instance_valid(_cmd_mgr):
 		if _cmd_mgr.has_signal("soldier_promoted") and not _cmd_mgr.is_connected("soldier_promoted", _on_soldier_promoted):
 			_cmd_mgr.connect("soldier_promoted", _on_soldier_promoted)
+	if _phys_ops != null and is_instance_valid(_phys_ops):
+		if _phys_ops.has_signal("operation_state_changed") and not _phys_ops.is_connected("operation_state_changed", _on_physical_operation_state_changed):
+			_phys_ops.connect("operation_state_changed", _on_physical_operation_state_changed)
+		if _phys_ops.has_signal("operation_completed") and not _phys_ops.is_connected("operation_completed", _on_physical_operation_completed):
+			_phys_ops.connect("operation_completed", _on_physical_operation_completed)
 
 	_connect_jeep()
 	_connect_kamaz()
@@ -1972,6 +2015,11 @@ func _disconnect_all_signals() -> void:
 	if _cmd_mgr != null and is_instance_valid(_cmd_mgr):
 		if _cmd_mgr.has_signal("soldier_promoted") and _cmd_mgr.is_connected("soldier_promoted", _on_soldier_promoted):
 			_cmd_mgr.disconnect("soldier_promoted", _on_soldier_promoted)
+	if _phys_ops != null and is_instance_valid(_phys_ops):
+		if _phys_ops.has_signal("operation_state_changed") and _phys_ops.is_connected("operation_state_changed", _on_physical_operation_state_changed):
+			_phys_ops.disconnect("operation_state_changed", _on_physical_operation_state_changed)
+		if _phys_ops.has_signal("operation_completed") and _phys_ops.is_connected("operation_completed", _on_physical_operation_completed):
+			_phys_ops.disconnect("operation_completed", _on_physical_operation_completed)
 	if _game_state != null and is_instance_valid(_game_state):
 		if _game_state.has_signal("photo_saved") and _game_state.is_connected("photo_saved", _on_photo_saved):
 			_game_state.disconnect("photo_saved", _on_photo_saved)
@@ -2352,6 +2400,8 @@ func _tick_brain(step_dt: float) -> void:
 	# Refresh cached period / weekend / sunset / bloom & Vang outdoor pos (0 alloc)
 	_refresh_clock_period_cache()
 	_refresh_pet_dog_cache()
+	if _living_ai != null and is_instance_valid(_living_ai) and _living_ai.has_method("is_family_outing_mode"):
+		_family_outing_active = bool(_living_ai.call("is_family_outing_mode"))
 
 	# Decay global & per-NPC cooldowns (flat arrays, zero allocations)
 	if _global_greet_cd > 0.0:
@@ -3928,6 +3978,104 @@ func set_garrison_order_state(order_id: String, combat_active: bool) -> void:
 		clear_all_utility_behaviors()
 
 
+func set_family_outing_active(active: bool) -> void:
+	_family_outing_active = active
+
+
+func set_active_physical_op_id(op_id: String) -> void:
+	_active_phys_op_id = op_id.strip_edges()
+
+
+func _on_physical_operation_state_changed(op_id: String, active: bool, stage: int) -> void:
+	var cid: String = op_id.strip_edges()
+	if active and stage >= 2:
+		_active_phys_op_id = cid
+	elif (not active) and (_active_phys_op_id == cid or cid.is_empty()):
+		_active_phys_op_id = ""
+
+
+func _on_physical_operation_completed(op_id: String, result: Dictionary) -> void:
+	var cid: String = op_id.strip_edges()
+	if _active_phys_op_id == cid:
+		_active_phys_op_id = ""
+	if cid.is_empty():
+		return
+	var title: String = str(result.get("title", cid)).strip_edges()
+	var v_tag: String = "op_victory_" + cid
+	var v_subj: String = "Chiến dịch %s vừa hoàn thành xuất sắc" % title
+
+	# Seed hop-0 witnesses (rapport_npcs + hub officers/civilians) and propagate rumor waves (hop <= 3!)
+	var seed_ids := PackedStringArray()
+	var rap_v: Variant = result.get("rapport_npcs", [])
+	if rap_v is Array:
+		for raw_id: Variant in (rap_v as Array):
+			var rid: String = str(raw_id).strip_edges()
+			if not rid.is_empty() and not seed_ids.has(rid):
+				seed_ids.append(rid)
+	for h_id: String in DEFAULT_OP_RUMOR_HUBS:
+		if not seed_ids.has(h_id):
+			seed_ids.append(h_id)
+
+	var sm_ok: bool = (_social_memory != null and is_instance_valid(_social_memory))
+	if sm_ok:
+		_social_memory.broadcast_memory_to_npcs(seed_ids, v_tag, v_subj, _elapsed_t, 0, "Sở Chỉ Huy Trường Sa")
+
+	for si in range(seed_ids.size()):
+		var s_idx: int = _find_npc_idx_by_id(seed_ids[si])
+		if s_idx >= 0 and s_idx < _npc_count:
+			var sn: IslandNPC = _npcs[s_idx]
+			if sn != null and is_instance_valid(sn):
+				sn.record_episodic_event(v_tag, 0.08)
+				if sm_ok:
+					_social_memory.set_mood_energy(sn.npc_id, sn.mood_energy)
+					if s_idx < _slot_cap:
+						_npc_last_synced_mood[s_idx] = sn.mood_energy
+
+	# Propagate 2 controlled waves across nearby outdoor peers (hop 1 -> hop 2, strictly <= MAX_RUMOR_HOP 3!)
+	if sm_ok and _npc_count > 0:
+		var wave1_listeners := PackedStringArray()
+		for si in range(seed_ids.size()):
+			var s_idx: int = _find_npc_idx_by_id(seed_ids[si])
+			if s_idx < 0 or s_idx >= _npc_count:
+				continue
+			var spk: IslandNPC = _npcs[s_idx]
+			if spk == null or not is_instance_valid(spk):
+				continue
+			var npos: Vector3 = spk.global_position
+			var found: int = _query_nearby_indices(Vector2(npos.x, npos.z), 28.0, _query_idx_buf)
+			var batch := PackedStringArray()
+			for fi in range(found):
+				var oi: int = _query_idx_buf[fi]
+				if oi == s_idx or oi < 0 or oi >= _npc_count:
+					continue
+				var peer: IslandNPC = _npcs[oi]
+				if peer != null and is_instance_valid(peer) and not seed_ids.has(peer.npc_id) and batch.size() < 4:
+					batch.append(peer.npc_id)
+					if wave1_listeners.size() < 12 and not wave1_listeners.has(peer.npc_id):
+						wave1_listeners.append(peer.npc_id)
+			if not batch.is_empty():
+				_social_memory.try_propagate_rumor(spk.npc_id, batch, _elapsed_t, spk.display_name)
+		for wi in range(wave1_listeners.size()):
+			var w_idx: int = _find_npc_idx_by_id(wave1_listeners[wi])
+			if w_idx < 0 or w_idx >= _npc_count:
+				continue
+			var wspk: IslandNPC = _npcs[w_idx]
+			if wspk == null or not is_instance_valid(wspk):
+				continue
+			var wpos: Vector3 = wspk.global_position
+			var wfound: int = _query_nearby_indices(Vector2(wpos.x, wpos.z), 22.0, _query_idx_buf)
+			var wbatch := PackedStringArray()
+			for wfi in range(wfound):
+				var woi: int = _query_idx_buf[wfi]
+				if woi == w_idx or woi < 0 or woi >= _npc_count:
+					continue
+				var wpeer: IslandNPC = _npcs[woi]
+				if wpeer != null and is_instance_valid(wpeer) and wbatch.size() < 3:
+					wbatch.append(wpeer.npc_id)
+			if not wbatch.is_empty():
+				_social_memory.try_propagate_rumor(wspk.npc_id, wbatch, _elapsed_t, wspk.display_name)
+
+
 func is_duty_order_locked_for_npc(npc: IslandNPC) -> bool:
 	if npc != null and is_instance_valid(npc) and _is_crew_deployed_or_scrambling(npc):
 		return true
@@ -4566,13 +4714,29 @@ func _tick_utility_slice() -> void:
 			if ddx * ddx + ddz * ddz <= DOG_PET_RADIUS_M * DOG_PET_RADIUS_M:
 				s8 = 1.25 * (0.75 + t_warm * 0.45) * mood_up
 
-		# 9. Polite Greeting to Phuong Anh / 2 Kids (< 6.5m) or Walk-by Nod Greet
+		# 9. Polite Greeting to Phuong Anh / 2 Kids (< 6.5m; < 8.0m during Family Outing!) or Walk-by Nod Greet
 		var s9: float = 0.0
 		if _npc_fam_greet_cd[idx] <= 0.0:
 			if _is_near_commander_family(idx, npc.global_position):
-				s9 = 1.18 * (0.75 + t_warm * 0.40) * mood_up
+				if _family_outing_active:
+					s9 = 1.46 * (0.78 + t_warm * 0.42) * mood_up
+				else:
+					s9 = 1.18 * (0.75 + t_warm * 0.40) * mood_up
 			elif t_ext > 0.52 and npc.need_social > 0.40:
 				s9 = _curve_s(npc.need_social, 0.35, 0.88) * 0.68 * (0.76 + t_warm * 0.44)
+
+		# V15.0.0 Utility AI 2.0 Crowd Synergy during Op #12 (Volleyball/Cultural) & Op #8 (Civic Action) — strictly OUTDOORS!
+		if _active_phys_op_id == "op_volleyball_cultural":
+			if _cached_hour < 19.5:
+				s4 *= 1.48
+				s2 *= 1.24
+			else:
+				s5 *= 1.52
+				s2 *= 1.26
+		elif _active_phys_op_id == "op_civic_action":
+			s2 *= 1.34
+			if not npc.is_military:
+				s7 *= 1.38
 
 		_cand_scores[0] = s0 + (HYSTERESIS_BONUS if last_cat == 0 else 0.0)
 		_cand_scores[1] = s1 + (HYSTERESIS_BONUS if last_cat == 1 else 0.0)
@@ -5153,10 +5317,11 @@ func _try_start_seaside_and_spectacle_watch(idx: int, npc: IslandNPC) -> bool:
 				_npc_intent_text[idx] = "Đang thưởng hương hoa Bàng Vuông nở đêm"
 				return true
 
-	# 4b. Volleyball 3v3 Active Match Spectator (attracts nearby free NPCs to cheer_clap!)
-	if _prev_vball_active:
+	# 4b. Volleyball 3v3 Active Match Spectator (attracts nearby free outdoor NPCs to cheer_clap!)
+	if _prev_vball_active or (_active_phys_op_id == "op_volleyball_cultural" and _cached_hour < 19.5):
 		var d_vb_sq: float = Vector2(npos.x - VBALL_COURT_CENTER.x, npos.z - VBALL_COURT_CENTER.z).length_squared()
-		if d_vb_sq <= 75.0 * 75.0:
+		var vb_max_r: float = 95.0 if _active_phys_op_id == "op_volleyball_cultural" else 75.0
+		if d_vb_sq <= vb_max_r * vb_max_r:
 			var spot_v: Vector3 = _pick_spread_watch_spot(VBALL_SPECTATOR_SPOTS, idx, npc)
 			var look_vb: Vector3 = VBALL_COURT_CENTER + Vector3(0.0, 1.8, 0.0)
 			var wd_v: float = Vector2(spot_v.x - npos.x, spot_v.z - npos.z).length()
@@ -5281,10 +5446,11 @@ func _try_start_weekend_and_evening_leisure(idx: int, npc: IslandNPC) -> bool:
 			_npc_intent_text[idx] = "Đang tập dưỡng sinh đón bình minh"
 			return true
 
-	# 5c. Evening Guitar Circle near Open-Air Canteen / Cultural Plaza (17:30-21:30)
+	# 5c. Evening Guitar Circle & Op #12 Cultural Night Outdoor Audience near Cultural Plaza (17:30-21:30, strictly OUTDOORS!)
 	if _cached_hour >= 17.5 and _cached_hour < 21.5:
 		var d_cult_sq: float = Vector2(npos.x - CULTURAL_PLAZA_POS.x, npos.z - CULTURAL_PLAZA_POS.z).length_squared()
-		if d_cult_sq <= 55.0 * 55.0:
+		var cult_r: float = 75.0 if _active_phys_op_id == "op_volleyball_cultural" else 55.0
+		if d_cult_sq <= cult_r * cult_r:
 			# Join existing guitarist as cheering/singing listener!
 			if _guitar_host_idx >= 0 and _guitar_host_idx != idx and _guitar_timer > 4.0 and _guitar_host_idx < _npc_count:
 				var host: IslandNPC = _npcs[_guitar_host_idx]
@@ -5295,14 +5461,14 @@ func _try_start_weekend_and_evening_leisure(idx: int, npc: IslandNPC) -> bool:
 					var listen_pose: String = "sing" if ((npc._rng_seed % 2) == 0) else "cheer_clap"
 					var bark_g: String = ""
 					if allow_barks and (npc._rng_seed % 3 == 0) and stand_l.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
-						bark_g = _pick_from_pool(BARK_GUITAR_CHEER, npc._rng_seed)
+						bark_g = _pick_from_pool(BARK_CULTURAL_NIGHT_CHEER if _active_phys_op_id == "op_volleyball_cultural" else BARK_GUITAR_CHEER, npc._rng_seed)
 					var dur_l: float = minf(_guitar_timer, 12.0)
 					if npc.apply_brain_reflex("utility_micro", 38, dur_l, stand_l, look_h, listen_pose, bark_g, _human_delay(npc._rng_seed, 37) * 0.4, "none"):
 						npc.set_gaze_override(look_h, dur_l, 39)
 						_npc_utility_cd[idx] = dur_l + 16.0
 						_npc_intent_text[idx] = "Đang nghe đàn guitar giao lưu buổi tối"
 						return true
-			# Or become the guitarist!
+			# Or become the guitarist (or gather outdoors at Cultural Plaza during Op #12)!
 			elif _guitar_host_idx < 0 and npc.body_type != "monk_elder":
 				var g_spot: Vector3 = npc.snap_point_to_navmesh(CULTURAL_PLAZA_POS + Vector3(0.8, 0.0, 1.2))
 				var wd_g: float = Vector2(g_spot.x - npos.x, g_spot.z - npos.z).length()
@@ -5311,10 +5477,23 @@ func _try_start_weekend_and_evening_leisure(idx: int, npc: IslandNPC) -> bool:
 					_guitar_host_idx = idx
 					_guitar_timer = dur_g
 					_guitar_pos = g_spot
-					if _cached_is_weekend:
-						_record_npc_memory(npc, "weekend_leisure", "Đêm đàn guitar văn nghệ cuối tuần", 0.10)
+					if _cached_is_weekend or _active_phys_op_id == "op_volleyball_cultural":
+						_record_npc_memory(npc, "weekend_leisure", "Đêm văn nghệ đàn guitar quân dân Trường Sa", 0.10)
 					_npc_utility_cd[idx] = dur_g + 25.0
 					_npc_intent_text[idx] = "Đang đàn guitar giao lưu buổi tối"
+					return true
+			elif _active_phys_op_id == "op_volleyball_cultural":
+				var ang_c: float = float((npc._rng_seed * 47) % 360) * (PI / 180.0)
+				var stand_c: Vector3 = npc.snap_point_to_navmesh(CULTURAL_PLAZA_POS + Vector3(cos(ang_c) * 3.4, 0.0, sin(ang_c) * 3.4))
+				var look_c: Vector3 = CULTURAL_PLAZA_POS + Vector3(0.0, 1.6, 0.0)
+				var bark_c: String = ""
+				if allow_barks and (npc._rng_seed % 3 == 0) and stand_c.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
+					bark_c = _pick_from_pool(BARK_CULTURAL_NIGHT_CHEER, npc._rng_seed)
+				var dur_c: float = 11.0 + float(npc._rng_seed % 5)
+				if npc.apply_brain_reflex("utility_micro", 38, dur_c, stand_c, look_c, "cheer_clap", bark_c, _human_delay(npc._rng_seed, 37) * 0.4, "none"):
+					npc.set_gaze_override(look_c, dur_c, 39)
+					_npc_utility_cd[idx] = dur_c + 14.0
+					_npc_intent_text[idx] = "Đang cổ vũ Đêm Văn Nghệ Quân Dân"
 					return true
 
 	# 5d. Coastal Seawall Fishing (strongly boosted Sat-Sun, or fishermen / off-duty relax!)
@@ -5526,7 +5705,8 @@ func _try_start_pet_dog_interact(idx: int, npc: IslandNPC) -> bool:
 func _is_near_commander_family(self_idx: int, pos: Vector3) -> bool:
 	if self_idx == _fam_wife_idx or self_idx == _fam_son_idx or self_idx == _fam_daughter_idx:
 		return false
-	var r2: float = FAM_GREET_RADIUS_M * FAM_GREET_RADIUS_M
+	var eff_r: float = FAM_OUTING_GREET_RADIUS_M if _family_outing_active else FAM_GREET_RADIUS_M
+	var r2: float = eff_r * eff_r
 	for k in range(3):
 		var fi: int = _fam_wife_idx if k == 0 else (_fam_son_idx if k == 1 else _fam_daughter_idx)
 		if fi < 0 or fi >= _npc_count:
@@ -5551,9 +5731,10 @@ func _try_start_family_or_walk_greet(idx: int, npc: IslandNPC) -> bool:
 		and (npc._moving_speed > 0.35 or npc._cached_horiz_vel.length_squared() > 0.35 * 0.35)
 	)
 
-	# 9a. Polite warm greeting to Phuong Anh / Quoc Minh / Minh Anh (< 6.5m, CD 45s)
+	# 9a. Polite warm greeting to Phuong Anh / Quoc Minh / Minh Anh (< 6.5m; < 8.0m during Family Outing, CD >= 45s!)
 	if npc.faction_group != "commander_family":
-		var r2: float = FAM_GREET_RADIUS_M * FAM_GREET_RADIUS_M
+		var eff_r: float = FAM_OUTING_GREET_RADIUS_M if _family_outing_active else FAM_GREET_RADIUS_M
+		var r2: float = eff_r * eff_r
 		var best_f: IslandNPC = null
 		var best_fd2: float = r2
 		for k in range(3):
@@ -5569,7 +5750,16 @@ func _try_start_family_or_walk_greet(idx: int, npc: IslandNPC) -> bool:
 		if best_f != null:
 			var bark: String = ""
 			if allow_barks and npos.distance_squared_to(ref_pos) <= BARK_VISIBLE_DIST_SQ:
-				if best_f.npc_id == "fam_wife":
+				if _family_outing_active:
+					if npc.body_type == "monk_elder":
+						bark = _pick_from_pool(BARK_OUTING_GREET_MONK, npc._rng_seed)
+					elif npc.is_child:
+						bark = _pick_from_pool(BARK_OUTING_GREET_CHILD, npc._rng_seed)
+					elif npc.is_military:
+						bark = _pick_from_pool(BARK_OUTING_GREET_MIL, npc._rng_seed)
+					else:
+						bark = _pick_from_pool(BARK_OUTING_GREET_CIV, npc._rng_seed)
+				elif best_f.npc_id == "fam_wife":
 					bark = _pick_from_pool(BARK_GREET_WIFE, npc._rng_seed)
 				elif best_f.npc_id == "fam_son":
 					bark = _pick_from_pool(BARK_GREET_SON, npc._rng_seed)
@@ -5579,9 +5769,9 @@ func _try_start_family_or_walk_greet(idx: int, npc: IslandNPC) -> bool:
 			var look_f: Vector3 = _npc_eye_pos(best_f)
 			if npc.apply_brain_reflex("utility_micro", 44, 2.8, Vector3.INF, look_f, g_pose, bark, _human_delay(npc._rng_seed, 43) * 0.4, "none" if not npc.is_military else ""):
 				npc.set_gaze_override(look_f, 2.8, 45)
-				_npc_fam_greet_cd[idx] = 45.0 + float(npc._rng_seed % 12)
+				_npc_fam_greet_cd[idx] = (48.0 if _family_outing_active else 45.0) + float(npc._rng_seed % 14)
 				_npc_utility_cd[idx] = 9.0
-				_npc_intent_text[idx] = "Đang chào hỏi gia đình Thủ Trưởng"
+				_npc_intent_text[idx] = "Đang vẫy chào gia đình Thủ Trưởng đi dạo đảo" if _family_outing_active else "Đang chào hỏi gia đình Thủ Trưởng"
 				return true
 
 	# 9b. Friendly passing walk_nod_greet (strictly while moving!) or stationary nod/wave with a familiar peer (< 4.8m)
@@ -5861,6 +6051,27 @@ func _try_form_social_cluster(seed_idx: int) -> bool:
 	_cl_line1[cid] = lines[0] if lines.size() >= 1 and not lines[0].is_empty() else _get_cluster_fallback_line(topic, variant, 1)
 	_cl_line2[cid] = lines[1] if lines.size() >= 2 and not lines[1].is_empty() else _get_cluster_fallback_line(topic, variant, 2)
 	_cl_line3[cid] = lines[2] if lines.size() >= 3 and not lines[2].is_empty() else _get_cluster_fallback_line(topic, variant, 3)
+
+	# V15.0.0 Op #8 Civic Action & Op #12 Volleyball/Cultural outdoor event chatter (adult non-family clusters)
+	var no_kids_or_monk: bool = (
+		not has_cmd_family
+		and not npc_a.is_child and not npc_b.is_child and (npc_c == null or not npc_c.is_child)
+		and npc_a.body_type != "monk_elder" and npc_b.body_type != "monk_elder" and (npc_c == null or npc_c.body_type != "monk_elder")
+	)
+	if rumor_tag.is_empty() and no_kids_or_monk:
+		if _active_phys_op_id == "op_civic_action":
+			_cl_line1[cid] = _pick_from_pool(BARK_CIVIC_ACTION_CHAT, script_seed)
+			_cl_line2[cid] = "Quân với dân đồng lòng thế này thì khu thị trấn và vườn tăng gia ngày càng xanh đẹp!"
+			_cl_line3[cid] = "Xong việc mình sang phụ thêm một tay cho kịp tiến độ buổi chiều nhé!"
+		elif _active_phys_op_id == "op_volleyball_cultural":
+			if _cached_hour >= 17.5:
+				_cl_line1[cid] = _pick_from_pool(BARK_CULTURAL_NIGHT_CHEER, script_seed)
+				_cl_line2[cid] = "Nghe chú Đạt đệm guitar với anh em hát về biển đảo nghe đã tai quá!"
+				_cl_line3[cid] = "Đêm văn nghệ quân dân thế này gắn kết tình cảm cả đảo thật tuyệt!"
+			else:
+				_cl_line1[cid] = _pick_from_pool(BARK_VBALL_CHEER, script_seed)
+				_cl_line2[cid] = "Giải bóng chuyền 3v3 hôm nay đội nào cũng đánh nhiệt huyết quá trời!"
+				_cl_line3[cid] = "Lát mình tiến lại sát sân cổ vũ thêm cho không khí càng sôi động!"
 
 	var cl_intent: String = "Đang bàn chuyện tin mới trên đảo" if not rumor_tag.is_empty() else ("Đang rủ đồng đội chuyện trò" if npc_a.is_military else "Đang trò chuyện cùng bà con")
 	for mi in range(m_cnt):

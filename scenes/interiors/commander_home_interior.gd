@@ -178,6 +178,13 @@ var _family_photo_tex: ImageTexture = null
 var _family_photo_mat: StandardMaterial3D = null
 var _family_photo_mesh: MeshInstance3D = null
 
+# V15.0.0 Holiday Birthday Cake & Fresh Flower Vase on Dining Table (<= 2 MeshInstance3D, 0 dynamic lights, hidden on normal days = 0 DC)
+var _birthday_cake_group: Node3D = null
+var _birthday_cake_mesh: MeshInstance3D = null
+var _birthday_flames_mesh: MeshInstance3D = null
+var _birthday_cake_mat: StandardMaterial3D = null
+var _birthday_flames_mat: StandardMaterial3D = null
+
 # Shared Disciplined Interior PBR Palette (~16-18 batched materials -> ~20-24 DC total!)
 var _m_floor_wood: StandardMaterial3D = null
 var _m_wall_cream: StandardMaterial3D = null
@@ -215,8 +222,15 @@ func _ready() -> void:
 	_build_indoor_pet_corner()
 	_build_panoramic_windows_and_decor()
 	WorldBuilderUtils.batch_static_meshes(self, 0.0)
+	_build_birthday_cake_and_vase()
 	_spawn_indoor_pet_dog()
 	_enforce_layer2_recursive(self)
+	if _tv_game_state != null:
+		if _tv_game_state.has_signal("calendar_date_changed") and not _tv_game_state.is_connected("calendar_date_changed", _on_home_calendar_date_changed):
+			_tv_game_state.connect("calendar_date_changed", _on_home_calendar_date_changed)
+		if _tv_game_state.has_signal("day_changed") and not _tv_game_state.is_connected("day_changed", _on_home_day_changed):
+			_tv_game_state.connect("day_changed", _on_home_day_changed)
+	refresh_home_holiday_decor()
 	_trigger_port_view_refresh(true)
 	_trigger_tv_refresh(true)
 
@@ -256,7 +270,24 @@ func _exit_tree() -> void:
 	_tv_tex = null
 	_tv_img = null
 	_tv_bg = null
+	if _tv_game_state != null and is_instance_valid(_tv_game_state):
+		if _tv_game_state.has_signal("calendar_date_changed") and _tv_game_state.is_connected("calendar_date_changed", _on_home_calendar_date_changed):
+			_tv_game_state.disconnect("calendar_date_changed", _on_home_calendar_date_changed)
+		if _tv_game_state.has_signal("day_changed") and _tv_game_state.is_connected("day_changed", _on_home_day_changed):
+			_tv_game_state.disconnect("day_changed", _on_home_day_changed)
 	_tv_game_state = null
+
+	if _birthday_cake_mesh != null and is_instance_valid(_birthday_cake_mesh):
+		_birthday_cake_mesh.material_override = null
+		_birthday_cake_mesh.mesh = null
+	_birthday_cake_mesh = null
+	if _birthday_flames_mesh != null and is_instance_valid(_birthday_flames_mesh):
+		_birthday_flames_mesh.material_override = null
+		_birthday_flames_mesh.mesh = null
+	_birthday_flames_mesh = null
+	_birthday_cake_mat = null
+	_birthday_flames_mat = null
+	_birthday_cake_group = null
 
 	if _family_photo_mat != null:
 		_family_photo_mat.albedo_texture = null
@@ -1098,7 +1129,7 @@ func _build_zone1_living_room_and_veranda() -> void:
 	_build_family_photo_feature_wall(living, Vector3(-1.95, 0.0, -2.68))
 
 	# Living Room Slots & Interactables (preserves sit_tea for SitChillController!)
-	_register_interactable("brew_tea", "[E] Pha trà sen ấm (+35 Thể lực)", Vector3(sx, 0.65, 2.85), 2.6)
+	_register_interactable("brew_tea", "[E] Uống trà sen & Trò chuyện cùng Phương Anh", Vector3(sx, 0.65, 2.85), 2.6)
 	_register_slot("sit_tea", "drink_tea", Vector3(sx, 0.0, 4.18), 0.0, 0.535)
 	_register_slot("sofa_wife", "sit_talk", Vector3(sx - 0.92, 0.0, 4.18), 0.0, 0.535)
 	_register_slot("sofa_kid", "sit_chair", Vector3(sx + 0.92, 0.0, 4.18), 0.0, 0.535)
@@ -1535,8 +1566,9 @@ func _build_zone2_kitchen_and_family_dining() -> void:
 	InteriorVisualUtils.add_cyl(kit, Vector3(dx - 0.045, ty + 0.134, dz + 0.025), 0.036, 0.036, 0.014, _m_red, false, false, 8)
 	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.045, ty + 0.134, dz - 0.030), 0.032, 0.032, 0.014, _m_green, false, false, 8)
 	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.010, ty + 0.134, dz + 0.045), 0.028, 0.028, 0.014, _m_green, false, false, 8)
-	var soup_ladle := InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.11, ty + 0.175, dz - 0.06), 0.009, 0.010, 0.22, _m_steel, false, false, 6)
-	soup_ladle.rotation = Vector3(-0.35, 0.20, -0.58)
+	# Ladle rests cleanly on SE (+X/+Z) bowl rim leaning away from North (-Z) birthday cake spot!
+	var soup_ladle := InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.096, ty + 0.157, dz + 0.167), 0.009, 0.010, 0.22, _m_steel, false, false, 6)
+	soup_ladle.rotation = Vector3(0.71, 0.52, 0.0)
 
 	# 2. Ceramic Clay-Pot Braised Fish ("Ca kho to") on East center
 	InteriorVisualUtils.add_cyl(kit, Vector3(dx + 0.37, ty + 0.056, dz + 0.05), 0.150, 0.128, 0.112, _m_wood_mahogany, false, false, 12)
@@ -1588,7 +1620,7 @@ func _build_zone2_kitchen_and_family_dining() -> void:
 	_register_slot("dining_son", "eat_meal", Vector3(dx + 0.50, 0.0, dz - 0.85), PI, 0.47)
 	_register_slot("dining_daughter", "eat_meal", Vector3(dx + 0.50, 0.0, dz + 0.85), 0.0, 0.47)
 	_register_slot("dining_commander", "eat_meal", Vector3(-8.85, 0.0, 5.30), 0.0, 0.47)
-	_register_interactable("commander_family_meal", "[E] Ăn cơm cùng gia đình", Vector3(dx, 0.85, dz), 2.7)
+	_register_interactable("commander_family_meal", "[E] Quây quần Bữa Cơm Gia Đình", Vector3(dx, 0.85, dz), 2.7)
 
 
 func _add_teak_chair(parent: Node3D, pos: Vector3, rot_y: float, seat_h: float = 0.47) -> void:
@@ -1777,7 +1809,7 @@ func _build_zone4_kids_bedroom_and_study() -> void:
 	_register_slot("sleep_daughter", "sleep", Vector3(-9.45, 0.56, -4.40), -PI * 0.5)
 	_register_slot("study_son", "study_class", Vector3(desk_x - 0.62, 0.0, -6.82), 0.0, 0.45)
 	_register_slot("study_daughter", "study_class", Vector3(desk_x + 0.62, 0.0, -6.82), 0.0, 0.45)
-	_register_interactable("kids_study_desk", "[E] Xem Góc Học Tập Quốc Minh & Minh Anh", Vector3(desk_x, 0.90, -6.48), 2.5)
+	_register_interactable("kids_study_desk", "[E] Kèm Quốc Minh & Minh Anh học bài", Vector3(desk_x, 0.90, -6.48), 2.5)
 
 
 func _add_kids_single_bed(parent: Node3D, pos: Vector3, quilt_mat: Material, node_name: String) -> void:
@@ -2075,3 +2107,193 @@ func _add_window_frame_and_curtains(parent: Node3D, pos: Vector3, rot_y: float, 
 		for pi in range(2):
 			var px := cx + (float(pi) - 0.5) * (curt_w * 0.42)
 			InteriorVisualUtils.add_cyl(win, Vector3(px, rod_y - curt_h * 0.5 - 0.03, depth + 0.07), curt_w * 0.24, curt_w * 0.28, curt_h, _m_cushion_cream, false, false, 8)
+
+
+func _on_home_calendar_date_changed(_date_dict: Dictionary) -> void:
+	refresh_home_holiday_decor()
+
+
+func _on_home_day_changed(_day_number: int) -> void:
+	refresh_home_holiday_decor()
+
+
+func refresh_home_holiday_decor() -> void:
+	var show_cake: bool = false
+	var gs := _tv_game_state
+	if gs == null or not is_instance_valid(gs):
+		gs = get_node_or_null("/root/GameState")
+	if gs != null and gs.has_method("get_holiday_for_day"):
+		var hv: Variant = gs.call("get_holiday_for_day")
+		if hv is Dictionary:
+			show_cake = bool((hv as Dictionary).get("has_cake", false))
+	if _birthday_cake_group != null and is_instance_valid(_birthday_cake_group):
+		_birthday_cake_group.visible = show_cake
+
+
+func _build_birthday_cake_and_vase() -> void:
+	# V15.0.0 Dining Table Birthday Cake + Fresh Flower Vase at exact dining center (-8.35, 0.80, 4.45)
+	# Strictly <= 2 MeshInstance3D, 0 dynamic lights, cast_shadow = OFF, default visible = false (0 DC on normal days!)
+	var grp := Node3D.new()
+	grp.name = "DiningBirthdayCakeGroup"
+	grp.position = Vector3(-8.35, 0.80, 4.45)
+	grp.visible = false
+	grp.set_meta("no_batch", true)
+	add_child(grp)
+	_birthday_cake_group = grp
+
+	# Mesh 1: 2-tier cream-strawberry birthday cake + 3 candle sticks + festive fresh flower vase
+	var st_cake := SurfaceTool.new()
+	st_cake.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 2-Tier Cream-Strawberry Cake positioned cleanly on North table half (table Z in [-0.57..+0.57]):
+	# Center Z = -0.43, plate r_top = 0.138 -> North rim Z = -0.568 (inside -0.570 edge), South rim Z = -0.292 (>= 10.2 cm clear of center soup bowl rim Z = -0.190!).
+	var cake_c := Vector3(0.0, 0.0, -0.43)
+	var col_plate := Color(0.97, 0.96, 0.93, 1.0)
+	var col_gold := Color(0.92, 0.75, 0.24, 1.0)
+	var col_cream := Color(0.99, 0.94, 0.86, 1.0)
+	var col_pink := Color(0.96, 0.62, 0.72, 1.0)
+	var col_berry := Color(0.86, 0.14, 0.18, 1.0)
+	var col_leaf := Color(0.20, 0.62, 0.28, 1.0)
+
+	# Porcelain plate with gilded rim
+	_cake_add_cyl(st_cake, cake_c + Vector3(0.0, 0.007, 0.0), 0.138, 0.124, 0.014, 14, col_plate)
+	_cake_add_cyl(st_cake, cake_c + Vector3(0.0, 0.015, 0.0), 0.135, 0.135, 0.005, 14, col_gold)
+
+	# Tier 1: vanilla cream sponge + strawberry frosting collar + 8 red strawberries
+	_cake_add_cyl(st_cake, cake_c + Vector3(0.0, 0.060, 0.0), 0.118, 0.122, 0.088, 14, col_cream)
+	_cake_add_cyl(st_cake, cake_c + Vector3(0.0, 0.104, 0.0), 0.122, 0.120, 0.014, 14, col_pink)
+	for si in range(8):
+		var a: float = float(si) * (TAU / 8.0)
+		var bp := cake_c + Vector3(cos(a) * 0.098, 0.119, sin(a) * 0.098)
+		_cake_add_cyl(st_cake, bp, 0.010, 0.014, 0.022, 6, col_berry)
+
+	# Tier 2: upper cream tier + pink piping ring + 6 small strawberries
+	_cake_add_cyl(st_cake, cake_c + Vector3(0.0, 0.146, 0.0), 0.080, 0.084, 0.072, 12, col_cream)
+	_cake_add_cyl(st_cake, cake_c + Vector3(0.0, 0.183, 0.0), 0.084, 0.082, 0.012, 12, col_pink)
+	for si2 in range(6):
+		var a2: float = float(si2) * (TAU / 6.0) + 0.30
+		var bp2 := cake_c + Vector3(cos(a2) * 0.064, 0.196, sin(a2) * 0.064)
+		_cake_add_cyl(st_cake, bp2, 0.008, 0.012, 0.018, 6, col_berry)
+
+	# 3 festive birthday candle sticks on top of Tier 2
+	var candle_offsets: Array[Vector3] = [
+		Vector3(-0.028, 0.189,  0.014),
+		Vector3( 0.000, 0.189, -0.022),
+		Vector3( 0.028, 0.189,  0.014),
+	]
+	var candle_cols: Array[Color] = [
+		Color(0.95, 0.38, 0.56, 1.0),
+		Color(0.98, 0.84, 0.24, 1.0),
+		Color(0.32, 0.72, 0.96, 1.0),
+	]
+	for ci in range(3):
+		var cbase := cake_c + candle_offsets[ci]
+		_cake_add_cyl(st_cake, cbase + Vector3(0.0, 0.028, 0.0), 0.0075, 0.0085, 0.056, 8, candle_cols[ci])
+
+	# Festive Fresh Flower Vase on open West surface of dining table (-0.72, 0.0, 0.02)
+	var vase_c := Vector3(-0.72, 0.0, 0.02)
+	var col_vase := Color(0.84, 0.94, 0.96, 1.0)
+	var col_vase_band := Color(0.18, 0.52, 0.74, 1.0)
+	_cake_add_cyl(st_cake, vase_c + Vector3(0.0, 0.045, 0.0), 0.068, 0.052, 0.090, 12, col_vase)
+	_cake_add_cyl(st_cake, vase_c + Vector3(0.0, 0.112, 0.0), 0.042, 0.068, 0.046, 12, col_vase_band)
+	_cake_add_cyl(st_cake, vase_c + Vector3(0.0, 0.160, 0.0), 0.056, 0.040, 0.052, 12, col_vase)
+
+	# Fresh bouquet: green foliage crown + 7 festive red/gold/pink blossoms
+	var bloom_specs: Array[Array] = [
+		[Vector3( 0.00, 0.275,  0.00), Color(0.92, 0.18, 0.24, 1.0), 0.032],
+		[Vector3(-0.05, 0.250,  0.03), Color(0.98, 0.80, 0.22, 1.0), 0.028],
+		[Vector3( 0.05, 0.252,  0.03), Color(0.98, 0.56, 0.72, 1.0), 0.028],
+		[Vector3(-0.04, 0.255, -0.04), Color(0.98, 0.56, 0.72, 1.0), 0.027],
+		[Vector3( 0.04, 0.250, -0.04), Color(0.98, 0.80, 0.22, 1.0), 0.027],
+		[Vector3( 0.00, 0.232,  0.06), Color(0.92, 0.18, 0.24, 1.0), 0.025],
+		[Vector3( 0.00, 0.232, -0.06), Color(0.98, 0.94, 0.88, 1.0), 0.025],
+	]
+	for lf_i in range(6):
+		var la: float = float(lf_i) * (TAU / 6.0)
+		var lpos := vase_c + Vector3(cos(la) * 0.058, 0.205, sin(la) * 0.058)
+		_cake_add_cyl(st_cake, lpos, 0.028, 0.012, 0.040, 6, col_leaf)
+	for bs: Array in bloom_specs:
+		var b_ofs: Vector3 = bs[0] as Vector3
+		var b_col: Color = bs[1] as Color
+		var b_rad: float = float(bs[2])
+		_cake_add_cyl(st_cake, vase_c + Vector3(b_ofs.x * 0.65, 0.200, b_ofs.z * 0.65), 0.005, 0.006, 0.085, 5, col_leaf)
+		_cake_add_cyl(st_cake, vase_c + b_ofs, b_rad * 0.82, b_rad, b_rad * 1.15, 7, b_col)
+
+	st_cake.generate_normals()
+	var cake_mesh := st_cake.commit()
+	_birthday_cake_mat = StandardMaterial3D.new()
+	_birthday_cake_mat.vertex_color_use_as_albedo = true
+	_birthday_cake_mat.albedo_color = Color.WHITE
+	_birthday_cake_mat.roughness = 0.46
+	_birthday_cake_mat.metallic = 0.04
+	_birthday_cake_mat.metallic_specular = 0.24
+
+	var cake_mi := MeshInstance3D.new()
+	cake_mi.name = "BirthdayCakeAndVaseMesh"
+	cake_mi.mesh = cake_mesh
+	cake_mi.material_override = _birthday_cake_mat
+	cake_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cake_mi.layers = 2
+	cake_mi.set_meta("no_batch", true)
+	grp.add_child(cake_mi)
+	_birthday_cake_mesh = cake_mi
+
+	# Mesh 2: 3 small warm unshaded emissive candle flames (0 dynamic lights!)
+	var st_flames := SurfaceTool.new()
+	st_flames.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var col_flame_core := Color(1.45, 1.32, 0.85, 1.0)
+	var col_flame_outer := Color(1.38, 0.72, 0.22, 1.0)
+	for ci in range(3):
+		var fpos := cake_c + candle_offsets[ci] + Vector3(0.0, 0.066, 0.0)
+		_cake_add_cyl(st_flames, fpos, 0.002, 0.011, 0.026, 6, col_flame_outer)
+		_cake_add_cyl(st_flames, fpos + Vector3(0.0, -0.003, 0.0), 0.001, 0.006, 0.016, 6, col_flame_core)
+
+	var flames_mesh := st_flames.commit()
+	_birthday_flames_mat = StandardMaterial3D.new()
+	_birthday_flames_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_birthday_flames_mat.vertex_color_use_as_albedo = true
+	_birthday_flames_mat.albedo_color = Color.WHITE
+	_birthday_flames_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var flames_mi := MeshInstance3D.new()
+	flames_mi.name = "BirthdayCandleFlamesMesh"
+	flames_mi.mesh = flames_mesh
+	flames_mi.material_override = _birthday_flames_mat
+	flames_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flames_mi.layers = 2
+	flames_mi.set_meta("no_batch", true)
+	grp.add_child(flames_mi)
+	_birthday_flames_mesh = flames_mi
+
+
+static func _cake_add_cyl(
+	st: SurfaceTool,
+	center: Vector3,
+	r_top: float,
+	r_bot: float,
+	height: float,
+	sides: int,
+	col: Color
+) -> void:
+	var hy: float = height * 0.5
+	var top_c := center + Vector3(0.0,  hy, 0.0)
+	var bot_c := center + Vector3(0.0, -hy, 0.0)
+	for i in range(sides):
+		var a0: float = float(i) * (TAU / float(sides))
+		var a1: float = float(i + 1) * (TAU / float(sides))
+		var t0 := Vector3(center.x + cos(a0) * r_top, center.y + hy, center.z + sin(a0) * r_top)
+		var t1 := Vector3(center.x + cos(a1) * r_top, center.y + hy, center.z + sin(a1) * r_top)
+		var b0 := Vector3(center.x + cos(a0) * r_bot, center.y - hy, center.z + sin(a0) * r_bot)
+		var b1 := Vector3(center.x + cos(a1) * r_bot, center.y - hy, center.z + sin(a1) * r_bot)
+		st.set_color(col); st.add_vertex(t0)
+		st.set_color(col); st.add_vertex(t1)
+		st.set_color(col); st.add_vertex(b1)
+		st.set_color(col); st.add_vertex(t0)
+		st.set_color(col); st.add_vertex(b1)
+		st.set_color(col); st.add_vertex(b0)
+		st.set_color(col); st.add_vertex(top_c)
+		st.set_color(col); st.add_vertex(t1)
+		st.set_color(col); st.add_vertex(t0)
+		st.set_color(col); st.add_vertex(bot_c)
+		st.set_color(col); st.add_vertex(b0)
+		st.set_color(col); st.add_vertex(b1)

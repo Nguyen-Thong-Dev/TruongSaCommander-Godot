@@ -83,6 +83,9 @@ enum SarStage {
 var _game_state: Node = null
 var _ocean_physics: Node = null
 var _audio_mgr: Node = null
+var _phys_ops_dir: Node = null
+var _daily_life_dir: Node = null
+var _po_lookup_accum: float = 0.0
 var _hud_ref: Node = null
 var _rhib_cano: Node = null
 var _cached_ec225: Node3D = null
@@ -227,6 +230,8 @@ var _ap_wp_idx: int = 0
 var _ap_loop_patrol: bool = false
 var _ap_last_yaw_err: float = 0.0
 var _ap_last_dist: float = 9999.0
+var _ap_deter_wc_auto: bool = false
+var _ap_deter_repath_accum: float = 0.0
 var _fleet_speed_cap_mps: float = 0.0
 var _active_route_cache: PackedVector2Array = PackedVector2Array()
 var _telemetry_cache: Dictionary = {}
@@ -265,6 +270,8 @@ func _ready() -> void:
 	_game_state = get_node_or_null("/root/GameState")
 	_ocean_physics = get_node_or_null("/root/OceanPhysics")
 	_audio_mgr = get_node_or_null("/root/AudioManager")
+	_phys_ops_dir = get_node_or_null("/root/PhysicalOperationsDirector")
+	_daily_life_dir = get_node_or_null("/root/DailyLifeDirector")
 	_has_ocean_wave_forces = (_ocean_physics != null and _ocean_physics.has_method("sample_vessel_wave_forces_4pt"))
 	_has_ocean_orb_slope = (_ocean_physics != null and _ocean_physics.has_method("sample_wave_orbital_and_slope"))
 	_has_ocean_calm = (_ocean_physics != null and _ocean_physics.has_method("get_ocean_calm_factor"))
@@ -397,6 +404,9 @@ func _exit_tree() -> void:
 	_game_state = null
 	_ocean_physics = null
 	_audio_mgr = null
+	_phys_ops_dir = null
+	_daily_life_dir = null
+	_ap_deter_wc_auto = false
 	_hud_ref = null
 
 
@@ -777,7 +787,10 @@ func dispatch_maritime_sar(target_xz: Vector2, victim_info: Dictionary = {}) -> 
 	_sar_stage_label = "Cơ động ra hiện trường cứu hộ"
 	_start_autopilot_to("sar_mission", "Cứu Hộ SAR (%.0f, %.0f)" % [target_xz.x, target_xz.y], [standoff], false)
 	sar_mission_state_changed.emit(VESSEL_ID, "transit", "CSB 8005 rời Cầu Cảng 3 Tây cơ động ra hiện trường cứu hộ!")
-	vessel_announcement.emit("[CSB 8005] Nhận lệnh cứu hộ khẩn cấp! Rời Cầu Cảng 3 Tây cơ động ra tọa độ (%.0f, %.0f)." % [target_xz.x, target_xz.y])
+	if _is_controlling:
+		vessel_announcement.emit("[CSB 8005] Nhận lệnh cứu hộ khẩn cấp! Rời Cầu Cảng 3 Tây cơ động ra tọa độ (%.0f, %.0f)." % [target_xz.x, target_xz.y])
+	else:
+		_log_navy_quiet("[CSB 8005] Rời Cầu Cảng 3 Tây cơ động ra hiện trường cứu hộ (%.0f, %.0f)." % [target_xz.x, target_xz.y])
 	return true
 
 
@@ -908,7 +921,10 @@ func _step_sar_mission(dt: float) -> void:
 				_sar_victim_info.clear()
 				sar_mission_state_changed.emit(VESSEL_ID, "docked_at_pier", "CSB 8005 đã cập Cầu Cảng 3 Tây bàn giao nạn nhân cho Xe Cấp Cứu 115!")
 				sar_victim_docked_at_pier.emit(VESSEL_ID, SAR_PIER_PICKUP_POS, done_info)
-				vessel_announcement.emit("[CSB 8005] Đã cập chuẩn Cầu Cảng 3 Tây an toàn! Bàn giao nạn nhân cho lực lượng Quân Y 115.")
+				if _is_controlling:
+					vessel_announcement.emit("[CSB 8005] Đã cập chuẩn Cầu Cảng 3 Tây an toàn! Bàn giao nạn nhân cho lực lượng Quân Y 115.")
+				else:
+					_log_navy_quiet("[CSB 8005] Đã cập Cầu Cảng 3 Tây bàn giao nạn nhân cho lực lượng Quân Y 115.")
 
 
 func _on_sar_rhib_picked_up() -> void:
@@ -929,27 +945,102 @@ func _on_sar_rhib_recovered() -> void:
 
 
 # ==============================================================================
+# SAFE EXTERNAL LOOKUPS & QUIET COMMAND LOGGING (ZERO-ALLOC HOT PATH)
+# ==============================================================================
+
+func _resolve_phys_ops(dt: float = 0.0) -> Node:
+	if _phys_ops_dir != null and is_instance_valid(_phys_ops_dir):
+		return _phys_ops_dir
+	if dt <= 0.0:
+		_phys_ops_dir = get_node_or_null("/root/PhysicalOperationsDirector")
+		return _phys_ops_dir
+	_po_lookup_accum += dt
+	if _po_lookup_accum >= 1.0:
+		_po_lookup_accum = 0.0
+		_phys_ops_dir = get_node_or_null("/root/PhysicalOperationsDirector")
+	return _phys_ops_dir
+
+
+func _log_navy_quiet(msg: String) -> void:
+	if _daily_life_dir == null or not is_instance_valid(_daily_life_dir):
+		_daily_life_dir = get_node_or_null("/root/DailyLifeDirector")
+	if _daily_life_dir != null and is_instance_valid(_daily_life_dir) and _daily_life_dir.has_method("add_command_log"):
+		_daily_life_dir.call("add_command_log", "navy", msg, false)
+
+
+func _get_active_intruder_vessel(dt: float = 0.0) -> Node3D:
+	var po := _resolve_phys_ops(dt)
+	if po == null or not po.has_method("get_intruder_vessel"):
+		return null
+	var iv: Variant = po.call("get_intruder_vessel")
+	if iv is Node3D and is_instance_valid(iv):
+		var node := iv as Node3D
+		var is_live := (int(node.call("get_state")) != 0) if node.has_method("get_state") else (node.has_method("is_active") and bool(node.call("is_active")))
+		if is_live:
+			return node
+	return null
+
+
+# ==============================================================================
 # XO AUTOPILOT & FLEET COMMAND ORDERS
 # ==============================================================================
 
 func command_patrol() -> void:
+	if _ap_deter_wc_auto:
+		set_water_cannon_active(false)
+		_ap_deter_wc_auto = false
 	_start_autopilot_to("patrol", "Tuần Tra Quần Đảo Trường Sa", PATROL_LOOP_WPS, true)
-	vessel_announcement.emit("[CSB 8005] Rõ! Rời Cầu Cảng 3 Tây triển khai tuần tra chủ quyền Quần Đảo Trường Sa.")
+	if _is_controlling:
+		vessel_announcement.emit("[CSB 8005] Rõ! Rời Cầu Cảng 3 Tây triển khai tuần tra chủ quyền Quần Đảo Trường Sa.")
+	else:
+		_log_navy_quiet("[CSB 8005] Rời Cầu Cảng 3 Tây triển khai tuần tra chủ quyền Quần Đảo Trường Sa.")
 
 
 func command_dk1() -> void:
+	if _ap_deter_wc_auto:
+		set_water_cannon_active(false)
+		_ap_deter_wc_auto = false
 	_start_autopilot_to("dk1", "Hỗ Trợ Nhà Giàn DK1/15", [DK1_STANDOFF_XZ], false)
-	vessel_announcement.emit("[CSB 8005] Rõ! Hành trình ra hỗ trợ & tiếp tế Nhà Giàn DK1/15.")
+	if _is_controlling:
+		vessel_announcement.emit("[CSB 8005] Rõ! Hành trình ra hỗ trợ & tiếp tế Nhà Giàn DK1/15.")
+	else:
+		_log_navy_quiet("[CSB 8005] Hành trình ra hỗ trợ & tiếp tế Nhà Giàn DK1/15.")
 
 
 func command_rescue() -> void:
+	if _ap_deter_wc_auto:
+		set_water_cannon_active(false)
+		_ap_deter_wc_auto = false
 	_start_autopilot_to("rescue", "Tìm Kiếm Cứu Nạn Ngoài Khơi", [RESCUE_PATROL_XZ, Vector2(420.0, 1480.0)], true)
-	vessel_announcement.emit("[CSB 8005] Rõ! Triển khai hải trình Tìm Kiếm Cứu Nạn & hỗ trợ ngư dân ngoài khơi.")
+	if _is_controlling:
+		vessel_announcement.emit("[CSB 8005] Rõ! Triển khai hải trình Tìm Kiếm Cứu Nạn & hỗ trợ ngư dân ngoài khơi.")
+	else:
+		_log_navy_quiet("[CSB 8005] Triển khai hải trình Tìm Kiếm Cứu Nạn ngoài khơi.")
+
+
+func command_deter_intruder() -> void:
+	_ap_deter_wc_auto = false
+	_ap_deter_repath_accum = 0.0
+	var goal_xz := Vector2(220.0, 2620.0)
+	var intruder := _get_active_intruder_vessel(0.0)
+	if intruder != null:
+		var i_pos: Vector3 = intruder.call("get_world_pos") as Vector3 if intruder.has_method("get_world_pos") else intruder.global_position
+		goal_xz = Vector2(i_pos.x, i_pos.z)
+	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
+		goal_xz = _ocean_physics.call("clamp_marine_destination", goal_xz, false, false) as Vector2
+	_start_autopilot_to("deter_intruder", "Xua Đuổi Tàu Lạ 4601", [goal_xz], false)
+	if _is_controlling:
+		vessel_announcement.emit("[CSB 8005] Rõ! Xuất kích cắt mũi và phun vòi rồng cao áp xua đuổi Tàu lạ 4601!")
+	else:
+		_log_navy_quiet("[CSB 8005] Xuất kích cắt mũi và phun vòi rồng cao áp xua đuổi Tàu lạ 4601.")
 
 
 func command_return_port(silent: bool = false) -> void:
+	if _ap_deter_wc_auto:
+		set_water_cannon_active(false)
+		_ap_deter_wc_auto = false
 	if _is_moored_at_berth:
-		if not silent:
+		if not silent and _is_controlling:
 			vessel_announcement.emit("[CSB 8005] Tàu hiện đang neo đậu chuẩn tại Cầu Cảng 3 Tây.")
 		return
 	autopilot_mission = true
@@ -992,10 +1083,16 @@ func command_return_port(silent: bool = false) -> void:
 		_ap_phase = ApPhase.AP_APPROACH_STAGING
 	_ap_wp_idx = 0
 	if not silent:
-		vessel_announcement.emit("[CSB 8005] Rõ! Tự động hành trình về cập Cầu Cảng 3 Tây (tránh đảo & tàu bạn).")
+		if _is_controlling:
+			vessel_announcement.emit("[CSB 8005] Rõ! Tự động hành trình về cập Cầu Cảng 3 Tây (tránh đảo & tàu bạn).")
+		else:
+			_log_navy_quiet("[CSB 8005] Tự động hành trình quay về cập Cầu Cảng 3 Tây.")
 
 
 func command_stop_at_sea() -> void:
+	if _ap_deter_wc_auto:
+		set_water_cannon_active(false)
+		_ap_deter_wc_auto = false
 	autopilot_mission = false
 	_ap_mode = ""
 	_ap_phase = ApPhase.AP_IDLE
@@ -1005,32 +1102,46 @@ func command_stop_at_sea() -> void:
 	_use_throttle_override = false
 	_throttle_override = 0.0
 	_ap_label = "Neo Cầu Cảng 3 Tây" if _is_moored_at_berth else "Dừng Máy Ngoài Khơi"
-	vessel_announcement.emit("[CSB 8005] Đã hủy chế độ tự lái và dừng máy giữ vị trí.")
+	if _is_controlling:
+		vessel_announcement.emit("[CSB 8005] Đã hủy chế độ tự lái và dừng máy giữ vị trí.")
+	else:
+		_log_navy_quiet("[CSB 8005] Đã hủy chế độ tự lái và dừng máy giữ vị trí.")
 
 
 func command_gps_route(target_xz: Vector2, label: String = "Tọa độ GPS", silent: bool = false) -> void:
+	if _ap_deter_wc_auto:
+		set_water_cannon_active(false)
+		_ap_deter_wc_auto = false
 	var safe_t := target_xz
 	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
 		safe_t = _ocean_physics.call("clamp_marine_destination", target_xz, false, false)
 	_start_autopilot_to("gps", "GPS: %s" % label, [safe_t], false)
 	if not silent:
-		vessel_announcement.emit("[CSB 8005] Bắt đầu hành trình tự lái tới %s (%.0f, %.0f)." % [label, safe_t.x, safe_t.y])
+		if _is_controlling:
+			vessel_announcement.emit("[CSB 8005] Bắt đầu hành trình tự lái tới %s (%.0f, %.0f)." % [label, safe_t.x, safe_t.y])
+		else:
+			_log_navy_quiet("[CSB 8005] Bắt đầu hành trình tới %s (%.0f, %.0f)." % [label, safe_t.x, safe_t.y])
 
 
 func command_fleet_waypoints(wps: Array[Vector2], label: String = "Hải trình Biên đội") -> void:
 	if wps.is_empty():
 		return
+	if _ap_deter_wc_auto:
+		set_water_cannon_active(false)
+		_ap_deter_wc_auto = false
 	_start_autopilot_to("fleet_wp", label, wps, false)
 
 
 func start_autopilot_patrol(mode: String) -> void:
-	match mode:
+	match mode.strip_edges().to_lower():
 		"patrol":
 			command_patrol()
 		"dk1":
 			command_dk1()
 		"rescue":
 			command_rescue()
+		"deter_intruder":
+			command_deter_intruder()
 		"return":
 			command_return_port(false)
 		"stop":
@@ -1215,9 +1326,11 @@ func _read_manual_rudder() -> float:
 	return clampf(_touch_move.x, -1.0, 1.0)
 
 
-func _compute_autopilot_controls(_dt: float) -> Vector2:
+func _compute_autopilot_controls(dt: float) -> Vector2:
 	if _ap_phase == ApPhase.AP_BACK_IN_BERTH:
 		return Vector2.ZERO
+	if _ap_mode == "deter_intruder" and _ap_phase != ApPhase.AP_DEPART_PIER:
+		return _compute_deter_intruder_controls(dt)
 	if _ap_waypoints.is_empty():
 		if _ap_mode == "return":
 			_ap_phase = ApPhase.AP_BACK_IN_BERTH
@@ -1252,7 +1365,11 @@ func _compute_autopilot_controls(_dt: float) -> Vector2:
 					_ap_waypoints.append(p)
 				_ap_wp_idx = 0
 				_ap_phase = ApPhase.AP_TRANSIT
+				_log_navy_quiet("[CSB 8005] Hoàn tất một vòng tuần tra - tiếp tục hải trình bảo vệ vùng biển Trường Sa.")
 				return Vector2(0.75, 0.0)
+			elif _ap_mode == "deter_intruder":
+				_ap_phase = ApPhase.AP_TRANSIT
+				return _compute_deter_intruder_controls(dt)
 			else:
 				autopilot_mission = false
 				_ap_phase = ApPhase.AP_IDLE
@@ -1261,6 +1378,8 @@ func _compute_autopilot_controls(_dt: float) -> Vector2:
 				return Vector2.ZERO
 		elif _ap_phase == ApPhase.AP_DEPART_PIER and _ap_wp_idx >= 1:
 			_ap_phase = ApPhase.AP_TRANSIT
+			if _ap_mode == "deter_intruder":
+				return _compute_deter_intruder_controls(dt)
 		target = _ap_waypoints[_ap_wp_idx]
 		to_t = target - cur
 		dist = to_t.length()
@@ -1290,6 +1409,85 @@ func _compute_autopilot_controls(_dt: float) -> Vector2:
 
 	var spd_ratio := clampf(desired_mps / maxf(MAX_FORWARD_MPS, 1.0), 0.15, 1.0)
 	var throttle_out := clampf(spd_ratio * spd_ratio + (desired_mps - _speed_mps) * 0.16, -0.35, 1.0)
+	return Vector2(throttle_out, rudder_out)
+
+
+func _compute_deter_intruder_controls(dt: float) -> Vector2:
+	# Zero-alloc live cut-across-bow & 75..125 m broadside standoff against IntruderVessel 4601
+	var intruder := _get_active_intruder_vessel(dt)
+	var is_retreating := false
+	if intruder != null:
+		if intruder.has_method("get_suppression_pct") and float(intruder.call("get_suppression_pct")) >= 100.0:
+			is_retreating = true
+		elif intruder.has_method("get_state") and int(intruder.call("get_state")) == 3:
+			is_retreating = true
+	if intruder == null or is_retreating:
+		if _ap_deter_wc_auto or _water_cannon_on:
+			set_water_cannon_active(false)
+			_ap_deter_wc_auto = false
+		_log_navy_quiet("[CSB 8005] Tàu lạ 4601 đã quay đầu rút chạy! Tắt vòi rồng và tự động quay về Cầu Cảng 3 Tây.")
+		command_return_port(true)
+		return Vector2.ZERO
+
+	var i_pos: Vector3 = intruder.call("get_world_pos") as Vector3 if intruder.has_method("get_world_pos") else intruder.global_position
+	var i_xz := Vector2(i_pos.x, i_pos.z)
+	var cur := Vector2(global_position.x, global_position.z)
+	var rel_from_i := cur - i_xz
+	var dist_i := rel_from_i.length()
+	var i_yaw := intruder.rotation.y
+	var i_fwd := Vector2(-sin(i_yaw), -cos(i_yaw))
+	var i_right := Vector2(cos(i_yaw), -sin(i_yaw))
+	var side_sign := 1.0 if rel_from_i.dot(i_right) >= 0.0 else -1.0
+
+	var standoff_xz: Vector2
+	if dist_i < 68.0:
+		var away := rel_from_i.normalized() if dist_i > 1.0 else (i_right * side_sign)
+		standoff_xz = i_xz + away * 105.0 + i_fwd * 24.0
+	elif dist_i > 260.0:
+		standoff_xz = i_xz + i_fwd * 95.0 + i_right * (side_sign * 95.0)
+	else:
+		standoff_xz = i_xz + i_fwd * 32.0 + i_right * (side_sign * 96.0)
+	if _ocean_physics != null and _ocean_physics.has_method("clamp_marine_destination"):
+		standoff_xz = _ocean_physics.call("clamp_marine_destination", standoff_xz, false, false) as Vector2
+
+	# Auto-activate both high-pressure water cannons within <= 165 m of active IntruderVessel
+	if dist_i <= 165.0:
+		if not _water_cannon_on:
+			set_water_cannon_active(true)
+		_ap_deter_wc_auto = true
+	elif _ap_deter_wc_auto and dist_i > 185.0:
+		set_water_cannon_active(false)
+		_ap_deter_wc_auto = false
+
+	var in_harbor := (cur.y < 235.0 and cur.x > -20.0 and cur.x < 460.0)
+	var wp := standoff_xz
+	if in_harbor or dist_i > 420.0:
+		_ap_deter_repath_accum += dt
+		if _ap_waypoints.is_empty() or _ap_deter_repath_accum >= 2.5:
+			_ap_deter_repath_accum = 0.0
+			_ap_waypoints = _build_safe_route(cur, standoff_xz)
+			_ap_wp_idx = 0
+		if not _ap_waypoints.is_empty():
+			wp = _ap_waypoints[clampi(_ap_wp_idx, 0, _ap_waypoints.size() - 1)]
+			if cur.distance_to(wp) < 32.0 and _ap_wp_idx + 1 < _ap_waypoints.size():
+				_ap_wp_idx += 1
+				wp = _ap_waypoints[_ap_wp_idx]
+
+	var to_t := wp - cur
+	var dist_wp := to_t.length()
+	var desired_yaw := atan2(-to_t.x, -to_t.y) if dist_wp > 16.0 else i_yaw
+	var yaw_err := angle_difference(_yaw, desired_yaw)
+	_ap_last_yaw_err = yaw_err
+	_ap_last_dist = dist_wp
+	var rudder_out: float = _hydro.compute_pd_rudder(yaw_err, 1.50, 1.65) if _hydro != null else clampf(-yaw_err * 1.4, -1.0, 1.0)
+
+	var desired_mps: float = MAX_FORWARD_MPS * 0.92 if dist_i > 185.0 else clampf(6.4 + dist_wp * 0.075, 4.8, 11.0)
+	if dist_i < 72.0:
+		desired_mps = minf(desired_mps, 6.0)
+	if absf(yaw_err) > 0.95:
+		desired_mps = minf(desired_mps, 5.4)
+	var spd_ratio := clampf(desired_mps / maxf(MAX_FORWARD_MPS, 1.0), 0.15, 1.0)
+	var throttle_out := clampf(spd_ratio * spd_ratio + (desired_mps - _speed_mps) * 0.18, -0.35, 1.0)
 	return Vector2(throttle_out, rudder_out)
 
 
@@ -1328,7 +1526,10 @@ func _step_berth_back_in(dt: float) -> void:
 		_ap_label = "Neo Cầu Cảng 3 Tây"
 		_set_moored_at_berth(true)
 		if _sar_stage == SarStage.SAR_IDLE:
-			vessel_announcement.emit("[CSB 8005] Đã cập chuẩn Cầu Cảng 3 Tây và buộc dây neo an toàn!")
+			if _is_controlling:
+				vessel_announcement.emit("[CSB 8005] Đã cập chuẩn Cầu Cảng 3 Tây và buộc dây neo an toàn!")
+			else:
+				_log_navy_quiet("[CSB 8005] Đã cập Cầu Cảng 3 Tây và buộc dây neo an toàn.")
 
 
 func _step_hydrodynamics_and_buoyancy(dt: float, throttle_cmd: float, rudder_cmd: float) -> void:
@@ -1357,7 +1558,7 @@ func _step_hydrodynamics_and_buoyancy(dt: float, throttle_cmd: float, rudder_cmd
 		_hydro.step(dt, throttle_cmd, rudder_cmd, fwd2, right2, wave_orb_slope, 0.0, calm_factor)
 		if autopilot_mission:
 			var abs_ye := absf(_ap_last_yaw_err)
-			var use_thruster := (_ap_mode == "return" or _ap_mode == "gps" or _ap_mode == "sar_mission") or (abs_ye > 1.05)
+			var use_thruster := (_ap_mode == "return" or _ap_mode == "gps" or _ap_mode == "sar_mission" or _ap_mode == "deter_intruder") or (abs_ye > 1.05)
 			if use_thruster and (abs_ye > 0.28 or _ap_last_dist < 110.0):
 				_hydro.apply_harbor_thruster_assist(_ap_last_yaw_err, dt, 0.38, 6.2)
 				if abs_ye > 0.65 and absf(_hydro.surge_mps) < 5.5:
@@ -1857,19 +2058,37 @@ func ai_fire_76mm_at(world_target: Vector3, target_vel: Vector3 = Vector3.ZERO) 
 	return fire_bow_gun()
 
 
-func toggle_water_cannons() -> void:
-	_water_cannon_on = not _water_cannon_on
-	if _wc_mi_l != null:
+func set_water_cannon_active(active: bool) -> void:
+	if _water_cannon_on == active:
+		return
+	_water_cannon_on = active
+	if _wc_mi_l != null and is_instance_valid(_wc_mi_l):
 		_wc_mi_l.visible = _water_cannon_on
-	if _wc_mi_r != null:
+	if _wc_mi_r != null and is_instance_valid(_wc_mi_r):
 		_wc_mi_r.visible = _water_cannon_on
+	if not _water_cannon_on:
+		if _wc_mesh_l != null:
+			_wc_mesh_l.clear_surfaces()
+		if _wc_mesh_r != null:
+			_wc_mesh_r.clear_surfaces()
 	if _water_jet_player != null and is_instance_valid(_water_jet_player):
 		if _water_cannon_on:
 			if not _water_jet_player.playing:
 				_water_jet_player.play()
 		else:
 			_water_jet_player.stop()
-	vessel_announcement.emit("[CSB 8005] %s hệ thống 2 vòi rồng chữa cháy cao áp trên nóc hangar!" % ("Đã bật" if _water_cannon_on else "Đã tắt"))
+
+
+func is_water_cannon_active() -> bool:
+	return _water_cannon_on
+
+
+func toggle_water_cannons() -> void:
+	set_water_cannon_active(not _water_cannon_on)
+	if _is_controlling:
+		vessel_announcement.emit("[CSB 8005] %s hệ thống 2 vòi rồng chữa cháy cao áp trên nóc hangar!" % ("Đã bật" if _water_cannon_on else "Đã tắt"))
+	else:
+		_log_navy_quiet("[CSB 8005] %s hệ thống 2 vòi rồng cao áp trên nóc hangar." % ("Bật" if _water_cannon_on else "Tắt"))
 
 
 func _spawn_shell_from_pool(pos: Vector3, vel: Vector3) -> void:
@@ -1935,12 +2154,78 @@ func _update_weapons_and_water_cannons(dt: float) -> void:
 			s["pos"] = pos
 			(s["node"] as MeshInstance3D).global_position = pos
 
-	# Rebuild parabolic water cannon ribbons while active
+	# Rebuild parabolic water cannon ribbons while active & run zero-alloc Op #2 hit detection
 	if _water_cannon_on:
+		var ai_deter_aim := (not (_is_controlling and not _drone_remote_paused)) or (autopilot_mission and _ap_mode == "deter_intruder") or (_camera_mode == 2)
+		if ai_deter_aim:
+			var deter_target := _get_active_intruder_vessel(dt)
+			if deter_target != null:
+				var i_pos: Vector3 = deter_target.call("get_world_pos") as Vector3 if deter_target.has_method("get_world_pos") else deter_target.global_position
+				var d_aim := global_position.distance_to(i_pos)
+				var aim_pt := i_pos + Vector3(0.0, 4.5 + clampf(d_aim * 0.14, 4.0, 24.0), 0.0)
+				_aim_wc_monitor_toward(_wc_left_yaw, _wc_left_pitch, aim_pt, dt)
+				_aim_wc_monitor_toward(_wc_right_yaw, _wc_right_pitch, aim_pt, dt)
 		if _wc_mesh_l != null and _wc_left_nozzle != null:
 			_rebuild_water_stream(_wc_mesh_l, _wc_left_nozzle)
 		if _wc_mesh_r != null and _wc_right_nozzle != null:
 			_rebuild_water_stream(_wc_mesh_r, _wc_right_nozzle)
+		if dt > 0.0:
+			_check_water_cannon_intruder_hit(dt)
+
+
+func _aim_wc_monitor_toward(yaw_node: Node3D, pitch_node: Node3D, aim_world: Vector3, dt: float) -> void:
+	if yaw_node == null or not is_instance_valid(yaw_node):
+		return
+	var par := yaw_node.get_parent() as Node3D
+	if par == null:
+		return
+	var loc_t := par.to_local(aim_world) - yaw_node.position
+	var tyaw := clampf(atan2(-loc_t.x, -loc_t.z), -2.15, 2.15)
+	var horiz := sqrt(loc_t.x * loc_t.x + loc_t.z * loc_t.z)
+	var tpitch := clampf(atan2(loc_t.y, maxf(horiz, 1.0)) + 0.12, 0.06, 0.58)
+	var blend := clampf(dt * 6.0, 0.0, 1.0)
+	yaw_node.rotation.y = lerp_angle(yaw_node.rotation.y, tyaw, blend)
+	if pitch_node != null and is_instance_valid(pitch_node):
+		pitch_node.rotation.x = lerpf(pitch_node.rotation.x, tpitch, blend)
+
+
+func _check_water_cannon_intruder_hit(dt: float) -> void:
+	var po := _resolve_phys_ops(dt)
+	if po == null or not po.has_method("get_intruder_vessel") or not po.has_method("report_water_cannon_hit"):
+		return
+	var iv: Variant = po.call("get_intruder_vessel")
+	if not (iv is Node3D) or not is_instance_valid(iv):
+		return
+	var intruder := iv as Node3D
+	var is_live := (int(intruder.call("get_state")) != 0) if intruder.has_method("get_state") else (intruder.has_method("is_active") and bool(intruder.call("is_active")))
+	if not is_live:
+		return
+	var i_pos: Vector3 = intruder.call("get_world_pos") as Vector3 if intruder.has_method("get_world_pos") else intruder.global_position
+	var dx := i_pos.x - global_position.x
+	var dz := i_pos.z - global_position.z
+	var d_sq := dx * dx + dz * dz
+	if d_sq > 185.0 * 185.0:
+		return
+	var in_sector := (autopilot_mission and _ap_mode == "deter_intruder")
+	if not in_sector:
+		var inv_d := 1.0 / maxf(sqrt(d_sq), 0.001)
+		var dir_x := dx * inv_d
+		var dir_z := dz * inv_d
+		var ship_fwd_x := -sin(_yaw)
+		var ship_fwd_z := -cos(_yaw)
+		if (dir_x * ship_fwd_x + dir_z * ship_fwd_z) >= -0.45:
+			in_sector = true
+		else:
+			if _wc_left_nozzle != null and is_instance_valid(_wc_left_nozzle):
+				var nf_l := -_wc_left_nozzle.global_transform.basis.z
+				if (nf_l.x * dir_x + nf_l.z * dir_z) >= 0.42:
+					in_sector = true
+			if not in_sector and _wc_right_nozzle != null and is_instance_valid(_wc_right_nozzle):
+				var nf_r := -_wc_right_nozzle.global_transform.basis.z
+				if (nf_r.x * dir_x + nf_r.z * dir_z) >= 0.42:
+					in_sector = true
+	if in_sector:
+		po.call("report_water_cannon_hit", "CSB 8005", dt, global_position)
 
 
 func _rebuild_water_stream(im: ImmediateMesh, nozzle: Node3D) -> void:
@@ -2452,6 +2737,9 @@ func set_throttle_override(val: float) -> void:
 	_use_throttle_override = true
 	_throttle_override = clampf(val, -1.0, 1.0)
 	if absf(val) > 0.05 and autopilot_mission:
+		if _ap_deter_wc_auto:
+			set_water_cannon_active(false)
+			_ap_deter_wc_auto = false
 		autopilot_mission = false
 		_ap_phase = ApPhase.AP_IDLE
 		_ap_mode = ""
@@ -3012,11 +3300,17 @@ func get_save_state() -> Dictionary:
 func restore_save_state(data: Dictionary) -> void:
 	reset_hull_cutout_for_session()
 	abort_maritime_sar(false)
+	_ap_deter_wc_auto = false
+	_ap_deter_repath_accum = 0.0
 	_water_cannon_on = false
-	if _wc_mi_l != null:
+	if _wc_mi_l != null and is_instance_valid(_wc_mi_l):
 		_wc_mi_l.visible = false
-	if _wc_mi_r != null:
+	if _wc_mi_r != null and is_instance_valid(_wc_mi_r):
 		_wc_mi_r.visible = false
+	if _wc_mesh_l != null:
+		_wc_mesh_l.clear_surfaces()
+	if _wc_mesh_r != null:
+		_wc_mesh_r.clear_surfaces()
 	if _water_jet_player != null and is_instance_valid(_water_jet_player):
 		_water_jet_player.stop()
 	for s: Dictionary in _shell_pool:

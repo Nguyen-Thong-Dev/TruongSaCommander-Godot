@@ -347,6 +347,20 @@ var _meeting_chair_interact_entry: Dictionary = {}
 var _meeting_sig_connected: bool = false
 var _meeting_chair_last_active: int = -1
 
+# V15.0.0 Dynamic HQ Desk Inbox & War Table 3D Operation Prompts
+const COMMANDER_DESK_PROMPT_BASE: String = "[E] Bàn Làm Việc Đại Tá Quốc Thông"
+const SANDTABLE_PROMPT_IDLE: String = "[E] Sa Bàn 3D Trường Sa - Chỉ Huy 12 Chiến Dịch Thực Địa"
+var _daily_life_dir: Node = null
+var _phys_ops_dir: Node = null
+var _commander_desk_interact_entry: Dictionary = {}
+var _sandtable_interact_entry: Dictionary = {}
+var _commander_desk_last_unread: int = -1
+var _sandtable_last_op_key: String = "__init__"
+var _daily_inbox_sig_connected: bool = false
+var _daily_inbox_updated_sig_connected: bool = false
+var _phys_ops_state_sig_connected: bool = false
+var _phys_ops_stage_sig_connected: bool = false
+
 ## V6.3.1 Live 3D Sandtable LED Marker Pool (6 reusable emissive dots, 1 MultiMesh DC, 0 dynamic lights, 0 alloc!)
 var _sandtable_led_inst: MultiMeshInstance3D = null
 var _sandtable_led_mm: MultiMesh = null
@@ -361,6 +375,8 @@ func _ready() -> void:
 	_is_headless = (DisplayServer.get_name() == "headless")
 	_game_state = get_node_or_null("/root/GameState")
 	_cmd_mgr = get_node_or_null("/root/IslandCommandManager")
+	_daily_life_dir = get_node_or_null("/root/DailyLifeDirector")
+	_phys_ops_dir = get_node_or_null("/root/PhysicalOperationsDirector")
 	_resolve_world_live_refs()
 
 	_init_materials()
@@ -386,8 +402,24 @@ func _ready() -> void:
 		if not _meeting_mgr.is_connected("meeting_state_changed", Callable(self, "_on_meeting_state_changed")):
 			_meeting_mgr.connect("meeting_state_changed", Callable(self, "_on_meeting_state_changed"))
 			_meeting_sig_connected = true
+	if _daily_life_dir != null and is_instance_valid(_daily_life_dir):
+		if _daily_life_dir.has_signal("daily_inbox_changed") and not _daily_life_dir.is_connected("daily_inbox_changed", Callable(self, "_on_daily_inbox_changed")):
+			_daily_life_dir.connect("daily_inbox_changed", Callable(self, "_on_daily_inbox_changed"))
+			_daily_inbox_sig_connected = true
+		if _daily_life_dir.has_signal("inbox_updated") and not _daily_life_dir.is_connected("inbox_updated", Callable(self, "_on_daily_inbox_changed")):
+			_daily_life_dir.connect("inbox_updated", Callable(self, "_on_daily_inbox_changed"))
+			_daily_inbox_updated_sig_connected = true
+	if _phys_ops_dir != null and is_instance_valid(_phys_ops_dir):
+		if _phys_ops_dir.has_signal("operation_state_changed") and not _phys_ops_dir.is_connected("operation_state_changed", Callable(self, "_on_physical_op_state_changed")):
+			_phys_ops_dir.connect("operation_state_changed", Callable(self, "_on_physical_op_state_changed"))
+			_phys_ops_state_sig_connected = true
+		if _phys_ops_dir.has_signal("operation_stage_changed") and not _phys_ops_dir.is_connected("operation_stage_changed", Callable(self, "_on_physical_op_stage_changed")):
+			_phys_ops_dir.connect("operation_stage_changed", Callable(self, "_on_physical_op_stage_changed"))
+			_phys_ops_stage_sig_connected = true
 
 	_refresh_meeting_chair_prompt()
+	_refresh_commander_desk_prompt()
+	_refresh_sandtable_prompt()
 	_refresh_live_tactical_screens()
 	refresh_personnel_org_board()
 	_refresh_office_status_monitor()
@@ -416,6 +448,28 @@ func _exit_tree() -> void:
 		if _meeting_mgr.has_signal("meeting_state_changed") and _meeting_mgr.is_connected("meeting_state_changed", Callable(self, "_on_meeting_state_changed")):
 			_meeting_mgr.disconnect("meeting_state_changed", Callable(self, "_on_meeting_state_changed"))
 	_meeting_sig_connected = false
+
+	if _daily_life_dir != null and is_instance_valid(_daily_life_dir):
+		if _daily_inbox_sig_connected and _daily_life_dir.has_signal("daily_inbox_changed") and _daily_life_dir.is_connected("daily_inbox_changed", Callable(self, "_on_daily_inbox_changed")):
+			_daily_life_dir.disconnect("daily_inbox_changed", Callable(self, "_on_daily_inbox_changed"))
+		if _daily_inbox_updated_sig_connected and _daily_life_dir.has_signal("inbox_updated") and _daily_life_dir.is_connected("inbox_updated", Callable(self, "_on_daily_inbox_changed")):
+			_daily_life_dir.disconnect("inbox_updated", Callable(self, "_on_daily_inbox_changed"))
+	_daily_inbox_sig_connected = false
+	_daily_inbox_updated_sig_connected = false
+	_daily_life_dir = null
+
+	if _phys_ops_dir != null and is_instance_valid(_phys_ops_dir):
+		if _phys_ops_state_sig_connected and _phys_ops_dir.has_signal("operation_state_changed") and _phys_ops_dir.is_connected("operation_state_changed", Callable(self, "_on_physical_op_state_changed")):
+			_phys_ops_dir.disconnect("operation_state_changed", Callable(self, "_on_physical_op_state_changed"))
+		if _phys_ops_stage_sig_connected and _phys_ops_dir.has_signal("operation_stage_changed") and _phys_ops_dir.is_connected("operation_stage_changed", Callable(self, "_on_physical_op_stage_changed")):
+			_phys_ops_dir.disconnect("operation_stage_changed", Callable(self, "_on_physical_op_stage_changed"))
+	_phys_ops_state_sig_connected = false
+	_phys_ops_stage_sig_connected = false
+	_phys_ops_dir = null
+	_commander_desk_interact_entry = {}
+	_sandtable_interact_entry = {}
+	_commander_desk_last_unread = -1
+	_sandtable_last_op_key = "__init__"
 
 	_clear_meeting_officer_overrides()
 	_meeting_cam_active = false
@@ -841,6 +895,8 @@ func get_activity_slots() -> Array[Dictionary]:
 
 func get_interactables() -> Array[Dictionary]:
 	_refresh_meeting_chair_prompt()
+	_refresh_commander_desk_prompt()
+	_refresh_sandtable_prompt()
 	return _interactables
 
 
@@ -907,7 +963,8 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			}
 		"commander_desk":
 			return {
-				"toast": "Mở Bàn Làm Việc & Điều Hành Đảo của Đại Tá Quốc Thông...",
+				"action": "open_desk_inbox",
+				"toast": "",
 				"modal": "commander_ops",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -946,8 +1003,20 @@ func trigger_room_interact(action_id: String) -> Dictionary:
 			var pkt_s := ""
 			if pkt_v is Dictionary and bool((pkt_v as Dictionary).get("has_packet", false)):
 				pkt_s = " | Gói tin Hầm P5: %s (%s)" % [str((pkt_v as Dictionary).get("packet_id", "")), str((pkt_v as Dictionary).get("callsign", ""))]
+			var op_s := " | Bàn Tác Chiến sẵn sàng chỉ huy 12 Chiến Dịch Thực Địa 3D."
+			if _phys_ops_dir == null or not is_instance_valid(_phys_ops_dir):
+				_phys_ops_dir = get_node_or_null("/root/PhysicalOperationsDirector")
+			if _phys_ops_dir != null and is_instance_valid(_phys_ops_dir) and _phys_ops_dir.has_method("get_active_operation"):
+				var op_v: Variant = _phys_ops_dir.call("get_active_operation")
+				if op_v is Dictionary and bool((op_v as Dictionary).get("active", false)):
+					var op_d: Dictionary = op_v as Dictionary
+					var op_title: String = str(op_d.get("title", "Chiến dịch 3D"))
+					var op_stage: int = int(op_d.get("stage", 0))
+					var op_pct: int = roundi(float(op_d.get("progress_pct", 0.0)))
+					var stage_lbl: String = "Chờ duyệt lệnh" if op_stage == 1 else ("Xuất kích" if op_stage == 2 else ("Thực địa %d%%" % op_pct if op_stage == 3 else "Tổng kết"))
+					op_s = " | Chiến dịch 3D: %s (%s) - Điều hành tại Bàn Tác Chiến & Camera Hiện Trường." % [op_title, stage_lbl]
 			return {
-				"toast": "Sa bàn 3D Quần đảo Trường Sa LIVE: LED hiển thị thời gian thực C-295 AEW&C 8904, CSB 8002 & %d mục tiêu ADIZ/biển.%s" % [tr_cnt, pkt_s],
+				"toast": "Sa bàn 3D Quần đảo Trường Sa LIVE: LED hiển thị thời gian thực C-295 AEW&C 8904, CSB 8002 & %d mục tiêu ADIZ/biển.%s%s" % [tr_cnt, pkt_s, op_s],
 				"modal": "",
 				"stamina_delta": 0.0,
 				"buff_name": "",
@@ -3851,6 +3920,69 @@ func _refresh_meeting_chair_prompt() -> void:
 	_meeting_chair_interact_entry["prompt"] = MEETING_CHAIR_PROMPT_ACTIVE if live_now == 1 else MEETING_CHAIR_PROMPT_IDLE
 
 
+func _on_daily_inbox_changed() -> void:
+	_commander_desk_last_unread = -1
+	_refresh_commander_desk_prompt()
+
+
+func _on_physical_op_state_changed(_op_id: String, _active: bool, _stage: int) -> void:
+	_sandtable_last_op_key = "__dirty__"
+	_refresh_sandtable_prompt()
+
+
+func _on_physical_op_stage_changed(_op_id: String, _stage: int, _info: Dictionary) -> void:
+	_sandtable_last_op_key = "__dirty__"
+	_refresh_sandtable_prompt()
+
+
+func _refresh_commander_desk_prompt() -> void:
+	if _commander_desk_interact_entry.is_empty():
+		return
+	if _daily_life_dir == null or not is_instance_valid(_daily_life_dir):
+		_daily_life_dir = get_node_or_null("/root/DailyLifeDirector")
+	var unread: int = 0
+	if _daily_life_dir != null and is_instance_valid(_daily_life_dir) and _daily_life_dir.has_method("get_unread_inbox_count"):
+		unread = maxi(0, int(_daily_life_dir.call("get_unread_inbox_count")))
+	if unread == _commander_desk_last_unread:
+		return
+	_commander_desk_last_unread = unread
+	if unread > 0:
+		_commander_desk_interact_entry["prompt"] = "%s (%d Công Văn/Thư Mới)" % [COMMANDER_DESK_PROMPT_BASE, unread]
+	else:
+		_commander_desk_interact_entry["prompt"] = "%s (Hòm Thư & Tổng Kết Tuần)" % COMMANDER_DESK_PROMPT_BASE
+
+
+func _refresh_sandtable_prompt() -> void:
+	if _sandtable_interact_entry.is_empty():
+		return
+	if _phys_ops_dir == null or not is_instance_valid(_phys_ops_dir):
+		_phys_ops_dir = get_node_or_null("/root/PhysicalOperationsDirector")
+	var is_active: bool = false
+	var op_id: String = ""
+	var stage: int = 0
+	var title: String = ""
+	if _phys_ops_dir != null and is_instance_valid(_phys_ops_dir) and _phys_ops_dir.has_method("get_active_operation"):
+		var op_v: Variant = _phys_ops_dir.call("get_active_operation")
+		if op_v is Dictionary and bool((op_v as Dictionary).get("active", false)):
+			var op_d: Dictionary = op_v as Dictionary
+			is_active = true
+			op_id = str(op_d.get("op_id", ""))
+			stage = int(op_d.get("stage", 0))
+			title = str(op_d.get("title", "Chiến dịch 3D"))
+	var op_key: String = "%s:%d:%s" % [op_id, stage, title] if is_active else "idle"
+	if op_key == _sandtable_last_op_key:
+		return
+	_sandtable_last_op_key = op_key
+	if is_active:
+		if stage == 1:
+			_sandtable_interact_entry["prompt"] = "[E] Sa Bàn Tác Chiến - Duyệt Phương Án: %s" % title
+		else:
+			var st_s: String = "Xuất kích" if stage == 2 else ("Thực địa 3D" if stage == 3 else "Tổng kết")
+			_sandtable_interact_entry["prompt"] = "[E] Sa Bàn Tác Chiến (%s: %s)" % [st_s, title]
+	else:
+		_sandtable_interact_entry["prompt"] = SANDTABLE_PROMPT_IDLE
+
+
 func _clear_meeting_officer_overrides() -> void:
 	if _meeting_speaker_npc != null and is_instance_valid(_meeting_speaker_npc):
 		_meeting_speaker_npc.set("_indoor_pose_override_timer", 0.0)
@@ -4206,20 +4338,28 @@ func _register_hq_activity_slots_and_interactables() -> void:
 	_register_slot("office_c4isr_1", "type_console", Vector3(12.30, FLOOR2_Y,  6.15), PI, 0.50)
 
 	# Room Activity Interactables (Main Hall, West Wing, East Wing Commander Office & Floor 2 Meeting Hall!)
-	_register_interactable("inspect_sandtable", "[E] Quan sát Sa bàn 3D Quần đảo Trường Sa", Vector3(0.0, 1.05, -0.35), 4.4)
+	_register_interactable("inspect_sandtable", SANDTABLE_PROMPT_IDLE, Vector3(0.0, 1.05, -0.35), 4.4)
+	if not _interactables.is_empty():
+		_sandtable_interact_entry = _interactables[_interactables.size() - 1]
 	_register_interactable("hq_staff_briefing", "[E] Nghe Báo Cáo Tổng Hợp Từ Ban Tham Mưu", Vector3(0.0, 1.15, -2.75), 3.0)
 	_register_interactable("hq_dk1_radio", "[E] Liên Lạc Radio Nhà Giàn DK1/15", Vector3(-8.65, 1.15, 3.10), 3.2)
 	_register_interactable("hq_tactical_board", "[E] Bàn Tác Chiến C4ISR (Gói Tin Hầm P5 & Phát Lệnh)", Vector3(-0.80, 1.35, -5.85), 3.6)
 	_register_interactable("hq_cctv_console", "[E] Mở Bảng Điều Khiển Camera An Ninh 24/7", Vector3(7.00, 1.15, 5.15), 3.0)
 	_register_interactable("hq_personnel_desk", "[E] Bàn Phòng Quân Lực - Quản Lý Quân Số & Thăng Hàm", Vector3(-17.40, 1.15, 2.65), 3.0)
 	_register_interactable("exit_to_island_west", "[E] Ra Ngoài Đảo (Cánh Tây Sở Chỉ Huy)", Vector3(-14.60, 1.20, 7.20), 3.0)
-	_register_interactable("commander_desk", "[E] Bàn Làm Việc Đại Tá Quốc Thông", Vector3(18.40, 1.05, 1.95), 3.0)
+	_register_interactable("commander_desk", COMMANDER_DESK_PROMPT_BASE, Vector3(18.40, 1.05, 1.95), 3.0)
+	if not _interactables.is_empty():
+		_commander_desk_interact_entry = _interactables[_interactables.size() - 1]
 	_register_interactable("exit_to_island_east", "[E] Ra Sân Cánh Đông Sở Chỉ Huy", Vector3(18.40, 1.20, 7.20), 3.0)
 	_register_interactable("hq_meeting_chair", MEETING_CHAIR_PROMPT_IDLE, Vector3(-4.52, FLOOR2_Y + 1.05, 1.80), 3.2)
 	if not _interactables.is_empty():
 		_meeting_chair_interact_entry = _interactables[_interactables.size() - 1]
 	_meeting_chair_last_active = -1
+	_commander_desk_last_unread = -1
+	_sandtable_last_op_key = "__init__"
 	_refresh_meeting_chair_prompt()
+	_refresh_commander_desk_prompt()
+	_refresh_sandtable_prompt()
 
 
 # ==============================================================================
