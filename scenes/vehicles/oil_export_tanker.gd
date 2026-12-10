@@ -105,6 +105,8 @@ func _ready() -> void:
 	_oil_mgr = get_node_or_null("/root/OilGasManager")
 
 	if _oil_mgr != null and is_instance_valid(_oil_mgr):
+		if _oil_mgr.has_method("register_export_tanker"):
+			_oil_mgr.call("register_export_tanker", true)
 		if _oil_mgr.has_signal("fso_export_started") and not _oil_mgr.is_connected("fso_export_started", _on_fso_export_started):
 			_oil_mgr.connect("fso_export_started", _on_fso_export_started)
 			_sig_start_connected = true
@@ -132,6 +134,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	if _oil_mgr != null and is_instance_valid(_oil_mgr):
+		if _oil_mgr.has_method("register_export_tanker"):
+			_oil_mgr.call("register_export_tanker", false)
 		if _sig_start_connected and _oil_mgr.has_signal("fso_export_started") and _oil_mgr.is_connected("fso_export_started", _on_fso_export_started):
 			_oil_mgr.disconnect("fso_export_started", _on_fso_export_started)
 		if _sig_finish_connected and _oil_mgr.has_signal("fso_export_finished") and _oil_mgr.is_connected("fso_export_finished", _on_fso_export_finished):
@@ -329,7 +333,10 @@ func _step_fsm(dt: float, export_live: bool) -> void:
 					_speed_mps = 0.0
 					_loading_elapsed = 0.0
 					_load_progress = 0.0
+					_export_finished_flag = false
 					_state = STATE_TANDEM_LOADING
+					if _oil_mgr != null and is_instance_valid(_oil_mgr) and _oil_mgr.has_method("notify_export_tanker_hooked"):
+						_oil_mgr.call("notify_export_tanker_hooked")
 					return
 				return
 
@@ -354,12 +361,12 @@ func _step_fsm(dt: float, export_live: bool) -> void:
 			_yaw = _step_angle(_yaw, fso_yaw, 0.45 * dt)
 			_speed_mps = move_toward(_speed_mps, 0.0, 3.0 * dt)
 			_loading_elapsed += dt
-			# Smoothly sink draft as crude oil transfers from FSO across full dwell window
-			_load_progress = clampf(_load_progress + dt * (1.0 / MIN_LOADING_DWELL_SEC), 0.0, 1.0)
+			# Smoothly sink draft in sync with OilGasManager's 38s FSO cargo drain
+			_load_progress = clampf(_load_progress + dt * (1.0 / 38.0), 0.0, 1.0)
 			if (_export_finished_flag or not export_live) and _loading_elapsed >= MIN_LOADING_DWELL_SEC:
 				_depart_clear_timer = 0.0
 				_state = STATE_DEPARTING
-			elif _loading_elapsed >= 46.0:
+			elif _loading_elapsed >= 55.0:
 				_depart_clear_timer = 0.0
 				_state = STATE_DEPARTING
 

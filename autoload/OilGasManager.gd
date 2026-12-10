@@ -49,6 +49,7 @@ const SIM_TICK_SEC: float = 0.50
 const DEFAULT_CHOKE_PCT: int = 75
 const MIN_FSO_EXPORT_PCT: float = 25.0
 const FSO_OFFLOAD_VISUAL_SEC: float = 38.0
+const FSO_HOOKUP_FALLBACK_SEC: float = 120.0
 const FSO_CAPACITY_BARRELS: float = 150000.0
 # Normal 75% choke across 6 wells produces ~7,425 BOPD -> 100% fill in ~15.0 min real time (900s).
 const FSO_NOMINAL_BOPD_REF: float = 7425.0
@@ -125,6 +126,10 @@ var _well_stress: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0
 var _sim_accum: float = 0.0
 var _sim_clock: float = 0.0
 var _fso_offload_timer: float = 0.0
+var _fso_export_drain_rate_pct_per_sec: float = 0.0
+var _fso_awaiting_tanker_hookup: bool = false
+var _fso_hookup_wait_timer: float = 0.0
+var _export_tanker_registered: bool = false
 var _blowout_cooldown: float = 35.0
 var _bop_neglect_timer: float = 0.0
 var _last_bop_maint_day: int = -1
@@ -147,6 +152,10 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	crew_heli_dispatch_handler = Callable()
 	_bop_neglect_timer = 0.0
+	_export_tanker_registered = false
+	_fso_awaiting_tanker_hookup = false
+	_fso_hookup_wait_timer = 0.0
+	_fso_export_drain_rate_pct_per_sec = 0.0
 
 
 func _init_wells_if_needed() -> void:
@@ -184,9 +193,27 @@ func _step_simulation(tick_dt: float) -> void:
 	_sim_clock += tick_dt
 	if _blowout_cooldown > 0.0:
 		_blowout_cooldown = maxf(0.0, _blowout_cooldown - tick_dt)
-	if _fso_offload_timer > 0.0:
-		_fso_offload_timer = maxf(0.0, _fso_offload_timer - tick_dt)
-		if _fso_offload_timer <= 0.0 and fso_offloading:
+	if fso_offloading:
+		if _fso_awaiting_tanker_hookup:
+			_fso_hookup_wait_timer = maxf(0.0, _fso_hookup_wait_timer - tick_dt)
+			if _fso_hookup_wait_timer <= 0.0 or not _export_tanker_registered:
+				# Fallback: tanker unregistered or exceeded 120s wait -> start 38s offload & drain now
+				_fso_awaiting_tanker_hookup = false
+				_fso_hookup_wait_timer = 0.0
+				_fso_offload_timer = FSO_OFFLOAD_VISUAL_SEC
+				_fso_export_drain_rate_pct_per_sec = maxf(fso_cargo_pct, 0.0) / FSO_OFFLOAD_VISUAL_SEC
+		elif _fso_offload_timer > 0.0:
+			if _fso_export_drain_rate_pct_per_sec > 0.0:
+				fso_cargo_pct = maxf(0.0, fso_cargo_pct - _fso_export_drain_rate_pct_per_sec * tick_dt)
+			_fso_offload_timer = maxf(0.0, _fso_offload_timer - tick_dt)
+			if _fso_offload_timer <= 0.0:
+				fso_cargo_pct = 0.0
+				_fso_export_drain_rate_pct_per_sec = 0.0
+				fso_offloading = false
+				fso_export_finished.emit()
+		else:
+			fso_cargo_pct = 0.0
+			_fso_export_drain_rate_pct_per_sec = 0.0
 			fso_offloading = false
 			fso_export_finished.emit()
 
@@ -622,6 +649,26 @@ func resolve_blowout_alert(manual_override: bool = false) -> void:
 	oil_state_changed.emit()
 
 
+func register_export_tanker(registered: bool = true) -> void:
+	_export_tanker_registered = registered
+	if not registered and fso_offloading and _fso_awaiting_tanker_hookup:
+		_fso_awaiting_tanker_hookup = false
+		_fso_hookup_wait_timer = 0.0
+		_fso_offload_timer = FSO_OFFLOAD_VISUAL_SEC
+		_fso_export_drain_rate_pct_per_sec = maxf(fso_cargo_pct, 0.0) / FSO_OFFLOAD_VISUAL_SEC
+
+
+func notify_export_tanker_hooked() -> void:
+	if not fso_offloading or not _fso_awaiting_tanker_hookup:
+		return
+	_fso_awaiting_tanker_hookup = false
+	_fso_hookup_wait_timer = 0.0
+	_fso_offload_timer = FSO_OFFLOAD_VISUAL_SEC
+	_fso_export_drain_rate_pct_per_sec = maxf(fso_cargo_pct, 0.0) / FSO_OFFLOAD_VISUAL_SEC
+	_recompute_totals_and_snapshot()
+	oil_state_changed.emit()
+
+
 func start_fso_export() -> bool:
 	if fso_offloading or fso_cargo_pct < MIN_FSO_EXPORT_PCT:
 		return false
@@ -629,9 +676,19 @@ func start_fso_export() -> bool:
 	var barrels := snappedf((exported_pct / 100.0) * FSO_CAPACITY_BARRELS, 1.0)
 	var bn_vnd := snappedf(exported_pct * EXPORT_BN_VND_PER_PCT, 0.1)
 
-	fso_cargo_pct = 0.0
 	fso_offloading = true
-	_fso_offload_timer = FSO_OFFLOAD_VISUAL_SEC
+	if _export_tanker_registered:
+		# Hold cargo & defer 38s drain countdown until PVTrans tanker hooks up astern (120s fallback guard)
+		_fso_awaiting_tanker_hookup = true
+		_fso_hookup_wait_timer = FSO_HOOKUP_FALLBACK_SEC
+		_fso_offload_timer = 0.0
+		_fso_export_drain_rate_pct_per_sec = exported_pct / FSO_OFFLOAD_VISUAL_SEC
+	else:
+		# Immediate fallback when no export tanker is registered in scene
+		_fso_awaiting_tanker_hookup = false
+		_fso_hookup_wait_timer = 0.0
+		_fso_offload_timer = FSO_OFFLOAD_VISUAL_SEC
+		_fso_export_drain_rate_pct_per_sec = exported_pct / FSO_OFFLOAD_VISUAL_SEC
 	exports_completed += 1
 	energy_fund_bn_vnd = snappedf(energy_fund_bn_vnd + bn_vnd, 0.1)
 
@@ -765,6 +822,7 @@ func serialize_state() -> Dictionary:
 		"flare_intensity": snappedf(flare_intensity, 0.01),
 		"fso_cargo_pct": snappedf(fso_cargo_pct, 0.01),
 		"fso_offloading": fso_offloading,
+		"fso_awaiting_tanker_hookup": _fso_awaiting_tanker_hookup,
 		"exports_completed": exports_completed,
 		"energy_fund_bn_vnd": snappedf(energy_fund_bn_vnd, 0.1),
 		"blowout_alert_active": blowout_alert_active,
@@ -787,6 +845,9 @@ func deserialize_state(d: Dictionary) -> void:
 	_init_wells_if_needed()
 	_sim_accum = 0.0
 	_fso_offload_timer = 0.0
+	_fso_export_drain_rate_pct_per_sec = 0.0
+	_fso_awaiting_tanker_hookup = false
+	_fso_hookup_wait_timer = 0.0
 	_blowout_cooldown = 35.0
 	_bop_neglect_timer = 0.0
 
@@ -795,7 +856,17 @@ func deserialize_state(d: Dictionary) -> void:
 	fso_cargo_pct = clampf(float(d.get("fso_cargo_pct", 38.0)), 0.0, 100.0)
 	fso_offloading = bool(d.get("fso_offloading", false))
 	if fso_offloading:
-		_fso_offload_timer = 18.0
+		var was_waiting := bool(d.get("fso_awaiting_tanker_hookup", false))
+		if was_waiting and _export_tanker_registered:
+			_fso_awaiting_tanker_hookup = true
+			_fso_hookup_wait_timer = FSO_HOOKUP_FALLBACK_SEC
+			_fso_offload_timer = 0.0
+			_fso_export_drain_rate_pct_per_sec = maxf(fso_cargo_pct, 0.0) / FSO_OFFLOAD_VISUAL_SEC
+		else:
+			_fso_awaiting_tanker_hookup = false
+			_fso_hookup_wait_timer = 0.0
+			_fso_offload_timer = 18.0
+			_fso_export_drain_rate_pct_per_sec = maxf(fso_cargo_pct, 0.0) / 18.0
 	exports_completed = maxi(0, int(d.get("exports_completed", 0)))
 	energy_fund_bn_vnd = maxf(0.0, float(d.get("energy_fund_bn_vnd", 12.5)))
 	rig_evacuated = bool(d.get("rig_evacuated", false))
@@ -871,6 +942,9 @@ func reset_for_new_game() -> void:
 	_sim_accum = 0.0
 	_sim_clock = 0.0
 	_fso_offload_timer = 0.0
+	_fso_export_drain_rate_pct_per_sec = 0.0
+	_fso_awaiting_tanker_hookup = false
+	_fso_hookup_wait_timer = 0.0
 	_blowout_cooldown = 35.0
 	_bop_neglect_timer = 0.0
 	_wells_initialized = false
