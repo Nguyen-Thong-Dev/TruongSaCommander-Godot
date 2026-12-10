@@ -860,12 +860,12 @@ func _build_psv_model() -> void:
 	# Starboard Offshore Lattice Crane Pedestal Base at (5.35, 3.7, 2.2)
 	_st_cyl(st_detail, Vector3(5.35, 5.05, 2.2), 0.80, 0.64, 2.7, c_cont_yel, 10)
 
-	# Heavy Black Rubber Marine D-Fenders wrapping Hull Sides (twin horizontal strakes + vertical rub blocks!)
+	# Heavy Black Rubber Marine D-Fenders wrapping Hull Sides (twin horizontal strakes cleanly flanking "PETROVIETNAM" band + rub blocks outside Z[1..21])
 	for side_f: float in [-6.82, 6.82]:
-		_st_box(st_detail, Vector3(side_f, 2.65, 6.2), Vector3(0.28, 0.36, 44.5), c_rubber)
-		_st_box(st_detail, Vector3(side_f, 1.45, 6.2), Vector3(0.26, 0.32, 43.0), c_rubber)
-		for fz_b in range(-12, 28, 8):
-			_st_box(st_detail, Vector3(side_f, 2.05, float(fz_b)), Vector3(0.32, 1.30, 0.42), c_rubber)
+		_st_box(st_detail, Vector3(side_f, 2.75, 6.2), Vector3(0.28, 0.32, 44.5), c_rubber)
+		_st_box(st_detail, Vector3(side_f, 1.00, 6.2), Vector3(0.26, 0.30, 43.0), c_rubber)
+		for fz_b: float in [-12.0, -4.0, 24.0]:
+			_st_box(st_detail, Vector3(side_f, 1.88, fz_b), Vector3(0.32, 1.48, 0.42), c_rubber)
 
 	# Emissive Navigation Lights, Rescue Searchlight Lenses & Aft Deck Lamps (0 dynamic lights!)
 	_st_sphere(st_nav, Vector3(-7.48, 14.30, -14.6), Vector3(0.22, 0.22, 0.22), c_nav_red, 8, 5)
@@ -1062,15 +1062,15 @@ func _build_livery_atlas_mesh() -> void:
 		Vector2(uv_name_0.x, uv_name_0.y), Vector2(uv_name_1.x, uv_name_0.y),
 		Vector2(uv_name_1.x, uv_name_1.y), Vector2(uv_name_0.x, uv_name_1.y))
 
-	# 2. Port & Starboard "PETROVIETNAM" along aft navy hull flank (Z[+2..+22], Y[1.60..2.52])
+	# 2. Port & Starboard "PETROVIETNAM" cleanly framed inside navy fender gap Y[1.38..2.36] (zero rub-block overlap!)
 	_st_quad_uv(st,
-		Vector3(-side_x, 2.48,  1.5), Vector3(-side_x, 2.48, 20.5),
-		Vector3(-side_x, 1.56, 20.5), Vector3(-side_x, 1.56,  1.5),
+		Vector3(-side_x, 2.36,  1.5), Vector3(-side_x, 2.36, 20.5),
+		Vector3(-side_x, 1.38, 20.5), Vector3(-side_x, 1.38,  1.5),
 		Vector2(uv_pv_0.x, uv_pv_0.y), Vector2(uv_pv_1.x, uv_pv_0.y),
 		Vector2(uv_pv_1.x, uv_pv_1.y), Vector2(uv_pv_0.x, uv_pv_1.y))
 	_st_quad_uv(st,
-		Vector3(side_x, 2.48, 20.5), Vector3(side_x, 2.48,  1.5),
-		Vector3(side_x, 1.56,  1.5), Vector3(side_x, 1.56, 20.5),
+		Vector3(side_x, 2.36, 20.5), Vector3(side_x, 2.36,  1.5),
+		Vector3(side_x, 1.38,  1.5), Vector3(side_x, 1.38, 20.5),
 		Vector2(uv_pv_0.x, uv_pv_0.y), Vector2(uv_pv_1.x, uv_pv_0.y),
 		Vector2(uv_pv_1.x, uv_pv_1.y), Vector2(uv_pv_0.x, uv_pv_1.y))
 

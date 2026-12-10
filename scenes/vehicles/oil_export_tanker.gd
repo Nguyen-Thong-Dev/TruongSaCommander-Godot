@@ -42,10 +42,13 @@ const FALLBACK_FSO_YAW: float = 0.28
 const TANDEM_GAP_M: float = 75.0 # Bow-to-FSO-stern hawser separation
 
 const LOITER_SPEED_MPS: float = 4.8
-const APPROACH_MAX_SPEED_MPS: float = 42.0
-const DEPART_SPEED_MPS: float = 16.0
-const TURN_RATE_RAD: float = 0.52
+const APPROACH_MAX_SPEED_MPS: float = 12.0 # Realistic ~23 kn shuttle tanker approach speed
+const DEPART_SPEED_MPS: float = 11.5
+const TURN_RATE_RAD: float = 0.42
 const STERN_WAKE_Z: float = 51.0
+const MIN_LOADING_DWELL_SEC: float = 15.0
+const RIG_DEPLOY_SEC: float = 2.5
+const RIG_RETRACT_SEC: float = 3.0
 
 const MACRO_VIS_END: float = 2400.0
 const DETAIL_VIS_END: float = 1600.0
@@ -81,6 +84,7 @@ var _load_progress: float = 0.0
 var _loading_elapsed: float = 0.0
 var _export_finished_flag: bool = false
 var _depart_clear_timer: float = 0.0
+var _rig_deploy_t: float = 0.0
 
 var _anim_t: float = 0.0
 var _far_accum: float = 0.0
@@ -292,6 +296,7 @@ func _step_fsm(dt: float, export_live: bool) -> void:
 	var fso_yaw := _get_fso_yaw()
 	match _state:
 		STATE_STANDBY_HOLD:
+			_rig_deploy_t = move_toward(_rig_deploy_t, 0.0, dt / RIG_RETRACT_SEC)
 			# Smooth elliptical holding pattern SE of oilfield around ~(1180, 0, 3260)
 			_orbit_angle = wrapf(_orbit_angle + dt * 0.044, -PI, PI)
 			var target_xz := Vector2(
@@ -309,6 +314,7 @@ func _step_fsm(dt: float, export_live: bool) -> void:
 			_load_progress = move_toward(_load_progress, 0.0, dt * 0.12)
 
 		STATE_APPROACHING_FSO:
+			_rig_deploy_t = move_toward(_rig_deploy_t, 0.0, dt / RIG_RETRACT_SEC)
 			var station_xz := _get_tandem_station_xz()
 			var to_st := station_xz - _pos_xz
 			var dist := to_st.length()
@@ -329,25 +335,28 @@ func _step_fsm(dt: float, export_live: bool) -> void:
 
 			var approach_yaw := atan2(-to_st.x, -to_st.y)
 			var bear_err := absf(wrapf(approach_yaw - _yaw, -PI, PI))
-			_yaw = _step_angle(_yaw, approach_yaw, 1.15 * dt)
+			_yaw = _step_angle(_yaw, approach_yaw, 0.75 * dt)
 			var desired_spd := APPROACH_MAX_SPEED_MPS
 			if dist < 110.0:
-				desired_spd = lerpf(4.5, APPROACH_MAX_SPEED_MPS, smoothstep(10.0, 110.0, dist))
+				desired_spd = lerpf(3.2, APPROACH_MAX_SPEED_MPS, smoothstep(10.0, 110.0, dist))
 			if bear_err > 0.55:
-				desired_spd *= 0.40
-			_speed_mps = move_toward(_speed_mps, desired_spd, 8.5 * dt)
+				desired_spd *= 0.45
+			_speed_mps = move_toward(_speed_mps, desired_spd, 2.8 * dt)
 			var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 			_pos_xz += fwd * (_speed_mps * dt)
+			if _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("push_out_other_ships"):
+				_pos_xz = _ocean_physics.push_out_other_ships(FOOTPRINT_ID, _pos_xz, HULL_HALF_BEAM)
 
 		STATE_TANDEM_LOADING:
+			_rig_deploy_t = move_toward(_rig_deploy_t, 1.0, dt / RIG_DEPLOY_SEC)
 			var station_xz := _get_tandem_station_xz()
 			_pos_xz = _pos_xz.move_toward(station_xz, dt * 1.5)
 			_yaw = _step_angle(_yaw, fso_yaw, 0.45 * dt)
 			_speed_mps = move_toward(_speed_mps, 0.0, 3.0 * dt)
 			_loading_elapsed += dt
-			# Smoothly sink draft as crude oil transfers from FSO (~18-22s tandem load window)
-			_load_progress = clampf(_load_progress + dt * 0.058, 0.0, 1.0)
-			if (_export_finished_flag or not export_live) and _loading_elapsed >= 5.5:
+			# Smoothly sink draft as crude oil transfers from FSO across full dwell window
+			_load_progress = clampf(_load_progress + dt * (1.0 / MIN_LOADING_DWELL_SEC), 0.0, 1.0)
+			if (_export_finished_flag or not export_live) and _loading_elapsed >= MIN_LOADING_DWELL_SEC:
 				_depart_clear_timer = 0.0
 				_state = STATE_DEPARTING
 			elif _loading_elapsed >= 46.0:
@@ -356,19 +365,25 @@ func _step_fsm(dt: float, export_live: bool) -> void:
 
 		STATE_DEPARTING:
 			_depart_clear_timer += dt
+			_rig_deploy_t = move_toward(_rig_deploy_t, 0.0, dt / RIG_RETRACT_SEC)
+			# Wait cleanly while floating hawser & export hose retract smoothly before swinging SE
+			if _rig_deploy_t > 0.12:
+				_speed_mps = move_toward(_speed_mps, 0.0, 2.5 * dt)
+				return
 			var to_hold := STANDBY_SPAWN_XZ - _pos_xz
 			var dist := to_hold.length()
 			if dist <= 55.0:
 				_orbit_angle = atan2((_pos_xz.y - STANDBY_CENTER_XZ.y) / STANDBY_RZ, (_pos_xz.x - STANDBY_CENTER_XZ.x) / STANDBY_RX)
 				_state = STATE_STANDBY_HOLD
 				return
-			# Swing cleanly SE away from FSO stern before accelerating back to holding zone
 			var desired_yaw := atan2(-to_hold.x, -to_hold.y)
-			_yaw = _step_angle(_yaw, desired_yaw, 0.48 * dt)
-			var desired_spd := lerpf(3.0, DEPART_SPEED_MPS, clampf(_depart_clear_timer / 4.5, 0.0, 1.0))
-			_speed_mps = move_toward(_speed_mps, desired_spd, 2.4 * dt)
+			_yaw = _step_angle(_yaw, desired_yaw, 0.42 * dt)
+			var desired_spd := lerpf(2.5, DEPART_SPEED_MPS, clampf((_depart_clear_timer - RIG_RETRACT_SEC) / 4.5, 0.0, 1.0))
+			_speed_mps = move_toward(_speed_mps, desired_spd, 2.0 * dt)
 			var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 			_pos_xz += fwd * (_speed_mps * dt)
+			if _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("push_out_other_ships"):
+				_pos_xz = _ocean_physics.push_out_other_ships(FOOTPRINT_ID, _pos_xz, HULL_HALF_BEAM)
 
 
 # ==============================================================================
@@ -413,8 +428,7 @@ func _apply_transform(dt: float, skip_buoyancy: bool) -> void:
 func _update_tandem_rig() -> void:
 	if _tandem_rig_mi == null:
 		return
-	var show_rig := (_state == STATE_TANDEM_LOADING)
-	if not show_rig:
+	if _rig_deploy_t <= 0.01:
 		if _tandem_rig_mi.visible:
 			_tandem_rig_mi.visible = false
 		return
@@ -427,12 +441,12 @@ func _update_tandem_rig() -> void:
 	var dist := diff.length()
 	if dist < 1.0:
 		return
-	var z_axis := -(diff / dist) # Unit rig mesh runs along local -Z from 0.0 (bow) to -1.0 (FSO stern)
+	var z_axis := -(diff / dist)
 	var x_axis := Vector3.UP.cross(z_axis).normalized()
 	if x_axis.length_squared() < 0.001:
 		x_axis = Vector3.RIGHT
 	var y_axis := z_axis.cross(x_axis).normalized()
-	var scale_z := clampf(dist / TANDEM_GAP_M, 0.25, 2.5)
+	var scale_z := clampf(dist / TANDEM_GAP_M, 0.25, 2.5) * _rig_deploy_t
 	_tandem_rig_mi.global_transform = Transform3D(Basis(x_axis, y_axis, z_axis * scale_z), bow_w)
 
 

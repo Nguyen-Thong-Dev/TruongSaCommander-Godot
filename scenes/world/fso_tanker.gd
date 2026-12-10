@@ -20,8 +20,8 @@ class_name FSOTanker
 ##      Vietnam national flags on yellow-blue funnel, Plimsoll draft marks, and stern helideck 'H'.
 ## - 4) FSO_Tier1_EmissivesAndNav (vis_end = 2000m, unshaded): nav lights & deck work lamps (0 dynamic lights).
 ## - 5) FSO_Tier1_TankLevelBars (vis_end = 2000m): live dual cargo bar synced to OilGasManager.fso_cargo_pct.
-## - 6) FSO_Tier1_SPMBuoyMesh (vis_end = 2000m): bobbing yellow SPM CALM buoy at (475, 0, 2690).
-## - 7) FSO_Tier1_FloatingHoseMesh (vis_end = 2000m): orange floating hose Rig->SPM->FSO + catenary hawser.
+## - 6) FSO_Tier1_SPMAndFloatingHose (vis_end = 2000m): yellow SPM CALM buoy at (475, 0, 2690) + orange floating hose Rig->SPM->FSO.
+## - 7) FSO_Tier1_MooringHawser (vis_end = 2000m): dynamic hawser tracking live FSO draft, heave & pitch.
 ## - 8) FSORadarBar (vis_end = 1200m): rotating X-band radar scanner atop bridge mast.
 
 const FSO_POS := Vector3(550.0, 0.0, 2710.0)
@@ -43,10 +43,11 @@ const STERN_TANDEM_LOCAL := Vector3(0.0, 5.20, 57.20)
 
 var _vessel_pivot: Node3D = null
 var _hull_tilt_pivot: Node3D = null
-var _spm_buoy_pivot: Node3D = null
 var _radar_pivot: Node3D = null
 var _tank_bars_mi: MeshInstance3D = null
 var _tank_bar_mat: StandardMaterial3D = null
+var _hawser_mi: MeshInstance3D = null
+var _hawser_mat: StandardMaterial3D = null
 var _livery_mi: MeshInstance3D = null
 var _livery_mat: StandardMaterial3D = null
 var _livery_tex: ImageTexture = null
@@ -108,8 +109,9 @@ func _exit_tree() -> void:
 	_livery_tex = null
 	_tank_bars_mi = null
 	_tank_bar_mat = null
+	_hawser_mi = null
+	_hawser_mat = null
 	_radar_pivot = null
-	_spm_buoy_pivot = null
 	_hull_tilt_pivot = null
 	_vessel_pivot = null
 	_game_state = null
@@ -169,7 +171,7 @@ func get_stern_tandem_point() -> Vector3:
 func get_draw_call_estimate() -> Dictionary:
 	return {
 		"tier2_horizon_dc": 1, # FSO_Tier2_MacroHullMesh (vis_end = 2400m)
-		"tier1_detail_dc": 7,  # DeckPiping + LiveryAtlas + Emissives + TankBars + SPMBuoy + FloatingHose + Radar = 8 DC max
+		"tier1_detail_dc": 7,  # DeckPiping + LiveryAtlas + Emissives + TankBars + SPMAndHose + DynamicHawser + Radar = 8 DC max
 	}
 
 
@@ -788,14 +790,13 @@ func _build_live_tank_level_bars() -> void:
 
 
 # ==============================================================================
-# 4. YELLOW SPM CALM MOORING BUOY (475, 0, 2690) & ORANGE FLOATING OFFLOADING HOSE
+# 4. YELLOW SPM CALM MOORING BUOY (475, 0, 2690), FLOATING HOSE & DYNAMIC HAWSER
 # ==============================================================================
 func _build_spm_buoy_and_floating_hose() -> void:
 	var spm_local := FSO_SPM_POS - FSO_POS               # (-75.0, 0.0, -20.0) -> world (475, 0, 2690)
 	var rig_local := RIG_EAST_MANIFOLD_POS - FSO_POS     # (-312.0, 0.0, -84.0) -> world (238, 0, 2626)
 	var bow_fwd := Vector3(-sin(FSO_YAW), 0.0, -cos(FSO_YAW))
 	var fso_bow_local := bow_fwd * 55.8 + Vector3(0.0, 0.45, 0.0)
-	var fso_hawser_local := bow_fwd * 56.4 + Vector3(0.0, 6.45, 0.0)
 
 	var c_spm_yel := Color(0.96, 0.78, 0.08)
 	var c_spm_blk := Color(0.14, 0.16, 0.18)
@@ -804,37 +805,20 @@ func _build_spm_buoy_and_floating_hose() -> void:
 	var c_hose_band := Color(0.12, 0.13, 0.15)
 	var c_hawser := Color(0.84, 0.81, 0.72)
 
-	# 4A. Yellow SPM CALM Mooring Buoy (bobs gently on ocean waves when near)
-	_spm_buoy_pivot = Node3D.new()
-	_spm_buoy_pivot.name = "FSOSPMBuoyPivot"
-	_spm_buoy_pivot.position = spm_local
-	add_child(_spm_buoy_pivot)
-
-	var st_spm := SurfaceTool.new()
-	st_spm.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_st_cyl(st_spm, Vector3(0.0, 0.35, 0.0), 4.60, 4.60, 2.40, c_spm_yel, 16)
-	_st_cyl(st_spm, Vector3(0.0, 0.45, 0.0), 4.82, 4.82, 0.65, c_spm_blk, 16)
-	_st_cyl(st_spm, Vector3(0.0, 1.95, 0.0), 2.40, 2.10, 0.90, c_spm_red, 12)
-	_st_box(st_spm, Vector3(0.0, 2.65, 0.0), Vector3(5.6, 0.45, 1.2), c_spm_yel)
-	_st_cyl(st_spm, Vector3(0.0, 4.65, 0.0), 0.28, 0.18, 3.80, c_spm_yel, 8)
-	_st_sphere(st_spm, Vector3(0.0, 6.75, 0.0), Vector3(0.36, 0.36, 0.36), c_spm_red, 8, 5)
-	for ci in range(4):
-		var a := float(ci) * PI * 0.5 + 0.4
-		_st_strut(st_spm, Vector3(cos(a) * 4.2, -0.8, sin(a) * 4.2), Vector3(cos(a) * 8.2, -8.5, sin(a) * 8.2), 0.12, c_spm_blk, 5)
-
-	var spm_mi := MeshInstance3D.new()
-	spm_mi.name = "FSO_Tier1_SPMBuoyMesh"
-	spm_mi.set_meta("no_batch", true)
-	spm_mi.mesh = _commit_vc_mesh(st_spm, 0.68, 0.16, 0.24)
-	spm_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	spm_mi.visibility_range_end = TIER1_VIS_END
-	spm_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
-	_spm_buoy_pivot.add_child(spm_mi)
-	_mesh_refs.append(spm_mi)
-
-	# 4B. Segmented Bright-Orange Floating Offloading Hose + Braided Nylon Hawser (1 combined DC!)
+	# 4A. Merged Yellow SPM CALM Mooring Buoy + Orange Floating Offloading Hose (1 DC, zero buoy/hose seam!)
 	var st_hose := SurfaceTool.new()
 	st_hose.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# SPM CALM Buoy anchored directly at spm_local (-75, 0, -20)
+	_st_cyl(st_hose, spm_local + Vector3(0.0, 0.35, 0.0), 4.60, 4.60, 2.40, c_spm_yel, 16)
+	_st_cyl(st_hose, spm_local + Vector3(0.0, 0.45, 0.0), 4.82, 4.82, 0.65, c_spm_blk, 16)
+	_st_cyl(st_hose, spm_local + Vector3(0.0, 1.95, 0.0), 2.40, 2.10, 0.90, c_spm_red, 12)
+	_st_box(st_hose, spm_local + Vector3(0.0, 2.65, 0.0), Vector3(5.6, 0.45, 1.2), c_spm_yel)
+	_st_cyl(st_hose, spm_local + Vector3(0.0, 4.65, 0.0), 0.28, 0.18, 3.80, c_spm_yel, 8)
+	_st_sphere(st_hose, spm_local + Vector3(0.0, 6.75, 0.0), Vector3(0.36, 0.36, 0.36), c_spm_red, 8, 5)
+	for ci in range(4):
+		var a := float(ci) * PI * 0.5 + 0.4
+		_st_strut(st_hose, spm_local + Vector3(cos(a) * 4.2, -0.8, sin(a) * 4.2), spm_local + Vector3(cos(a) * 8.2, -8.5, sin(a) * 8.2), 0.12, c_spm_blk, 5)
 
 	# Leg 1: Rig East Manifold -> SPM Buoy with gentle marine S-curve
 	var segs_leg1 := 24
@@ -860,26 +844,38 @@ func _build_spm_buoy_and_floating_hose() -> void:
 		_st_cyl(st_hose, cur_p, 0.56, 0.56, 0.42, c_hose_band, 8, Vector3(0.0, 0.0, PI * 0.5))
 		prev_p = cur_p
 
-	# Leg 3: Catenary Mooring Hawser linking SPM turntable -> FSO bow fairlead chock sleeve
-	var h_a := spm_local + Vector3(0.0, 1.75, 0.0)
-	var h_b := fso_hawser_local
-	var h_prev := h_a
-	for hi in range(1, 9):
-		var hu := float(hi) / 8.0
-		var hp := h_a.lerp(h_b, hu)
-		hp.y -= 1.35 * sin(hu * PI)
-		_st_strut(st_hose, h_prev, hp, 0.16, c_hawser, 6)
-		h_prev = hp
-
 	var hose_mi := MeshInstance3D.new()
-	hose_mi.name = "FSO_Tier1_FloatingHoseMesh"
+	hose_mi.name = "FSO_Tier1_SPMAndFloatingHose"
 	hose_mi.set_meta("no_batch", true)
-	hose_mi.mesh = _commit_vc_mesh(st_hose, 0.72, 0.06, 0.22)
+	hose_mi.mesh = _commit_vc_mesh(st_hose, 0.70, 0.10, 0.22)
 	hose_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hose_mi.visibility_range_end = TIER1_VIS_END
 	hose_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	add_child(hose_mi)
 	_mesh_refs.append(hose_mi)
+
+	# 4B. Dynamic Unit-Length Mooring Hawser linking SPM turntable -> live FSO Bow Fairlead (tracks draft, heave & pitch!)
+	_hawser_mat = StandardMaterial3D.new()
+	_hawser_mat.albedo_color = c_hawser
+	_hawser_mat.roughness = 0.85
+	_hawser_mat.metallic = 0.0
+	var h_cyl := CylinderMesh.new()
+	h_cyl.top_radius = 0.16
+	h_cyl.bottom_radius = 0.16
+	h_cyl.height = 1.0
+	h_cyl.radial_segments = 6
+	h_cyl.rings = 1
+	_hawser_mi = MeshInstance3D.new()
+	_hawser_mi.name = "FSO_Tier1_MooringHawser"
+	_hawser_mi.set_meta("no_batch", true)
+	_hawser_mi.mesh = h_cyl
+	_hawser_mi.material_override = _hawser_mat
+	_hawser_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hawser_mi.visibility_range_end = TIER1_VIS_END
+	_hawser_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	add_child(_hawser_mi)
+	_mesh_refs.append(_hawser_mi)
+	_update_hawser_transform()
 
 
 func _build_colliders() -> void:
@@ -928,6 +924,7 @@ func _sync_cargo_visuals(immediate: bool, dt: float) -> void:
 		_cur_draft_y = target_draft
 		if _vessel_pivot != null:
 			_vessel_pivot.position.y = _cur_draft_y + _cur_heave_y
+		_update_hawser_transform()
 	else:
 		_cur_draft_y = lerpf(_cur_draft_y, target_draft, clampf(dt * 1.4, 0.0, 1.0))
 
@@ -965,12 +962,23 @@ func _update_gentle_wave_motion(dt: float) -> void:
 
 	_vessel_pivot.position.y = _cur_draft_y + _cur_heave_y
 	_hull_tilt_pivot.rotation = Vector3(_cur_pitch, 0.0, _cur_roll)
+	_update_hawser_transform()
 
-	if _spm_buoy_pivot != null:
-		var spm_w := global_position + (FSO_SPM_POS - FSO_POS)
-		var spm_y: float = float(_ocean_physics.sample_wave_height(spm_w.x, spm_w.z))
-		_spm_buoy_pivot.position.y = lerpf(_spm_buoy_pivot.position.y, spm_y * 0.78, clampf(dt * 3.0, 0.0, 1.0))
-		_spm_buoy_pivot.rotation.z = sin(_anim_t * 1.1) * 0.06
+
+func _update_hawser_transform() -> void:
+	if _hawser_mi == null or _vessel_pivot == null or _hull_tilt_pivot == null:
+		return
+	var p_spm := (FSO_SPM_POS - FSO_POS) + Vector3(0.0, 1.80, 0.0)
+	var p_bow := _vessel_pivot.transform * (_hull_tilt_pivot.transform * Vector3(0.0, 6.55, -56.2))
+	var diff := p_bow - p_spm
+	var dist := diff.length()
+	if dist < 0.1:
+		return
+	var dir := diff / dist
+	var ref_vec := Vector3.RIGHT if absf(dir.y) > 0.96 else Vector3.UP
+	var x_axis := ref_vec.cross(dir).normalized()
+	var z_axis := x_axis.cross(dir).normalized()
+	_hawser_mi.transform = Transform3D(Basis(x_axis, dir * dist, z_axis), (p_spm + p_bow) * 0.5)
 
 
 # ==============================================================================

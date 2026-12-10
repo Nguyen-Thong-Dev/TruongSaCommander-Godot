@@ -37,17 +37,24 @@ const FSO_POS_XZ := Vector2(550.0, 2710.0)
 const ORBIT_CENTER_XZ := Vector2(385.0, 2665.0)
 const ORBIT_TILT_RAD: float = 0.2663 # Aligned along Rig-to-FSO axis
 const ORBIT_RX: float = 460.0        # Semi-major axis (clears Rig & FSO by >= 289m)
-const ORBIT_RZ: float = 330.0        # Semi-minor axis (stays > 2235m from Truong Sa south pier -> 0 DC on island!)
+const ORBIT_RZ: float = 355.0        # Semi-minor axis (clears tandem tanker > 70m & > 2220m from island -> 0 DC!)
 const STANDOFF_DIST_M: float = 110.0
+
+# Verified zero-conflict stand-off gates (exact 110m from Rig, >= 105m from PSV/hose, >= 360m from FSO/tandem)
+const STANDOFF_SW_XZ := Vector2(180.0, 2722.5)
+const GATE_SW_XZ     := Vector2(160.0, 2768.0)
+const STANDOFF_N_XZ  := Vector2(248.0, 2513.6)
+const GATE_N_XZ      := Vector2(262.0, 2465.0)
 
 const PATROL_SPEED_MPS: float = 6.5
 const EMERGENCY_SPEED_MPS: float = 12.5
-const TURN_RATE_RAD: float = 0.52
+const TURN_RATE_RAD: float = 0.56
 const STERN_WAKE_Z: float = 33.0
 
 const MACRO_VIS_END: float = 2200.0
 const DETAIL_VIS_END: float = 1400.0
 const BUOY_ACTIVE_DIST_SQ: float = 2200.0 * 2200.0
+const SLEEP_DIST_SQ: float = 2400.0 * 2400.0
 const WAKE_MAX_DIST_SQ: float = 520.0 * 520.0
 const FIFI_NOMINAL_RANGE_M: float = 104.0
 
@@ -70,7 +77,12 @@ var _orbit_angle: float = 0.85
 var _pos_xz: Vector2 = Vector2.ZERO
 var _yaw: float = 0.0
 var _speed_mps: float = PATROL_SPEED_MPS
-var _standoff_target_xz: Vector2 = Vector2(220.0, 2730.0)
+var _standoff_target_xz: Vector2 = STANDOFF_SW_XZ
+var _approach_gate_xz: Vector2 = GATE_SW_XZ
+var _emg_stage: int = 0          # 0 = orbit to clear sector, 1 = transit to 160m gate, 2 = drive to 110m stand-off, 3 = DP capture/align
+var _emg_orbit_dir: float = 1.0
+var _emg_use_north: bool = false
+var _emg_stage_timer: float = 0.0
 
 var _anim_t: float = 0.0
 var _far_accum: float = 0.0
@@ -144,7 +156,21 @@ func _process(delta: float) -> void:
 
 	var emergency := _is_emergency_active()
 
-	# Throttle cleanly past 2200m (0 DC on Truong Sa Lon + negligible CPU!)
+	# Strict 0-CPU sleep beyond 2400m (e.g. on Truong Sa Lon) when not in emergency!
+	if dist_sq > SLEEP_DIST_SQ and not emergency:
+		if _wake != null and _wake.visible:
+			_wake.clear_trail()
+		if _fifi_jets_mi != null and _fifi_jets_mi.visible:
+			_fifi_jets_mi.visible = false
+		if _footprint_registered and _ocean_physics != null and _ocean_physics.has_method("unregister_ship_footprint"):
+			_ocean_physics.unregister_ship_footprint(FOOTPRINT_ID)
+			_footprint_registered = false
+		if _state != STATE_PATROL:
+			_orbit_angle = _project_orbit_angle(_pos_xz)
+			_state = STATE_PATROL
+		return
+
+	# Throttle cleanly past 2200m (0 DC on Truong Sa Lon) during far emergency catch-up
 	if dist_sq > BUOY_ACTIVE_DIST_SQ:
 		if _wake != null and _wake.visible:
 			_wake.clear_trail()
@@ -215,34 +241,56 @@ func _sample_orbit_point(ang: float) -> Vector2:
 	)
 
 
-func _compute_safe_standoff_point() -> Vector2:
-	# Pick nearest stand-off bearing around Rig (110m radius), biased slightly South/SW clear of PSV berth & floating hose
-	var from_rig := _pos_xz - RIG_POS_XZ
-	if from_rig.length_squared() < 1.0:
-		from_rig = Vector2(0.0, 1.0)
-	var dir := from_rig.normalized()
-	# Avoid floating hose corridor East (dir.x > 0.72 and abs(dir.y) < 0.45) & PSV berth NW (dir.x < -0.55 and dir.y < -0.45)
-	if dir.x > 0.72 and absf(dir.y) < 0.45:
-		dir = Vector2(0.55, 0.835).normalized()
-	elif dir.x < -0.55 and dir.y < -0.45:
-		dir = Vector2(-0.78, 0.625).normalized()
-	return RIG_POS_XZ + dir * STANDOFF_DIST_M
+func _project_orbit_angle(p_xz: Vector2) -> float:
+	var rel := p_xz - ORBIT_CENTER_XZ
+	var ca := cos(-ORBIT_TILT_RAD)
+	var sa := sin(-ORBIT_TILT_RAD)
+	var rx := rel.x * ca - rel.y * sa
+	var rz := rel.x * sa + rel.y * ca
+	return atan2(rz / ORBIT_RZ, rx / ORBIT_RX)
+
+
+func _is_orbit_angle_in_clear_sector(ang: float, use_north: bool) -> bool:
+	if use_north:
+		return ang >= -2.35 and ang <= -1.15
+	return ang >= 1.25 and ang <= 2.90
+
+
+func _init_emergency_route() -> void:
+	_orbit_angle = _project_orbit_angle(_pos_xz)
+	_emg_stage_timer = 0.0
+	# Choose North stand-off gate when on northern half (ang < -0.15) or SW stand-off gate when on southern half!
+	_emg_use_north = (_orbit_angle < -0.15 and _orbit_angle > -2.85)
+	if _emg_use_north:
+		_approach_gate_xz = GATE_N_XZ
+		_standoff_target_xz = STANDOFF_N_XZ
+		if _is_orbit_angle_in_clear_sector(_orbit_angle, true):
+			_emg_stage = 1
+		else:
+			# Shortest direction along safe patrol oval toward [-2.35..-1.15] (never cuts through FSO/SPM/PSV!)
+			_emg_orbit_dir = -1.0 if _orbit_angle > -1.15 else 1.0
+			_emg_stage = 0
+	else:
+		_approach_gate_xz = GATE_SW_XZ
+		_standoff_target_xz = STANDOFF_SW_XZ
+		if _is_orbit_angle_in_clear_sector(_orbit_angle, false):
+			_emg_stage = 1
+		else:
+			# Shortest direction along safe patrol oval toward [+1.25..+2.90]
+			var d_ccw := wrapf(1.30 - _orbit_angle, 0.0, TAU)
+			var d_cw := wrapf(_orbit_angle - 2.85, 0.0, TAU)
+			_emg_orbit_dir = 1.0 if d_ccw <= d_cw else -1.0
+			_emg_stage = 0
 
 
 func _step_fsm(dt: float, emergency: bool) -> void:
 	if emergency:
 		if _state == STATE_PATROL:
-			_standoff_target_xz = _compute_safe_standoff_point()
+			_init_emergency_route()
 			_state = STATE_EMERGENCY_APPROACH
 	else:
 		if _state != STATE_PATROL:
-			# Resume oval patrol smoothly from nearest orbital phase
-			var rel := _pos_xz - ORBIT_CENTER_XZ
-			var ca := cos(-ORBIT_TILT_RAD)
-			var sa := sin(-ORBIT_TILT_RAD)
-			var rx := rel.x * ca - rel.y * sa
-			var rz := rel.x * sa + rel.y * ca
-			_orbit_angle = atan2(rz / ORBIT_RZ, rx / ORBIT_RX)
+			_orbit_angle = _project_orbit_angle(_pos_xz)
 			_state = STATE_PATROL
 
 	match _state:
@@ -261,34 +309,82 @@ func _step_fsm(dt: float, emergency: bool) -> void:
 			_speed_mps = move_toward(_speed_mps, desired_spd, 2.2 * dt)
 			var fwd := Vector2(-sin(_yaw), -cos(_yaw))
 			_pos_xz += fwd * (_speed_mps * dt)
+			if _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("push_out_other_ships"):
+				_pos_xz = _ocean_physics.push_out_other_ships(FOOTPRINT_ID, _pos_xz, HULL_HALF_BEAM)
 
 		STATE_EMERGENCY_APPROACH:
-			var to_st := _standoff_target_xz - _pos_xz
-			var dist := to_st.length()
+			_emg_stage_timer += dt
 			var to_rig := RIG_POS_XZ - _pos_xz
 			var rig_yaw := atan2(-to_rig.x, -to_rig.y)
-			if dist <= 12.0:
-				_pos_xz = _pos_xz.move_toward(_standoff_target_xz, dt * 4.0)
-				_speed_mps = move_toward(_speed_mps, 0.0, 4.5 * dt)
-				_yaw = _step_angle(_yaw, rig_yaw, 0.85 * dt)
-				if dist <= 6.0 and absf(wrapf(rig_yaw - _yaw, -PI, PI)) <= 0.16:
-					_state = STATE_EMERGENCY_FIFI
-					return
+
+			if _emg_stage == 0:
+				# Stage 0: Sprint along the verified safe patrol oval until reaching the clear open-ocean sector!
+				var avg_r := 0.5 * (ORBIT_RX + ORBIT_RZ)
+				var ang_step := (EMERGENCY_SPEED_MPS / avg_r) * dt * _emg_orbit_dir
+				_orbit_angle = wrapf(_orbit_angle + ang_step, -PI, PI)
+				var oval_pt := _sample_orbit_point(_orbit_angle)
+				var to_ov := oval_pt - _pos_xz
+				if to_ov.length_squared() > 1.0:
+					var ov_yaw := atan2(-to_ov.x, -to_ov.y)
+					_yaw = _step_angle(_yaw, ov_yaw, 1.05 * dt)
+				_speed_mps = move_toward(_speed_mps, EMERGENCY_SPEED_MPS, 4.2 * dt)
+				var fwd0 := Vector2(-sin(_yaw), -cos(_yaw))
+				_pos_xz += fwd0 * (_speed_mps * dt)
+				var cur_ang := _project_orbit_angle(_pos_xz)
+				if _is_orbit_angle_in_clear_sector(cur_ang, _emg_use_north):
+					_emg_stage = 1
+					_emg_stage_timer = 0.0
 				return
 
-			var desired_spd := EMERGENCY_SPEED_MPS
-			if dist < 95.0:
-				desired_spd = lerpf(2.4, EMERGENCY_SPEED_MPS, smoothstep(8.0, 95.0, dist))
-			_speed_mps = move_toward(_speed_mps, desired_spd, 3.8 * dt)
-			var desired_yaw := atan2(-to_st.x, -to_st.y)
-			if dist < 35.0:
-				desired_yaw = lerp_angle(desired_yaw, rig_yaw, clampf(1.0 - dist / 35.0, 0.0, 1.0))
-			_yaw = _step_angle(_yaw, desired_yaw, 0.80 * dt)
-			var fwd := Vector2(-sin(_yaw), -cos(_yaw))
-			_pos_xz += fwd * (_speed_mps * dt)
+			if _emg_stage == 1:
+				# Stage 1: Drive purely at outer 160m approach gate (guarantees zero 110m Rig ring intrusion!)
+				var to_gate := _approach_gate_xz - _pos_xz
+				var d_gate := to_gate.length()
+				if d_gate <= 32.0 or _emg_stage_timer > 42.0:
+					_emg_stage = 2
+					_emg_stage_timer = 0.0
+					return
+				var gate_yaw := atan2(-to_gate.x, -to_gate.y)
+				var g_err := absf(wrapf(gate_yaw - _yaw, -PI, PI))
+				_yaw = _step_angle(_yaw, gate_yaw, 1.15 * dt)
+				var g_spd := EMERGENCY_SPEED_MPS * (0.45 if g_err > 0.65 else 1.0)
+				_speed_mps = move_toward(_speed_mps, g_spd, 4.5 * dt)
+				var fwd1 := Vector2(-sin(_yaw), -cos(_yaw))
+				_pos_xz += fwd1 * (_speed_mps * dt)
+				return
+
+			if _emg_stage == 2:
+				# Stage 2: Steer purely at 110m stand-off target (no premature heading blend -> zero limit cycle!)
+				var to_st := _standoff_target_xz - _pos_xz
+				var dist := to_st.length()
+				if dist <= 25.0 or (_emg_stage_timer > 20.0 and dist <= 60.0):
+					_emg_stage = 3
+					_emg_stage_timer = 0.0
+					return
+				var st_yaw := atan2(-to_st.x, -to_st.y)
+				var st_err := absf(wrapf(st_yaw - _yaw, -PI, PI))
+				_yaw = _step_angle(_yaw, st_yaw, 1.20 * dt)
+				var st_spd := lerpf(4.0, EMERGENCY_SPEED_MPS, smoothstep(22.0, 95.0, dist))
+				if st_err > 0.65:
+					st_spd *= 0.45
+				_speed_mps = move_toward(_speed_mps, st_spd, 4.5 * dt)
+				var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+				_pos_xz += fwd2 * (_speed_mps * dt)
+				return
+
+			# Stage 3: DP station-keeping capture onto exact 110m stand-off point & swing bow to lock FiFi-1 onto Rig
+			var dist_cap := _pos_xz.distance_to(_standoff_target_xz)
+			_pos_xz = _pos_xz.move_toward(_standoff_target_xz, dt * 6.5)
+			_speed_mps = move_toward(_speed_mps, 0.0, 5.5 * dt)
+			_yaw = _step_angle(_yaw, rig_yaw, 1.25 * dt)
+			if (dist_cap <= 6.0 and absf(wrapf(rig_yaw - _yaw, -PI, PI)) <= 0.16) or _emg_stage_timer >= 9.0:
+				_pos_xz = _standoff_target_xz
+				_yaw = rig_yaw
+				_speed_mps = 0.0
+				_state = STATE_EMERGENCY_FIFI
 
 		STATE_EMERGENCY_FIFI:
-			# DP station-keeping on ~110m stand-off ring with bow & twin FiFi-1 monitors locked onto Rig!
+			# DP station-keeping on exact ~110m stand-off ring with bow & twin FiFi-1 monitors locked onto Rig!
 			_pos_xz = _pos_xz.move_toward(_standoff_target_xz, dt * 1.8)
 			_speed_mps = move_toward(_speed_mps, 0.0, 3.5 * dt)
 			var to_rig := RIG_POS_XZ - _pos_xz
@@ -594,10 +690,10 @@ func _build_ahts_model() -> void:
 	_st_cyl(st_detail, Vector3(3.1, 17.2, -13.6), 0.24, 0.28, 1.1, c_shade, 8)
 	_st_sphere(st_detail, Vector3(3.1, 18.2, -13.6), Vector3(0.72, 0.74, 0.72), c_white, 10, 7)
 	_add_railing_run(st_detail, [Vector3(-6.2, 16.70, -18.5), Vector3(6.2, 16.70, -18.5), Vector3(6.2, 16.70, -9.2), Vector3(-6.2, 16.70, -9.2), Vector3(-6.2, 16.70, -18.5)], 1.00, c_white, 3.2)
-	# Heavy Black Rubber Marine D-Fenders wrapping Hull Sides
+	# Heavy Black Rubber Marine D-Fenders wrapping Hull Sides (spaced cleanly outside "PETROVIETNAM" band Y[1.25..2.35]!)
 	for side_f: float in [-7.58, 7.58]:
-		_st_box(st_detail, Vector3(side_f, 2.75, 6.5), Vector3(0.30, 0.38, 48.0), c_rubber)
-		_st_box(st_detail, Vector3(side_f, 1.50, 6.5), Vector3(0.28, 0.34, 46.0), c_rubber)
+		_st_box(st_detail, Vector3(side_f, 2.95, 6.5), Vector3(0.30, 0.34, 48.0), c_rubber)
+		_st_box(st_detail, Vector3(side_f, 0.88, 6.5), Vector3(0.28, 0.30, 46.0), c_rubber)
 	# Port Fast Rescue Craft on Davit (X = -6.1, Z = -9.6)
 	_st_box(st_detail, Vector3(-6.15, 10.95, -9.6), Vector3(1.65, 0.78, 4.70), c_hull_org)
 	_st_box(st_detail, Vector3(-6.15, 11.22, -9.6), Vector3(1.86, 0.28, 4.86), c_rubber)
@@ -727,15 +823,15 @@ func _build_livery_atlas_mesh() -> void:
 		Vector2(uv_name_0.x, uv_name_0.y), Vector2(uv_name_1.x, uv_name_0.y),
 		Vector2(uv_name_1.x, uv_name_1.y), Vector2(uv_name_0.x, uv_name_1.y))
 
-	# Port & Starboard "PETROVIETNAM" on deep navy mid/aft hull (Z[+2..+22], Y[1.10..2.05])
+	# Port & Starboard "PETROVIETNAM" cleanly framed in unobstructed navy fender gap Y[1.25..2.35] (zero fender strike-through!)
 	_st_quad_uv(st,
-		Vector3(-side_x, 2.02,  2.0), Vector3(-side_x, 2.02, 22.0),
-		Vector3(-side_x, 1.06, 22.0), Vector3(-side_x, 1.06,  2.0),
+		Vector3(-side_x, 2.35,  2.0), Vector3(-side_x, 2.35, 22.0),
+		Vector3(-side_x, 1.25, 22.0), Vector3(-side_x, 1.25,  2.0),
 		Vector2(uv_pv_0.x, uv_pv_0.y), Vector2(uv_pv_1.x, uv_pv_0.y),
 		Vector2(uv_pv_1.x, uv_pv_1.y), Vector2(uv_pv_0.x, uv_pv_1.y))
 	_st_quad_uv(st,
-		Vector3(side_x, 2.02, 22.0), Vector3(side_x, 2.02,  2.0),
-		Vector3(side_x, 1.06,  2.0), Vector3(side_x, 1.06, 22.0),
+		Vector3(side_x, 2.35, 22.0), Vector3(side_x, 2.35,  2.0),
+		Vector3(side_x, 1.25,  2.0), Vector3(side_x, 1.25, 22.0),
 		Vector2(uv_pv_0.x, uv_pv_0.y), Vector2(uv_pv_1.x, uv_pv_0.y),
 		Vector2(uv_pv_1.x, uv_pv_1.y), Vector2(uv_pv_0.x, uv_pv_1.y))
 
