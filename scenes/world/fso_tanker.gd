@@ -915,7 +915,8 @@ func _sync_cargo_visuals(immediate: bool, dt: float) -> void:
 	var cargo_pct := 38.0
 	var offloading := false
 	if _oil_mgr != null and is_instance_valid(_oil_mgr):
-		cargo_pct = clampf(float(_oil_mgr.get("fso_cargo_pct")), 0.0, 100.0)
+		var vis_v: Variant = _oil_mgr.get("fso_visual_cargo_pct")
+		cargo_pct = clampf(float(vis_v if vis_v != null else _oil_mgr.get("fso_cargo_pct")), 0.0, 100.0)
 		offloading = bool(_oil_mgr.get("fso_offloading"))
 
 	var frac := cargo_pct / 100.0
