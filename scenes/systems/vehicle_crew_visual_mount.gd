@@ -99,6 +99,8 @@ func _exit_tree() -> void:
 ## Each dict in `slot_defs`:
 ## {"slot_id": String, "npc_id": String, "pos": Vector3, "rot_y": float, "pose": String,
 ##  "scale": float, "helmet": String, "prop": String, "force_visible": bool}
+## Optional keys: "seat_height": float (holder-local seat pan height above rig floor),
+##  "mount_y_offset": float (added to pos.y so rig origin = real cockpit floor), "extra_gear": String.
 func setup_slots(parent: Node3D, slot_defs: Array[Dictionary]) -> void:
 	_clear_slots()
 	_parent_ref = parent
@@ -120,10 +122,13 @@ func setup_slots(parent: Node3D, slot_defs: Array[Dictionary]) -> void:
 		var extra_gear: String = str(sd.get("extra_gear", ""))
 		var force_visible: bool = bool(sd.get("force_visible", false))
 		var seat_h: float = float(sd.get("seat_height", 0.46))
+		# Optional rig-origin floor correction (keeps locked `pos` intact; rig origin lands on the real cockpit floor)
+		var mount_y_off: float = float(sd.get("mount_y_offset", 0.0))
+		var mount_pos: Vector3 = pos + Vector3(0.0, mount_y_off, 0.0)
 
 		var npc_holder := Node3D.new()
 		npc_holder.name = "CrewMount_%s" % slot_id
-		npc_holder.position = pos
+		npc_holder.position = mount_pos
 		npc_holder.rotation.y = rot_y
 		npc_holder.scale = Vector3(scale_f, scale_f, scale_f)
 		npc_holder.visible = false
@@ -134,6 +139,7 @@ func setup_slots(parent: Node3D, slot_defs: Array[Dictionary]) -> void:
 			"slot_id": slot_id,
 			"npc_id": npc_id,
 			"pos": pos,
+			"mount_pos": mount_pos,
 			"rot_y": rot_y,
 			"pose": pose,
 			"scale": scale_f,
@@ -549,7 +555,7 @@ func _ensure_commander_rig(slot: Dictionary) -> void:
 	if cmd_holder == null or not is_instance_valid(cmd_holder):
 		cmd_holder = Node3D.new()
 		cmd_holder.name = "CrewMountCmd_%s" % str(slot["slot_id"])
-		cmd_holder.position = slot["pos"] as Vector3
+		cmd_holder.position = slot["mount_pos"] as Vector3
 		cmd_holder.rotation.y = float(slot["rot_y"])
 		var s: float = float(slot["scale"])
 		cmd_holder.scale = Vector3(s, s, s)
