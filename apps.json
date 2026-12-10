@@ -21,12 +21,20 @@
       "tintColor": "#0ea5e9",
       "category": "games",
       "screenshots": [],
-      "version": "12.0.0",
-      "versionDate": "2026-12-10T00:18:23Z",
-      "versionDescription": "Bản dựng tự động v12.0.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
-      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v12.0.0/TruongSaCommander-12.0.0.ipa",
-      "size": 49518793,
+      "version": "13.0.0",
+      "versionDate": "2026-12-10T07:23:34Z",
+      "versionDescription": "Bản dựng tự động v13.0.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
+      "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v13.0.0/TruongSaCommander-13.0.0.ipa",
+      "size": 49717333,
       "versions": [
+        {
+          "version": "13.0.0",
+          "date": "2026-12-10T07:23:34Z",
+          "localizedDescription": "Bản dựng tự động v13.0.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
+          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v13.0.0/TruongSaCommander-13.0.0.ipa",
+          "size": 49717333,
+          "minOSVersion": "16.0"
+        },
         {
           "version": "12.0.0",
           "date": "2026-12-10T00:18:23Z",
@@ -177,14 +185,6 @@
           "localizedDescription": "Bản dựng tự động v6.8.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
           "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v6.8.0/TruongSaCommander-6.8.0.ipa",
           "size": 42781000,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "6.5.0",
-          "date": "2026-12-05T11:33:35Z",
-          "localizedDescription": "Bản dựng tự động v6.5.0 (Godot 4.7.2 Native Metal iOS — Jolt Physics).",
-          "downloadURL": "https://github.com/Nguyen-Thong-Dev/TruongSaCommander-Godot/releases/download/v6.5.0/TruongSaCommander-6.5.0.ipa",
-          "size": 42546901,
           "minOSVersion": "16.0"
         }
       ],
