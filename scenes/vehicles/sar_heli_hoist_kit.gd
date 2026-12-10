@@ -49,6 +49,7 @@ const DOWNWASH_RING_RADIUS_M: float = 9.5
 const SAT_ISLAND_EXTRA_MARGIN_M: float = 40.0
 const DECK_EXCLUSION_RADIUS_M: float = 28.0
 const SPRAY_PARTICLE_AMOUNT: int = 40        # <= 48 guardrail
+const CREW_RIG_CULL_DIST_SQ: float = 85.0 * 85.0
 
 const PART_STATIC: float = 0.0
 const PART_DOOR: float = 1.0
@@ -104,6 +105,17 @@ var _cable_pts: PackedVector3Array = PackedVector3Array()
 # Child visual nodes (1 DC idle, 3 DC day sea hoist, 4 DC peak night/storm sea hoist!)
 var _rig_mi: MeshInstance3D = null
 var _rig_mat: ShaderMaterial = null
+var _hook_crew_pivot: Node3D = null
+var _swimmer_holder: Node3D = null
+var _victim_holder: Node3D = null
+var _swimmer_rig: Dictionary = {}
+var _victim_rig: Dictionary = {}
+var _living_ai: Node = null
+var _swimmer_npc_id: String = ""
+var _swimmer_built_from_npc: bool = false
+var _swimmer_retry_accum: float = 0.0
+var _victim_appearance_seed: int = 14001
+var _victim_built_seed: int = -1
 var _searchlight_pivot: Node3D = null
 var _searchlight_mi: MeshInstance3D = null
 var _downwash_root: Node3D = null
@@ -153,6 +165,15 @@ func _exit_tree() -> void:
 		_downwash_ring_mi.mesh = null
 	_rig_mi = null
 	_rig_mat = null
+	_swimmer_rig.clear()
+	_victim_rig.clear()
+	_swimmer_holder = null
+	_victim_holder = null
+	_hook_crew_pivot = null
+	_living_ai = null
+	_swimmer_npc_id = ""
+	_swimmer_built_from_npc = false
+	_victim_built_seed = -1
 	_searchlight_pivot = null
 	_searchlight_mi = null
 	_downwash_root = null
@@ -183,6 +204,26 @@ func set_rotor_rpm(rpm: float) -> void:
 	_rotor_rpm = clampf(rpm, 0.0, 1.0)
 
 
+func bind_living_ai(living_ai: Node, swimmer_npc_id: String = "") -> void:
+	_living_ai = living_ai
+	if not swimmer_npc_id.is_empty():
+		_swimmer_npc_id = swimmer_npc_id
+	elif _swimmer_npc_id.is_empty():
+		_swimmer_npc_id = "pil_vn8618_2" if _livery_id == "navy_vn8618" else "pil_ec225_2"
+	_swimmer_built_from_npc = false
+	if _swimmer_holder != null and is_instance_valid(_swimmer_holder):
+		_rebuild_swimmer_rig()
+
+
+func set_victim_appearance_seed(seed_val: int) -> void:
+	var clean_seed: int = absi(seed_val) if seed_val != 0 else 14001
+	if clean_seed == _victim_appearance_seed and not _victim_rig.is_empty():
+		return
+	_victim_appearance_seed = clean_seed
+	if _victim_holder != null and is_instance_valid(_victim_holder):
+		_rebuild_victim_rig()
+
+
 func start_hoist_sequence(
 	sea_target_xz: Vector2,
 	on_victim_attached: Callable = Callable(),
@@ -203,6 +244,8 @@ func start_hoist_sequence(
 	_has_prev_tip = false
 	if _rig_mi != null:
 		_rig_mi.mesh = _get_or_build_unified_rig_mesh(_livery_id, _include_winch_boom, false)
+	if _victim_holder != null and is_instance_valid(_victim_holder):
+		_victim_holder.visible = false
 	_set_hoist_collapsed()
 	_set_state(HoistState.OPENING_DOOR)
 	return true
@@ -361,8 +404,10 @@ func _tick_hoist_state_machine(dt: float) -> void:
 func _attach_victim_now() -> void:
 	_victim_attached_called = true
 	_victim_in_basket = true
-	if _rig_mi != null:
-		_rig_mi.mesh = _get_or_build_unified_rig_mesh(_livery_id, _include_winch_boom, true)
+	if _victim_rig.is_empty() or _victim_built_seed != _victim_appearance_seed:
+		_rebuild_victim_rig()
+	if _victim_holder != null and is_instance_valid(_victim_holder):
+		_victim_holder.visible = true
 	if _on_victim_attached.is_valid():
 		_on_victim_attached.call()
 
@@ -384,6 +429,12 @@ func _push_door_slide(val: float) -> void:
 
 func _set_hoist_collapsed() -> void:
 	_hoist_vis_active = false
+	if _hook_crew_pivot != null and is_instance_valid(_hook_crew_pivot):
+		_hook_crew_pivot.visible = false
+	if _swimmer_holder != null and is_instance_valid(_swimmer_holder):
+		_swimmer_holder.visible = false
+	if _victim_holder != null and is_instance_valid(_victim_holder):
+		_victim_holder.visible = false
 	if _rig_mat == null:
 		return
 	_rig_mat.set_shader_parameter("u_hoist_vis", 0.0)
@@ -476,6 +527,7 @@ func _update_cable_and_swimmer(tip_world: Vector3, sea_y: float, dt: float, targ
 
 	# 4. Push 7 hull-local cable knot uniforms + hull-local basket basis into the single unified 1-DC shader!
 	var inv_xf := global_transform.affine_inverse()
+	var hook_local_pos: Vector3 = inv_xf * _cable_pts[6]
 	_rig_mat.set_shader_parameter("u_hoist_vis", 1.0)
 	_rig_mat.set_shader_parameter("u_cp0", inv_xf * _cable_pts[0])
 	_rig_mat.set_shader_parameter("u_cp1", inv_xf * _cable_pts[1])
@@ -483,7 +535,7 @@ func _update_cable_and_swimmer(tip_world: Vector3, sea_y: float, dt: float, targ
 	_rig_mat.set_shader_parameter("u_cp3", inv_xf * _cable_pts[3])
 	_rig_mat.set_shader_parameter("u_cp4", inv_xf * _cable_pts[4])
 	_rig_mat.set_shader_parameter("u_cp5", inv_xf * _cable_pts[5])
-	_rig_mat.set_shader_parameter("u_cp6", inv_xf * _cable_pts[6])
+	_rig_mat.set_shader_parameter("u_cp6", hook_local_pos)
 
 	var heli_yaw := global_transform.basis.get_euler(EULER_ORDER_YXZ).y
 	var spin_sway := sin(_anim_t * 1.15) * 0.14
@@ -495,6 +547,38 @@ func _update_cable_and_swimmer(tip_world: Vector3, sea_y: float, dt: float, targ
 	_rig_mat.set_shader_parameter("u_by", local_basket_basis.y)
 	_rig_mat.set_shader_parameter("u_bz", local_basket_basis.z)
 	_hoist_vis_active = true
+
+	# Sync real 25-bone rescue swimmer & hoisted survivor pivot 1:1 to live hook & basket transform (0 alloc!)
+	if _hook_crew_pivot != null and is_instance_valid(_hook_crew_pivot):
+		_hook_crew_pivot.position = hook_local_pos
+		_hook_crew_pivot.basis = local_basket_basis
+		_hook_crew_pivot.visible = true
+
+		if _swimmer_rig.is_empty():
+			_rebuild_swimmer_rig()
+		elif not _swimmer_built_from_npc and _living_ai != null:
+			_swimmer_retry_accum += dt
+			if _swimmer_retry_accum >= 0.5:
+				_swimmer_retry_accum = 0.0
+				_rebuild_swimmer_rig()
+		if _victim_in_basket and (_victim_rig.is_empty() or _victim_built_seed != _victim_appearance_seed):
+			_rebuild_victim_rig()
+
+		if _swimmer_holder != null and is_instance_valid(_swimmer_holder):
+			_swimmer_holder.visible = true
+		if _victim_holder != null and is_instance_valid(_victim_holder):
+			_victim_holder.visible = _victim_in_basket
+
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+		var d_sq: float = _hook_crew_pivot.global_position.distance_squared_to(obs_pos)
+		if d_sq <= CREW_RIG_CULL_DIST_SQ:
+			var far_lod: bool = d_sq > 2025.0
+			if not _swimmer_rig.is_empty():
+				HumanoidRigHelper.apply_pose(_swimmer_rig, "sar_hoist_rappel", _anim_t, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.46, dt, far_lod)
+			if _victim_in_basket and not _victim_rig.is_empty():
+				HumanoidRigHelper.apply_pose(_victim_rig, "sit_chair", _anim_t + 0.6, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.22, dt, far_lod)
 
 
 func _tick_searchlight(_dt: float) -> void:
@@ -701,6 +785,31 @@ func _build_kit_nodes() -> void:
 	_rig_mi.set_meta("no_batch", true)
 	add_child(_rig_mi)
 
+	# 1B. Live Hook/Basket 25-Bone Crew Pivot (Real NPC rescue swimmer + deterministic hoisted survivor)
+	_hook_crew_pivot = Node3D.new()
+	_hook_crew_pivot.name = "HoistHookCrewPivot"
+	_hook_crew_pivot.visible = false
+	_hook_crew_pivot.set_meta("no_batch", true)
+	add_child(_hook_crew_pivot)
+
+	_swimmer_holder = Node3D.new()
+	_swimmer_holder.name = "HoistSwimmer25Bone"
+	_swimmer_holder.position = Vector3(0.58, -1.68, 0.0)
+	_swimmer_holder.rotation.y = PI * 0.5
+	_swimmer_holder.scale = Vector3(0.92, 0.92, 0.92)
+	_swimmer_holder.visible = false
+	_swimmer_holder.set_meta("no_batch", true)
+	_hook_crew_pivot.add_child(_swimmer_holder)
+
+	_victim_holder = Node3D.new()
+	_victim_holder.name = "HoistVictim25Bone"
+	_victim_holder.position = Vector3(0.0, BASKET_FLOOR_LOCAL_Y + 0.05, 0.20)
+	_victim_holder.rotation.y = 0.0
+	_victim_holder.scale = Vector3(0.86, 0.86, 0.86)
+	_victim_holder.visible = false
+	_victim_holder.set_meta("no_batch", true)
+	_hook_crew_pivot.add_child(_victim_holder)
+
 	# 2. Nose Belly Volumetric SAR Searchlight Cone (0 DC idle/daytime, +1 DC night/storm hoist, 0 SpotLight3D!)
 	_searchlight_pivot = Node3D.new()
 	_searchlight_pivot.name = "SearchlightPivot"
@@ -750,6 +859,57 @@ func _build_kit_nodes() -> void:
 	_downwash_particles.process_material = _get_or_build_spray_proc_mat()
 	_downwash_particles.draw_pass_1 = _get_or_build_spray_quad()
 	_downwash_root.add_child(_downwash_particles)
+
+
+func _lookup_living_npc(npc_id: String) -> Object:
+	if _living_ai == null or not is_instance_valid(_living_ai) or npc_id.is_empty():
+		return null
+	if _living_ai.has_method("get_npc_by_id"):
+		var found_v: Variant = _living_ai.call("get_npc_by_id", npc_id)
+		if found_v is Object and is_instance_valid(found_v):
+			return found_v as Object
+	var npcs_v: Variant = _living_ai.get("npcs")
+	if npcs_v is Array:
+		var arr := npcs_v as Array
+		for i in range(arr.size()):
+			var cand_v: Variant = arr[i]
+			if cand_v is Object and is_instance_valid(cand_v):
+				var cand := cand_v as Object
+				if str(cand.get("npc_id")) == npc_id:
+					return cand
+	return null
+
+
+func _rebuild_swimmer_rig() -> void:
+	if _swimmer_holder == null or not is_instance_valid(_swimmer_holder):
+		return
+	var target_id: String = _swimmer_npc_id
+	if target_id.is_empty():
+		target_id = "pil_vn8618_2" if _livery_id == "navy_vn8618" else "pil_ec225_2"
+	var npc_obj: Object = _lookup_living_npc(target_id)
+	if _swimmer_built_from_npc and not _swimmer_rig.is_empty():
+		return
+	if npc_obj == null and not _swimmer_rig.is_empty():
+		return
+	for c in _swimmer_holder.get_children():
+		c.queue_free()
+	_swimmer_rig.clear()
+	var fallback_seed: int = 86182 if _livery_id == "navy_vn8618" else 22502
+	var src: Variant = npc_obj if npc_obj != null else fallback_seed
+	_swimmer_rig = VehicleCrewVisualMount.build_standalone_avatar(_swimmer_holder, src, "sar_hoist_rappel", "sar_swimmer")
+	_swimmer_built_from_npc = (npc_obj != null)
+
+
+func _rebuild_victim_rig() -> void:
+	if _victim_holder == null or not is_instance_valid(_victim_holder):
+		return
+	if _victim_built_seed == _victim_appearance_seed and not _victim_rig.is_empty():
+		return
+	for c in _victim_holder.get_children():
+		c.queue_free()
+	_victim_rig.clear()
+	_victim_rig = VehicleCrewVisualMount.build_standalone_avatar(_victim_holder, _victim_appearance_seed, "sit_chair", "solas_lifejacket")
+	_victim_built_seed = _victim_appearance_seed
 
 
 # ==============================================================================
@@ -821,8 +981,8 @@ void fragment() {
 	return sh
 
 
-static func _get_or_build_unified_rig_mesh(livery_id: String, include_boom: bool, with_victim: bool) -> ArrayMesh:
-	var key := "%s_%s_%s" % [livery_id, "1" if include_boom else "0", "1" if with_victim else "0"]
+static func _get_or_build_unified_rig_mesh(livery_id: String, include_boom: bool, _with_victim: bool = false) -> ArrayMesh:
+	var key := "%s_%s" % [livery_id, "1" if include_boom else "0"]
 	if _rig_mesh_cache.has(key):
 		return _rig_mesh_cache[key] as ArrayMesh
 
@@ -832,7 +992,7 @@ static func _get_or_build_unified_rig_mesh(livery_id: String, include_boom: bool
 	_append_static_sar_gear(st, include_boom)
 	_append_sliding_door(st, livery_id)
 	_append_cable_segments(st)
-	_append_swimmer_and_basket(st, with_victim)
+	_append_swimmer_and_basket(st)
 
 	var mesh := st.commit()
 	_rig_mesh_cache[key] = mesh
@@ -947,15 +1107,10 @@ static func _append_cable_segments(st: SurfaceTool) -> void:
 			st.add_vertex(Vector3(v.x, 0.0, v.z))
 
 
-static func _append_swimmer_and_basket(st: SurfaceTool, with_victim: bool) -> void:
+static func _append_swimmer_and_basket(st: SurfaceTool) -> void:
 	var c_inox := Color(0.76, 0.80, 0.85)
 	var c_orange := Color(0.96, 0.36, 0.06)
-	var c_vest_or := Color(1.0, 0.42, 0.04)
 	var c_yellow := Color(0.95, 0.76, 0.12)
-	var c_black := Color(0.12, 0.14, 0.17)
-	var c_white := Color(0.94, 0.96, 0.98)
-	var c_skin := Color(0.84, 0.66, 0.52)
-	var c_navy := Color(0.14, 0.22, 0.34)
 
 	# Origin (0,0,0) = Hoist Hook Block at cable bottom knot u_cp6!
 	_st_box(st, Vector3(0.0, -0.08, 0.0), Vector3(0.16, 0.20, 0.16), c_yellow, Vector3.ZERO, PART_BASKET)
@@ -970,6 +1125,9 @@ static func _append_swimmer_and_basket(st: SurfaceTool, with_victim: bool) -> vo
 		for cz: float in [-b_hl, b_hl]:
 			_st_beam(st, hook_pt, Vector3(cx, basket_y + 0.42, cz), 0.018, 0.018, c_inox, PART_BASKET)
 
+	# Yellow swimmer safety harness tether from winch hook to real 25-bone rescue swimmer rig
+	_st_beam(st, hook_pt, Vector3(0.56, -0.46, 0.0), 0.030, 0.030, c_yellow, PART_BASKET)
+
 	# Inox-Orange Rescue Basket (Tubular Stainless Cage + Orange Flotation Rim + Grate Floor)
 	_st_box(st, Vector3(0.0, basket_y, 0.0), Vector3(b_hw * 2.0, 0.08, b_hl * 2.0), c_inox, Vector3.ZERO, PART_BASKET)
 	_st_box(st, Vector3(-b_hw, basket_y + 0.42, 0.0), Vector3(0.06, 0.09, b_hl * 2.04), c_orange, Vector3.ZERO, PART_BASKET)
@@ -983,36 +1141,6 @@ static func _append_swimmer_and_basket(st: SurfaceTool, with_victim: bool) -> vo
 	for vx: float in [-b_hw, b_hw]:
 		for vz: float in [-b_hl, 0.0, b_hl]:
 			_st_box(st, Vector3(vx, basket_y + 0.21, vz), Vector3(0.04, 0.42, 0.04), c_inox, Vector3.ZERO, PART_BASKET)
-
-	# SAR Swimmer riding hoist harness beside basket (+X side, orange-black wetsuit + white helmet!)
-	var sx := 0.56
-	var sy := -0.82
-	_st_beam(st, hook_pt, Vector3(sx, sy + 0.36, 0.0), 0.032, 0.032, c_yellow, PART_BASKET)
-	_st_box(st, Vector3(sx, sy + 0.20, 0.0), Vector3(0.32, 0.44, 0.22), c_orange, Vector3.ZERO, PART_BASKET)
-	_st_box(st, Vector3(sx, sy + 0.22, 0.0), Vector3(0.34, 0.24, 0.24), c_black, Vector3.ZERO, PART_BASKET)
-	_st_box(st, Vector3(sx, sy + 0.54, 0.0), Vector3(0.22, 0.22, 0.23), c_white, Vector3.ZERO, PART_BASKET)
-	_st_box(st, Vector3(sx - 0.08, sy + 0.54, -0.06), Vector3(0.10, 0.10, 0.16), c_black, Vector3.ZERO, PART_BASKET)
-	_st_beam(st, Vector3(sx - 0.16, sy + 0.34, 0.0), Vector3(0.26, basket_y + 0.44, 0.05), 0.085, 0.085, c_orange, PART_BASKET)
-	_st_beam(st, Vector3(sx + 0.16, sy + 0.34, 0.0), Vector3(sx * 0.55, sy + 0.56, 0.0), 0.085, 0.085, c_orange, PART_BASKET)
-	for lz: float in [-0.09, 0.09]:
-		_st_box(st, Vector3(sx, sy - 0.16, lz), Vector3(0.14, 0.34, 0.13), c_black, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3(sx + 0.04, sy - 0.46, lz), Vector3(0.12, 0.30, 0.12), c_orange, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3(sx + 0.08, sy - 0.65, lz), Vector3(0.24, 0.05, 0.13), c_black, Vector3.ZERO, PART_BASKET)
-
-	# Rescued Victim seated securely inside basket wearing bright orange SOLAS lifejacket (only in occupied mesh!)
-	if with_victim:
-		var vy := basket_y + 0.06
-		_st_box(st, Vector3(0.0, vy + 0.12, 0.12), Vector3(0.36, 0.16, 0.34), c_navy, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3(-0.10, vy + 0.14, -0.24), Vector3(0.14, 0.14, 0.42), c_navy, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3( 0.10, vy + 0.14, -0.24), Vector3(0.14, 0.14, 0.42), c_navy, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3(0.0, vy + 0.36, 0.22), Vector3(0.36, 0.40, 0.22), c_vest_or, Vector3(-0.22, 0.0, 0.0), PART_BASKET)
-		_st_box(st, Vector3(0.0, vy + 0.54, 0.26), Vector3(0.34, 0.12, 0.26), c_vest_or, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3(-0.12, vy + 0.42, 0.11), Vector3(0.07, 0.18, 0.03), c_white, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3( 0.12, vy + 0.42, 0.11), Vector3(0.07, 0.18, 0.03), c_white, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3(0.0, vy + 0.68, 0.24), Vector3(0.19, 0.20, 0.20), c_skin, Vector3.ZERO, PART_BASKET)
-		_st_box(st, Vector3(0.0, vy + 0.76, 0.25), Vector3(0.20, 0.08, 0.21), c_black, Vector3.ZERO, PART_BASKET)
-		_st_beam(st, Vector3(-0.18, vy + 0.44, 0.20), Vector3(-b_hw + 0.04, vy + 0.36, -0.02), 0.075, 0.075, c_skin, PART_BASKET)
-		_st_beam(st, Vector3( 0.18, vy + 0.44, 0.20), Vector3( b_hw - 0.04, vy + 0.36, -0.02), 0.075, 0.075, c_skin, PART_BASKET)
 
 
 static func _get_or_build_searchlight_mesh() -> CylinderMesh:

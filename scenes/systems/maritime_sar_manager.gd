@@ -158,24 +158,28 @@ const SAR_SCENARIOS: Array[Dictionary] = [
 
 
 ## ============================================================================
-## 3D SAR VICTIM CLUSTER (STRICTLY <= 4 DRAW CALLS, 0 DYNAMIC LIGHTS, 0 DISCARD)
-## DC1: VictimsMesh (1 ArrayMesh + 3-bone Skeleton3D for 1-2 waving fishermen)
-## DC2: DebrisAndBuoysMesh (1 ArrayMesh: overturned wooden hull + lifebuoys + canister)
-## DC3: FlareFlameMesh (1 ArrayMesh: emissive unshaded red-orange SOS flame)
-## DC4: FlareSmokeParticles (1 GPUParticles3D, 36 particles <= 42, wind-tilted orange plume)
+## 3D SAR VICTIM CLUSTER (REAL 25-BONE SURVIVORS + DEBRIS + SOS FLARE, 0 DYNAMIC LIGHTS)
+## - 1-2 real 25-bone HumanoidRigHelper survivors (victim_tread_water + solas_lifejacket)
+##   built deterministically from victim_appearance_seed!
+## - DebrisAndBuoysMesh (1 ArrayMesh: overturned wooden hull + lifebuoys + canister)
+## - FlareFlameMesh (1 ArrayMesh: emissive unshaded red-orange SOS flame)
+## - FlareSmokeParticles (1 GPUParticles3D, 36 particles <= 42, wind-tilted orange plume)
 ## ============================================================================
 class SarVictimCluster extends Node3D:
 	const SMOKE_PARTICLE_COUNT: int = 36
 	const FLARE_LOCAL_POS := Vector3(1.45, 0.06, 0.92)
+	const VICTIM_VIS_RANGE_END: float = 180.0
+	const VICTIM_ANIM_CULL_DIST_SQ: float = 160.0 * 160.0
 
 	var _victim_count: int = 1
+	var _victim_seed: int = 14001
 	var _victims_hidden: bool = false
 	var _anim_t: float = 0.0
 	var _wind_sync_accum: float = 0.5
 
 	var _victims_root: Node3D = null
-	var _victims_skel: Skeleton3D = null
-	var _victims_mi: MeshInstance3D = null
+	var _victim_holders: Array[Node3D] = []
+	var _victim_rigs: Array[Dictionary] = []
 	var _debris_mi: MeshInstance3D = null
 	var _flare_flame_mi: MeshInstance3D = null
 	var _flare_smoke: GPUParticles3D = null
@@ -184,10 +188,11 @@ class SarVictimCluster extends Node3D:
 	var _flame_mat: StandardMaterial3D = null
 	static var _cached_soft_smoke_tex: Texture2D = null
 
-	func setup_cluster(v_count: int, ocean_phys: Node = null, game_state: Node = null) -> void:
+	func setup_cluster(v_count: int, ocean_phys: Node = null, game_state: Node = null, victim_seed: int = 14001) -> void:
 		_victim_count = clampi(v_count, 1, 2)
+		_victim_seed = absi(victim_seed) if victim_seed != 0 else 14001
 		name = "SarVictimCluster"
-		_build_victims_mesh_dc1()
+		_build_victims_25bone()
 		_build_debris_and_buoys_dc2()
 		_build_flare_flame_dc3()
 		_build_flare_smoke_dc4(ocean_phys, game_state)
@@ -199,9 +204,9 @@ class SarVictimCluster extends Node3D:
 			_flare_smoke.process_material = null
 		if _smoke_mat != null:
 			_smoke_mat.albedo_texture = null
+		_victim_rigs.clear()
+		_victim_holders.clear()
 		_victims_root = null
-		_victims_skel = null
-		_victims_mi = null
 		_debris_mi = null
 		_flare_flame_mi = null
 		_flare_smoke = null
@@ -222,10 +227,8 @@ class SarVictimCluster extends Node3D:
 
 	func get_draw_call_count() -> int:
 		var dc := 0
-		if _victims_mi != null and is_instance_valid(_victims_mi) and _victims_mi.is_visible_in_tree() and _victims_mi.mesh != null:
-			dc += _victims_mi.mesh.get_surface_count()
-		elif _victims_mi != null and is_instance_valid(_victims_mi) and _victims_root != null and _victims_root.visible and _victims_mi.mesh != null:
-			dc += _victims_mi.mesh.get_surface_count()
+		if not _victims_hidden and _victims_root != null and is_instance_valid(_victims_root) and _victims_root.visible:
+			dc += _count_visible_mesh_surfaces(_victims_root)
 		if _debris_mi != null and is_instance_valid(_debris_mi) and _debris_mi.visible and _debris_mi.mesh != null:
 			dc += _debris_mi.mesh.get_surface_count()
 		if _flare_flame_mi != null and is_instance_valid(_flare_flame_mi) and _flare_flame_mi.visible and _flare_flame_mi.mesh != null:
@@ -233,6 +236,16 @@ class SarVictimCluster extends Node3D:
 		if _flare_smoke != null and is_instance_valid(_flare_smoke) and _flare_smoke.visible:
 			dc += 1
 		return dc
+
+	static func _count_visible_mesh_surfaces(node: Node) -> int:
+		var total := 0
+		if node is MeshInstance3D:
+			var mi := node as MeshInstance3D
+			if mi.visible and mi.mesh != null:
+				total += mi.mesh.get_surface_count()
+		for c in node.get_children():
+			total += _count_visible_mesh_surfaces(c)
+		return total
 
 	func update_wave_and_wind(dt: float, ocean_phys: Node, game_state: Node) -> void:
 		_anim_t = fmod(_anim_t + dt, TAU * 64.0)
@@ -262,13 +275,31 @@ class SarVictimCluster extends Node3D:
 		var k := clampf(dt * 4.5, 0.0, 1.0)
 		basis = basis.orthonormalized().slerp(tgt_basis, k)
 
-		# Animate waving SOS right arms via GPU skinning (0 allocations)
-		if not _victims_hidden and _victims_skel != null and is_instance_valid(_victims_skel):
-			var w1 := sin(_anim_t * 7.2) * 0.56
-			_victims_skel.set_bone_pose_rotation(1, Quaternion(Vector3.FORWARD, w1))
-			if _victim_count >= 2:
-				var w2 := sin(_anim_t * 7.2 + 1.55) * 0.56
-				_victims_skel.set_bone_pose_rotation(2, Quaternion(Vector3.FORWARD, w2))
+		# Animate 1-2 real 25-bone ocean survivors treading water & waving both arms for rescue (0 allocations)
+		if not _victims_hidden and not _victim_rigs.is_empty():
+			var vp := get_viewport()
+			var cam := vp.get_camera_3d() if vp != null else null
+			var obs_pos: Vector3 = cam.global_position if cam != null else global_position
+			var d_sq: float = global_position.distance_squared_to(obs_pos)
+			if d_sq <= VICTIM_ANIM_CULL_DIST_SQ:
+				var far_lod: bool = d_sq > 3025.0
+				for vi in range(_victim_rigs.size()):
+					var vrig: Dictionary = _victim_rigs[vi]
+					if not vrig.is_empty():
+						HumanoidRigHelper.apply_pose(
+							vrig,
+							"victim_tread_water",
+							_anim_t + float(vi) * 1.45,
+							0.0,
+							0.28,
+							0.0,
+							0.0,
+							0.0,
+							0.0,
+							0.46,
+							dt,
+							far_lod
+						)
 
 		# Flicker red-orange SOS flare tip (brighter at night, 0 dynamic lights)
 		if not _victims_hidden and _flare_flame_mi != null and is_instance_valid(_flare_flame_mi):
@@ -313,81 +344,45 @@ class SarVictimCluster extends Node3D:
 			spd_mps = clampf(float(game_state.get("wind_speed_kmh")) / 3.6, 1.5, 36.0)
 		return Vector3(wd.x * spd_mps, 0.0, wd.y * spd_mps)
 
-	func _build_victims_mesh_dc1() -> void:
+	func _build_victims_25bone() -> void:
 		_victims_root = Node3D.new()
 		_victims_root.name = "VictimsRoot"
+		_victims_root.set_meta("no_batch", true)
 		add_child(_victims_root)
 
-		_victims_skel = Skeleton3D.new()
-		_victims_skel.name = "VictimsSkeleton"
-		_victims_root.add_child(_victims_skel)
-
-		_victims_skel.add_bone("root")
-		_victims_skel.set_bone_rest(0, Transform3D.IDENTITY)
-		var p1 := Vector3(-0.68, 0.0, 0.25)
-		var p2 := Vector3(0.76, 0.0, -0.22)
-		var sh1 := p1 + Vector3(-0.22, 0.26, 0.0)
-		var sh2 := p2 + Vector3(-0.22, 0.26, 0.0)
-		_victims_skel.add_bone("arm_v1")
-		_victims_skel.set_bone_parent(1, 0)
-		_victims_skel.set_bone_rest(1, Transform3D(Basis.IDENTITY, sh1))
-		_victims_skel.add_bone("arm_v2")
-		_victims_skel.set_bone_parent(2, 0)
-		_victims_skel.set_bone_rest(2, Transform3D(Basis.IDENTITY, sh2))
-		_victims_skel.reset_bone_poses()
-
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-		var c_vest := Color(1.0, 0.40, 0.04)
-		var c_reflect := Color(0.96, 0.98, 0.90)
-		var c_skin := Color(0.80, 0.60, 0.45)
-		var c_hair := Color(0.10, 0.10, 0.12)
-		var c_shirt := Color(0.16, 0.28, 0.42)
-		var c_pants := Color(0.13, 0.17, 0.23)
-
-		var positions: Array[Vector3] = [p1]
+		var spots: Array[Vector3] = [Vector3(-0.68, -1.16, 0.25)]
+		var yaws: PackedFloat32Array = PackedFloat32Array([0.35])
 		if _victim_count >= 2:
-			positions.append(p2)
+			spots.append(Vector3(0.76, -1.16, -0.22))
+			yaws.append(-0.65)
 
-		for idx: int in range(positions.size()):
-			var base_p: Vector3 = positions[idx]
-			var arm_bone: int = 1 if idx == 0 else 2
-			# Submerged treading legs (bone 0)
-			_st_box_skinned(st, base_p + Vector3(-0.10, -0.34, 0.04), Vector3(0.14, 0.48, 0.15), c_pants, 0)
-			_st_box_skinned(st, base_p + Vector3(0.10, -0.32, -0.05), Vector3(0.14, 0.46, 0.15), c_pants, 0)
-			# Torso + bright international orange life jacket + reflective shoulder stripes (bone 0)
-			_st_box_skinned(st, base_p + Vector3(0.0, 0.08, 0.0), Vector3(0.36, 0.48, 0.24), c_shirt, 0)
-			_st_box_skinned(st, base_p + Vector3(0.0, 0.10, 0.0), Vector3(0.44, 0.42, 0.32), c_vest, 0)
-			_st_box_skinned(st, base_p + Vector3(0.0, 0.30, 0.0), Vector3(0.42, 0.06, 0.30), c_reflect, 0)
-			_st_box_skinned(st, base_p + Vector3(0.0, 0.04, 0.17), Vector3(0.36, 0.06, 0.03), c_reflect, 0)
-			# Left arm gripping lifebuoy (bone 0)
-			_st_box_skinned(st, base_p + Vector3(0.25, 0.10, 0.12), Vector3(0.12, 0.12, 0.38), c_skin, 0)
-			# Head + wet dark hair (bone 0)
-			_st_box_skinned(st, base_p + Vector3(0.0, 0.44, 0.0), Vector3(0.22, 0.24, 0.22), c_skin, 0)
-			_st_box_skinned(st, base_p + Vector3(0.0, 0.54, 0.01), Vector3(0.23, 0.08, 0.23), c_hair, 0)
-			# Raised waving right arm (arm_bone -> waves overhead!)
-			var sh := base_p + Vector3(-0.22, 0.26, 0.0)
-			_st_box_skinned(st, sh + Vector3(-0.04, 0.28, 0.0), Vector3(0.12, 0.56, 0.12), c_skin, arm_bone)
-			_st_box_skinned(st, sh + Vector3(-0.04, 0.58, 0.0), Vector3(0.14, 0.12, 0.10), c_vest, arm_bone)
+		for idx: int in range(spots.size()):
+			var holder := Node3D.new()
+			holder.name = "OceanSurvivor25Bone_%d" % idx
+			holder.position = spots[idx]
+			holder.rotation.y = yaws[idx]
+			holder.set_meta("no_batch", true)
+			_victims_root.add_child(holder)
 
-		var mat := StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo = true
-		mat.albedo_color = Color.WHITE
-		mat.roughness = 0.72
+			var seed_i: int = _victim_seed if idx == 0 else (_victim_seed + 137 * idx)
+			var rig: Dictionary = VehicleCrewVisualMount.build_standalone_avatar(
+				holder,
+				seed_i,
+				"victim_tread_water",
+				"solas_lifejacket"
+			)
+			_apply_ocean_victim_vis_range(holder, VICTIM_VIS_RANGE_END)
+			_victim_holders.append(holder)
+			_victim_rigs.append(rig)
 
-		var mesh: ArrayMesh = st.commit()
-		mesh.surface_set_material(0, mat)
-
-		_victims_mi = MeshInstance3D.new()
-		_victims_mi.name = "VictimsMesh"
-		_victims_mi.mesh = mesh
-		_victims_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_victims_mi.extra_cull_margin = 4.0
-		_victims_mi.visibility_range_end = 1400.0
-		_victims_root.add_child(_victims_mi)
-		_victims_mi.skeleton = _victims_mi.get_path_to(_victims_skel)
-		_victims_mi.skin = _victims_skel.create_skin_from_rest_transforms()
+	static func _apply_ocean_victim_vis_range(node: Node, max_dist: float) -> void:
+		if node is MeshInstance3D:
+			var mi := node as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visibility_range_end = max_dist
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+		for c in node.get_children():
+			_apply_ocean_victim_vis_range(c, max_dist)
 
 	func _build_debris_and_buoys_dc2() -> void:
 		var st := SurfaceTool.new()
@@ -653,6 +648,8 @@ var _rhib8002: Node = null
 var _rhib8005: Node = null
 var _ambulance: Node = null
 var _patrol_mgr: Node = null
+var _living_ai: Node = null
+var _active_victim_seed: int = 14001
 
 var _state: int = SarState.IDLE
 var _mission_seq: int = 0
@@ -737,6 +734,7 @@ func _exit_tree() -> void:
 	_rhib8005 = null
 	_ambulance = null
 	_patrol_mgr = null
+	_living_ai = null
 
 
 # ==============================================================================
@@ -770,6 +768,10 @@ func bind_ambulance(ambulance: Node) -> void:
 	_disconnect_ambulance_signals()
 	_ambulance = ambulance
 	_connect_ambulance_signals()
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
 
 
 func reset_for_new_game() -> void:
@@ -1028,6 +1030,7 @@ func dispatch_asset(asset_id: String) -> bool:
 	var norm := asset_id.strip_edges().to_lower()
 	_sar_fast_buff_active = _has_meeting_buff("sar_fast_response")
 	var v_info := _build_victim_payload(norm)
+	_propagate_victim_appearance_seed(int(v_info.get("appearance_seed", _active_victim_seed)))
 	v_info["sar_fast_response"] = _sar_fast_buff_active
 	v_info["speed_mult"] = 1.20 if _sar_fast_buff_active else 1.0
 	var ok := false
@@ -1120,6 +1123,7 @@ func get_sar_ui_snapshot() -> Dictionary:
 		"vessel_name": str(_active_mission.get("vessel_name", "")),
 		"province": str(_active_mission.get("province", "")),
 		"victim_count": int(_active_mission.get("victim_count", 1)),
+		"appearance_seed": int(_active_mission.get("appearance_seed", _active_victim_seed)),
 		"incident": str(_active_mission.get("incident", "")),
 		"target_xz": _target_xz,
 		"target_pos": Vector3(_target_xz.x, 0.5, _target_xz.y),
@@ -1317,6 +1321,13 @@ func _spawn_sar_mission(is_manual: bool) -> Dictionary:
 	_ambulance_fallback_timer = -1.0
 	_stage_detail_vi = "Đang chờ Thủ trưởng chọn lực lượng cứu hộ hoặc tự lái ra ứng cứu!"
 
+	var day_n: int = int(_game_state.get("day_count")) if (_game_state != null and is_instance_valid(_game_state)) else 1
+	var scen_hash: int = absi(str(sc["id"]).hash())
+	var victim_seed: int = ((_mission_seq * 7919 + day_n * 104729 + scen_hash) & 0x7FFFFFFF)
+	if victim_seed == 0:
+		victim_seed = 14001 + _mission_seq
+	_active_victim_seed = victim_seed
+
 	_active_mission = {
 		"seq": _mission_seq,
 		"scenario_id": str(sc["id"]),
@@ -1324,13 +1335,15 @@ func _spawn_sar_mission(is_manual: bool) -> Dictionary:
 		"vessel_name": str(sc["vessel_name"]),
 		"province": str(sc["province"]),
 		"victim_count": int(sc["victim_count"]),
+		"appearance_seed": victim_seed,
 		"incident": str(sc["incident"]),
 		"target_xz": _target_xz,
 		"rescue_unit_id": "",
 		"rescue_unit_label": "",
 	}
 
-	_spawn_victim_cluster(int(sc["victim_count"]))
+	_propagate_victim_appearance_seed(victim_seed)
+	_spawn_victim_cluster(int(sc["victim_count"]), victim_seed)
 	_register_ec225_manual_target()
 	_sync_map_marker_cache()
 
@@ -1354,14 +1367,34 @@ func _spawn_sar_mission(is_manual: bool) -> Dictionary:
 	}
 
 
-func _spawn_victim_cluster(victim_count: int) -> void:
+func _spawn_victim_cluster(victim_count: int, victim_seed: int = 14001) -> void:
 	_destroy_victim_cluster()
 	_victim_cluster = SarVictimCluster.new()
-	_victim_cluster.setup_cluster(victim_count, _ocean_phys, _game_state)
+	_victim_cluster.setup_cluster(victim_count, _ocean_phys, _game_state, victim_seed)
 	var wy := _sample_wave_y(_target_xz.x, _target_xz.y)
 	_victim_cluster.position = Vector3(_target_xz.x, wy, _target_xz.y)
 	add_child(_victim_cluster)
 	_victim_cluster.update_wave_and_wind(0.0, _ocean_phys, _game_state)
+
+
+func _propagate_victim_appearance_seed(victim_seed: int) -> void:
+	if _ec225 != null and is_instance_valid(_ec225) and _ec225.has_method("set_sar_victim_appearance_seed"):
+		_ec225.call("set_sar_victim_appearance_seed", victim_seed)
+	if _vn8618 != null and is_instance_valid(_vn8618) and _vn8618.has_method("set_sar_victim_appearance_seed"):
+		_vn8618.call("set_sar_victim_appearance_seed", victim_seed)
+	if _ambulance != null and is_instance_valid(_ambulance) and _ambulance.has_method("set_victim_appearance_seed"):
+		_ambulance.call("set_victim_appearance_seed", victim_seed)
+	var csb_heli: Node = null
+	if _csb8002 != null and is_instance_valid(_csb8002) and _csb8002.has_method("get_sar_heli"):
+		var h_v: Variant = _csb8002.call("get_sar_heli")
+		if h_v is Node and is_instance_valid(h_v as Node):
+			csb_heli = h_v as Node
+	if csb_heli == null and is_inside_tree():
+		var tree := get_tree()
+		if tree != null:
+			csb_heli = tree.get_first_node_in_group("csb_sar_heli")
+	if csb_heli != null and is_instance_valid(csb_heli) and csb_heli.has_method("set_victim_appearance_seed"):
+		csb_heli.call("set_victim_appearance_seed", victim_seed)
 
 
 func _destroy_victim_cluster() -> void:
@@ -1581,6 +1614,10 @@ func _begin_ambulance_handoff(unit_id: String, incoming_info: Dictionary) -> voi
 	merged_info["rescue_unit_label"] = _dispatched_unit_label
 	merged_info["pickup_kind"] = pickup_kind
 	merged_info["pickup_label"] = pickup_label
+	var v_seed: int = int(merged_info.get("appearance_seed", _active_victim_seed))
+	if v_seed == 0:
+		v_seed = _active_victim_seed
+	merged_info["appearance_seed"] = v_seed
 
 	_state = SarState.AMBULANCE_PICKUP
 	_stage_detail_vi = "Xe Cấp Cứu 115 xuất kích tới %s tiếp nhận ngư dân!" % pickup_label
@@ -1588,8 +1625,11 @@ func _begin_ambulance_handoff(unit_id: String, incoming_info: Dictionary) -> voi
 	_resolve_missing_refs()
 	_connect_ambulance_signals()
 	var dispatched_amb := false
-	if _ambulance != null and is_instance_valid(_ambulance) and _ambulance.has_method("dispatch_pickup"):
-		dispatched_amb = bool(_ambulance.call("dispatch_pickup", pickup_kind, pickup_label, merged_info))
+	if _ambulance != null and is_instance_valid(_ambulance):
+		if _ambulance.has_method("set_victim_appearance_seed"):
+			_ambulance.call("set_victim_appearance_seed", v_seed)
+		if _ambulance.has_method("dispatch_pickup"):
+			dispatched_amb = bool(_ambulance.call("dispatch_pickup", pickup_kind, pickup_label, merged_info))
 
 	if dispatched_amb:
 		sar_announced.emit("[CẤP CỨU 115] Xe Cấp Cứu 115 bật đèn còi ưu tiên chạy ra %s đón %s về Bệnh Viện Quân Dân Y!" % [
@@ -1640,6 +1680,8 @@ func _complete_sar_mission(victim_info: Dictionary) -> void:
 	for k: Variant in victim_info.keys():
 		if str(k) != "on_picked_up":
 			merged[k] = victim_info[k]
+	if not merged.has("appearance_seed") or int(merged.get("appearance_seed", 0)) == 0:
+		merged["appearance_seed"] = _active_victim_seed
 	var unit_lbl := str(merged.get("rescue_unit_label", _dispatched_unit_label))
 	if unit_lbl.is_empty():
 		unit_lbl = "Lực lượng SAR Trường Sa"
@@ -1862,6 +1904,7 @@ func _build_victim_payload(unit_id: String) -> Dictionary:
 		"vessel_name": str(_active_mission.get("vessel_name", "Tàu cá Trường Sa")),
 		"province": str(_active_mission.get("province", "Khánh Hòa")),
 		"victim_count": int(_active_mission.get("victim_count", 1)),
+		"appearance_seed": int(_active_mission.get("appearance_seed", _active_victim_seed)),
 		"incident": str(_active_mission.get("incident", "")),
 		"rescue_unit_id": unit_id,
 		"rescue_unit_label": u_lbl,

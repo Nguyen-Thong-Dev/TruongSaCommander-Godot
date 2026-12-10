@@ -105,6 +105,8 @@ var _beacon_mat: StandardMaterial3D = null
 var _landing_beam: MeshInstance3D = null
 var _game_state: Node = null
 var _atc: AirfieldATCController = null
+var _living_ai: Node = null
+var _crew_mount: VehicleCrewVisualMount = null
 
 var _phase: Phase = Phase.PARKED_APRON
 var _phase_t: float = 8.0  # Starts near end of parked turnaround so player sees sortie quickly!
@@ -156,6 +158,8 @@ func _exit_tree() -> void:
 	_strobe_mat = null
 	_beacon_mat = null
 	_landing_beam = null
+	_crew_mount = null
+	_living_ai = null
 	_live_instances = maxi(_live_instances - 1, 0)
 	if _live_instances == 0:
 		clear_caches()
@@ -183,6 +187,12 @@ func set_atc_controller(atc: AirfieldATCController) -> void:
 			"node_ref": self,
 		})
 		_push_atc_telemetry()
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.bind_living_ai(living_ai)
 
 
 func _process(delta: float) -> void:
@@ -213,6 +223,12 @@ func _process(delta: float) -> void:
 	_apply_aircraft_pose()
 	_sync_compound_collider()
 	_update_props_and_lights(dt)
+
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+		_crew_mount.sync_tick(dt, obs_pos)
 
 	_telem_accum += dt
 	if _telem_accum >= 0.25:
@@ -1057,6 +1073,7 @@ func _build_aircraft_visuals() -> void:
 			if inst != null:
 				_aircraft_root.add_child(inst)
 				_enable_shadows_recursive(inst)
+				_apply_transparent_casa_glass(inst)
 				_prop_left = _find_node_by_name(inst, "PropLeft")
 				_prop_right = _find_node_by_name(inst, "PropRight")
 				loaded = true
@@ -1135,6 +1152,76 @@ void fragment() {
 	bmi.visible = false
 	_aircraft_root.add_child(bmi)
 	_landing_beam = bmi
+	_setup_crew_mount()
+
+
+func _apply_transparent_casa_glass(root_node: Node) -> void:
+	var tinted_glass: StandardMaterial3D = null
+	var stack: Array[Node] = [root_node]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			var msh := mi.mesh
+			if msh != null:
+				var surf_count := msh.get_surface_count()
+				for si in range(surf_count):
+					var smat := mi.get_surface_override_material(si)
+					if smat == null:
+						smat = msh.surface_get_material(si)
+					if smat != null and (smat.resource_name == "CASA_Glass" or smat.resource_name.find("CASA_Glass") >= 0):
+						if tinted_glass == null:
+							if smat is StandardMaterial3D:
+								tinted_glass = (smat as StandardMaterial3D).duplicate() as StandardMaterial3D
+							else:
+								tinted_glass = StandardMaterial3D.new()
+							tinted_glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+							tinted_glass.albedo_color = Color(0.08, 0.16, 0.24, 0.36)
+							tinted_glass.roughness = 0.14
+							tinted_glass.metallic = 0.20
+							tinted_glass.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+						mi.set_surface_override_material(si, tinted_glass)
+		for c in n.get_children():
+			stack.push_back(c)
+
+
+func _setup_crew_mount() -> void:
+	if _aircraft_root == null or not is_instance_valid(_aircraft_root):
+		return
+	var slot_defs: Array[Dictionary] = [
+		{
+			"slot_id": "pilot_left",
+			"npc_id": "pil_casa_1",
+			"pos": Vector3(-0.44, 1.92, -3.95),
+			"rot_y": 0.0,
+			"pose": "sit_pilot_stick",
+			"scale": 0.86,
+			"seat_height": 0.42,
+			"mount_y_offset": -0.46,
+			"helmet": "heli_helmet",
+			"prop": "none",
+			"force_visible": false,
+		},
+		{
+			"slot_id": "copilot_right",
+			"npc_id": "pil_casa_2",
+			"pos": Vector3(0.44, 1.92, -3.95),
+			"rot_y": 0.0,
+			"pose": "sit_pilot_stick",
+			"scale": 0.86,
+			"seat_height": 0.42,
+			"mount_y_offset": -0.46,
+			"helmet": "heli_helmet",
+			"prop": "none",
+			"force_visible": false,
+		},
+	]
+	_crew_mount = VehicleCrewVisualMount.new()
+	_crew_mount.name = "CASA212_CrewMount"
+	add_child(_crew_mount)
+	_crew_mount.setup_slots(_aircraft_root, slot_defs)
+	if _living_ai != null and is_instance_valid(_living_ai):
+		_crew_mount.bind_living_ai(_living_ai)
 
 
 func _add_nav_bulb(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> void:

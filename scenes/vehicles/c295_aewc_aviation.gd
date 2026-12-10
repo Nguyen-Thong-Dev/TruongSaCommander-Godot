@@ -109,6 +109,8 @@ var _obs_parked_blend: float = 1.0
 var _game_state: Node = null
 var _atc: AirfieldATCController = null
 var _expansion: AirfieldExpansionBuilder = null
+var _living_ai: Node = null
+var _crew_mount: VehicleCrewVisualMount = null
 
 var _phase: Phase = Phase.PARKED_STAND2
 var _phase_t: float = 0.0
@@ -188,7 +190,15 @@ func _exit_tree() -> void:
 	_strobe_mat = null
 	_landing_beam = null
 	_rotodome_pivot = null
+	_crew_mount = null
+	_living_ai = null
 	_telem_dict.clear()
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.bind_living_ai(living_ai)
 
 
 # ==============================================================================
@@ -484,6 +494,12 @@ func _process(delta: float) -> void:
 	_sync_compound_collider()
 	_apply_gear_and_rotodome(dt, false)
 	_update_props_and_lights(dt)
+
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+		_crew_mount.sync_tick(dt, obs_pos)
 
 	var want_parked := 1.0 if (
 		(_phase == Phase.PARKED_STAND2 or _phase == Phase.SPOOL_UP_SCRAMBLE)
@@ -1453,3 +1469,26 @@ func _build_aircraft_visuals() -> void:
 	var tc: Variant = m_res.get("tail_cam_local", _tail_cam_local)
 	if tc is Vector3:
 		_tail_cam_local = tc as Vector3
+
+	_setup_crew_mount()
+
+
+func _setup_crew_mount() -> void:
+	var mount_parent: Node3D = _model_root if _model_root != null else _aircraft_root
+	if mount_parent == null or not is_instance_valid(mount_parent):
+		return
+	var pilot_ids: PackedStringArray = PackedStringArray(["pil_aewc_1", "pil_aewc_2"])
+	var slot_defs: Array[Dictionary] = []
+	for si in range(C295ModelBuilder.COCKPIT_SEAT_SLOTS.size()):
+		var sd: Dictionary = C295ModelBuilder.COCKPIT_SEAT_SLOTS[si].duplicate()
+		sd["npc_id"] = pilot_ids[si] if si < pilot_ids.size() else ""
+		sd["pose"] = "sit_pilot_stick"
+		sd["helmet"] = "heli_helmet"
+		sd["force_visible"] = false
+		slot_defs.append(sd)
+	_crew_mount = VehicleCrewVisualMount.new()
+	_crew_mount.name = "C295AEWC_CrewMount"
+	add_child(_crew_mount)
+	_crew_mount.setup_slots(mount_parent, slot_defs)
+	if _living_ai != null and is_instance_valid(_living_ai):
+		_crew_mount.bind_living_ai(_living_ai)

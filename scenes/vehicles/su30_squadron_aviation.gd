@@ -289,6 +289,7 @@ var _msl_weapons: PackedStringArray = PackedStringArray()
 var _msl_shooters: PackedStringArray = PackedStringArray()
 
 # Pre-allocated zero-alloc status & target query scratch dictionaries
+var _living_ai: Node = null
 var _jet_status_dicts: Array[Dictionary] = []
 var _status_dict: Dictionary = {}
 var _target_scratch: Dictionary = {
@@ -338,8 +339,20 @@ func _ready() -> void:
 	_jet_nodes_arr.append(_jet_1)
 	_jet_nodes_arr.append(_jet_2)
 
+	if _living_ai != null and is_instance_valid(_living_ai):
+		_jet_1.bind_living_ai(_living_ai)
+		_jet_2.bind_living_ai(_living_ai)
+
 	_resolve_missing_world_refs()
 	_refresh_squadron_status_in_place()
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	if _jet_1 != null and is_instance_valid(_jet_1):
+		_jet_1.bind_living_ai(living_ai)
+	if _jet_2 != null and is_instance_valid(_jet_2):
+		_jet_2.bind_living_ai(living_ai)
 
 
 func _exit_tree() -> void:
@@ -370,6 +383,7 @@ func _exit_tree() -> void:
 	_exercise = null
 	_fleet_cmd = null
 	_missile_sim = null
+	_living_ai = null
 
 
 func _init_preallocated_pools() -> void:
@@ -601,10 +615,16 @@ func _process(delta: float) -> void:
 		_lazy_ref_accum = 0.0
 		_resolve_missing_world_refs()
 
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+
 	if _jet_1 != null:
 		_jet_1.tick_flight(dt)
+		_jet_1.sync_crew(dt, obs_pos)
 	if _jet_2 != null:
 		_jet_2.tick_flight(dt)
+		_jet_2.sync_crew(dt, obs_pos)
 
 	_coordinate_squadron_pair_rules(dt)
 	_tick_flares_and_missiles(dt)
@@ -1580,6 +1600,8 @@ class Su30JetController extends Node3D:
 	var _drag_chute_root: Node3D = null
 	var _landing_beam: MeshInstance3D = null
 	var _turbine_audio: AudioStreamPlayer3D = null
+	var _crew_mount: VehicleCrewVisualMount = null
+	var _living_ai: Node = null
 	var _is_headless: bool = false
 
 	var _phase: Phase = Phase.PARKED_QRA
@@ -1658,6 +1680,8 @@ class Su30JetController extends Node3D:
 		_afterburner_root = null
 		_drag_chute_root = null
 		_landing_beam = null
+		_crew_mount = null
+		_living_ai = null
 
 
 	func setup(
@@ -1681,8 +1705,40 @@ class Su30JetController extends Node3D:
 		_is_headless = headless
 
 		_build_visuals_and_collider()
+		_setup_crew_mount()
 		_setup_turbine_audio(jet_wav)
 		reset_to_parked()
+
+
+	func bind_living_ai(living_ai: Node) -> void:
+		_living_ai = living_ai
+		if _crew_mount != null and is_instance_valid(_crew_mount):
+			_crew_mount.bind_living_ai(living_ai)
+
+
+	func sync_crew(dt: float, obs_pos: Vector3) -> void:
+		if _crew_mount != null and is_instance_valid(_crew_mount):
+			_crew_mount.sync_tick(dt, obs_pos)
+
+
+	func _setup_crew_mount() -> void:
+		if _aircraft_root == null or not is_instance_valid(_aircraft_root):
+			return
+		var id_prefix: String = "pil_su30_8581" if (tail_num == "8581" or jet_index == 0) else "pil_su30_8582"
+		var slot_defs: Array[Dictionary] = []
+		for si in range(Su30ModelBuilder.COCKPIT_SEAT_SLOTS.size()):
+			var sd: Dictionary = Su30ModelBuilder.COCKPIT_SEAT_SLOTS[si].duplicate()
+			sd["npc_id"] = "%s_%d" % [id_prefix, si + 1]
+			sd["pose"] = "sit_pilot_stick"
+			sd["helmet"] = "jet_helmet"
+			sd["force_visible"] = false
+			slot_defs.append(sd)
+		_crew_mount = VehicleCrewVisualMount.new()
+		_crew_mount.name = "CrewMount_Su30_%s" % tail_num
+		add_child(_crew_mount)
+		_crew_mount.setup_slots(_aircraft_root, slot_defs)
+		if _living_ai != null and is_instance_valid(_living_ai):
+			_crew_mount.bind_living_ai(_living_ai)
 
 
 	# --------------------------------------------------------------------------

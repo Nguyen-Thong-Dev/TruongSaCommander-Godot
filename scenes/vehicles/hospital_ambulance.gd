@@ -169,13 +169,8 @@ const PARAM_STROBE_T: StringName = &"u_strobe_t"
 const PARAM_LIGHTS_ON: StringName = &"u_lights_on"
 const PARAM_BRAKING: StringName = &"u_braking"
 const PARAM_REVERSING: StringName = &"u_reversing"
-const PARAM_WALK_PHASE: StringName = &"u_walk_phase"
-const PARAM_WALK_AMP: StringName = &"u_walk_amp"
-const PARAM_CREW_VIS: StringName = &"u_crew_vis"
-const PARAM_HAS_PATIENT: StringName = &"u_has_patient"
 const PARAM_STRETCHER_Y: StringName = &"u_stretcher_y"
-const PARAM_MEDIC1_OFS: StringName = &"u_medic1_ofs"
-const PARAM_MEDIC2_OFS: StringName = &"u_medic2_ofs"
+const CREW_RIG_CULL_DIST_SQ: float = 85.0 * 85.0
 
 var _is_headless: bool = false
 var _game_state: Node = null
@@ -231,6 +226,8 @@ var _rear_door_l: Node3D = null
 var _rear_door_r: Node3D = null
 var _chassis_mi: MeshInstance3D = null
 var _chassis_mat: ShaderMaterial = null
+var _cab_glass_mi: MeshInstance3D = null
+var _cab_glass_mat: StandardMaterial3D = null
 var _wheels_mm: MultiMeshInstance3D = null
 var _wheel_mat: StandardMaterial3D = null
 var _lights_mi: MeshInstance3D = null
@@ -246,6 +243,20 @@ var _stretcher_mat: ShaderMaterial = null
 var _crew_vis_flag: bool = false
 var _walk_phase: float = 0.0
 var _stretcher_yaw: float = 0.0
+var _living_ai: Node = null
+var _driver_crew_mount: VehicleCrewVisualMount = null
+var _driver_vis_mode_cached: int = -2
+var _stretcher_front_holder: Node3D = null
+var _stretcher_rear_holder: Node3D = null
+var _stretcher_victim_holder: Node3D = null
+var _stretcher_front_rig: Dictionary = {}
+var _stretcher_rear_rig: Dictionary = {}
+var _stretcher_victim_rig: Dictionary = {}
+var _stretcher_front_from_npc: bool = false
+var _stretcher_rear_from_npc: bool = false
+var _stretcher_npc_retry_accum: float = 0.0
+var _victim_appearance_seed: int = 11501
+var _stretcher_victim_built_seed: int = -1
 var _nav_obstacle: NavigationObstacle3D = null
 var _siren_audio: AudioStreamPlayer3D = null
 var _siren_wav: AudioStreamWAV = null
@@ -289,6 +300,9 @@ func _exit_tree() -> void:
 	if _chassis_mi != null and is_instance_valid(_chassis_mi):
 		_chassis_mi.mesh = null
 		_chassis_mi.material_override = null
+	if _cab_glass_mi != null and is_instance_valid(_cab_glass_mi):
+		_cab_glass_mi.mesh = null
+		_cab_glass_mi.material_override = null
 	if _wheels_mm != null and is_instance_valid(_wheels_mm):
 		var mm := _wheels_mm.multimesh
 		_wheels_mm.multimesh = null
@@ -311,12 +325,27 @@ func _exit_tree() -> void:
 	if _signage_mat != null:
 		_signage_mat.albedo_texture = null
 	_chassis_mat = null
+	_cab_glass_mat = null
+	_cab_glass_mi = null
 	_wheel_mat = null
 	_lights_mat = null
 	_signage_mat = null
 	_signage_tex = null
 	_beam_mat = null
 	_stretcher_mat = null
+
+	_stretcher_front_rig.clear()
+	_stretcher_rear_rig.clear()
+	_stretcher_victim_rig.clear()
+	_stretcher_front_holder = null
+	_stretcher_rear_holder = null
+	_stretcher_victim_holder = null
+	_stretcher_front_from_npc = false
+	_stretcher_rear_from_npc = false
+	_stretcher_victim_built_seed = -1
+	_driver_crew_mount = null
+	_driver_vis_mode_cached = -2
+	_living_ai = null
 
 	_stretcher_pivot = null
 	_stretcher_mi = null
@@ -350,6 +379,8 @@ func dispatch_pickup(pickup_kind: String, pickup_label: String, victim_info: Dic
 	_pickup_kind = pickup_kind
 	_pickup_label = pickup_label if not pickup_label.is_empty() else _default_pickup_label(pickup_kind)
 	_victim_info = victim_info.duplicate(true)
+	if _victim_info.has("appearance_seed"):
+		set_victim_appearance_seed(int(_victim_info.get("appearance_seed", 0)))
 	_patient_onboard = false
 
 	global_position = IDLE_POS
@@ -378,6 +409,27 @@ func dispatch_pickup(pickup_kind: String, pickup_label: String, victim_info: Dic
 
 func is_busy() -> bool:
 	return _state != AmbState.IDLE
+
+
+func is_ambulance_active_on_mission() -> bool:
+	return _state != AmbState.IDLE
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	if _driver_crew_mount != null and is_instance_valid(_driver_crew_mount):
+		_driver_crew_mount.bind_living_ai(living_ai)
+	if not _stretcher_front_from_npc or not _stretcher_rear_from_npc:
+		_ensure_stretcher_crew_rigs()
+
+
+func set_victim_appearance_seed(seed_val: int) -> void:
+	var clean_seed: int = absi(seed_val) if seed_val != 0 else 11501
+	if clean_seed == _victim_appearance_seed and not _stretcher_victim_rig.is_empty():
+		return
+	_victim_appearance_seed = clean_seed
+	if _stretcher_victim_holder != null and is_instance_valid(_stretcher_victim_holder):
+		_rebuild_stretcher_victim_rig()
 
 
 func reset_for_new_game() -> void:
@@ -566,6 +618,8 @@ func _process(delta: float) -> void:
 			_step_admitting_patient(dt)
 			_sync_siren_audio(false)
 			_update_lights_and_beams(false)
+
+	_tick_driver_crew_mount(dt)
 
 
 # ==============================================================================
@@ -1356,9 +1410,7 @@ void fragment() {
 	var c_floor := Color(0.80, 0.86, 0.88)
 	var c_cab_in := Color(0.88, 0.92, 0.94)
 	var c_teal := Color(0.16, 0.56, 0.62)
-	var c_skin := Color(0.84, 0.65, 0.51)
-	var c_hair := Color(0.09, 0.08, 0.08)
-	var c_uniform := Color(0.92, 0.95, 0.96)
+	var c_seat := Color(0.19, 0.22, 0.27)
 
 	# 1. Underbody chassis floor & front/rear bumpers (5.45m long, z in [-2.725..+2.725])
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.44, 0.0)), Vector3(2.04, 0.22, 5.24), c_bumper, 0.0, 0.5)
@@ -1373,21 +1425,21 @@ void fragment() {
 	for gy: float in [0.76, 0.88, 1.00]:
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, gy, -2.715)), Vector3(1.18, 0.035, 0.025), c_chrome, 0.0, 0.0)
 
-	# 3. Cab windshield pillars, raked dark-blue windshield, mirrors & military medic driver
+	# 3. Cab windshield pillars, mirrors, dashboard, seats & steering wheel (windshield/side glass in CabGlassMesh!)
 	for sx: float in [-0.99, 0.99]:
 		_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.36), Vector3(sx, 1.66, -1.52)), Vector3(0.11, 0.86, 0.12), c_white, 0.0, 0.0)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 1.66, -0.80)), Vector3(0.12, 0.82, 0.16), c_white, 0.0, 0.0)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx, 0.92, -1.26)), Vector3(0.12, 0.78, 0.96), c_white, 0.0, 0.0)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 0.99, 1.62, -1.16)), Vector3(0.06, 0.58, 0.72), c_glass, 0.0, 1.0)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.09, 1.44, -1.58)), Vector3(0.16, 0.06, 0.06), c_bumper, 0.0, 0.5)
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 1.15, 1.50, -1.56)), Vector3(0.07, 0.24, 0.14), c_bumper, 0.0, 0.5)
-	_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.36), Vector3(0.0, 1.66, -1.55)), Vector3(1.88, 0.76, 0.05), c_glass, 0.0, 1.0)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.12, -1.28)), Vector3(2.04, 0.26, 0.68), c_white_hi, 0.0, 0.0)
 
-	# Military medic driver silhouette seated behind steering wheel
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.44, 1.32, -1.18)), Vector3(0.38, 0.48, 0.24), c_uniform, 0.0, 0.5)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.44, 1.68, -1.18)), Vector3(0.20, 0.22, 0.20), c_skin, 0.0, 0.5)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(-0.44, 1.79, -1.20)), Vector3(0.22, 0.08, 0.24), c_hair, 0.0, 0.5)
+	# Cab driver & passenger seats (dynamic 25-bone driver med_medic mounts via VehicleCrewVisualMount!)
+	for seat_x: float in [-0.44, 0.44]:
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(seat_x, 0.78, -1.16)), Vector3(0.42, 0.34, 0.42), c_bumper, 0.0, 0.5)
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(seat_x, 0.97, -1.18)), Vector3(0.46, 0.10, 0.46), c_seat, 0.0, 0.5)
+		_st_box(st, Transform3D(Basis(Vector3.RIGHT, -0.10), Vector3(seat_x, 1.32, -0.96)), Vector3(0.44, 0.64, 0.10), c_seat, 0.0, 0.5)
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(seat_x, 1.68, -0.94)), Vector3(0.24, 0.16, 0.09), c_seat, 0.0, 0.5)
 	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.24, -1.56)), Vector3(1.78, 0.26, 0.34), c_bumper, 0.0, 0.5)
 	_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.45), Vector3(-0.44, 1.36, -1.42)), Vector3(0.30, 0.30, 0.05), c_grille, 0.0, 0.5)
 
@@ -1707,62 +1759,73 @@ void fragment() {
 	_headlight_beams_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_headlight_beams_mi.visibility_range_end = 220.0
 	_body_pivot.add_child(_headlight_beams_mi)
+	_build_cab_transparent_glass_and_driver()
+
+
+func _build_cab_transparent_glass_and_driver() -> void:
+	# Semi-transparent dark tinted cab windshield & side windows (alpha = 0.36) so real 25-bone driver is clearly visible!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_gl := Color(0.10, 0.22, 0.34, 0.36)
+	_st_box(st, Transform3D(Basis(Vector3.RIGHT, 0.36), Vector3(0.0, 1.66, -1.55)), Vector3(1.88, 0.76, 0.04), c_gl, 0.0, 1.0)
+	for sx: float in [-0.99, 0.99]:
+		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(sx * 0.99, 1.62, -1.16)), Vector3(0.04, 0.58, 0.72), c_gl, 0.0, 1.0)
+
+	var g_mesh := st.commit()
+	_cab_glass_mat = StandardMaterial3D.new()
+	_cab_glass_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_cab_glass_mat.albedo_color = Color(0.10, 0.22, 0.34, 0.36)
+	_cab_glass_mat.roughness = 0.12
+	_cab_glass_mat.metallic = 0.22
+	_cab_glass_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	g_mesh.surface_set_material(0, _cab_glass_mat)
+
+	_cab_glass_mi = MeshInstance3D.new()
+	_cab_glass_mi.name = "CabGlassMesh"
+	_cab_glass_mi.mesh = g_mesh
+	_cab_glass_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_cab_glass_mi.visibility_range_end = 180.0
+	_cab_glass_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	_body_pivot.add_child(_cab_glass_mi)
+
+	# Real 25-bone cab driver (med_medic, Thuong si Do Van Khai) mounted via VehicleCrewVisualMount
+	# Empty when IDLE_HOSPITAL; driven by med_medic when dispatched & boarded (0 clone when walking!)
+	var driver_slots: Array[Dictionary] = [
+		{
+			"slot_id": "driver",
+			"npc_id": "med_medic",
+			"pos": Vector3(-0.44, 1.02, -1.18),
+			"rot_y": 0.0,
+			"pose": "steer_wheel",
+			"scale": 0.90,
+			"seat_height": 0.44,
+			"mount_y_offset": -0.44,
+			"helmet": "none",
+			"prop": "none",
+			"force_visible": false,
+		},
+	]
+	_driver_crew_mount = VehicleCrewVisualMount.new()
+	_driver_crew_mount.name = "Ambulance115_DriverMount"
+	add_child(_driver_crew_mount)
+	_driver_crew_mount.setup_slots(_body_pivot, driver_slots)
+	_driver_crew_mount.set_slot_visibility_override("driver", -1)
+	_driver_vis_mode_cached = -1
+	if _living_ai != null and is_instance_valid(_living_ai):
+		_driver_crew_mount.bind_living_ai(_living_ai)
 
 
 func _build_unified_stretcher_and_crew() -> void:
-	# DC #6 (ONLY visible during LOADING_PATIENT / ADMITTING_PATIENT -> 0 DC idle/driving, <= 6 DC peak night handoff!):
-	# Merges stainless wheeled stretcher + toggleable blanket-covered fisherman + 2 articulated military paramedics
-	# (left military doctor in white blouse + field cap + stethoscope; right nurse in white blouse + nurse cap)
-	# into ONE single 1-DC opaque vertex-shader ArrayMesh with smooth walking stride animation & 0 shader discard!
+	# Stainless wheeled stretcher frame + white mattress + pillow (1 DC, visible only during handoff)
+	# + 3 real 25-bone rigs: med_nurse_2 (front bearer), med_medic (rear bearer), victim (victim_appearance_seed)!
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
-uniform float u_walk_phase = 0.0;
-uniform float u_walk_amp = 0.0;
-uniform float u_crew_vis = 0.0;
-uniform float u_has_patient = 0.0;
 uniform float u_stretcher_y = 0.0;
-uniform vec3 u_medic1_ofs = vec3(0.0);
-uniform vec3 u_medic2_ofs = vec3(0.0);
 
 void vertex() {
-	float part = UV2.x;
-	float piv_z = UV2.y;
-	if (part > 4.5) {
-		// Covered victim on stretcher (collapsed cleanly when empty!)
-		if (u_has_patient < 0.5) {
-			VERTEX = vec3(0.0, 0.78, 0.0);
-		} else {
-			VERTEX.y += u_stretcher_y;
-		}
-	} else if (part > 0.5) {
-		// Two articulated military paramedics (collapsed cleanly when doors shut!)
-		if (u_crew_vis < 0.5) {
-			VERTEX = vec3(0.0, 0.78, 0.0);
-		} else {
-			if (part < 2.5) {
-				// Walking leg swing around hip pivot (Y = 0.84m, Z = piv_z)
-				float leg_sign = (part < 1.5) ? 1.0 : -1.0;
-				float ang = leg_sign * sin(u_walk_phase) * u_walk_amp * 0.44;
-				float ca = cos(ang);
-				float sa = sin(ang);
-				vec3 piv = vec3(VERTEX.x, 0.84, piv_z);
-				vec3 d = VERTEX - piv;
-				VERTEX = vec3(VERTEX.x, d.y * ca - d.z * sa + 0.84, d.y * sa + d.z * ca + piv_z);
-				vec3 n = NORMAL;
-				NORMAL = normalize(vec3(n.x, n.y * ca - n.z * sa, n.y * sa + n.z * ca));
-			} else {
-				// Torso, head, caps & stretcher-gripping arms: natural walking bounce!
-				float bob = abs(sin(u_walk_phase)) * 0.024 * u_walk_amp;
-				VERTEX.y += bob;
-			}
-			VERTEX += (piv_z > 0.0) ? u_medic1_ofs : u_medic2_ofs;
-		}
-	} else {
-		// Wheeled stainless stretcher lifted smoothly to cabin floor Y=0.58m inside bay!
-		VERTEX.y += u_stretcher_y;
-	}
+	VERTEX.y += u_stretcher_y;
 }
 
 void fragment() {
@@ -1774,27 +1837,17 @@ void fragment() {
 """
 	_stretcher_mat = ShaderMaterial.new()
 	_stretcher_mat.shader = sh
-	_stretcher_mat.set_shader_parameter(PARAM_WALK_PHASE, 0.0)
-	_stretcher_mat.set_shader_parameter(PARAM_WALK_AMP, 0.0)
-	_stretcher_mat.set_shader_parameter(PARAM_CREW_VIS, 0.0)
-	_stretcher_mat.set_shader_parameter(PARAM_HAS_PATIENT, 0.0)
 	_stretcher_mat.set_shader_parameter(PARAM_STRETCHER_Y, 0.0)
-	_stretcher_mat.set_shader_parameter(PARAM_MEDIC1_OFS, Vector3.ZERO)
-	_stretcher_mat.set_shader_parameter(PARAM_MEDIC2_OFS, Vector3.ZERO)
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var c_inox := Color(0.80, 0.84, 0.88)
 	var c_wheel := Color(0.12, 0.13, 0.15)
-	var c_matt := Color(0.18, 0.56, 0.64)
-	var c_pillow := Color(0.96, 0.97, 0.98)
-	var c_red := Color(0.86, 0.14, 0.13)
-	var c_blanket := Color(0.24, 0.64, 0.78)
-	var c_skin_v := Color(0.76, 0.55, 0.40)
-	var c_hair := Color(0.10, 0.09, 0.09)
+	var c_matt := Color(0.94, 0.96, 0.98)
+	var c_pillow := Color(0.98, 0.99, 1.00)
 
-	# --- A. Stainless Wheeled Stretcher (part = 0.0) ---
+	# Stainless Wheeled Stretcher + White Mattress & Pillow
 	for lx: float in [-0.28, 0.28]:
 		for lz: float in [-0.74, 0.74]:
 			_st_box(st, Transform3D(Basis.IDENTITY, Vector3(lx, 0.38, lz)), Vector3(0.04, 0.64, 0.04), c_inox, 0.0, 0.0)
@@ -1807,28 +1860,6 @@ void fragment() {
 		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(gx, 0.94, 0.0)), Vector3(0.03, 0.03, 1.20), c_inox, 0.0, 0.0)
 		for gz: float in [-0.52, 0.52]:
 			_st_box(st, Transform3D(Basis.IDENTITY, Vector3(gx, 0.84, gz)), Vector3(0.025, 0.20, 0.025), c_inox, 0.0, 0.0)
-
-	# --- B. Toggleable Rescued Fisherman Under Teal Blanket (part = 5.0) ---
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.97, -0.66)), Vector3(0.19, 0.18, 0.22), c_skin_v, 5.0, 0.0)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.04, -0.70)), Vector3(0.20, 0.08, 0.18), c_hair, 5.0, 0.0)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.94, -0.34)), Vector3(0.42, 0.20, 0.38), c_blanket, 5.0, 0.0)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.93,  0.24)), Vector3(0.46, 0.19, 0.94), c_blanket, 5.0, 0.0)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.035, -0.18)), Vector3(0.48, 0.03, 0.08), c_red, 5.0, 0.0)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.030,  0.34)), Vector3(0.48, 0.03, 0.08), c_red, 5.0, 0.0)
-
-	# --- C. Two Articulated Military Paramedics positioned at Front & Rear push bars (inline 0.72m corridor width!) ---
-	# Paramedic 1 (Front lead, male military medic: white medical blouse/coat, field cap, stethoscope)
-	_append_articulated_paramedic(
-		st, 0.0, 1.18, 1.0, false, -1.0,
-		Color(0.95, 0.97, 0.98), Color(0.16, 0.24, 0.30), Color(0.12, 0.13, 0.14),
-		Color(0.84, 0.65, 0.51), Color(0.18, 0.36, 0.20), c_red
-	)
-	# Paramedic 2 (Rear pusher, female military nurse: white medical blouse, navy trousers, white nurse cap w/ red cross)
-	_append_articulated_paramedic(
-		st, 0.0, -1.18, 0.94, true, 1.0,
-		Color(0.96, 0.98, 0.99), Color(0.18, 0.28, 0.38), Color(0.92, 0.94, 0.96),
-		Color(0.90, 0.73, 0.61), Color(0.97, 0.98, 0.99), c_red
-	)
 
 	var mesh := st.commit()
 	mesh.surface_set_material(0, _stretcher_mat)
@@ -1844,55 +1875,106 @@ void fragment() {
 	_stretcher_mi.mesh = mesh
 	_stretcher_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_stretcher_mi.visibility_range_end = 110.0
+	_stretcher_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_stretcher_mi.extra_cull_margin = 4.5
 	_stretcher_pivot.add_child(_stretcher_mi)
 
+	# 1. Front stretcher bearer: med_nurse_2 (real female medic) gripping front push bar (Z = +1.18, facing -Z)
+	_stretcher_front_holder = Node3D.new()
+	_stretcher_front_holder.name = "StretcherBearerFront_med_nurse_2"
+	_stretcher_front_holder.position = Vector3(0.0, 0.0, 1.18)
+	_stretcher_front_holder.rotation.y = 0.0
+	_stretcher_front_holder.visible = false
+	_stretcher_front_holder.set_meta("no_batch", true)
+	_stretcher_pivot.add_child(_stretcher_front_holder)
 
-static func _append_articulated_paramedic(
-	st: SurfaceTool,
-	mx: float,
-	mz: float,
-	scale_h: float,
-	is_nurse: bool,
-	reach_z_dir: float,
-	c_blouse: Color,
-	c_trousers: Color,
-	c_shoes: Color,
-	c_skin: Color,
-	c_hat: Color,
-	c_red: Color
-) -> void:
-	var c_hair := Color(0.09, 0.08, 0.08)
-	var c_steth := Color(0.16, 0.18, 0.22)
+	# 2. Rear stretcher bearer: med_medic (real male medic) pushing rear bar (Z = -1.18, facing +Z)
+	_stretcher_rear_holder = Node3D.new()
+	_stretcher_rear_holder.name = "StretcherBearerRear_med_medic"
+	_stretcher_rear_holder.position = Vector3(0.0, 0.0, -1.18)
+	_stretcher_rear_holder.rotation.y = PI
+	_stretcher_rear_holder.visible = false
+	_stretcher_rear_holder.set_meta("no_batch", true)
+	_stretcher_pivot.add_child(_stretcher_rear_holder)
 
-	# Left leg (part = 1.0) & Right leg (part = 2.0) + shoes
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx - 0.10, 0.46 * scale_h, mz)), Vector3(0.14, 0.76 * scale_h, 0.15), c_trousers, 1.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx - 0.10, 0.06 * scale_h, mz + 0.03)), Vector3(0.14, 0.11 * scale_h, 0.24), c_shoes, 1.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx + 0.10, 0.46 * scale_h, mz)), Vector3(0.14, 0.76 * scale_h, 0.15), c_trousers, 2.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx + 0.10, 0.06 * scale_h, mz + 0.03)), Vector3(0.14, 0.11 * scale_h, 0.24), c_shoes, 2.0, mz)
+	# 3. Rescued patient lying supine on white mattress (rot_y = PI puts head at -Z pillow, face up!)
+	_stretcher_victim_holder = Node3D.new()
+	_stretcher_victim_holder.name = "StretcherPatient25Bone"
+	_stretcher_victim_holder.position = Vector3(0.0, 0.83, 0.06)
+	_stretcher_victim_holder.rotation.y = PI
+	_stretcher_victim_holder.scale = Vector3(0.90, 0.90, 0.90)
+	_stretcher_victim_holder.visible = false
+	_stretcher_victim_holder.set_meta("no_batch", true)
+	_stretcher_pivot.add_child(_stretcher_victim_holder)
 
-	# Upper body, medical blouse/coat skirt, red cross badge, neck, head, hair & cap (part = 3.0)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.14 * scale_h, mz)), Vector3(0.38 if not is_nurse else 0.34, 0.62 * scale_h, 0.22), c_blouse, 3.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 0.80 * scale_h, mz)), Vector3(0.37 if not is_nurse else 0.33, 0.22 * scale_h, 0.23), c_blouse, 3.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.24 * scale_h, mz + 0.115 * reach_z_dir)), Vector3(0.12, 0.035, 0.015), c_red, 3.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.24 * scale_h, mz + 0.115 * reach_z_dir)), Vector3(0.035, 0.12, 0.015), c_red, 3.0, mz)
-	if not is_nurse:
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.37 * scale_h, mz + 0.08 * reach_z_dir)), Vector3(0.20, 0.04, 0.06), c_steth, 3.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.48 * scale_h, mz)), Vector3(0.11, 0.10 * scale_h, 0.11), c_skin, 3.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.61 * scale_h, mz)), Vector3(0.20, 0.22 * scale_h, 0.21), c_skin, 3.0, mz)
-	_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.68 * scale_h, mz - 0.03 * reach_z_dir)), Vector3(0.21, 0.12 * scale_h, 0.20), c_hair, 3.0, mz)
-	if is_nurse:
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.75 * scale_h, mz - 0.02 * reach_z_dir)), Vector3(0.20, 0.09 * scale_h, 0.12), c_hat, 3.0, mz)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.75 * scale_h, mz + 0.045 * reach_z_dir)), Vector3(0.06, 0.02, 0.012), c_red, 3.0, mz)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.75 * scale_h, mz + 0.045 * reach_z_dir)), Vector3(0.02, 0.06, 0.012), c_red, 3.0, mz)
-	else:
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.74 * scale_h, mz)), Vector3(0.22, 0.09 * scale_h, 0.23), c_hat, 3.0, mz)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx, 1.71 * scale_h, mz + 0.13 * reach_z_dir)), Vector3(0.19, 0.025, 0.09), c_hat, 3.0, mz)
 
-	# Both arms reaching naturally onto stretcher end push-bar handles!
-	for sx_a: float in [-0.22, 0.22]:
-		_st_box(st, Transform3D(Basis(Vector3.RIGHT, -reach_z_dir * 0.52), Vector3(mx + sx_a, 1.12 * scale_h, mz + 0.12 * reach_z_dir)), Vector3(0.10, 0.44 * scale_h, 0.10), c_blouse, 3.0, mz)
-		_st_box(st, Transform3D(Basis.IDENTITY, Vector3(mx + sx_a, 0.86 * scale_h, mz + 0.24 * reach_z_dir)), Vector3(0.085, 0.085, 0.085), c_skin, 3.0, mz)
+func _lookup_living_npc(npc_id: String) -> Object:
+	if _living_ai == null or not is_instance_valid(_living_ai) or npc_id.is_empty():
+		return null
+	if _living_ai.has_method("get_npc_by_id"):
+		var found_v: Variant = _living_ai.call("get_npc_by_id", npc_id)
+		if found_v is Object and is_instance_valid(found_v):
+			return found_v as Object
+	var npcs_v: Variant = _living_ai.get("npcs")
+	if npcs_v is Array:
+		var arr := npcs_v as Array
+		for i in range(arr.size()):
+			var cand_v: Variant = arr[i]
+			if cand_v is Object and is_instance_valid(cand_v):
+				var cand := cand_v as Object
+				if str(cand.get("npc_id")) == npc_id:
+					return cand
+	return null
+
+
+func _ensure_stretcher_crew_rigs() -> void:
+	if _stretcher_front_holder != null and is_instance_valid(_stretcher_front_holder):
+		if not _stretcher_front_from_npc:
+			var npc_nurse: Object = _lookup_living_npc("med_nurse_2")
+			if npc_nurse != null or _stretcher_front_rig.is_empty():
+				for c in _stretcher_front_holder.get_children():
+					c.queue_free()
+				_stretcher_front_rig.clear()
+				var src_f: Variant = npc_nurse if npc_nurse != null else 11502
+				_stretcher_front_rig = VehicleCrewVisualMount.build_standalone_avatar(_stretcher_front_holder, src_f, "carry_meal_tray", "medic_coat")
+				_stretcher_front_from_npc = (npc_nurse != null)
+
+	if _stretcher_rear_holder != null and is_instance_valid(_stretcher_rear_holder):
+		if not _stretcher_rear_from_npc:
+			var npc_medic: Object = _lookup_living_npc("med_medic")
+			if npc_medic != null or _stretcher_rear_rig.is_empty():
+				for c in _stretcher_rear_holder.get_children():
+					c.queue_free()
+				_stretcher_rear_rig.clear()
+				var src_r: Variant = npc_medic if npc_medic != null else 11503
+				_stretcher_rear_rig = VehicleCrewVisualMount.build_standalone_avatar(_stretcher_rear_holder, src_r, "carry_meal_tray", "medic_coat")
+				_stretcher_rear_from_npc = (npc_medic != null)
+
+
+func _rebuild_stretcher_victim_rig() -> void:
+	if _stretcher_victim_holder == null or not is_instance_valid(_stretcher_victim_holder):
+		return
+	if _stretcher_victim_built_seed == _victim_appearance_seed and not _stretcher_victim_rig.is_empty():
+		return
+	for c in _stretcher_victim_holder.get_children():
+		c.queue_free()
+	_stretcher_victim_rig.clear()
+	_stretcher_victim_rig = VehicleCrewVisualMount.build_standalone_avatar(_stretcher_victim_holder, _victim_appearance_seed, "bed_rest", "solas_lifejacket")
+	_stretcher_victim_built_seed = _victim_appearance_seed
+
+
+func _tick_driver_crew_mount(dt: float) -> void:
+	if _driver_crew_mount == null or not is_instance_valid(_driver_crew_mount):
+		return
+	# Empty cab when IDLE_HOSPITAL, and hide cab driver while med_medic is outside carrying the stretcher (0 clones!)
+	var desired_mode: int = -1 if (_state == AmbState.IDLE or _crew_vis_flag) else 0
+	if desired_mode != _driver_vis_mode_cached:
+		_driver_vis_mode_cached = desired_mode
+		_driver_crew_mount.set_slot_visibility_override("driver", desired_mode)
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+	_driver_crew_mount.sync_tick(dt, obs_pos)
 
 
 func _build_siren_audio() -> void:
@@ -1981,9 +2063,17 @@ func _set_handoff_visible(show_stretcher: bool, show_crew: bool, with_patient: b
 	_crew_vis_flag = show_crew
 	if _stretcher_pivot != null:
 		_stretcher_pivot.visible = show_stretcher
-	if _stretcher_mat != null:
-		_stretcher_mat.set_shader_parameter(PARAM_CREW_VIS, 1.0 if show_crew else 0.0)
-		_stretcher_mat.set_shader_parameter(PARAM_HAS_PATIENT, 1.0 if with_patient else 0.0)
+	if show_stretcher and (show_crew or with_patient):
+		if show_crew and (_stretcher_front_rig.is_empty() or _stretcher_rear_rig.is_empty()):
+			_ensure_stretcher_crew_rigs()
+		if with_patient and (_stretcher_victim_rig.is_empty() or _stretcher_victim_built_seed != _victim_appearance_seed):
+			_rebuild_stretcher_victim_rig()
+	if _stretcher_front_holder != null and is_instance_valid(_stretcher_front_holder):
+		_stretcher_front_holder.visible = show_stretcher and show_crew
+	if _stretcher_rear_holder != null and is_instance_valid(_stretcher_rear_holder):
+		_stretcher_rear_holder.visible = show_stretcher and show_crew
+	if _stretcher_victim_holder != null and is_instance_valid(_stretcher_victim_holder):
+		_stretcher_victim_holder.visible = show_stretcher and with_patient
 
 
 func _update_stretcher_and_crew_pose(s_pos: Vector3, s_yaw: float, show_crew: bool, with_patient: bool, walking: bool, dt: float) -> void:
@@ -2002,7 +2092,7 @@ func _update_stretcher_and_crew_pose(s_pos: Vector3, s_yaw: float, show_crew: bo
 		stretcher_y = 0.58 * (u_ramp * u_ramp * (3.0 - 2.0 * u_ramp))
 
 	# Keep BOTH paramedics on ground (Y=0.0) and strictly outside rear bumper & door sweep (Z >= 3.30..3.35),
-	# with Paramedic 2 (nurse, local -1.18) smoothly stepping aside (-0.58, 3.35) while sliding stretcher into cabin!
+	# with rear bearer stepping smoothly aside (-0.58, 3.35) while sliding stretcher into cabin!
 	var rot_b := Basis(Vector3.UP, s_yaw)
 	var inv_b := Basis(Vector3.UP, -s_yaw)
 	var medic1_ofs := Vector3.ZERO
@@ -2027,13 +2117,42 @@ func _update_stretcher_and_crew_pose(s_pos: Vector3, s_yaw: float, show_crew: bo
 		medic2_ofs = inv_b * (p2_safe - p2_amb)
 
 	if _stretcher_mat != null:
-		_stretcher_mat.set_shader_parameter(PARAM_CREW_VIS, 1.0 if show_crew else 0.0)
-		_stretcher_mat.set_shader_parameter(PARAM_HAS_PATIENT, 1.0 if with_patient else 0.0)
-		_stretcher_mat.set_shader_parameter(PARAM_WALK_PHASE, _walk_phase)
-		_stretcher_mat.set_shader_parameter(PARAM_WALK_AMP, 1.0 if walking else 0.0)
 		_stretcher_mat.set_shader_parameter(PARAM_STRETCHER_Y, stretcher_y)
-		_stretcher_mat.set_shader_parameter(PARAM_MEDIC1_OFS, medic1_ofs)
-		_stretcher_mat.set_shader_parameter(PARAM_MEDIC2_OFS, medic2_ofs)
+
+	if show_crew:
+		if _stretcher_front_rig.is_empty() or _stretcher_rear_rig.is_empty():
+			_ensure_stretcher_crew_rigs()
+		elif (not _stretcher_front_from_npc or not _stretcher_rear_from_npc) and _living_ai != null:
+			_stretcher_npc_retry_accum += dt
+			if _stretcher_npc_retry_accum >= 0.5:
+				_stretcher_npc_retry_accum = 0.0
+				_ensure_stretcher_crew_rigs()
+	if with_patient and (_stretcher_victim_rig.is_empty() or _stretcher_victim_built_seed != _victim_appearance_seed):
+		_rebuild_stretcher_victim_rig()
+
+	if _stretcher_front_holder != null and is_instance_valid(_stretcher_front_holder):
+		_stretcher_front_holder.visible = show_crew
+		_stretcher_front_holder.position = Vector3(0.0, 0.0, 1.18) + medic1_ofs
+	if _stretcher_rear_holder != null and is_instance_valid(_stretcher_rear_holder):
+		_stretcher_rear_holder.visible = show_crew
+		_stretcher_rear_holder.position = Vector3(0.0, 0.0, -1.18) + medic2_ofs
+	if _stretcher_victim_holder != null and is_instance_valid(_stretcher_victim_holder):
+		_stretcher_victim_holder.visible = with_patient
+		_stretcher_victim_holder.position = Vector3(0.0, 0.83 + stretcher_y, 0.06)
+
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+	var d_sq: float = _stretcher_pivot.global_position.distance_squared_to(obs_pos) if _stretcher_pivot != null else 0.0
+	if d_sq <= CREW_RIG_CULL_DIST_SQ:
+		var move_r: float = 0.85 if walking else 0.0
+		var far_lod: bool = d_sq > 2025.0
+		if show_crew and not _stretcher_front_rig.is_empty():
+			HumanoidRigHelper.apply_pose(_stretcher_front_rig, "carry_meal_tray", _walk_phase, move_r, 0.28, 0.0, 0.0, 0.0, 0.0, 0.46, dt, far_lod)
+		if show_crew and not _stretcher_rear_rig.is_empty():
+			HumanoidRigHelper.apply_pose(_stretcher_rear_rig, "carry_meal_tray", _walk_phase + PI, move_r, 0.28, 0.0, 0.0, 0.0, 0.0, 0.46, dt, far_lod)
+		if with_patient and not _stretcher_victim_rig.is_empty():
+			HumanoidRigHelper.apply_pose(_stretcher_victim_rig, "bed_rest", _anim_t, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.46, dt, far_lod)
 
 
 func _update_lights_and_beams(force: bool) -> void:

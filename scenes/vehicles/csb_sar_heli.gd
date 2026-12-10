@@ -100,6 +100,21 @@ var _is_headless: bool = false
 var _mat_cg_white: StandardMaterial3D = null
 var _mat_cg_orange: StandardMaterial3D = null
 
+# V14.0.0 Dynamic 25-bone cockpit crew + real hoist swimmer & survivor rigs (0 alloc in _process!)
+const CSB_MODEL_SCALE: float = 0.86
+const HOIST_RIG_CULL_DIST_SQ: float = 85.0 * 85.0
+var _living_ai: Node = null
+var _crew_mount: VehicleCrewVisualMount = null
+var _hoist_copilot_hidden: bool = false
+var _hoist_swimmer_holder: Node3D = null
+var _hoist_swimmer_rig: Dictionary = {}
+var _hoist_swimmer_built_from_npc: bool = false
+var _hoist_npc_retry_accum: float = 0.0
+var _hoist_victim_holder: Node3D = null
+var _hoist_victim_rig: Dictionary = {}
+var _victim_appearance_seed: int = 14001
+var _hoist_victim_built_seed: int = -1
+
 
 func _ready() -> void:
 	add_to_group("csb_sar_heli")
@@ -145,6 +160,32 @@ func _exit_tree() -> void:
 	_hoist_basket = null
 	_mat_cg_white = null
 	_mat_cg_orange = null
+	_hoist_swimmer_rig.clear()
+	_hoist_victim_rig.clear()
+	_hoist_swimmer_holder = null
+	_hoist_victim_holder = null
+	_hoist_swimmer_built_from_npc = false
+	_hoist_victim_built_seed = -1
+	_hoist_copilot_hidden = false
+	_crew_mount = null
+	_living_ai = null
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.bind_living_ai(living_ai)
+	if not _hoist_swimmer_built_from_npc and _hoist_swimmer_holder != null and is_instance_valid(_hoist_swimmer_holder):
+		_rebuild_hoist_swimmer_rig()
+
+
+func set_victim_appearance_seed(seed_val: int) -> void:
+	var clean_seed: int = absi(seed_val) if seed_val != 0 else 14001
+	if clean_seed == _victim_appearance_seed and not _hoist_victim_rig.is_empty():
+		return
+	_victim_appearance_seed = clean_seed
+	if _hoist_victim_holder != null and is_instance_valid(_hoist_victim_holder):
+		_rebuild_hoist_victim_rig()
 
 
 func setup(ship_node: Node3D, pad_local: Vector3 = DEFAULT_PAD_LOCAL) -> void:
@@ -429,6 +470,7 @@ func _process(delta: float) -> void:
 			_tick_landing(dt)
 
 	_update_rotors_lights_and_audio(dt)
+	_tick_crew_and_hoist_rigs(dt)
 	_tick_atc_telemetry(dt)
 
 
@@ -984,6 +1026,11 @@ func _update_hoist_visual(cable_len: float) -> void:
 	if _hoist_basket != null:
 		_hoist_basket.position = Vector3(0.0, -cable_len - 0.32, 0.0)
 		_hoist_basket.rotation.y = sin(_anim_t * 1.1) * 0.18
+	if _hoist_swimmer_holder != null and is_instance_valid(_hoist_swimmer_holder):
+		_hoist_swimmer_holder.visible = active
+	if _hoist_victim_holder != null and is_instance_valid(_hoist_victim_holder):
+		var show_vic: bool = active and (_hoist_phase >= 2 or (_hoist_phase == 1 and _state_timer >= 1.25))
+		_hoist_victim_holder.visible = show_vic
 
 
 func _update_rotors_lights_and_audio(dt: float) -> void:
@@ -1219,6 +1266,130 @@ void fragment() {
 	WorldBuilderUtils.add_box(_hoist_basket, Vector3(0.0, 0.22, -0.80), Vector3(0.82, 0.36, 0.06), _mat_cg_white, false, false)
 	WorldBuilderUtils.add_box(_hoist_basket, Vector3(0.0, 0.22,  0.80), Vector3(0.82, 0.36, 0.06), _mat_cg_white, false, false)
 	WorldBuilderUtils.add_cylinder(_hoist_basket, Vector3(0.0, 0.56, 0.0), 0.04, 0.42, 0.56, m_steel, false, false, 6)
+
+	# V14.0.0 Real 25-bone Rescue Swimmer (pil_csbsar_2) & Survivor (victim_appearance_seed) on hoist basket
+	_hoist_swimmer_holder = Node3D.new()
+	_hoist_swimmer_holder.name = "HoistSwimmer25Bone"
+	_hoist_swimmer_holder.position = Vector3(0.46, 0.18, 0.06)
+	_hoist_swimmer_holder.rotation.y = -PI * 0.5
+	_hoist_swimmer_holder.scale = Vector3(0.90, 0.90, 0.90)
+	_hoist_swimmer_holder.visible = false
+	_hoist_swimmer_holder.set_meta("no_batch", true)
+	_hoist_basket.add_child(_hoist_swimmer_holder)
+
+	_hoist_victim_holder = Node3D.new()
+	_hoist_victim_holder.name = "HoistSurvivor25Bone"
+	_hoist_victim_holder.position = Vector3(0.0, 0.08, 0.04)
+	_hoist_victim_holder.scale = Vector3(0.84, 0.84, 0.84)
+	_hoist_victim_holder.visible = false
+	_hoist_victim_holder.set_meta("no_batch", true)
+	_hoist_basket.add_child(_hoist_victim_holder)
+
+	_setup_crew_mount()
+
+
+func _setup_crew_mount() -> void:
+	if _hull_root == null or not is_instance_valid(_hull_root):
+		return
+	var pilot_ids: PackedStringArray = PackedStringArray(["pil_csbsar_1", "pil_csbsar_2"])
+	var slot_defs: Array[Dictionary] = []
+	for si in range(EC225ModelBuilder.COCKPIT_SEAT_SLOTS.size()):
+		var sd: Dictionary = EC225ModelBuilder.COCKPIT_SEAT_SLOTS[si].duplicate()
+		sd["npc_id"] = pilot_ids[si] if si < pilot_ids.size() else ""
+		sd["pos"] = (sd["pos"] as Vector3) * CSB_MODEL_SCALE
+		sd["mount_y_offset"] = float(sd.get("mount_y_offset", 0.0)) * CSB_MODEL_SCALE
+		sd["scale"] = float(sd.get("scale", 0.90)) * CSB_MODEL_SCALE
+		sd["pose"] = "sit_pilot_stick"
+		sd["helmet"] = "heli_helmet"
+		sd["force_visible"] = false
+		slot_defs.append(sd)
+	_crew_mount = VehicleCrewVisualMount.new()
+	_crew_mount.name = "CSBSar_CrewMount"
+	add_child(_crew_mount)
+	_crew_mount.setup_slots(_hull_root, slot_defs)
+	if _living_ai != null and is_instance_valid(_living_ai):
+		_crew_mount.bind_living_ai(_living_ai)
+
+
+func _lookup_living_npc(npc_id: String) -> Object:
+	if _living_ai == null or not is_instance_valid(_living_ai) or npc_id.is_empty():
+		return null
+	if _living_ai.has_method("get_npc_by_id"):
+		var found_v: Variant = _living_ai.call("get_npc_by_id", npc_id)
+		if found_v is Object and is_instance_valid(found_v):
+			return found_v as Object
+	var npcs_v: Variant = _living_ai.get("npcs")
+	if npcs_v is Array:
+		var arr := npcs_v as Array
+		for i in range(arr.size()):
+			var cand_v: Variant = arr[i]
+			if cand_v is Object and is_instance_valid(cand_v):
+				var cand := cand_v as Object
+				if str(cand.get("npc_id")) == npc_id:
+					return cand
+	return null
+
+
+func _rebuild_hoist_swimmer_rig() -> void:
+	if _hoist_swimmer_holder == null or not is_instance_valid(_hoist_swimmer_holder):
+		return
+	var npc_obj: Object = _lookup_living_npc("pil_csbsar_2")
+	if _hoist_swimmer_built_from_npc and not _hoist_swimmer_rig.is_empty():
+		return
+	if npc_obj == null and not _hoist_swimmer_rig.is_empty():
+		return
+	for c in _hoist_swimmer_holder.get_children():
+		c.queue_free()
+	_hoist_swimmer_rig.clear()
+	var src: Variant = npc_obj if npc_obj != null else 80022
+	_hoist_swimmer_rig = VehicleCrewVisualMount.build_standalone_avatar(_hoist_swimmer_holder, src, "sar_hoist_rappel", "sar_swimmer")
+	_hoist_swimmer_built_from_npc = (npc_obj != null)
+
+
+func _rebuild_hoist_victim_rig() -> void:
+	if _hoist_victim_holder == null or not is_instance_valid(_hoist_victim_holder):
+		return
+	if _hoist_victim_built_seed == _victim_appearance_seed and not _hoist_victim_rig.is_empty():
+		return
+	for c in _hoist_victim_holder.get_children():
+		c.queue_free()
+	_hoist_victim_rig.clear()
+	_hoist_victim_rig = VehicleCrewVisualMount.build_standalone_avatar(_hoist_victim_holder, _victim_appearance_seed, "bed_rest", "solas_lifejacket")
+	_hoist_victim_built_seed = _victim_appearance_seed
+
+
+func _tick_crew_and_hoist_rigs(dt: float) -> void:
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+	var hoist_active: bool = (_hoist_root != null and is_instance_valid(_hoist_root) and _hoist_root.visible)
+
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		if hoist_active != _hoist_copilot_hidden:
+			_hoist_copilot_hidden = hoist_active
+			_crew_mount.set_slot_visibility_override("copilot_right", -1 if hoist_active else 0)
+		_crew_mount.sync_tick(dt, obs_pos)
+
+	if not hoist_active:
+		return
+
+	if _hoist_swimmer_rig.is_empty():
+		_rebuild_hoist_swimmer_rig()
+	elif not _hoist_swimmer_built_from_npc and _living_ai != null:
+		_hoist_npc_retry_accum += dt
+		if _hoist_npc_retry_accum >= 0.5:
+			_hoist_npc_retry_accum = 0.0
+			_rebuild_hoist_swimmer_rig()
+	if _hoist_victim_rig.is_empty() or _hoist_victim_built_seed != _victim_appearance_seed:
+		_rebuild_hoist_victim_rig()
+
+	if _hoist_basket != null and is_instance_valid(_hoist_basket):
+		var d_sq: float = _hoist_basket.global_position.distance_squared_to(obs_pos)
+		if d_sq <= HOIST_RIG_CULL_DIST_SQ:
+			if not _hoist_swimmer_rig.is_empty() and _hoist_swimmer_holder != null and _hoist_swimmer_holder.visible:
+				HumanoidRigHelper.apply_pose(_hoist_swimmer_rig, "sar_hoist_rappel", _anim_t, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.46, dt, d_sq > 2025.0)
+			if not _hoist_victim_rig.is_empty() and _hoist_victim_holder != null and _hoist_victim_holder.visible:
+				HumanoidRigHelper.apply_pose(_hoist_victim_rig, "bed_rest", _anim_t + 0.7, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.46, dt, d_sq > 2025.0)
 
 
 func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> void:

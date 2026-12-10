@@ -138,6 +138,9 @@ var _sar_hover_stable_t: float = 0.0
 var _sar_target_xz: Vector2 = Vector2.ZERO
 var _sar_victim_info: Dictionary = {}
 var _sar_on_victim_attached: Callable = Callable()
+var _living_ai: Node = null
+var _crew_mount: VehicleCrewVisualMount = null
+var _hoist_copilot_hidden: bool = false
 
 
 func _ready() -> void:
@@ -193,6 +196,22 @@ func _exit_tree() -> void:
 	_rotor_blur_disc = null
 	_rotor_blur_mat = null
 	_nav_lamps_root = null
+	_crew_mount = null
+	_living_ai = null
+	_hoist_copilot_hidden = false
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.bind_living_ai(living_ai)
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.has_method("bind_living_ai"):
+		_sar_hoist_kit.call("bind_living_ai", living_ai, "pil_vn8618_2")
+
+
+func set_sar_victim_appearance_seed(seed_val: int) -> void:
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.has_method("set_victim_appearance_seed"):
+		_sar_hoist_kit.call("set_victim_appearance_seed", seed_val)
 	_strobe_mat = null
 	_beacon_mat = null
 	_sling_root = null
@@ -589,6 +608,16 @@ func _process(delta: float) -> void:
 	_sync_compound_collider()
 	_update_rotors_lights_and_audio(dt)
 
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		var hoisting_now: bool = (_sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.is_hoisting())
+		if hoisting_now != _hoist_copilot_hidden:
+			_hoist_copilot_hidden = hoisting_now
+			_crew_mount.set_slot_visibility_override("copilot_right", -1 if hoisting_now else 0)
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+		_crew_mount.sync_tick(dt, obs_pos)
+
 	if _has_helipad_clearance:
 		_atc_lock_refresh_t += dt
 		if _atc_lock_refresh_t >= 1.0:
@@ -732,6 +761,8 @@ func dispatch_maritime_sar(
 	_sar_target_xz = target_xz
 	_sar_victim_info = victim_info.duplicate(true)
 	_sar_on_victim_attached = on_victim_attached
+	if _sar_victim_info.has("appearance_seed"):
+		set_sar_victim_appearance_seed(int(_sar_victim_info.get("appearance_seed", 0)))
 	_active_dest_id = "dk1"
 	_active_mission_kind = "maritime_sar"
 	_delivery_done_this_sortie = false
@@ -1607,6 +1638,10 @@ func _build_visuals() -> void:
 	_sar_hoist_kit.name = "VN8618SarHoistKit"
 	_hull_root.add_child(_sar_hoist_kit)
 	_sar_hoist_kit.setup("navy_vn8618", true)
+	if _living_ai != null and is_instance_valid(_living_ai) and _sar_hoist_kit.has_method("bind_living_ai"):
+		_sar_hoist_kit.call("bind_living_ai", _living_ai, "pil_vn8618_2")
+
+	_setup_crew_mount()
 
 	# Crisp "VN-8618" side markings on lower fuselage band strictly below cabin windows (culled cleanly > 70m!)
 	for sx: float in [-1.0, 1.0]:
@@ -1668,6 +1703,26 @@ func _build_visuals() -> void:
 	_add_nav_lamp(_nav_lamps_root, Vector3( 1.82, 1.06, -0.25), 0.11, WorldBuilderUtils.get_mat("beacon_green"))
 	_add_nav_lamp(_nav_lamps_root, Vector3( 0.0,  4.48,  9.35), 0.13, _strobe_mat)
 	_add_nav_lamp(_nav_lamps_root, Vector3( 0.0,  3.62,  2.25), 0.12, _beacon_mat)
+
+
+func _setup_crew_mount() -> void:
+	if _hull_root == null or not is_instance_valid(_hull_root):
+		return
+	var pilot_ids: PackedStringArray = PackedStringArray(["pil_vn8618_1", "pil_vn8618_2"])
+	var slot_defs: Array[Dictionary] = []
+	for si in range(EC225ModelBuilder.COCKPIT_SEAT_SLOTS.size()):
+		var sd: Dictionary = EC225ModelBuilder.COCKPIT_SEAT_SLOTS[si].duplicate()
+		sd["npc_id"] = pilot_ids[si] if si < pilot_ids.size() else ""
+		sd["pose"] = "sit_pilot_stick"
+		sd["helmet"] = "heli_helmet"
+		sd["force_visible"] = false
+		slot_defs.append(sd)
+	_crew_mount = VehicleCrewVisualMount.new()
+	_crew_mount.name = "VN8618_CrewMount"
+	add_child(_crew_mount)
+	_crew_mount.setup_slots(_hull_root, slot_defs)
+	if _living_ai != null and is_instance_valid(_living_ai):
+		_crew_mount.bind_living_ai(_living_ai)
 
 	# Belly Winch Cable & Slung Naval Resupply Cargo Pallet (for hover-sling delivery when DK1 pad occupied!)
 	_build_cargo_sling_rig(_hull_root)

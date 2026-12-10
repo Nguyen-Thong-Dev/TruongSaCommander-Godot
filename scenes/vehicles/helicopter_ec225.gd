@@ -208,6 +208,9 @@ var _manual_sar_on_delivered: Callable = Callable()
 var _manual_sar_hoist_lock: bool = false
 var _manual_sar_victim_onboard: bool = false
 var _manual_auto_transit_sar: bool = false
+var _living_ai: Node = null
+var _crew_mount: VehicleCrewVisualMount = null
+var _hoist_copilot_hidden: bool = false
 
 
 func _ready() -> void:
@@ -259,6 +262,22 @@ func _exit_tree() -> void:
 	_orbit_cam = null
 	_cabin_pivot = null
 	_cabin_cam = null
+	_crew_mount = null
+	_living_ai = null
+	_hoist_copilot_hidden = false
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.bind_living_ai(living_ai)
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.has_method("bind_living_ai"):
+		_sar_hoist_kit.call("bind_living_ai", living_ai, "pil_ec225_2")
+
+
+func set_sar_victim_appearance_seed(seed_val: int) -> void:
+	if _sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.has_method("set_victim_appearance_seed"):
+		_sar_hoist_kit.call("set_victim_appearance_seed", seed_val)
 
 
 func _physics_process(_delta: float) -> void:
@@ -306,6 +325,16 @@ func _process(delta: float) -> void:
 	_sync_compound_collider()
 	_update_rotors_and_lights(dt)
 	_update_cameras(dt)
+
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		var hoisting_now: bool = (_sar_hoist_kit != null and is_instance_valid(_sar_hoist_kit) and _sar_hoist_kit.is_hoisting())
+		if hoisting_now != _hoist_copilot_hidden:
+			_hoist_copilot_hidden = hoisting_now
+			_crew_mount.set_slot_visibility_override("pilot_2", -1 if hoisting_now else 0)
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+		_crew_mount.sync_tick(dt, obs_pos)
 
 	if _has_helipad_clearance:
 		_atc_lock_refresh_t += dt
@@ -435,6 +464,8 @@ func enter_vehicle(player: Node3D) -> void:
 		abort_maritime_sar()
 	_player_ref = player
 	_player_controlling = true
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.set_override_commander_on_slot("pilot_1", true)
 	_touch_move_vec = Vector2.ZERO
 	_touch_alt_input = 0.0
 	_cam_idle_timer = 0.0
@@ -496,6 +527,8 @@ func exit_vehicle(force: bool = false) -> Vector3:
 				return Vector3.INF
 	var prev_player := _player_ref
 	_player_controlling = false
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.set_override_commander_on_slot("pilot_1", false)
 	_touch_move_vec = Vector2.ZERO
 	_touch_alt_input = 0.0
 	_rmb_looking = false
@@ -1785,6 +1818,8 @@ func dispatch_maritime_sar(
 	_sar_target_xz = target_xz
 	_sar_victim_info = victim_info.duplicate(true)
 	_sar_on_victim_attached = on_victim_attached
+	if _sar_victim_info.has("appearance_seed"):
+		set_sar_victim_appearance_seed(int(_sar_victim_info.get("appearance_seed", 0)))
 
 	_waiting_helipad_takeoff = false
 	_waiting_helipad_landing = false
@@ -2080,6 +2115,8 @@ func set_manual_sar_target(
 		return
 	_manual_sar_target_xz = target_xz
 	_manual_sar_victim_info = victim_info.duplicate(true)
+	if _manual_sar_victim_info.has("appearance_seed"):
+		set_sar_victim_appearance_seed(int(_manual_sar_victim_info.get("appearance_seed", 0)))
 	_manual_sar_on_attached = on_victim_attached
 	_manual_sar_on_delivered = on_victim_delivered
 	_manual_sar_victim_onboard = false
@@ -2498,6 +2535,10 @@ func _build_helicopter_visuals() -> void:
 	_sar_hoist_kit.name = "EC225SarHoistKit"
 	_hull_root.add_child(_sar_hoist_kit)
 	_sar_hoist_kit.setup("sar_island", true)
+	if _living_ai != null and is_instance_valid(_living_ai) and _sar_hoist_kit.has_method("bind_living_ai"):
+		_sar_hoist_kit.call("bind_living_ai", _living_ai, "pil_ec225_2")
+
+	_setup_crew_mount()
 
 	# Subtle translucent main rotor blur disc (hidden when parked, render_priority=2 above ocean!)
 	_rotor_blur_mat = StandardMaterial3D.new()
@@ -2556,3 +2597,28 @@ func _add_nav_lamp(parent: Node3D, pos: Vector3, rad: float, mat: Material) -> v
 	mi.visibility_range_end_margin = 24.0
 	mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	parent.add_child(mi)
+
+
+func _setup_crew_mount() -> void:
+	if _hull_root == null or not is_instance_valid(_hull_root):
+		return
+	var slot_ids: PackedStringArray = PackedStringArray(["pilot_1", "pilot_2"])
+	var pilot_ids: PackedStringArray = PackedStringArray(["pil_ec225_1", "pil_ec225_2"])
+	var slot_defs: Array[Dictionary] = []
+	for si in range(EC225ModelBuilder.COCKPIT_SEAT_SLOTS.size()):
+		var sd: Dictionary = EC225ModelBuilder.COCKPIT_SEAT_SLOTS[si].duplicate()
+		if si < slot_ids.size():
+			sd["slot_id"] = slot_ids[si]
+		sd["npc_id"] = pilot_ids[si] if si < pilot_ids.size() else ""
+		sd["pose"] = "sit_pilot_stick"
+		sd["helmet"] = "heli_helmet"
+		sd["force_visible"] = false
+		slot_defs.append(sd)
+	_crew_mount = VehicleCrewVisualMount.new()
+	_crew_mount.name = "EC225_CrewMount"
+	add_child(_crew_mount)
+	_crew_mount.setup_slots(_hull_root, slot_defs)
+	if _living_ai != null and is_instance_valid(_living_ai):
+		_crew_mount.bind_living_ai(_living_ai)
+	if _player_controlling:
+		_crew_mount.set_override_commander_on_slot("pilot_1", true)

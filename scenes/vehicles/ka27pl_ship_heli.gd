@@ -145,6 +145,8 @@ var _asw_fx_mat: StandardMaterial3D = null
 var _rotor_audio_3d: AudioStreamPlayer3D = null
 var _local_rotor_wav: AudioStreamWAV = null
 var _is_headless: bool = false
+var _living_ai: Node = null
+var _crew_mount: VehicleCrewVisualMount = null
 
 
 func _ready() -> void:
@@ -198,6 +200,14 @@ func _exit_tree() -> void:
 	_rotor_blur_disc = null
 	_rotor_blur_mat = null
 	_nav_lamps_root = null
+	_crew_mount = null
+	_living_ai = null
+
+
+func bind_living_ai(living_ai: Node) -> void:
+	_living_ai = living_ai
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		_crew_mount.bind_living_ai(living_ai)
 	_strobe_mat = null
 
 
@@ -698,6 +708,11 @@ func _process(delta: float) -> void:
 			_rotor_audio_3d.stop()
 		if _asw_fx_mi != null and is_instance_valid(_asw_fx_mi) and _asw_fx_mi.visible:
 			_clear_asw_fx_immediate()
+		if _crew_mount != null and is_instance_valid(_crew_mount):
+			var vp_idle := get_viewport()
+			var cam_idle := vp_idle.get_camera_3d() if vp_idle != null else null
+			var obs_idle: Vector3 = cam_idle.global_position if cam_idle != null else Vector3.ZERO
+			_crew_mount.sync_tick(dt, obs_idle)
 		_tick_atc_telemetry(dt)
 		return
 	_idle_proc_accum = 0.0
@@ -731,6 +746,11 @@ func _process(delta: float) -> void:
 	_tick_dropped_torpedo(dt)
 	_update_coaxial_rotors_lights_and_audio(dt)
 	_rebuild_asw_fx_mesh()
+	if _crew_mount != null and is_instance_valid(_crew_mount):
+		var vp := get_viewport()
+		var cam := vp.get_camera_3d() if vp != null else null
+		var obs_pos: Vector3 = cam.global_position if cam != null else Vector3.ZERO
+		_crew_mount.sync_tick(dt, obs_pos)
 	_tick_atc_telemetry(dt)
 
 
@@ -1653,6 +1673,7 @@ func _build_visuals() -> void:
 			_reset_rotor_pivots_for_fold()
 			_sync_parked_visuals()
 			_build_compound_collider()
+			_setup_crew_mount()
 			return
 
 	# Clean lightweight procedural Kamov Ka-27PL fallback if builder is unavailable
@@ -1684,6 +1705,28 @@ func _build_visuals() -> void:
 	_apply_cull_guards_recursive(_visual_root)
 	_sync_parked_visuals()
 	_build_compound_collider()
+	_setup_crew_mount()
+
+
+func _setup_crew_mount() -> void:
+	var mount_parent: Node3D = _visual_root if _visual_root != null else self
+	if mount_parent == null or not is_instance_valid(mount_parent):
+		return
+	var pilot_ids: PackedStringArray = PackedStringArray(["pil_ka27_1", "pil_ka27_2"])
+	var slot_defs: Array[Dictionary] = []
+	for si in range(Ka27PLModelBuilder.COCKPIT_SEAT_SLOTS.size()):
+		var sd: Dictionary = Ka27PLModelBuilder.COCKPIT_SEAT_SLOTS[si].duplicate()
+		sd["npc_id"] = pilot_ids[si] if si < pilot_ids.size() else ""
+		sd["pose"] = "sit_pilot_stick"
+		sd["helmet"] = "heli_helmet"
+		sd["force_visible"] = false
+		slot_defs.append(sd)
+	_crew_mount = VehicleCrewVisualMount.new()
+	_crew_mount.name = "Ka27PL_CrewMount"
+	add_child(_crew_mount)
+	_crew_mount.setup_slots(mount_parent, slot_defs)
+	if _living_ai != null and is_instance_valid(_living_ai):
+		_crew_mount.bind_living_ai(_living_ai)
 
 
 func _build_compound_collider() -> void:
