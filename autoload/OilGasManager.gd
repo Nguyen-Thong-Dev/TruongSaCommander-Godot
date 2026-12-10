@@ -8,6 +8,8 @@ extends Node
 
 signal oil_state_changed()
 signal blowout_alert_changed(active: bool, well_id: String)
+signal fso_export_started(barrels: float)
+signal fso_export_finished()
 signal fso_export_completed(bn_vnd: float, total_exports: int)
 signal psv_dispatch_requested()
 signal crew_heli_dispatch_requested(mission_kind: String)
@@ -46,7 +48,8 @@ const WELL_COUNT: int = 6
 const SIM_TICK_SEC: float = 0.50
 const DEFAULT_CHOKE_PCT: int = 75
 const MIN_FSO_EXPORT_PCT: float = 25.0
-const FSO_OFFLOAD_VISUAL_SEC: float = 14.0
+const FSO_OFFLOAD_VISUAL_SEC: float = 38.0
+const FSO_CAPACITY_BARRELS: float = 150000.0
 # Normal 75% choke across 6 wells produces ~7,425 BOPD -> 100% fill in ~15.0 min real time (900s).
 const FSO_NOMINAL_BOPD_REF: float = 7425.0
 const FSO_NOMINAL_FILL_SEC: float = 900.0
@@ -102,6 +105,9 @@ var flare_lit: bool = true
 var flare_intensity: float = 1.0
 var fso_cargo_pct: float = 38.0
 var fso_offloading: bool = false
+var fso_export_active: bool:
+	get:
+		return fso_offloading
 var exports_completed: int = 0
 var energy_fund_bn_vnd: float = 12.5
 var blowout_alert_active: bool = false
@@ -180,8 +186,9 @@ func _step_simulation(tick_dt: float) -> void:
 		_blowout_cooldown = maxf(0.0, _blowout_cooldown - tick_dt)
 	if _fso_offload_timer > 0.0:
 		_fso_offload_timer = maxf(0.0, _fso_offload_timer - tick_dt)
-		if _fso_offload_timer <= 0.0:
+		if _fso_offload_timer <= 0.0 and fso_offloading:
 			fso_offloading = false
+			fso_export_finished.emit()
 
 	var triggered_blowout_idx := -1
 	var total_bopd := 0.0
@@ -403,6 +410,7 @@ func _fill_snapshot_in_place(online_cnt: int, overpress_cnt: int) -> void:
 	_snapshot["flare_intensity"] = flare_intensity
 	_snapshot["fso_cargo_pct"] = fso_cargo_pct
 	_snapshot["fso_offloading"] = fso_offloading
+	_snapshot["fso_export_active"] = fso_offloading
 	_snapshot["exports_completed"] = exports_completed
 	_snapshot["energy_fund_bn_vnd"] = energy_fund_bn_vnd
 	_snapshot["blowout_alert_active"] = blowout_alert_active
@@ -615,9 +623,10 @@ func resolve_blowout_alert(manual_override: bool = false) -> void:
 
 
 func start_fso_export() -> bool:
-	if fso_cargo_pct < MIN_FSO_EXPORT_PCT:
+	if fso_offloading or fso_cargo_pct < MIN_FSO_EXPORT_PCT:
 		return false
 	var exported_pct := clampf(fso_cargo_pct, MIN_FSO_EXPORT_PCT, 100.0)
+	var barrels := snappedf((exported_pct / 100.0) * FSO_CAPACITY_BARRELS, 1.0)
 	var bn_vnd := snappedf(exported_pct * EXPORT_BN_VND_PER_PCT, 0.1)
 
 	fso_cargo_pct = 0.0
@@ -633,9 +642,14 @@ func start_fso_export() -> bool:
 
 	_play_valve_sfx_safe()
 	_recompute_totals_and_snapshot()
+	fso_export_started.emit(barrels)
 	fso_export_completed.emit(bn_vnd, exports_completed)
 	oil_state_changed.emit()
 	return true
+
+
+func is_esd_or_emergency_active() -> bool:
+	return esd_active or blowout_alert_active or rig_evacuated
 
 
 func perform_bop_maintenance() -> bool:
@@ -781,7 +795,7 @@ func deserialize_state(d: Dictionary) -> void:
 	fso_cargo_pct = clampf(float(d.get("fso_cargo_pct", 38.0)), 0.0, 100.0)
 	fso_offloading = bool(d.get("fso_offloading", false))
 	if fso_offloading:
-		_fso_offload_timer = 6.0
+		_fso_offload_timer = 18.0
 	exports_completed = maxi(0, int(d.get("exports_completed", 0)))
 	energy_fund_bn_vnd = maxf(0.0, float(d.get("energy_fund_bn_vnd", 12.5)))
 	rig_evacuated = bool(d.get("rig_evacuated", false))

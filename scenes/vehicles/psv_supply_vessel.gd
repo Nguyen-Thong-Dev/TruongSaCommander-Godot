@@ -1,27 +1,30 @@
 extends Node3D
 class_name PSVSupplyVessel
 
-## V8.4.0 Wave 2 — Autonomous Offshore Platform Supply Vessel "PSV TRƯỜNG SA-09"
-## Dimensions: 62.0m x 13.5m (bow -Z, stern +Z), orange/navy offshore hull, tall forward bridge
-## superstructure, wide flat aft cargo deck carrying drill pipes & orange supply containers,
-## slewing offshore deck crane, rotating X-band radar & CurvedWakeTrail.
+## V14.0.0 Autonomous Offshore Platform Supply Vessel "PSV TRUONG SA-09"
+## Dimensions: 62.0m x 13.5m (bow -Z, stern +Z), high-sheer curved wave-piercing offshore bow,
+## 4-tier forward superstructure with 360-deg glass bridge & 2 bridge wings, twin funnels with
+## Vietnam flags, timber-planked aft cargo deck with crash rails, slewing steel lattice crane,
+## 4 white bulk cement/mud silos, steel-framed ISO chemical tanks, 2 drill-pipe racks with colored
+## end caps, wire-lashed containers, large steel stern roller & rubber D-fenders.
 ##
 ## Autonomous Shuttle FSM along verified zero-conflict offshore waypoints:
 ##   PORT_BERTH (391.5, 72.0) -> (385, 240) -> (365, 580) -> (200, 880) -> (180, 1480)
 ##   -> (175, 2100) -> RIG_BERTH (165.0, 2580.0) (and exact reverse on INBOUND).
-## States: "BERT_PORT", "OUTBOUND", "UNLOADING_RIG" (25s crane transfer -> +8 fuel + status update), "INBOUND".
-## Auto-schedules twice daily (08:00 & 14:30) and responds immediately to OilGasManager.psv_dispatch_requested.
+## States: "BERT_PORT", "OUTBOUND", "UNLOADING_RIG" (25s crane transfer -> +8 fuel), "INBOUND".
+## Auto-schedules twice daily (08:00 & 14:30) and responds to OilGasManager.psv_dispatch_requested.
 ##
-## Metal iOS 30/60 FPS Guardrails:
-## - cast_shadow = OFF on all meshes, 0 dynamic lights, Tier-1 fine details visibility_range_end = 1800.0
-##   (VISIBILITY_RANGE_FADE_DISABLED), CurvedWakeTrail active strictly underway & camera < 520m.
-## - Zero per-frame heap allocations, clean _exit_tree() teardown (0 ObjectDB leaks).
+## Metal iOS 30/60 FPS Guardrails (<= 7 DC underway, 0 DC > 2400m):
+## - cast_shadow = OFF on all meshes, 0 dynamic lights, VISIBILITY_RANGE_FADE_DISABLED,
+##   AnimatableBody3D collider (sync_to_physics = false), OceanPhysics ship footprint registration
+##   while underway (unregistered cleanly in _exit_tree), 0 heap allocs in _process.
 
 const PSV_NAME: String = "PSV TRƯỜNG SA-09"
+const PSV_FOOTPRINT_ID: String = "psv_truong_sa_09"
 const PSV_PORT_BERTH := Vector3(391.5, 0.0, 72.0)
 const PSV_PORT_YAW: float = PI
 const OIL_RIG_PSV_BERTH := Vector3(165.0, 0.0, 2580.0)
-const RIG_BERTH_YAW: float = -0.62 # Station-keeping along NW flank of Rig so Starboard crane faces Rig directly!
+const RIG_BERTH_YAW: float = -0.62 # Station-keeping along NW flank of Rig so Starboard crane faces Rig directly
 
 const STATE_BERT_PORT: String = "BERT_PORT"
 const STATE_OUTBOUND: String = "OUTBOUND"
@@ -34,6 +37,7 @@ const APPROACH_SPEED_MPS: float = 3.8
 const TURN_RATE_RAD: float = 0.42
 const STERN_WAKE_Z: float = 30.2
 const WAKE_MAX_DIST_SQ: float = 520.0 * 520.0
+const MACRO_VIS_END: float = 2400.0
 const TIER1_VIS_END: float = 1800.0
 const BUOY_SKIP_DIST_SQ: float = 2200.0 * 2200.0
 
@@ -41,23 +45,27 @@ const BUOY_SKIP_DIST_SQ: float = 2200.0 * 2200.0
 const ROUTE_WAYPOINTS: Array[Vector2] = [
 	Vector2(391.5,   72.0), # 0: PORT_BERTH (West of Outer Frigate Pier X=402, East of SE Breakwater X=362)
 	Vector2(385.0,  240.0), # 1: South harbor departure gate
-	Vector2(365.0,  580.0), # 2: SE offshore transit corridor (clears Express Ferry apex X=325 by > 40m!)
+	Vector2(365.0,  580.0), # 2: SE offshore transit corridor (clears Express Ferry apex X=325 by > 40m)
 	Vector2(200.0,  880.0), # 3: Mid-South open ocean
-	Vector2(180.0, 1480.0), # 4: Deep South lane (clears DK1/15 at X=1555 by > 1.3 km!)
+	Vector2(180.0, 1480.0), # 4: Deep South lane (clears DK1/15 at X=1555 by > 1.3 km)
 	Vector2(175.0, 2100.0), # 5: Rig approach alignment
-	Vector2(165.0, 2580.0), # 6: RIG_BERTH (NW of ĐẠI HÙNG-TS at (220, 2620))
+	Vector2(165.0, 2580.0), # 6: RIG_BERTH (NW of DAI HUNG-TS at (220, 2620))
 ]
 
 var _hull_pivot: Node3D = null
 var _crane_pivot: Node3D = null
 var _radar_pivot: Node3D = null
 var _wake: CurvedWakeTrail = null
+var _livery_mat: StandardMaterial3D = null
+var _livery_tex: ImageTexture = null
+var _mesh_refs: Array[MeshInstance3D] = []
 
 var _game_state: Node = null
 var _ocean_physics: Node = null
 var _oil_mgr: Node = null
 var _audio_mgr: Node = null
 var _sig_connected: bool = false
+var _footprint_registered: bool = false
 
 var _state: String = STATE_BERT_PORT
 var _pos_xz: Vector2 = Vector2(PSV_PORT_BERTH.x, PSV_PORT_BERTH.z)
@@ -108,6 +116,20 @@ func _exit_tree() -> void:
 		if _oil_mgr.has_signal("psv_dispatch_requested") and _oil_mgr.is_connected("psv_dispatch_requested", dispatch_supply_run_now):
 			_oil_mgr.disconnect("psv_dispatch_requested", dispatch_supply_run_now)
 	_sig_connected = false
+
+	if _ocean_physics != null and is_instance_valid(_ocean_physics) and _ocean_physics.has_method("unregister_ship_footprint"):
+		_ocean_physics.unregister_ship_footprint(PSV_FOOTPRINT_ID)
+	_footprint_registered = false
+
+	for mi: MeshInstance3D in _mesh_refs:
+		if mi != null and is_instance_valid(mi):
+			mi.material_override = null
+			mi.mesh = null
+	_mesh_refs.clear()
+	if _livery_mat != null:
+		_livery_mat.albedo_texture = null
+	_livery_mat = null
+	_livery_tex = null
 
 	if _wake != null and is_instance_valid(_wake):
 		_wake.clear_trail()
@@ -170,16 +192,31 @@ func dispatch_supply_run_now() -> void:
 		_state = STATE_OUTBOUND
 		_wp_idx = 1
 		_unload_timer = 0.0
+		_sync_footprint_registration()
 		_play_horn_if_near()
 		_sync_oil_manager_status()
 	elif _state == STATE_INBOUND:
-		# Smoothly turn around back toward the rig from current live position
 		_state = STATE_OUTBOUND
 		_wp_idx = clampi(_wp_idx + 1, 1, ROUTE_WAYPOINTS.size() - 1)
+		_sync_footprint_registration()
 		_play_horn_if_near()
 		_sync_oil_manager_status()
 	else:
 		_sync_oil_manager_status()
+
+
+func _sync_footprint_registration() -> void:
+	if _ocean_physics == null or not is_instance_valid(_ocean_physics):
+		return
+	if _state != STATE_BERT_PORT:
+		if _ocean_physics.has_method("register_ship_footprint"):
+			var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
+			_ocean_physics.register_ship_footprint(PSV_FOOTPRINT_ID, _pos_xz, fwd2, 31.0, 6.75)
+			_footprint_registered = true
+	elif _footprint_registered:
+		if _ocean_physics.has_method("unregister_ship_footprint"):
+			_ocean_physics.unregister_ship_footprint(PSV_FOOTPRINT_ID)
+		_footprint_registered = false
 
 
 func get_world_pos() -> Vector3:
@@ -356,8 +393,6 @@ func _step_fsm(dt: float) -> void:
 		STATE_INBOUND:
 			var is_port := (_wp_idx <= 0)
 			if is_port:
-				# Final port docking: rotate in open water (Z>=205m) to yaw=PI (bow South) & align X=391.5,
-				# then back stern-first straight North into PSV_PORT_BERTH (391.5, 72.0) keeping hullX strictly in [384.75..398.25]!
 				var port_wp := ROUTE_WAYPOINTS[0]
 				var yaw_err := absf(wrapf(PSV_PORT_YAW - _yaw, -PI, PI))
 				var rem_z := _pos_xz.y - port_wp.y
@@ -370,14 +405,12 @@ func _step_fsm(dt: float) -> void:
 					_sync_oil_manager_status()
 					return
 				if yaw_err > 0.04 or (_pos_xz.y > 195.0 and absf(_pos_xz.x - port_wp.x) > 0.45):
-					# Sub-phase A: stop forward headway in open water, swing bow South (yaw=PI) & line up on X=391.5
 					_speed_mps = move_toward(_speed_mps, 0.0, 2.8 * dt)
 					_yaw = _step_angle(_yaw, PSV_PORT_YAW, 0.58 * dt)
 					_pos_xz.x = move_toward(_pos_xz.x, port_wp.x, 2.4 * dt)
 					if _pos_xz.y < 205.0 and yaw_err > 0.18:
 						_pos_xz.y = move_toward(_pos_xz.y, 205.0, 2.0 * dt)
 				else:
-					# Sub-phase B: back stern-first straight North cleanly inside X[362..402] slip!
 					_yaw = _step_angle(_yaw, PSV_PORT_YAW, 0.65 * dt)
 					_pos_xz.x = move_toward(_pos_xz.x, port_wp.x, 1.8 * dt)
 					if rem_z <= 0.5:
@@ -438,7 +471,7 @@ func _play_horn_if_near() -> void:
 
 
 # ==============================================================================
-# BUOYANCY, CRANE/RADAR & CURVED WAKE TRAIL (ZERO ALLOC!)
+# BUOYANCY, FOOTPRINT REGISTRATION, CRANE/RADAR & CURVED WAKE TRAIL (ZERO ALLOC!)
 # ==============================================================================
 func _apply_transform(dt: float, snap: bool) -> void:
 	if _hull_pivot == null:
@@ -447,6 +480,9 @@ func _apply_transform(dt: float, snap: bool) -> void:
 	var fwd2 := Vector2(-sin(_yaw), -cos(_yaw))
 	var right2 := Vector2(cos(_yaw), -sin(_yaw))
 	var is_moored := (_state == STATE_BERT_PORT)
+
+	# Register OceanPhysics 2D ship collision footprint while underway; unregister cleanly when berthed
+	_sync_footprint_registration()
 
 	var vp := get_viewport()
 	var cam: Camera3D = vp.get_camera_3d() if vp != null else null
@@ -506,11 +542,9 @@ func _update_crane_and_radar(dt: float) -> void:
 		_radar_pivot.rotation.y = wrapf(_radar_pivot.rotation.y + dt * 2.2, -PI, PI)
 	if _crane_pivot != null:
 		if _state == STATE_UNLOADING_RIG:
-			# Actively slews offshore crane outboard over Starboard toward ĐẠI HÙNG-TS NW flank (clear of aft containers!)
 			var target_slew := 0.85 + sin(_anim_t * 0.42) * 0.55
 			_crane_pivot.rotation.y = lerpf(_crane_pivot.rotation.y, target_slew, clampf(dt * 2.4, 0.0, 1.0))
 		else:
-			# Neatly stowed along aft cargo deck centerline during transit & in port
 			_crane_pivot.rotation.y = lerpf(_crane_pivot.rotation.y, 0.0, clampf(dt * 2.0, 0.0, 1.0))
 
 
@@ -545,7 +579,7 @@ static func _step_angle(from_ang: float, to_ang: float, max_step: float) -> floa
 
 
 # ==============================================================================
-# 62m x 13.5m MODERN OFFSHORE PSV MODEL BUILDER (<= 5 DC, 0 LIGHTS, cast_shadow = OFF)
+# 62m x 13.5m MODERN OFFSHORE PSV MODEL BUILDER (<= 7 DC, 0 LIGHTS, cast_shadow = OFF)
 # ==============================================================================
 func _build_psv_model() -> void:
 	_hull_pivot = Node3D.new()
@@ -562,121 +596,299 @@ func _build_psv_model() -> void:
 	var st_nav := SurfaceTool.new()
 	st_nav.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var c_keel_red := Color(0.58, 0.14, 0.11)
-	var c_hull_navy := Color(0.10, 0.20, 0.36)
-	var c_hull_org := Color(0.94, 0.38, 0.08)
-	var c_white := Color(0.92, 0.93, 0.93)
-	var c_glass := Color(0.10, 0.22, 0.34)
-	var c_wood_deck := Color(0.56, 0.40, 0.24)
-	var c_steel_dk := Color(0.20, 0.24, 0.30)
-	var c_steel_lt := Color(0.70, 0.74, 0.78)
-	var c_cont_org := Color(0.96, 0.42, 0.08)
-	var c_cont_teal := Color(0.14, 0.48, 0.50)
-	var c_cont_yel := Color(0.94, 0.76, 0.12)
-	var c_rubber := Color(0.10, 0.11, 0.13)
-	var c_nav_red := Color(1.0, 0.16, 0.12)
-	var c_nav_grn := Color(0.14, 1.0, 0.44)
-	var c_nav_wht := Color(1.0, 0.98, 0.86)
+	var c_keel_red  := Color(0.52, 0.13, 0.10) # Anti-fouling red bottom
+	var c_hull_navy := Color(0.09, 0.19, 0.35) # Deep offshore navy hull
+	var c_hull_org  := Color(0.93, 0.39, 0.08) # PetroVietnam high-vis offshore orange
+	var c_pv_yel    := Color(0.95, 0.78, 0.12) # PetroVietnam yellow funnel & crane trim
+	var c_white     := Color(0.92, 0.93, 0.92) # Ivory superstructure & railings
+	var c_shade     := Color(0.80, 0.83, 0.84) # Subtle deckhouse shadow trim
+	var c_win_frame := Color(0.13, 0.16, 0.21) # Bridge & cabin window frames
+	var c_glass     := Color(0.08, 0.20, 0.33) # Dark-blue marine bridge glass
+	var c_wood_deck := Color(0.54, 0.38, 0.23) # Anti-slip tropical timber cargo deck
+	var c_timber_in := Color(0.46, 0.32, 0.19) # Inner timber cargo bulwark lining
+	var c_steel_dk  := Color(0.19, 0.23, 0.28) # Heavy deck steel, stern roller, crash rails
+	var c_steel_lt  := Color(0.74, 0.78, 0.82) # Stainless ISO tanks, drill pipes, wires
+	var c_cont_org  := Color(0.95, 0.42, 0.08)
+	var c_cont_teal := Color(0.14, 0.47, 0.50)
+	var c_cont_yel  := Color(0.94, 0.76, 0.12)
+	var c_cap_red   := Color(0.88, 0.16, 0.12) # Drill-pipe thread protector end caps
+	var c_cap_blu   := Color(0.14, 0.46, 0.86)
+	var c_rubber    := Color(0.09, 0.10, 0.12) # Heavy marine rubber D-fenders
+	var c_nav_red   := Color(1.00, 0.16, 0.12)
+	var c_nav_grn   := Color(0.14, 1.00, 0.44)
+	var c_nav_wht   := Color(1.00, 0.98, 0.86)
 
-	# --- 1. MACRO HULL & FORWARD BRIDGE SUPERSTRUCTURE (62.0m Z[-31..+31], 13.5m X[-6.75..+6.75]) ---
-	# Main parallel hull body (Z[-18..+31])
-	_st_add_box(st_macro, Vector3(0.0, -1.70, 6.5), Vector3(13.2, 3.40, 49.0), c_keel_red)
-	_st_add_box(st_macro, Vector3(0.0,  1.80, 6.5), Vector3(13.5, 3.60, 49.0), c_hull_navy)
-	# Iconic safety-orange shear stripe along full hull sides & stern transom
-	_st_add_box(st_macro, Vector3(0.0,  3.15, 6.5), Vector3(13.64, 0.72, 49.2), c_hull_org)
-	# Wide flat aft working cargo deck base (Z[-6..+31], Y = 3.60m) + protective orange crash-rail side bulwarks!
-	_st_add_box(st_macro, Vector3(0.0,  3.62, 12.2), Vector3(13.1, 0.18, 36.8), c_steel_dk)
-	_st_add_box(st_macro, Vector3(-6.45, 4.45, 12.2), Vector3(0.55, 1.65, 36.4), c_hull_org)
-	_st_add_box(st_macro, Vector3( 6.45, 4.45, 12.2), Vector3(0.55, 1.65, 36.4), c_hull_org)
-	_st_add_box(st_macro, Vector3(0.0, 4.10, 30.6), Vector3(13.2, 0.95, 0.55), c_hull_navy)
+	# --------------------------------------------------------------------------
+	# 1. 18-STATION MODERN WAVE-PIERCING OFFSHORE SUPPLY HULL (62m x 13.5m)
+	#    Each station: [z, half_keel, half_bilge, half_wl, half_deck, deck_y]
+	# --------------------------------------------------------------------------
+	var stations: Array[Array] = [
+		[-31.00, 0.06, 0.14, 0.24, 0.32, 6.55], # High-sheer wave-piercing bow stem
+		[-29.60, 0.32, 0.92, 1.55, 2.25, 6.45],
+		[-27.60, 0.92, 2.15, 3.15, 4.10, 6.22],
+		[-25.00, 1.95, 3.60, 4.65, 5.45, 5.82],
+		[-21.80, 3.25, 4.95, 5.85, 6.32, 5.18], # Sweeping sheer curve down to aft cargo deck
+		[-18.00, 4.35, 5.88, 6.52, 6.68, 4.35],
+		[-13.50, 5.05, 6.35, 6.72, 6.75, 3.80],
+		[ -8.00, 5.30, 6.52, 6.75, 6.75, 3.62], # Wide flat aft cargo deck starts
+		[ -1.00, 5.35, 6.55, 6.75, 6.75, 3.62],
+		[  7.00, 5.35, 6.55, 6.75, 6.75, 3.62],
+		[ 15.00, 5.20, 6.48, 6.72, 6.75, 3.62],
+		[ 22.00, 4.70, 6.20, 6.62, 6.70, 3.62],
+		[ 27.00, 3.85, 5.55, 6.28, 6.52, 3.62],
+		[ 31.00, 2.95, 4.75, 5.65, 6.18, 3.62], # Broad offshore transom stern for stern roller
+	]
 
-	# High-Freeboard Tapered Bow (Z[-31.0..-18.0]) + Bulbous Bow
-	var bz: PackedFloat32Array = [-18.0, -22.5, -26.5, -29.5, -31.0]
-	var bw: PackedFloat32Array = [13.5, 11.4, 8.2, 4.4, 1.4]
-	for bi in range(bz.size() - 1):
-		var zc := (bz[bi] + bz[bi + 1]) * 0.5
-		var zl := absf(bz[bi + 1] - bz[bi]) + 0.15
-		var w := (bw[bi] + bw[bi + 1]) * 0.5
-		_st_add_box(st_macro, Vector3(0.0, -1.65, zc), Vector3(w * 0.92, 3.30, zl), c_keel_red)
-		_st_add_box(st_macro, Vector3(0.0,  2.45, zc), Vector3(w, 4.90, zl), c_hull_navy)
-		_st_add_box(st_macro, Vector3(0.0,  4.50, zc), Vector3(w + 0.12, 0.78, zl), c_hull_org)
-	_st_add_cyl(st_macro, Vector3(0.0, -1.5, -30.5), 0.95, 1.35, 3.4, c_keel_red, 8, Vector3(PI * 0.5, 0.0, 0.0))
+	var y_keel := -3.40
+	var y_bilge := -1.85
+	var y_red_top := 0.15
+	var y_boot_top := 0.48
 
-	# Tall Forward Bridge Superstructure (Z[-24.5..-6.2], 4 tiers rising to Y = 16.2m!)
-	_st_add_box(st_macro, Vector3(0.0,  5.65, -14.8), Vector3(12.2, 4.10, 17.6), c_white)
-	_st_add_box(st_macro, Vector3(0.0,  8.85, -14.2), Vector3(11.4, 2.50, 15.0), c_white)
-	_st_add_box(st_macro, Vector3(0.0, 11.35, -13.6), Vector3(10.6, 2.50, 12.2), c_hull_org)
-	# 360-Degree Offshore DP2 Navigation Wheelhouse (Y = 12.6..15.8m)
-	_st_add_box(st_macro, Vector3(0.0, 14.15, -13.2), Vector3(11.8, 3.00, 8.6), c_white)
-	_st_add_box(st_macro, Vector3(0.0, 14.35, -17.54), Vector3(10.6, 1.35, 0.12), c_glass)
-	_st_add_box(st_macro, Vector3(0.0, 14.35,  -8.86), Vector3(10.2, 1.35, 0.12), c_glass)
-	_st_add_box(st_macro, Vector3(-5.94, 14.35, -13.2), Vector3(0.12, 1.35, 7.6), c_glass)
-	_st_add_box(st_macro, Vector3( 5.94, 14.35, -13.2), Vector3(0.12, 1.35, 7.6), c_glass)
-	# Twin Side Exhaust Uptake Funnels behind Bridge (X = +/-4.4, Z = -6.8)
-	for fx: float in [-4.4, 4.4]:
-		_st_add_box(st_macro, Vector3(fx, 11.4, -6.8), Vector3(1.65, 8.4, 2.2), c_hull_org)
-		_st_add_box(st_macro, Vector3(fx, 15.8, -6.8), Vector3(1.70, 0.85, 2.25), c_steel_dk)
+	for i in range(stations.size() - 1):
+		var s0: Array = stations[i]
+		var s1: Array = stations[i + 1]
+		var z0: float = s0[0]; var bk0: float = s0[1]; var bb0: float = s0[2]; var bw0: float = s0[3]; var bd0: float = s0[4]; var dy0: float = s0[5]
+		var z1: float = s1[0]; var bk1: float = s1[1]; var bb1: float = s1[2]; var bw1: float = s1[3]; var bd1: float = s1[4]; var dy1: float = s1[5]
 
-	# --- 2. TIER 1 FINE CARGO & DECK DETAILS (visibility_range_end = 1800.0, FADE_DISABLED!) ---
-	# Heavy Tropical Timber Planked Aft Working Deck (Z[-5.2..+29.6])
-	_st_add_box(st_detail, Vector3(0.0, 3.74, 12.2), Vector3(12.2, 0.06, 34.8), c_wood_deck)
-	# 6 Offshore Supply Containers (20ft bright orange, teal & yellow skips) on Aft Deck
+		var y_org0 := dy0 - 0.82
+		var y_org1 := dy1 - 0.82
+		var b_boot0 := lerpf(bw0, bd0, clampf((y_boot_top - y_red_top) / maxf(dy0 - y_red_top, 0.2), 0.0, 1.0))
+		var b_boot1 := lerpf(bw1, bd1, clampf((y_boot_top - y_red_top) / maxf(dy1 - y_red_top, 0.2), 0.0, 1.0))
+		var b_org0 := lerpf(bw0, bd0, clampf((y_org0 - y_red_top) / maxf(dy0 - y_red_top, 0.2), 0.0, 1.0))
+		var b_org1 := lerpf(bw1, bd1, clampf((y_org1 - y_red_top) / maxf(dy1 - y_red_top, 0.2), 0.0, 1.0))
+
+		# Flat keel bottom
+		_st_quad(st_macro, Vector3(-bk0, y_keel, z0), Vector3(-bk1, y_keel, z1), Vector3(bk1, y_keel, z1), Vector3(bk0, y_keel, z0), c_keel_red)
+
+		# Starboard (+X) curved strakes: red keel -> bilge -> red wl -> white boot -> deep navy -> orange shear band
+		_st_quad(st_macro, Vector3(bk1, y_keel, z1), Vector3(bb1, y_bilge, z1), Vector3(bb0, y_bilge, z0), Vector3(bk0, y_keel, z0), c_keel_red)
+		_st_quad(st_macro, Vector3(bb1, y_bilge, z1), Vector3(bw1, y_red_top, z1), Vector3(bw0, y_red_top, z0), Vector3(bb0, y_bilge, z0), c_keel_red)
+		_st_quad(st_macro, Vector3(bw1, y_red_top, z1), Vector3(b_boot1, y_boot_top, z1), Vector3(b_boot0, y_boot_top, z0), Vector3(bw0, y_red_top, z0), c_white)
+		_st_quad(st_macro, Vector3(b_boot1, y_boot_top, z1), Vector3(b_org1, y_org1, z1), Vector3(b_org0, y_org0, z0), Vector3(b_boot0, y_boot_top, z0), c_hull_navy)
+		_st_quad(st_macro, Vector3(b_org1, y_org1, z1), Vector3(bd1, dy1, z1), Vector3(bd0, dy0, z0), Vector3(b_org0, y_org0, z0), c_hull_org)
+
+		# Port (-X) curved strakes
+		_st_quad(st_macro, Vector3(-bk0, y_keel, z0), Vector3(-bb0, y_bilge, z0), Vector3(-bb1, y_bilge, z1), Vector3(-bk1, y_keel, z1), c_keel_red)
+		_st_quad(st_macro, Vector3(-bb0, y_bilge, z0), Vector3(-bw0, y_red_top, z0), Vector3(-bw1, y_red_top, z1), Vector3(-bb1, y_bilge, z1), c_keel_red)
+		_st_quad(st_macro, Vector3(-bw0, y_red_top, z0), Vector3(-b_boot0, y_boot_top, z0), Vector3(-b_boot1, y_boot_top, z1), Vector3(-bw1, y_red_top, z1), c_white)
+		_st_quad(st_macro, Vector3(-b_boot0, y_boot_top, z0), Vector3(-b_org0, y_org0, z0), Vector3(-b_org1, y_org1, z1), Vector3(-b_boot1, y_boot_top, z1), c_hull_navy)
+		_st_quad(st_macro, Vector3(-b_org0, y_org0, z0), Vector3(-bd0, dy0, z0), Vector3(-bd1, dy1, z1), Vector3(-b_org1, y_org1, z1), c_hull_org)
+
+		# Main deck plating
+		var dcol := c_steel_dk if z0 >= -8.0 else c_hull_navy
+		_st_quad(st_macro, Vector3(-bd0, dy0, z0), Vector3(bd0, dy0, z0), Vector3(bd1, dy1, z1), Vector3(-bd1, dy1, z1), dcol)
+
+		# High protective Timber-Lined Cargo Deck Bulwarks along aft cargo deck (Z[-8.0..+31.0]) & flared bow bulwark
+		var bh := 1.75 if z0 >= -8.0 else 0.95
+		var in_col := c_timber_in if z0 >= -8.0 else c_shade
+		_st_quad(st_macro, Vector3(bd1, dy1, z1), Vector3(bd1, dy1 + bh, z1), Vector3(bd0, dy0 + bh, z0), Vector3(bd0, dy0, z0), c_hull_org)
+		_st_quad(st_macro, Vector3(bd0 - 0.36, dy0, z0), Vector3(bd0 - 0.36, dy0 + bh, z0), Vector3(bd1 - 0.36, dy1 + bh, z1), Vector3(bd1 - 0.36, dy1, z1), in_col)
+		_st_quad(st_macro, Vector3(bd0 - 0.38, dy0 + bh, z0), Vector3(bd0 + 0.02, dy0 + bh, z0), Vector3(bd1 + 0.02, dy1 + bh, z1), Vector3(bd1 - 0.38, dy1 + bh, z1), c_white)
+		_st_quad(st_macro, Vector3(-bd0, dy0, z0), Vector3(-bd0, dy0 + bh, z0), Vector3(-bd1, dy1 + bh, z1), Vector3(-bd1, dy1, z1), c_hull_org)
+		_st_quad(st_macro, Vector3(-bd1 + 0.36, dy1, z1), Vector3(-bd1 + 0.36, dy1 + bh, z1), Vector3(-bd0 + 0.36, dy0 + bh, z0), Vector3(-bd0 + 0.36, dy0, z0), in_col)
+		_st_quad(st_macro, Vector3(-bd0 - 0.02, dy0 + bh, z0), Vector3(-bd0 + 0.38, dy0 + bh, z0), Vector3(-bd1 + 0.38, dy1 + bh, z1), Vector3(-bd1 - 0.02, dy1 + bh, z1), c_white)
+
+	# Close wave-piercing bow stem (-Z) + underwater bulbous forefoot
+	var sf: Array = stations[0]
+	var fz: float = sf[0]; var fbk: float = sf[1]; var fbb: float = sf[2]; var fbw: float = sf[3]; var fbd: float = sf[4]; var fdy: float = sf[5]
+	_st_quad(st_macro, Vector3(-fbk, y_keel, fz), Vector3(fbk, y_keel, fz), Vector3(fbb, y_bilge, fz), Vector3(-fbb, y_bilge, fz), c_keel_red)
+	_st_quad(st_macro, Vector3(-fbb, y_bilge, fz), Vector3(fbb, y_bilge, fz), Vector3(fbw, y_red_top, fz), Vector3(-fbw, y_red_top, fz), c_keel_red)
+	_st_quad(st_macro, Vector3(-fbw, y_red_top, fz), Vector3(fbw, y_red_top, fz), Vector3(fbd, fdy + 0.95, fz), Vector3(-fbd, fdy + 0.95, fz), c_hull_org)
+	_st_sphere(st_macro, Vector3(0.0, -1.75, -31.15), Vector3(1.10, 1.30, 1.85), c_keel_red, 12, 8)
+
+	# Close broad offshore transom stern (+Z) + Large Steel Stern Roller!
+	var sl: Array = stations[stations.size() - 1]
+	var lz: float = sl[0]; var lbk: float = sl[1]; var lbb: float = sl[2]; var lbw: float = sl[3]; var lbd: float = sl[4]; var ldy: float = sl[5]
+	var lb_boot := lerpf(lbw, lbd, clampf((y_boot_top - y_red_top) / maxf(ldy - y_red_top, 0.2), 0.0, 1.0))
+	var lb_org := lerpf(lbw, lbd, clampf((ldy - 0.82 - y_red_top) / maxf(ldy - y_red_top, 0.2), 0.0, 1.0))
+	_st_quad(st_macro, Vector3(-lbk, y_keel, lz), Vector3(-lbb, y_bilge, lz), Vector3(lbb, y_bilge, lz), Vector3(lbk, y_keel, lz), c_keel_red)
+	_st_quad(st_macro, Vector3(-lbb, y_bilge, lz), Vector3(-lbw, y_red_top, lz), Vector3(lbw, y_red_top, lz), Vector3(lbb, y_bilge, lz), c_keel_red)
+	_st_quad(st_macro, Vector3(-lbw, y_red_top, lz), Vector3(-lb_boot, y_boot_top, lz), Vector3(lb_boot, y_boot_top, lz), Vector3(lbw, y_red_top, lz), c_white)
+	_st_quad(st_macro, Vector3(-lb_boot, y_boot_top, lz), Vector3(-lb_org, ldy - 0.82, lz), Vector3(lb_org, ldy - 0.82, lz), Vector3(lb_boot, y_boot_top, lz), c_hull_navy)
+	_st_quad(st_macro, Vector3(-lb_org, ldy - 0.82, lz), Vector3(-lbd, ldy, lz), Vector3(lbd, ldy, lz), Vector3(lb_org, ldy - 0.82, lz), c_hull_org)
+	# Transom corner bulwarks leaving center notch for large steel stern roller
+	_st_box(st_macro, Vector3(-4.55, 4.45, 30.72), Vector3(3.10, 1.65, 0.56), c_hull_org)
+	_st_box(st_macro, Vector3( 4.55, 4.45, 30.72), Vector3(3.10, 1.65, 0.56), c_hull_org)
+	# Heavy Steel Stern Roller cylinder + side bearing cheek plates
+	_st_cyl(st_macro, Vector3(0.0, 3.65, 30.75), 0.92, 0.92, 5.20, c_steel_lt, 14, Vector3(0.0, 0.0, PI * 0.5))
+	_st_box(st_macro, Vector3(-2.78, 3.85, 30.65), Vector3(0.36, 1.55, 1.45), c_steel_dk)
+	_st_box(st_macro, Vector3( 2.78, 3.85, 30.65), Vector3(0.36, 1.55, 1.45), c_steel_dk)
+
+	# --------------------------------------------------------------------------
+	# 2. DETAILED FORWARD SUPERSTRUCTURE + 360-DEG GLASS BRIDGE + 2 BRIDGE WINGS + TWIN FUNNELS
+	# --------------------------------------------------------------------------
+	# Tier 1: Main Forecastle Deckhouse (Z[-21.8..-6.2], Y=3.6..7.6, nests cleanly inside curved bow sheer!)
+	_st_box(st_macro, Vector3(0.0, 5.70, -14.0), Vector3(11.8, 4.00, 15.6), c_white)
+	# Tier 2: Officer Accommodation Deck (Z[-20.6..-7.0], Y=7.6..10.2)
+	_st_box(st_macro, Vector3(0.0, 8.95, -13.8), Vector3(11.0, 2.55, 13.6), c_white)
+	# Tier 3: Boat / Rescue Deck (Z[-19.6..-8.0], Y=10.2..12.8) with orange PetroVietnam band
+	_st_box(st_macro, Vector3(0.0, 11.50, -13.8), Vector3(10.2, 2.55, 11.6), c_hull_org)
+	# Tier 4: 360-Degree Offshore DP2 Navigation Bridge (Z[-18.0..-9.4], Y=12.8..15.9)
+	_st_box(st_macro, Vector3(0.0, 14.35, -13.7), Vector3(11.6, 3.10, 8.6), c_white)
+	_st_box(st_macro, Vector3(0.0, 15.98, -13.7), Vector3(12.2, 0.22, 9.2), c_shade)
+	# Two Cantilevered Bridge Wings extending Port & Starboard to X = +/-7.4m!
+	for sx: float in [-1.0, 1.0]:
+		_st_box(st_macro, Vector3(sx * 6.65, 13.05, -14.6), Vector3(1.65, 0.36, 3.20), c_white)
+		_st_box(st_macro, Vector3(sx * 7.42, 13.65, -14.6), Vector3(0.16, 1.05, 3.20), c_white)
+		_st_box(st_macro, Vector3(sx * 6.65, 13.65, -16.12), Vector3(1.65, 1.05, 0.16), c_white)
+		_st_beam(st_macro, Vector3(sx * 5.25, 11.50, -14.6), Vector3(sx * 7.20, 12.90, -14.6), 0.18, 0.18, c_shade)
+		_st_box(st_macro, Vector3(sx * 6.95, 13.80, -14.6), Vector3(0.55, 0.78, 0.55), c_steel_dk)
+	# Twin Funnels Aft of Superstructure (X = +/-4.45, Z = -6.8) with PetroVietnam blue/yellow/orange livery
+	for fx: float in [-4.45, 4.45]:
+		_st_box(st_macro, Vector3(fx,  9.50, -6.8), Vector3(1.85, 4.40, 2.75), c_hull_navy)
+		_st_box(st_macro, Vector3(fx, 13.30, -6.8), Vector3(1.75, 3.30, 2.55), c_pv_yel)
+		_st_box(st_macro, Vector3(fx, 15.35, -6.8), Vector3(1.80, 0.85, 2.60), c_steel_dk)
+		_st_cyl(st_macro, Vector3(fx, 16.15, -6.8), 0.36, 0.38, 0.90, c_steel_dk, 8)
+
+	# --------------------------------------------------------------------------
+	# 3. TIER 1 CARGO DECK, 4 SILOS, ISO TANKS, 2 PIPE RACKS, CONTAINERS, FRC, STAIRS & D-FENDERS
+	# --------------------------------------------------------------------------
+	# 360-Deg Framed Dark-Blue Glass Bridge Windows (Forward, Port, Starboard & Aft overlooking cargo deck!)
+	_add_framed_window_row(st_detail, Vector3(0.0, 14.55, -18.04), 10.4, 1.32, 7, Vector3(0, 0, -1), c_win_frame, c_glass)
+	_add_framed_window_row(st_detail, Vector3(0.0, 14.55,  -9.36), 10.2, 1.32, 7, Vector3(0, 0,  1), c_win_frame, c_glass)
+	_add_framed_window_row(st_detail, Vector3(-5.84, 14.55, -13.7), 7.4, 1.32, 5, Vector3(-1, 0, 0), c_win_frame, c_glass)
+	_add_framed_window_row(st_detail, Vector3( 5.84, 14.55, -13.7), 7.4, 1.32, 5, Vector3( 1, 0, 0), c_win_frame, c_glass)
+	# Lower superstructure cabin window rows flush on each tier
+	for wy: float in [6.40, 9.05, 11.60]:
+		var fw := 8.8 if wy < 10.0 else 8.0
+		var fz_w := -21.84 if wy < 7.5 else (-20.64 if wy < 10.0 else -19.64)
+		_add_framed_window_row(st_detail, Vector3(0.0, wy, fz_w), fw, 0.72, 6, Vector3(0, 0, -1), c_win_frame, c_glass)
+		var sx_w := 5.94 if wy < 7.5 else (5.54 if wy < 10.0 else 5.14)
+		_add_framed_window_row(st_detail, Vector3(-sx_w, wy, -13.8), 8.6, 0.70, 5, Vector3(-1, 0, 0), c_win_frame, c_glass)
+		_add_framed_window_row(st_detail, Vector3( sx_w, wy, -13.8), 8.6, 0.70, 5, Vector3( 1, 0, 0), c_win_frame, c_glass)
+
+	# Exterior Steel Stairs & White Safety Railings on Superstructure
+	for sx: float in [-1.0, 1.0]:
+		_add_exterior_stair(st_detail, Vector3(sx * 5.95, 5.40, -8.0), Vector3(sx * 5.85, 7.70, -11.4), c_shade, c_white)
+		_add_exterior_stair(st_detail, Vector3(sx * 5.60, 7.70, -11.8), Vector3(sx * 5.35, 10.25, -15.2), c_shade, c_white)
+		_add_exterior_stair(st_detail, Vector3(sx * 5.30, 10.25, -15.6), Vector3(sx * 5.90, 12.80, -12.6), c_shade, c_white)
+	_add_railing_run(st_detail, [Vector3(-5.8, 16.08, -18.2), Vector3(5.8, 16.08, -18.2), Vector3(5.8, 16.08, -9.4), Vector3(-5.8, 16.08, -9.4), Vector3(-5.8, 16.08, -18.2)], 1.00, c_white, 3.0)
+	_add_railing_run(st_detail, [Vector3(-5.4, 12.82, -19.8), Vector3(5.4, 12.82, -19.8)], 0.96, c_white, 2.8)
+	_add_railing_run(st_detail, [Vector3(-5.8, 10.26, -21.2), Vector3(5.8, 10.26, -21.2)], 0.96, c_white, 2.8)
+
+	# Radar Mast, SATCOM Dome & Rescue Searchlight Housings (0 dynamic lights!)
+	_st_cyl(st_detail, Vector3(0.0, 18.4, -13.8), 0.32, 0.18, 4.9, c_white, 8)
+	_st_beam(st_detail, Vector3(-1.1, 16.0, -13.2), Vector3(0.0, 19.4, -13.8), 0.10, 0.10, c_white)
+	_st_beam(st_detail, Vector3( 1.1, 16.0, -13.2), Vector3(0.0, 19.4, -13.8), 0.10, 0.10, c_white)
+	_st_box(st_detail, Vector3(0.0, 19.2, -13.8), Vector3(4.4, 0.14, 0.16), c_white)
+	_st_cyl(st_detail, Vector3(2.8, 16.6, -13.5), 0.24, 0.28, 1.1, c_shade, 8)
+	_st_sphere(st_detail, Vector3(2.8, 17.6, -13.5), Vector3(0.68, 0.70, 0.68), c_white, 10, 7)
+	# Bridge-roof & wing rescue searchlight cylindrical drums
+	for slx: float in [-4.6, 4.6]:
+		_st_cyl(st_detail, Vector3(slx, 16.45, -17.9), 0.24, 0.24, 0.56, c_white, 8, Vector3(PI * 0.5, 0.0, 0.0))
+		_st_cyl(st_detail, Vector3(slx, 16.45,  -9.7), 0.24, 0.24, 0.56, c_white, 8, Vector3(PI * 0.5, 0.0, 0.0))
+
+	# Fast Rescue Craft (FRC) hung on Curved Steel Gravity Davit (Port Superstructure X = -5.75, Z = -9.6)
+	for dz: float in [-1.65, 1.65]:
+		_st_box(st_detail, Vector3(-5.10, 10.65, -9.6 + dz), Vector3(0.20, 2.00, 0.22), c_white)
+		_st_beam(st_detail, Vector3(-5.10, 11.55, -9.6 + dz), Vector3(-6.05, 11.95, -9.6 + dz), 0.16, 0.18, c_white)
+		_st_cyl(st_detail, Vector3(-5.88, 11.35, -9.6 + dz), 0.035, 0.035, 1.00, c_steel_dk, 5)
+	_st_box(st_detail, Vector3(-5.85, 10.65, -9.6), Vector3(1.60, 0.72, 4.65), c_cont_org)
+	_st_box(st_detail, Vector3(-5.85, 10.90, -9.6), Vector3(1.82, 0.30, 4.82), c_rubber)
+	_st_box(st_detail, Vector3(-5.85, 11.20, -10.2), Vector3(0.85, 0.55, 1.05), c_white)
+
+	# Heavy Tropical Anti-Slip Wooden Aft Working Deck + Inner Tubular Steel Crash Rails!
+	_st_box(st_detail, Vector3(0.0, 3.70, 11.6), Vector3(12.2, 0.08, 36.2), c_wood_deck)
+	for side_cr: float in [-5.85, 5.85]:
+		_st_cyl(st_detail, Vector3(side_cr, 4.85, 11.8), 0.16, 0.16, 35.0, c_steel_lt, 8, Vector3(PI * 0.5, 0.0, 0.0))
+		_st_cyl(st_detail, Vector3(side_cr, 4.25, 11.8), 0.14, 0.14, 35.0, c_steel_lt, 8, Vector3(PI * 0.5, 0.0, 0.0))
+		for cz in range(-4, 30, 5):
+			_st_box(st_detail, Vector3(side_cr, 4.50, float(cz)), Vector3(0.18, 1.55, 0.18), c_steel_dk)
+
+	# 4 White Pressurized Cement / Drilling-Mud Silos tucked forward at Z = -4.5 (X = -4.05, -1.35, +1.35, +4.05)
+	for mx: float in [-4.05, -1.35, 1.35, 4.05]:
+		_st_cyl(st_detail, Vector3(mx, 5.60, -4.5), 1.06, 1.06, 3.10, c_white, 12)
+		_st_cyl(st_detail, Vector3(mx, 3.92, -4.5), 0.38, 1.04, 0.45, c_shade, 10)
+		_st_cyl(st_detail, Vector3(mx, 5.65, -4.5), 1.09, 1.09, 0.34, c_pv_yel, 12)
+		_st_sphere(st_detail, Vector3(mx, 7.15, -4.5), Vector3(1.06, 0.48, 1.06), c_white, 10, 6)
+		_st_cyl(st_detail, Vector3(mx, 7.72, -4.5), 0.10, 0.10, 0.55, c_steel_lt, 6)
+
+	# Steel-Framed ISO Chemical Tanks (2 units at Starboard Z=+7.2 and Port Z=+19.8)
+	var iso_positions: Array[Vector3] = [Vector3(2.85, 4.98, 7.2), Vector3(-3.05, 4.98, 20.2)]
+	for ip: Vector3 in iso_positions:
+		# Outer 20ft yellow steel ISO open crash frame
+		for sx_i: float in [-1.18, 1.18]:
+			for sy_i: float in [-1.16, 1.16]:
+				_st_box(st_detail, ip + Vector3(sx_i, sy_i, 0.0), Vector3(0.14, 0.14, 5.85), c_cont_yel)
+			for sz_i: float in [-2.85, 2.85]:
+				_st_box(st_detail, ip + Vector3(sx_i, 0.0, sz_i), Vector3(0.14, 2.42, 0.14), c_cont_yel)
+		for sz_i: float in [-2.85, 2.85]:
+			_st_box(st_detail, ip + Vector3(0.0,  1.16, sz_i), Vector3(2.46, 0.14, 0.14), c_cont_yel)
+			_st_box(st_detail, ip + Vector3(0.0, -1.16, sz_i), Vector3(2.46, 0.14, 0.14), c_cont_yel)
+		# Bright stainless cylindrical chemical tank + orange hazard rings + top manway
+		_st_cyl(st_detail, ip, 1.02, 1.02, 5.45, c_steel_lt, 12, Vector3(PI * 0.5, 0.0, 0.0))
+		_st_cyl(st_detail, ip + Vector3(0.0, 0.0, -1.4), 1.05, 1.05, 0.28, c_cont_org, 12, Vector3(PI * 0.5, 0.0, 0.0))
+		_st_cyl(st_detail, ip + Vector3(0.0, 0.0,  1.4), 1.05, 1.05, 0.28, c_cont_org, 12, Vector3(PI * 0.5, 0.0, 0.0))
+		_st_cyl(st_detail, ip + Vector3(0.0, 1.12, 0.0), 0.34, 0.34, 0.26, c_steel_dk, 8)
+
+	# Wire-Lashed 20ft Offshore Supply Containers (Port Z=+6.6, Z=+13.4 + stacked skip; Stbd Z=+14.2, Z=+20.6)
 	var cont_specs: Array[Array] = [
-		[Vector3(-3.4, 5.02,  6.5), c_cont_org],
-		[Vector3(-3.4, 5.02, 13.5), c_cont_teal],
-		[Vector3(-3.4, 5.02, 20.5), c_cont_org],
-		[Vector3(-3.4, 7.52,  6.5), c_cont_yel],
-		[Vector3( 3.2, 5.02, 13.5), c_cont_org],
-		[Vector3( 3.2, 5.02, 20.5), c_cont_teal],
+		[Vector3(-3.10, 4.98,  6.6), c_cont_org],
+		[Vector3(-3.10, 4.98, 13.4), c_cont_teal],
+		[Vector3(-3.10, 7.46,  6.6), c_cont_yel],
+		[Vector3( 2.90, 4.98, 14.2), c_cont_org],
+		[Vector3( 2.90, 4.98, 20.6), c_cont_teal],
 	]
 	for cs: Array in cont_specs:
 		var cp := cs[0] as Vector3
 		var cc := cs[1] as Color
-		_st_add_box(st_detail, cp, Vector3(2.65, 2.48, 6.10), cc)
-		_st_add_box(st_detail, cp + Vector3(0.0, 1.26, 0.0), Vector3(2.72, 0.08, 6.16), c_steel_dk)
+		_st_box(st_detail, cp, Vector3(2.58, 2.44, 5.95), cc)
+		_st_box(st_detail, cp + Vector3(0.0, 1.24, 0.0), Vector3(2.64, 0.08, 6.02), c_steel_dk)
+		# Diagonal steel lashing turnbuckle wires anchoring containers to cargo deck padeyes
+		if cp.y < 6.0:
+			_st_beam(st_detail, cp + Vector3(-1.26, 1.18, -2.85), Vector3(cp.x - 1.75, 3.74, cp.z - 2.95), 0.045, 0.045, c_steel_lt)
+			_st_beam(st_detail, cp + Vector3( 1.26, 1.18,  2.85), Vector3(cp.x + 1.75, 3.74, cp.z + 2.95), 0.045, 0.045, c_steel_lt)
+			_st_beam(st_detail, cp + Vector3(-1.26, 1.18,  2.85), Vector3(cp.x - 1.75, 3.74, cp.z + 2.95), 0.045, 0.045, c_steel_lt)
+			_st_beam(st_detail, cp + Vector3( 1.26, 1.18, -2.85), Vector3(cp.x + 1.75, 3.74, cp.z - 2.95), 0.045, 0.045, c_steel_lt)
 
-	# Stacked Steel Drill Pipe Bundles secured in Pipe Racks on Port/Center Aft Deck (Z[-3.5..+2.8] & Z[+24..+29])
-	for rack_z: float in [-1.2, 26.2]:
-		_st_add_box(st_detail, Vector3(0.0, 3.92, rack_z), Vector3(9.4, 0.34, 3.4), c_steel_dk)
+	# 2 Drill-Pipe Racks with Colored Thread-Protector End Caps (Forward Z = -0.7 & Aft Z = +26.2)
+	var cap_palette: Array[Color] = [c_cap_red, c_pv_yel, c_cap_blu, c_cap_red, c_pv_yel]
+	for rack_z: float in [-0.7, 26.2]:
+		_st_box(st_detail, Vector3(0.0, 3.90, rack_z), Vector3(9.4, 0.32, 3.3), c_steel_dk)
+		for sx_p: float in [-4.5, 4.5]:
+			_st_box(st_detail, Vector3(sx_p, 4.45, rack_z - 1.55), Vector3(0.18, 1.15, 0.18), c_pv_yel)
+			_st_box(st_detail, Vector3(sx_p, 4.45, rack_z + 1.55), Vector3(0.18, 1.15, 0.18), c_pv_yel)
 		for row in range(2):
 			for pi in range(5):
-				var pz := rack_z - 1.2 + float(pi) * 0.60
-				_st_add_cyl(st_detail, Vector3(0.0, 4.30 + float(row) * 0.36, pz), 0.16, 0.16, 8.8, c_steel_lt, 8, Vector3(0.0, 0.0, PI * 0.5))
+				var pz := rack_z - 1.16 + float(pi) * 0.58
+				var py := 4.26 + float(row) * 0.34
+				_st_cyl(st_detail, Vector3(0.0, py, pz), 0.15, 0.15, 8.6, c_steel_lt, 8, Vector3(0.0, 0.0, PI * 0.5))
+				var cap_col: Color = cap_palette[(pi + row) % cap_palette.size()]
+				_st_cyl(st_detail, Vector3(-4.38, py, pz), 0.17, 0.17, 0.24, cap_col, 8, Vector3(0.0, 0.0, PI * 0.5))
+				_st_cyl(st_detail, Vector3( 4.38, py, pz), 0.17, 0.17, 0.24, cap_col, 8, Vector3(0.0, 0.0, PI * 0.5))
 
-	# Cylindrical Bulk Mud / Chemical Tanks tucked forward under Superstructure overhang
-	for mx: float in [-3.4, 0.0, 3.4]:
-		_st_add_cyl(st_detail, Vector3(mx, 5.35, -4.6), 1.05, 1.05, 3.2, c_white, 10)
-		_st_add_cyl(st_detail, Vector3(mx, 5.35, -4.6), 1.08, 1.08, 0.36, c_cont_yel, 10)
+	# Starboard Offshore Lattice Crane Pedestal Base at (5.35, 3.7, 2.2)
+	_st_cyl(st_detail, Vector3(5.35, 5.05, 2.2), 0.80, 0.64, 2.7, c_cont_yel, 10)
 
-	# Starboard Deck Crane Pedestal Base at (5.4, 3.8, 2.2) (animated boom built as pivot!)
-	_st_add_cyl(st_detail, Vector3(5.4, 5.1, 2.2), 0.64, 0.80, 2.6, c_cont_yel, 10)
-
-	# Black Rubber Marine D-Fenders wrapping Hull Sides + Bridge Mast + Fast Rescue Craft
+	# Heavy Black Rubber Marine D-Fenders wrapping Hull Sides (twin horizontal strakes + vertical rub blocks!)
 	for side_f: float in [-6.82, 6.82]:
-		_st_add_box(st_detail, Vector3(side_f, 2.55, 6.0), Vector3(0.24, 0.42, 46.0), c_rubber)
-	# Bridge Roof Mast Tower
-	_st_add_cyl(st_detail, Vector3(0.0, 18.2, -13.4), 0.18, 0.34, 5.2, c_white, 8)
-	_st_add_box(st_detail, Vector3(0.0, 19.2, -13.4), Vector3(4.2, 0.14, 0.16), c_white)
-	# Orange Fast Rescue Craft (FRC) on Port Superstructure Deck
-	_st_add_box(st_detail, Vector3(-5.2, 10.6, -9.8), Vector3(1.8, 1.1, 4.8), c_cont_org)
+		_st_box(st_detail, Vector3(side_f, 2.65, 6.2), Vector3(0.28, 0.36, 44.5), c_rubber)
+		_st_box(st_detail, Vector3(side_f, 1.45, 6.2), Vector3(0.26, 0.32, 43.0), c_rubber)
+		for fz_b in range(-12, 28, 8):
+			_st_box(st_detail, Vector3(side_f, 2.05, float(fz_b)), Vector3(0.32, 1.30, 0.42), c_rubber)
 
-	# Emissive Navigation & Aft Working Deck Lamp Faces (0 dynamic lights!)
-	_st_add_sphere(st_nav, Vector3(-6.1, 14.8, -13.6), 0.22, c_nav_red, 8, 5)
-	_st_add_sphere(st_nav, Vector3( 6.1, 14.8, -13.6), 0.22, c_nav_grn, 8, 5)
-	_st_add_sphere(st_nav, Vector3(0.0, 20.9, -13.4), 0.26, c_nav_wht, 8, 5)
-	_st_add_sphere(st_nav, Vector3(0.0,  5.0,  30.6), 0.22, c_nav_wht, 8, 5)
+	# Emissive Navigation Lights, Rescue Searchlight Lenses & Aft Deck Lamps (0 dynamic lights!)
+	_st_sphere(st_nav, Vector3(-7.48, 14.30, -14.6), Vector3(0.22, 0.22, 0.22), c_nav_red, 8, 5)
+	_st_sphere(st_nav, Vector3( 7.48, 14.30, -14.6), Vector3(0.22, 0.22, 0.22), c_nav_grn, 8, 5)
+	_st_sphere(st_nav, Vector3(0.0, 20.95, -13.8), Vector3(0.26, 0.26, 0.26), c_nav_wht, 8, 5)
+	_st_sphere(st_nav, Vector3(0.0,  5.35,  30.7), Vector3(0.22, 0.22, 0.22), c_nav_wht, 8, 5)
+	# Emissive bright faces on bridge rescue searchlights & aft working floodlights
+	for slx: float in [-4.6, 4.6]:
+		_st_sphere(st_nav, Vector3(slx, 16.45, -18.22), Vector3(0.22, 0.22, 0.12), c_nav_wht, 8, 5)
+		_st_sphere(st_nav, Vector3(slx, 16.45,  -9.38), Vector3(0.22, 0.22, 0.12), c_nav_wht, 8, 5)
 	for lx: float in [-3.4, 3.4]:
-		_st_add_box(st_nav, Vector3(lx, 12.8, -8.8), Vector3(0.95, 0.22, 0.10), c_nav_wht)
+		_st_box(st_nav, Vector3(lx, 12.75, -9.30), Vector3(0.95, 0.22, 0.10), c_nav_wht)
 
-	# --- COMMIT MESHES (STRICT cast_shadow = OFF & visibility_range_end!) ---
+	# --- COMMIT STATIC MESHES (STRICT cast_shadow = OFF & VISIBILITY_RANGE_FADE_DISABLED!) ---
 	var macro_mi := MeshInstance3D.new()
 	macro_mi.name = "PSV_MacroHullMesh"
 	macro_mi.set_meta("no_batch", true)
 	macro_mi.mesh = _commit_vc_mesh(st_macro, 0.74, 0.14, 0.22)
 	macro_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	macro_mi.visibility_range_end = 2800.0
+	macro_mi.visibility_range_end = MACRO_VIS_END
 	macro_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_hull_pivot.add_child(macro_mi)
+	_mesh_refs.append(macro_mi)
 
 	var detail_mi := MeshInstance3D.new()
 	detail_mi.name = "PSV_Tier1_CargoAndDetails"
@@ -686,6 +898,10 @@ func _build_psv_model() -> void:
 	detail_mi.visibility_range_end = TIER1_VIS_END
 	detail_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_hull_pivot.add_child(detail_mi)
+	_mesh_refs.append(detail_mi)
+
+	# 1-DC Procedural Livery Atlas ("PSV TRƯỜNG SA-09", "PETROVIETNAM", Vietnam Flags on twin funnels!)
+	_build_livery_atlas_mesh()
 
 	var nav_mat := StandardMaterial3D.new()
 	nav_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -701,54 +917,83 @@ func _build_psv_model() -> void:
 	nav_mi.visibility_range_end = TIER1_VIS_END
 	nav_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_hull_pivot.add_child(nav_mi)
+	_mesh_refs.append(nav_mi)
 
-	# Animated Starboard Offshore Hydraulic Deck Crane Pivot (1 DC, culled > 1800m!)
+	# Animated Starboard Offshore Steel Lattice Crane Pivot (1 DC, culled > 1800m!)
 	_crane_pivot = Node3D.new()
 	_crane_pivot.name = "PSVDeckCranePivot"
-	_crane_pivot.position = Vector3(5.4, 6.45, 2.2)
+	_crane_pivot.position = Vector3(5.35, 6.40, 2.2)
 	_hull_pivot.add_child(_crane_pivot)
 	var st_cr := SurfaceTool.new()
 	st_cr.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_st_add_box(st_cr, Vector3(0.0, 0.75, 0.0), Vector3(1.5, 1.35, 1.9), c_cont_yel)
-	_st_add_strut(st_cr, Vector3(0.0, 1.10, 0.5), Vector3(0.0, 6.20, 10.2), 0.24, c_cont_yel, 8)
-	_st_add_strut(st_cr, Vector3(0.0, 6.20, 10.2), Vector3(0.0, 1.80, 10.2), 0.04, c_steel_lt, 5)
-	_st_add_box(st_cr, Vector3(0.0, 1.55, 10.2), Vector3(0.36, 0.42, 0.34), c_cont_org)
+	_st_box(st_cr, Vector3(0.0, 0.78, 0.0), Vector3(1.65, 1.45, 2.15), c_cont_yel)
+	_st_box(st_cr, Vector3(-0.78, 0.88, 0.35), Vector3(0.75, 1.15, 1.15), c_cont_org)
+	_st_box(st_cr, Vector3(-0.78, 0.96, 0.94), Vector3(0.60, 0.62, 0.08), c_glass)
+	# A-frame gantry behind lattice boom
+	var g_top := Vector3(0.0, 3.85, -0.65)
+	_st_beam(st_cr, Vector3(-0.55, 1.45, -0.75), g_top, 0.11, 0.11, c_cont_yel)
+	_st_beam(st_cr, Vector3( 0.55, 1.45, -0.75), g_top, 0.11, 0.11, c_cont_yel)
+	# 4-chord open steel lattice boom extending aft (+Z) and upward
+	var jb := Vector3(0.0, 1.05, 0.85)
+	var jt := Vector3(0.0, 6.65, 11.40)
+	var boff: Array[Vector3] = [Vector3(-0.36, -0.32, 0.0), Vector3(0.36, -0.32, 0.0), Vector3(0.36, 0.32, 0.0), Vector3(-0.36, 0.32, 0.0)]
+	var toff: Array[Vector3] = [Vector3(-0.18, -0.16, 0.0), Vector3(0.18, -0.16, 0.0), Vector3(0.18, 0.16, 0.0), Vector3(-0.18, 0.16, 0.0)]
+	for ci in range(4):
+		_st_beam(st_cr, jb + boff[ci], jt + toff[ci], 0.08, 0.08, c_cont_yel)
+	for bi in range(6):
+		var u0 := float(bi) / 6.0
+		var u1 := float(bi + 1) / 6.0
+		var l0 := (jb + boff[0]).lerp(jt + toff[0], u0)
+		var l1 := (jb + boff[3]).lerp(jt + toff[3], u1)
+		var r0 := (jb + boff[1]).lerp(jt + toff[1], u0)
+		var r1 := (jb + boff[2]).lerp(jt + toff[2], u1)
+		_st_beam(st_cr, l0, l1, 0.055, 0.055, c_cont_org)
+		_st_beam(st_cr, r0, r1, 0.055, 0.055, c_cont_org)
+		_st_beam(st_cr, l0, r0, 0.055, 0.055, c_cont_org)
+	_st_strut(st_cr, g_top, jt, 0.04, c_steel_lt, 5)
+	_st_strut(st_cr, jt, Vector3(0.0, 1.80, 11.40), 0.04, c_steel_lt, 5)
+	_st_box(st_cr, Vector3(0.0, 1.55, 11.40), Vector3(0.40, 0.48, 0.40), c_cont_org)
 	var cr_mi := MeshInstance3D.new()
+	cr_mi.name = "PSVDeckCraneMesh"
 	cr_mi.mesh = _commit_vc_mesh(st_cr, 0.72, 0.18, 0.24)
 	cr_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cr_mi.visibility_range_end = TIER1_VIS_END
 	cr_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_crane_pivot.add_child(cr_mi)
+	_mesh_refs.append(cr_mi)
 
-	# Rotating X-Band Radar Bar atop Forward Bridge Mast (1 DC, culled > 1000m!)
+	# Rotating X-Band Radar Bar atop Forward Bridge Mast (1 DC, culled > 1000m)
 	_radar_pivot = Node3D.new()
 	_radar_pivot.name = "PSVRadarPivot"
-	_radar_pivot.position = Vector3(0.0, 20.3, -13.4)
+	_radar_pivot.position = Vector3(0.0, 20.55, -13.8)
 	_hull_pivot.add_child(_radar_pivot)
 	var st_rad := SurfaceTool.new()
 	st_rad.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_st_add_box(st_rad, Vector3.ZERO, Vector3(2.6, 0.22, 0.24), c_white)
+	_st_box(st_rad, Vector3.ZERO, Vector3(2.8, 0.22, 0.24), c_white)
 	var rad_mi := MeshInstance3D.new()
+	rad_mi.name = "PSVRadarBar"
 	rad_mi.mesh = _commit_vc_mesh(st_rad, 0.70, 0.14, 0.22)
 	rad_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	rad_mi.visibility_range_end = 1000.0
 	rad_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 	_radar_pivot.add_child(rad_mi)
+	_mesh_refs.append(rad_mi)
 
-	# Solid Layer-1 Hull Collider (60.0m x 13.2m)
-	var sb := StaticBody3D.new()
-	sb.name = "PSVHullCollider"
-	sb.collision_layer = 1
-	sb.collision_mask = 0
+	# Solid Layer-1 Moving Hull Collider: AnimatableBody3D (sync_to_physics = false, zero Jolt static churn!)
+	var ab := AnimatableBody3D.new()
+	ab.name = "PSVHullCollider"
+	ab.sync_to_physics = false
+	ab.collision_layer = 1
+	ab.collision_mask = 0
 	var col := CollisionShape3D.new()
 	var shp := BoxShape3D.new()
 	shp.size = Vector3(13.2, 8.0, 60.0)
 	col.shape = shp
 	col.position = Vector3(0.0, 2.5, 0.0)
-	sb.add_child(col)
-	_hull_pivot.add_child(sb)
+	ab.add_child(col)
+	_hull_pivot.add_child(ab)
 
-	# Persistent World-Space CurvedWakeTrail (1 DC active underway < 520m, 0 DC berthed/far!)
+	# Persistent World-Space CurvedWakeTrail (1 DC active underway < 520m, 0 DC berthed/far)
 	_wake = CurvedWakeTrail.new()
 	_wake.name = "PSVCurvedWake"
 	_wake.set_meta("no_batch", true)
@@ -758,9 +1003,271 @@ func _build_psv_model() -> void:
 
 
 # ==============================================================================
-# SURFACE TOOL HELPERS (PURE CPU)
+# 1-DC PROCEDURAL LIVERY ATLAS (TRANSPARENCY_ALPHA_SCISSOR, vis_end = 1800m, 0 Label3D)
 # ==============================================================================
-func _st_add_strut(st: SurfaceTool, a: Vector3, b: Vector3, radius: float, col: Color, segs: int = 8) -> void:
+func _build_livery_atlas_mesh() -> void:
+	# 1024x512 -> 512x256 Lanczos mipmapped RGBA8 texture (~0.5 MB VRAM)
+	# - Band A [y:0..164]   : Sharp white "PSV TRƯỜNG SA-09"
+	# - Band B [y:176..304] : Sharp white "PETROVIETNAM" + gold/red emblem bars
+	# - Tile C [x:24..348, y:316..496]: Vietnam National Flag for twin funnels
+	var img := Image.create(1024, 512, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.0, 0.0, 0.0, 0.0))
+
+	var c_white := Color(0.96, 0.97, 0.96, 1.0)
+	var c_gold  := Color(0.98, 0.84, 0.12, 1.0)
+	var c_red   := Color(0.84, 0.10, 0.12, 1.0)
+
+	_img_draw_text_bold(img, "PSV TRƯỜNG SA-09", 88.0, 52.0, 46.0, 90.0, 12.5, 13.5, c_white)
+	_img_draw_text_bold(img, "PETROVIETNAM", 132.0, 194.0, 50.0, 88.0, 13.5, 14.0, c_white)
+	_img_fill_rect(img, 36.0, 206.0, 102.0, 234.0, c_gold)
+	_img_fill_rect(img, 36.0, 242.0, 102.0, 270.0, c_red)
+	_img_fill_rect(img, 922.0, 206.0, 988.0, 234.0, c_gold)
+	_img_fill_rect(img, 922.0, 242.0, 988.0, 270.0, c_red)
+
+	# Vietnam National Flag (288 x 180 -> 3:2)
+	_img_fill_rect(img, 36.0, 316.0, 324.0, 496.0, c_red)
+	_img_fill_star5(img, 180.0, 406.0, 54.0, 20.6, c_gold)
+
+	img.resize(512, 256, Image.INTERPOLATE_LANCZOS)
+	img.generate_mipmaps()
+	_livery_tex = ImageTexture.create_from_image(img)
+
+	_livery_mat = StandardMaterial3D.new()
+	_livery_mat.albedo_color = Color.WHITE
+	_livery_mat.albedo_texture = _livery_tex
+	_livery_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	_livery_mat.alpha_scissor_threshold = 0.42
+	_livery_mat.roughness = 0.72
+	_livery_mat.metallic = 0.04
+	_livery_mat.metallic_specular = 0.18
+	_livery_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var uv_name_0 := Vector2(0.06, 0.02); var uv_name_1 := Vector2(0.94, 0.31)
+	var uv_pv_0   := Vector2(0.02, 0.35); var uv_pv_1   := Vector2(0.98, 0.59)
+	var uv_flag_0 := Vector2(0.036, 0.618); var uv_flag_1 := Vector2(0.316, 0.968)
+
+	# 1. Port & Starboard "PSV TRƯỜNG SA-09" along aft cargo bulwark orange flank (Z[-4..+14], Y[4.12..5.20])
+	var side_x := 6.84
+	_st_quad_uv(st,
+		Vector3(-side_x, 5.18, -4.0), Vector3(-side_x, 5.18, 13.5),
+		Vector3(-side_x, 4.02, 13.5), Vector3(-side_x, 4.02, -4.0),
+		Vector2(uv_name_0.x, uv_name_0.y), Vector2(uv_name_1.x, uv_name_0.y),
+		Vector2(uv_name_1.x, uv_name_1.y), Vector2(uv_name_0.x, uv_name_1.y))
+	_st_quad_uv(st,
+		Vector3(side_x, 5.18, 13.5), Vector3(side_x, 5.18, -4.0),
+		Vector3(side_x, 4.02, -4.0), Vector3(side_x, 4.02, 13.5),
+		Vector2(uv_name_0.x, uv_name_0.y), Vector2(uv_name_1.x, uv_name_0.y),
+		Vector2(uv_name_1.x, uv_name_1.y), Vector2(uv_name_0.x, uv_name_1.y))
+
+	# 2. Port & Starboard "PETROVIETNAM" along aft navy hull flank (Z[+2..+22], Y[1.60..2.52])
+	_st_quad_uv(st,
+		Vector3(-side_x, 2.48,  1.5), Vector3(-side_x, 2.48, 20.5),
+		Vector3(-side_x, 1.56, 20.5), Vector3(-side_x, 1.56,  1.5),
+		Vector2(uv_pv_0.x, uv_pv_0.y), Vector2(uv_pv_1.x, uv_pv_0.y),
+		Vector2(uv_pv_1.x, uv_pv_1.y), Vector2(uv_pv_0.x, uv_pv_1.y))
+	_st_quad_uv(st,
+		Vector3(side_x, 2.48, 20.5), Vector3(side_x, 2.48,  1.5),
+		Vector3(side_x, 1.56,  1.5), Vector3(side_x, 1.56, 20.5),
+		Vector2(uv_pv_0.x, uv_pv_0.y), Vector2(uv_pv_1.x, uv_pv_0.y),
+		Vector2(uv_pv_1.x, uv_pv_1.y), Vector2(uv_pv_0.x, uv_pv_1.y))
+
+	# 3. Stern Transom (+Z = 31.08) "PSV TRƯỜNG SA-09" & "PETROVIETNAM" cleanly below stern roller
+	_st_quad_uv(st,
+		Vector3(-4.6, 2.65, 31.08), Vector3( 4.6, 2.65, 31.08),
+		Vector3( 4.6, 1.82, 31.08), Vector3(-4.6, 1.82, 31.08),
+		Vector2(uv_name_0.x, uv_name_0.y), Vector2(uv_name_1.x, uv_name_0.y),
+		Vector2(uv_name_1.x, uv_name_1.y), Vector2(uv_name_0.x, uv_name_1.y))
+	_st_quad_uv(st,
+		Vector3(-3.8, 1.62, 31.08), Vector3( 3.8, 1.62, 31.08),
+		Vector3( 3.8, 0.96, 31.08), Vector3(-3.8, 0.96, 31.08),
+		Vector2(uv_pv_0.x, uv_pv_0.y), Vector2(uv_pv_1.x, uv_pv_0.y),
+		Vector2(uv_pv_1.x, uv_pv_1.y), Vector2(uv_pv_0.x, uv_pv_1.y))
+
+	# 4. Vietnam National Flags on BOTH Twin Funnels (Port outer X=-5.38, Starboard outer X=+5.38, Z[-7.9..-5.7], Y[12.5..14.0])
+	_st_quad_uv(st,
+		Vector3(-5.38, 14.02, -7.90), Vector3(-5.38, 14.02, -5.70),
+		Vector3(-5.38, 12.55, -5.70), Vector3(-5.38, 12.55, -7.90),
+		Vector2(uv_flag_0.x, uv_flag_0.y), Vector2(uv_flag_1.x, uv_flag_0.y),
+		Vector2(uv_flag_1.x, uv_flag_1.y), Vector2(uv_flag_0.x, uv_flag_1.y))
+	_st_quad_uv(st,
+		Vector3(5.38, 14.02, -5.70), Vector3(5.38, 14.02, -7.90),
+		Vector3(5.38, 12.55, -7.90), Vector3(5.38, 12.55, -5.70),
+		Vector2(uv_flag_0.x, uv_flag_0.y), Vector2(uv_flag_1.x, uv_flag_0.y),
+		Vector2(uv_flag_1.x, uv_flag_1.y), Vector2(uv_flag_0.x, uv_flag_1.y))
+
+	var liv_mesh := st.commit()
+	if liv_mesh != null and liv_mesh.get_surface_count() > 0:
+		liv_mesh.surface_set_material(0, _livery_mat)
+
+	var liv_mi := MeshInstance3D.new()
+	liv_mi.name = "PSV_Tier1_LiveryAtlas"
+	liv_mi.set_meta("no_batch", true)
+	liv_mi.mesh = liv_mesh
+	liv_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	liv_mi.visibility_range_end = TIER1_VIS_END
+	liv_mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	_hull_pivot.add_child(liv_mi)
+	_mesh_refs.append(liv_mi)
+
+
+# ==============================================================================
+# ARCHITECTURAL & SURFACE TOOL HELPERS (PURE CPU)
+# ==============================================================================
+func _add_framed_window_row(
+	st: SurfaceTool,
+	center: Vector3,
+	total_w: float,
+	h: float,
+	panes: int,
+	normal_dir: Vector3,
+	c_frame: Color,
+	c_glass: Color
+) -> void:
+	var along_x := absf(normal_dir.z) > 0.5
+	var f_sz := Vector3(total_w + 0.18, h + 0.18, 0.10) if along_x else Vector3(0.10, h + 0.18, total_w + 0.18)
+	var g_sz := Vector3(total_w, h, 0.08) if along_x else Vector3(0.08, h, total_w)
+	_st_box(st, center, f_sz, c_frame)
+	_st_box(st, center + normal_dir * 0.04, g_sz, c_glass)
+	var m_count := maxi(1, panes)
+	for mi in range(1, m_count):
+		var frac := float(mi) / float(m_count) - 0.5
+		var off := Vector3(frac * total_w, 0.0, 0.0) if along_x else Vector3(0.0, 0.0, frac * total_w)
+		var m_sz := Vector3(0.08, h + 0.04, 0.12) if along_x else Vector3(0.12, h + 0.04, 0.08)
+		_st_box(st, center + off + normal_dir * 0.04, m_sz, c_frame)
+
+
+func _add_exterior_stair(st: SurfaceTool, p_bot: Vector3, p_top: Vector3, c_step: Color, c_rail: Color) -> void:
+	var half_w := 0.30
+	var side := Vector3.RIGHT if absf(p_top.z - p_bot.z) >= absf(p_top.x - p_bot.x) else Vector3.BACK
+	_st_beam(st, p_bot - side * half_w, p_top - side * half_w, 0.06, 0.14, c_step)
+	_st_beam(st, p_bot + side * half_w, p_top + side * half_w, 0.06, 0.14, c_step)
+	_st_beam(st, p_bot - side * half_w + Vector3(0, 0.88, 0), p_top - side * half_w + Vector3(0, 0.88, 0), 0.045, 0.045, c_rail)
+	_st_beam(st, p_bot + side * half_w + Vector3(0, 0.88, 0), p_top + side * half_w + Vector3(0, 0.88, 0), 0.045, 0.045, c_rail)
+	for si in range(6):
+		var u := (float(si) + 0.5) / 6.0
+		var sp := p_bot.lerp(p_top, u)
+		var tread_sz := Vector3(half_w * 2.0, 0.05, 0.24) if side == Vector3.RIGHT else Vector3(0.24, 0.05, half_w * 2.0)
+		_st_box(st, sp, tread_sz, c_step)
+
+
+func _add_railing_run(st: SurfaceTool, pts: Array[Vector3], height: float, col: Color, stanchion_step: float = 3.0) -> void:
+	for i in range(pts.size() - 1):
+		var a: Vector3 = pts[i]
+		var b: Vector3 = pts[i + 1]
+		var seg_len := a.distance_to(b)
+		if seg_len < 0.05:
+			continue
+		_st_beam(st, a + Vector3(0.0, height, 0.0), b + Vector3(0.0, height, 0.0), 0.055, 0.055, col)
+		_st_beam(st, a + Vector3(0.0, height * 0.52, 0.0), b + Vector3(0.0, height * 0.52, 0.0), 0.04, 0.04, col)
+		var count := maxi(1, int(ceil(seg_len / stanchion_step)))
+		for k in range(count + 1):
+			if i > 0 and k == 0:
+				continue
+			var sp := a.lerp(b, float(k) / float(count))
+			_st_box(st, sp + Vector3(0.0, height * 0.5, 0.0), Vector3(0.045, height, 0.045), col)
+
+
+static func _st_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, col: Color) -> void:
+	var n := (p2 - p0).cross(p1 - p0).normalized()
+	if n.length_squared() < 0.0001:
+		n = Vector3.UP
+	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p1)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p0)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p2)
+	st.set_color(col); st.set_normal(n); st.add_vertex(p3)
+
+
+static func _st_quad_uv(
+	st: SurfaceTool,
+	p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3,
+	uv0: Vector2, uv1: Vector2, uv2: Vector2, uv3: Vector2
+) -> void:
+	var n := (p2 - p0).cross(p1 - p0).normalized()
+	if n.length_squared() < 0.0001:
+		n = Vector3.UP
+	st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_normal(n); st.set_uv(uv1); st.add_vertex(p1)
+	st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+	st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+	st.set_normal(n); st.set_uv(uv3); st.add_vertex(p3)
+
+
+static func _st_box(st: SurfaceTool, center: Vector3, size: Vector3, col: Color, rot_euler: Vector3 = Vector3.ZERO) -> void:
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var b := Basis.from_euler(rot_euler)
+	var v: Array[Vector3] = [
+		center + b * Vector3(-hx, -hy,  hz),
+		center + b * Vector3(-hx,  hy,  hz),
+		center + b * Vector3( hx,  hy,  hz),
+		center + b * Vector3( hx, -hy,  hz),
+		center + b * Vector3(-hx, -hy, -hz),
+		center + b * Vector3(-hx,  hy, -hz),
+		center + b * Vector3( hx,  hy, -hz),
+		center + b * Vector3( hx, -hy, -hz),
+	]
+	_st_quad(st, v[0], v[1], v[2], v[3], col)
+	_st_quad(st, v[7], v[6], v[5], v[4], col)
+	_st_quad(st, v[3], v[2], v[6], v[7], col)
+	_st_quad(st, v[4], v[5], v[1], v[0], col)
+	_st_quad(st, v[1], v[5], v[6], v[2], col)
+	_st_quad(st, v[4], v[0], v[3], v[7], col)
+
+
+static func _st_beam(st: SurfaceTool, a: Vector3, b: Vector3, w: float, h: float, col: Color) -> void:
+	var seg := b - a
+	var seg_len := seg.length()
+	if seg_len < 0.005:
+		return
+	var mid := (a + b) * 0.5
+	var yaw_s := atan2(seg.x, seg.z)
+	var pit_s := -atan2(seg.y, Vector2(seg.x, seg.z).length())
+	_st_box(st, mid, Vector3(w, h, seg_len), col, Vector3(pit_s, yaw_s, 0.0))
+
+
+static func _st_cyl(
+	st: SurfaceTool,
+	center: Vector3,
+	r_bot: float,
+	r_top: float,
+	height: float,
+	col: Color,
+	segs: int = 10,
+	rot_euler: Vector3 = Vector3.ZERO
+) -> void:
+	var b := Basis.from_euler(rot_euler)
+	var y0 := -height * 0.5
+	var y1 := height * 0.5
+	var c_bot := center + b * Vector3(0.0, y0, 0.0)
+	var c_top := center + b * Vector3(0.0, y1, 0.0)
+	var n_bot := (b * Vector3.DOWN).normalized()
+	var n_top := (b * Vector3.UP).normalized()
+	for s in range(segs):
+		var a0 := (float(s) / float(segs)) * TAU
+		var a1 := (float(s + 1) / float(segs)) * TAU
+		var p_b0 := center + b * Vector3(cos(a0) * r_bot, y0, sin(a0) * r_bot)
+		var p_b1 := center + b * Vector3(cos(a1) * r_bot, y0, sin(a1) * r_bot)
+		var p_t0 := center + b * Vector3(cos(a0) * r_top, y1, sin(a0) * r_top)
+		var p_t1 := center + b * Vector3(cos(a1) * r_top, y1, sin(a1) * r_top)
+		_st_quad(st, p_b1, p_t1, p_t0, p_b0, col)
+		if r_top > 0.001:
+			st.set_color(col); st.set_normal(n_top); st.add_vertex(c_top)
+			st.set_color(col); st.set_normal(n_top); st.add_vertex(p_t0)
+			st.set_color(col); st.set_normal(n_top); st.add_vertex(p_t1)
+		if r_bot > 0.001:
+			st.set_color(col); st.set_normal(n_bot); st.add_vertex(c_bot)
+			st.set_color(col); st.set_normal(n_bot); st.add_vertex(p_b1)
+			st.set_color(col); st.set_normal(n_bot); st.add_vertex(p_b0)
+
+
+static func _st_strut(st: SurfaceTool, a: Vector3, b: Vector3, radius: float, col: Color, segs: int = 8) -> void:
 	var diff := b - a
 	var length := diff.length()
 	if length < 0.01:
@@ -770,77 +1277,35 @@ func _st_add_strut(st: SurfaceTool, a: Vector3, b: Vector3, radius: float, col: 
 	var ref_vec := Vector3.RIGHT if absf(dir.y) > 0.96 else Vector3.UP
 	var x_axis := ref_vec.cross(dir).normalized()
 	var z_axis := x_axis.cross(dir).normalized()
-	var cm := CylinderMesh.new()
-	cm.top_radius = radius
-	cm.bottom_radius = radius
-	cm.height = length
-	cm.radial_segments = segs
-	cm.rings = 1
-	_st_append_prim(st, cm, Transform3D(Basis(x_axis, dir, z_axis), mid), col)
+	var rot_e := Basis(x_axis, dir, z_axis).get_euler()
+	_st_cyl(st, mid, radius, radius, length, col, segs, rot_e)
 
 
-func _st_add_box(st: SurfaceTool, pos: Vector3, sz: Vector3, col: Color, rot_euler: Vector3 = Vector3.ZERO) -> void:
-	var bm := BoxMesh.new()
-	bm.size = sz
-	_st_append_prim(st, bm, Transform3D(Basis.from_euler(rot_euler), pos), col)
-
-
-func _st_add_cyl(
-	st: SurfaceTool,
-	pos: Vector3,
-	top_r: float,
-	bot_r: float,
-	h: float,
-	col: Color,
-	segs: int = 10,
-	rot_euler: Vector3 = Vector3.ZERO
-) -> void:
-	var cm := CylinderMesh.new()
-	cm.top_radius = top_r
-	cm.bottom_radius = bot_r
-	cm.height = h
-	cm.radial_segments = segs
-	cm.rings = 1
-	_st_append_prim(st, cm, Transform3D(Basis.from_euler(rot_euler), pos), col)
-
-
-func _st_add_sphere(st: SurfaceTool, pos: Vector3, rad: float, col: Color, segs: int = 8, rings: int = 5) -> void:
-	var sm := SphereMesh.new()
-	sm.radius = rad
-	sm.height = rad * 2.0
-	sm.radial_segments = segs
-	sm.rings = rings
-	_st_append_prim(st, sm, Transform3D(Basis.IDENTITY, pos), col)
-
-
-func _st_append_prim(st: SurfaceTool, prim: PrimitiveMesh, xform: Transform3D, col: Color) -> void:
-	var arrs := prim.get_mesh_arrays()
-	if arrs.size() < Mesh.ARRAY_MAX:
-		return
-	var verts_v: Variant = arrs[Mesh.ARRAY_VERTEX]
-	if not (verts_v is PackedVector3Array):
-		return
-	var verts := verts_v as PackedVector3Array
-	var nrms_v: Variant = arrs[Mesh.ARRAY_NORMAL]
-	var has_nrm := (nrms_v is PackedVector3Array) and (nrms_v as PackedVector3Array).size() == verts.size()
-	var nrms: PackedVector3Array = (nrms_v as PackedVector3Array) if has_nrm else PackedVector3Array()
-	var idxs_v: Variant = arrs[Mesh.ARRAY_INDEX]
-	var has_idx := (idxs_v is PackedInt32Array) and not (idxs_v as PackedInt32Array).is_empty()
-	var idxs: PackedInt32Array = (idxs_v as PackedInt32Array) if has_idx else PackedInt32Array()
-	var norm_basis := xform.basis.inverse().transposed()
-	if has_idx:
-		for k in range(idxs.size()):
-			var vi := idxs[k]
-			st.set_color(col)
-			if has_nrm:
-				st.set_normal((norm_basis * nrms[vi]).normalized())
-			st.add_vertex(xform * verts[vi])
-	else:
-		for vi in range(verts.size()):
-			st.set_color(col)
-			if has_nrm:
-				st.set_normal((norm_basis * nrms[vi]).normalized())
-			st.add_vertex(xform * verts[vi])
+static func _st_sphere(st: SurfaceTool, center: Vector3, radii: Vector3, col: Color, lon_segs: int = 10, lat_segs: int = 6) -> void:
+	for li in range(lat_segs):
+		var th0 := lerpf(-PI * 0.5, PI * 0.5, float(li) / float(lat_segs))
+		var th1 := lerpf(-PI * 0.5, PI * 0.5, float(li + 1) / float(lat_segs))
+		var c0 := cos(th0); var s0 := sin(th0)
+		var c1 := cos(th1); var s1 := sin(th1)
+		for si in range(lon_segs):
+			var ph0 := (float(si) / float(lon_segs)) * TAU
+			var ph1 := (float(si + 1) / float(lon_segs)) * TAU
+			var p00 := center + Vector3(c0 * cos(ph0) * radii.x, s0 * radii.y, c0 * sin(ph0) * radii.z)
+			var p10 := center + Vector3(c0 * cos(ph1) * radii.x, s0 * radii.y, c0 * sin(ph1) * radii.z)
+			var p01 := center + Vector3(c1 * cos(ph0) * radii.x, s1 * radii.y, c1 * sin(ph0) * radii.z)
+			var p11 := center + Vector3(c1 * cos(ph1) * radii.x, s1 * radii.y, c1 * sin(ph1) * radii.z)
+			if li > 0 and li < lat_segs - 1:
+				_st_quad(st, p10, p11, p01, p00, col)
+			elif li == 0:
+				var n := (p01 - p10).cross(p11 - p10).normalized()
+				st.set_color(col); st.set_normal(n); st.add_vertex(p10)
+				st.set_color(col); st.set_normal(n); st.add_vertex(p11)
+				st.set_color(col); st.set_normal(n); st.add_vertex(p01)
+			else:
+				var n := (p00 - p10).cross(p11 - p10).normalized()
+				st.set_color(col); st.set_normal(n); st.add_vertex(p10)
+				st.set_color(col); st.set_normal(n); st.add_vertex(p11)
+				st.set_color(col); st.set_normal(n); st.add_vertex(p00)
 
 
 func _commit_vc_mesh(st: SurfaceTool, rough: float, metal: float, spec: float) -> ArrayMesh:
@@ -854,3 +1319,150 @@ func _commit_vc_mesh(st: SurfaceTool, rough: float, metal: float, spec: float) -
 	if mesh != null and mesh.get_surface_count() > 0:
 		mesh.surface_set_material(0, mat)
 	return mesh
+
+
+# ==============================================================================
+# PROCEDURAL IMAGE RASTERIZERS FOR 1-DC LIVERY ATLAS (VIETNAMESE DIACRITICS)
+# ==============================================================================
+static func _img_fill_rect(img: Image, x0: float, y0: float, x1: float, y1: float, col: Color) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var ix0 := clampi(int(floor(minf(x0, x1))), 0, w - 1)
+	var ix1 := clampi(int(ceil(maxf(x0, x1))), 0, w - 1)
+	var iy0 := clampi(int(floor(minf(y0, y1))), 0, h - 1)
+	var iy1 := clampi(int(ceil(maxf(y0, y1))), 0, h - 1)
+	for py in range(iy0, iy1 + 1):
+		for px in range(ix0, ix1 + 1):
+			img.set_pixel(px, py, col)
+
+
+static func _img_fill_star5(img: Image, cx: float, cy: float, r_outer: float, r_inner: float, col: Color) -> void:
+	var poly := PackedVector2Array()
+	poly.resize(10)
+	for i in range(10):
+		var ang := -PI * 0.5 + float(i) * (PI / 5.0)
+		var rad := r_outer if (i % 2 == 0) else r_inner
+		poly[i] = Vector2(cx + cos(ang) * rad, cy + sin(ang) * rad)
+	var w := img.get_width()
+	var h := img.get_height()
+	var ix0 := clampi(int(floor(cx - r_outer - 1.0)), 0, w - 1)
+	var ix1 := clampi(int(ceil(cx + r_outer + 1.0)), 0, w - 1)
+	var iy0 := clampi(int(floor(cy - r_outer - 1.0)), 0, h - 1)
+	var iy1 := clampi(int(ceil(cy + r_outer + 1.0)), 0, h - 1)
+	for py in range(iy0, iy1 + 1):
+		for px in range(ix0, ix1 + 1):
+			if Geometry2D.is_point_in_polygon(Vector2(float(px) + 0.5, float(py) + 0.5), poly):
+				img.set_pixel(px, py, col)
+
+
+static func _img_thick_line(img: Image, x0: float, y0: float, x1: float, y1: float, half_t: float, col: Color) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var pad := half_t + 1.0
+	var ix0 := clampi(int(floor(minf(x0, x1) - pad)), 0, w - 1)
+	var ix1 := clampi(int(ceil(maxf(x0, x1) + pad)), 0, w - 1)
+	var iy0 := clampi(int(floor(minf(y0, y1) - pad)), 0, h - 1)
+	var iy1 := clampi(int(ceil(maxf(y0, y1) + pad)), 0, h - 1)
+	var vx := x1 - x0
+	var vy := y1 - y0
+	var v_len2 := maxf(vx * vx + vy * vy, 0.0001)
+	var ht2 := half_t * half_t
+	for py in range(iy0, iy1 + 1):
+		for px in range(ix0, ix1 + 1):
+			var wx := float(px) - x0
+			var wy := float(py) - y0
+			var t := clampf((wx * vx + wy * vy) / v_len2, 0.0, 1.0)
+			var dx := wx - vx * t
+			var dy := wy - vy * t
+			if dx * dx + dy * dy <= ht2:
+				img.set_pixel(px, py, col)
+
+
+static func _img_draw_text_bold(
+	img: Image,
+	text: String,
+	start_x: float,
+	start_y: float,
+	char_w: float,
+	char_h: float,
+	gap: float,
+	stroke_w: float,
+	col: Color
+) -> void:
+	var ht := stroke_w * 0.5
+	var cx := start_x
+	for i in range(text.length()):
+		var ch := text.substr(i, 1)
+		if ch == " ":
+			cx += char_w * 0.52
+			continue
+		var base_ch := ch
+		var horn := false
+		var grave := false
+		match ch:
+			"Ư":
+				base_ch = "U"; horn = true
+			"Ờ":
+				base_ch = "O"; horn = true; grave = true
+			"Ơ":
+				base_ch = "O"; horn = true
+		var w := char_w * (0.42 if (base_ch == "I" or base_ch == "1" or base_ch == "-") else 1.0)
+		_draw_glyph_strokes(img, base_ch, cx, start_y, w, char_h, ht, col)
+		if horn:
+			_img_thick_line(img, cx + w * 0.94, start_y + char_h * 0.04, cx + w * 1.18, start_y - char_h * 0.14, ht * 0.72, col)
+			_img_thick_line(img, cx + w * 1.18, start_y - char_h * 0.14, cx + w * 1.08, start_y + char_h * 0.16, ht * 0.65, col)
+		if grave:
+			_img_thick_line(img, cx + w * 0.24, start_y - char_h * 0.30, cx + w * 0.58, start_y - char_h * 0.10, ht * 0.74, col)
+		cx += w + gap
+
+
+static func _draw_glyph_strokes(img: Image, ch: String, x: float, y: float, w: float, h: float, ht: float, col: Color) -> void:
+	var segs: Array[Array] = []
+	match ch:
+		"0":
+			segs = [[0.18, 0.0, 0.82, 0.0], [0.82, 0.0, 1.0, 0.18], [1.0, 0.18, 1.0, 0.82], [1.0, 0.82, 0.82, 1.0],
+				[0.82, 1.0, 0.18, 1.0], [0.18, 1.0, 0.0, 0.82], [0.0, 0.82, 0.0, 0.18], [0.0, 0.18, 0.18, 0.0]]
+		"1":
+			segs = [[0.20, 0.18, 0.56, 0.0], [0.56, 0.0, 0.56, 1.0], [0.14, 1.0, 0.94, 1.0]]
+		"5":
+			segs = [[0.96, 0.0, 0.06, 0.0], [0.06, 0.0, 0.06, 0.46], [0.06, 0.46, 0.80, 0.46], [0.80, 0.46, 1.0, 0.60],
+				[1.0, 0.60, 1.0, 0.84], [1.0, 0.84, 0.80, 1.0], [0.80, 1.0, 0.04, 1.0]]
+		"9":
+			segs = [[0.10, 1.0, 0.80, 1.0], [0.80, 1.0, 1.0, 0.78], [1.0, 0.78, 1.0, 0.18], [1.0, 0.18, 0.80, 0.0],
+				[0.80, 0.0, 0.18, 0.0], [0.18, 0.0, 0.0, 0.18], [0.0, 0.18, 0.0, 0.40], [0.0, 0.40, 0.20, 0.52], [0.20, 0.52, 1.0, 0.52]]
+		"A":
+			segs = [[0.0, 1.0, 0.48, 0.0], [0.52, 0.0, 1.0, 1.0], [0.18, 0.68, 0.82, 0.68]]
+		"E":
+			segs = [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.96, 0.0], [0.0, 0.48, 0.80, 0.48], [0.0, 1.0, 0.98, 1.0]]
+		"G":
+			segs = [[0.96, 0.18, 0.78, 0.0], [0.78, 0.0, 0.22, 0.0], [0.22, 0.0, 0.0, 0.20], [0.0, 0.20, 0.0, 0.80],
+				[0.0, 0.80, 0.22, 1.0], [0.22, 1.0, 0.84, 1.0], [0.84, 1.0, 1.0, 0.84], [1.0, 0.84, 1.0, 0.52], [1.0, 0.52, 0.52, 0.52]]
+		"I":
+			segs = [[0.50, 0.0, 0.50, 1.0]]
+		"M":
+			segs = [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.50, 0.66], [0.50, 0.66, 1.0, 0.0], [1.0, 0.0, 1.0, 1.0]]
+		"N":
+			segs = [[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 1.0], [1.0, 1.0, 1.0, 0.0]]
+		"O":
+			segs = [[0.20, 0.0, 0.80, 0.0], [0.80, 0.0, 1.0, 0.20], [1.0, 0.20, 1.0, 0.80], [1.0, 0.80, 0.80, 1.0],
+				[0.80, 1.0, 0.20, 1.0], [0.20, 1.0, 0.0, 0.80], [0.0, 0.80, 0.0, 0.20], [0.0, 0.20, 0.20, 0.0]]
+		"P":
+			segs = [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.78, 0.0], [0.78, 0.0, 0.98, 0.16], [0.98, 0.16, 0.98, 0.38],
+				[0.98, 0.38, 0.78, 0.52], [0.78, 0.52, 0.0, 0.52]]
+		"R":
+			segs = [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.78, 0.0], [0.78, 0.0, 0.98, 0.16], [0.98, 0.16, 0.98, 0.38],
+				[0.98, 0.38, 0.78, 0.52], [0.78, 0.52, 0.0, 0.52], [0.56, 0.52, 1.0, 1.0]]
+		"S":
+			segs = [[0.94, 0.14, 0.78, 0.0], [0.78, 0.0, 0.20, 0.0], [0.20, 0.0, 0.02, 0.16], [0.02, 0.16, 0.02, 0.34],
+				[0.02, 0.34, 0.20, 0.46], [0.20, 0.46, 0.80, 0.54], [0.80, 0.54, 0.98, 0.68], [0.98, 0.68, 0.98, 0.84],
+				[0.98, 0.84, 0.80, 1.0], [0.80, 1.0, 0.20, 1.0], [0.20, 1.0, 0.02, 0.84]]
+		"T":
+			segs = [[0.0, 0.0, 1.0, 0.0], [0.50, 0.0, 0.50, 1.0]]
+		"U":
+			segs = [[0.0, 0.0, 0.0, 0.80], [0.0, 0.80, 0.20, 1.0], [0.20, 1.0, 0.80, 1.0], [0.80, 1.0, 1.0, 0.80], [1.0, 0.80, 1.0, 0.0]]
+		"V":
+			segs = [[0.0, 0.0, 0.50, 1.0], [0.50, 1.0, 1.0, 0.0]]
+		"-":
+			segs = [[0.08, 0.50, 0.92, 0.50]]
+	for sg: Array in segs:
+		_img_thick_line(img, x + float(sg[0]) * w, y + float(sg[1]) * h, x + float(sg[2]) * w, y + float(sg[3]) * h, ht, col)
