@@ -238,8 +238,8 @@ var ambient_energy: float = 0.48
 var fog_density: float = 0.00034
 
 ## Live vessel wake & map telemetry
-var sub_pos: Vector2 = Vector2(68.0, 16.5)
-var sub_dir: Vector2 = Vector2(1.0, 0.0)
+var sub_pos: Vector2 = Vector2(133.5, 58.0)
+var sub_dir: Vector2 = Vector2(0.0, 1.0)
 var sub_speed: float = 0.0
 var sub_surf: float = 1.0
 var sub_depth: float = 0.0

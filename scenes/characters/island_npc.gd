@@ -990,12 +990,12 @@ func compute_duty_lock() -> float:
 			duty_lock = 1.0
 			return 1.0
 	if faction_group == "sub_crew":
-		# Unlock off-watch submariners when ashore away from submarine pier / hatch so they join Utility AI 2.0!
-		var sub_door_pos: Vector3 = _get_building_return_pos("submarine_interior", Vector3(58.0, 2.85, 2.2))
+		# Unlock off-watch submariners when ashore away from Finger Pier 2 West / hatch so they join Utility AI 2.0!
+		var sub_door_pos: Vector3 = _get_building_return_pos("submarine_interior", Vector3(144.2, 2.85, 52.0))
 		var dx_s1: float = goal_pos.x - sub_door_pos.x
 		var dz_s1: float = goal_pos.z - sub_door_pos.z
-		var dx_s2: float = goal_pos.x - 58.0
-		var dz_s2: float = goal_pos.z - 2.2
+		var dx_s2: float = goal_pos.x - 144.2
+		var dz_s2: float = goal_pos.z - 52.0
 		if (dx_s1 * dx_s1 + dz_s1 * dz_s1 <= 14.0 * 14.0) or (dx_s2 * dx_s2 + dz_s2 * dz_s2 <= 14.0 * 14.0):
 			duty_lock = 1.0
 			return 1.0
@@ -1426,6 +1426,8 @@ static func _get_vehicle_display_name(vid: String) -> String:
 			return "Trực thăng Ka-27PL 7543"
 		"csb_sar":
 			return "Trực thăng CSB SAR-01"
+		"ambulance_115":
+			return "Xe Cấp Cứu 115"
 		_:
 			return "phương tiện trực chiến"
 
@@ -1476,6 +1478,59 @@ static func _get_building_display_name(bldg_id: String) -> String:
 			return "Đơn vị trên đảo"
 
 
+func _is_boarded_staged_in_active_submarine() -> bool:
+	return (
+		crew_duty_state == CREW_BOARDED_ON_DUTY
+		and assigned_vehicle_id == "ssn189"
+		and _staged_indoors
+		and goal_building_id == "submarine_interior"
+		and _indoor_room_ref != null
+		and is_instance_valid(_indoor_room_ref)
+	)
+
+
+func _apply_underway_sub_station_goal() -> void:
+	goal_mode = "indoor"
+	goal_building_id = "submarine_interior"
+	match npc_id:
+		"sub_1":
+			goal_slot_name = "torpedo_bay"
+			goal_activity = "inspect_cargo"
+			goal_alt_activity = "patrol_talk"
+			goal_prop = "clipboard"
+			goal_alt_prop = "wrench"
+		"sub_2":
+			goal_slot_name = "sub_cic_helm"
+			goal_activity = "type_console"
+			goal_alt_activity = "sit_talk"
+			goal_prop = "none"
+			goal_alt_prop = "none"
+		"sub_3":
+			goal_slot_name = "sub_cic_sonar"
+			goal_activity = "type_console"
+			goal_alt_activity = "sit_talk"
+			goal_prop = "none"
+			goal_alt_prop = "clipboard"
+		"sub_4":
+			goal_slot_name = "sub_galley_cook"
+			goal_activity = "cook_stir_2hand"
+			goal_alt_activity = "cook_stir_2hand"
+			goal_prop = "cooking_pan"
+			goal_alt_prop = "cooking_pan"
+		"sub_6":
+			goal_slot_name = "sub_cic_periscope"
+			goal_activity = "inspect_cargo"
+			goal_alt_activity = "patrol_talk"
+			goal_prop = "clipboard"
+			goal_alt_prop = "clipboard"
+		_:
+			goal_slot_name = "sub_reactor_watch"
+			goal_activity = "inspect_cargo"
+			goal_alt_activity = "patrol_talk"
+			goal_prop = "clipboard"
+			goal_alt_prop = "wrench"
+
+
 func enter_boarded_on_duty(vehicle_ref: Node3D = null) -> void:
 	clear_brain_reflex()
 	clear_speech_bubble()
@@ -1518,6 +1573,14 @@ func enter_boarded_on_duty(vehicle_ref: Node3D = null) -> void:
 		_has_safe_vel = false
 	duty_lock = 1.0
 	set_physics_process(false)
+	if (
+		assigned_vehicle_id == "ssn189"
+		and InteriorManager != null
+		and InteriorManager.is_inside_interior
+		and InteriorManager.current_building_id == "submarine_interior"
+		and InteriorManager.current_room != null
+	):
+		on_interior_context_changed("submarine_interior", [], InteriorManager.current_room)
 
 
 func exit_boarded_disembark(spawn_pos: Vector3, yaw: float = 0.0) -> void:
@@ -2472,9 +2535,29 @@ func _snap_to_navmesh(raw_pos: Vector3) -> Vector3:
 ## Called automatically by InteriorManager.sync_npcs_for_building() whenever player enters/transfers/exits!
 func on_interior_context_changed(building_id: String, activity_slots: Array, room_node: Node3D) -> void:
 	_frame_cam_valid = false
-	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+	var is_sub_underway_stage := (
+		crew_duty_state == CREW_BOARDED_ON_DUTY
+		and assigned_vehicle_id == "ssn189"
+		and building_id == "submarine_interior"
+		and room_node != null
+	)
+	if crew_duty_state == CREW_BOARDED_ON_DUTY and not is_sub_underway_stage:
+		if _staged_indoors:
+			_staged_indoors = false
+			_reset_indoor_walk_state()
+			_current_slot_is_seated = false
+			_current_seat_height = 0.46
+			global_position = _saved_outdoor_pos
+			velocity = Vector3.ZERO
+			rotation.y = _saved_outdoor_yaw
+			if InteriorManager != null and InteriorManager.has_method("unregister_live_layer_npc"):
+				InteriorManager.call("unregister_live_layer_npc", self)
+			else:
+				_set_visual_layer_recursive(self, 1)
 		_staged_indoors = false
+		_indoor_state = 0
 		_is_visible_context = false
+		_lod_tier = 3
 		visible = false
 		if _visual_root != null:
 			_visual_root.visible = false
@@ -2529,7 +2612,9 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 		return
 
 	# Check whether this NPC belongs inside the currently entered building right now
-	var can_stage_here := (goal_mode == "indoor" and goal_building_id == building_id)
+	if is_sub_underway_stage:
+		_apply_underway_sub_station_goal()
+	var can_stage_here := is_sub_underway_stage or (goal_mode == "indoor" and goal_building_id == building_id)
 	var needs_anti_ghost := (
 		building_id == "commander_home"
 		or (
@@ -2561,6 +2646,9 @@ func on_interior_context_changed(building_id: String, activity_slots: Array, roo
 			_last_door_pos = door_fb
 		_staged_indoors = true
 		_indoor_state = 2
+		if is_sub_underway_stage:
+			visible = true
+			collision_layer = 8
 		velocity = Vector3.ZERO
 		_reset_indoor_walk_state()
 		_indoor_room_ref = room_node
@@ -2894,7 +2982,8 @@ func _sync_collider_enabled() -> void:
 
 func _apply_context_visibility(staged_in_active_room: bool) -> void:
 	_sync_rig_indoor_flag()
-	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+	var boarded_in_active_sub: bool = staged_in_active_room and _is_boarded_staged_in_active_submarine()
+	if crew_duty_state == CREW_BOARDED_ON_DUTY and not boarded_in_active_sub:
 		_is_visible_context = false
 		_lod_tier = 3
 		visible = false
@@ -2910,6 +2999,9 @@ func _apply_context_visibility(staged_in_active_room: bool) -> void:
 		set_physics_process(false)
 		return
 	if staged_in_active_room:
+		if boarded_in_active_sub:
+			visible = true
+			collision_layer = 8
 		_is_visible_context = true
 		_lod_tier = 0
 		if _visual_root != null:
@@ -2984,7 +3076,7 @@ func _tick_dynamic_outfit(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if crew_duty_state == CREW_BOARDED_ON_DUTY:
+	if crew_duty_state == CREW_BOARDED_ON_DUTY and not _is_boarded_staged_in_active_submarine():
 		set_physics_process(false)
 		return
 	if _in_family_scene:
@@ -3450,7 +3542,10 @@ func _is_indoor_role_pinned() -> bool:
 		return true
 	if (_indoor_current_slot_name == "bed_1" or goal_slot_name == "bed_1") and faction_group != "medical":
 		return true
-	if goal_building_id == "submarine_interior" and goal_slot_name == "sub_cic_helm":
+	if goal_building_id == "submarine_interior" and (
+		goal_slot_name == "sub_cic_helm"
+		or (crew_duty_state == CREW_BOARDED_ON_DUTY and (goal_slot_name == "sub_cic_sonar" or goal_slot_name == "sub_cic_periscope"))
+	):
 		return true
 	if goal_building_id == "school" and is_student and (goal_activity == "study_class" or goal_activity == "study_write"):
 		return true
@@ -6154,7 +6249,9 @@ func on_commander_salute(world_pos: Vector3, radius: float) -> void:
 
 
 func is_talkable_in_current_context() -> bool:
-	if crew_duty_state == CREW_BOARDED_ON_DUTY or not visible:
+	if not visible:
+		return false
+	if crew_duty_state == CREW_BOARDED_ON_DUTY and not _is_boarded_staged_in_active_submarine():
 		return false
 	if InteriorManager.is_inside_interior:
 		return _staged_indoors and _visual_root != null and _visual_root.visible

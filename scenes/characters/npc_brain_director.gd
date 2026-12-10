@@ -305,7 +305,7 @@ const ANIMATION_WHITELIST: Dictionary = {
 	"walk_nod_greet": true,
 }
 
-# Pre-baked safe coastal seawall, Pier 3, Kilo Pier & HQ-179 Pier lookouts (100% clear of roads & water)
+# Pre-baked safe coastal seawall, Pier 1, Pier 3 & HQ-179 Pier lookouts (100% clear of roads & water)
 const SEAWALL_LOOKOUTS: PackedVector3Array = [
 	Vector3(-204.0, 2.65, -135.0), # 0: Fishing Lock Quay West
 	Vector3(-178.0, 2.65, -135.0), # 1: Fishing Lock Quay East
@@ -317,7 +317,7 @@ const SEAWALL_LOOKOUTS: PackedVector3Array = [
 	Vector3( 34.0,  2.52, -106.0), # 7: Naval Pier SE Overlook
 	Vector3( 88.0,  2.48, -126.0), # 8: SE Coastal Terrace
 	Vector3(-212.0, 2.48, -158.0), # 9: Town West Seawall
-	Vector3( 56.0,  2.85,  -2.0),  # 10: Kilo 636 Submarine Pier Overlook
+	Vector3( 56.0,  2.85,  -2.0),  # 10: Pier 1 Naval Quay Overlook (clear harbor view toward Kilo 636 at Finger Pier 2 West)
 	Vector3(212.5,  2.95,  42.0),  # 11: Pier 3 West (CSB 8005 Overlook, Z <= +66)
 	Vector3(223.5,  2.95,  42.0),  # 12: Pier 3 East (CSB 8002 Overlook, Z <= +66)
 	Vector3(218.0,  2.95,  60.0),  # 13: Pier 3 South Tip Overlook (Z <= +66)
@@ -387,12 +387,12 @@ const GARDEN_UPKEEP_SPOTS: PackedVector3Array = [
 	Vector3( -44.0, 2.52, -166.0), # Guest House Forecourt
 ]
 
-# Warship / Submarine berth reference coordinates (0=HQ-179, 1=CSB 8002, 2=CSB 8005, 3=Kilo 636)
+# Warship / Submarine berth reference coordinates (0=HQ-179, 1=CSB 8002, 2=CSB 8005, 3=Kilo 636 Finger Pier 2 West)
 const VESSEL_BERTH_POS: PackedVector3Array = [
 	Vector3(383.8, 3.15,   2.8),
 	Vector3(223.5, 2.95,  54.0),
 	Vector3(212.5, 2.95,  54.0),
-	Vector3( 58.0, 2.85,   2.2),
+	Vector3(144.2, 2.85,  52.0),
 ]
 const VESSEL_LABELS: PackedStringArray = [
 	"Kỳ Hạm HQ-179",

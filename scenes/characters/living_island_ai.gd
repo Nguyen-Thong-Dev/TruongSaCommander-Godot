@@ -98,7 +98,7 @@ const HQ_COURTYARD_PATROL_POINTS: Array[Vector3] = [
 	Vector3(-17.80, 2.52, -204.50),
 ]
 
-## V12.0.0 Standard NavMesh Boarding/Disembarking Points per assigned_vehicle_id
+## V12.0.0 + V14.0.0 Standard NavMesh Boarding/Disembarking Points per assigned_vehicle_id
 const VEHICLE_BOARDING_POINTS: Dictionary = {
 	"ec225": Vector3(122.0, 2.52, -264.0),
 	"vn8618": Vector3(150.0, 2.52, -264.0),
@@ -112,16 +112,19 @@ const VEHICLE_BOARDING_POINTS: Dictionary = {
 	"csb8002": Vector3(223.5, 2.95, 54.0),
 	"csb_sar": Vector3(223.5, 2.95, 54.0),
 	"csb8005": Vector3(212.5, 2.95, 54.0),
-	"ssn189": Vector3(58.0, 2.85, 2.2),
+	"ssn189": Vector3(144.2, 2.85, 52.0),
+	"ambulance_115": Vector3(-124.0, 2.48, -160.8),
 }
 const VEHICLE_SYNC_IDS: PackedStringArray = [
 	"ec225", "vn8618", "su30_8581", "su30_8582",
 	"c295m", "c295_aewc", "casa212",
 	"hq179", "ka27pl", "csb8002", "csb_sar", "csb8005", "ssn189",
+	"ambulance_115",
 ]
 const VEHICLE_POLL_INTERVAL: float = 0.50 # 2 Hz zero-alloc vehicle deployment sync
 const VEHICLE_BOARD_RADIUS_SQ: float = 3.5 * 3.5
 const VEHICLE_AUTO_BOARD_TIMEOUT_SEC: float = 18.0
+const SHIP_WATCH_BOARD_TIMEOUT_SEC: float = 28.0
 
 const VBALL_SHOUTS: PackedStringArray = [
 	"Đập bóng đẹp quá đồng chí ơi!",
@@ -132,6 +135,7 @@ const VBALL_SHOUTS: PackedStringArray = [
 ]
 
 var npcs: Array[IslandNPC] = []
+var _npcs_by_id: Dictionary = {}
 var _player_ref: Node3D = null
 var _jog_track_3d: PackedVector3Array = PackedVector3Array()
 var _last_phase_key: String = ""
@@ -182,9 +186,10 @@ var _family_npcs: Array[IslandNPC] = []
 var _student_npcs: Array[IslandNPC] = []
 var _crew_npcs: Array[IslandNPC] = []
 
-# V12.0.0 Vehicle-Sync & HQMeetingManager Integration State (cleared in _exit_tree -> 0 leaks)
+# V12.0.0 + V14.0.0 Vehicle-Sync & HQMeetingManager Integration State (cleared in _exit_tree -> 0 leaks)
 var _vehicle_refs: Dictionary = {}
 var _vehicle_deploy_elapsed: Dictionary = {}
+var _csb8005_watch_scramble_elapsed: Dictionary = {}
 var _vehicle_poll_accum: float = 0.0
 var _hq_meeting_mgr: Node = null
 var _hq_meeting_connected: bool = false
@@ -213,8 +218,10 @@ func _exit_tree() -> void:
 	_student_npcs.clear()
 	_crew_npcs.clear()
 	_assigned_post_counts.clear()
+	_npcs_by_id.clear()
 	_vehicle_refs.clear()
 	_vehicle_deploy_elapsed.clear()
+	_csb8005_watch_scramble_elapsed.clear()
 	_hq_meeting_mgr = null
 	_hq_meeting_connected = false
 	_player_ref = null
@@ -333,8 +340,50 @@ func get_brain_director() -> NPCBrainDirector:
 
 
 # ==============================================================================
-# V12.0.0 VEHICLE-SYNCHRONIZED CREW AI & HQ MEETING / DELEGATION INTEGRATION
+# V12.0.0 + V14.0.0 VEHICLE-SYNCHRONIZED CREW AI & HQ MEETING / DELEGATION INTEGRATION
 # ==============================================================================
+## V14.0.0 Fast O(1) NPC lookup by id (backed by _npcs_by_id built once at spawn, 0 alloc!)
+func get_npc_by_id(id: String) -> IslandNPC:
+	if id.is_empty():
+		return null
+	var found: Variant = _npcs_by_id.get(id, null)
+	if found is IslandNPC and is_instance_valid(found):
+		return found as IslandNPC
+	return null
+
+
+## V14.0.0 Public Contract (OPV1800Vessel <-> LivingIslandAI):
+## True when a CSB-8005 crew member is on onboard ship watch (either ship deployed/scrambling
+## OR moored at Finger Pier 3 West on their active 4h ship-watch shift and not summoned ashore).
+func is_npc_assigned_onboard_ship_watch(npc_id: String) -> bool:
+	var hr := GameState.time_of_day if GameState != null else 8.0
+	return _is_csb8005_onboard_watch_at_hour(npc_id, hr)
+
+
+func _is_csb8005_onboard_watch_at_hour(npc_id: String, hr: float) -> bool:
+	if not npc_id.begins_with("csb8005_"):
+		return false
+	if is_vehicle_deployed_or_scrambling("csb8005"):
+		return true
+	if _garrison_order == "flag_parade":
+		return false
+	var m_mgr := _ensure_hq_meeting_manager_connected()
+	if m_mgr != null:
+		if m_mgr.has_method("is_npc_summoned_to_meeting") and bool(m_mgr.call("is_npc_summoned_to_meeting", npc_id)):
+			return false
+		if m_mgr.has_method("is_npc_summoned") and bool(m_mgr.call("is_npc_summoned", npc_id)):
+			return false
+	var npc_chk := get_npc_by_id(npc_id)
+	if npc_chk != null and not npc_chk.assigned_post_id.is_empty() and npc_chk.assigned_post_id != "default":
+		return false
+	var watch_shift := int(floor(hr / 4.0)) % 2
+	if watch_shift == 0:
+		# Shift 0 (00-04, 08-12, 16-20): Captain, XO & Medic on onboard ship watch; Pol & RHIB on shore leave!
+		return npc_id == "csb8005_cpt" or npc_id == "csb8005_xo" or npc_id == "csb8005_med"
+	# Shift 1 (04-08, 12-16, 20-24): Political Officer & RHIB Officer on onboard ship watch; Captain, XO & Medic on shore leave!
+	return npc_id == "csb8005_pol" or npc_id == "csb8005_rhib"
+
+
 func bind_vehicle_refs(refs: Dictionary) -> void:
 	for raw_k: Variant in refs.keys():
 		var k := str(raw_k).strip_edges()
@@ -343,6 +392,12 @@ func bind_vehicle_refs(refs: Dictionary) -> void:
 		var v: Variant = refs[raw_k]
 		if v != null and v is Node and is_instance_valid(v):
 			_vehicle_refs[k] = v
+
+	# Map Ambulance 115 fallback alias "hospital_ambulance" -> "ambulance_115"
+	if not _vehicle_refs.has("ambulance_115") or not is_instance_valid(_vehicle_refs["ambulance_115"]):
+		var amb_v: Variant = _vehicle_refs.get("hospital_ambulance", null)
+		if amb_v != null and amb_v is Node and is_instance_valid(amb_v):
+			_vehicle_refs["ambulance_115"] = amb_v
 
 	# Map su30 squadron node -> su30_8581 & su30_8582 jet nodes gracefully
 	var sq_v: Variant = _vehicle_refs.get("su30", null)
@@ -402,6 +457,17 @@ func _resolve_vehicle_node(vid: String) -> Node3D:
 			if sh_v != null and is_instance_valid(sh_v) and sh_v is Node3D:
 				_vehicle_refs["csb_sar"] = sh_v
 				return sh_v as Node3D
+	elif vid == "ambulance_115":
+		var amb_alias: Variant = _vehicle_refs.get("hospital_ambulance", null)
+		if amb_alias != null and is_instance_valid(amb_alias) and amb_alias is Node3D:
+			_vehicle_refs["ambulance_115"] = amb_alias
+			return amb_alias as Node3D
+		var tree_amb := get_tree()
+		if tree_amb != null:
+			var amb_node := tree_amb.get_first_node_in_group("hospital_ambulance")
+			if amb_node != null and is_instance_valid(amb_node) and amb_node is Node3D:
+				_vehicle_refs["ambulance_115"] = amb_node
+				return amb_node as Node3D
 	return null
 
 
@@ -492,6 +558,12 @@ func is_vehicle_deployed_or_scrambling(vid: String) -> bool:
 			if v.has_method("get_state") and str(v.call("get_state")) != "parked":
 				return true
 			return is_vehicle_deployed_or_scrambling("csb8002")
+		"ambulance_115":
+			if v.has_method("is_ambulance_active_on_mission"):
+				return bool(v.call("is_ambulance_active_on_mission"))
+			if v.has_method("is_busy"):
+				return bool(v.call("is_busy"))
+			return int(v.get("_state")) != 0
 		_:
 			return false
 
@@ -513,6 +585,7 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 	var radar_shift := int(floor(hr / 8.0)) % 3
 	var guard_shift := int(floor(hr / 4.0)) % 2
 	var any_staged_scrambled: bool = false
+	var any_sub_sync_needed: bool = false
 
 	for i in range(_crew_npcs.size()):
 		var npc := _crew_npcs[i]
@@ -522,12 +595,16 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 		if vid.is_empty():
 			continue
 		var deployed := is_vehicle_deployed_or_scrambling(vid)
+		var moored_ship_watch := (vid == "csb8005") and (not deployed) and _is_csb8005_onboard_watch_at_hour(npc.npc_id, hr)
+		var want_boarded := deployed or moored_ship_watch
 		var board_pt: Vector3 = VEHICLE_BOARDING_POINTS.get(vid, Vector3(122.0, 2.52, -264.0)) as Vector3
 		var v_node := _resolve_vehicle_node(vid)
 
-		if deployed:
+		if want_boarded:
 			if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY:
 				npc._boarded_vehicle_ref = v_node
+				if moored_ship_watch:
+					_csb8005_watch_scramble_elapsed.erase(npc.npc_id)
 				continue
 			if npc.crew_duty_state != IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
 				var was_staged_indoors: bool = npc._staged_indoors
@@ -535,20 +612,41 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 					any_staged_scrambled = true
 				npc.crew_duty_state = IslandNPC.CREW_SCRAMBLE_TO_VEHICLE
 				npc.clear_brain_reflex()
-				var scr_goal := _outdoor(board_pt, 0.0, "run", "salute", "none", 0.4, "run")
-				scr_goal["speed"] = 4.8
-				npc.set_schedule_goal(scr_goal, false)
-				npc.compute_duty_lock()
-				var v_lbl := IslandNPC._get_vehicle_display_name(vid)
-				npc.show_speech_bubble("Rõ lệnh! Khẩn trương ra %s nhận nhiệm vụ!" % v_lbl, 4.5)
+				if moored_ship_watch:
+					var watch_goal := _outdoor(board_pt, 0.0, "walk", "salute", "clipboard", 0.4, "walk")
+					watch_goal["speed"] = 2.6
+					npc.set_schedule_goal(watch_goal, false)
+					npc.compute_duty_lock()
+					_csb8005_watch_scramble_elapsed[npc.npc_id] = 0.0
+					npc.show_speech_bubble("Đến ca trực tàu CSB 8005 rồi, lên tàu nhận bàn giao ca ngay!", 4.2)
+				else:
+					var scr_goal := _outdoor(board_pt, 0.0, "run", "salute", "none", 0.4, "run")
+					scr_goal["speed"] = 4.8
+					npc.set_schedule_goal(scr_goal, false)
+					npc.compute_duty_lock()
+					var v_lbl := IslandNPC._get_vehicle_display_name(vid)
+					npc.show_speech_bubble("Rõ lệnh! Khẩn trương ra %s nhận nhiệm vụ!" % v_lbl, 4.5)
 			else:
 				var dx_b := npc.global_position.x - board_pt.x
 				var dz_b := npc.global_position.z - board_pt.z
 				var d2_b := dx_b * dx_b + dz_b * dz_b
-				var dep_elapsed := float(_vehicle_deploy_elapsed.get(vid, 0.0))
-				if ((not npc._staged_indoors) and d2_b <= VEHICLE_BOARD_RADIUS_SQ) or dep_elapsed > VEHICLE_AUTO_BOARD_TIMEOUT_SEC:
+				var timed_out := false
+				if moored_ship_watch:
+					var w_el := float(_csb8005_watch_scramble_elapsed.get(npc.npc_id, 0.0)) + step_dt
+					_csb8005_watch_scramble_elapsed[npc.npc_id] = w_el
+					timed_out = w_el > SHIP_WATCH_BOARD_TIMEOUT_SEC
+				else:
+					var dep_elapsed := float(_vehicle_deploy_elapsed.get(vid, 0.0))
+					timed_out = dep_elapsed > VEHICLE_AUTO_BOARD_TIMEOUT_SEC
+				if ((not npc._staged_indoors) and d2_b <= VEHICLE_BOARD_RADIUS_SQ) or timed_out:
 					npc.enter_boarded_on_duty(v_node)
+					if moored_ship_watch:
+						_csb8005_watch_scramble_elapsed.erase(npc.npc_id)
+					if vid == "ssn189" and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "submarine_interior":
+						any_sub_sync_needed = true
 		else:
+			if vid == "csb8005":
+				_csb8005_watch_scramble_elapsed.erase(npc.npc_id)
 			if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY:
 				var spread_x := (float(i % 3) - 1.0) * 1.15
 				var spread_z := (float((i / 3) % 2) - 0.5) * 1.10
@@ -557,6 +655,8 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 				var normal_goal := _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
 				npc.set_schedule_goal(normal_goal, false)
 				npc.compute_duty_lock()
+				if vid == "ssn189" and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_building_id == "submarine_interior":
+					any_sub_sync_needed = true
 			elif npc.crew_duty_state == IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
 				npc.crew_duty_state = IslandNPC.CREW_ASHORE_FREE
 				var abort_goal := _resolve_goal_for_npc(npc, i, phase, radar_shift, guard_shift, hr)
@@ -568,7 +668,7 @@ func _tick_vehicle_crew_sync(step_dt: float) -> void:
 				if npc._staged_indoors or npc._indoor_state == 2 or (dx_d * dx_d + dz_d * dz_d > 5.0 * 5.0):
 					npc.crew_duty_state = IslandNPC.CREW_ASHORE_FREE
 
-	if any_staged_scrambled and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_room != null:
+	if (any_staged_scrambled or any_sub_sync_needed) and InteriorManager != null and InteriorManager.is_inside_interior and InteriorManager.current_room != null:
 		var scr_slots: Array = []
 		if InteriorManager.current_room.has_method("get_activity_slots"):
 			scr_slots = InteriorManager.current_room.call("get_activity_slots")
@@ -646,6 +746,7 @@ func reset_for_session() -> void:
 	_vball_jump_triggered = false
 	_vball_shout_cd = 5.0
 	_vehicle_deploy_elapsed.clear()
+	_csb8005_watch_scramble_elapsed.clear()
 	_vehicle_poll_accum = 0.0
 
 	var hr := GameState.time_of_day if GameState != null else 6.75
@@ -1120,8 +1221,33 @@ func apply_schedule_for_hour(hr: float, immediate_snap: bool = false) -> void:
 		_brain_director.clear_all_utility_behaviors()
 
 	var is_sunny_day := (hr >= 6.5 and hr < 17.5) and (GameState == null or (GameState.weather == "calm" and GameState.rain_factor < 0.25))
+	var csb8005_node := _resolve_vehicle_node("csb8005")
+	var csb8005_pier: Vector3 = VEHICLE_BOARDING_POINTS.get("csb8005", Vector3(212.5, 2.95, 54.0)) as Vector3
 	for i in range(npcs.size()):
 		var npc := npcs[i]
+		# V14.0.0 CSB-8005 2-Shift Ship-Watch / Shore-Leave Sync (0 duplicate clones on Pier 3 West!)
+		if npc.assigned_vehicle_id == "csb8005":
+			var want_ship_watch := _is_csb8005_onboard_watch_at_hour(npc.npc_id, hr)
+			if immediate_snap:
+				if want_ship_watch:
+					npc.enter_boarded_on_duty(csb8005_node)
+					_csb8005_watch_scramble_elapsed.erase(npc.npc_id)
+					continue
+				elif npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY or npc.crew_duty_state == IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
+					npc.crew_duty_state = IslandNPC.CREW_ASHORE_FREE
+					npc._boarded_vehicle_ref = null
+					npc.collision_layer = 8
+					npc.visible = true
+					_csb8005_watch_scramble_elapsed.erase(npc.npc_id)
+			elif not want_ship_watch:
+				if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY:
+					var sp_x := (float(i % 3) - 1.0) * 1.15
+					var sp_z := (float((i / 3) % 2) - 0.5) * 1.10
+					npc.exit_boarded_disembark(csb8005_pier + Vector3(sp_x, 0.0, sp_z), 0.0)
+					_csb8005_watch_scramble_elapsed.erase(npc.npc_id)
+				elif npc.crew_duty_state == IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
+					npc.crew_duty_state = IslandNPC.CREW_ASHORE_FREE
+					_csb8005_watch_scramble_elapsed.erase(npc.npc_id)
 		if npc.crew_duty_state == IslandNPC.CREW_BOARDED_ON_DUTY or npc.crew_duty_state == IslandNPC.CREW_SCRAMBLE_TO_VEHICLE:
 			continue
 		if npc.get_reflex_priority() > 0 and npc.get_reflex_priority() <= 50:
@@ -2268,11 +2394,20 @@ func _resolve_goal_for_npc(
 			"dawn_jog":
 				if cg_role == 2 or cg_role == 3:
 					return _loop_squad_jog(3.9)
+				if is_8005:
+					return _outdoor(Vector3(-39.0 + float(cg_role) * 1.4, 2.52, -166.2), PI, "patrol_talk", "talk_pair", "clipboard", 2.0)
 				return _outdoor(pier_base + spread_p, PI, "inspect_cargo", "patrol_talk", "clipboard", 1.8)
 			"flag_ceremony":
 				var fx := (18.0 if is_8005 else -18.0) + float(cg_role - 2) * 2.0
 				return _plaza_ceremony(fx, -121.0)
 			"morning_work", "hq561_morning":
+				if is_8005:
+					# V14.0.0 CSB-8005 shore-leave shift: Guest House Forecourt / Plaza / Hospital Forecourt (Utility AI 2.0 free!)
+					if cg_role == 4:
+						return _outdoor(Vector3(-121.2, 2.48, -161.2), PI, "patrol_talk", "inspect_cargo", "clipboard", 1.8)
+					if cg_role == 0 or cg_role == 1:
+						return _outdoor(Vector3(-39.5 + float(cg_role) * 3.8, 2.52, -166.0), PI, "talk_pair", "patrol_talk", "clipboard", 2.8)
+					return _outdoor(Vector3(-24.0 + float(cg_role - 2) * 4.5, 2.52, -138.0), 0.0, "talk_pair", "idle", "none", 3.0)
 				if cg_role == 4 and not is_8005:
 					return _outdoor(Vector3(-127.0, 2.48, -161.2), PI, "patrol_talk", "inspect_cargo", "clipboard", 1.8)
 				if cg_role == 0:
@@ -2285,10 +2420,18 @@ func _resolve_goal_for_npc(
 					return _canteen_seat(1 if is_8005 else 0)
 				elif cg_role == 2:
 					return _indoor("marine_barracks", "seat_4" if is_8005 else "seat_3", "eat_meal", "sit_chair", "none", "none", Vector3(196.0, 2.52, -216.6))
+				if is_8005:
+					if cg_role == 4:
+						return _outdoor(Vector3(-121.2, 2.48, -161.2), PI, "patrol_talk", "idle", "clipboard", 1.6)
+					return _outdoor(Vector3(-36.5, 2.52, -166.2), PI, "talk_pair", "idle", "tea_cup", 2.2)
 				return _outdoor(pier_base + spread_p, PI, "patrol_talk", "idle", "clipboard", 1.6)
 			"afternoon_drill", "fleet_return":
 				if cg_role == 4 and is_8005:
 					return _outdoor(Vector3(-121.2, 2.48, -161.2), PI, "patrol_talk", "inspect_cargo", "clipboard", 1.8)
+				if is_8005:
+					if cg_role == 0 or cg_role == 1:
+						return _outdoor(Vector3(-39.5 + float(cg_role) * 3.8, 2.52, -166.0), PI, "talk_pair", "patrol_talk", "clipboard", 2.8)
+					return _outdoor(Vector3(-24.0 + float(cg_role - 2) * 4.5, 2.52, -138.0), 0.0, "talk_pair", "idle", "none", 3.0)
 				return _outdoor(pier_base + spread_p, PI, "radio_shoulder_check", "inspect_cargo", "clipboard", 1.8)
 			"sports_sunset":
 				if cg_role == 3 or cg_role == 4:
@@ -2304,14 +2447,18 @@ func _resolve_goal_for_npc(
 					return _indoor("guest_house", "officer_desk_2" if is_8005 else "officer_desk_1", "read_book_2hand", "sit_talk", "open_book", "clipboard", gh_door_cg)
 				return _outdoor(Vector3(-214.0 - float(cg_role) * 1.9, 2.52, -193.0), 0.35, "canteen_laugh_pat", "talk_pair", "tea_cup", 1.6)
 			_:
-				# P1-1: Capt sleeps officer_bed_11/12, Pol studies officer_desk_1/2, XO & RHIB rotate Pier 3 night watch, Medics assist medical_clinic (0 marine_barracks!)
+				# P1-1: Capt sleeps officer_bed_11/12, Pol studies officer_desk_1/2, XO & RHIB shore/pier watch, Medics assist medical_clinic (0 marine_barracks!)
 				if cg_role == 0:
 					return _indoor("guest_house", "officer_bed_12" if is_8005 else "officer_bed_11", "sleep_lie", "sleep_lie", "none", "none", gh_door_cg)
 				elif cg_role == 1:
 					return _indoor("guest_house", "officer_desk_2" if is_8005 else "officer_desk_1", "read_book_2hand", "sit_talk", "open_book", "clipboard", gh_door_cg)
 				elif cg_role == 2:
+					if is_8005:
+						return _outdoor(Vector3(-37.0, 2.52, -166.5), PI, "patrol_talk", "radio_shoulder_check", "clipboard", 1.6)
 					return _outdoor(pier_base + Vector3(0.0, 0.0, -2.0), PI, "patrol_talk", "radio_shoulder_check", "clipboard", 1.6)
 				elif cg_role == 3:
+					if is_8005:
+						return _outdoor(Vector3(-39.5, 2.52, -166.5), PI, "patrol_talk", "radio_shoulder_check", "clipboard", 1.6)
 					return _outdoor(pier_base + Vector3(0.0, 0.0, 2.0), PI, "inspect_cargo", "radio_shoulder_check", "clipboard", 1.6)
 				else:
 					if is_8005:
@@ -4092,8 +4239,8 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "med_doc", "name": "Bác sĩ Thiếu tá Nguyễn Hữu Phước", "role": "Giám đốc Bệnh Viện Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "doctor_desk", "appearance": pal_doctor, "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Bệnh Viện Quân Dân Y sẵn sàng cấp cứu 24/7 cho quân, dân và ngư dân!", "Máy ECG, siêu âm di động và tủ thuốc dã chiến đều đầy đủ, Thủ Trưởng nhớ giữ gìn sức khỏe nhé!"])},
 		{"id": "med_doc_2", "name": "Bác sĩ Đại úy Trần Quang Huy", "role": "Bác sĩ Siêu âm & Trực Đêm · Bệnh Viện Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "ultrasound_op", "appearance": pal_doctor_2, "area_report": "Phòng khám & máy siêu âm di động 3.5 MHz vận hành 24/24, đảm bảo chẩn đoán nhanh cho chiến sĩ, bà con và ngư dân Âu Tàu!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Em vừa kiểm tra siêu âm cho ngư dân vào Âu Tàu, các chỉ số sinh tồn đều ổn định tốt!", "Ca trực đêm luôn duy trì đủ bác sĩ, điều dưỡng và cáng MEDEVAC sẵn sàng chuyển tuyến ra C-295M 8901!"])},
 		{"id": "med_nurse", "name": "Y tá Đại úy Lê Thị Hồng Nhung", "role": "Điều dưỡng Quân Dân Y", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "pharmacy", "appearance": pal_nurse_fem, "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Tủ thuốc, tủ lạnh vắc-xin và phòng điều trị nội trú luôn ngăn nắp sạch sẽ ạ!"])},
-		{"id": "med_nurse_2", "name": "Điều dưỡng Trung úy Phạm Thị Mai", "role": "Điều dưỡng Tiếp đón & Theo dõi ECG", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "triage_desk", "appearance": pal_nurse_fem_2, "area_report": "Quầy tiếp đón, dây truyền dịch và màn hình theo dõi nhịp tim ECG 3 giường bệnh hoạt động liên tục 24/7!", "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Các bệnh nhân nội trú ở khu giường bệnh đều ổn định nhịp tim và được chăm sóc chu đáo ạ!", "Quầy tiếp đón luôn sẵn sàng hướng dẫn bà con và ngư dân khám bệnh bất cứ lúc nào!"])},
-		{"id": "med_medic", "name": "Quân y sĩ Thượng sĩ Đỗ Văn Khải", "role": "Quân y Cấp cứu MEDEVAC", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "stretcher_prep", "appearance": pal_medic, "area_report": "Xe cứu thương 115 MEDEVAC và khoang cáng cấp cứu trước sảnh Bệnh Viện Quân Dân Y luôn sẵn sàng xuất kích trong 60 giây!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Xe cứu thương 115 và bộ cáng MEDEVAC ngoài mái che luôn kiểm tra sẵn sàng chuyển bệnh nhân ra đường băng 09/27!", "Ban ngày em trực sảnh cấp cứu ngoài trời, tối vào hỗ trợ kíp trực trong Bệnh Viện Quân Dân Y ạ!"])},
+		{"id": "med_nurse_2", "name": "Điều dưỡng Trung úy Phạm Thị Mai", "role": "Điều dưỡng Tiếp đón & Theo dõi ECG", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "triage_desk", "assigned_vehicle_id": "ambulance_115", "appearance": pal_nurse_fem_2, "area_report": "Quầy tiếp đón, dây truyền dịch và màn hình theo dõi nhịp tim ECG 3 giường bệnh hoạt động liên tục 24/7!", "dialogues": PackedStringArray(["Em chào Thủ Trưởng! Các bệnh nhân nội trú ở khu giường bệnh đều ổn định nhịp tim và được chăm sóc chu đáo ạ!", "Quầy tiếp đón luôn sẵn sàng hướng dẫn bà con và ngư dân khám bệnh bất cứ lúc nào!"])},
+		{"id": "med_medic", "name": "Quân y sĩ Thượng sĩ Đỗ Văn Khải", "role": "Quân y Cấp cứu MEDEVAC", "group": "medical", "military": true, "home": "medical_clinic", "work": "medical_clinic", "slot": "stretcher_prep", "assigned_vehicle_id": "ambulance_115", "appearance": pal_medic, "area_report": "Xe cứu thương 115 MEDEVAC và khoang cáng cấp cứu trước sảnh Bệnh Viện Quân Dân Y luôn sẵn sàng xuất kích trong 60 giây!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Xe cứu thương 115 và bộ cáng MEDEVAC ngoài mái che luôn kiểm tra sẵn sàng chuyển bệnh nhân ra đường băng 09/27!", "Ban ngày em trực sảnh cấp cứu ngoài trời, tối vào hỗ trợ kíp trực trong Bệnh Viện Quân Dân Y ạ!"])},
 		{"id": "sch_teacher", "name": "Cô giáo Nguyễn Minh Thư", "role": "Giáo viên Tiểu học Trường Sa", "group": "school", "military": false, "body_type": "female_adult", "home": "civilian_house_2", "work": "school", "slot": "teacher", "appearance": pal_teacher, "area_report": "Khối Tiểu Học (lớp 1-5) có các em chăm ngoan, bé Minh Anh và các bạn đang học bài Địa lý Biển Đảo rất sôi nổi!", "dialogues": PackedStringArray(["Chào Thủ Trưởng Quốc Thông! Sáng nay lớp Tiểu học của bé Minh Anh học bài Địa lý Biển Đảo hào hứng lắm ạ!", "Các cháu Tiểu học rất ngoan và tự hào về biển đảo quê hương, mời Thủ Trưởng ghé thăm lớp khi có thời gian nhé!"])},
 		{"id": "sch_teacher_2", "name": "Thầy Trần Minh Quân", "role": "Giáo viên THCS Trường Sa", "group": "school", "military": false, "home": "civilian_house_7", "work": "school", "slot": "ms_teacher", "appearance": pal_teacher_ms, "area_report": "Khối Trung Học Cơ Sở (lớp 6-9) học tập nghiêm túc với bản đồ Quần đảo Trường Sa và mô hình Hệ Mặt Trời mới!", "dialogues": PackedStringArray(["Chào Thủ Trưởng Quốc Thông! Em Quốc Minh và các em lớp THCS học môn Khoa học và Địa lý Biển Đảo rất xuất sắc ạ!", "Chiều nay dạy xong thầy trò tụi em ra sân bóng chuyền cổ vũ các chiến sĩ và học sinh thi đấu!"])},
 		{"id": "stu_1", "name": "Bé Minh Khang", "role": "Học sinh Lớp 4 (Nhà 1)", "group": "school", "military": false, "child": true, "is_student": true, "school_level": "primary", "home": "civilian_house_1", "work": "school", "slot": "pri_desk_1", "appearance": pal_stu_boy1, "school_appearance": pal_stu_boy1, "casual_appearance": pal_stu_casual1, "dialogues": PackedStringArray(["Cháu chào bác Thủ Trưởng ạ! Lớn lên cháu muốn lái tàu ngầm Kilo 636 giống bác!"])},
@@ -4131,7 +4278,7 @@ func _spawn_all_56_npcs() -> void:
 		{"id": "sub_3", "name": "Trung úy Trần Quốc Bảo", "role": "Trực Sonar CIC · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_cic_sonar", "assigned_vehicle_id": "ssn189", "appearance": pal_sub_tech, "area_report": "Khoang 2 CIC Sonar: Kính tiềm vọng quang học, bàn hải đồ Biển Đông & tổ hợp Sonar MGK-400EM giám sát sạch mục tiêu lạ!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Sonar thụ động Kilo 636 bắt rõ tiếng chân vịt tàu mặt nước trong bán kính 74 km!", "Kính tiềm vọng quang học và bàn hải đồ Biển Đông đã đồng bộ tọa độ tác chiến với Sở Chỉ Huy Đảo!"])},
 		{"id": "sub_4", "name": "Chiến sĩ Lê Văn Hùng", "role": "Đầu bếp Tàu ngầm · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_galley_cook", "assigned_vehicle_id": "ssn189", "appearance": pal_sub_cook, "area_report": "Khoang 4 Bếp Tàu ngầm: Nồi hải sản nóng hổi, cá biển kho & cà phê phin sẵn sàng tiếp sức kíp trực Lữ đoàn 189!", "dialogues": PackedStringArray(["Mời Thủ Trưởng dùng bữa hải sản nóng hổi tại Bếp tàu ngầm Kilo 636 ạ! Nồi canh chua cá biển đang sôi thơm lừng!", "Anh em thủy thủ Lữ đoàn 189 đi biển sâu vất vả nên em luôn nấu đủ chất nóng sốt cho cả tàu!"])},
 		{"id": "sub_5", "name": "Đại úy Phạm Hoàng Long", "role": "Kỹ sư Cơ Điện Diesel-Ắc quy · Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "submarine_interior", "work": "submarine_interior", "slot": "sub_reactor_watch", "assigned_vehicle_id": "ssn189", "appearance": pal_navy_k82, "area_report": "Khoang 5 Cơ Điện Diesel-Điện: 2 tổ máy phát 30DG, tủ điện cao thế & giàn ắc quy sạc đầy 98.4%, độ ồn cực thấp!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Hai tổ máy phát Diesel-Điện Kilo 636 và tủ điện cao thế vận hành ổn định 100%, giàn ắc quy đạt 98.4%!", "Hệ thống đường ống làm mát, nhiên liệu, khí nén và nắp hầm ắc quy dưới sàn đã kiểm tra kín tuyệt đối, sẵn sàng lặn tĩnh âm!"])},
-		{"id": "sub_6", "name": "Thiếu tá Nguyễn Trọng Nghĩa", "role": "Thuyền trưởng Tàu Ngầm Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "guest_house", "work": "submarine_interior", "slot": "sub_cic_chart", "assigned_vehicle_id": "ssn189", "appearance": pal_officer_white, "area_report": "Tàu ngầm Kilo 636 HQ-182 Hà Nội duy trì 100% khả năng lặn sâu tĩnh âm, 6 ống phóng 533mm & Klub-S sẵn sàng nhận lệnh tuần tra Trường Sa!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kíp tàu ngầm Kilo 636 HQ-182 chia ca trực chặt chẽ, có lệnh là toàn bộ 6 đồng chí cơ động xuống tàu ngay lập tức!", "Khi neo Cầu Cảng 1, anh em thay phiên trực khoang và lên bờ rèn thể lực, nghỉ tại Nhà Khách để luôn giữ tinh thần sung mãn nhất!"])},
+		{"id": "sub_6", "name": "Thiếu tá Nguyễn Trọng Nghĩa", "role": "Thuyền trưởng Tàu Ngầm Kilo 636 HQ-182", "group": "sub_crew", "military": true, "home": "guest_house", "work": "submarine_interior", "slot": "sub_cic_chart", "assigned_vehicle_id": "ssn189", "appearance": pal_officer_white, "area_report": "Tàu ngầm Kilo 636 HQ-182 Hà Nội duy trì 100% khả năng lặn sâu tĩnh âm, 6 ống phóng 533mm & Klub-S sẵn sàng nhận lệnh tuần tra Trường Sa!", "dialogues": PackedStringArray(["Báo cáo Thủ Trưởng! Kíp tàu ngầm Kilo 636 HQ-182 chia ca trực chặt chẽ, có lệnh là toàn bộ 6 đồng chí cơ động xuống tàu ngay lập tức!", "Khi neo Cầu Nhánh 2 Tây, anh em thay phiên trực khoang và lên bờ rèn thể lực, nghỉ tại Nhà Khách để luôn giữ tinh thần sung mãn nhất!"])},
 
 		# --- 10. V3.0 Wave 3: 2 Airfield Gate Guards + 6 UAV Battalion Crew (8 New NPCs -> 75 Total!) ---
 		{"id": "gate_guard_1", "name": "Hạ sĩ Trần Quang Khải", "role": "Vệ Binh Cổng Tây Sân Bay", "group": "airfield_guard", "military": true, "home": "uav_barracks", "work": "uav_ops", "appearance": pal_marine, "area_report": "Cổng Tây Sân Bay Trường Sa kiểm soát nghiêm ngặt 24/24, hàng rào bảo vệ đường băng & Tiểu đoàn UAV an toàn tuyệt đối!", "dialogues": PackedStringArray(["Nghiêm! Chào Thủ Trưởng vào kiểm tra Sân Bay & Tiểu đoàn UAV!", "Báo cáo Thủ Trưởng, thanh chắn tự động và vọng gác Cổng Tây hoạt động chuẩn xác 100%!"])},
@@ -4317,6 +4464,7 @@ func _spawn_all_56_npcs() -> void:
 	_family_npcs.clear()
 	_student_npcs.clear()
 	_crew_npcs.clear()
+	_npcs_by_id.clear()
 	_hq_patrol_loop_guard3.clear()
 	_hq_patrol_loop_guard4.clear()
 
@@ -4347,6 +4495,8 @@ func _spawn_all_56_npcs() -> void:
 		npc.configure_profile(profile, _player_ref, seed_val)
 		add_child(npc)
 		npcs.append(npc)
+		if not npc.npc_id.is_empty():
+			_npcs_by_id[npc.npc_id] = npc
 		if npc.faction_group == "commander_family":
 			_family_npcs.append(npc)
 		if npc.is_student:

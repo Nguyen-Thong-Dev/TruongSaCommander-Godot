@@ -1220,7 +1220,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					"north_patrol":
 						_clear_fleet_ship_orders("kilo636")
 						_ssn189.start_north_patrol()
-						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Thuyền phó kéo còi rời cảng đi tuần tra Tuyến Bắc & sẽ tự quay về neo Cầu Cảng 1!"
+						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Thuyền phó kéo còi rời cảng đi tuần tra Tuyến Bắc & sẽ tự quay về neo Cầu Nhánh 2 Tây!"
 					"rescue":
 						_clear_fleet_ship_orders("kilo636")
 						_ssn189.start_rescue_mission()
@@ -1229,7 +1229,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					_:
 						_clear_fleet_ship_orders("kilo636")
 						_ssn189.recall_to_berth()
-						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Đang thu hồi về neo Cầu Cảng 1 Quân Cảng Trường Sa."
+						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Đang thu hồi về neo Cầu Nhánh 2 Tây Quân Cảng Trường Sa."
 		"csb8005", "opv1800":
 			if _csb8005 != null and is_instance_valid(_csb8005):
 				match mission_id:
@@ -1300,7 +1300,7 @@ func issue_fleet_order(unit_id: String, mission_id: String) -> String:
 					_:
 						_clear_fleet_ship_orders("kilo636")
 						_ssn189.recall_to_berth()
-						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Quay về neo đậu tại Cầu Cảng 1 Quân Cảng Trường Sa."
+						msg = "[HẠM ĐỘI] Kilo 636 HQ-182 Hà Nội: Quay về neo đậu tại Cầu Nhánh 2 Tây Quân Cảng Trường Sa."
 		"csb_heli_patrol", "csb_heli_rescue", "csb_heli_recall", "csb_heli_toggle":
 			msg = _dispatch_csb_heli_order(unit_id)
 		"hq179", "ka27pl":
@@ -1817,8 +1817,8 @@ func get_fleet_snapshot() -> Dictionary:
 		if trk_v is Array:
 			c4isr_tracks = trk_v as Array
 
-	var ssn189_pos: Vector2 = Vector2(68.0, 16.5)
-	var ssn189_heading: int = int(sub_tel.get("heading", 270)) % 360
+	var ssn189_pos: Vector2 = Vector2(133.5, 58.0)
+	var ssn189_heading: int = int(sub_tel.get("heading", 180)) % 360
 	var ssn189_speed_kmh: float = float(sub_tel.get("speed_kmh", 0.0))
 	if not is_finite(ssn189_speed_kmh) or absf(ssn189_speed_kmh) < 0.05:
 		ssn189_speed_kmh = 0.0
@@ -2026,7 +2026,7 @@ func get_fleet_snapshot() -> Dictionary:
 			if as_v is Array:
 				active_patrol_sectors = as_v as Array
 
-	_fleet_snapshot["ssn189_status"] = str(sub_tel.get("mission_label", "Neo Cầu Cảng 1"))
+	_fleet_snapshot["ssn189_status"] = str(sub_tel.get("mission_label", "Neo Cầu Nhánh 2 Tây"))
 	_fleet_snapshot["ssn189_autopilot"] = bool(sub_tel.get("autopilot_active", false))
 	_fleet_snapshot["ssn189_pos"] = ssn189_pos
 	_fleet_snapshot["ssn189_heading"] = ssn189_heading

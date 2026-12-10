@@ -1,15 +1,15 @@
 extends Node
 
-## Wave 6 / V13.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v13)
+## Wave 6 / V14.0.0 Comprehensive JSON Save/Load Manager (Autoload: SaveManager, Schema v14)
 ## Saves and restores complete island world state at `user://truongsa_save.json`:
 ## - Clock, Day, Calendar Date, Weather, Stats (Stamina/Prestige/Morale), 4 Outfits, Inventory, GPS, 7 Wonders, Photo Album, Settings
 ## - Player exterior position & yaw (safe even if saved indoors or on Oil Rig DAI HUNG-TS!)
 ## - CommanderJeep UAZ-469 & KamAZ-65224 position & yaw
-## - Fleet & Vessels: SSN-189, CQ-01, HQ-561, CSB-8002, CSB-8005, HQ-179, EC-225 Pad (0/1/2/3), PSV Truong Sa-09
+## - Fleet & Vessels: SSN-189 (Finger Pier 2 West + v1..v13 legacy berth auto-migration), CQ-01, HQ-561, CSB-8002, CSB-8005, HQ-179, EC-225 Pad (0/1/2/3), PSV Truong Sa-09
 ## - OilGasManager offshore oil & gas state (6 wells, FSO cargo, energy fund, ESD/blowout, exports)
 ## - IslandCommandManager garrison orders, civic tasks, approvals, personnel & PatrolMissionManager air-sea patrol missions
 ## - IslandLifeEvents (4-stage storm count, 4 HQ-571 gifts, 10 civic situations, 42-entry Nhật Ký Thủ Trưởng)
-## - HQMeetingManager (conference schedule state, timed directive buffs, mainland delegations)
+## - HQMeetingManager (conference schedule state, recent_issue_ids debate history, timed directive buffs, mainland delegations)
 ## - NPCSocialMemory (commander rapport, NPC mood energy, top 60 pair affinity bonuses)
 ## Auto-saves automatically on: Sleep, Exiting any building, iOS Backgrounding, and Manual Tablet Save.
 
@@ -19,7 +19,7 @@ signal load_completed(ok: bool)
 const SAVE_PATH: String = "user://truongsa_save.json"
 const SAVE_TMP_PATH: String = "user://truongsa_save.json.tmp"
 const SAVE_BAK_PATH: String = "user://truongsa_save.json.bak"
-const SAVE_SCHEMA_VERSION: int = 13
+const SAVE_SCHEMA_VERSION: int = 14
 const KAMAZ_SPAWN_POS := Vector3(225.65, 2.60, -214.20)
 const KAMAZ_SPAWN_YAW: float = -PI * 0.5
 
@@ -307,12 +307,12 @@ func save_game(reason: String = "manual") -> bool:
 				if _ssn189.has_method("is_near_berth_surface"):
 					sub_at_pier = bool(_ssn189.call("is_near_berth_surface", 28.0, 1.5, 0.8))
 				else:
-					var sub_d := Vector2(_ssn189.global_position.x - 68.0, _ssn189.global_position.z - 16.5).length()
+					var sub_d := Vector2(_ssn189.global_position.x - 133.5, _ssn189.global_position.z - 58.0).length()
 					sub_at_pier = (sub_d < 28.0 and float(_ssn189.get("_current_depth")) < 1.5 and absf(float(_ssn189.get("_speed_mps"))) < 0.8)
 			if is_instance_valid(_ssn189) and not sub_at_pier:
 				active_vehicle_id = "submarine_interior_at_sea"
-				p_pos = Vector3(58.0, 3.05, 2.2)
-				p_yaw = PI
+				p_pos = Vector3(144.2, 3.05, 52.0)
+				p_yaw = PI * 0.5
 			else:
 				p_pos = InteriorManager.saved_exterior_pos
 				p_yaw = InteriorManager.saved_exterior_yaw
@@ -367,8 +367,8 @@ func save_game(reason: String = "manual") -> bool:
 		p_yaw = -PI * 0.5
 	elif is_instance_valid(_ssn189) and _ssn189.has_method("is_player_controlling") and bool(_ssn189.call("is_player_controlling")):
 		active_vehicle_id = "ssn189"
-		p_pos = Vector3(58.0, 3.05, 2.2)
-		p_yaw = PI
+		p_pos = Vector3(144.2, 3.05, 52.0)
+		p_yaw = PI * 0.5
 	elif is_instance_valid(_cq_boat) and _cq_boat.has_method("is_player_controlling") and bool(_cq_boat.call("is_player_controlling")):
 		active_vehicle_id = "cq01"
 		p_pos = Vector3(106.0, 3.05, -7.5)
@@ -715,6 +715,7 @@ func load_game() -> bool:
 		load_completed.emit(false)
 		return false
 	var had_settings_file := FileAccess.file_exists(GameState.SETTINGS_PATH)
+	var saved_schema_version := int(d.get("version", 1))
 	last_loaded_active_vehicle = str(d.get("active_vehicle", ""))
 
 	# Wave 6 Hygiene: Clean up any active Live-Fire Exercise (targets, smoke, C4ISR tracks, Exercise Camera)
@@ -1088,18 +1089,18 @@ func load_game() -> bool:
 
 		if is_instance_valid(_ssn189):
 			if vd.get("ssn189") is Dictionary:
-				var sd := vd["ssn189"] as Dictionary
+				var sd := _migrate_legacy_ssn189_save_dict(vd["ssn189"] as Dictionary, saved_schema_version)
 				var sp: Variant = sd.get("pos")
-				var spos_vec := Vector3(68.0, 0.0, 16.5)
+				var spos_vec := Vector3(133.5, 0.0, 58.0)
 				if sp is Array and (sp as Array).size() == 3:
 					var spa := sp as Array
 					if (spa[0] is float or spa[0] is int) and (spa[1] is float or spa[1] is int) and (spa[2] is float or spa[2] is int):
 						var cand_sp := Vector3(float(spa[0]), float(spa[1]), float(spa[2]))
 						if is_finite(cand_sp.x) and is_finite(cand_sp.y) and is_finite(cand_sp.z):
 							spos_vec = cand_sp
-				var syaw := float(sd.get("yaw", PI * 0.5))
+				var syaw := float(sd.get("yaw", PI))
 				if not is_finite(syaw):
-					syaw = PI * 0.5
+					syaw = PI
 				var sdepth := float(sd.get("depth", 0.0))
 				if not is_finite(sdepth):
 					sdepth = 0.0
@@ -1114,6 +1115,8 @@ func load_game() -> bool:
 				_ssn189.set("_current_depth", sdepth)
 				_ssn189.set("_target_depth", stdepth)
 				_ssn189.set("_speed_mps", 0.0)
+				GameState.sub_pos = Vector2(spos_vec.x, spos_vec.z)
+				GameState.sub_depth = sdepth
 				if _ssn189.has_method("clear_interior_walk_and_throttle"):
 					_ssn189.call("clear_interior_walk_and_throttle")
 				else:
@@ -1124,11 +1127,11 @@ func load_game() -> bool:
 						"ap_phase": int(sd.get("ap_phase", 2 if bool(sd.get("autopilot", false)) else 0)),
 						"ap_wp_idx": int(sd.get("ap_wp_idx", 0)),
 						"ap_route_id": str(sd.get("ap_route_id", "patrol")),
-						"ap_mission_label": str(sd.get("ap_label", "Neo Quân Cảng")),
+						"ap_mission_label": str(sd.get("ap_label", "Neo Cầu Nhánh 2 Tây")),
 					})
 				else:
 					_ssn189.set("autopilot_mission", bool(sd.get("autopilot", false)))
-					_ssn189.set("_ap_mission_label", str(sd.get("ap_label", "Neo Quân Cảng")))
+					_ssn189.set("_ap_mission_label", str(sd.get("ap_label", "Neo Cầu Nhánh 2 Tây")))
 			else:
 				_reset_ssn189_to_berth()
 
@@ -1450,12 +1453,14 @@ func _reset_ssn189_to_berth() -> void:
 	if _ssn189.has_method("reset_for_session"):
 		_ssn189.call("reset_for_session")
 		return
-	_ssn189.global_position = Vector3(68.0, 0.0, 16.5)
-	_ssn189.set("_yaw", PI * 0.5)
-	_ssn189.rotation = Vector3(0.0, PI * 0.5, 0.0)
+	_ssn189.global_position = Vector3(133.5, 0.0, 58.0)
+	_ssn189.set("_yaw", PI)
+	_ssn189.rotation = Vector3(0.0, PI, 0.0)
 	_ssn189.set("_current_depth", 0.0)
 	_ssn189.set("_target_depth", 0.0)
 	_ssn189.set("_speed_mps", 0.0)
+	GameState.sub_pos = Vector2(133.5, 58.0)
+	GameState.sub_depth = 0.0
 	if _ssn189.has_method("clear_interior_walk_and_throttle"):
 		_ssn189.call("clear_interior_walk_and_throttle")
 	else:
@@ -1466,7 +1471,7 @@ func _reset_ssn189_to_berth() -> void:
 			"ap_phase": 0,
 			"ap_wp_idx": 0,
 			"ap_route_id": "patrol",
-			"ap_mission_label": "Neo Quân Cảng",
+			"ap_mission_label": "Neo Cầu Nhánh 2 Tây",
 		})
 
 
@@ -1618,6 +1623,8 @@ func _nearest_safe_harbor_pier(raw_pos: Vector3) -> Vector3:
 		return Vector3(416.5, 3.05, 65.0)
 	if p2.distance_to(Vector2(236.5, 58.0)) <= 95.0:
 		return Vector3(224.8, 2.95, 56.2)
+	if p2.distance_to(Vector2(133.5, 58.0)) <= 65.0:
+		return Vector3(144.2, 3.05, 52.0)
 	if raw_pos.z > -45.0 and raw_pos.x > -95.0 and raw_pos.x < 140.0:
 		return Vector3(58.0, 3.05, 2.2)
 	if raw_pos.z > -145.0 and raw_pos.x <= -95.0 and raw_pos.x > -310.0:
@@ -1700,5 +1707,35 @@ func _migrate_legacy_hq179_save_dict(raw_data: Dictionary) -> Dictionary:
 		migrated["eot"] = 0.0
 		migrated["speed_mps"] = 0.0
 		migrated["autopilot_mode"] = "manual"
+		return migrated
+	return raw_data
+
+
+func _migrate_legacy_ssn189_save_dict(raw_data: Dictionary, saved_schema_ver: int) -> Dictionary:
+	# V14.0.0 auto-migration (v1..v13 -> v14): smoothly relocate Kilo 636 surfaced within <= 22m of old Pier 1 berth (68.0, 16.5) to Finger Pier 2 West (133.5, 0.0, 58.0, yaw=PI)
+	if saved_schema_ver >= 14:
+		return raw_data
+	var sp: Variant = raw_data.get("pos")
+	if not (sp is Array and (sp as Array).size() == 3):
+		return raw_data
+	var spa := sp as Array
+	if not ((spa[0] is float or spa[0] is int) and (spa[1] is float or spa[1] is int) and (spa[2] is float or spa[2] is int)):
+		return raw_data
+	var sx: float = float(spa[0])
+	var sz: float = float(spa[2])
+	var sdepth: float = float(raw_data.get("depth", 0.0))
+	var invalid_xy := (not is_finite(sx)) or (not is_finite(sz))
+	var surfaced := (not is_finite(sdepth)) or (sdepth < 1.5)
+	var old_berth_near := (not invalid_xy) and surfaced and Vector2(sx, sz).distance_to(Vector2(68.0, 16.5)) <= 22.0
+	if invalid_xy or old_berth_near:
+		var migrated := raw_data.duplicate(true)
+		migrated["pos"] = [133.5, 0.0, 58.0]
+		migrated["yaw"] = PI
+		migrated["depth"] = 0.0
+		migrated["target_depth"] = 0.0
+		migrated["autopilot"] = false
+		migrated["ap_phase"] = 0
+		migrated["ap_wp_idx"] = 0
+		migrated["ap_label"] = "Neo Cầu Nhánh 2 Tây"
 		return migrated
 	return raw_data
