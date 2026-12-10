@@ -303,7 +303,7 @@ func _init_preallocated_pools() -> void:
 		["ec225", "EC-225", "EC-225", "AIR", Vector3(128.0, 2.66, -266.0)],
 		["vn8618", "VN-8618", "VN-8618", "AIR", Vector3(156.0, 2.66, -266.0)],
 		["csb8002", "CSB 8002", "CSB 8002", "SEA", Vector3(236.5, 0.0, 58.0)],
-		["kilo636", "Kilo 636 HQ-182", "HQ-182", "SUB", Vector3(68.0, 0.0, 16.5)],
+		["kilo636", "Kilo 636 HQ-182", "HQ-182", "SUB", Vector3(133.5, 0.0, 58.0)],
 		["hq571", "HQ-571", "HQ-571", "SEA", Vector3(-66.0, 0.0, 560.0)],
 		["csb8005", "CSB 8005 · OPV 1800", "CSB 8005", "SEA", Vector3(199.5, 0.0, 58.0)],
 		["hq375", "Molniya 375", "HQ-375", "SEA", Vector3(303.0, 0.0, 58.0)],
@@ -317,7 +317,7 @@ func _init_preallocated_pools() -> void:
 		var u_name := str(spec[1])
 		var u_dom := str(spec[3])
 		var def_hdg := 0.0
-		if u_id == "hq179":
+		if u_id == "hq179" or u_id == "kilo636":
 			def_hdg = 180.0
 		elif u_id == "su30_1":
 			def_hdg = SU30_1_DEFAULT_HDG

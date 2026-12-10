@@ -3,10 +3,10 @@ class_name NavalDockyard
 
 ## V4.0 Wave 2 — Independent Expanded Truong Sa Naval Port & Maintenance Complex (Metal iOS 60 FPS, 0 Dynamic Lights)
 ## ZONE A — COMBAT NAVAL PORT (x in [10, 250], Y = 2.85m, seabed -4.50m):
-##   1. Main Pier 1 [10..126, -10..6]: Live SSN-189 Kilo 636 berth (68, 16.5), CQ-01 boarding step (106, -11.4),
-##      SSN-189 door (58, 2.85, 4.4) & Pier Fishing Spot (48, 2.85, 3.0) 100% preserved!
+##   1. Main Pier 1 [10..126, -10..6]: Open deepwater naval pier; CQ-01 boarding step (106, -11.4)
+##      & Pier Fishing Spot (48, 2.85, 3.0) 100% preserved!
 ##   2. Extended Naval Spine [126..250, -10..6] + Security Gate (14, 2.85, -14) + Tech Zone Gate (x=250)
-##   3. Finger Pier 2 [142..158, 6..100]: West berth reserved for Kilo 636 #2 (HQ-183, Wave 3); East berth Molniya 377!
+##   3. Finger Pier 2 [142..158, 6..100]: West berth (133.5, 58.0, yaw=PI) hosts live Kilo 636 HQ-182 Ha Noi!
 ##   4. Finger Pier 3 [210..226, 6..108]: West berth Molniya 378; East berth (236.5, 58.0) prepared for CSB 8002 (Wave 4)!
 ## ZONE B — TECHNICAL MAINTENANCE, FLOATING DRYDOCK & HANGAR (x in [250, 362]):
 ##   5. Heavy Technical Apron [250..354, -14..14]
@@ -74,7 +74,6 @@ func _ready() -> void:
 	_build_se_breakwater_and_tetrapods()
 	_build_outer_frigate_pier()
 	_spawn_molniya_squadron()
-	_spawn_static_kilo_hq183()
 
 	# Batch all static piers, gates, hangar, drydock hull, scaffolding, staging yards, mooring ropes & gangways
 	# with detail_vis_end = 0.0 so main_world.gd merges ALL of NavalDockyard into IslandMergedMajorBatches (0 extra DC)!
@@ -273,9 +272,9 @@ func _build_zone_a_piers_and_gates() -> void:
 
 	# Berth Identification Signboards on Finger Piers 2 & 3 (Wave 3 Kilo 636 #2 & Wave 4 CSB 8002!)
 	# Support posts stop cleanly at board_bottom + 0.02 (2cm into gold bottom rail, 7cm below lettering -> 0mm poke-through!)
-	# Finger Pier 2 West (HQ-183 Kilo 636 #2 Wave 3 berth; frame bottom = py + 2.28 -> post top = py + 2.30)
-	WorldBuilderUtils.add_cylinder(self, Vector3(144.2, py + 1.15, 24.0), 0.09, 0.09, 2.30, m_steel, false, false, 8)
-	_add_text_signboard(self, Vector3(144.2, py + 2.85, 24.0), Vector2(4.6, 0.96), "BẾN TÀU NGẦM KILO · HQ-183", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.46), 72, 0.0046, true, 0.12, 125.0)
+	# Finger Pier 2 West (Live Kilo 636 HQ-182 Ha Noi berth at x=133.5, z=58.0; frame bottom = py + 2.25 -> post top = py + 2.27)
+	WorldBuilderUtils.add_cylinder(self, Vector3(144.2, py + 1.135, 24.0), 0.09, 0.09, 2.27, m_steel, false, false, 8)
+	_add_text_signboard(self, Vector3(144.2, py + 2.85, 24.0), Vector2(6.2, 1.02), "BẾN TÀU NGẦM KILO 636 · HQ-182 HÀ NỘI", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.92, 0.46), 72, 0.0044, true, 0.12, 130.0)
 	# Finger Pier 3 East (CSB 8002 DN-2000 Wave 4 berth at x=236.5, z=58.0; frame bottom = py + 2.22 -> post top = py + 2.24)
 	WorldBuilderUtils.add_cylinder(self, Vector3(223.8, py + 1.12, 58.0), 0.09, 0.09, 2.24, m_steel, false, false, 8)
 	_add_text_signboard(self, Vector3(223.8, py + 2.85, 58.0), Vector2(5.2, 1.08), "BẾN TÀU CSB 8002 · DN-2000", PI * 0.5, Color(0.10, 0.24, 0.44), Color(0.98, 0.96, 0.90), 76, 0.0052, true, 0.12, 135.0)
@@ -2042,35 +2041,3 @@ func _spawn_molniya_squadron() -> void:
 
 	# Molniya 375 — Cradled on Keel Blocks inside Floating Drydock (303.0, 2.12, 58.0 -> keel at Y=1.32m, yaw=PI)
 	Molniya12418Builder.spawn_corvette(self, "375", Vector3(303.0, 2.12, 58.0), PI, true)
-
-
-# ==============================================================================
-# V4.0 WAVE 3 — STATIC KILO 636 DISPLAY #2 (HQ-183 TP. HỒ CHÍ MINH AT PIER 2 WEST)
-# ==============================================================================
-func _spawn_static_kilo_hq183() -> void:
-	var py := OceanPhysics.ISLAND_PIER_Y
-	var bol_y := py + 0.42
-	var ship_pos := Vector3(133.5, 0.0, 58.0)
-
-	# Shared cached Kilo636Builder exterior (hull "183", yaw=PI bow facing South +Z, fixed Y=0.0, 0 interiors, 0 AI!)
-	Kilo636Builder.spawn_kilo636(self, "183", ship_pos, PI, true)
-
-	# 4 taut mooring lines tied to Finger Pier 2 West bollards (x=142.9) + walkable boarding gangway (x=142.0 -> deck)!
-	# Order matches Kilo636Builder.CLEAT_STATIONS: [Bow (z=-27->w85), FwdSpring (z=-16->w74), AftSpring (z=+8->w50), Stern (z=+27->w31)]
-	var fp2_west_bollards: Array[Vector3] = [
-		Vector3(142.9, bol_y, 88.5), # Bow line
-		Vector3(142.9, bol_y, 67.5), # Forward spring
-		Vector3(142.9, bol_y, 47.5), # Aft spring
-		Vector3(142.9, bol_y, 26.0), # Stern line
-	]
-	Kilo636Builder.build_berth_mooring_and_gangway(
-		self,
-		"Mooring_Kilo183",
-		ship_pos,
-		PI,
-		-1.0,  # Port (-X local) faces Finger Pier 2 West (+X world) when yaw = PI
-		fp2_west_bollards,
-		Vector3(142.0, py, 52.0),
-		6.0,   # Maps to world z = 58.0 - 6.0 = 52.0 cleanly through the Kilo aft boarding railing gate!
-		false  # Batched into IslandMergedMajorBatches for 0 extra Draw Calls!
-	)

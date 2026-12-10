@@ -31,7 +31,7 @@ const C295_AEWC_STAND2_POS := Vector3(142.0, 2.585, -296.0)
 const DK1_WORLD_POS := Vector3(1555.0, 17.5, 1315.0)
 const S400_NW_POS := Vector3(-221.0, 2.46, -280.0)
 const CSB8002_BERTH_POS := Vector3(236.5, 0.0, 58.0)
-const KILO_BERTH_POS := Vector3(68.0, 0.0, 16.5)
+const KILO_BERTH_POS := Vector3(133.5, 0.0, 58.0)
 
 enum DynamicMode {
 	STATIC_WORLD = 0,
@@ -1944,8 +1944,8 @@ func _init_timeline_data() -> void:
 		# --- ACT 8 (114..134s) ---
 		{
 			"tag": "8A", "start": 114.0, "end": 120.5, "mode": DynamicMode.KILO_CQ, "interior_id": "",
-			"pos_start": Vector3(40.0, 4.4, 34.0), "pos_end": Vector3(108.0, 7.2, 12.0),
-			"look_start": Vector3(66.0, 3.8, 14.0), "look_end": Vector3(98.0, 2.8, -12.0),
+			"pos_start": Vector3(106.0, 5.4, 102.0), "pos_end": Vector3(114.0, 9.8, 30.0),
+			"look_start": Vector3(133.5, 3.6, 68.0), "look_end": Vector3(135.5, 3.2, 52.0),
 			"fov_start": 48.0, "fov_end": 50.0, "ease": 1, "sway": 0.16, "fade_in_dur": 0.0, "fade_out_lead": 0.0,
 		},
 		{

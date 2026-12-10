@@ -1266,7 +1266,7 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 				route.append(ml_exit)
 				cur = ml_exit
 	elif start_in_south_harbor:
-		# South Naval Harbor Basin (CSB 8002 Finger Pier 3 East, Kilo 636 Main Pier 1, etc.)
+		# South Naval Harbor Basin (CSB 8002 Finger Pier 3 East, Kilo 636 Finger Pier 2 West, etc.)
 		if not (goal_in_south_harbor and cur.distance_to(goal_xz) < 95.0 and not _segment_hits_truong_sa_complex(cur, goal_xz, small_mode)):
 			var exit_pt: Vector2
 			if cur.x >= 224.0:
@@ -1274,7 +1274,7 @@ func build_safe_marine_route(from_xz: Vector2, raw_target_xz: Vector2, is_small_
 			elif cur.x >= 166.0:
 				exit_pt = Vector2(184.0, 196.0)
 			else:
-				exit_pt = Vector2(clampf(cur.x, 42.0, 118.0), 202.0)
+				exit_pt = Vector2(clampf(cur.x, 42.0, 134.5), 202.0)
 			if cur.distance_to(exit_pt) > 20.0 and (goal_xz.distance_to(cur) > 35.0):
 				route.append(exit_pt)
 				cur = exit_pt

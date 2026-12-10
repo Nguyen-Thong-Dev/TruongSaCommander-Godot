@@ -4,8 +4,8 @@ extends Node
 ## Manages all 36 walkable building & vessel interiors on Dao Truong Sa Lon, SSN-189 & HQ-179:
 ## - Smooth 0.25s fade-out -> interior swap -> 0.25s fade-in via CanvasLayer (layer = 95)
 ## - Standard isolation for rooms #2, #4..20, #22 (`uav_barracks`), #26 (`air_terminal`), #27 (`aewc_bunker`), #28 (`lighthouse_tower`), #30 (`logistics_warehouse`), #31..35 (`civilian_house_7..11`) & #36 (`oil_gas_hq`): hides exterior world, DirectionalLight3D & outdoor WorldEnvironment
-## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), #3 (`hq_command`), `bastion_ops`, `s400_ops_nw`, `s400_ops_ne` & #29 (`hq179_interior`):
-##   keeps real island, ocean, sky, moving HQ-179, traffic, boats, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
+## - Visual Layer 1/2 Live-Feed Isolation for #21 (`uav_ops`), #1 (`commander_home`), #3 (`hq_command`), `bastion_ops`, `s400_ops_nw`, `s400_ops_ne`, #29 (`hq179_interior`) & #7 (`submarine_interior`):
+##   keeps real island, ocean, sky, moving HQ-179 & Kilo 636, traffic, boats, launchers & missiles alive on Layer 1 for live SubViewport feeds & observation cameras
 ##   while rendering the interior room, Player Avatar & staged NPCs strictly on Layer 2!
 ## - Instant non-tweened mode (`immediate = true`) for automated headless verification
 ## - Clean Wave 4 NPC activity-slot hook (`sync_npcs_for_building`)
@@ -142,9 +142,9 @@ const EXTERIOR_DOORS: Array[Dictionary] = [
 		"id": "submarine_interior",
 		"name": "Tàu Ngầm Kilo 636 · HQ-182 Hà Nội",
 		"prompt": "[E] Xuống Khoang Tàu Ngầm Kilo 636 HQ-182 (5 Khoang)",
-		"door_pos": Vector3(58.0, 2.85, 4.4),
-		"return_pos": Vector3(58.0, 3.02, 2.2),
-		"return_yaw": 0.0,
+		"door_pos": Vector3(142.5, 2.85, 52.0),
+		"return_pos": Vector3(144.2, 3.02, 52.0),
+		"return_yaw": PI * 0.5,
 		"radius": 3.4,
 	},
 	{
@@ -694,6 +694,7 @@ func register_world_context(
 		if node != null and is_instance_valid(node):
 			_exterior_nodes.append(node)
 			_saved_exterior_vis.append(node.visible)
+	_sync_late_exterior_nodes()
 	_outdoor_env = outdoor_env
 	if _outdoor_env != null and _outdoor_env.environment != null:
 		_saved_outdoor_environment = _outdoor_env.environment
@@ -982,7 +983,10 @@ func enter_building_with_swap(building_id: String, on_black: Callable, fallback_
 		on_black.call()
 
 	var door := get_door_by_id(building_id)
-	saved_exterior_pos = fallback_ext_pos
+	if building_id == "submarine_interior" and not door.is_empty() and fallback_ext_pos.distance_squared_to(Vector3(58.0, 3.02, 2.2)) < 0.25:
+		saved_exterior_pos = door["return_pos"]
+	else:
+		saved_exterior_pos = fallback_ext_pos
 	saved_exterior_yaw = float(door.get("return_yaw", PI)) if not door.is_empty() else PI
 
 	var use_live_layers := _uses_live_layer_isolation(building_id)
@@ -1222,6 +1226,7 @@ func _is_live_ops_room(building_id: String) -> bool:
 		or building_id == "s400_ops_nw"
 		or building_id == "s400_ops_ne"
 		or building_id == "hq179_interior"
+		or building_id == "submarine_interior"
 	)
 
 
@@ -1256,6 +1261,16 @@ func _set_land_vehicles_interior_freeze(frozen: bool) -> void:
 			kmz.call("set_interior_freeze", frozen)
 
 
+func _sync_late_exterior_nodes() -> void:
+	if _main_root == null or not is_instance_valid(_main_root):
+		return
+	for late_name: String in ["OilExportTanker", "OilAHTSVessel"]:
+		var late_n := _main_root.get_node_or_null(late_name) as Node3D
+		if late_n != null and is_instance_valid(late_n) and not _exterior_nodes.has(late_n):
+			_exterior_nodes.append(late_n)
+			_saved_exterior_vis.append(late_n.visible)
+
+
 func _set_exterior_isolated(isolated: bool) -> void:
 	if isolated == _standard_isolation_active:
 		if not isolated:
@@ -1263,6 +1278,7 @@ func _set_exterior_isolated(isolated: bool) -> void:
 		return
 	_standard_isolation_active = isolated
 	if isolated:
+		_sync_late_exterior_nodes()
 		for i in range(_exterior_nodes.size()):
 			var node := _exterior_nodes[i]
 			if node != null and is_instance_valid(node):
@@ -1292,30 +1308,39 @@ func _set_uav_live_subpixel_muted(muted: bool) -> void:
 	if muted:
 		if not _uav_live_muted_nodes.is_empty():
 			return
+		_sync_late_exterior_nodes()
 		var is_ops_feed := _is_live_ops_room(current_building_id)
 		var is_hq_cctv := (current_building_id == "hq_command")
 		var is_hq179_cic := (current_building_id == "hq179_interior")
+		var is_sub_cic := (current_building_id == "submarine_interior")
 		# For hq_command 8-channel CCTV wall: KEEP CommanderJeep, KamAZ65224, IslandTraffic, CQBoat, PSVSupplyVessel & IslandStreetLife visible!
-		# Only mute distant offshore clusters (OpenOceanWorld, DK1Platform, OffshoreOilRig, FSOTanker) & DoorThresholdMarkers to save DC/VRAM.
+		# Only mute distant offshore clusters (OpenOceanWorld, DK1Platform, OffshoreOilRig, FSOTanker, OilExportTanker, OilAHTSVessel) & DoorThresholdMarkers to save DC/VRAM.
 		# For shore live ops rooms (uav_ops / bastion_ops / s400_ops_nw / s400_ops_ne): mute subpixel/far-off exterior subtrees invisible on 384x240 wall feed.
-		# For hq179_interior: HQ-179 operates across open ocean & Da Lon range, so KEEP OpenOceanWorld (all 6 offshore islands) & DK1Platform visible!
+		# For hq179_interior & submarine_interior: KEEP OpenOceanWorld, NavalDockyard, DK1Platform, OffshoreOilRig, FSOTanker, OilExportTanker, OilAHTSVessel, surface vessels & seabed visible on Layer 1!
 		# For commander_home: keep CQBoat, OpenOceanWorld, DK1Platform & IslandStreetLife visible through port windows; only hide DoorThresholdMarkers!
 		var targets: Array[Node3D] = []
 		for node in _exterior_nodes:
 			if node == null or not is_instance_valid(node):
 				continue
 			if is_hq_cctv:
-				if node.name in ["OpenOceanWorld", "DK1Platform", "OffshoreOilRig", "FSOTanker", "DoorThresholdMarkers"]:
+				if node.name in ["OpenOceanWorld", "DK1Platform", "OffshoreOilRig", "FSOTanker", "OilExportTanker", "OilAHTSVessel", "DoorThresholdMarkers"]:
 					targets.append(node)
+			elif is_sub_cic:
+				if node.name in ["CommanderJeep", "KamAZ65224", "IslandTraffic", "HospitalAmbulance", "DoorThresholdMarkers"]:
+					targets.append(node)
+				elif node.name == "IslandNavRegion":
+					var sl_sub := node.get_node_or_null("IslandStreetLife") as Node3D
+					if sl_sub != null:
+						targets.append(sl_sub)
 			elif is_hq179_cic:
-				if node.name in ["CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
+				if node.name in ["CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "HospitalAmbulance", "DoorThresholdMarkers"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":
 					var sl := node.get_node_or_null("IslandStreetLife") as Node3D
 					if sl != null:
 						targets.append(sl)
 			elif is_ops_feed:
-				if node.name in ["OpenOceanWorld", "DK1Platform", "OffshoreOilRig", "FSOTanker", "PSVSupplyVessel", "CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
+				if node.name in ["OpenOceanWorld", "DK1Platform", "OffshoreOilRig", "FSOTanker", "OilExportTanker", "OilAHTSVessel", "PSVSupplyVessel", "CommanderJeep", "KamAZ65224", "IslandTraffic", "CQBoat", "DoorThresholdMarkers"]:
 					targets.append(node)
 				elif node.name == "IslandNavRegion":
 					var sl := node.get_node_or_null("IslandStreetLife") as Node3D
